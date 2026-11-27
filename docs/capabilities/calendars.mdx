@@ -124,7 +124,8 @@ foreach (var occurrence in week.Occurrences)
 
 Expansion implements RFC 5545 recurrence for the Gregorian calendar: every `FREQ` and `BY` part, `BYSETPOS`, `WKST`,
 `COUNT`, `UNTIL`, `RDATE`, `EXDATE` and overrides matched by `UID` and `RECURRENCE-ID`. A local time in a
-daylight-saving gap moves forward by the gap; an ambiguous one takes its first offset. Hourly and shorter rules step in
+daylight-saving gap moves forward by the gap, and the occurrence shows the wall-clock time it resolves to while its
+`RecurrenceId` keeps the time the rule named; an ambiguous one takes its first offset. Hourly and shorter rules step in
 elapsed time. A repeated value of a `BY` list counts once, as RFC 5545 allows repeats: `BYMONTH=1,1,1` is January,
 however many items the list has. Parsing is linear in the rule's length, which the line limit bounds
 (`calendar.line_too_long`).

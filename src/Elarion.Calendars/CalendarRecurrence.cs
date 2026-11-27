@@ -199,9 +199,11 @@ public static class CalendarRecurrence {
             var skipLocal = ZoneMath.SafeAdd(fromLocal, -length - TimeSpan.FromDays(2));
 
             // Instances: DTSTART, each rule's, and RDATEs; a period RDATE carries its own end.
-            var instances = new List<(CalendarDateTime Value, CalendarPeriod? Period)>();
+            // Each instance keeps the UTC instant its rule computed: in an autumn fold one wall-clock time is two
+            // instants, which the wall-clock value alone cannot tell apart.
+            var instances = new List<(CalendarDateTime Value, CalendarPeriod? Period, DateTimeOffset? Utc)>();
             if (master.RecurrenceRules.Count == 0) {
-                instances.Add((start, null));
+                instances.Add((start, null, null));
             }
             else {
                 foreach (var rule in master.RecurrenceRules) {
@@ -209,7 +211,7 @@ public static class CalendarRecurrence {
                     var inWindow = 0;
                     foreach (var instance in enumerator.Enumerate()) {
                         if (instance.Local < skipLocal) continue;
-                        instances.Add((start.WithValue(instance.Local), null));
+                        instances.Add((start.WithValue(instance.Local), null, instance.Utc));
                         // The stream is ordered: past the cap within the window, later instances cannot be kept.
                         if (instance.Local >= fromLocal && ++inWindow > options.MaxOccurrences) break;
                     }
@@ -218,8 +220,8 @@ public static class CalendarRecurrence {
                 }
             }
 
-            foreach (var date in master.RecurrenceDates) instances.Add((date, null));
-            foreach (var period in master.RecurrencePeriods) instances.Add((period.Start, period));
+            foreach (var date in master.RecurrenceDates) instances.Add((date, null, null));
+            foreach (var period in master.RecurrencePeriods) instances.Add((period.Start, period, null));
 
             var excluded = new HashSet<long>();
             var excludedDates = new HashSet<int>();
@@ -249,13 +251,13 @@ public static class CalendarRecurrence {
             }
 
             var seen = new HashSet<long>();
-            foreach (var (value, period) in instances) {
-                var key = Key(value);
+            foreach (var (value, period, utc) in instances) {
+                var key = utc?.UtcTicks ?? Key(value);
                 if (!seen.Add(key)) continue;
                 if (excluded.Contains(key) || excludedDates.Contains(value.Date.DayNumber)) continue;
                 if (overridden.Contains(key) || overriddenDates.Contains(value.Date.DayNumber)) continue;
                 var (end, kind) = EndOf(master, value, period);
-                Add(master, null, value, value, end, kind);
+                Add(master, null, value, value, end, kind, utc);
             }
 
             foreach (var item in overrides) AddSingle(item, master);
@@ -269,9 +271,17 @@ public static class CalendarRecurrence {
             options.SkipCancelled && string.Equals(item.Status, "CANCELLED", StringComparison.OrdinalIgnoreCase);
 
         private void Add(CalendarItem item, CalendarItem? master, CalendarDateTime recurrenceId, CalendarDateTime start, CalendarDateTime end,
-            CalendarEndKind kind) {
-            var startUtc = start.ToUtc(options.FloatingTimeZone);
+            CalendarEndKind kind, DateTimeOffset? instantUtc = null) {
+            var nominalUtc = start.ToUtc(options.FloatingTimeZone);
+            var startUtc = instantUtc ?? nominalUtc;
             var endUtc = end.ToUtc(options.FloatingTimeZone);
+            // The second instance of a folded hour: its end moves with it, by the same offset change.
+            if (instantUtc is { } instant && nominalUtc is { } nominal && endUtc is { } nominalEnd && instant != nominal)
+                endUtc = nominalEnd + (instant - nominal);
+            // A time in a spring gap is shown as the wall-clock time it resolves to (RFC 5545 section 3.3.5); the
+            // recurrence id keeps the time the rule named.
+            start = Resolved(start, startUtc);
+            end = Resolved(end, endUtc);
             var startCompare = startUtc?.UtcDateTime ?? start.Value;
             var endCompare = endUtc?.UtcDateTime ?? end.Value;
             if (endCompare < startCompare) endCompare = startCompare;
@@ -279,6 +289,11 @@ public static class CalendarRecurrence {
             if (!overlaps) return;
             _occurrences.Add((startCompare, new CalendarOccurrence(item, master, recurrenceId, start, end, startUtc, endUtc, kind)));
         }
+
+        private static CalendarDateTime Resolved(CalendarDateTime value, DateTimeOffset? utc) =>
+            value is { Kind: CalendarDateTimeKind.Zoned, TimeZone: { } zone } && utc is { } instant && zone.IsInvalidTime(value.Value)
+                ? CalendarDateTime.Zoned(ZoneMath.ToLocal(instant, zone), zone, value.TimeZoneId)
+                : value;
 
         private (CalendarDateTime End, CalendarEndKind Kind) EndOf(CalendarItem item, CalendarDateTime start, CalendarPeriod? period) {
             if (period?.End is { } periodEnd) return (periodEnd, CalendarEndKind.Stated);
