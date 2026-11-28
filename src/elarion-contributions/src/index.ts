@@ -142,8 +142,21 @@ export interface CallRequirements {
   readonly permissions?: readonly string[]
   /** Every listed role is required. */
   readonly roles?: readonly string[]
+  /** Every listed member-scoped permission is required; each is decided from the call's params. */
+  readonly memberPermissions?: readonly CallMemberPermission[]
   /** The server also checks something a client cannot (a policy, claim or resource rule). */
   readonly serverChecks?: boolean
+}
+
+/**
+ * One member-scoped permission (`[RequirePermissionFor]` on the server): the params member whose value names the
+ * resource, one wire name per segment; the permission each value requires, by the value's wire form; and the
+ * permissions any one of which satisfies it instead.
+ */
+export interface CallMemberPermission {
+  readonly member: readonly string[]
+  readonly permissions: Readonly<Record<string, string>>
+  readonly anyOf?: readonly string[]
 }
 
 /**
@@ -165,6 +178,12 @@ export interface CanCallOptions {
    * expose the user; without either, a method that only requires authentication is reported as allowed.
    */
   readonly authenticated?: boolean
+  /**
+   * The params of the call in question, which decide a member-scoped permission. Without them such a permission is
+   * decided conservatively: allowed only when the caller holds one of its `anyOf` permissions or the permission of
+   * every value.
+   */
+  readonly params?: unknown
 }
 
 /**
@@ -175,6 +194,11 @@ export type CallDecision =
   | { readonly allowed: true; readonly serverChecks: boolean }
   | { readonly allowed: false; readonly reason: 'unauthenticated' }
   | { readonly allowed: false; readonly reason: 'permission' | 'role'; readonly missing: string }
+  /**
+   * A member-scoped permission the params do not decide in the caller's favour: no params were passed, or the member
+   * holds no value that maps to a permission. `member` is its dotted wire path.
+   */
+  | { readonly allowed: false; readonly reason: 'params'; readonly member: string }
 
 /**
  * Decides whether the current caller can call an RPC method, from the method's declared requirements — the one
@@ -182,10 +206,17 @@ export type CallDecision =
  * `rpcMethodInfo`. A UX projection like `when`: it greys out or hides an action, while the server authorizes
  * every call.
  *
+ * A member-scoped permission is decided from `options.params`: the caller needs the permission the member's value
+ * maps to, or one of the `anyOf` permissions. Without params the answer is conservative — allowed only when it holds
+ * for every value — and a refusal names the member (`reason: 'params'`).
+ *
  * @example
  * ```ts
  * const decision = canCall(rpcMethodInfo['invoices.approve'], capabilities)
  * <button disabled={!decision.allowed}>Approve</button>
+ *
+ * // A permission that depends on the record kind the call names:
+ * canCall(rpcMethodInfo['customFields.list'], capabilities, {params: {kind: 'tenant'}})
  * ```
  */
 export function canCall(
@@ -199,7 +230,9 @@ export function canCall(
 
   const permissions = requires.permissions ?? []
   const roles = requires.roles ?? []
-  const needsSession = requires.authenticated === true || permissions.length > 0 || roles.length > 0 || serverChecks
+  const memberPermissions = requires.memberPermissions ?? []
+  const needsSession = requires.authenticated === true || permissions.length > 0 || roles.length > 0 ||
+    memberPermissions.length > 0 || serverChecks
   const authenticated = options.authenticated ?? caller.user?.isAuthenticated
   if (needsSession && authenticated === false) return {allowed: false, reason: 'unauthenticated'}
 
@@ -209,7 +242,49 @@ export function canCall(
   for (const role of roles) {
     if (!caller.hasRole(role)) return {allowed: false, reason: 'role', missing: role}
   }
+  for (const requirement of memberPermissions) {
+    const refusal = decideMemberPermission(requirement, caller, options)
+    if (refusal !== undefined) return refusal
+  }
   return {allowed: true, serverChecks}
+}
+
+// A member-scoped permission's refusal, or undefined when the caller satisfies it.
+function decideMemberPermission(
+  requirement: CallMemberPermission,
+  caller: CallerReader,
+  options: CanCallOptions
+): CallDecision | undefined {
+  if ((requirement.anyOf ?? []).some((permission) => caller.hasPermission(permission))) return undefined
+
+  const member = requirement.member.join('.')
+  if (options.params === undefined) {
+    // Without params only what holds for every value may be allowed.
+    const every = Object.values(requirement.permissions)
+    return every.length > 0 && every.every((permission) => caller.hasPermission(permission))
+      ? undefined
+      : {allowed: false, reason: 'params', member}
+  }
+
+  const value = readMember(options.params, requirement.member)
+  const permission = value === undefined || value === null
+    ? undefined
+    : ownValue(requirement.permissions, String(value))
+  if (permission === undefined) return {allowed: false, reason: 'params', member}
+  return caller.hasPermission(permission) ? undefined : {allowed: false, reason: 'permission', missing: permission}
+}
+
+function readMember(params: unknown, path: readonly string[]): unknown {
+  let value = params
+  for (const segment of path) {
+    if (typeof value !== 'object' || value === null) return undefined
+    value = ownValue(value as Readonly<Record<string, unknown>>, segment)
+  }
+  return value
+}
+
+function ownValue<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined
 }
 
 export function evaluateWhen(when: WhenClause | undefined, capabilities: CapabilityReader): boolean {

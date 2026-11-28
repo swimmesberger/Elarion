@@ -119,15 +119,28 @@ export interface RpcSortKeySchema {
 
 /**
  * The per-method `requires` block of the server exporter: `anonymous` alone, or the requirements a client can
- * evaluate against its session (`authenticated`, `permissions`, `roles`, all of them) plus `serverChecks` for
- * requirements only the server can evaluate (a policy, claim or resource check).
+ * evaluate against its session (`authenticated`, `permissions`, `roles`, all of them), the member-scoped permissions it
+ * can evaluate against a call's params (`memberPermissions`, all of them), plus `serverChecks` for requirements only
+ * the server can evaluate (a policy, claim or resource check).
  */
 export interface RpcMethodRequirementsSchema {
   anonymous?: boolean
   authenticated?: boolean
   permissions?: string[]
   roles?: string[]
+  memberPermissions?: RpcMemberPermissionSchema[]
   serverChecks?: boolean
+}
+
+/**
+ * One member-scoped permission (`[RequirePermissionFor]`, ADR-0121): the params member whose value names the resource,
+ * as one wire name per segment; the permission each value requires, by the value's wire form; and the permissions any
+ * one of which satisfies it instead.
+ */
+export interface RpcMemberPermissionSchema {
+  member: string[]
+  permissions: Record<string, string>
+  anyOf?: string[]
 }
 
 /** One structured permission from the schema's capability vocabulary ({resource}.{verb} plus its parts). */

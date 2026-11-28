@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
@@ -464,6 +465,71 @@ public sealed class JsonRpcSchemaExporterTests {
     }
 
     [Fact]
+    public void Generate_ExportsMemberPermissionsWithTheWireNames() {
+        var options = new JsonSerializerOptions {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase, Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+        };
+        static ValueTask<Result<PingResponse>> Ok<TRequest>(TRequest _, IServiceProvider __, CancellationToken ___) =>
+            ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok"));
+        var dispatcher = new JsonRpcDispatcher(options)
+            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new HandlerClientMetadata {
+                RequiresAuthentication = true,
+                MemberPermissions = [
+                    new ClientMemberPermission {
+                        Member = "Kind",
+                        Permissions = new Dictionary<string, string> {
+                            ["Tenant"] = "tenants.read", ["Property"] = "properties.read", ["ParkingSpace"] = "parking.read"
+                        },
+                        AnyOf = ["settings.read"]
+                    },
+                    new ClientMemberPermission {
+                        Member = "Owner.Kind",
+                        Permissions = new Dictionary<string, string> { ["Property"] = "properties.write" }
+                    }
+                ]
+            })
+            .Freeze();
+
+        using var doc = JsonDocument.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options));
+        var requires = doc.RootElement.GetProperty("methods").GetProperty("customFields.list").GetProperty("requires");
+
+        requires.EnumerateObject().Select(static p => p.Name).Should().Equal("authenticated", "memberPermissions");
+        var entries = requires.GetProperty("memberPermissions").EnumerateArray().ToList();
+        entries.Should().HaveCount(2);
+        entries[0].GetProperty("member").EnumerateArray().Select(static s => s.GetString()).Should().Equal("kind");
+        // Each value in its wire form ([JsonStringEnumMemberName] included), in ordinal order.
+        entries[0].GetProperty("permissions").EnumerateObject().Select(static p => $"{p.Name}={p.Value.GetString()}")
+            .Should().Equal("parking-space=parking.read", "property=properties.read", "tenant=tenants.read");
+        entries[0].GetProperty("anyOf").EnumerateArray().Select(static a => a.GetString()).Should().Equal("settings.read");
+        // A renamed member keeps its wire name on the path; no alternatives, no anyOf.
+        entries[1].GetProperty("member").EnumerateArray().Select(static s => s.GetString())
+            .Should().Equal("recordOwner", "kind");
+        entries[1].TryGetProperty("anyOf", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Generate_AMemberPermissionTheWireDoesNotCarry_IsAServerCheck() {
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        static ValueTask<Result<PingResponse>> Ok<TRequest>(TRequest _, IServiceProvider __, CancellationToken ___) =>
+            ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok"));
+        var dispatcher = new JsonRpcDispatcher(options)
+            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new HandlerClientMetadata {
+                RequiresAuthentication = true,
+                MemberPermissions = [
+                    new ClientMemberPermission {
+                        Member = "Hidden", Permissions = new Dictionary<string, string> { ["Property"] = "properties.read" }
+                    }
+                ]
+            })
+            .Freeze();
+
+        using var doc = JsonDocument.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options));
+        var requires = doc.RootElement.GetProperty("methods").GetProperty("customFields.list").GetProperty("requires");
+
+        requires.EnumerateObject().Select(static p => p.Name).Should().Equal("authenticated", "serverChecks");
+    }
+
+    [Fact]
     public void Generate_OmitsDefaultErrorMessages() {
         var fields = ExportParamsFields<MessagedRequest>("sample.messaged");
 
@@ -702,6 +768,20 @@ public sealed class JsonRpcSchemaExporterTests {
     }
 
     private sealed record ImportCommand : ICommand;
+
+    public enum FieldKind {
+        Property,
+        Tenant,
+        [JsonStringEnumMemberName("parking-space")] ParkingSpace
+    }
+
+    private sealed record FieldOwner(FieldKind Kind);
+
+    private sealed record FieldsQuery : IQuery {
+        public FieldKind Kind { get; init; }
+        [JsonPropertyName("recordOwner")] public FieldOwner? Owner { get; init; }
+        [JsonIgnore] public FieldKind Hidden { get; init; }
+    }
 
     private sealed record StatusQuery : IQuery;
 

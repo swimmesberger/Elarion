@@ -8,6 +8,32 @@ minor releases may include breaking changes.
 
 ## [Unreleased]
 
+### Added
+- **Member-scoped permissions: `[RequirePermissionFor]`** (ADR-0121, spec 0008). A handler that serves several kinds of
+  record requires the permission of the kind its request names: `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read,
+  AnyOf = [ElarionPermissions.Settings.Read])]`, with `[PermissionResource("properties")]` on each member of the enum.
+  The authorization decorator (unary and stream) resolves the permission per call through a generated, reflection-free
+  binding and `IPermissionChecker`; a null member or an undeclared value is satisfied only by `AnyOf`. Build errors
+  `ELAUTH007`–`ELAUTH010` cover a member that does not resolve, a member that is not an enum, an enum value without a
+  resource and an argument the generator cannot read. The schema exports it as `requires.memberPermissions` (wire
+  names), the generated `rpcMethodInfo` carries it, and `canCall` from `@swimmesberger/elarion-contributions` decides it
+  from the call's params (`canCall(info, caps, { params })`), conservatively without them. See
+  [Authorization](https://elarion.wimmesberger.dev/docs/concepts/authorization#permissions-that-depend-on-a-request-member).
+- **`rpcLimitsOf(method, path)` and pattern limits in the generated client.** `rpc-schemas.ts` reads one params member's
+  declared limits by dotted path, typed for the declared paths and open to any string (`{}` where none are declared),
+  so a form field stops copying `maxLength`. `rpcLimits` now also carries a member's anchored `pattern` and
+  `notBlank: true` for a string the server refuses when blank. See
+  [TypeScript client](https://elarion.wimmesberger.dev/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
+
+### Changed
+- `AuthorizationRequirements` gains `MemberPermissions` (an `init` property). A custom `IAuthorizer` must evaluate it as
+  it evaluates `Resources`; `ClaimsAuthorizer`, and every authorizer that wraps it, does. `AuthorizeGateAsync` ignores
+  it, because it reads the payload.
+- `canCall`'s `CallDecision` gains `{ allowed: false, reason: 'params', member }`; an exhaustive `switch` over `reason`
+  must handle it.
+- `rpc-schemas.ts` imports the `RpcMethods` type whenever it emits `rpcLimits`, and `rpcLimits` gains entries for
+  members with a `pattern` or a `[Required]` string.
+
 ## [0.5.0] - 2026-11-27
 
 ### Added

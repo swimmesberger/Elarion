@@ -10,7 +10,7 @@ import type {JsonSchema, RpcSchema} from './schema.js'
 
 /**
  * The values the server exports next to the method schemas (ADR-0100), rendered as typed constants at the end of the
- * schemas file: `rpcLimits` (every params member's limits, by path), `rpcUploadLimits` (every upload member with its
+ * schemas file: `rpcLimits` (every params member's limits, by path) with `rpcLimitsOf` (one member's), `rpcUploadLimits` (every upload member with its
  * limits, which the client's uploadFile checks), `rpcPresets` (named params values, typed by the method), `rpcSortKeys`
  * with `rpcMaxSortLevels`, and `rpcConstants`. Each block is emitted only when it has an entry, so a schema without any produces byte-identical
  * output.
@@ -32,14 +32,16 @@ export function generateClientExportsLines(schema: RpcSchema, methods: readonly 
   if (Object.keys(limits).length > 0) {
     lines.push(
       '/**',
-      ' * The limits each method\'s params declare — the schema\'s constraint keywords (`maxLength`, `maxItems`, `minimum`, …)',
-      ' * and an upload member\'s `maxBytes`/`contentTypes`/`fileExtensions` — by member path (`items` for the elements of a',
-      ' * list), as literal types. Show a limit from here instead of copying it; params validation already enforces each one.',
+      ' * The limits each method\'s params declare — the schema\'s constraint keywords (`maxLength`, `maxItems`, `minimum`,',
+      ' * `pattern`, …), `notBlank` for a string the server refuses when blank, and an upload member\'s',
+      ' * `maxBytes`/`contentTypes`/`fileExtensions` — by member path (`items` for the elements of a list), as literal types.',
+      ' * Show a limit from here instead of copying it; params validation already enforces each one.',
       ' */',
       `export const rpcLimits = ${literal(limits, 0)} as const`,
       '',
       'export type RpcLimits = typeof rpcLimits',
       '',
+      ...limitsAccessorLines(),
     )
   }
 
@@ -144,12 +146,14 @@ export function generateClientExportsLines(schema: RpcSchema, methods: readonly 
   }
 
   return {
-    importLines: presetMethods.length > 0 ? [`import type { RpcMethods } from '${typesImport}'`] : [],
+    importLines: presetMethods.length > 0 || Object.keys(limits).length > 0
+      ? [`import type { RpcMethods } from '${typesImport}'`]
+      : [],
     lines,
   }
 }
 
-type LimitsNode = { [key: string]: number | string[] | LimitsNode }
+type LimitsNode = { [key: string]: number | string | boolean | string[] | LimitsNode }
 
 const LIMIT_KEYWORDS = [
   'minLength',
@@ -162,6 +166,77 @@ const LIMIT_KEYWORDS = [
   'maxItems',
 ] as const
 
+// Every key a member's limits may hold, in the order RpcMemberLimits lists them (rpcLimitsOf keeps only these).
+const MEMBER_LIMIT_KEYS = [...LIMIT_KEYWORDS, 'pattern', 'notBlank', 'maxBytes', 'contentTypes', 'fileExtensions']
+
+// The server exports a not-blank string ([Required]) as a lookahead on its anchored pattern, combined with the member's
+// regular expression when it has one: ^(?=[\s\S]*\S)(?:X)$, where X is [\s\S]* for no expression.
+const NOT_BLANK_PREFIX = '^(?=[\\s\\S]*\\S)(?:'
+const ANY_TEXT = '[\\s\\S]*'
+
+// A member's pattern as the limits report it: the not-blank lookahead becomes notBlank, the expression stays anchored.
+function patternLimits(pattern: string): LimitsNode {
+  if (!pattern.startsWith(NOT_BLANK_PREFIX) || !pattern.endsWith(')$')) {
+    return {pattern}
+  }
+  const expression = pattern.slice(NOT_BLANK_PREFIX.length, -2)
+  return expression === ANY_TEXT ? {notBlank: true} : {pattern: `^(?:${expression})$`, notBlank: true}
+}
+
+// rpcLimitsOf: one member's limits by dotted path, typed for the declared paths and open to any other (a generic form
+// field passes whatever member it renders), answering {} where nothing is declared.
+function limitsAccessorLines(): string[] {
+  return [
+    '/** One params member\'s declared limits, as `rpcLimitsOf` returns them; a key is present only when declared. */',
+    'export interface RpcMemberLimits {',
+    ...LIMIT_KEYWORDS.map((keyword) => `  readonly ${keyword}?: number`),
+    '  /** The anchored regular expression the whole value must match (ECMAScript syntax, `u` flag). */',
+    '  readonly pattern?: string',
+    '  /** The server refuses an empty or whitespace-only value. */',
+    '  readonly notBlank?: boolean',
+    '  readonly maxBytes?: number',
+    '  readonly contentTypes?: readonly string[]',
+    '  readonly fileExtensions?: readonly string[]',
+    '}',
+    '',
+    '// A key is a member path when its value is a nested limits node (an object); a limit holds a scalar or a list.',
+    'type RpcLimitNode<V> = V extends readonly unknown[] ? never : V extends object ? V : never',
+    'type RpcLimitPaths<T, P extends string = \'\'> = {',
+    '  [K in keyof T & string]: RpcLimitNode<T[K]> extends never ? never : `${P}${K}` | RpcLimitPaths<RpcLimitNode<T[K]>, `${P}${K}.`>',
+    '}[keyof T & string]',
+    '',
+    '/** The member paths of a method\'s params that declare a limit (`items` for the elements of a list). */',
+    'export type RpcLimitPath<M extends string> = M extends keyof RpcLimits ? RpcLimitPaths<RpcLimits[M]> : never',
+    '',
+    `const rpcMemberLimitKeys: ReadonlySet<string> = new Set(${JSON.stringify(MEMBER_LIMIT_KEYS)})`,
+    '',
+    '/**',
+    ' * The declared limits of one params member, by method and dotted member path (`items` for the elements of a list):',
+    ' * `rpcLimitsOf(\'properties.create\', \'name\').maxLength`. `{}` when the member, the path or the method declares none,',
+    ' * so a generic form field can ask for any member it renders.',
+    ' */',
+    'export function rpcLimitsOf<M extends keyof RpcMethods & string>(',
+    '  method: M,',
+    '  path: RpcLimitPath<M> | (string & {})',
+    '): RpcMemberLimits {',
+    '  let node: unknown = (rpcLimits as Readonly<Record<string, unknown>>)[method]',
+    "  for (const segment of path.split('.')) {",
+    "    if (typeof node !== 'object' || node === null || !Object.prototype.hasOwnProperty.call(node, segment)) {",
+    '      return {}',
+    '    }',
+    '    node = (node as Readonly<Record<string, unknown>>)[segment]',
+    '  }',
+    "  if (typeof node !== 'object' || node === null || Array.isArray(node)) {",
+    '    return {}',
+    '  }',
+    '  // A nested member is an object too: keep only limit values, never a child member that shares a keyword\'s name.',
+    '  return Object.fromEntries(Object.entries(node).filter(([key, value]) =>',
+    "    rpcMemberLimitKeys.has(key) && (typeof value !== 'object' || Array.isArray(value)))) as RpcMemberLimits",
+    '}',
+    '',
+  ]
+}
+
 // A member's own limits, then its elements' (`items`) or its properties' by name. Objects carry no limit keywords, so
 // property names never collide with them; union cases are skipped, as no fixed path reaches them.
 function collectLimits(schema: JsonSchema, ctx: SchemaContext): LimitsNode | undefined {
@@ -172,6 +247,9 @@ function collectLimits(schema: JsonSchema, ctx: SchemaContext): LimitsNode | und
     if (value !== undefined) {
       node[keyword] = value
     }
+  }
+  if (typeof resolved.pattern === 'string') {
+    Object.assign(node, patternLimits(resolved.pattern))
   }
   if (resolved['x-elarion-upload'] === true) {
     Object.assign(node, uploadLimits(resolved))

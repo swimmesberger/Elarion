@@ -63,7 +63,7 @@ public sealed partial class HandlerRegistrationGenerator {
                 classDecl, classSymbol, compilation, moduleDecoratorLists, moduleAuthDefaults,
                 assemblyRequireAuthenticated, moduleAuditDefaults, assemblyAuditDefault, modules,
                 variantContractSet, noRetryPolicySet, validationWalk, moduleTelemetryDefaults, scopeFactMap,
-                visibilityWalk, ct);
+                visibilityWalk, rootNamespace, ct);
             if (info is not null)
                 builder.Add(info);
         }
@@ -129,6 +129,7 @@ public sealed partial class HandlerRegistrationGenerator {
         IReadOnlyList<(string Namespace, int TelemetryMode)> moduleTelemetryDefaults,
         IReadOnlyDictionary<string, int> serviceScopeFacts,
         VisibilityWalk? visibilityWalk,
+        string rootNamespace,
         CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
 
@@ -165,9 +166,9 @@ public sealed partial class HandlerRegistrationGenerator {
         var resiliencePolicyName = ParseResilient(classDecl, classSymbol, requestType, compilation, diagnostics);
         diagnostics.AddRange(ValidateCacheMetadata(classSymbol, cacheable, cacheInvalidation));
 
-        var (hasAuthorization, requireAuthenticatedByDefault, resourceBindings) = ParseAuthorization(
+        var (hasAuthorization, requireAuthenticatedByDefault, resourceBindings, memberPermissions) = ParseAuthorization(
             classDecl, classSymbol, requestType, responseType, compilation, moduleAuthDefaults,
-            assemblyRequireAuthenticated, isEventConsumer, diagnostics);
+            assemblyRequireAuthenticated, isEventConsumer, rootNamespace, diagnostics);
 
         var hasFeatureGates = ParseFeatureGates(classDecl, classSymbol, responseType, compilation, diagnostics);
 
@@ -272,7 +273,8 @@ public sealed partial class HandlerRegistrationGenerator {
             diagnostics.ToImmutable(),
             visibility,
             previewOutcomeFqn,
-            uploadLimits);
+            uploadLimits,
+            memberPermissions);
     }
 
     // Decides whether the framework ValidationDecorator attaches to this handler (ADR-0027). Attachment is a
@@ -685,7 +687,7 @@ public sealed partial class HandlerRegistrationGenerator {
     // AppliesTo predicate is a runtime gate that always emits the decorator. A default policy
     // ([ElarionAuthorizationDefaults] at module/assembly scope) attaches to every non-anonymous handler.
     private static (bool HasAuthorization, bool RequireAuthenticatedByDefault, EquatableArray<ResourceBindingInfo>
-        ResourceBindings) ParseAuthorization(
+        ResourceBindings, EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions) ParseAuthorization(
             ClassDeclarationSyntax classDecl,
             INamedTypeSymbol classSymbol,
             ITypeSymbol requestType,
@@ -694,8 +696,11 @@ public sealed partial class HandlerRegistrationGenerator {
             IReadOnlyList<(string Namespace, bool RequireAuthenticated)> moduleAuthDefaults,
             bool assemblyRequireAuthenticated,
             bool isEventConsumer,
+            string rootNamespace,
             ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
         EquatableArray<ResourceBindingInfo> noBindings = ImmutableArray<ResourceBindingInfo>.Empty;
+        EquatableArray<MemberPermissionDiscovery.Requirement> noMemberPermissions =
+            ImmutableArray<MemberPermissionDiscovery.Requirement>.Empty;
 
         var isAllowAnonymous = false;
         var hasExplicit = false;
@@ -714,6 +719,7 @@ public sealed partial class HandlerRegistrationGenerator {
                 case RequirePermissionAttributeMetadataName:
                 case RequireRoleAttributeMetadataName:
                 case RequirePolicyAttributeMetadataName:
+                case MemberPermissionDiscovery.AttributeMetadataName:
                     hasExplicit = true;
                     break;
                 case RequireResourceAttributeMetadataName:
@@ -724,7 +730,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
         // AllowAnonymous wins: the handler is public, so no decorator is attached.
         if (isAllowAnonymous)
-            return (false, false, noBindings);
+            return (false, false, noBindings, noMemberPermissions);
 
         // An event-consumer handler (request : IDomainEvent/IIntegrationEvent) is dispatched on a delivery scope
         // with no authenticated user, so the IMPLICIT deny-by-default from [ElarionAuthorizationDefaults] must not
@@ -734,7 +740,7 @@ public sealed partial class HandlerRegistrationGenerator {
                                           ResolveAuthorizationDefault(classSymbol, moduleAuthDefaults,
                                               assemblyRequireAuthenticated);
         if (!hasExplicit && !defaultRequireAuthenticated)
-            return (false, false, noBindings);
+            return (false, false, noBindings, noMemberPermissions);
 
         // Denial returns TResponse.Failure(...), which needs IResultFailureFactory<TResponse>. Without it the
         // check could not short-circuit and would be silently skipped — report ELAUTH001 instead of failing open.
@@ -744,11 +750,30 @@ public sealed partial class HandlerRegistrationGenerator {
                 classDecl.Identifier.GetLocation(),
                 classSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                 responseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
-            return (false, false, noBindings);
+            return (false, false, noBindings, noMemberPermissions);
         }
 
         var bindings = BuildResourceBindings(classDecl, classSymbol, requestType, resourceAttributes, diagnostics);
-        return (true, defaultRequireAuthenticated, bindings);
+        var memberPermissions = ReadMemberPermissions(classSymbol, requestType, compilation, rootNamespace, diagnostics);
+        return (true, defaultRequireAuthenticated, bindings, memberPermissions);
+    }
+
+    // ADR-0121: each [RequirePermissionFor] is bound like a [RequireResource] — a compile-checked member path emitted as
+    // a typed accessor — with its AnyOf catalog references resolved against this compilation's root namespace.
+    // Shared with the stream generator.
+    internal static EquatableArray<MemberPermissionDiscovery.Requirement> ReadMemberPermissions(
+        INamedTypeSymbol classSymbol,
+        ITypeSymbol requestType,
+        Compilation compilation,
+        string rootNamespace,
+        ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
+        return MemberPermissionDiscovery.Read(classSymbol, requestType, compilation, diagnostics.Add)
+            .Select(requirement => requirement with {
+                AnyOf = requirement.AnyOf
+                    .Select(expression => MemberPermissionDiscovery.ResolveCatalog(expression, rootNamespace))
+                    .ToEquatableArray()
+            })
+            .ToEquatableArray();
     }
 
     // ADR-0012 Tier 1: a [RequireResource] references the resource id by a compile-checked path on the request.

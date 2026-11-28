@@ -254,9 +254,12 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var scopedRpcMethods = currentRpcMethods
             .Combine(ModuleProviders.CollectModules(context))
             .Combine(context.CompilationProvider)
-            .Select(static (source, ct) => ClientRequirementScopes.Apply(
-                ErrorContractScopes.Apply(source.Left.Left, source.Left.Right, source.Right, null, ct),
-                source.Left.Right, source.Right, ct))
+            .Combine(rootNamespace)
+            .Select(static (source, ct) => {
+                var (((methods, modules), compilation), rootNs) = source;
+                return ClientRequirementScopes.Apply(
+                    ErrorContractScopes.Apply(methods, modules, compilation, null, ct), modules, compilation, rootNs, ct);
+            })
             .WithTrackingName("BootstrapperRpcErrorScopes");
 
         var currentResourceFilters = context.SyntaxProvider

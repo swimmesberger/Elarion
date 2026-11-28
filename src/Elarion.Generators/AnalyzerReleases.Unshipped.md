@@ -95,6 +95,10 @@
  ELAUTH004  | Elarion.Abstractions.Authorization | Error    | Response member visible by permission cannot be hidden
  ELAUTH005  | Elarion.Abstractions.Authorization | Error    | [VisibleWith] permission cannot be read
  ELAUTH006  | Elarion.Abstractions.Authorization | Error    | [RequireResource] argument cannot be read
+ ELAUTH007  | Elarion.Abstractions.Authorization | Error    | [RequirePermissionFor] member does not resolve
+ ELAUTH008  | Elarion.Abstractions.Authorization | Error    | [RequirePermissionFor] member is not an enum
+ ELAUTH009  | Elarion.Abstractions.Authorization | Error    | Enum value has no permission resource
+ ELAUTH010  | Elarion.Abstractions.Authorization | Error    | [RequirePermissionFor] argument cannot be read
  ELPOL001   | Elarion.Abstractions.Authorization | Error    | [AuthorizationPolicy] must be on an IAuthorizationPolicy
  ELPOL002   | Elarion.Abstractions.Authorization | Warning  | Authorization policy is not in any module
  ELPERM001  | Elarion.Abstractions.Authorization | Warning  | Authorization requirement is not in any module

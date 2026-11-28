@@ -8,7 +8,8 @@ namespace Elarion.Pipeline;
 
 /// <summary>
 /// Enforces the authorization requirements declared on a handler (<c>[RequirePermission]</c>,
-/// <c>[RequireRole]</c>, <c>[RequireClaim]</c>, <c>[RequirePolicy]</c>, <c>[AllowAnonymous]</c>) plus any
+/// <c>[RequirePermissionFor]</c>, <c>[RequireRole]</c>, <c>[RequireClaim]</c>, <c>[RequirePolicy]</c>,
+/// <c>[RequireResource]</c>, <c>[AllowAnonymous]</c>) plus any
 /// default-authorization policy in scope. The requirements are read off the concrete handler type via
 /// <see cref="HandlerMetadata"/> — never <c>inner.GetType()</c> — so the guard is correct at any position
 /// in the decorator chain (the generator places it as the outermost functional gate, so denied requests
@@ -25,21 +26,26 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
     HandlerMetadata metadata,
     IAuthorizer authorizer,
     bool requireAuthenticatedByDefault = false,
-    IReadOnlyList<ResourceRequirementBinding<TRequest>>? resourceBindings = null
+    IReadOnlyList<ResourceRequirementBinding<TRequest>>? resourceBindings = null,
+    IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null
 ) : IHandler<TRequest, TResponse>
     where TResponse : IResultFailureFactory<TResponse> {
     /// <inheritdoc />
     public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
-        var requirements = ResolveRequirements();
+        var requirements = HandlerAuthorizationRequirements.Resolve(
+            metadata.HandlerType, requireAuthenticatedByDefault, out var declaredMemberPermissions);
 
-        // Resource ids are per-call state, so they are resolved here from the generated typed accessors (never
-        // parsed at run time) and merged into the requirements the authorizer evaluates.
+        // Resource ids and member-scoped permissions are per-call state, so they are resolved here from the generated
+        // typed accessors (never parsed at run time) and merged into the requirements the authorizer evaluates.
         if (resourceBindings is { Count: > 0 }) {
             var resolved = new ResourceRequirement[resourceBindings.Count];
             for (var i = 0; i < resourceBindings.Count; i++) resolved[i] = resourceBindings[i].Resolve(request);
 
             requirements = requirements with { Resources = resolved };
         }
+
+        requirements = MemberPermissionBindings.Apply(
+            requirements, declaredMemberPermissions, memberPermissionBindings, request);
 
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
         if (error is not null) {
@@ -54,9 +60,5 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
         }
 
         return await inner.HandleAsync(request, ct).ConfigureAwait(false);
-    }
-
-    private AuthorizationRequirements ResolveRequirements() {
-        return HandlerAuthorizationRequirements.Resolve(metadata, requireAuthenticatedByDefault);
     }
 }

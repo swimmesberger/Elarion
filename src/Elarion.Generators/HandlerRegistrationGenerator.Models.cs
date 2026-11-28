@@ -96,7 +96,10 @@ public sealed partial class HandlerRegistrationGenerator {
         string? PreviewOutcomeFqn = null,
         // The request's [UploadLimits] members (ADR-0100); the upload-limits decorator attaches when any is valid. Null
         // when the request declares none.
-        UploadLimitsInfo? UploadLimits = null
+        UploadLimitsInfo? UploadLimits = null,
+        // The member-scoped permissions ([RequirePermissionFor], ADR-0121), emitted as bindings the authorization
+        // decorator resolves per call; their AnyOf expressions already name this compilation's catalog.
+        EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions = default
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

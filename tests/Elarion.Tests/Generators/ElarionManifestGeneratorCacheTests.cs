@@ -38,6 +38,17 @@ public sealed class ElarionManifestGeneratorCacheTests {
                 public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<Response>>(new Response("manifest"));
             }
+
+            public enum ManifestKind { [PermissionResource("manifests")] Manifest }
+
+            // A member-scoped permission keeps the root-namespace input of the client metadata stage populated.
+            [Handler("manifest.fields")]
+            [RequirePermissionFor(nameof(ListFields.Query.Kind), Verbs.Read, AnyOf = [ElarionPermissions.Settings.Read])]
+            public sealed class ListFields : IHandler<ListFields.Query, Result<GetManifest.Response>> {
+                public sealed record Query(ManifestKind Kind) : IQuery;
+                public ValueTask<Result<GetManifest.Response>> HandleAsync(Query request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<GetManifest.Response>>(new GetManifest.Response("fields"));
+            }
         }
         """;
 

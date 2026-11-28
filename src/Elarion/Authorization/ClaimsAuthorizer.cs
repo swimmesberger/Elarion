@@ -29,7 +29,7 @@ namespace Elarion.Authorization;
 /// requirements. Optional: a host that registers none gets the previous behavior exactly.
 /// </param>
 /// <param name="permissions">
-/// The permission decision every <c>[RequirePermission]</c> is evaluated through, shared with handler code and
+/// The permission decision every <c>[RequirePermission]</c> and <c>[RequirePermissionFor]</c> is evaluated through, shared with handler code and
 /// <c>[VisibleWith]</c> members so the three cannot disagree. Optional: without it the authorizer answers from the
 /// <see cref="AuthorizationOptions.PermissionClaimType"/> claims itself, exactly as <see cref="ClaimsPermissionChecker"/>
 /// does.
@@ -75,6 +75,11 @@ public sealed class ClaimsAuthorizer(
         }
 
         if (CheckDeclared(requirements) is { } declared) return declared;
+
+        // Member-scoped permissions read the request, so they are not part of the payload-independent gate.
+        foreach (var memberPermission in requirements.MemberPermissions)
+            if (!HoldsAny(memberPermission))
+                return Forbidden("member permission", memberPermission.Permission ?? memberPermission.Member);
 
         foreach (var policyName in requirements.Policies) {
             var policy = FindPolicy(policyName);
@@ -138,6 +143,18 @@ public sealed class ClaimsAuthorizer(
                 return Forbidden("claim", claim.ClaimType);
 
         return null;
+    }
+
+    // The member's permission or any one of the alternatives; a requirement naming none (a null member, an undeclared
+    // value, a missing binding) without alternatives denies.
+    private bool HoldsAny(MemberPermissionRequirement requirement) {
+        if (requirement.Permission is { } permission && _permissions.Holds(permission)) return true;
+
+        foreach (var alternative in requirement.AnyOf)
+            if (_permissions.Holds(alternative))
+                return true;
+
+        return false;
     }
 
     private IAuthorizationPolicy? FindPolicy(string name) {

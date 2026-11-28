@@ -95,8 +95,6 @@ public sealed partial class HandlerRegistrationGenerator {
 
     private const string AnyOfPropertyName = "AnyOf";
 
-    private const string GeneratedPermissionCatalogName = "ElarionPermissions";
-
     /// <summary>The per-pass walk state: type nodes memoized across every handler of one resolution pass.</summary>
     internal sealed class VisibilityWalk(
         INamedTypeSymbol visibleWithAttribute,
@@ -594,23 +592,10 @@ public sealed partial class HandlerRegistrationGenerator {
     // namespace PermissionCatalogGenerator emits it into; null for any other expression. A name the catalog does not
     // have fails to compile in the attribute itself, so the reference cannot hide a typo.
     private static string? ReferenceGeneratedPermission(ExpressionSyntax expression, VisibilityWalk walk) {
-        if (expression is not MemberAccessExpressionSyntax {
-                Name: IdentifierNameSyntax verb,
-                Expression: MemberAccessExpressionSyntax { Name: IdentifierNameSyntax resource } catalogAccess
-            })
-            return null;
-
-        var catalog = catalogAccess.Expression switch {
-            IdentifierNameSyntax name => name.Identifier.ValueText,
-            MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } => name.Identifier.ValueText,
-            AliasQualifiedNameSyntax { Name: IdentifierNameSyntax name } => name.Identifier.ValueText,
-            _ => null
-        };
-        if (!string.Equals(catalog, GeneratedPermissionCatalogName, StringComparison.Ordinal))
-            return null;
-
-        var prefix = walk.RootNamespace.Length == 0 ? "global::" : "global::" + walk.RootNamespace + ".";
-        return prefix + GeneratedPermissionCatalogName + "." + resource.Identifier.Text + "." + verb.Identifier.Text;
+        return MemberPermissionDiscovery.ReadCatalogMember(expression) is { } member
+            ? MemberPermissionDiscovery.ResolveCatalog(MemberPermissionDiscovery.CatalogPlaceholder + "." + member,
+                walk.RootNamespace)
+            : null;
     }
 
     private static bool IsNullable(ITypeSymbol type) {

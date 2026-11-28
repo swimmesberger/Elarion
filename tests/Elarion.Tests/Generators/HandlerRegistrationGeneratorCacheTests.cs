@@ -30,6 +30,17 @@ public sealed class HandlerRegistrationGeneratorCacheTests {
                     ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("pong")));
             }
 
+            public enum RecordKind { [Elarion.Abstractions.Authorization.PermissionResource("records")] Record }
+
+            public sealed record FieldsQuery(RecordKind Kind) : IQuery;
+
+            // A member-scoped permission keeps the binding discovery in the cached handler model.
+            [Elarion.Abstractions.Authorization.RequirePermissionFor(nameof(FieldsQuery.Kind), "read")]
+            public sealed class FieldsHandler : IHandler<FieldsQuery, Result<PingResponse>> {
+                public ValueTask<Result<PingResponse>> HandleAsync(FieldsQuery request, CancellationToken ct) =>
+                    ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("fields")));
+            }
+
             public interface IPricingService { }
 
             // A [Service] with a declared scope keeps the ServiceScopeFacts provider (ELSG011/012 input,

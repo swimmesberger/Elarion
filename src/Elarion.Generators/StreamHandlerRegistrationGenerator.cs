@@ -37,7 +37,9 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             .WithTrackingName("StreamHandlerCandidates");
         var modules = ModuleProviders.CollectModules(context);
         var models = candidates.Combine(modules).Combine(context.CompilationProvider)
-            .Select(static (source, ct) => Resolve(source.Left.Left, source.Left.Right, source.Right, ct))
+            .Combine(ModuleProviders.RootNamespace(context))
+            .Select(static (source, ct) =>
+                Resolve(source.Left.Left.Left, source.Left.Left.Right, source.Left.Right, source.Right, ct))
             .WithTrackingName("StreamHandlers");
 
         context.RegisterSourceOutput(models, static (spc, handlers) => {
@@ -69,7 +71,8 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
     }
 
     private static EquatableArray<StreamInfo> Resolve(EquatableArray<string> names,
-        EquatableArray<ModuleScanner.Module> modules, Compilation compilation, CancellationToken ct) {
+        EquatableArray<ModuleScanner.Module> modules, Compilation compilation, string rootNamespace,
+        CancellationToken ct) {
         var format = SymbolDisplayFormat.FullyQualifiedFormat;
         var maps = BuildModuleDecoratorLists(compilation, modules, ct);
         var validationWalk = compilation.GetTypeByMetadataName(ValidationExtensions) is null
@@ -95,13 +98,19 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                     .Select(static binding => new ResourceBinding(binding.ResourceTypeFqn, binding.Operation,
                         binding.IdPath, binding.ResourceTypeName, binding.DenyAsNotFound))
                     .ToImmutableArray().ToEquatableArray();
+            var hasAuthorization = ParseAuthorization(type, compilation, modules, out var requireAuthenticatedByDefault);
+            var memberPermissions = hasAuthorization
+                ? HandlerRegistrationGenerator.ReadMemberPermissions(type, request, compilation, rootNamespace,
+                    diagnostics)
+                : EquatableArray<MemberPermissionDiscovery.Requirement>.Empty;
             result.Add(new StreamInfo(
                 type.ToDisplayString(format), type.Name, type.ContainingNamespace.ToDisplayString(),
                 request.ToDisplayString(format), item.ToDisplayString(format),
                 ParseDecorators(type, request, item, compilation, maps, format, diagnostics),
-                ParseAuthorization(type, compilation, modules, out var requireAuthenticatedByDefault),
+                hasAuthorization,
                 requireAuthenticatedByDefault,
                 resources,
+                memberPermissions,
                 ParseFeatureGates(type, diagnostics),
                 validationWalk is not null && ValidatableTypeWalker.IsValidatable(request, validationWalk),
                 ResolveEmitObservability(type, compilation, modules),
@@ -170,7 +179,8 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                    "Elarion.Abstractions.Authorization.RequireRoleAttribute",
                    "Elarion.Abstractions.Authorization.RequireClaimAttribute",
                    "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
-                   "Elarion.Abstractions.Authorization.RequireResourceAttribute") ||
+                   "Elarion.Abstractions.Authorization.RequireResourceAttribute",
+                   MemberPermissionDiscovery.AttributeMetadataName) ||
                requireAuthenticatedByDefault;
     }
 
@@ -466,7 +476,17 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             foreach (var resource in handler.Resources)
                 sb.AppendLine(
                     $"            new(typeof({resource.ResourceTypeFqn}), new global::Elarion.Abstractions.Authorization.ResourceOperation({HandlerRegistrationGenerator.FormatStringLiteral(resource.Operation)}), static request => request.{resource.IdPath}, {(resource.ResourceTypeName is null ? "null" : HandlerRegistrationGenerator.FormatStringLiteral(resource.ResourceTypeName))}{(resource.DenyAsNotFound ? $", {HandlerRegistrationGenerator.ResourceDenialNotFoundFqn}" : string.Empty)}),");
-            sb.AppendLine("        });");
+            if (handler.MemberPermissions.IsEmpty) {
+                sb.AppendLine("        });");
+            }
+            else {
+                sb.AppendLine(
+                    $"        }}, new global::Elarion.Abstractions.Authorization.MemberPermissionBinding<{handler.RequestFqn}>[] {{");
+                foreach (var requirement in handler.MemberPermissions)
+                    HandlerRegistrationGenerator.AppendMemberPermissionBinding(sb, requirement, "            ", "new");
+                sb.AppendLine("        });");
+            }
+
             sb.AppendLine(
                 "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamAuthorizationDecorator<,>), false));");
         }
@@ -535,6 +555,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         bool HasAuthorization,
         bool RequireAuthenticatedByDefault,
         EquatableArray<ResourceBinding> Resources,
+        EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions,
         bool HasFeature,
         bool HasValidation,
         // The effective leveled [HandlerTelemetry] resolution (ADR-0066); false skips the stream

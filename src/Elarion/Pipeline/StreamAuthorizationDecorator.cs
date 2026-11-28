@@ -14,7 +14,8 @@ public sealed class StreamAuthorizationDecorator<TRequest, TItem>(
     StreamHandlerMetadata metadata,
     IAuthorizer authorizer,
     bool requireAuthenticatedByDefault = false,
-    IReadOnlyList<ResourceRequirementBinding<TRequest>>? resourceBindings = null
+    IReadOnlyList<ResourceRequirementBinding<TRequest>>? resourceBindings = null,
+    IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null
 ) : IStreamHandler<TRequest, TItem> {
     /// <inheritdoc />
     public async ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) {
@@ -28,6 +29,9 @@ public sealed class StreamAuthorizationDecorator<TRequest, TItem>(
             type.GetCustomAttributes<RequireClaimAttribute>(true).ToArray(),
             type.GetCustomAttributes<RequirePolicyAttribute>(true).Select(x => x.Policy).ToArray(),
             resourceBindings?.Select(binding => binding.Resolve(request)).ToArray() ?? []) { HandlerType = type };
+        requirements = MemberPermissionBindings.Apply(
+            requirements, type.GetCustomAttributes<RequirePermissionForAttribute>(true).Count(),
+            memberPermissionBindings, request);
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
         if (error is null)
             return await inner.HandleAsync(request, ct).ConfigureAwait(false);

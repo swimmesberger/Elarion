@@ -594,6 +594,26 @@ Handler requirements are class attributes the handler-registration generator rea
 
 **`Verbs`** (constants, open vocabulary): `Read` (`"read"`), `List` (`"list"`), `Create` (`"create"`), `Update` (`"update"`), `Write` (`"write"`), `Delete` (`"delete"`), `Manage` (`"manage"`).
 
+### `[RequirePermissionFor]`
+
+- **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** handler class (`AllowMultiple`, inherited)
+- **Triggers:** a member-scoped permission: the caller needs `{resource}.{verb}` for the resource the request member's enum value names (`[PermissionResource]` on the enum member), or any one of `AnyOf`. Enforced by the authorization decorator (unary and stream) through `IPermissionChecker`; a null member or an undeclared value is satisfied only by `AnyOf`. Exported as `requires.memberPermissions` in `rpc-schema.json` and decided by `canCall` from a call's params. Build errors `ELAUTH007`–`ELAUTH010`. See [Permissions that depend on a request member](/docs/concepts/authorization#permissions-that-depend-on-a-request-member).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `member` | `string` (ctor) → `Member` | required | The request member whose value names the resource, as a compile-checked path: `nameof(Query.Kind)` or a dotted path. Its type is an enum or a nullable enum. |
+| `verb` | `string` (ctor) → `Verb` | required | The verb the permission grants on that resource; see `Verbs`. |
+| `AnyOf` | `string[]?` (init) | `null` | Permissions any one of which satisfies the requirement instead (`ElarionPermissions.Settings.Read`, or a string). |
+
+### `[PermissionResource]`
+
+- **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** enum member (single)
+- **Triggers:** names the permission resource an enum member stands for, so a `[RequirePermissionFor]` reading the enum composes `{resource}.{verb}`. Every member of such an enum needs one (`ELAUTH009`); an alias of an earlier member's value needs none.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `resource` | `string` (ctor) → `Resource` | required | The permission resource, e.g. `"properties"`. |
+
 ### `[DeclarePermission]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class or record (`AllowMultiple`, not inherited)

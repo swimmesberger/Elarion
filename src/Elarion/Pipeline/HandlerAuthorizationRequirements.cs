@@ -8,8 +8,9 @@ namespace Elarion.Pipeline;
 /// <summary>
 /// Reads the authorization requirements a handler declares (<c>[RequirePermission]</c>, <c>[RequireRole]</c>,
 /// <c>[RequireClaim]</c>, <c>[RequirePolicy]</c>, <c>[AllowAnonymous]</c>) off its concrete type, once per type, and
-/// merges the default-authentication policy in per call. Shared by <see cref="AuthorizationDecorator{TRequest,TResponse}"/>
-/// and <see cref="AuthorizationGate"/> so both always evaluate the same requirements.
+/// merges the default-authentication policy in per call. Shared by <see cref="AuthorizationDecorator{TRequest,TResponse}"/>,
+/// <see cref="StreamAuthorizationDecorator{TRequest,TItem}"/> and <see cref="AuthorizationGate"/> so all of them evaluate
+/// the same requirements.
 /// </summary>
 internal static class HandlerAuthorizationRequirements {
     // Parsed-from-attributes requirements are cached per concrete handler type; the cheap default-policy
@@ -17,7 +18,21 @@ internal static class HandlerAuthorizationRequirements {
     private static readonly ConditionalWeakTable<Type, RequirementsBox> Cache = new();
 
     public static AuthorizationRequirements Resolve(HandlerMetadata metadata, bool requireAuthenticatedByDefault) {
-        var parsed = Cache.GetValue(metadata.HandlerType, static type => new RequirementsBox(Parse(type))).Value;
+        return Resolve(metadata.HandlerType, requireAuthenticatedByDefault, out _);
+    }
+
+    /// <summary>
+    /// Resolves the requirements as <see cref="Resolve(HandlerMetadata, bool)"/> does, and how many
+    /// <c>[RequirePermissionFor]</c> the handler declares, from the same cache entry. The member-scoped permissions
+    /// themselves come from the generated bindings (they read the request); a decorator compares their count with this
+    /// one, so a handler wired without its bindings denies instead of skipping the requirement.
+    /// </summary>
+    public static AuthorizationRequirements Resolve(
+        Type handlerType, bool requireAuthenticatedByDefault, out int memberPermissionCount) {
+        var box = Cache.GetValue(handlerType, static type => new RequirementsBox(
+            Parse(type), type.GetCustomAttributes<RequirePermissionForAttribute>(true).Count()));
+        memberPermissionCount = box.MemberPermissionCount;
+        var parsed = box.Value;
         return requireAuthenticatedByDefault && !parsed.AllowAnonymous && !parsed.RequireAuthenticated
             ? parsed with { RequireAuthenticated = true }
             : parsed;
@@ -44,7 +59,8 @@ internal static class HandlerAuthorizationRequirements {
     }
 
     // ConditionalWeakTable requires a reference-type value, so the requirements struct is boxed once per type.
-    private sealed class RequirementsBox(AuthorizationRequirements value) {
+    private sealed class RequirementsBox(AuthorizationRequirements value, int memberPermissionCount) {
         public AuthorizationRequirements Value { get; } = value;
+        public int MemberPermissionCount { get; } = memberPermissionCount;
     }
 }

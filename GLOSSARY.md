@@ -163,6 +163,11 @@ The one synchronous decision whether the current caller holds a permission (`IPe
 changes what a caller holds in one place.
 _Avoid_: `HasClaim` on the permission claim type, permission service
 
+**Member-scoped permission**:
+A requirement whose permission depends on a request member (`[RequirePermissionFor]`): the member's enum value names
+the resource (`[PermissionResource]`), the handler names the verb, and `AnyOf` permissions may satisfy it instead.
+_Avoid_: dynamic permission, conditional permission, resource permission (a resource check is `[RequireResource]`)
+
 **Member visible by permission**:
 A response member marked `[VisibleWith]`: the handler fills it for everybody, and the handler pipeline answers it as
 null for a caller who does not hold the permission.
