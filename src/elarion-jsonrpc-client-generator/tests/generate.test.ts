@@ -996,6 +996,40 @@ describe('JSON-RPC client generator', () => {
     expect(generated.clientSource).toContain('"tags":{"timeout":"180s","viewAs":"refused"}')
   })
 
+  it('carries member-scoped permissions in rpcMethodInfo only for a method that declares one', async () => {
+    const schema = rpcClientTestSchema()
+    schema.methods['math.add'].requires = {
+      authenticated: true,
+      memberPermissions: [
+        {member: ['kind'], permissions: {tenant: 'tenants.read', property: 'properties.read'}, anyOf: ['settings.write', 'settings.read']},
+        {member: ['owner', 'kind'], permissions: {property: 'properties.write'}},
+      ],
+    }
+    schema.methods['user.get'].requires = {authenticated: true}
+    const generated = generateRpcClientFiles(schema)
+    const clientModule = await loadGeneratedClient(generated.clientSource) as unknown as {
+      rpcMethodInfo: Record<string, {requires: Record<string, unknown>}>
+    }
+
+    expect(clientModule.rpcMethodInfo['math.add'].requires).toEqual({
+      anonymous: false,
+      authenticated: true,
+      permissions: [],
+      roles: [],
+      memberPermissions: [
+        {member: ['kind'], permissions: {property: 'properties.read', tenant: 'tenants.read'}, anyOf: ['settings.read', 'settings.write']},
+        {member: ['owner', 'kind'], permissions: {property: 'properties.write'}, anyOf: []},
+      ],
+      serverChecks: false,
+    })
+    expect(generated.clientSource).toContain(
+      '"memberPermissions":[{"member":["kind"],"permissions":{"property":"properties.read","tenant":"tenants.read"},'
+      + '"anyOf":["settings.read","settings.write"]}')
+    expect(generated.clientSource).toContain(
+      '"user.get": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,'
+      + '"permissions":[],"roles":[],"serverChecks":false},"tags":{}},')
+  })
+
   it('types declared decisions and emits withDecisions only when a method declares one', () => {
     const generated = generateRpcClientFiles(decisionTestSchema())
     const without = generateRpcClientFiles(rpcClientTestSchema())
@@ -3760,6 +3794,110 @@ describe('client exports (ADR-0100)', () => {
     expect(server.uploads.map((upload) => upload.fileName)).toEqual(['a.xml', 'Q3.XLSX', 'named.xls', null, null])
   })
 
+  function patternSchema(): RpcSchema {
+    return {
+      methods: {
+        'properties.create': {
+          params: {
+            type: 'object',
+            properties: {
+              name: {type: 'string', maxLength: 200, minLength: 1, pattern: '^(?=[\\s\\S]*\\S)(?:[\\s\\S]*)$'},
+              code: {type: 'string', pattern: '^(?:[A-Z]{3})$'},
+              reference: {type: 'string', pattern: '^(?=[\\s\\S]*\\S)(?:[A-Z]{3})$'},
+              address: {
+                type: 'object',
+                properties: {street: {type: 'string', maxLength: 80}, maxLength: {type: 'integer', minimum: 1}},
+                required: ['street', 'maxLength'],
+              },
+              lines: {type: 'array', maxItems: 5, items: {type: 'object', properties: {amount: {type: 'number', minimum: 0}}}},
+              note: {type: ['string', 'null']},
+            },
+            required: ['name', 'code', 'reference', 'address', 'lines'],
+          },
+          result: {type: 'string'},
+        },
+        'math.ping': {
+          params: {type: 'object', properties: {}},
+          result: {type: 'string'},
+        },
+      },
+    }
+  }
+
+  it('reports a member\'s pattern anchored and a not-blank string as notBlank, apart from its pattern', () => {
+    const generated = generateRpcClientFiles(patternSchema())
+
+    expect(generated.schemasSource).toContain([
+      '    name: {',
+      '      minLength: 1,',
+      '      maxLength: 200,',
+      '      notBlank: true,',
+      '    },',
+      '    code: {',
+      '      pattern: "^(?:[A-Z]{3})$",',
+      '    },',
+      '    reference: {',
+      '      pattern: "^(?:[A-Z]{3})$",',
+      '      notBlank: true,',
+      '    },',
+    ].join('\n'))
+  })
+
+  it('reads one member\'s limits by method and dotted path with rpcLimitsOf, and {} where none are declared', async () => {
+    const generated = generateRpcClientFiles(patternSchema())
+    const block = /export const rpcLimits = [\s\S]*?\nexport function rpcLimitsOf[\s\S]*?\n}\n/.exec(generated.schemasSource)?.[0]
+    expect(block).toBeDefined()
+    const dir = mkdtempSync(join(tmpdir(), 'elarion-rpc-limits-'))
+    writeFileSync(join(dir, 'limits.mjs'), ts.transpileModule(block ?? '', {
+      compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
+    }).outputText, 'utf-8')
+    const {rpcLimitsOf} = await import(pathToFileURL(join(dir, 'limits.mjs')).href) as {
+      rpcLimitsOf: (method: string, path: string) => Record<string, unknown>
+    }
+
+    expect(rpcLimitsOf('properties.create', 'name')).toEqual({minLength: 1, maxLength: 200, notBlank: true})
+    expect(rpcLimitsOf('properties.create', 'reference')).toEqual({pattern: '^(?:[A-Z]{3})$', notBlank: true})
+    expect(rpcLimitsOf('properties.create', 'address.street')).toEqual({maxLength: 80})
+    // A member named like a keyword is a member, never a limit of its parent.
+    expect(rpcLimitsOf('properties.create', 'address')).toEqual({})
+    expect(rpcLimitsOf('properties.create', 'address.maxLength')).toEqual({minimum: 1})
+    expect(rpcLimitsOf('properties.create', 'lines')).toEqual({maxItems: 5})
+    expect(rpcLimitsOf('properties.create', 'lines.items.amount')).toEqual({minimum: 0})
+    expect(rpcLimitsOf('properties.create', 'note')).toEqual({})
+    expect(rpcLimitsOf('properties.create', 'name.maxLength')).toEqual({})
+    expect(rpcLimitsOf('properties.create', 'toString')).toEqual({})
+    expect(rpcLimitsOf('math.ping', 'name')).toEqual({})
+  })
+
+  it('type-checks rpcLimitsOf with the declared paths and any other string under NodeNext', () => {
+    const generated = generateRpcClientFiles(patternSchema())
+    const limits = /export const rpcLimits = [\s\S]*?\nexport function rpcLimitsOf[\s\S]*?\n}\n/.exec(generated.schemasSource)?.[0]
+    const usage = [
+      "import { rpcLimits, rpcLimitsOf } from './rpc-schemas.js'",
+      "import type { RpcLimitPath, RpcMemberLimits } from './rpc-schemas.js'",
+      '',
+      "const name: RpcMemberLimits = rpcLimitsOf('properties.create', 'name')",
+      "export const maxLength: number | undefined = name.maxLength",
+      "export const notBlank: boolean | undefined = rpcLimitsOf('properties.create', 'reference').notBlank",
+      "export const street: number = rpcLimits['properties.create'].address.street.maxLength",
+      "export const anyMember = (member: string) => rpcLimitsOf('properties.create', member)",
+      "const declared: RpcLimitPath<'properties.create'> = 'lines.items.amount'",
+      '// @ts-expect-error a path that declares no limit is not a declared path',
+      "const undeclared: RpcLimitPath<'properties.create'> = 'note'",
+      '// @ts-expect-error a method the schema does not have',
+      "rpcLimitsOf('properties.unknown', 'name')",
+      'void declared',
+      'void undeclared',
+      '',
+    ].join('\n')
+
+    expect(typeCheck({
+      'rpc-types.ts': generated.typesSource,
+      'rpc-schemas.ts': `import type { RpcMethods } from './rpc-types.js'\n\n${limits ?? ''}`,
+      'usage.ts': usage,
+    })).toEqual([])
+  })
+
   it('leaves the types and the client byte-identical, and emits no block for a schema without any', () => {
     const declared = generateRpcClientFiles(exportsSchema())
     const plain = exportsSchema()
@@ -3780,13 +3918,13 @@ describe('client exports (ADR-0100)', () => {
     expect(undeclared.schemasSource).not.toContain('rpcSortKeys')
     expect(undeclared.schemasSource).not.toContain('rpcMaxSortLevels')
     expect(undeclared.schemasSource).not.toContain('rpcConstants')
-    expect(undeclared.schemasSource).not.toContain('import type')
     expect(undeclared.schemasSource).toContain('statement: z.union([z.instanceof(Blob), z.string()]),')
 
     const limitFree = generateRpcClientFiles({
       methods: {'math.ping': {params: {type: 'object', properties: {name: {type: 'string'}}}, result: {type: 'string'}}},
     })
     expect(limitFree.schemasSource).not.toContain('rpcLimits')
+    expect(limitFree.schemasSource).not.toContain('import type')
     expect(limitFree.schemasSource.endsWith('export type RpcErrorDataSchemas = typeof rpcErrorDataSchemas\n')).toBe(true)
   })
 })

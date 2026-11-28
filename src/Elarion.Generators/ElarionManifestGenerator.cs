@@ -91,7 +91,9 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         var scopedRpcMethods = rpcMethods
             .Combine(ModuleProviders.CollectModules(context))
             .Combine(context.CompilationProvider)
-            .Select(static (source, ct) => ApplyErrorScopes(source.Left.Left, source.Left.Right, source.Right, ct))
+            .Combine(ModuleProviders.RootNamespace(context))
+            .Select(static (source, ct) =>
+                ApplyErrorScopes(source.Left.Left.Left, source.Left.Left.Right, source.Left.Right, source.Right, ct))
             .WithTrackingName("ManifestRpcErrorScopes");
 
         var resourceFilters = context.SyntaxProvider
@@ -258,6 +260,7 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         EquatableArray<ManifestItem<RpcMethodEmission.Model>> items,
         EquatableArray<ModuleScanner.Module> modules,
         Compilation compilation,
+        string rootNamespace,
         CancellationToken ct) {
         var models = items
             .Where(static item => item.Model is not null)
@@ -265,7 +268,8 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .ToEquatableArray();
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
         var scoped = ClientRequirementScopes.Apply(
-            ErrorContractScopes.Apply(models, modules, compilation, diagnostics.Add, ct), modules, compilation, ct);
+            ErrorContractScopes.Apply(models, modules, compilation, diagnostics.Add, ct), modules, compilation,
+            rootNamespace, ct);
 
         var result = new List<ManifestItem<RpcMethodEmission.Model>>(items.Length + 1);
         var index = 0;

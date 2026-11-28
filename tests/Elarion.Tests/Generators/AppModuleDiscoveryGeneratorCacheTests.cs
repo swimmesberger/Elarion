@@ -38,6 +38,18 @@ public sealed class AppModuleDiscoveryGeneratorCacheTests {
                 public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
                     ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("pong")));
             }
+
+            public enum RecordKind { [Elarion.Abstractions.Authorization.PermissionResource("records")] Record }
+
+            public sealed record FieldsQuery(RecordKind Kind) : IQuery;
+
+            // A member-scoped permission keeps the root-namespace input of the client metadata stage populated.
+            [Handler("app.fields")]
+            [Elarion.Abstractions.Authorization.RequirePermissionFor(nameof(FieldsQuery.Kind), "read", AnyOf = ["settings.read"])]
+            public sealed class FieldsHandler : IHandler<FieldsQuery, Result<PingResponse>> {
+                public ValueTask<Result<PingResponse>> HandleAsync(FieldsQuery request, CancellationToken ct) =>
+                    ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("fields")));
+            }
         }
         """;
 

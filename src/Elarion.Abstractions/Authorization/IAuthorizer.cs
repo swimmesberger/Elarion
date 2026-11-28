@@ -19,12 +19,16 @@ public interface IAuthorizer {
     /// <summary>
     /// Evaluates only the part of <paramref name="requirements"/> that does not depend on the request payload:
     /// the anonymous opt-out, the authentication gate, and the declared permissions, roles and claims. Named
-    /// policies, global rules and resource requirements receive the request and so are not evaluated here. Used by
+    /// policies, global rules, resource requirements and member-scoped permissions
+    /// (<see cref="AuthorizationRequirements.MemberPermissions"/>) depend on the request and so are not evaluated here. Used by
     /// transports that fail to bind a payload to decide between an authentication/authorization error and a payload
     /// error (see <c>IHandlerGate</c>); it must agree with <see cref="AuthorizeAsync"/> — a request this method
     /// denies, <see cref="AuthorizeAsync"/> denies too.
     /// </summary>
-    /// <param name="requirements">The requirements to satisfy; <see cref="AuthorizationRequirements.Resources"/> is ignored.</param>
+    /// <param name="requirements">
+    /// The requirements to satisfy; <see cref="AuthorizationRequirements.Resources"/> and
+    /// <see cref="AuthorizationRequirements.MemberPermissions"/> are ignored.
+    /// </param>
     /// <param name="ct">A cancellation token.</param>
     ValueTask<AppError?> AuthorizeGateAsync(AuthorizationRequirements requirements, CancellationToken ct);
 }

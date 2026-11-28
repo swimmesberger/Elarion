@@ -12,6 +12,11 @@ namespace Elarion.Abstractions.Authorization;
 /// <param name="Claims">Required claims.</param>
 /// <param name="Policies">Required named policy names.</param>
 /// <param name="Resources">Resolved per-resource requirements (the resource id read from the request).</param>
+/// <remarks>
+/// Member-scoped permissions travel in <see cref="MemberPermissions"/>, an <c>init</c> property rather than a positional
+/// parameter, so existing constructions keep compiling. An <see cref="IAuthorizer"/> must evaluate it like every other
+/// requirement; one that ignores it lets a member-scoped handler through unchecked.
+/// </remarks>
 public readonly record struct AuthorizationRequirements(
     bool AllowAnonymous,
     bool RequireAuthenticated,
@@ -28,8 +33,20 @@ public readonly record struct AuthorizationRequirements(
     /// </summary>
     public Type? HandlerType { get; init; }
 
+    /// <summary>
+    /// Resolved member-scoped permissions (<see cref="RequirePermissionForAttribute"/>), each satisfied by holding any
+    /// one of its <see cref="MemberPermissionRequirement.Permissions"/>; all of them must be satisfied. Per-call state,
+    /// like <see cref="Resources"/>: the permission is read from the request. An <see cref="IAuthorizer"/> evaluates
+    /// them in <see cref="IAuthorizer.AuthorizeAsync"/>; <see cref="IAuthorizer.AuthorizeGateAsync"/> ignores them,
+    /// because they depend on the payload. Never <see langword="null"/>.
+    /// </summary>
+    public IReadOnlyList<MemberPermissionRequirement> MemberPermissions {
+        get => field ?? [];
+        init;
+    }
+
     /// <summary>Whether any requirement beyond "anonymous" is present.</summary>
     public bool HasAny =>
         RequireAuthenticated || Permissions.Count > 0 || Roles.Count > 0 || Claims.Count > 0
-        || Policies.Count > 0 || Resources.Count > 0;
+        || Policies.Count > 0 || Resources.Count > 0 || MemberPermissions.Count > 0;
 }

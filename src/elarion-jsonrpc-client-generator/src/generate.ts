@@ -235,6 +235,11 @@ export function generateRpcClientFiles(
   for (const method of methods) {
     const definition = schema.methods[method]
     const requires = definition.requires ?? {}
+    const memberPermissions = (requires.memberPermissions ?? []).map((entry) => ({
+      member: [...entry.member],
+      permissions: Object.fromEntries(Object.entries(entry.permissions).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+      anyOf: [...(entry.anyOf ?? [])].sort(),
+    }))
     methodInfo[method] = {
       readOnly: definition.readOnly === true,
       idempotent: definition.idempotent === true,
@@ -243,6 +248,8 @@ export function generateRpcClientFiles(
         authenticated: requires.authenticated === true,
         permissions: [...(requires.permissions ?? [])].sort(),
         roles: [...(requires.roles ?? [])].sort(),
+        // Only a method that declares one carries the member, so every other method's entry stays byte-identical.
+        ...(memberPermissions.length > 0 ? {memberPermissions} : {}),
         serverChecks: requires.serverChecks === true,
       },
       tags: Object.fromEntries(Object.entries(definition.tags ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),

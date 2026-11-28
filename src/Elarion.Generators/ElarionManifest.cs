@@ -682,7 +682,8 @@ internal static class ElarionManifestCodec {
 
     /// <summary>
     /// Encodes an operation's client metadata as one nested blob: the three flags, then the permissions, roles and
-    /// flattened key/value tags as nested blobs of their own.
+    /// flattened key/value tags as nested blobs of their own, then — only when there are any — the member-scoped
+    /// permissions.
     /// </summary>
     public static string EncodeClientMetadata(RpcMethodEmission.ClientMetadata client) {
         var tags = new string?[client.Tags.Count * 2];
@@ -691,18 +692,62 @@ internal static class ElarionManifestCodec {
             tags[i * 2 + 1] = client.Tags[i].Value;
         }
 
-        return EncodeFields(
+        var fields = new List<string?> {
             client.AllowAnonymous ? "1" : "0",
             client.RequiresAuthentication ? "1" : "0",
             client.HasServerChecks ? "1" : "0",
             EncodeFields(client.Permissions.ToArray()),
             EncodeFields(client.Roles.ToArray()),
-            EncodeFields(tags));
+            EncodeFields(tags)
+        };
+        // The member-scoped permissions ride in a seventh field only when there are any, so a manifest without them
+        // stays byte-identical and readable by a generator that predates them.
+        if (!client.MemberPermissions.IsEmpty)
+            fields.Add(EncodeFields(client.MemberPermissions.Select(EncodeMemberPermission).ToArray()));
+
+        return EncodeFields(fields.ToArray());
+    }
+
+    // One member-scoped permission: the member path, the flattened enum member/permission pairs, the AnyOf expressions.
+    private static string? EncodeMemberPermission(RpcMethodEmission.ClientMemberPermission permission) {
+        var values = new string?[permission.Values.Count * 2];
+        for (var i = 0; i < permission.Values.Count; i++) {
+            values[i * 2] = permission.Values[i].EnumMember;
+            values[i * 2 + 1] = permission.Values[i].Permission;
+        }
+
+        return EncodeFields(permission.Member, EncodeFields(values), EncodeFields(permission.AnyOf.ToArray()));
+    }
+
+    private static bool TryDecodeMemberPermissions(string value,
+        out EquatableArray<RpcMethodEmission.ClientMemberPermission> permissions) {
+        permissions = EquatableArray<RpcMethodEmission.ClientMemberPermission>.Empty;
+        if (!TryDecodeFields(value, out var entries))
+            return false;
+
+        var result = new List<RpcMethodEmission.ClientMemberPermission>(entries.Count);
+        foreach (var entry in entries) {
+            if (entry is null || !TryDecodeFields(entry, out var fields) || fields.Count != 3 ||
+                fields[0] is null || fields[1] is null || fields[2] is null ||
+                !TryDecodeFields(fields[1]!, out var values) || values.Count % 2 != 0 || values.Any(static v => v is null) ||
+                !TryDecodeFields(fields[2]!, out var anyOf) || anyOf.Any(static a => a is null))
+                return false;
+
+            var decodedValues = new List<MemberPermissionDiscovery.PermissionValue>(values.Count / 2);
+            for (var i = 0; i < values.Count; i += 2)
+                decodedValues.Add(new MemberPermissionDiscovery.PermissionValue(values[i]!, values[i + 1]!));
+
+            result.Add(new RpcMethodEmission.ClientMemberPermission(
+                fields[0]!, decodedValues.ToEquatableArray(), anyOf.Select(static a => a!).ToEquatableArray()));
+        }
+
+        permissions = result.ToEquatableArray();
+        return true;
     }
 
     public static bool TryDecodeClientMetadata(string value, out RpcMethodEmission.ClientMetadata? client) {
         client = null;
-        if (!TryDecodeFields(value, out var fields) || fields.Count != 6 ||
+        if (!TryDecodeFields(value, out var fields) || fields.Count is not (6 or 7) ||
             fields[3] is null || fields[4] is null || fields[5] is null ||
             !TryDecodeFields(fields[3]!, out var permissions) || permissions.Any(static p => p is null) ||
             !TryDecodeFields(fields[4]!, out var roles) || roles.Any(static r => r is null) ||
@@ -716,13 +761,18 @@ internal static class ElarionManifestCodec {
         for (var i = 0; i < tags.Count; i += 2)
             decodedTags.Add(new RpcMethodEmission.ClientTag(tags[i]!, tags[i + 1]!));
 
+        var memberPermissions = EquatableArray<RpcMethodEmission.ClientMemberPermission>.Empty;
+        if (fields.Count == 7 && (fields[6] is null || !TryDecodeMemberPermissions(fields[6]!, out memberPermissions)))
+            return false;
+
         client = new RpcMethodEmission.ClientMetadata(
             fields[0] == "1",
             fields[1] == "1",
             permissions.Select(static p => p!).ToEquatableArray(),
             roles.Select(static r => r!).ToEquatableArray(),
             fields[2] == "1",
-            decodedTags.ToEquatableArray());
+            decodedTags.ToEquatableArray(),
+            memberPermissions);
         return true;
     }
 

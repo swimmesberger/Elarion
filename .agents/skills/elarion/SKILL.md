@@ -379,7 +379,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   property per case, or System.Text.Json cannot deserialize it; no `ElarionFile` inside a union.
 - **Authorization sits on the handler.** `[RequirePermission("resource", "verb")]`,
   `[RequireRole]`, `[RequirePolicy]`, `[FeatureGate]` — class-level, enforced identically on every
-  transport. A `[FeatureGate]` name must be a declared flag: `[FeatureFlag]` on an `IFeatureFlagResolver`
+  transport. When the permission depends on a request member (one handler serving several record kinds), use
+  `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [...])]` with `[PermissionResource("…")]` on each enum
+  member — never an unguarded handler that checks inside. A `[FeatureGate]` name must be a declared flag: `[FeatureFlag]` on an `IFeatureFlagResolver`
   class (code-defined) or `[BackendFeatureFlag]` (owned by the host's backend), with `ExposeToClient` for the
   session snapshot — there is no `[ClientFeatures]`. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
   `ConfigureEndpointGroup`), never the business gate. A cross-cutting rule that keys off a handler marker is an
@@ -391,9 +393,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `[RequireResource(..., DenyAs = ResourceDenial.NotFound)]` — never a hand-copied visibility predicate per table.
 - **The UI reads requirements from the contract.** The schema exports each method's `requires`, `readOnly` and
   `[ClientTag]` hints; gate actions with `canCall(rpcMethodInfo[method], capabilities)` instead of repeating
-  permission names at call sites.
-- **Values the client needs are declared, never copied** (ADR-0100). Show limits from `rpcLimits` (it mirrors the
-  DataAnnotations); declare an upload's size and types with `[UploadLimits]` on the `UploadedFile` member (the pipeline
+  permission names at call sites (pass `{ params }` for a member-scoped permission).
+- **Values the client needs are declared, never copied** (ADR-0100). Show limits from `rpcLimits` or, by member path,
+  `rpcLimitsOf(method, path)` (it mirrors the DataAnnotations, pattern and not-blank included); declare an upload's size and types with `[UploadLimits]` on the `UploadedFile` member (the pipeline
   enforces them, the client checks before uploading); declare a list's quick filters as `[RequestPreset]` static
   readonly fields of the handler and count with the same field; export shared values with `[ClientConstants]` on a
   static class of the module. Never hand-write `UPLOAD_LIMIT = 50` in the frontend.

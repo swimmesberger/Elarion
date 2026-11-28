@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-11-28
+
+* **Creation**: proposed [ADR-0121](decisions/0121-member-scoped-permissions.md), member-scoped permissions ([RequirePermissionFor] with [PermissionResource] on the enum, enforced in the pipeline, exported as requires.memberPermissions and decided by canCall from params) and rpcLimitsOf with pattern and notBlank limits, built with [spec 0008](../specs/0008-member-scoped-permissions.md) and its plan; the [glossary](../GLOSSARY.md) gains *member-scoped permission*
+
 ## 2026-11-27
 
 * **Update**: [ADR-0113](decisions/0113-carddav-address-books.md) gains a second amendment of 2026-11-27: live-only applications need no store, a PROPFIND naming address-data carries the cards, live sources may give a property list, and a missing Depth stays depth 1; spec 0007 gains FR-043–FR-046

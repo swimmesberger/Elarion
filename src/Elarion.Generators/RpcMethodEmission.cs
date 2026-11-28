@@ -80,11 +80,24 @@ internal static class RpcMethodEmission {
         EquatableArray<string> Permissions,
         EquatableArray<string> Roles,
         bool HasServerChecks,
-        EquatableArray<ClientTag> Tags) {
+        EquatableArray<ClientTag> Tags,
+        // [RequirePermissionFor], in declaration order (ADR-0121).
+        EquatableArray<ClientMemberPermission> MemberPermissions = default) {
         public bool IsEmpty =>
             !AllowAnonymous && !RequiresAuthentication && Permissions.IsEmpty && Roles.IsEmpty && !HasServerChecks
-            && Tags.IsEmpty;
+            && Tags.IsEmpty && MemberPermissions.IsEmpty;
     }
+
+    /// <summary>
+    /// One <c>[RequirePermissionFor]</c> as a client may know it (<c>ClientMemberPermission</c> at run time): the CLR
+    /// member path, the permission of each enum member by its CLR name, and the <c>AnyOf</c> permissions as C#
+    /// expressions — a literal, or a reference to the generated catalog (<see cref="MemberPermissionDiscovery.CatalogPlaceholder"/>
+    /// until <see cref="ClientRequirementScopes"/> resolves it for the current compilation).
+    /// </summary>
+    public sealed record ClientMemberPermission(
+        string Member,
+        EquatableArray<MemberPermissionDiscovery.PermissionValue> Values,
+        EquatableArray<string> AnyOf);
 
     public sealed record Model(
         string MethodName,
@@ -134,6 +147,9 @@ internal static class RpcMethodEmission {
             members.Add($"Permissions = new string[] {{ {string.Join(", ", client.Permissions.Select(Literal))} }}");
         if (!client.Roles.IsEmpty)
             members.Add($"Roles = new string[] {{ {string.Join(", ", client.Roles.Select(Literal))} }}");
+        if (!client.MemberPermissions.IsEmpty)
+            members.Add("MemberPermissions = new global::Elarion.Abstractions.Dispatch.ClientMemberPermission[] { "
+                        + string.Join(", ", client.MemberPermissions.Select(MemberPermissionExpression)) + " }");
         if (client.HasServerChecks) members.Add("HasServerChecks = true");
         if (!client.Tags.IsEmpty)
             members.Add("Tags = new global::System.Collections.Generic.Dictionary<string, string> { "
@@ -141,6 +157,16 @@ internal static class RpcMethodEmission {
                         + " }");
 
         return $"new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata {{ {string.Join(", ", members)} }}";
+    }
+
+    private static string MemberPermissionExpression(ClientMemberPermission permission) {
+        var values = string.Join(", ",
+            permission.Values.Select(static v => $"[{Literal(v.EnumMember)}] = {Literal(v.Permission)}"));
+        return "new global::Elarion.Abstractions.Dispatch.ClientMemberPermission { "
+               + $"Member = {Literal(permission.Member)}, "
+               + $"Permissions = new global::System.Collections.Generic.Dictionary<string, string> {{ {values} }}"
+               + (permission.AnyOf.IsEmpty ? "" : $", AnyOf = new string[] {{ {string.Join(", ", permission.AnyOf)} }}")
+               + " }";
     }
 
     private const string AllowAnonymousAttributeName = "Elarion.Abstractions.Authorization.AllowAnonymousAttribute";
@@ -158,9 +184,10 @@ internal static class RpcMethodEmission {
     /// <summary>
     /// Reads the client metadata a handler declares itself (its own and its base types' attributes, which are all
     /// <c>Inherited = true</c>, matching the runtime authorization decorator). Authentication required by an
-    /// <c>[ElarionAuthorizationDefaults]</c> in scope is merged in a second stage (<see cref="ClientRequirementScopes"/>).
+    /// <c>[ElarionAuthorizationDefaults]</c> in scope is merged in a second stage (<see cref="ClientRequirementScopes"/>),
+    /// which also resolves the catalog references of member-scoped permissions.
     /// </summary>
-    public static ClientMetadata ReadClientMetadata(INamedTypeSymbol type) {
+    public static ClientMetadata ReadClientMetadata(INamedTypeSymbol type, ITypeSymbol requestType, Compilation compilation) {
         var allowAnonymous = false;
         var hasServerChecks = false;
         var permissions = new SortedSet<string>(StringComparer.Ordinal);
@@ -206,13 +233,19 @@ internal static class RpcMethodEmission {
             return new ClientMetadata(true, false, EquatableArray<string>.Empty, EquatableArray<string>.Empty, false,
                 sortedTags);
 
+        // Read by the code the handler registration generator binds them with, which reports what does not resolve; a
+        // declaration left out here is a build error there.
+        var memberPermissions = MemberPermissionDiscovery.Read(type, requestType, compilation, null)
+            .Select(static requirement => new ClientMemberPermission(requirement.Member, requirement.Values, requirement.AnyOf))
+            .ToEquatableArray();
         return new ClientMetadata(
             false,
-            permissions.Count > 0 || roles.Count > 0 || hasServerChecks,
+            permissions.Count > 0 || roles.Count > 0 || hasServerChecks || !memberPermissions.IsEmpty,
             permissions.ToEquatableArray(),
             roles.ToEquatableArray(),
             hasServerChecks,
-            sortedTags);
+            sortedTags,
+            memberPermissions);
     }
 
     private static string ErrorsExpression(Model entry) {
@@ -349,7 +382,7 @@ internal static class RpcMethodEmission {
             isIdempotent,
             errors,
             ModuleScanner.BuildMetadataName(type),
-            ReadClientMetadata(type));
+            ReadClientMetadata(type, requestType, compilation));
         return true;
     }
 

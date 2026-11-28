@@ -116,3 +116,4 @@
 * [ADR-0113](0113-carddav-address-books.md) - CardDAV — published address books on the WebDAV core, stored as vCard 3.0 and converted on request
 * [ADR-0114](0114-contact-groups.md) - Contact groups — a group kind and members in the contact model, Apple's form in vCard 3.0 and KIND:group in 4.0
 * [ADR-0120](0120-offset-pages-and-multi-key-sorts.md) - Offset pages have their own envelope (`OffsetPage<T>`, required total, no cursors), and a sort may combine several keys
+* [ADR-0121](0121-member-scoped-permissions.md) - A handler may require the permission an enum request member names (`[RequirePermissionFor]`), enforced by the pipeline, exported and decided by `canCall` from params; `rpcLimitsOf` reads one member's limits (proposed)

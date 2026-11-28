@@ -43,6 +43,7 @@ public sealed class CreateTenant(AppDbContext db)
 |---|---|
 | `[RequireClaim(type, values…)]` | A claim of `type`. With values, at least one must match (**OR**); with none, the claim must merely be present. The general form. |
 | `[RequirePermission("x", Verbs.Read)]` | Sugar for `[RequireClaim(PermissionClaimType, "x.read")]` — the composed `{resource}.{verb}` claim over the configured permission claim type (default `"permission"`). The common case. |
+| `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read)]` | The `{resource}.{verb}` permission of the resource a request member's enum value names, or one of `AnyOf` — see [permissions that depend on a request member](#permissions-that-depend-on-a-request-member). |
 | `[RequireRole("Admin")]` | Role membership (`ICurrentUser.IsInRole`). |
 | `[RequirePolicy("AtLeast21")]` | A named [`IAuthorizationPolicy`](#named-policies) — custom logic over the user and the request. |
 | `[AllowAnonymous]` | Nothing — the handler is public (see [secure-by-default](#secure-by-default)). |
@@ -53,7 +54,7 @@ public sealed class CreateTenant(AppDbContext db)
   requires both.
 - **Multiple of the same kind combine with AND.** Two `[RequirePermission]` requires both permissions.
 - **OR lives inside a single `[RequireClaim]`'s value list.** `[RequireClaim("scope", "read", "write")]`
-  passes if the user has either.
+  passes if the user has either. A `[RequirePermissionFor]` names its alternatives in `AnyOf`.
 - **`[AllowAnonymous]` wins** over any `Require*`.
 
 ## Authenticated, forbidden, unauthorized
@@ -442,6 +443,60 @@ public sealed record CommentAccess(ICurrentUser User, IPermissionChecker Permiss
 
 `[DeclarePermission]` joins the owning module's catalog exactly like `[RequirePermission]` (same `ElarionPermissions`
 accessors, same `IPermissionCatalog` entries, cross-assembly through the manifest) and has no runtime effect.
+
+## Permissions that depend on a request member
+
+One operation sometimes serves several kinds of record, each with its own permission: a list of custom fields, notes
+or documents whose request names the record kind. The caller needs the read permission of the kind it asks for —
+`properties.read` for properties, `tenants.read` for tenants — or a permission that covers every kind. Declare it
+instead of checking inside the handler: the enum names the resource of each value, the handler names the member and
+the verb.
+
+```csharp
+public enum RecordKind {
+    [PermissionResource("properties")] Property,
+    [PermissionResource("tenants")] Tenant
+}
+
+[Handler("customFields.list")]
+[RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [ElarionPermissions.Settings.Read])]
+public sealed class ListCustomFields(AppDbContext db)
+    : IHandler<ListCustomFields.Query, Result<IReadOnlyList<CustomField>>> {
+    public sealed record Query(RecordKind Kind) : IQuery;
+    …
+}
+```
+
+A caller holding `tenants.read` may list the tenant fields; one holding only `properties.read` gets `Forbidden` for
+them; a `settings.read` holder may list every kind. An unauthenticated caller gets `Unauthorized`, as with every
+requirement. The decision is [`IPermissionChecker`](#checking-a-permission-in-code)'s, so a host's "administrators hold
+everything" applies here too.
+
+- **The member is referenced, never computed** (ADR-0012): `nameof(Query.Kind)`, or a dotted path to a nested member
+  (`nameof(Query.Owner) + "." + nameof(Owner.Kind)`). The generator emits a typed accessor with a `switch` over the enum,
+  so the check uses no reflection.
+- **Fail closed.** A null member, a null member on the way to it, or a value the enum does not declare is satisfied only
+  by an `AnyOf` permission.
+- **It combines with AND**, like every requirement: `[RequirePermission("notes", Verbs.Read)]` next to it requires
+  both, and so do two `[RequirePermissionFor]`.
+- **The verb belongs to the handler, the resource to the enum**, so one `RecordKind` serves `notes.list`
+  (`Verbs.Read`) and `notes.create` (`Verbs.Write`).
+- **Build errors, not silent gaps:** a path that does not resolve is `ELAUTH007`, a member that is not an enum (or a
+  nullable enum) `ELAUTH008`, an enum value without `[PermissionResource]` `ELAUTH009` — so a new kind cannot reach the
+  handler without a decision about its permission — and an argument the generator cannot read `ELAUTH010`.
+  `ElarionPermissions.Resource.Verb` in `AnyOf` is read even though another generator emits it.
+- **Streams too.** A stream handler with `[RequirePermissionFor]` is refused before the stream starts.
+
+The schema exports the requirement in the method's `requires` (`memberPermissions`, with the member and each value in
+their wire form), and `canCall` decides it from the call's params — see
+[method requirements](/docs/capabilities/transports/typescript-client#method-requirements-and-ui-gating). The mapped
+permissions join the catalog only through a handler that requires them; declare one no handler requires with
+[`[DeclarePermission]`](#permissions-no-handler-requires).
+
+A custom `IAuthorizer` evaluates the resolved requirements in `AuthorizationRequirements.MemberPermissions`, as it
+evaluates `Resources`; one that ignores them lets these handlers through. `ClaimsAuthorizer`, and every authorizer that
+wraps it, evaluates them after the declared permissions, roles and claims. `AuthorizeGateAsync` does not: they read the
+payload.
 
 ## Checking a permission in code
 

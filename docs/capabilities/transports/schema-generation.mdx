@@ -29,8 +29,9 @@ block is omitted for a method that declares none.
 ```
 
 A method also says what a client may know **before** calling it, each member omitted when empty: `requires` — either
-`anonymous`, or `authenticated` with the `permissions` and `roles` the handler requires (all of them) and
-`serverChecks` for a policy, claim or resource requirement only the server can evaluate; `readOnly` for an `IQuery`
+`anonymous`, or `authenticated` with the `permissions` and `roles` the handler requires (all of them), the
+`memberPermissions` a client decides from a call's params (below), and `serverChecks` for a policy, claim or resource
+requirement only the server can evaluate; `readOnly` for an `IQuery`
 request; and `tags`, the handler's [`[ClientTag]`](/docs/reference/attributes#clienttag) hints. They are computed at
 compile time from the same declarations the authorization decorator enforces (an `[ElarionAuthorizationDefaults]`
 in scope sets `authenticated`), and the generated client exposes them as
@@ -44,6 +45,24 @@ block lists.
   "result": { "…": "…" },
   "requires": { "authenticated": true, "permissions": ["invoices.approve"], "serverChecks": true },
   "tags": { "timeout": "60s" }
+}
+```
+
+A [member-scoped permission](/docs/concepts/authorization#permissions-that-depend-on-a-request-member)
+(`[RequirePermissionFor]`) is exported as one `memberPermissions` entry: `member`, the params member as one wire name per
+segment; `permissions`, each enum value's wire form mapped to the permission it requires, in ordinal order; and `anyOf`,
+the permissions that satisfy it instead (omitted when there are none). The wire names come from the serializer options,
+so a `[JsonPropertyName]` or a renamed enum value is exported as the client sends it. A member the wire does not carry
+(`[JsonIgnore]`) cannot be read from params and is exported as `serverChecks: true` instead.
+
+```json
+"customFields.list": {
+  "requires": {
+    "authenticated": true,
+    "memberPermissions": [
+      { "member": ["kind"], "permissions": { "property": "properties.read", "tenant": "tenants.read" }, "anyOf": ["settings.read"] }
+    ]
+  }
 }
 ```
 

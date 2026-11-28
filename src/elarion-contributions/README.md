@@ -222,7 +222,10 @@ export class ExtensionSlotDirective<TItem> {
 - **`canCall(method, capabilities)`** gates an action by an RPC method's exported requirements (an entry of the
   generated `rpcMethodInfo`): `anonymous` always passes; otherwise a signed-out caller (from `capabilities.user` or
   the `authenticated` option) is refused, then every permission and role must be held. It names the first unmet
-  requirement and flags `serverChecks` the client cannot evaluate.
+  requirement and flags `serverChecks` the client cannot evaluate. A member-scoped permission
+  (`[RequirePermissionFor]` on the server) is decided from the call's params (`canCall(info, caps, {params})`):
+  the permission the member's value maps to, or one of its `anyOf`; without params only what holds for every value is
+  allowed, and a refusal says `reason: 'params'` with the member.
 
 ## Capabilities that change at runtime
 

@@ -41,6 +41,7 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendHandlerMetadataField(sb, handler);
         AppendAppliesToFields(sb, handler);
         AppendResourceBindingsField(sb, handler);
+        AppendMemberPermissionBindingsField(sb, handler);
         AppendRegistrationMethod(sb, handler);
         AppendBuildPipelineMethods(sb, handler);
         AppendVisibilityMembers(sb, handler);
@@ -511,6 +512,42 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine("        };");
     }
 
+    private static void AppendMemberPermissionBindingsField(StringBuilder sb, HandlerInfo handler) {
+        if (handler.MemberPermissions.IsEmpty)
+            return;
+
+        // ADR-0121: each [RequirePermissionFor] reads its member through a generated typed accessor and maps the value
+        // with a switch — no reflection and no boxing at run time. An undeclared value (or a null) maps to null, which
+        // only an AnyOf permission satisfies.
+        var bindingType =
+            $"global::Elarion.Abstractions.Authorization.MemberPermissionBinding<{handler.RequestFqn}>";
+        sb.AppendLine(
+            $"    private static readonly global::System.Collections.Generic.IReadOnlyList<{bindingType}> __memberPermissionBindings =");
+        sb.AppendLine($"        new {bindingType}[]");
+        sb.AppendLine("        {");
+        foreach (var requirement in handler.MemberPermissions)
+            AppendMemberPermissionBinding(sb, requirement, "            ", "new");
+
+        sb.AppendLine("        };");
+    }
+
+    // One `new(member, static __r => … switch { … }, anyOf)` binding; shared with the stream generator.
+    internal static void AppendMemberPermissionBinding(
+        StringBuilder sb, MemberPermissionDiscovery.Requirement requirement, string indent, string constructor) {
+        sb.AppendLine($"{indent}{constructor}(");
+        sb.AppendLine($"{indent}    {FormatStringLiteral(requirement.Member)},");
+        sb.AppendLine($"{indent}    static __r => {requirement.Access} switch");
+        sb.AppendLine($"{indent}    {{");
+        foreach (var value in requirement.Values)
+            sb.AppendLine(
+                $"{indent}        {requirement.EnumTypeFqn}.{EscapeIdentifier(value.EnumMember)} => {FormatStringLiteral(value.Permission)},");
+
+        sb.AppendLine($"{indent}        _ => null");
+        sb.AppendLine(requirement.AnyOf.IsEmpty
+            ? $"{indent}    }}),"
+            : $"{indent}    }}, new string[] {{ {string.Join(", ", requirement.AnyOf)} }}),");
+    }
+
     private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler) {
         if (!handler.HasAuthorization)
             return;
@@ -531,6 +568,12 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.Append(",");
             sb.AppendLine();
             sb.Append("                    resourceBindings: __resourceBindings");
+        }
+
+        if (!handler.MemberPermissions.IsEmpty) {
+            sb.Append(",");
+            sb.AppendLine();
+            sb.Append("                    memberPermissionBindings: __memberPermissionBindings");
         }
 
         sb.AppendLine(");");

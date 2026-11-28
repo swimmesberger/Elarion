@@ -610,6 +610,7 @@ handler's own declarations, so the UI never repeats them:
 | `requires.anonymous` | `[AllowAnonymous]` |
 | `requires.authenticated` | any requirement, or an `[ElarionAuthorizationDefaults]` in scope |
 | `requires.permissions` / `requires.roles` | `[RequirePermission]` / `[RequireRole]` (all required) |
+| `requires.memberPermissions` | `[RequirePermissionFor]` (all required; present only on a method that declares one) — decided from the call's params |
 | `requires.serverChecks` | `[RequirePolicy]`, `[RequireClaim]` or `[RequireResource]` — only the server can tell |
 | `readOnly` | the request is an `IQuery` |
 | `idempotent` | `[Idempotent]` |
@@ -628,7 +629,24 @@ const decision = canCall(rpcMethodInfo['invoices.approve'], capabilities)   // t
 
 `canCall` returns `{ allowed: false, reason, missing? }` for the first unmet requirement (`unauthenticated`,
 `permission`, `role`), or `{ allowed: true, serverChecks }`. Like a contribution's `when`, it is a UX projection:
-the server authorizes every call. The same map answers other per-method questions — `rpcMethodInfo[m].tags.timeout`
+the server authorizes every call.
+
+A [member-scoped permission](/docs/concepts/authorization#permissions-that-depend-on-a-request-member) depends on the
+call: pass its params, and `canCall` reads the member and requires the permission its value maps to, or one of the
+`anyOf` permissions. Without params it stays conservative — allowed only when the caller holds an `anyOf` permission or
+the permission of every value — and refuses with `{ allowed: false, reason: 'params', member }`:
+
+```tsx
+// Show the custom-fields tab of a tenant only to callers who may list the tenant's fields.
+const fields = canCall(rpcMethodInfo['customFields.list'], capabilities, { params: { kind: 'tenant' } })
+{fields.allowed && <CustomFieldsTab kind="tenant" />}
+
+// Without params: true for a settings.read holder, or for one holding every kind's read permission.
+const anyKind = canCall(rpcMethodInfo['customFields.list'], capabilities).allowed
+```
+
+A value that maps to no permission, or a member missing from the params, refuses with `reason: 'params'` too; a value
+whose permission the caller lacks names it (`reason: 'permission', missing: 'tenants.read'`). The same map answers other per-method questions — `rpcMethodInfo[m].tags.timeout`
 for a slow operation's client timeout, `readOnly` for which actions a read-only session may still use.
 
 ## Limits, presets, sort keys and constants
@@ -640,7 +658,7 @@ instead of copying them. Each is emitted only when the schema has an entry for i
 
 | Export | What it holds | Declared by |
 | --- | --- | --- |
-| `rpcLimits` | Every params member's limits by method and member path, as literal types: `minLength`, `maxLength`, `minimum`, `exclusiveMinimum`, `maximum`, `exclusiveMaximum`, `minItems`, `maxItems`, and an upload member's `maxBytes`, `contentTypes` and `fileExtensions`. A nested member is reached through its parent, a list's elements through `items`. | The DataAnnotations the schema already exports, and [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) |
+| `rpcLimits` | Every params member's limits by method and member path, as literal types: `minLength`, `maxLength`, `minimum`, `exclusiveMinimum`, `maximum`, `exclusiveMaximum`, `minItems`, `maxItems`, `pattern` (anchored, as the server matches it), `notBlank: true` for a string the server refuses when empty or blank (`[Required]`), and an upload member's `maxBytes`, `contentTypes` and `fileExtensions`. A nested member is reached through its parent, a list's elements through `items`. `rpcLimitsOf(method, path)` reads one member's. | The DataAnnotations the schema already exports, and [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) |
 | `rpcPresets` | Named request values per method, each typed as the method's params. | [`[RequestPreset]`](/docs/reference/attributes#requestpreset) on the handler |
 | `rpcSortKeys` | The keys the handler's sort map allows, in declaration order, with the direction a bare key applies and which one is the default. | The handler's [`SortMap`](/docs/capabilities/pagination#offset-pagination) |
 | `rpcMaxSortLevels` | How many of those keys one sort may combine (`+city,-name`), per method in `rpcSortKeys`. | The same `SortMap` (`MaxLevels`) |
@@ -663,6 +681,31 @@ const maxSortLevels = rpcMaxSortLevels['invoices.list']
 
 const currencies = rpcConstants.billing.currencies   // readonly ["EUR", "CHF"]
 ```
+
+A form field reads its limits from the contract instead of repeating them. `rpcLimitsOf(method, path)` returns one
+params member's limits for a dotted path (`items` for a list's elements) as an `RpcMemberLimits` — every key optional,
+present only when declared — and `{}` when the member, the path or the method declares none. The path is typed with the
+declared paths for completion and accepts any other string, so a generic field component can ask for whatever member it
+renders:
+
+```tsx
+import { rpcLimitsOf, type RpcLimitPath } from './generated/rpc-schemas'
+import type { RpcMethod } from './generated/rpc-client'
+
+// [StringLength(200, MinimumLength = 1)] [Required] string Name on the request:
+const name = rpcLimitsOf('properties.create', 'name')   // { minLength: 1, maxLength: 200, notBlank: true }
+<input maxLength={name.maxLength} minLength={name.minLength} required={name.notBlank} />
+
+function TextField<M extends RpcMethod>(props: { method: M; member: RpcLimitPath<M> | (string & {}) }) {
+  const limits = rpcLimitsOf(props.method, props.member)
+  …
+}
+```
+
+`pattern` is the regular expression the whole value must match, in ECMAScript syntax: test it with
+`new RegExp(limits.pattern, 'u')`. It is not guaranteed to be valid in an HTML `pattern` attribute, which compiles with
+the `v` flag. The params schemas already enforce every limit; `rpcLimitsOf` is for showing them (a counter, a hint,
+`maxLength` on the input).
 
 A preset carries the members the server needs to see that request: every required member, and every other member
 whose value differs from the request's default — `null` where the preset clears a default. Spread it into the params

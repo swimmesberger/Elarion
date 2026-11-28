@@ -7,6 +7,7 @@ export interface RpcMethodInfoLiteral {
     authenticated: boolean
     permissions: string[]
     roles: string[]
+    memberPermissions?: { member: string[]; permissions: Record<string, string>; anyOf: string[] }[]
     serverChecks: boolean
   }
   tags: Record<string, string>
@@ -204,15 +205,28 @@ export function generateRpcClientSource(options: GenerateRpcClientSourceOptions)
     `const rpcIdempotentMethods: ReadonlySet<RpcMethod> = new Set(${JSON.stringify(options.idempotentMethods)})`,
     '',
     '/**',
+    ' * One member-scoped permission ([RequirePermissionFor]): the params member (one wire name per segment) whose value',
+    ' * names the resource, the permission each value requires by its wire form, and the permissions any one of which',
+    ' * satisfies it instead. canCall from @swimmesberger/elarion-contributions decides it from a call\'s params.',
+    ' */',
+    'export interface RpcMemberPermission {',
+    '  readonly member: readonly string[]',
+    '  readonly permissions: Readonly<Record<string, string>>',
+    '  readonly anyOf: readonly string[]',
+    '}',
+    '',
+    '/**',
     ' * What a caller needs, as far as a client can tell: `anonymous` (any caller), or `authenticated` with every',
-    ' * permission and role listed. `serverChecks` marks requirements only the server evaluates (a policy, claim or',
-    ' * resource check), so an allowed-looking call may still be refused.',
+    ' * permission and role listed and every member-scoped permission satisfied (present only on a method that declares',
+    ' * one). `serverChecks` marks requirements only the server evaluates (a policy, claim or resource check), so an',
+    ' * allowed-looking call may still be refused.',
     ' */',
     'export interface RpcMethodRequirements {',
     '  readonly anonymous: boolean',
     '  readonly authenticated: boolean',
     '  readonly permissions: readonly string[]',
     '  readonly roles: readonly string[]',
+    '  readonly memberPermissions?: readonly RpcMemberPermission[]',
     '  readonly serverChecks: boolean',
     '}',
     '',

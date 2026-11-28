@@ -8,7 +8,8 @@ namespace Elarion.Abstractions.Dispatch;
 /// </summary>
 /// <remarks>
 /// It is a UX projection of the handler's declarations, never enforcement: the authorization decorator decides every
-/// call. A declared requirement the client cannot evaluate — a named policy, a claim, a resource check — shows up only
+/// call. A member-scoped permission (<see cref="MemberPermissions"/>) is evaluable when the client has the call's params.
+/// A declared requirement the client cannot evaluate — a named policy, a claim, a resource check — shows up only
 /// as <see cref="HasServerChecks"/>. What the handler does not declare is invisible here: an
 /// <c>IGlobalAuthorizationRule</c>, a feature gate, or a business rule can still refuse a call this metadata allows.
 /// </remarks>
@@ -31,6 +32,13 @@ public sealed record HandlerClientMetadata {
     public IReadOnlyList<string> Roles { get; init; } = [];
 
     /// <summary>
+    /// The member-scoped permissions the handler requires, all of them (<c>[RequirePermissionFor]</c>), in declaration
+    /// order. A client decides each from the call's params; the schema export turns the member path and the enum member
+    /// names into their wire forms.
+    /// </summary>
+    public IReadOnlyList<ClientMemberPermission> MemberPermissions { get; init; } = [];
+
+    /// <summary>
     /// The handler declares a requirement only the server can evaluate: <c>[RequirePolicy]</c>,
     /// <c>[RequireClaim]</c> or <c>[RequireResource]</c>. A client treats the operation as possibly refused. Global
     /// authorization rules are not declarations of the handler and never set it.
@@ -40,3 +48,4 @@ public sealed record HandlerClientMetadata {
     /// <summary>The operation's <see cref="ClientTagAttribute"/> hints by key.</summary>
     public IReadOnlyDictionary<string, string> Tags { get; init; } = NoTags;
 }
+

@@ -81,6 +81,62 @@ describe("canCall", () => {
   it("allows a method that declares nothing", () => {
     expect(canCall({}, capabilities({}))).toEqual({allowed: true, serverChecks: false})
   })
+
+  describe("member-scoped permissions", () => {
+    // As rpcMethodInfo carries [RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [settings.read])].
+    const listCustomFields = {
+      requires: {
+        anonymous: false,
+        authenticated: true,
+        permissions: [],
+        roles: [],
+        memberPermissions: [
+          {member: ["kind"], permissions: {property: "properties.read", tenant: "tenants.read"}, anyOf: ["settings.read"]},
+        ],
+        serverChecks: false,
+      },
+    }
+
+    it("decides from the params: the permission the member's value maps to", () => {
+      const caller = capabilities({permissions: ["tenants.read"]})
+      expect(canCall(listCustomFields, caller, {params: {kind: "tenant"}})).toEqual({allowed: true, serverChecks: false})
+      expect(canCall(listCustomFields, caller, {params: {kind: "property"}}))
+        .toEqual({allowed: false, reason: "permission", missing: "properties.read"})
+    })
+
+    it("allows any value to a caller holding an anyOf permission, with or without params", () => {
+      const caller = capabilities({permissions: ["settings.read"]})
+      expect(canCall(listCustomFields, caller, {params: {kind: "property"}})).toEqual({allowed: true, serverChecks: false})
+      expect(canCall(listCustomFields, caller)).toEqual({allowed: true, serverChecks: false})
+    })
+
+    it("stays conservative without params: allowed only when every value's permission is held", () => {
+      expect(canCall(listCustomFields, capabilities({permissions: ["properties.read"]})))
+        .toEqual({allowed: false, reason: "params", member: "kind"})
+      expect(canCall(listCustomFields, capabilities({permissions: ["properties.read", "tenants.read"]})))
+        .toEqual({allowed: true, serverChecks: false})
+    })
+
+    it("refuses a value that maps to no permission, a missing member and an inherited key", () => {
+      const caller = capabilities({permissions: ["properties.read", "tenants.read"]})
+      expect(canCall(listCustomFields, caller, {params: {kind: "lease"}})).toEqual({allowed: false, reason: "params", member: "kind"})
+      expect(canCall(listCustomFields, caller, {params: {}})).toEqual({allowed: false, reason: "params", member: "kind"})
+      expect(canCall(listCustomFields, caller, {params: {kind: null}})).toEqual({allowed: false, reason: "params", member: "kind"})
+      expect(canCall(listCustomFields, caller, {params: {kind: "toString"}}))
+        .toEqual({allowed: false, reason: "params", member: "kind"})
+    })
+
+    it("reads a nested member by its wire path and refuses a signed-out caller first", () => {
+      const notes = {
+        requires: {memberPermissions: [{member: ["owner", "kind"], permissions: {property: "properties.read"}}]},
+      }
+      const caller = capabilities({permissions: ["properties.read"]})
+      expect(canCall(notes, caller, {params: {owner: {kind: "property", id: "1"}}})).toEqual({allowed: true, serverChecks: false})
+      expect(canCall(notes, caller, {params: {owner: null}})).toEqual({allowed: false, reason: "params", member: "owner.kind"})
+      expect(canCall(notes, caller, {authenticated: false, params: {owner: {kind: "property"}}}))
+        .toEqual({allowed: false, reason: "unauthenticated"})
+    })
+  })
 })
 
 describe("createContributionRegistry", () => {

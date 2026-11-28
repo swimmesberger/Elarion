@@ -92,7 +92,8 @@ public static class JsonRpcSchemaExporter {
             // What a client may know before calling: the requirements it can evaluate against its session, whether
             // the operation only reads (an IQuery request), and its [ClientTag] hints. Each member is omitted when
             // empty, so a method without any stays byte-identical.
-            if (BuildRequiresNode(route.Client) is { } requiresNode) method["requires"] = requiresNode;
+            if (BuildRequiresNode(route.Client, route.RequestType, valueOptions) is { } requiresNode)
+                method["requires"] = requiresNode;
             if (typeof(IQuery).IsAssignableFrom(route.RequestType)) method["readOnly"] = true;
             if (BuildTagsNode(route.Client) is { } tagsNode) method["tags"] = tagsNode;
 
@@ -406,10 +407,13 @@ public static class JsonRpcSchemaExporter {
 
     /// <summary>
     /// Builds a method's <c>requires</c> object — <c>anonymous</c>, or <c>authenticated</c> with the
-    /// <c>permissions</c> and <c>roles</c> a client can check and <c>serverChecks</c> for what only the server can —
-    /// or <see langword="null"/> when the operation declares nothing a client could act on.
+    /// <c>permissions</c>, <c>roles</c> and <c>memberPermissions</c> a client can check and <c>serverChecks</c> for what
+    /// only the server can — or <see langword="null"/> when the operation declares nothing a client could act on.
     /// </summary>
-    private static JsonObject? BuildRequiresNode(HandlerClientMetadata? client) {
+    [RequiresUnreferencedCode(SchemaReflectionMessage)]
+    [RequiresDynamicCode(SchemaReflectionMessage)]
+    private static JsonObject? BuildRequiresNode(
+        HandlerClientMetadata? client, Type requestType, JsonSerializerOptions options) {
         if (client is null) return null;
         if (client.AllowAnonymous) return new JsonObject { ["anonymous"] = true };
 
@@ -417,8 +421,67 @@ public static class JsonRpcSchemaExporter {
         if (client.RequiresAuthentication) node["authenticated"] = true;
         if (client.Permissions.Count > 0) node["permissions"] = StringArray(client.Permissions);
         if (client.Roles.Count > 0) node["roles"] = StringArray(client.Roles);
-        if (client.HasServerChecks) node["serverChecks"] = true;
+
+        var serverChecks = client.HasServerChecks;
+        if (client.MemberPermissions.Count > 0) {
+            var entries = new JsonArray();
+            foreach (var permission in client.MemberPermissions)
+                if (BuildMemberPermissionNode(permission, requestType, options) is { } entry)
+                    entries.Add(entry);
+                else
+                    // A member the wire does not carry cannot be read from a call's params: only the server decides.
+                    serverChecks = true;
+
+            if (entries.Count > 0) node["memberPermissions"] = entries;
+        }
+
+        if (serverChecks) node["serverChecks"] = true;
         return node.Count > 0 ? node : null;
+    }
+
+    /// <summary>
+    /// One <c>memberPermissions</c> entry (ADR-0121): the member's wire path (one string per segment, so a name holding a
+    /// dot stays unambiguous), each enum value's wire form mapped to its permission in ordinal order, and <c>anyOf</c>.
+    /// The wire names come from the serializer options, exactly as a call's params are written; <see langword="null"/>
+    /// when a segment is not serialized or the member is not an enum.
+    /// </summary>
+    [RequiresUnreferencedCode(SchemaReflectionMessage)]
+    [RequiresDynamicCode(SchemaReflectionMessage)]
+    private static JsonObject? BuildMemberPermissionNode(
+        ClientMemberPermission permission, Type requestType, JsonSerializerOptions options) {
+        var path = new JsonArray();
+        var type = requestType;
+        foreach (var segment in permission.Member.Split('.')) {
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            // A [JsonIgnore]d member stays in the contract with neither accessor: the wire does not carry it.
+            var property = options.GetTypeInfo(type).Properties
+                .FirstOrDefault(p => p.AttributeProvider is MemberInfo member && member.Name == segment);
+            if (property is null || (property.Get is null && property.Set is null)) return null;
+
+            path.Add((JsonNode?)JsonValue.Create(property.Name));
+            type = property.PropertyType;
+        }
+
+        var enumType = Nullable.GetUnderlyingType(type) ?? type;
+        if (!enumType.IsEnum) return null;
+
+        var values = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, required) in permission.Permissions) {
+            if (!Enum.TryParse(enumType, name, false, out var value)) return null;
+
+            var wire = JsonSerializer.SerializeToNode(value, enumType, options);
+            var key = wire is JsonValue scalar && scalar.TryGetValue<string>(out var text) ? text : wire?.ToJsonString();
+            if (key is null) return null;
+
+            values.TryAdd(key, required);
+        }
+
+        var map = new JsonObject();
+        foreach (var (key, required) in values) map[key] = required;
+
+        var entry = new JsonObject { ["member"] = path, ["permissions"] = map };
+        if (permission.AnyOf.Count > 0) entry["anyOf"] = StringArray(permission.AnyOf);
+        return entry;
     }
 
     /// <summary>Builds a method's <c>tags</c> object in ordinal key order, or <see langword="null"/> when it has none.</summary>
