@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Permanent idempotency keys: `[Idempotent(RetentionHours = IdempotentAttribute.Permanent)]`.** The store writes no
+  expiry and the retention purge skips the key, so a retry replays the first answer however late it arrives.
+  `IIdempotencyStore.CompleteAsync` treats `Timeout.InfiniteTimeSpan` as "never expires"; a custom store must do the
+  same. See [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency#how-long-a-key-lasts).
+- **`[Service(AsSelf = true)]`** also registers the class itself as the one registration that creates the instance;
+  its interfaces forward to it. The new warning `ELSG020` reports a constructor of a `[Service]` or handler class that
+  injects a `[Service]` class registered only under its interfaces, which fails when the container resolves it. See
+  [Services](https://elarion.wimmesberger.dev/docs/concepts/services#injecting-the-class-itself).
 - **Shared idempotent operations: `[Idempotent(Operation = "…")]`** (ADR-0126). Handlers that name one operation share
   one key space, so a key used through one command replays its stored answer through the other (finalising directly or
   by approving). `IIdempotencyPayloadPolicy` gains `Operation` (a default member). `ELIDEM005` rejects a blank name and
@@ -56,8 +64,10 @@ minor releases may include breaking changes.
 - `AuthorizationRequirements` gains `MemberPermissions` (an `init` property). A custom `IAuthorizer` must evaluate it as
   it evaluates `Resources`; `ClaimsAuthorizer`, and every authorizer that wraps it, does. `AuthorizeGateAsync` ignores
   it, because it reads the payload.
-- `canCall`'s `CallDecision` gains `{ allowed: false, reason: 'params', member }`; an exhaustive `switch` over `reason`
-  must handle it.
+- **Breaking for exhaustive switches:** `canCall`'s `CallDecision` gains `{ allowed: false, reason: 'params', member }`;
+  an exhaustive `switch` over `reason` must handle it.
+- `ELIDEM003` also rejects a `RetentionHours` above 1 000 000, which overflowed the expiry at run time; use
+  `IdempotentAttribute.Permanent` for a key that never expires.
 - `rpc-schemas.ts` imports the `RpcMethods` type whenever it emits `rpcLimits`, and `rpcLimits` gains entries for
   members with a `pattern` or a `[Required]` string.
 

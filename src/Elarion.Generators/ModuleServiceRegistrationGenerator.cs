@@ -185,6 +185,12 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
         if (contractsForRegistration.IsEmpty)
             contractsForRegistration = ImmutableArray.Create(classSymbol.ToDisplayString(fmt));
 
+        // AsSelf: the implementation type becomes the anchor, the one registration that creates the instance; every
+        // contract forwards to it, so the class and its interfaces resolve to one instance per lifetime.
+        if (ServiceContractResolver.ReadAsSelf(serviceAttr))
+            contractsForRegistration = ServiceContractResolver.DistinctPreservingOrder(
+                new[] { classSymbol.ToDisplayString(fmt) }.Concat(contractsForRegistration));
+
         var anchor = contractsForRegistration[0];
         var implementationFqn = classSymbol.ToDisplayString(fmt);
         var serviceIdentifier = GetServiceIdentifier(classSymbol);

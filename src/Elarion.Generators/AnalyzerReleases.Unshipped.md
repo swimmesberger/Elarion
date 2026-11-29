@@ -25,6 +25,7 @@
  ELSG017    | Elarion.Generators                 | Error    | Generic contract-set implementations are not supported
  ELSG018    | Elarion.Generators                 | Warning  | Contract-set implementation also registers the contract through [Service]
  ELSG019    | Elarion.Generators                 | Error    | Invalid contract-set method
+ ELSG020    | Elarion.Generators                 | Warning  | Injected [Service] class is not registered as itself
  ELACT001   | Elarion.Generators                 | Error    | Invalid [Actor] type
  ELACT002   | Elarion.Generators                 | Error    | Invalid actor method
  ELACT003   | Elarion.Generators                 | Warning  | Actor is not in any module

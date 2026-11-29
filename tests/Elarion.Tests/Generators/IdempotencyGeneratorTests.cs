@@ -239,6 +239,35 @@ public sealed class IdempotencyGeneratorTests {
     }
 
     [Fact]
+    public void PermanentRetention_EmitsAnInfiniteRetention() {
+        var source = SharedOperationSource("[Idempotent(RetentionHours = IdempotentAttribute.Permanent)]", "[Idempotent]");
+
+        var (result, diagnostics) = Run(source);
+
+        var generated = GetGenerated(result, "Sample_App_FinaliseHandler.g.cs");
+        generated.Should().Contain("Retention => global::System.Threading.Timeout.InfiniteTimeSpan;");
+        diagnostics.Should().NotContain(d => d.Id == "ELIDEM003");
+        AssertCompiles(source, generated);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-2)]
+    [InlineData(1_000_001)]
+    public void RetentionOutsideTheRange_IsAnError(int hours) {
+        var (_, diagnostics) = Run(SharedOperationSource($"[Idempotent(RetentionHours = {hours})]", "[Idempotent]"));
+
+        diagnostics.Should().Contain(d => d.Id == "ELIDEM003" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void TheLargestFiniteRetention_IsAccepted() {
+        var (_, diagnostics) = Run(SharedOperationSource("[Idempotent(RetentionHours = 1_000_000)]", "[Idempotent]"));
+
+        diagnostics.Should().NotContain(d => d.Id == "ELIDEM003");
+    }
+
+    [Fact]
     public void BlankOperation_IsAnError() {
         var (_, diagnostics) = Run(SharedOperationSource("""[Idempotent(Operation = " ")]""", "[Idempotent]"));
 

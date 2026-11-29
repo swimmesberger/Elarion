@@ -57,6 +57,32 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
         (await CountAsync(id, Ct)).Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AHandlerSentFromTheWork_RunsInATransactionOfItsOwn_OnTheSameDbContext(bool followUpFails) {
+        // The documented way to give after-commit work a transaction: dispatch a handler. The request's transaction
+        // has committed, so the follow-up opens a new one; its failure rolls back only its own writes.
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var id = Guid.CreateVersion7().ToString("N");
+        var followUpId = Guid.CreateVersion7().ToString("N");
+        await using var context = fixture.CreateContext();
+        var work = new AfterCommitWork();
+        var followUp = new InsertFollowUp(context) { Fail = followUpFails };
+        var followUpPipeline = Pipeline(context, work, followUp);
+        Result<string>? followUpResult = null;
+        var handler = Pipeline(context, work, new InsertWidget(context, work, async (_, ct) =>
+            followUpResult = await followUpPipeline.HandleAsync(new Insert(followUpId), ct)));
+
+        var result = await handler.HandleAsync(new Insert(id), Ct);
+
+        result.IsSuccess.Should().BeTrue();
+        followUpResult!.Value.IsSuccess.Should().Be(!followUpFails);
+        followUp.SawTransaction.Should().BeTrue();
+        (await CountAsync(id, Ct)).Should().Be(1);
+        (await CountAsync(followUpId, Ct)).Should().Be(followUpFails ? 0 : 1);
+    }
+
     [Fact]
     public async Task TransactionIsolation_OpensTheUnitOfWorkAtTheDeclaredLevel() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
@@ -123,6 +149,18 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
             return ValueTask.FromResult(Fail
                 ? Result<string>.Failure(AppError.BusinessRule("no"))
                 : Result<string>.Success(request.Id));
+        }
+    }
+
+    private sealed class InsertFollowUp(UnitOfWorkDbContext context) : IHandler<Insert, Result<string>> {
+        public bool Fail { get; init; }
+        public bool SawTransaction { get; private set; }
+
+        public async ValueTask<Result<string>> HandleAsync(Insert request, CancellationToken ct) {
+            SawTransaction = context.Database.CurrentTransaction is not null;
+            context.Widgets.Add(new WidgetRow { Id = request.Id, Name = "follow-up" });
+            await context.SaveChangesAsync(ct);
+            return Fail ? Result<string>.Failure(AppError.BusinessRule("no")) : Result<string>.Success(request.Id);
         }
     }
 

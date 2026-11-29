@@ -102,6 +102,40 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
     }
 
     [Fact]
+    public void GenerateServices_AsSelf_RegistersTheClass_AndForwardsItsInterfacesToIt() {
+        var source = CreateSource(
+            """
+            namespace Sample.Modules.Billing {
+                [Elarion.Abstractions.Modules.AppModule("Billing")]
+                public static partial class BillingModule {
+                }
+            }
+
+            namespace Sample.Modules.Billing.Services {
+                public interface IApprovalWorkflow {
+                }
+
+                [Elarion.Abstractions.Service(AsSelf = true)]
+                public sealed class ApprovalWorkflow : IApprovalWorkflow {
+                }
+            }
+            """);
+
+        var result = Generate(source);
+        var registration = GetGeneratedSource(result, "Sample_Modules_Billing_Services_ApprovalWorkflow.g.cs");
+
+        // One registration creates the instance (the class); the interface resolves that same instance.
+        registration.Should().Contain("""
+                                                  typeof(global::Sample.Modules.Billing.Services.ApprovalWorkflow),
+                                                  typeof(global::Sample.Modules.Billing.Services.ApprovalWorkflow),
+                                      """.Replace("\r\n", "\n"));
+        registration.Should().Contain("""
+                                                  typeof(global::Sample.Modules.Billing.Services.IApprovalWorkflow),
+                                                  sp => sp.GetRequiredService<global::Sample.Modules.Billing.Services.ApprovalWorkflow>(),
+                                      """.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
     public void GenerateServices_HostedSingleton_RegistersHostedServiceLookup() {
         var source = CreateSource(
             """
@@ -418,6 +452,7 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
                          }
 
                          public ServiceScope Scope { get; init; } = ServiceScope.Scoped;
+                         public bool AsSelf { get; init; }
                      }
                  }
 

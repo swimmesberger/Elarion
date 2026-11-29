@@ -31,7 +31,8 @@ public sealed class EfCoreIdempotencyStoreIntegrationTests(PostgreSqlIdempotency
     private IdempotencyDecorator<DemoCommand, Result<string>> BuildDecorator(
         string key,
         IdempotencyConflictBehavior conflict = IdempotencyConflictBehavior.Conflict,
-        int handlerDelayMs = 0) {
+        int handlerDelayMs = 0,
+        TimeSpan? retention = null) {
         var context = fixture.CreateContext();
         var unitOfWork = new EfUnitOfWork<IdempotencyIntegrationDbContext>(context);
         var store = new EfCoreIdempotencyStore<IdempotencyIntegrationDbContext>(context, TimeProvider.System);
@@ -40,7 +41,7 @@ public sealed class EfCoreIdempotencyStoreIntegrationTests(PostgreSqlIdempotency
             unitOfWork,
             store,
             new FixedKeyAccessor(key),
-            new DemoPolicy(conflict),
+            new DemoPolicy(conflict, retention: retention),
             new AuthenticatedUser(),
             Json);
     }
@@ -60,6 +61,32 @@ public sealed class EfCoreIdempotencyStoreIntegrationTests(PostgreSqlIdempotency
 
         await using var verify = fixture.CreateContext();
         (await verify.DemoRows.CountAsync(row => row.IdempotencyKey == key, Ct)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task PermanentKey_HasNoExpiry_SurvivesThePurge_AndStillReplays() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var permanent = UniqueKey();
+        var expiring = UniqueKey();
+
+        var first = await BuildDecorator(permanent, retention: Timeout.InfiniteTimeSpan).HandleAsync(new DemoCommand(1), Ct);
+        await BuildDecorator(expiring).HandleAsync(new DemoCommand(1), Ct);
+
+        await using (var context = fixture.CreateContext()) {
+            var row = await context.IdempotencyKeys.SingleAsync(entity => entity.Key == permanent, Ct);
+            row.ExpiresOnUtc.Should().BeNull();
+
+            // Purging as if the far future had come removes the expiring key and keeps the permanent one.
+            await new EfCoreIdempotencyStore<IdempotencyIntegrationDbContext>(context, TimeProvider.System)
+                .PurgeCompletedAsync(DateTimeOffset.MaxValue, Ct);
+            (await context.IdempotencyKeys.AnyAsync(entity => entity.Key == expiring, Ct)).Should().BeFalse();
+            (await context.IdempotencyKeys.AnyAsync(entity => entity.Key == permanent, Ct)).Should().BeTrue();
+        }
+
+        var retry = await BuildDecorator(permanent, retention: Timeout.InfiniteTimeSpan).HandleAsync(new DemoCommand(2), Ct);
+        retry.Value.Should().Be(first.Value);
+        await using var verify = fixture.CreateContext();
+        (await verify.DemoRows.CountAsync(row => row.IdempotencyKey == permanent, Ct)).Should().Be(1);
     }
 
     [Fact]
@@ -216,14 +243,17 @@ public sealed class EfCoreIdempotencyStoreIntegrationTests(PostgreSqlIdempotency
         }
     }
 
-    private sealed class DemoPolicy(IdempotencyConflictBehavior conflict, bool fingerprint = false)
+    private sealed class DemoPolicy(
+        IdempotencyConflictBehavior conflict,
+        bool fingerprint = false,
+        TimeSpan? retention = null)
         : IIdempotencyPayloadPolicy<DemoCommand, Result<string>> {
         public IdempotencyScope Scope => IdempotencyScope.Global;
         public bool KeyRequired => true;
         public bool Fingerprint => fingerprint;
         public IdempotencyConflictBehavior ConflictBehavior => conflict;
         public IdempotencyFailureStorage StoreFailures => IdempotencyFailureStorage.None;
-        public TimeSpan Retention => TimeSpan.FromHours(24);
+        public TimeSpan Retention => retention ?? TimeSpan.FromHours(24);
 
         public string Serialize(Result<string> response, JsonSerializerOptions options) {
             return JsonSerializer.Serialize(

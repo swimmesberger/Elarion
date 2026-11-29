@@ -77,7 +77,8 @@ internal sealed class InMemoryIdempotencyStore(
         TimeSpan retention,
         CancellationToken ct) {
         if (_entries.TryGetValue(key, out var entry))
-            entry.Complete(payload, isFailure, timeProvider.GetUtcNow() + retention);
+            entry.Complete(payload, isFailure,
+                retention == Timeout.InfiniteTimeSpan ? DateTimeOffset.MaxValue : timeProvider.GetUtcNow() + retention);
 
         return default;
     }

@@ -187,6 +187,21 @@ public sealed class InMemoryIdempotencyStoreTests {
         purged.Should().Be(1);
     }
 
+    [Fact]
+    public async Task PermanentKey_NeverExpires_AndSurvivesThePurge() {
+        var (store, time) = CreateStore();
+
+        await store.TryBeginAsync(Key, "fp", IdempotencyConflictBehavior.Conflict, Ct);
+        await store.CompleteAsync(Key, "payload", false, Timeout.InfiniteTimeSpan, Ct);
+
+        time.Advance(TimeSpan.FromDays(365 * 50));
+        (await store.PurgeCompletedAsync(time.GetUtcNow(), Ct)).Should().Be(0);
+
+        var retry = await store.TryBeginAsync(Key, "fp", IdempotencyConflictBehavior.Conflict, Ct);
+        retry.Status.Should().Be(IdempotencyBeginStatus.Replay);
+        retry.Payload.Should().Be("payload");
+    }
+
     private sealed class CapturingLoggerProvider : ILoggerProvider {
         public ConcurrentQueue<string> Warnings { get; } = new();
 
