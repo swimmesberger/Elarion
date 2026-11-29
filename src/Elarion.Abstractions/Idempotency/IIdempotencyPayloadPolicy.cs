@@ -36,6 +36,12 @@ public interface IIdempotencyPayloadPolicy<in TRequest, TResponse> {
     /// </summary>
     string? Owner => null;
 
+    /// <summary>
+    /// The operation whose key space the handler shares (<c>[Idempotent(Operation = …)]</c>, ADR-0126);
+    /// <see langword="null"/> for a key space of the handler's own, discriminated by its request type.
+    /// </summary>
+    string? Operation => null;
+
     /// <summary>Serializes the handler outcome (success value, or — when storing failures — the error) for storage.</summary>
     string Serialize(TResponse response, JsonSerializerOptions options);
 

@@ -54,6 +54,24 @@ internal static class RpcMethodEmission {
         DiagnosticSeverity.Warning,
         true);
 
+    public static readonly DiagnosticDescriptor UnreadResource = new(
+        "ELRPC014",
+        "A written resource is read by no query",
+        "Operation '{0}' declares [Writes(\"{1}\")], but no query of the application reads '{1}', so the declaration "
+        + "invalidates nothing — check the spelling, or declare [Reads(\"{1}\")] on the queries that show it",
+        "Elarion.JsonRpc",
+        DiagnosticSeverity.Warning,
+        true);
+
+    public static readonly DiagnosticDescriptor ResourceDeclarationOnWrongKind = new(
+        "ELRPC015",
+        "[Reads] or [Writes] does not match the request kind",
+        "Handler '{0}' declares [{1}] but its request is {2}; a query declares what it reads ([Reads]) and any other "
+        + "operation what it writes ([Writes]), so this declaration is ignored",
+        "Elarion.JsonRpc",
+        DiagnosticSeverity.Warning,
+        true);
+
     public static readonly DiagnosticDescriptor StreamedFileOnJsonTransport = new(
         "ELRPC005",
         "A streamed file cannot be carried by a [Handler] transport",
@@ -99,6 +117,37 @@ internal static class RpcMethodEmission {
         EquatableArray<MemberPermissionDiscovery.PermissionValue> Values,
         EquatableArray<string> AnyOf);
 
+    /// <summary>
+    /// What an operation reads (a query) or writes (anything else) for client invalidation (ADR-0124): whether the
+    /// resource of its operation name counts, and the resources <c>[Reads]</c>/<c>[Writes]</c> add, ordinal-sorted.
+    /// <see cref="IsExplicit"/> is set when the handler declared an attribute, so the schema exports the list.
+    /// </summary>
+    public sealed record ResourceDeclaration(
+        bool IsQuery,
+        bool IncludeNameResource,
+        EquatableArray<string> Declared,
+        bool IsExplicit) {
+        public static ResourceDeclaration Default(bool isQuery) {
+            return new ResourceDeclaration(isQuery, true, default, false);
+        }
+
+        /// <summary>The resources of the operation named <paramref name="methodName"/>, ordinal-sorted.</summary>
+        public IReadOnlyList<string> Resolve(string methodName) {
+            var resources = new SortedSet<string>(StringComparer.Ordinal);
+            if (IncludeNameResource && NameResource(methodName) is { } nameResource)
+                resources.Add(nameResource);
+            foreach (var resource in Declared)
+                resources.Add(resource);
+            return resources.ToList();
+        }
+
+        /// <summary>The prefix of an operation name up to its last dot; <see langword="null"/> without a dot.</summary>
+        public static string? NameResource(string methodName) {
+            var dot = methodName.LastIndexOf('.');
+            return dot > 0 ? methodName.Substring(0, dot) : null;
+        }
+    }
+
     public sealed record Model(
         string MethodName,
         string HandlerNamespace,
@@ -118,7 +167,9 @@ internal static class RpcMethodEmission {
         // complete contract.
         string? HandlerMetadataName = null,
         // Null only for a model decoded from a manifest written before client metadata existed.
-        ClientMetadata? Client = null
+        ClientMetadata? Client = null,
+        // Null only for a model decoded from a manifest written before resources existed (ADR-0124).
+        ResourceDeclaration? Resources = null
     );
 
     /// <summary>
@@ -382,8 +433,54 @@ internal static class RpcMethodEmission {
             isIdempotent,
             errors,
             ModuleScanner.BuildMetadataName(type),
-            ReadClientMetadata(type, requestType, compilation));
+            ReadClientMetadata(type, requestType, compilation),
+            ReadResources(type, requestType, report));
         return true;
+    }
+
+    private const string ReadsAttributeMetadataName = "Elarion.Abstractions.ReadsAttribute";
+    private const string WritesAttributeMetadataName = "Elarion.Abstractions.WritesAttribute";
+
+    /// <summary>
+    /// Reads <c>[Reads]</c>/<c>[Writes]</c> (ADR-0124). Only the attribute that matches the request kind counts — a
+    /// query reads, anything else writes; the other one is reported (<see cref="ResourceDeclarationOnWrongKind"/>)
+    /// and ignored.
+    /// </summary>
+    private static ResourceDeclaration ReadResources(
+        INamedTypeSymbol type, ITypeSymbol requestType, Action<DiagnosticInfo>? report) {
+        var isQuery = requestType is INamedTypeSymbol named && HandlerShape.Implements(named, "Elarion.Abstractions.IQuery");
+        var expected = isQuery ? ReadsAttributeMetadataName : WritesAttributeMetadataName;
+        var other = isQuery ? WritesAttributeMetadataName : ReadsAttributeMetadataName;
+        foreach (var attribute in type.GetAttributes()) {
+            var name = attribute.AttributeClass?.ToDisplayString();
+            if (name == other) {
+                report?.Invoke(DiagnosticInfo.Create(
+                    ResourceDeclarationOnWrongKind,
+                    attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? type.Locations.FirstOrDefault(),
+                    type.ToDisplayString(),
+                    isQuery ? "Writes" : "Reads",
+                    isQuery ? "a query" : "not a query"));
+                continue;
+            }
+
+            if (name != expected)
+                continue;
+
+            var declared = new SortedSet<string>(StringComparer.Ordinal);
+            if (attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Kind == TypedConstantKind.Array)
+                foreach (var value in attribute.ConstructorArguments[0].Values)
+                    if (value.Value is string { Length: > 0 } resource)
+                        declared.Add(resource);
+
+            var includeNameResource = true;
+            foreach (var argument in attribute.NamedArguments)
+                if (argument is { Key: "IncludeNameResource", Value.Value: bool include })
+                    includeNameResource = include;
+
+            return new ResourceDeclaration(isQuery, includeNameResource, declared.ToEquatableArray(), true);
+        }
+
+        return ResourceDeclaration.Default(isQuery);
     }
 
     private static bool HasIdempotentAttribute(INamedTypeSymbol type) {

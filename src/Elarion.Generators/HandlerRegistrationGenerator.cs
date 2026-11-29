@@ -94,6 +94,10 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
                 EmitHandlerRegistration(spc, handler);
         });
 
+        context.RegisterSourceOutput(
+            handlerProvider.WithTrackingName("IdempotentOperationCheck"),
+            static (spc, handlers) => ReportInconsistentIdempotentOperations(spc, handlers));
+
         // Every [UploadLimits] written in this compilation, checked against the request members the handlers enforce
         // (ELUPL002): a declaration no pipeline applies is an error, never a silently unchecked file.
         var uploadLimitsSites = context.SyntaxProvider

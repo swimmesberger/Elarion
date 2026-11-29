@@ -191,6 +191,73 @@ public sealed class IdempotencyGeneratorTests {
         diagnostics.Any(d => d.Id == "ELIDEM004" && d.Severity == DiagnosticSeverity.Warning).Should().BeTrue();
     }
 
+    private static string SharedOperationSource(string finalise, string approve, string approveResponse = "Detail") =>
+        Preamble + $$"""
+
+        namespace Sample.App {
+            [AppModule("App")]
+            public static class AppModule { }
+
+            public sealed record Detail(string Number);
+            public sealed record OtherDetail(string Number);
+            public sealed record FinaliseCommand(System.Guid Id) : ICommand;
+            public sealed record ApproveCommand(System.Guid Id) : ICommand;
+
+            {{finalise}}
+            public sealed class FinaliseHandler : IHandler<FinaliseCommand, Result<Detail>> {
+                public ValueTask<Result<Detail>> HandleAsync(FinaliseCommand request, CancellationToken ct) =>
+                    ValueTask.FromResult(Result<Detail>.Success(new Detail("1")));
+            }
+
+            {{approve}}
+            public sealed class ApproveHandler : IHandler<ApproveCommand, Result<{{approveResponse}}>> {
+                public ValueTask<Result<{{approveResponse}}>> HandleAsync(ApproveCommand request, CancellationToken ct) =>
+                    ValueTask.FromResult(Result<{{approveResponse}}>.Success(new {{approveResponse}}("1")));
+            }
+        }
+        """;
+
+    [Fact]
+    public void SharedOperation_IsEmittedOnThePolicy_AndAgreeingHandlersReportNothing() {
+        var source = SharedOperationSource(
+            """[Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]""",
+            """[Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]""");
+
+        var (result, diagnostics) = Run(source);
+
+        var generated = GetGenerated(result, "Sample_App_ApproveHandler.g.cs");
+        generated.Should().Contain("public string? Operation => \"invoices.finalise\";");
+        diagnostics.Should().NotContain(d => d.Id.StartsWith("ELIDEM", StringComparison.Ordinal));
+        AssertCompiles(source, generated);
+    }
+
+    [Fact]
+    public void WithoutAnOperation_ThePolicyKeepsTheRequestTypesKeySpace() {
+        var (result, _) = Run(SharedOperationSource("[Idempotent]", "[Idempotent]"));
+
+        GetGenerated(result, "Sample_App_FinaliseHandler.g.cs").Should().NotContain("Operation =>");
+    }
+
+    [Fact]
+    public void BlankOperation_IsAnError() {
+        var (_, diagnostics) = Run(SharedOperationSource("""[Idempotent(Operation = " ")]""", "[Idempotent]"));
+
+        diagnostics.Should().Contain(d => d.Id == "ELIDEM005" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [InlineData("""[Idempotent(Operation = "op")]""", """[Idempotent(Operation = "op")]""", "OtherDetail", "success type")]
+    [InlineData("""[Idempotent(Operation = "op")]""", """[Idempotent(Operation = "op", Scope = IdempotencyScope.Global)]""", "Detail", "Scope")]
+    [InlineData("""[Idempotent(Operation = "op")]""", """[Idempotent(Operation = "op", Fingerprint = false)]""", "Detail", "Fingerprint")]
+    public void HandlersOfOneOperationThatDisagree_AreAnError(
+        string finalise, string approve, string approveResponse, string what) {
+        var (_, diagnostics) = Run(SharedOperationSource(finalise, approve, approveResponse));
+
+        diagnostics.Should().ContainSingle(d => d.Id == "ELIDEM006").Which
+            .GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain(what)
+            .And.Contain("ApproveHandler").And.Contain("FinaliseHandler");
+    }
+
     [Fact]
     public void StreamedFileResponse_CannotBeIdempotentOrCacheable() {
         const string source = Preamble +

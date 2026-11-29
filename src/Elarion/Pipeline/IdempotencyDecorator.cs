@@ -76,7 +76,8 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
                 $"IdempotencyScope.Consumer requires the policy for '{typeof(TRequest).Name}' to supply Owner."),
             _ => string.Empty
         };
-        var storeKey = new IdempotencyStoreKey(Operation, policy.Scope, owner, key);
+        // A shared operation (ADR-0126) puts several handlers in one key space; otherwise the request type is the space.
+        var storeKey = new IdempotencyStoreKey(policy.Operation ?? Operation, policy.Scope, owner, key);
         var fingerprint = policy.Fingerprint ? ComputeFingerprint(request) : string.Empty;
 
         var options = new UnitOfWorkOptions {

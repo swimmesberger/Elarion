@@ -40,6 +40,12 @@ internal sealed class SqlUnitOfWork(SqlSession session) : IUnitOfWork {
         var connection = await session.GetConnectionAsync(ct).ConfigureAwait(false);
 
         if (session.CurrentTransaction is { } ambient) {
+            // The level of a running transaction cannot change: refuse a different one instead of running weaker
+            // (or stronger) than the joining handler declared (ADR-0123).
+            if (options.IsolationLevel is { } requested && requested != ambient.IsolationLevel)
+                throw new InvalidOperationException(
+                    $"A unit of work asked for isolation level {requested}, but it joins an open transaction at " +
+                    $"{ambient.IsolationLevel}. Declare the level on the outermost handler.");
             // A transaction is already open on this scope's connection (a nested transactional handler invoked
             // through IHandlerSender). Join it with a savepoint instead of opening a second physical transaction,
             // which PostgreSQL would reject.
@@ -61,7 +67,9 @@ internal sealed class SqlUnitOfWork(SqlSession session) : IUnitOfWork {
             return new NestedScope(connection, ambient, savepoint, restoreLockTimeout);
         }
 
-        var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var transaction = options.IsolationLevel is { } isolationLevel
+            ? await connection.BeginTransactionAsync(isolationLevel, ct).ConfigureAwait(false)
+            : await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         session.CurrentTransaction = transaction;
 
         if (options.LockTimeout is { } lockTimeout && IsPostgres(connection))

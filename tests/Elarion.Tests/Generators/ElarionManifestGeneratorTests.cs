@@ -523,6 +523,39 @@ public sealed class ElarionManifestGeneratorTests {
         generated.Should().NotContain("Beta.BetaSalesModule");
     }
 
+    [Fact]
+    public void ReadsOrWritesThatDoNotMatchTheRequestKind_AreReported() {
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+
+            namespace Sample.Misc;
+
+            public sealed record R(string V);
+
+            [Handler("misc.get"), Writes("misc")]
+            public sealed class GetMisc : IHandler<GetMisc.Query, Result<R>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<R>> HandleAsync(Query request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<R>>(new R("a"));
+            }
+
+            [Handler("misc.save"), Reads("misc")]
+            public sealed class SaveMisc : IHandler<SaveMisc.Command, Result<R>> {
+                public sealed record Command : ICommand;
+                public ValueTask<Result<R>> HandleAsync(Command request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<R>>(new R("a"));
+            }
+            """;
+
+        RunGenerator(source, out var diagnostics);
+
+        diagnostics.Where(d => d.Id == "ELRPC015").Should().HaveCount(2)
+            .And.OnlyContain(d => d.Severity == DiagnosticSeverity.Warning);
+    }
+
     private static string RunGenerator(string source, out IReadOnlyList<Diagnostic> diagnostics) {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var tree = CSharpSyntaxTree.ParseText(source, parseOptions);

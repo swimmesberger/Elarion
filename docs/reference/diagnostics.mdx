@@ -34,6 +34,8 @@ JSON-RPC method emission for `[Handler]` handlers. See
 | ELRPC011 | Error | Two members of one module's `[ClientConstants]` classes export the same (camel-cased) name. | Rename one; a constant name is unique per module. |
 | ELRPC012 | Warning | A JSON-RPC handler declares more than one static `SortMap` field, so the schema cannot tell which one its sort parameter uses and exports no `sortKeys` for it. | Keep one sort map per handler. |
 | ELRPC013 | Error | A `[ClientTag("timeout", …)]` value is not a timeout the generated TypeScript client reads, so the client would fall back to its default timeout for the method. Read: digits with an optional fraction, then `ms`, `s` or `m` in any case (a bare number is seconds), spaces or tabs around; above zero and at most 2147483647 ms. | Write a value such as `"1500ms"`, `"30s"` or `"3m"`. |
+| ELRPC014 | Warning | A command declares `[Writes("x")]`, but no query of the host (its own handlers and every referenced module's) reads `x`, so the declaration invalidates nothing in the generated client — usually a typo. | Fix the spelling, or declare `[Reads("x")]` on the queries that show it. |
+| ELRPC015 | Warning | A query declares `[Writes]`, or a command `[Reads]`. A query declares what it reads, any other operation what it writes; the other attribute is ignored. | Use `[Reads]` on a query and `[Writes]` on a command. |
 | ELERR001 | Error | A `[ProducesError]` code is not lower-case ASCII letters, digits and underscores in dot-separated segments. | Use a code such as `token.malformed`. |
 | ELERR002 | Error | One error code is declared more than once on a handler (with its base classes), a decorator, a module or an assembly with a different kind or payload type. | Declare each code once per place; a code has exactly one kind and one payload. A narrower place may declare a code again to override a wider one. |
 | ELERR003 | Error | A `[RequiresDecision]` declares `Options` that are not an enum with members. | Pass `typeof` an enum whose members are the choices, or omit `Options` for a confirmation. |
@@ -367,6 +369,8 @@ Idempotency-decorator attachment for `[Idempotent]`. See [Idempotency](/docs/con
 | ELIDEM002 | Warning | A handler declares `[Idempotent]` but its request type is not an `ICommand`; idempotency only applies to state-changing commands, so the attribute has no effect. | Make the request implement `ICommand`, or remove `[Idempotent]`. |
 | ELIDEM003 | Error | A handler's `[Idempotent]` declares a non-positive `RetentionHours`. | Set a positive `RetentionHours` on `[Idempotent]`. |
 | ELIDEM004 | Warning | A handler carries both `[Idempotent]` and `[Cacheable]`; caching is for queries, idempotency for commands. | Apply only one of `[Idempotent]` or `[Cacheable]` to the handler. |
+| ELIDEM005 | Error | `[Idempotent(Operation = …)]` names an empty or blank operation. | Name the shared operation, or remove `Operation` to give the handler its own key space. |
+| ELIDEM006 | Error | The handlers of one idempotent operation declare a different success type, `Scope` or `Fingerprint`, so a key used with one would replay an answer the other cannot return, or match differently. | Give every handler of the operation the same `Result<T>`, `Scope` and `Fingerprint`. |
 
 ## ELINBX — Inbox (idempotent event consumers)
 

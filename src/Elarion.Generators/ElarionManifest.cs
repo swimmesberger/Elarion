@@ -301,7 +301,8 @@ internal static class ElarionManifest {
             EncodeBool(model.OnConnection),
             ElarionManifestCodec.EncodeErrors(model.Errors),
             // Appended (not inserted) so earlier field indices stay stable; count-gated decode below.
-            model.Client is null ? null : ElarionManifestCodec.EncodeClientMetadata(model.Client));
+            model.Client is null ? null : ElarionManifestCodec.EncodeClientMetadata(model.Client),
+            model.Resources is null ? null : ElarionManifestCodec.EncodeResources(model.Resources));
     }
 
     public static string EncodeResourceFilter(ResourceFilter filter) {
@@ -502,7 +503,8 @@ internal static class ElarionManifest {
     public static bool TryDecodeRpcMethod(string value, out RpcMethodEmission.Model? model) {
         model = null;
         // 13 fields = an assembly built before client metadata existed; its operations export no requirements.
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (13 or 14))
+        // 14 = before resources existed (ADR-0124); its operations' resources are unknown.
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (13 or 14 or 15))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null || fields[3] is null ||
             fields[8] is null || fields[9] is null || fields[10] is null || fields[12] is null)
@@ -518,8 +520,13 @@ internal static class ElarionManifest {
             return false;
 
         RpcMethodEmission.ClientMetadata? client = null;
-        if (fields.Count == 14 && fields[13] is { } encodedClient &&
+        if (fields.Count >= 14 && fields[13] is { } encodedClient &&
             !ElarionManifestCodec.TryDecodeClientMetadata(encodedClient, out client))
+            return false;
+
+        RpcMethodEmission.ResourceDeclaration? resources = null;
+        if (fields.Count == 15 && fields[14] is { } encodedResources &&
+            !ElarionManifestCodec.TryDecodeResources(encodedResources, out resources))
             return false;
 
         model = new RpcMethodEmission.Model(
@@ -536,7 +543,8 @@ internal static class ElarionManifest {
             isNameInferred,
             isIdempotent,
             errors.ToEquatableArray(),
-            Client: client);
+            Client: client,
+            Resources: resources);
         return true;
     }
 
@@ -685,6 +693,26 @@ internal static class ElarionManifestCodec {
     /// flattened key/value tags as nested blobs of their own, then — only when there are any — the member-scoped
     /// permissions.
     /// </summary>
+    public static string EncodeResources(RpcMethodEmission.ResourceDeclaration resources) {
+        return EncodeFields(
+            resources.IsQuery ? "1" : "0",
+            resources.IncludeNameResource ? "1" : "0",
+            resources.IsExplicit ? "1" : "0",
+            EncodeFields(resources.Declared.ToArray()));
+    }
+
+    public static bool TryDecodeResources(string value, out RpcMethodEmission.ResourceDeclaration? resources) {
+        resources = null;
+        if (!TryDecodeFields(value, out var fields) || fields.Count != 4 || fields[3] is null ||
+            !TryDecodeFields(fields[3]!, out var declared) || declared.Any(static resource => resource is null))
+            return false;
+
+        resources = new RpcMethodEmission.ResourceDeclaration(
+            fields[0] == "1", fields[1] == "1", declared.Select(static resource => resource!).ToEquatableArray(),
+            fields[2] == "1");
+        return true;
+    }
+
     public static string EncodeClientMetadata(RpcMethodEmission.ClientMetadata client) {
         var tags = new string?[client.Tags.Count * 2];
         for (var i = 0; i < client.Tags.Count; i++) {

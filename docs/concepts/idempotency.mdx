@@ -50,6 +50,29 @@ Attribute options (all optional):
 | `Fingerprint` | `true` | Store a request hash and reject reusing the key with a **different** body (`422`). |
 | `ConflictBehavior` | `Conflict` | A concurrent in-flight duplicate fails fast with `409`, or `WaitThenReplay`. |
 | `StoreFailures` | `None` | Also store & replay **definitive** failures (`Definitive`), via a savepoint. |
+| `Operation` | none | Share one key space with every handler that names the same operation (see below). |
+
+### One operation, two commands
+
+A key belongs to one handler: the store discriminates it by the handler's request type. When two commands do the same
+thing by two routes — finalising a draft directly, or by approving it, which finalises — a retry must replay whichever
+route ran first. Name one operation on both:
+
+```csharp
+[Handler("invoices.finalise"), Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
+public sealed class FinaliseInvoice(…) : IHandler<FinaliseInvoice.Command, Result<InvoiceDetail>> { … }
+
+[Handler("invoices.approve"), Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
+public sealed class ApproveInvoice(…) : IHandler<ApproveInvoice.Command, Result<InvoiceDetail>> { … }
+```
+
+- A key used with `invoices.finalise` replays its stored answer through `invoices.approve`, and the other way round;
+  the second handler does not run.
+- The handlers of one operation replay each other's answers, so they must store the same success type and scope and
+  match keys alike: the same `Result<T>`, `Scope` and `Fingerprint`, or the build fails with `ELIDEM006`.
+- The fingerprint is the hash of the request's JSON. A retry through the other command matches when both requests
+  serialize alike (here both carry `id` and `expectedVersion`); a different request is `idempotency.key_reused`, as it
+  is within one handler. With differently shaped requests, either make them alike or set `Fingerprint = false` on both.
 
 ## When does a command need it?
 
@@ -268,6 +291,8 @@ duplicate charge is not.
 - `ELIDEM002` (warning) — `[Idempotent]` on a non-`ICommand` handler (no effect).
 - `ELIDEM003` (error) — non-positive `RetentionHours`.
 - `ELIDEM004` (warning) — a handler that is both `[Idempotent]` and `[Cacheable]`.
+- `ELIDEM005` (error) — `[Idempotent(Operation = …)]` with an empty or blank name.
+- `ELIDEM006` (error) — handlers of one operation declare a different success type, `Scope` or `Fingerprint`.
 - `ELINBX001` (warning) — `[AllowDuplicates]` on a handler whose request is not an `IIntegrationEvent` (no effect).
 - `ELIDEMEF001` (error) — a context annotated with `[GenerateElarionIdempotencyKeys]` but not `[GenerateDbSets]`
   (add `[GenerateDbSets]` so the keys `DbSet` and model-configuration seam are generated).

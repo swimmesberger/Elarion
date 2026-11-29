@@ -55,6 +55,13 @@ public sealed class AppModuleDiscoveryGeneratorTests {
                 }
             }
 
+            namespace Elarion.Pipeline {
+                public static class AfterCommitServiceCollectionExtensions {
+                    public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddElarionAfterCommit(
+                        Microsoft.Extensions.DependencyInjection.IServiceCollection services) => services;
+                }
+            }
+
             namespace Elarion.Abstractions.Serialization {
                 public sealed class ElarionJsonOptions {
                     public System.Collections.Generic.IList<System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver> TypeInfoResolvers { get; } =

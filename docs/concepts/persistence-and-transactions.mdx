@@ -153,6 +153,85 @@ commands and inboxed integration-event consumers own their transaction regardles
 Queries get no transaction, and nothing stops a query handler from writing: the request kind is a declaration the
 framework trusts. A test that scans the query handlers for `SaveChanges`, or a code review rule, is the guard.
 
+### Work after the commit
+
+Some work must run only once the command's writes are durable — rendering a document that shows the number the commit
+allocated, calling an external system that must not see an id that may still roll back. Enqueue it on `IAfterCommit`
+from the handler, or from any scoped service the handler calls, and stay in the default pipeline:
+
+```csharp
+[Handler("invoices.finalise")]
+public sealed class FinaliseInvoice(AppDbContext db, InvoiceNumbers numbers, IAfterCommit afterCommit,
+    InvoiceDocuments documents) : IHandler<FinaliseInvoice.Command, Result<InvoiceDocument>> {
+    public async ValueTask<Result<InvoiceDocument>> HandleAsync(Command command, CancellationToken ct) {
+        var invoice = await db.Invoices.SingleAsync(i => i.Id == command.InvoiceId, ct);
+        invoice.Finalise(await numbers.NextAsync(invoice.Series, ct));
+
+        afterCommit.Enqueue(async stopping => {
+            db.ChangeTracker.Clear();            // render from what is committed
+            await documents.RenderAsync(invoice.Id, stopping);
+        });
+        return InvoiceDocument.From(invoice);   // the decorator commits, then the work runs
+    }
+}
+```
+
+An auto-attached `AfterCommitDecorator` sits outside every decorator that owns a unit of work (the transaction,
+[idempotency](/docs/concepts/idempotency) and [preview](/docs/concepts/previewable-commands) decorators) and runs the
+work when the **outermost** handler of the scope returns a successful `Result`:
+
+| Situation | The work |
+|---|---|
+| Command, commit succeeds | runs after the commit, in enqueue order, before the response returns |
+| Query, `[NoTransaction]` command, a handler that commits by hand | runs after the handler succeeds — the code that enqueues need not know which case it is in |
+| Failed `Result`, an exception, a commit that fails, a response that is not a `Result` | discarded |
+| Nested handler (`IHandlerSender`, a domain-event handler) | joins the outermost handler's queue; runs only after the outermost commit |
+| Nested handler that fails | only the work it enqueued is discarded, like its writes roll back to their savepoint |
+| Preview of a [previewable command](/docs/concepts/previewable-commands) | discarded (the preview rolls back) |
+| Idempotent replay | nothing runs — the replay does not run the handler |
+
+- **The token is the host's stopping token, not the request's.** What is committed stays committed, so a client that
+  hangs up does not abandon the follow-up halfway. When the host stops, the remaining items are skipped and logged.
+- **An exception in the work is logged and never changes the answer.** The next item still runs.
+- **The work runs in the request's scope, after the queue is closed.** The `DbContext` still tracks what the handler
+  loaded; the commit flushed it, so every entry is `Unchanged`, and a `SaveChanges` in the work commits on its own,
+  outside any transaction. Call `ChangeTracker.Clear()` first when the work reads data afresh or writes, or dispatch a
+  handler from the work: it is the outermost handler of its own run, with its own transaction and its own after-commit
+  work.
+- **`Enqueue` outside a running handler throws**, and so does enqueueing from inside after-commit work.
+- Two messages dispatched concurrently on one reused connection scope keep separate queues, and a handler dispatched
+  into another scope has its own.
+
+<Callout type="warn">
+  After-commit work is **best-effort and in-process**. It runs once, on the node that handled the request, and is lost
+  if the process stops between the commit and the work. Anything that must happen — a mail that must go out, a document
+  that must exist — is written in the transaction as durable work: an [integration event through the
+  outbox](/docs/capabilities/events/backends) or a [leased-work](/docs/capabilities/scheduling) item. The two combine:
+  write the durable record in the transaction and enqueue an after-commit attempt that does it at once; the durable
+  worker finds it done, or does it after a crash.
+</Callout>
+
+The generated `AddElarion` registers `IAfterCommit` (`AddElarionAfterCommit()` for a hand-built container); the
+decorator attaches to every scoped handler once it is registered. Singleton handlers get none. See
+[ADR-0123](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0123-after-commit-work.md).
+
+### Isolation level
+
+`TransactionDecorator` opens the provider's default isolation level (`READ COMMITTED` on PostgreSQL). A command that
+must read one coherent snapshot declares its level:
+
+```csharp
+[Handler("settlements.close"), TransactionIsolation(IsolationLevel.Serializable)]
+public sealed class CloseSettlement(AppDbContext db) : IHandler<CloseSettlement.Command, Result<Unit>> { … }
+```
+
+The EF Core and SQL-tier units of work open the transaction at that level; the in-memory unit of work ignores it. A
+nested handler joins the outer transaction with a savepoint and cannot change its level, so a nested unit of work that
+asks for a different level throws instead of running weaker than declared — declare the level on the outermost handler.
+Answer the serialization failure (SQLSTATE `40001`) with an `IUnitOfWorkFailureTranslator` (see
+[constraint violations as results](#constraint-violations-as-results)), or retry the whole unit of work with
+[`[Resilient]`](/docs/capabilities/resilience), which sits outside the transaction decorator.
+
 ## What enlists, and how
 
 | Store / bus | Technique | Participates in your transaction |

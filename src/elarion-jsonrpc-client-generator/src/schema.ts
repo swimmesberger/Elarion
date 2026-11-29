@@ -99,6 +99,12 @@ export interface RpcMethodSchema {
   /** The handler's [ClientTag] hints by key; omitted when it declares none. */
   tags?: Record<string, string>
   /**
+   * What the method reads (a query, `readOnly`) or writes (anything else), for client invalidation (ADR-0124): exported
+   * only when the handler declares `[Reads]`/`[Writes]`, ordinal-sorted. Absent, the method's resource is its name's
+   * prefix up to the last dot (`invoices.list` → `invoices`), none for a name without a dot.
+   */
+  resources?: string[]
+  /**
    * Named request presets (`[RequestPreset]`, ADR-0100): each a params value in the wire form, carrying the required
    * members and every member that differs from the request's defaults. Omitted when the handler declares none.
    */

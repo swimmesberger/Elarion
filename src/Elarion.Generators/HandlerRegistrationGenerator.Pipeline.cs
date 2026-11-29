@@ -253,7 +253,9 @@ public sealed partial class HandlerRegistrationGenerator {
 
             // A HandlerMetadata parameter is supplied by the generator (with the concrete handler type),
             // not resolved from DI — this is what makes attribute-driven decorators position-independent.
-            var isHandlerMetadata = param.Type.ToDisplayString() == HandlerMetadataTypeName;
+            // An optional `HandlerMetadata? handler = null` (a decorator that is also constructed by hand) counts too.
+            var isHandlerMetadata = param.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString()
+                                    == HandlerMetadataTypeName;
             extraDeps.Add(new DecoratorDependency(param.Type.ToDisplayString(fmt), isHandlerMetadata));
         }
 

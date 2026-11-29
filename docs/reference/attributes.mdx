@@ -123,6 +123,21 @@ See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-alloc
 | `key` | `string` | The tag key. |
 | `value` | `string` | The tag value. |
 
+### `[Reads]` / `[Writes]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (single, not inherited)
+- **Triggers:** the resources a query reads (`[Reads]`) or a command writes (`[Writes]`), in addition to the operation
+  name's prefix up to the last dot, which every operation has by default (ADR-0124). The schema export writes the
+  resolved list under the method's `resources`; the generated client invalidates, after a command succeeded, every query
+  that reads a resource it writes (`queriesInvalidatedBy`, `invalidationKeys`). `IncludeNameResource = false` replaces
+  the name's resource. `[Reads]` on a command or `[Writes]` on a query is `ELRPC015` and ignored; a written resource no
+  query reads is `ELRPC014`. See [TypeScript client › Invalidating queries after a command](/docs/capabilities/transports/typescript-client#invalidating-queries-after-a-command).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `resources` | `params string[]` | — | The resources read or written, plain lower-case strings. |
+| `IncludeNameResource` | `bool` (init) | `true` | Whether the name's prefix counts too. |
+
 ### `[RequestPreset]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** field
@@ -482,6 +497,7 @@ See [Feature flags](/docs/capabilities/feature-flags).
 | `Fingerprint` | `bool` (init) | `true` | Whether a request fingerprint is stored so reusing the key with a *different* request body is rejected (422). |
 | `ConflictBehavior` | `IdempotencyConflictBehavior` (init) | `Conflict` | Behavior for a concurrent in-flight duplicate (default 409). |
 | `StoreFailures` | `IdempotencyFailureStorage` (init) | `None` | Whether definitive failures are stored and replayed (default success-only). |
+| `Operation` | `string?` (init) | `null` | The key space shared with every handler that names the same operation (ADR-0126); `null` gives the handler its own. Handlers of one operation need the same success type, `Scope` and `Fingerprint` (`ELIDEM006`). See [Idempotency › One operation, two commands](/docs/concepts/idempotency#one-operation-two-commands). |
 
 **`IdempotencyScope`:** `CurrentUser` (= 0, isolated per authenticated user), `Global` (= 1, single shared namespace), `Consumer` (= 2, isolated per event consumer — the inbox; owner is the consuming handler's identity, key is the message id).
 
@@ -513,6 +529,16 @@ See [Handling duplicates](/docs/capabilities/events/consuming-events#handling-du
 - **Triggers:** keeps `TransactionDecorator` off a command handler, so the handler runs without a framework-owned unit of work and nothing holds a connection or a transaction for the whole call — for a command whose work is mostly outside the database (a test mail, a slow external call). The request stays an `ICommand`. Each `SaveChanges` commits on its own; the handler opens a transaction itself around writes that must commit together. No effect on `[Idempotent]` commands or inboxed integration-event consumers, which own their transaction.
 
 See [Persistence & transactions](/docs/concepts/persistence-and-transactions#commands-without-a-transaction).
+
+### `[TransactionIsolation]`
+
+- **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes `TransactionDecorator` open the handler's unit of work at the given `System.Data.IsolationLevel`
+  instead of the provider's default (ADR-0123). The EF Core and SQL-tier units of work honor it; the in-memory one
+  ignores it. A nested unit of work that asks for a level other than the ambient transaction's throws. No effect where
+  `TransactionDecorator` does not attach (queries, `[NoTransaction]`, `[Idempotent]`).
+
+See [Persistence & transactions](/docs/concepts/persistence-and-transactions#isolation-level).
 
 ## Auditing
 

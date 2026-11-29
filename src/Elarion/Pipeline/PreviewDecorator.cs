@@ -76,10 +76,14 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
                 ErrorCodes.PreviewUnsupported));
         }
 
+        // After-commit work the handler enqueues runs only if this decorator commits (ADR-0123): every rollback below
+        // discards it, a successful preview included.
+        var afterCommitMark = AfterCommitWork.Mark();
         await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var response = await RunInNestedScopeAsync(unitOfWork, request, ct).ConfigureAwait(false);
         if (!response.IsSuccess) {
             RecordOutcome("failed");
+            AfterCommitWork.DiscardTo(afterCommitMark);
             await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return response;
         }
@@ -89,6 +93,7 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
 
         if (preview) {
             RecordOutcome("previewed");
+            AfterCommitWork.DiscardTo(afterCommitMark);
             await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return Result<TOutcome>.Success(stamped);
         }
@@ -100,6 +105,7 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
         }
 
         RecordOutcome("changed");
+        AfterCommitWork.DiscardTo(afterCommitMark);
         await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
         return Result<TOutcome>.Failure(AppError.Conflict(
             "The outcome changed since the preview; nothing was committed. Review the new outcome and confirm again.",

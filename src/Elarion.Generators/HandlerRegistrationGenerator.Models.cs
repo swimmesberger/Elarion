@@ -127,7 +127,9 @@ public sealed partial class HandlerRegistrationGenerator {
         int ConflictBehaviorValue,
         int StoreFailuresValue,
         string? ResultValueFqn,
-        string? Owner
+        string? Owner,
+        // [Idempotent(Operation = …)]: the key space shared with other handlers (ADR-0126).
+        string? Operation = null
     );
 
     // A [ResiliencePolicy] declaration in the current compilation, reduced to what ELPIPE004 needs: the policy
@@ -372,6 +374,24 @@ public sealed partial class HandlerRegistrationGenerator {
         + "commands",
         "Elarion.Abstractions.Idempotency",
         DiagnosticSeverity.Warning,
+        true);
+
+    private static readonly DiagnosticDescriptor InvalidIdempotentOperationDescriptor = new(
+        "ELIDEM005",
+        "[Idempotent] operation is blank",
+        "Handler '{0}' declares [Idempotent(Operation = ...)] with an empty or blank name; name the shared operation, "
+        + "or remove Operation to give the handler its own key space",
+        "Elarion.Abstractions.Idempotency",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor InconsistentIdempotentOperationDescriptor = new(
+        "ELIDEM006",
+        "Handlers of one idempotent operation disagree",
+        "The handlers of idempotent operation '{0}' ({1}) declare a different {2}; a key used with one would replay a "
+        + "result the other cannot answer, or match differently — declare the same success type, Scope and Fingerprint",
+        "Elarion.Abstractions.Idempotency",
+        DiagnosticSeverity.Error,
         true);
 
     private static readonly DiagnosticDescriptor SingletonHandlerScopedDependencyDescriptor = new(

@@ -996,6 +996,75 @@ describe('JSON-RPC client generator', () => {
     expect(generated.clientSource).toContain('"tags":{"timeout":"180s","viewAs":"refused"}')
   })
 
+  it('derives resources from the method name and invalidates the queries a command writes (ADR-0124)', async () => {
+    const generated = generateRpcClientFiles(invalidationTestSchema())
+    const clientModule = await loadGeneratedClient(generated.clientSource) as unknown as {
+      rpcMethodResources: Record<string, readonly string[]>
+      queriesInvalidatedBy(method: string): readonly string[]
+      invalidationKeys(method: string, options?: { invalidate?: boolean; also?: readonly (readonly unknown[])[] }): unknown[][]
+    }
+
+    expect(clientModule.rpcMethodResources).toEqual({
+      'invoices.finalise': ['billing.accounts', 'invoices', 'notifications'],
+      'invoices.get': ['invoices'],
+      'invoices.list': ['invoices'],
+      'invoices.rename': ['invoices'],
+      'notifications.list': ['invoices.approvals', 'notifications'],
+      'ping': [],
+      'reports.render': [],
+    })
+    // A declared write reaches its readers; the default prefix reaches every query of the same prefix.
+    expect(clientModule.queriesInvalidatedBy('invoices.finalise')).toEqual(['invoices.get', 'invoices.list', 'notifications.list'])
+    expect(clientModule.queriesInvalidatedBy('invoices.rename')).toEqual(['invoices.get', 'invoices.list'])
+    // A query writes nothing; a command that opted out of its name's resource and declares none invalidates nothing.
+    expect(clientModule.queriesInvalidatedBy('invoices.list')).toEqual([])
+    expect(clientModule.queriesInvalidatedBy('reports.render')).toEqual([])
+    expect(clientModule.invalidationKeys('invoices.rename')).toEqual([['invoices.get'], ['invoices.list']])
+    expect(clientModule.invalidationKeys('invoices.rename', {invalidate: false, also: [['invoices.get', {id: '1'}]]}))
+      .toEqual([['invoices.get', {id: '1'}]])
+    expect(clientModule.invalidationKeys('invoices.rename', {also: [['custom']]}))
+      .toEqual([['invoices.get'], ['invoices.list'], ['custom']])
+    expect(generated.clientSource).toContain(
+      'export type RpcResource = "billing.accounts" | "invoices" | "invoices.approvals" | "notifications"')
+  })
+
+  it('types resources as a union and the invalidation helpers by method under NodeNext', () => {
+    const generated = generateRpcClientFiles(invalidationTestSchema())
+    const usage = [
+      "import { invalidationKeys, queriesInvalidatedBy, rpcMethodResources, type RpcResource } from './rpc-client.js'",
+      '',
+      "const resource: RpcResource = 'notifications'",
+      "const stale: readonly ('invoices.get' | 'invoices.list' | 'invoices.finalise' | 'invoices.rename' | 'notifications.list' | 'ping' | 'reports.render')[] = queriesInvalidatedBy('invoices.finalise')",
+      "const keys: (readonly unknown[])[] = invalidationKeys('invoices.rename', { also: [['x']] })",
+      "const read: readonly RpcResource[] = rpcMethodResources['invoices.list']",
+      '// @ts-expect-error -- not a resource of the schema',
+      "const typo: RpcResource = 'notification'",
+      '// @ts-expect-error -- not a method of the schema',
+      "queriesInvalidatedBy('invoices.delete')",
+      'export { resource, stale, keys, read, typo }',
+      '',
+    ].join('\n')
+    const schemasStub = [
+      'export const rpcParamsSchemas: Record<string, any> = {}',
+      'export const rpcResultSchemas: Record<string, any> = {}',
+      'export const rpcErrorDataSchemas: Record<string, Record<string, any>> = {}',
+      '',
+    ].join('\n')
+
+    expect(typeCheck({
+      'rpc-types.ts': generated.typesSource,
+      'rpc-client.ts': generated.clientSource,
+      'rpc-schemas.ts': schemasStub,
+      'usage.ts': usage,
+    })).toEqual([])
+  })
+
+  it('types RpcResource as never when no method has a resource', () => {
+    const schema: RpcSchema = {methods: {ping: {params: {type: 'object'}, result: {type: 'string'}}}}
+
+    expect(generateRpcClientFiles(schema).clientSource).toContain('export type RpcResource = never')
+  })
+
   it('carries member-scoped permissions in rpcMethodInfo only for a method that declares one', async () => {
     const schema = rpcClientTestSchema()
     schema.methods['math.add'].requires = {
@@ -2425,6 +2494,28 @@ async function loadGeneratedSessionClient(source: string): Promise<SessionClient
 
   writeFileSync(join(dir, 'session-client.mjs'), jsSource, 'utf-8')
   return await import(pathToFileURL(join(dir, 'session-client.mjs')).href) as SessionClientModule
+}
+
+function invalidationTestSchema(): RpcSchema {
+  const method = (readOnly: boolean, resources?: string[]) => ({
+    params: {type: 'object'},
+    result: {type: 'string'},
+    ...(readOnly ? {readOnly: true} : {}),
+    ...(resources ? {resources} : {}),
+  })
+  return {
+    methods: {
+      'invoices.get': method(true),
+      'invoices.list': method(true),
+      'invoices.rename': method(false),
+      // [Writes("billing.accounts", "notifications")]: the exporter writes the resolved list, name resource included.
+      'invoices.finalise': method(false, ['billing.accounts', 'invoices', 'notifications']),
+      'notifications.list': method(true, ['invoices.approvals', 'notifications']),
+      // [Writes(IncludeNameResource = false)] with nothing declared.
+      'reports.render': method(false, []),
+      'ping': method(true),
+    },
+  }
 }
 
 function rpcClientTestSchema(): RpcSchema {

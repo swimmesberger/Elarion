@@ -31,6 +31,8 @@ interface GenerateRpcClientSourceOptions {
   resultFilePaths: Readonly<Record<string, string[][]>>
   /** Property paths of uploaded-file members (x-elarion-upload) in params, in the notation of paramsFilePaths. */
   paramsUploadPaths: Readonly<Record<string, string[][]>>
+  /** What each method reads (a query) or writes (a command), resolved with the default (ADR-0124). */
+  resourcesByMethod: Readonly<Record<string, readonly string[]>>
 }
 
 // The framework-owned params._meta key that carries the idempotency key (matches the server's
@@ -250,6 +252,7 @@ export function generateRpcClientSource(options: GenerateRpcClientSourceOptions)
     ...options.methods.map((method) => `  ${JSON.stringify(method)}: ${JSON.stringify(options.methodInfo[method])},`),
     '}',
     '',
+    ...generateInvalidationLines(options.methods, options.methodInfo, options.resourcesByMethod),
     `const rpcErrorCodes: Partial<Record<RpcMethod, readonly string[]>> = ${JSON.stringify(options.errorCodesByMethod)}`,
     '',
     '/** True when `error` is an RpcError carrying one of the error codes `method` declares. */',
@@ -1606,6 +1609,86 @@ function generateUploadStagingLines(): string[] {
     '    return copy',
     '  }',
     "  return `${url}${url.includes('?') ? '&' : '?'}${encodeURIComponent(name)}=${encodeURIComponent(value)}`",
+    '}',
+    '',
+  ]
+}
+
+/**
+ * The resources each method reads or writes and the queries a command makes stale (ADR-0124): a command invalidates
+ * every query that reads a resource it writes. Computed here, once, so the client looks it up.
+ */
+function generateInvalidationLines(
+  methods: readonly string[],
+  methodInfo: Readonly<Record<string, RpcMethodInfoLiteral>>,
+  resourcesByMethod: Readonly<Record<string, readonly string[]>>,
+): string[] {
+  const allResources = [...new Set(methods.flatMap((method) => resourcesByMethod[method] ?? []))].sort()
+  const readers = new Map<string, string[]>()
+  for (const method of methods) {
+    if (!methodInfo[method].readOnly) continue
+    for (const resource of resourcesByMethod[method] ?? []) {
+      const list = readers.get(resource) ?? []
+      list.push(method)
+      readers.set(resource, list)
+    }
+  }
+  const invalidations: Record<string, string[]> = {}
+  for (const method of methods) {
+    if (methodInfo[method].readOnly) continue
+    const stale = new Set<string>()
+    for (const resource of resourcesByMethod[method] ?? []) {
+      for (const query of readers.get(resource) ?? []) stale.add(query)
+    }
+    if (stale.size > 0) invalidations[method] = [...stale].sort()
+  }
+
+  return [
+    '/**',
+    ' * Every resource a method of the schema reads or writes (ADR-0124): a query reads the resources it declares with',
+    ' * [Reads], a command writes the ones it declares with [Writes], and either has its name\'s prefix up to the last dot',
+    ' * unless it opted out.',
+    ' */',
+    `export type RpcResource = ${allResources.length > 0 ? allResources.map((resource) => JSON.stringify(resource)).join(' | ') : 'never'}`,
+    '',
+    '/** What each method reads (a query) or writes (any other method). */',
+    'export const rpcMethodResources: { readonly [M in RpcMethod]: readonly RpcResource[] } = {',
+    ...methods.map((method) => `  ${JSON.stringify(method)}: ${JSON.stringify(resourcesByMethod[method] ?? [])},`),
+    '}',
+    '',
+    `const rpcInvalidations: Partial<Record<RpcMethod, readonly RpcMethod[]>> = ${JSON.stringify(invalidations)}`,
+    '',
+    '/**',
+    ' * The queries a successful call of `method` makes stale: every query that reads a resource the method writes. Empty',
+    ' * for a query.',
+    ' */',
+    'export function queriesInvalidatedBy(method: RpcMethod): readonly RpcMethod[] {',
+    '  return rpcInvalidations[method] ?? []',
+    '}',
+    '',
+    '/** How {@link invalidationKeys} chooses the query keys a successful mutation invalidates. */',
+    'export interface RpcInvalidationOptions {',
+    '  /** `false` invalidates nothing derived from the schema; only {@link RpcInvalidationOptions.also} remains. */',
+    '  readonly invalidate?: boolean',
+    '  /** Further query keys to invalidate, for example a narrower `[method, params]` of a query outside the schema\'s set. */',
+    '  readonly also?: readonly (readonly unknown[])[]',
+    '}',
+    '',
+    '/**',
+    ' * The query keys to invalidate after `method` succeeded: one `[query]` key per query in',
+    ' * {@link queriesInvalidatedBy}, which matches every cached call of that query when the application keys its',
+    ' * queries `[method, params]` (TanStack Query matches keys by prefix), then `options.also`.',
+    ' *',
+    ' * ```ts',
+    ' * useMutation({',
+    ' *   mutationFn: (params) => rpc(method, params),',
+    ' *   onSuccess: () => Promise.all(invalidationKeys(method).map((queryKey) => queryClient.invalidateQueries({ queryKey }))),',
+    ' * })',
+    ' * ```',
+    ' */',
+    'export function invalidationKeys(method: RpcMethod, options: RpcInvalidationOptions = {}): (readonly unknown[])[] {',
+    '  const keys: (readonly unknown[])[] = options.invalidate === false ? [] : queriesInvalidatedBy(method).map((query) => [query])',
+    '  return [...keys, ...(options.also ?? [])]',
     '}',
     '',
   ]

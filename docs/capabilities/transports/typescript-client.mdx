@@ -649,6 +649,63 @@ A value that maps to no permission, or a member missing from the params, refuses
 whose permission the caller lacks names it (`reason: 'permission', missing: 'tenants.read'`). The same map answers other per-method questions — `rpcMethodInfo[m].tags.timeout`
 for a slow operation's client timeout, `readOnly` for which actions a read-only session may still use.
 
+## Invalidating queries after a command
+
+A successful command makes some queries stale. The client knows which ones without a hand-kept list: every method has
+**resources**, and a command invalidates every query that reads a resource it writes
+([ADR-0124](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0124-commands-invalidate-the-queries-that-read-what-they-write.md)).
+
+- **The default is the method name's prefix up to the last dot.** `invoices.list` reads `invoices`,
+  `invoices.finalise` writes `invoices`, `invoices.catalog.save` writes `invoices.catalog`; a name without a dot has
+  none. So every invoice command invalidates every invoice query with no declaration at all.
+- **Across areas, declare it on the handler.** A query states what it shows, a command what it changes; neither names
+  the other:
+
+```csharp
+[Handler("notifications.list"), Reads("invoices.approvals")]          // reads notifications and invoices.approvals
+public sealed class ListNotifications(…) : IHandler<ListNotifications.Query, Result<Page<Notification>>> { … }
+
+[Handler("invoices.finalise"), Writes("ledger", "invoices.approvals")]  // writes invoices, ledger, invoices.approvals
+public sealed class FinaliseInvoice(…) : IHandler<FinaliseInvoice.Command, Result<InvoiceDocument>> { … }
+```
+
+  Both attributes add to the name's resource; `IncludeNameResource = false` replaces it. A misspelt `[Writes]` that no
+  query reads is warning [`ELRPC014`](/docs/reference/diagnostics#elrpc--json-rpc-method-generation).
+
+The generated `rpc-client.ts` exports:
+
+| Export | What it is |
+| --- | --- |
+| `RpcResource` | The union of every resource in the schema, so a resource in application code is a checked string. |
+| `rpcMethodResources[method]` | What the method reads (a query) or writes (any other method). |
+| `queriesInvalidatedBy(method)` | The queries that read a resource `method` writes; empty for a query. |
+| `invalidationKeys(method, { invalidate?, also? })` | Those queries as query keys `[query]`, then `also`; `invalidate: false` keeps only `also`. |
+
+`invalidationKeys` returns one `[query]` key per stale query. TanStack Query matches keys by prefix, so it reaches every
+cached call of the query when you key queries `[method, params]`. Use it as the default of your mutation hook:
+
+```ts
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { invalidationKeys, type RpcInvalidationOptions, type RpcMethod, type RpcParams } from './generated/rpc-client.js'
+
+export function useRpcMutation<M extends RpcMethod>(method: M, options: RpcInvalidationOptions = {}) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: RpcParams<M>) => rpc(method, params),
+    onSuccess: () => Promise.all(
+      invalidationKeys(method, options).map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+  })
+}
+
+useRpcMutation('invoices.finalise')                                   // every query of invoices, ledger, invoices.approvals
+useRpcMutation('invoices.rename', { also: [['portal.page', { slug }]] }) // and one key outside the schema's set
+useRpcMutation('drafts.autosave', { invalidate: false })              // nothing
+```
+
+Invalidation is per method, not per record: renaming one invoice refetches every cached `invoices.get`. The schema
+exports `resources` only for a method that declares `[Reads]`/`[Writes]`; without a declaration the generator applies
+the same default, so a schema without declarations does not change.
+
 ## Limits, presets, sort keys and constants
 
 Four more exports at the end of `rpc-schemas.ts` carry values the server declares, so a page shows or sends them

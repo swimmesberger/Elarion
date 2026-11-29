@@ -56,6 +56,7 @@ public class HandlerPipelineBenchmarks {
     private IServiceScope _scope = null!;
     private EchoHandler _direct = null!;
     private IHandler<EchoRequest, Result<int>> _decorated = null!;
+    private IHandler<EchoRequest, Result<int>> _decoratedWithAfterCommit = null!;
     private SuspendingEchoHandler _suspendingDirect = null!;
     private IHandler<EchoRequest, Result<int>> _suspendingDecorated = null!;
     private ActivityListener? _listener;
@@ -101,6 +102,16 @@ public class HandlerPipelineBenchmarks {
         _scope = _provider.CreateScope();
         _decorated = _scope.ServiceProvider.GetRequiredService<IHandler<EchoRequest, Result<int>>>();
 
+        // The generated chain once IAfterCommit is registered (ADR-0123): the after-commit decorator just inside
+        // observability. The handler enqueues nothing, which is the common case the decorator must keep cheap.
+        var echoMetadata = new HandlerMetadata(typeof(EchoHandler), typeof(EchoRequest), typeof(Result<int>));
+        _decoratedWithAfterCommit = new ObservabilityDecorator<EchoRequest, Result<int>>(
+            new AfterCommitDecorator<EchoRequest, Result<int>>(new EchoHandler(), new AfterCommitWork(), echoMetadata),
+            "bench.echo.after-commit",
+            echoMetadata,
+            [],
+            _provider.GetService<ILoggerFactory>());
+
         _suspendingDirect = new SuspendingEchoHandler();
         _suspendingDecorated = new ObservabilityDecorator<EchoRequest, Result<int>>(
             _suspendingDirect,
@@ -131,6 +142,12 @@ public class HandlerPipelineBenchmarks {
     [Benchmark]
     public async ValueTask<int> Decorated() {
         var result = await _decorated.HandleAsync(_request, Ct);
+        return result.Value;
+    }
+
+    [Benchmark]
+    public async ValueTask<int> DecoratedWithAfterCommit() {
+        var result = await _decoratedWithAfterCommit.HandleAsync(_request, Ct);
         return result.Value;
     }
 

@@ -1,7 +1,7 @@
 namespace Elarion.Abstractions.Idempotency;
 
 /// <summary>The fully-qualified key an idempotency record is stored under: an operation, a scope, an owner, and the key value.</summary>
-/// <param name="Operation">The operation identity (the handler's request type name). It discriminates the key so
+/// <param name="Operation">The operation identity (the handler's request type name, or the operation several handlers share). It discriminates the key so
 /// two different <c>[Idempotent]</c> handlers sharing a client-supplied key never collide on one record — the
 /// second operation must not replay the first's stored response.</param>
 /// <param name="Scope">The logical scope (<see cref="IdempotencyScope"/>).</param>

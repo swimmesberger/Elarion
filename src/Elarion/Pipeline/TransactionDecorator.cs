@@ -21,12 +21,20 @@ namespace Elarion.Pipeline;
 /// command's failed result after the rollback, so a constraint the caller can act on answers like any other failure
 /// instead of an unexpected error.
 /// </para>
+/// <para>
+/// A handler marked <see cref="TransactionIsolationAttribute"/> gets its unit of work at that isolation level; the
+/// generator passes the handler's <see cref="HandlerMetadata"/> so the attribute is read once per pipeline, not per
+/// call (ADR-0123).
+/// </para>
 /// </remarks>
 public sealed class TransactionDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     IUnitOfWork unitOfWork,
-    IEnumerable<IUnitOfWorkFailureTranslator> failureTranslators
+    IEnumerable<IUnitOfWorkFailureTranslator> failureTranslators,
+    HandlerMetadata? handler = null
 ) : IHandler<TRequest, TResponse> {
+    private readonly UnitOfWorkOptions _options = TransactionOptionsCache.For(handler);
+
     // The container resolves IEnumerable<T> as an array, so the common case copies nothing; the translators are asked
     // only on the exception path.
     private readonly IUnitOfWorkFailureTranslator[] _failureTranslators =
@@ -59,7 +67,7 @@ public sealed class TransactionDecorator<TRequest, TResponse>(
     /// The request token still cancels the handler itself; only the finalizing commit is uncancellable.
     /// </remarks>
     public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
-        await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
+        await using var scope = await unitOfWork.BeginAsync(_options, ct).ConfigureAwait(false);
         TResponse response;
         try {
             response = await inner.HandleAsync(request, ct).ConfigureAwait(false);
@@ -90,5 +98,22 @@ public sealed class TransactionDecorator<TRequest, TResponse>(
 
         failure = default!;
         return false;
+    }
+}
+
+/// <summary>
+/// The unit-of-work options a handler declares, read once per handler type: a pipeline is built per scope, and the
+/// attribute lookup is reflection.
+/// </summary>
+internal static class TransactionOptionsCache {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, UnitOfWorkOptions> Cache = new();
+
+    public static UnitOfWorkOptions For(HandlerMetadata? handler) {
+        return handler is null
+            ? UnitOfWorkOptions.Default
+            : Cache.GetOrAdd(handler.HandlerType, static (_, metadata) =>
+                metadata.GetAttribute<TransactionIsolationAttribute>() is { } isolation
+                    ? new UnitOfWorkOptions { IsolationLevel = isolation.Level }
+                    : UnitOfWorkOptions.Default, handler);
     }
 }
