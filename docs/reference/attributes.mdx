@@ -40,6 +40,7 @@ See [Modules](/docs/concepts/modules).
 | --- | --- | --- | --- |
 | `serviceTypes` | `params Type[]` (ctor) → `IReadOnlyList<Type> ServiceTypes` | empty | Explicit contract types to register; when empty, contracts are inferred from directly implemented interfaces. |
 | `Scope` | `ServiceScope` (init) | `Scoped` | DI lifetime. |
+| `AsSelf` | `bool` (init) | `false` | Also register the implementation type itself; it becomes the one registration that creates the instance, and every contract forwards to it. Ignored on a variant. A constructor that injects a `[Service]` class not registered as itself is `ELSG020`. |
 
 **`ServiceScope`:** `Scoped`, `Singleton`, `Transient`.
 

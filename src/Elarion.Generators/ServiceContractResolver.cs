@@ -54,6 +54,32 @@ internal static class ServiceContractResolver {
         return DistinctPreservingOrder(interfaces);
     }
 
+    /// <summary>Whether <c>[Service(AsSelf = true)]</c> asks for the implementation type to be registered too.</summary>
+    public static bool ReadAsSelf(AttributeData serviceAttr) {
+        foreach (var named in serviceAttr.NamedArguments)
+            if (named.Key == "AsSelf" && named.Value.Value is bool asSelf)
+                return asSelf;
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the plain <c>[Service]</c> registration makes the class resolvable as itself: <c>AsSelf</c>, an
+    /// explicit contract naming the class, or no contract other than <c>IHostedService</c> (the fallback).
+    /// </summary>
+    public static bool RegistersSelf(INamedTypeSymbol classSymbol, AttributeData serviceAttr) {
+        if (ReadAsSelf(serviceAttr)) return true;
+
+        var fmt = SymbolDisplayFormat.FullyQualifiedFormat;
+        var self = classSymbol.ToDisplayString(fmt);
+        var contracts = ResolveContractFqns(classSymbol, serviceAttr, fmt)
+            .Where(contract => contract != HostedServiceFqn)
+            .ToList();
+        return contracts.Count == 0 || contracts.Contains(self, StringComparer.Ordinal);
+    }
+
+    private const string HostedServiceFqn = "global::Microsoft.Extensions.Hosting.IHostedService";
+
     public static ImmutableArray<string> DistinctPreservingOrder(IEnumerable<string> contracts) {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var result = ImmutableArray.CreateBuilder<string>();
