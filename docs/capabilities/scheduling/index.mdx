@@ -86,6 +86,10 @@ public sealed class RecurringBillingJob(
 }
 ```
 
+A job that writes row by row gives each row its own transaction with
+[`RunEachInTransactionAsync`](/docs/concepts/persistence-and-transactions#one-transaction-per-item): a row that
+fails is logged and counted, and the others still commit.
+
 ## Operational characteristics
 
 - The scheduler runtime is **in-memory**. Queued runtime jobs and due recurring state are lost when

@@ -613,6 +613,32 @@ copy of it can be made. A member declared as `object` is written by its runtime 
 marked members out of `object`-typed values. The permission belongs in the catalog like any other — usually a handler
 requires it already; if none does, declare it with [`[DeclarePermission]`](#permissions-no-handler-requires).
 
+### A member that also depends on the record
+
+`[VisibleWith]` decides by permission only. It asks nothing about the record a member shows, so on its own it is
+enough exactly while every holder of the permission may see every record of that kind. When the kind has a row rule
+(a [resource filter](/docs/concepts/resource-authorization)), the two legs divide the work: the handler reads the
+linked record through the rule, and `[VisibleWith]` keeps the permission.
+
+```csharp
+public sealed record Response(
+    Guid Id, string Title,
+    [property: VisibleWith(ElarionPermissions.Prospects.Read)] LinkedRecord? Prospect);
+
+// In the handler: a prospect the caller's row rule hides is not read, so the member is null.
+var prospect = await db.Prospects
+    .WhereAuthorized(prospectAccess, currentUser)       // IQueryAuthorizer<Prospect>
+    .Where(p => p.Id == appointment.ProspectId)
+    .Select(p => new LinkedRecord(p.Id, p.Name))
+    .FirstOrDefaultAsync(ct);
+```
+
+The row rule runs where the row is read, as one predicate in the query that loads it; a caller without the permission
+never sees the member, whatever the rule says. A row rule declared on the member instead would have to ask the database
+again for every marked member of every item, after the handler had already loaded what it must then hide. A handler
+whose answer is [cached](/docs/capabilities/caching) for every caller (a shared cache scope, not the default per-user
+one) must not read through one caller's row rule; keep such a member out of that answer.
+
 ## See also
 
 - [Resource authorization](/docs/concepts/resource-authorization) — per-resource (read/write) checks and efficient database-level filtering.

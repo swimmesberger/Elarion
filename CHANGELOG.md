@@ -9,6 +9,17 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`ELRPC016`** reports a `[Handler]` whose request or response type no `JsonSerializerContext` of its assembly
+  lists or reaches, so a forgotten `[JsonSerializable]` shows at the handler instead of as a failed call or schema
+  export. A suggestion by default (an HTTP-only host rightly lists neither); raise it with
+  `dotnet_diagnostic.ELRPC016.severity = warning`. Silent in an assembly without a context and for types of other
+  assemblies. See
+  [Serialization](https://elarion.wimmesberger.dev/docs/capabilities/serialization#per-module-json-contexts).
+- **One transaction per item: `DbContext.RunEachInTransactionAsync`** (`Elarion.EntityFrameworkCore.UnitOfWork`). A
+  job that walks a list of rows runs each in its own transaction: the work's `true` saves and commits, `false` rolls
+  back as skipped, an exception rolls back, is logged and counted, and the run goes on. The change tracker is cleared
+  after every item; the result carries the committed, skipped and failed counts. See
+  [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#one-transaction-per-item).
 - **Permanent idempotency keys: `[Idempotent(RetentionHours = IdempotentAttribute.Permanent)]`.** The store writes no
   expiry and the retention purge skips the key, so a retry replays the first answer however late it arrives.
   `IIdempotencyStore.CompleteAsync` treats `Timeout.InfiniteTimeSpan` as "never expires"; a custom store must do the
