@@ -195,6 +195,11 @@ public sealed class FinaliseInvoice(AppDbContext db, InvoiceNumbers numbers, IAf
 }
 ```
 
+One behavior changes and is deliberate: the shell loaded the detail it answers *after* rendering, so the answer showed
+the documents as rendered; here the answer is computed before the commit and cannot change afterwards (section 2), so
+it shows them as pending. The client re-reads the invoice after the command anyway (its queries are invalidated, ADR-0124),
+and a render that failed is visible on that read as it was before.
+
 The shell class and its `[UnitOfWorkPipeline]` attribute go away for these handlers; a settlement command that needs
 `Serializable` declares `[TransactionIsolation(IsolationLevel.Serializable)]`, takes its advisory lock in the handler as
 before, and maps the serialization failure with one global `IUnitOfWorkFailureTranslator`.
