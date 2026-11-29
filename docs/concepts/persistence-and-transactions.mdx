@@ -234,6 +234,43 @@ The generated `AddElarion` registers `IAfterCommit` (`AddElarionAfterCommit()` f
 decorator attaches to every scoped handler once it is registered. Singleton handlers get none. See
 [ADR-0123](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0123-after-commit-work.md).
 
+### One transaction per item
+
+A [scheduled job](/docs/capabilities/scheduling) has no pipeline transaction, and a job that walks a list of rows
+usually wants each row to stand alone: one that fails must not undo or stop the others. `RunEachInTransactionAsync`
+(`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop:
+
+```csharp
+[ScheduledJob("tasks.dueNotices", FixedRate = "1h")]
+public async ValueTask RunAsync(CancellationToken ct) {
+    var due = await db.Tasks.Where(t => t.DueOn <= today && t.NotifiedOn == null).Select(t => t.Id).ToListAsync(ct);
+
+    var result = await db.RunEachInTransactionAsync(due, async (id, ct) => {
+        if (!await db.LockRowAsync<TaskItem>(id, RowLockMode.NoKeyUpdate, ct)) return false;
+        var task = await db.Tasks.SingleAsync(t => t.Id == id, ct);
+        if (task.NotifiedOn is not null) return false;   // told meanwhile: skip
+        task.NotifiedOn = today;
+        db.Notices.Add(Notice.TaskDue(task));
+        return true;                                     // saved and committed together
+    }, logger, ct);
+
+    logger.LogInformation("Due notices: {Committed} sent, {Failed} failed", result.Committed, result.Failed);
+}
+```
+
+- **Per item:** a transaction opens, the work runs, and `true` saves the context's changes and commits. `false` rolls
+  back and counts the item as skipped; an exception (from the work or the commit) rolls back, is logged as an error
+  with the item, and counts it as failed. The run goes on, and the result carries the three counts.
+- **Cancellation is not a failure.** It rolls the current item back and is rethrown; committed items stay committed.
+- **The change tracker is cleared after every item**, also a failed one, so nothing one item loaded or added reaches
+  the next item's save. Pass ids and load what the work changes inside it; check the row again under its
+  [lock](/docs/capabilities/coordination#row-and-advisory-locks), because the list was read before the item's
+  transaction began.
+- **It refuses a context that already has a transaction or unsaved changes.** Inside a command handler the items would
+  share the command's transaction; dispatch one command per item through `IHandlerSender` instead.
+- Each item runs through the context's execution strategy, so a provider configured to retry transient failures
+  retries the item's whole transaction.
+
 ### Isolation level
 
 `TransactionDecorator` opens the provider's default isolation level (`READ COMMITTED` on PostgreSQL). A command that

@@ -9,6 +9,11 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **One transaction per item: `DbContext.RunEachInTransactionAsync`** (`Elarion.EntityFrameworkCore.UnitOfWork`). A
+  job that walks a list of rows runs each in its own transaction: the work's `true` saves and commits, `false` rolls
+  back as skipped, an exception rolls back, is logged and counted, and the run goes on. The change tracker is cleared
+  after every item; the result carries the committed, skipped and failed counts. See
+  [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#one-transaction-per-item).
 - **Permanent idempotency keys: `[Idempotent(RetentionHours = IdempotentAttribute.Permanent)]`.** The store writes no
   expiry and the retention purge skips the key, so a retry replays the first answer however late it arrives.
   `IIdempotencyStore.CompleteAsync` treats `Timeout.InfiniteTimeSpan` as "never expires"; a custom store must do the
