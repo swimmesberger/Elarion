@@ -157,6 +157,12 @@ A declarative authorization condition on a handler (`[Require*]`), enforced in t
 the transport and whatever the provider.
 _Avoid_: policy (an ASP.NET host concept), guard, permission check
 
+**Resource (invalidation)**:
+What an operation reads (a query, `[Reads]`) or writes (a command, `[Writes]`), as a plain lower-case string; by default
+the operation name's prefix up to the last dot. A successful command invalidates, in the generated client, every query
+that reads a resource it writes. Not a cache tag, which names server-side cache entries.
+_Avoid_: invalidation tag, query tag, cache key (for this)
+
 **Permission checker**:
 The one synchronous decision whether the current caller holds a permission (`IPermissionChecker`). The
 `[RequirePermission]` gate, handler code, members visible by permission and the client snapshot all ask it, so a host

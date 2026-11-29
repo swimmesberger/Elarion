@@ -256,6 +256,13 @@ export function generateRpcClientFiles(
     }
   }
 
+  // What each method reads (a query) or writes (a command), for client invalidation (ADR-0124): the declared list, or
+  // the default the server applies too (the name's prefix up to the last dot).
+  const resourcesByMethod: Record<string, string[]> = {}
+  for (const method of methods) {
+    resourcesByMethod[method] = schema.methods[method].resources ?? defaultResources(method)
+  }
+
   // Where each method carries file payloads (x-elarion-file nodes), so the client can convert between
   // native File values and the base64 wire envelope. Methods without files are omitted entirely.
   const paramsFilePaths: Record<string, string[][]> = {}
@@ -292,6 +299,7 @@ export function generateRpcClientFiles(
     paramsFilePaths,
     resultFilePaths,
     paramsUploadPaths,
+    resourcesByMethod,
   })
 
   // The client-capability snapshot client + OpenFeature provider (ADR-0030) is emitted only when the host exposes
@@ -370,4 +378,10 @@ function createContext(root: JsonSchema, path: string): SchemaContext {
     path,
     resolvingRefs: new Set(),
   }
+}
+
+/** The resource of an operation without `[Reads]`/`[Writes]`: its name's prefix up to the last dot (ADR-0124). */
+export function defaultResources(method: string): string[] {
+  const dot = method.lastIndexOf('.')
+  return dot > 0 ? [method.slice(0, dot)] : []
 }

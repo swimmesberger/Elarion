@@ -123,6 +123,21 @@ See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-alloc
 | `key` | `string` | The tag key. |
 | `value` | `string` | The tag value. |
 
+### `[Reads]` / `[Writes]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (single, not inherited)
+- **Triggers:** the resources a query reads (`[Reads]`) or a command writes (`[Writes]`), in addition to the operation
+  name's prefix up to the last dot, which every operation has by default (ADR-0124). The schema export writes the
+  resolved list under the method's `resources`; the generated client invalidates, after a command succeeded, every query
+  that reads a resource it writes (`queriesInvalidatedBy`, `invalidationKeys`). `IncludeNameResource = false` replaces
+  the name's resource. `[Reads]` on a command or `[Writes]` on a query is `ELRPC015` and ignored; a written resource no
+  query reads is `ELRPC014`. See [TypeScript client › Invalidating queries after a command](/docs/capabilities/transports/typescript-client#invalidating-queries-after-a-command).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `resources` | `params string[]` | — | The resources read or written, plain lower-case strings. |
+| `IncludeNameResource` | `bool` (init) | `true` | Whether the name's prefix counts too. |
+
 ### `[RequestPreset]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** field

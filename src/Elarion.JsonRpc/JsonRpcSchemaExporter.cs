@@ -105,6 +105,11 @@ public static class JsonRpcSchemaExporter {
                     method["sortKeys"] = sortKeysNode;
                     if (maxSortLevels is { } levels) method["maxSortLevels"] = levels;
                 }
+                // What the method reads (a query) or writes (anything else) for client invalidation (ADR-0124). Only a
+                // handler that declares [Reads]/[Writes] exports it; without one the client applies the same default
+                // (the name's prefix up to the last dot), so a schema without declarations stays byte-identical.
+                if (BuildResourcesNode(route, handlerType) is { } resourcesNode)
+                    method["resources"] = resourcesNode;
             }
 
             methodsObj[route.Name] = method;
@@ -485,6 +490,32 @@ public static class JsonRpcSchemaExporter {
     }
 
     /// <summary>Builds a method's <c>tags</c> object in ordinal key order, or <see langword="null"/> when it has none.</summary>
+    private static JsonArray? BuildResourcesNode(HandlerRoute route, Type handlerType) {
+        var isQuery = typeof(IQuery).IsAssignableFrom(route.RequestType);
+        var (declared, includeNameResource) = isQuery
+            ? handlerType.GetCustomAttribute<ReadsAttribute>(false) is { } reads
+                ? (reads.Resources, reads.IncludeNameResource)
+                : (null, true)
+            : handlerType.GetCustomAttribute<WritesAttribute>(false) is { } writes
+                ? (writes.Resources, writes.IncludeNameResource)
+                : (null, true);
+        if (declared is null)
+            return null;
+
+        var resources = new SortedSet<string>(StringComparer.Ordinal);
+        var dot = route.Name.LastIndexOf('.');
+        if (includeNameResource && dot > 0)
+            resources.Add(route.Name[..dot]);
+        foreach (var resource in declared)
+            if (!string.IsNullOrEmpty(resource))
+                resources.Add(resource);
+
+        var node = new JsonArray();
+        foreach (var resource in resources)
+            node.Add((JsonNode)JsonValue.Create(resource));
+        return node;
+    }
+
     private static JsonObject? BuildTagsNode(HandlerClientMetadata? client) {
         if (client is not { Tags.Count: > 0 }) return null;
 

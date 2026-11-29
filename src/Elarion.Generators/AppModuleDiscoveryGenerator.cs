@@ -478,6 +478,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // Operation names key the single shared bus, so a collision (across modules, or an inferred name clashing
         // with an explicit one) would silently drop a handler at runtime — report it at compile time instead.
         ReportDuplicateOperationNames(rpcByModule, unmatchedRpc, diagnostics);
+        ReportUnreadResources(rpcByModule, unmatchedRpc, diagnostics);
 
         var resourceFiltersByModule =
             new Dictionary<string, List<ElarionManifest.ResourceFilter>>(StringComparer.Ordinal);
@@ -521,6 +522,37 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         static string DisplayName(string fqn) {
             return fqn.StartsWith("global::", StringComparison.Ordinal) ? fqn.Substring("global::".Length) : fqn;
+        }
+    }
+
+    // A resource a command declares with [Writes] that no query of the host reads invalidates nothing in the generated
+    // client — usually a typo (ADR-0124). Checked here because only the host sees every module's queries, its
+    // referenced libraries' included. A method from a manifest older than resources counts as reading its name's
+    // resource, so an old library never causes a false warning.
+    private static void ReportUnreadResources(
+        Dictionary<string, List<RpcMethodEmission.Model>> rpcByModule,
+        List<RpcMethodEmission.Model> unmatchedRpc,
+        List<DiagnosticInfo> diagnostics) {
+        var all = rpcByModule.Values.SelectMany(static list => list).Concat(unmatchedRpc).ToList();
+        var read = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var method in all) {
+            if (method.Resources is null) {
+                if (RpcMethodEmission.ResourceDeclaration.NameResource(method.MethodName) is { } nameResource)
+                    read.Add(nameResource);
+            }
+            else if (method.Resources.IsQuery) {
+                read.UnionWith(method.Resources.Resolve(method.MethodName));
+            }
+        }
+
+        foreach (var method in all.OrderBy(static method => method.MethodName, StringComparer.Ordinal)) {
+            if (method.Resources is not { IsQuery: false, IsExplicit: true } resources)
+                continue;
+
+            foreach (var resource in resources.Declared)
+                if (!read.Contains(resource))
+                    diagnostics.Add(DiagnosticInfo.Create(
+                        RpcMethodEmission.UnreadResource, (Location?)null, method.MethodName, resource));
         }
     }
 

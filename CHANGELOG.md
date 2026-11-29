@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Commands invalidate the queries that read what they write: `[Reads]`/`[Writes]`** (ADR-0124). Every operation
+  has resources, by default its name's prefix up to the last dot; `[Reads("…")]` on a query and `[Writes("…")]` on a
+  command add to them (`IncludeNameResource = false` replaces the default). The schema exports declared resources per
+  method (`resources`), and the generated `rpc-client.ts` exports `RpcResource` (the union), `rpcMethodResources`,
+  `queriesInvalidatedBy(method)` and `invalidationKeys(method, { invalidate?, also? })`, which a mutation hook passes to
+  `queryClient.invalidateQueries`. Warnings `ELRPC014` (a written resource no query reads) and `ELRPC015` (`[Reads]` on
+  a command or `[Writes]` on a query). See
+  [TypeScript client](https://elarion.wimmesberger.dev/docs/capabilities/transports/typescript-client#invalidating-queries-after-a-command).
 - **After-commit work: `IAfterCommit`** (ADR-0123). A handler, or a scoped service it calls, enqueues work with
   `afterCommit.Enqueue(async stopping => …)`; an auto-attached `AfterCommitDecorator`, outside every unit-of-work owner,
   runs it once the outermost handler of the scope returned a successful `Result` — after the commit for a command, after

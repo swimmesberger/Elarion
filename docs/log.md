@@ -2,6 +2,7 @@
 
 ## 2026-11-29
 
+* **Creation**: [ADR-0124](decisions/0124-commands-invalidate-the-queries-that-read-what-they-write.md) — every operation has resources (its name's prefix by default, [Reads]/[Writes] add), and the generated client invalidates the queries that read what a command writes; the [glossary](../GLOSSARY.md) gained *resource (invalidation)*.
 * **Creation**: [ADR-0123](decisions/0123-after-commit-work.md) — after-commit work (IAfterCommit) runs once the outermost handler of the scope succeeded, and [TransactionIsolation] chooses the isolation level of the framework transaction; the [glossary](../GLOSSARY.md) gained *after-commit work*.
 
 ## 2026-11-28

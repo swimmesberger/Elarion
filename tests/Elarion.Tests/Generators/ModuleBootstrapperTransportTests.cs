@@ -1643,6 +1643,54 @@ public sealed class ModuleBootstrapperTransportTests {
         diagnostics.Should().Contain(d => d.Id == "ELRPC003" && d.Severity == DiagnosticSeverity.Warning);
     }
 
+    private const string ResourceModulesSource =
+        """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Elarion.Abstractions;
+        using Elarion.Abstractions.Modules;
+
+        namespace Sample.Inv {
+            [AppModule("Invoices", Kind = AppModuleKind.Core)]
+            public static class InvoicesModule { }
+
+            public sealed record R(string V);
+
+            [Handler("invoices.list")]
+            public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<R>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<R>> HandleAsync(Query request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<R>>(new R("a"));
+            }
+
+            [Handler("notifications.list"), Reads("invoices.approvals")]
+            public sealed class ListNotifications : IHandler<ListNotifications.Query, Result<R>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<R>> HandleAsync(Query request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<R>>(new R("a"));
+            }
+
+            [Handler("invoices.finalise"), Writes("notifications", "invoices.approvals", "notifcations")]
+            public sealed class FinaliseInvoice : IHandler<FinaliseInvoice.Command, Result<R>> {
+                public sealed record Command : ICommand;
+                public ValueTask<Result<R>> HandleAsync(Command request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<R>>(new R("a"));
+            }
+        }
+        """;
+
+    [Fact]
+    public void Bootstrapper_WarnsOnAWrittenResourceNoQueryReads_AcrossAReferencedModule() {
+        // The module is compiled to an image, so its declarations reach the host through the Elarion manifest.
+        var diagnostics = RunGeneratorDiagnostics(ResourceModulesSource);
+
+        var unread = diagnostics.Where(d => d.Id == "ELRPC014").ToList();
+        unread.Should().ContainSingle();
+        unread[0].Severity.Should().Be(DiagnosticSeverity.Warning);
+        unread[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture)
+            .Should().Contain("invoices.finalise").And.Contain("'notifcations'");
+    }
+
     [Fact]
     public void Bootstrapper_InfersOperationName_FromModuleAndHandlerName() {
         const string modulesSource =
