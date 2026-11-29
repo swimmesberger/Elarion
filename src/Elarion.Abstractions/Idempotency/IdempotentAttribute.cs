@@ -20,7 +20,23 @@ namespace Elarion.Abstractions.Idempotency;
 /// </example>
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
 public sealed class IdempotentAttribute : Attribute {
-    /// <summary>How long a completed key is retained and replayable, in hours. Default 24.</summary>
+    /// <summary>
+    /// The <see cref="RetentionHours"/> value that keeps a completed key permanently: it is never purged, so a retry
+    /// replays however late it arrives.
+    /// </summary>
+    /// <remarks>
+    /// Each permanent key keeps one row and one stored response for good. Use it when a late retry must still get
+    /// the first answer rather than run the handler again (the handler's own state check would then decide).
+    /// </remarks>
+    public const int Permanent = -1;
+
+    /// <summary>The largest finite <see cref="RetentionHours"/> (about 114 years); a longer one is <see cref="Permanent"/>.</summary>
+    public const int MaxRetentionHours = 1_000_000;
+
+    /// <summary>
+    /// How long a completed key is retained and replayable, in hours: 1 to <see cref="MaxRetentionHours"/>, or
+    /// <see cref="Permanent"/>. Default 24.
+    /// </summary>
     public int RetentionHours { get; init; } = 24;
 
     /// <summary>

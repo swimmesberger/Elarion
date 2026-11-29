@@ -96,8 +96,8 @@ public sealed partial class HandlerRegistrationGenerator {
             operation = null;
         }
 
-        // ELIDEM003: retention must be positive.
-        if (retentionHours <= 0)
+        // ELIDEM003: retention is 1..MaxRetentionHours or Permanent (-1); beyond the maximum the expiry would overflow.
+        if (retentionHours is not PermanentRetentionHours and (<= 0 or > MaxRetentionHours))
             diagnostics.Add(DiagnosticInfo.Create(
                 InvalidIdempotentRetentionDescriptor,
                 location,
@@ -152,6 +152,10 @@ public sealed partial class HandlerRegistrationGenerator {
     // is ~33× the default outbox retry window; a global knob can be added if a deployment ever configures
     // retries beyond it.
     private const int InboxRetentionHours = 24;
+
+    // Mirrors IdempotentAttribute.Permanent and IdempotentAttribute.MaxRetentionHours.
+    private const int PermanentRetentionHours = -1;
+    private const int MaxRetentionHours = 1_000_000;
 
     // The inbox (ADR-0022): every handler-form consumer whose request is an IIntegrationEvent is deduped by
     // default — integration delivery remains at-least-once across the consumer-commit/finalize crash window,

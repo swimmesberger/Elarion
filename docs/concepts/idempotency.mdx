@@ -44,7 +44,7 @@ Attribute options (all optional):
 
 | Option | Default | Meaning |
 |---|---|---|
-| `RetentionHours` | `24` | How long a completed key stays replayable before purge. |
+| `RetentionHours` | `24` | How long a completed key stays replayable before purge: 1 to 1 000 000 hours, or `IdempotentAttribute.Permanent` (never purged; see below). |
 | `KeyRequired` | `true` | Reject a request with no key (`400`), rather than run without idempotency. |
 | `Scope` | `CurrentUser` | Key namespace — per authenticated user, or `Global`. |
 | `Fingerprint` | `true` | Store a request hash and reject reusing the key with a **different** body (`422`). |
@@ -73,6 +73,21 @@ public sealed class ApproveInvoice(…) : IHandler<ApproveInvoice.Command, Resul
 - The fingerprint is the hash of the request's JSON. A retry through the other command matches when both requests
   serialize alike (here both carry `id` and `expectedVersion`); a different request is `idempotency.key_reused`, as it
   is within one handler. With differently shaped requests, either make them alike or set `Fingerprint = false` on both.
+
+### How long a key lasts
+
+Retention decides what a late retry gets. Within it, the retry replays the stored answer. After the purge, the key is
+unknown, so the handler runs again and its own state check decides. For a command that cannot run twice (an invoice
+that is already finalised), that is an error where the retry expected the first answer.
+
+- Choose a retention longer than the latest retry you expect: a client's offline queue, a mobile app resumed days
+  later, a batch that is re-run.
+- `RetentionHours = IdempotentAttribute.Permanent` keeps the key for good: the store writes no expiry and the purge
+  skips the row. Each such key keeps one row and one stored answer forever, so use it for operations that happen a
+  bounded number of times per entity (finalising, cancelling), not for every create.
+- Keep the key on your own row instead when the key is domain data: shown to a user, audited, or queried with the
+  entity. The framework store is a replay cache keyed by `(operation, scope, owner, key)`; it knows nothing of your
+  tables.
 
 ## When does a command need it?
 
@@ -289,7 +304,7 @@ duplicate charge is not.
 - `ELIDEM001` (error) — an `[Idempotent]` handler whose response is not `Result<T>`/`Result` (the decorator
   can't synthesize the `400`/`409`/`422`/replay outcomes).
 - `ELIDEM002` (warning) — `[Idempotent]` on a non-`ICommand` handler (no effect).
-- `ELIDEM003` (error) — non-positive `RetentionHours`.
+- `ELIDEM003` (error) — `RetentionHours` is neither 1 to 1 000 000 nor `IdempotentAttribute.Permanent`.
 - `ELIDEM004` (warning) — a handler that is both `[Idempotent]` and `[Cacheable]`.
 - `ELIDEM005` (error) — `[Idempotent(Operation = …)]` with an empty or blank name.
 - `ELIDEM006` (error) — handlers of one operation declare a different success type, `Scope` or `Fingerprint`.

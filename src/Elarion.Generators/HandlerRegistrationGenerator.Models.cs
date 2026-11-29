@@ -353,7 +353,7 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor InvalidIdempotentRetentionDescriptor = new(
         "ELIDEM003",
         "[Idempotent] retention is invalid",
-        "Handler '{0}' must declare a positive RetentionHours on [Idempotent]",
+        "Handler '{0}' must declare a RetentionHours on [Idempotent] between 1 and 1000000, or IdempotentAttribute.Permanent",
         "Elarion.Abstractions.Idempotency",
         DiagnosticSeverity.Error,
         true);

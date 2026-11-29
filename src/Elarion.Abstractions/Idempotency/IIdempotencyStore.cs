@@ -33,6 +33,8 @@ public interface IIdempotencyStore {
     /// <summary>
     /// Finalizes a claimed key with its serialized outcome and a retention window (the record becomes
     /// replayable until it expires). <paramref name="isFailure"/> flags a stored definitive-failure outcome.
+    /// A <paramref name="retention"/> of <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> means the record
+    /// never expires: <see cref="PurgeCompletedAsync"/> never deletes it.
     /// </summary>
     ValueTask CompleteAsync(
         IdempotencyStoreKey key,
