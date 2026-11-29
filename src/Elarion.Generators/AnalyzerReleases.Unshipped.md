@@ -153,3 +153,4 @@
  ELSDEF008  | Elarion.Abstractions.Settings      | Error    | Invalid fallback configuration key
  ELRPC014   | Elarion.JsonRpc                    | Warning  | A written resource is read by no query
  ELRPC015   | Elarion.JsonRpc                    | Warning  | [Reads] or [Writes] does not match the request kind
+ ELRPC016   | Elarion.JsonRpc                    | Info     | Handler request or response type is in no JSON context

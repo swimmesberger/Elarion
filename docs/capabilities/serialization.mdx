@@ -28,6 +28,23 @@ namespace MyApp.Application.Modules.Clients;
 public sealed partial class ClientsJsonContext : JsonSerializerContext;
 ```
 
+List each handler's request and response type. A type they reach through a property, a type argument, an array
+element or `[JsonDerivedType]` gets its metadata with them and needs no line of its own. Handlers usually nest their
+`Query`/`Command` and `Response`, so two of them share a simple name; give those a `TypeInfoPropertyName`
+(`[JsonSerializable(typeof(GetClient.Response), TypeInfoPropertyName = "GetClientResponse")]`).
+
+The file is written by hand: a source generator cannot write it, because System.Text.Json's generator does not see
+attributes another generator emits. The build checks it instead. `ELRPC016` names a `[Handler]` whose request or
+response type no context of the assembly lists or reaches, at the handler, before the first call or the schema export
+fails on it. It is a suggestion by default, because a host that serves a handler over HTTP only, binding its request
+from the route and the query string, rightly lists neither. An application whose handlers are called over JSON-RPC
+makes it a warning (or an error) in `.editorconfig`:
+
+```ini
+[*.cs]
+dotnet_diagnostic.ELRPC016.severity = warning
+```
+
 The module exposes it through `GetJsonTypeInfoResolver()`:
 
 ```csharp
