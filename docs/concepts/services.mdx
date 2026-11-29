@@ -69,6 +69,23 @@ public sealed class SystemClock : IClock, IDisposable {
 }
 ```
 
+### Injecting the class itself
+
+The class itself is a contract only by the last rule. So a class that gains an interface stops being resolvable as
+itself, and every constructor that injects the class fails when the container resolves it. The build warns about such a
+constructor ([`ELSG020`](/docs/reference/diagnostics)) in any class the container creates (a `[Service]` or a handler).
+Either inject the interface, or set `AsSelf` to register the class too:
+
+```csharp title="ApprovalWorkflow.cs"
+[Service(AsSelf = true)]
+public sealed class ApprovalWorkflow : IApprovalWorkflow { … }
+```
+
+With `AsSelf` the class is the anchor and every contract forwards to it, so the class and `IApprovalWorkflow` resolve
+to the same instance per scope (per application for a singleton). It is opt-in, because registering every class as
+itself would make each one injectable past the interface it was given. A `[FeatureVariant]` or
+`[ConfigurationVariant]` class ignores it: it is resolved through its contracts only.
+
 ## Lifetime
 
 The default scope is `Scoped`. Override it with the `Scope` property; `ServiceScope` has `Scoped`,

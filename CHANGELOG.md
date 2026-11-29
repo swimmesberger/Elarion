@@ -13,6 +13,10 @@ minor releases may include breaking changes.
   expiry and the retention purge skips the key, so a retry replays the first answer however late it arrives.
   `IIdempotencyStore.CompleteAsync` treats `Timeout.InfiniteTimeSpan` as "never expires"; a custom store must do the
   same. See [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency#how-long-a-key-lasts).
+- **`[Service(AsSelf = true)]`** also registers the class itself as the one registration that creates the instance;
+  its interfaces forward to it. The new warning `ELSG020` reports a constructor of a `[Service]` or handler class that
+  injects a `[Service]` class registered only under its interfaces, which fails when the container resolves it. See
+  [Services](https://elarion.wimmesberger.dev/docs/concepts/services#injecting-the-class-itself).
 - **Shared idempotent operations: `[Idempotent(Operation = "…")]`** (ADR-0126). Handlers that name one operation share
   one key space, so a key used through one command replays its stored answer through the other (finalising directly or
   by approving). `IIdempotencyPayloadPolicy` gains `Operation` (a default member). `ELIDEM005` rejects a blank name and
