@@ -129,6 +129,8 @@
  ELIDEM002  | Elarion.Abstractions.Idempotency   | Warning  | [Idempotent] handler is not a command
  ELIDEM003  | Elarion.Abstractions.Idempotency   | Error    | [Idempotent] retention is invalid
  ELIDEM004  | Elarion.Abstractions.Idempotency   | Warning  | Handler cannot be both idempotent and cacheable
+ ELIDEM005  | Elarion.Abstractions.Idempotency   | Error    | [Idempotent] operation is blank
+ ELIDEM006  | Elarion.Abstractions.Idempotency   | Error    | Handlers of one idempotent operation disagree
  ELINBX001  | Elarion.Abstractions.Messaging     | Warning  | [AllowDuplicates] handler is not an integration-event consumer
  ELPREV001  | Elarion.Abstractions.Previews      | Error    | Previewable command handler does not return a preview outcome
  ELUPL001   | Elarion.Abstractions               | Error    | Invalid [UploadLimits] declaration

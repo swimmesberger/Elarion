@@ -497,6 +497,7 @@ See [Feature flags](/docs/capabilities/feature-flags).
 | `Fingerprint` | `bool` (init) | `true` | Whether a request fingerprint is stored so reusing the key with a *different* request body is rejected (422). |
 | `ConflictBehavior` | `IdempotencyConflictBehavior` (init) | `Conflict` | Behavior for a concurrent in-flight duplicate (default 409). |
 | `StoreFailures` | `IdempotencyFailureStorage` (init) | `None` | Whether definitive failures are stored and replayed (default success-only). |
+| `Operation` | `string?` (init) | `null` | The key space shared with every handler that names the same operation (ADR-0126); `null` gives the handler its own. Handlers of one operation need the same success type, `Scope` and `Fingerprint` (`ELIDEM006`). See [Idempotency › One operation, two commands](/docs/concepts/idempotency#one-operation-two-commands). |
 
 **`IdempotencyScope`:** `CurrentUser` (= 0, isolated per authenticated user), `Global` (= 1, single shared namespace), `Consumer` (= 2, isolated per event consumer — the inbox; owner is the consuming handler's identity, key is the message id).
 

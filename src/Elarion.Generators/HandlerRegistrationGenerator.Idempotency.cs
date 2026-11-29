@@ -60,6 +60,7 @@ public sealed partial class HandlerRegistrationGenerator {
         var fingerprint = true;
         var conflictBehaviorValue = 0;
         var storeFailuresValue = 0;
+        string? operation = null;
 
         foreach (var namedArgument in attribute.NamedArguments)
             switch (namedArgument.Key) {
@@ -81,7 +82,19 @@ public sealed partial class HandlerRegistrationGenerator {
                 case "StoreFailures" when namedArgument.Value.Value is int storeFailures:
                     storeFailuresValue = storeFailures;
                     break;
+                case "Operation" when namedArgument.Value.Value is string name:
+                    operation = name;
+                    break;
             }
+
+        // ELIDEM005: a shared operation needs a name (ADR-0126).
+        if (operation is not null && string.IsNullOrWhiteSpace(operation)) {
+            diagnostics.Add(DiagnosticInfo.Create(
+                InvalidIdempotentOperationDescriptor,
+                location,
+                classSymbol.ToDisplayString(fmt)));
+            operation = null;
+        }
 
         // ELIDEM003: retention must be positive.
         if (retentionHours <= 0)
@@ -106,7 +119,32 @@ public sealed partial class HandlerRegistrationGenerator {
             conflictBehaviorValue,
             storeFailuresValue,
             resultValueFqn,
-            null);
+            null,
+            operation);
+    }
+
+    // ELIDEM006 (ADR-0126): the handlers of one shared operation replay each other's stored results, so they must store
+    // the same success type, scope the key alike and match it alike. Checked over this compilation's handlers.
+    private static void ReportInconsistentIdempotentOperations(
+        SourceProductionContext context, EquatableArray<HandlerInfo> handlers) {
+        var groups = handlers
+            .Where(static handler => handler.Idempotent?.Operation is not null)
+            .GroupBy(static handler => handler.Idempotent!.Operation!, StringComparer.Ordinal)
+            .Where(static group => group.Count() > 1)
+            .OrderBy(static group => group.Key, StringComparer.Ordinal);
+        foreach (var group in groups) {
+            var members = group.OrderBy(static handler => handler.HandlerFqn, StringComparer.Ordinal).ToList();
+            var names = string.Join(", ", members.Select(static handler => handler.HandlerName));
+            Report(members.Select(static handler => handler.Idempotent!.ResultValueFqn).Distinct().Count() > 1, "success type");
+            Report(members.Select(static handler => handler.Idempotent!.ScopeValue).Distinct().Count() > 1, "Scope");
+            Report(members.Select(static handler => handler.Idempotent!.Fingerprint).Distinct().Count() > 1, "Fingerprint");
+
+            void Report(bool differs, string what) {
+                if (differs)
+                    context.ReportDiagnostic(DiagnosticInfo.Create(
+                        InconsistentIdempotentOperationDescriptor, (Location?)null, group.Key, names, what).ToDiagnostic());
+            }
+        }
     }
 
     // The inbox retention is deliberately NOT per-consumer: the invariant it serves — retention must exceed the

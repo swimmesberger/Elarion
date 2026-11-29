@@ -2,6 +2,7 @@
 
 ## 2026-11-29
 
+* **Creation**: [ADR-0126](decisions/0126-handlers-may-share-an-idempotent-operation.md) — [Idempotent(Operation)] lets several handlers share one key space, so a key used through one command replays through another.
 * **Creation**: [ADR-0125](decisions/0125-client-contracts-name-a-shape-shared-by-methods.md) (proposed) — records in several methods declare [ClientContract("Name")], the export checks their wire schemas are equal, and the client emits one named type; [ADR-0123](decisions/0123-after-commit-work.md) notes that an answer cannot show what after-commit work produced.
 * **Creation**: [ADR-0124](decisions/0124-commands-invalidate-the-queries-that-read-what-they-write.md) — every operation has resources (its name's prefix by default, [Reads]/[Writes] add), and the generated client invalidates the queries that read what a command writes; the [glossary](../GLOSSARY.md) gained *resource (invalidation)*.
 * **Creation**: [ADR-0123](decisions/0123-after-commit-work.md) — after-commit work (IAfterCommit) runs once the outermost handler of the scope succeeded, and [TransactionIsolation] chooses the isolation level of the framework transaction; the [glossary](../GLOSSARY.md) gained *after-commit work*.

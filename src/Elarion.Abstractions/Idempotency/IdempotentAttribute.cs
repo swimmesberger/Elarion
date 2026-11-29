@@ -44,4 +44,29 @@ public sealed class IdempotentAttribute : Attribute {
 
     /// <summary>Whether definitive failures are stored and replayed. Default <see cref="IdempotencyFailureStorage.None"/>.</summary>
     public IdempotencyFailureStorage StoreFailures { get; init; } = IdempotencyFailureStorage.None;
+
+    /// <summary>
+    /// The key space this handler shares with every other handler that names the same operation; <see langword="null"/>
+    /// (the default) gives each handler its own, discriminated by its request type (ADR-0126).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Two commands that do one thing by two routes — finalising a draft directly, or by approving it — name one operation,
+    /// so a key used with one replays through the other. The handlers of one operation must agree on what a replay
+    /// returns and how a key is matched: the same success type, <see cref="Scope"/> and <see cref="Fingerprint"/>
+    /// (<c>ELIDEM006</c> otherwise).
+    /// </para>
+    /// <para>
+    /// The fingerprint is the hash of the request's JSON, so a retry through the other command matches only when both
+    /// request types serialize alike; a request that differs is <c>idempotency.key_reused</c>, as it is within one
+    /// handler.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// [Handler("invoices.finalise"), Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
+    /// [Handler("invoices.approve"),  Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
+    /// </code>
+    /// </example>
+    public string? Operation { get; init; }
 }

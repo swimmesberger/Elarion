@@ -395,6 +395,9 @@ public sealed partial class HandlerRegistrationGenerator {
         if (info.Owner is not null)
             // The inbox's Consumer-scope owner discriminator: this handler's identity, baked in at compile time.
             sb.AppendLine($"        public string? Owner => {FormatStringLiteral(info.Owner)};");
+        if (info.Operation is not null)
+            // The key space this handler shares with every handler of the same operation (ADR-0126).
+            sb.AppendLine($"        public string? Operation => {FormatStringLiteral(info.Operation)};");
 
         sb.AppendLine();
         AppendIdempotencyPayloadMethods(sb, handler, info);

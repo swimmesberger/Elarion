@@ -9,6 +9,11 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Shared idempotent operations: `[Idempotent(Operation = "…")]`** (ADR-0126). Handlers that name one operation share
+  one key space, so a key used through one command replays its stored answer through the other (finalising directly or
+  by approving). `IIdempotencyPayloadPolicy` gains `Operation` (a default member). `ELIDEM005` rejects a blank name and
+  `ELIDEM006` handlers of one operation with a different success type, `Scope` or `Fingerprint`. See
+  [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency#one-operation-two-commands).
 - **Commands invalidate the queries that read what they write: `[Reads]`/`[Writes]`** (ADR-0124). Every operation
   has resources, by default its name's prefix up to the last dot; `[Reads("…")]` on a query and `[Writes("…")]` on a
   command add to them (`IncludeNameResource = false` replaces the default). The schema exports declared resources per
