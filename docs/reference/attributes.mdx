@@ -514,6 +514,16 @@ See [Handling duplicates](/docs/capabilities/events/consuming-events#handling-du
 
 See [Persistence & transactions](/docs/concepts/persistence-and-transactions#commands-without-a-transaction).
 
+### `[TransactionIsolation]`
+
+- **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes `TransactionDecorator` open the handler's unit of work at the given `System.Data.IsolationLevel`
+  instead of the provider's default (ADR-0123). The EF Core and SQL-tier units of work honor it; the in-memory one
+  ignores it. A nested unit of work that asks for a level other than the ambient transaction's throws. No effect where
+  `TransactionDecorator` does not attach (queries, `[NoTransaction]`, `[Idempotent]`).
+
+See [Persistence & transactions](/docs/concepts/persistence-and-transactions#isolation-level).
+
 ## Auditing
 
 ### `[Auditable]`

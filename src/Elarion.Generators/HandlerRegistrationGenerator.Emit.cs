@@ -235,6 +235,10 @@ public sealed partial class HandlerRegistrationGenerator {
         // detached path (their transaction — if any — is gone by the time a failure surfaces here). It sits
         // inside enrichment/tracing so Activity.Current supplies the record's correlation id (ADR-0045).
         AppendAuditDecorator(sb, handler);
+        // After-commit work (ADR-0123) runs outside every unit-of-work owner (transaction, idempotency, preview), so
+        // by the time the outermost handler returns successfully everything inside it has committed; inside
+        // observability, so the work's failures are logged in the handler's span and log scope.
+        AppendAfterCommitDecorator(sb, handler);
         // Observability is emitted last, so it is the outermost decorator: its span parents any
         // cache/resilience/pipeline child spans, and its context-enrichment log scope wraps
         // authorization/validation/handler — a denied or invalid request is still attributed to its caller.
@@ -669,6 +673,27 @@ public sealed partial class HandlerRegistrationGenerator {
             : "                    sp.GetServices<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>(),");
         sb.AppendLine("                    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.ObservabilityDecorator<,>", false);
+    }
+
+    // Attached when IAfterCommit is registered (the generated AddElarion registers it), so a hand-built container
+    // without it keeps its pipelines unchanged. A singleton chain is built from the root provider and cannot hold the
+    // scoped queue (nor can a singleton handler depend on IAfterCommit), so it gets none.
+    private static void AppendAfterCommitDecorator(StringBuilder sb, HandlerInfo handler) {
+        if (handler.ScopeValue == 1)
+            return;
+
+        sb.AppendLine(
+            "                if (sp.GetService<global::Elarion.Pipeline.AfterCommitWork>() is { } __afterCommit)");
+        sb.AppendLine("                {");
+        sb.AppendLine(
+            $"                    handler = new global::Elarion.Pipeline.AfterCommitDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+        sb.AppendLine("                        handler,");
+        sb.AppendLine("                        __afterCommit,");
+        sb.AppendLine("                        __handlerMetadata,");
+        sb.AppendLine("                        sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
+        sb.AppendLine("                        sp.GetService<global::Microsoft.Extensions.Hosting.IHostApplicationLifetime>());");
+        AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.AfterCommitDecorator<,>", true);
+        sb.AppendLine("                }");
     }
 
     private static void AppendCacheInvalidationDecorator(StringBuilder sb, HandlerInfo handler) {

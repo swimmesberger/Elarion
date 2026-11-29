@@ -282,6 +282,12 @@ _Avoid_: serializer, parser, framer (which is the adapter's job)
 
 ### Persistence and files
 
+**After-commit work**:
+Best-effort, in-process work a handler enqueues on `IAfterCommit`; it runs once the outermost handler of the scope
+succeeded, so after every unit of work inside it committed, and never on a failure, a preview or an idempotent replay.
+Work that must survive a crash is durable work instead (the outbox, leased work).
+_Avoid_: post-commit hook, on-committed callback, transactional listener
+
 **Staged upload**:
 A blob written in parts through the protocol-neutral staged-upload seam and temporary (pending) until the
 caller's transaction commits it.

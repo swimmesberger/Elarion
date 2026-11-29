@@ -9,6 +9,17 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **After-commit work: `IAfterCommit`** (ADR-0123). A handler, or a scoped service it calls, enqueues work with
+  `afterCommit.Enqueue(async stopping => …)`; an auto-attached `AfterCommitDecorator`, outside every unit-of-work owner,
+  runs it once the outermost handler of the scope returned a successful `Result` — after the commit for a command, after
+  the handler for a query or a `[NoTransaction]` command. Nothing runs on a failure, a rolled-back preview or an
+  idempotent replay; a failing nested handler discards only its own work. The work gets the host's stopping token,
+  and an exception in it is logged without changing the answer. Best-effort and in-process: durable follow-ups still
+  belong in the outbox or leased work. The generated `AddElarion` registers it (`AddElarionAfterCommit()` otherwise).
+  See [Persistence & transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#work-after-the-commit).
+- **`[TransactionIsolation(IsolationLevel.Serializable)]`** (ADR-0123) opens a command's framework transaction at the
+  declared level; `UnitOfWorkOptions` gains `IsolationLevel`, honored by the EF Core and SQL-tier units of work. A
+  nested unit of work that asks for a level other than the ambient transaction's throws.
 - **Member-scoped permissions: `[RequirePermissionFor]`** (ADR-0121, spec 0008). A handler that serves several kinds of
   record requires the permission of the kind its request names: `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read,
   AnyOf = [ElarionPermissions.Settings.Read])]`, with `[PermissionResource("properties")]` on each member of the enum.
@@ -26,6 +37,9 @@ minor releases may include breaking changes.
   [TypeScript client](https://elarion.wimmesberger.dev/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
 
 ### Changed
+- Every scoped handler's generated pipeline gains `AfterCommitDecorator` (conditional, just inside observability) once
+  `IAfterCommit` is registered, which the generated `AddElarion` now does. `TransactionDecorator` gains an optional
+  `HandlerMetadata` constructor parameter, which the generator supplies.
 - `AuthorizationRequirements` gains `MemberPermissions` (an `init` property). A custom `IAuthorizer` must evaluate it as
   it evaluates `Resources`; `ClaimsAuthorizer`, and every authorizer that wraps it, does. `AuthorizeGateAsync` ignores
   it, because it reads the payload.

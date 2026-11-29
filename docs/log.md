@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-11-29
+
+* **Creation**: [ADR-0123](decisions/0123-after-commit-work.md) — after-commit work (IAfterCommit) runs once the outermost handler of the scope succeeded, and [TransactionIsolation] chooses the isolation level of the framework transaction; the [glossary](../GLOSSARY.md) gained *after-commit work*.
+
 ## 2026-11-28
 
 * **Creation**: draft [ADR-0122](decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md), typed dynamic values in the RPC contract (a discriminated union over canonical strings) and sort keys known only at run time (a key family on the sort map; filters stay request members), for discussion; nothing is built

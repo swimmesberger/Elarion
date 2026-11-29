@@ -62,6 +62,22 @@ public sealed class HandlerRegistrationGeneratorTests {
     }
 
     [Fact]
+    public void GenerateRegistration_Default_AttachesAfterCommitOutsideTheTransaction_InsideObservability() {
+        var source = CreateSource("[assembly: Sample.Pipeline.DefaultPipeline]", "", "");
+
+        var generated = GenerateHandlerRegistrationSource(source);
+
+        // Conditional on IAfterCommit being registered, and outside every unit-of-work owner (ADR-0123).
+        generated.Should().Contain("sp.GetService<global::Elarion.Pipeline.AfterCommitWork>() is { } __afterCommit");
+        generated.Should().Contain(
+            "PipelineStep(typeof(global::Elarion.Pipeline.AfterCommitDecorator<,>), true)");
+        generated.IndexOf("TransactionDecorator", StringComparison.Ordinal)
+            .Should().BeLessThan(generated.IndexOf("AfterCommitDecorator", StringComparison.Ordinal));
+        generated.IndexOf("AfterCommitDecorator", StringComparison.Ordinal)
+            .Should().BeLessThan(generated.IndexOf("ObservabilityDecorator", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void GenerateRegistration_HandlerTelemetryNoneOnHandler_SkipsObservabilityDecorator() {
         var source = CreateSource(
             "[assembly: Sample.Pipeline.DefaultPipeline]",
@@ -167,6 +183,8 @@ public sealed class HandlerRegistrationGeneratorTests {
         // the observability decorator is emitted enrichment-free (span + metric survive).
         generated.Should().Contain("Array.Empty<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>()");
         generated.Should().NotContain("GetServices<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>");
+        // A root-built chain cannot hold the scoped after-commit queue.
+        generated.Should().NotContain("AfterCommitDecorator");
     }
 
     [Fact]

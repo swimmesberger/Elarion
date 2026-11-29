@@ -33,6 +33,12 @@ public sealed class EfUnitOfWork<TDbContext>(TDbContext dbContext) : IUnitOfWork
     /// <inheritdoc />
     public async ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) {
         if (dbContext.Database.CurrentTransaction is { } ambient) {
+            // The level of a running transaction cannot change: refuse a different one instead of running weaker
+            // (or stronger) than the joining handler declared (ADR-0123).
+            if (options.IsolationLevel is { } requested && requested != ambient.GetDbTransaction().IsolationLevel)
+                throw new InvalidOperationException(
+                    $"A unit of work asked for isolation level {requested}, but it joins an open transaction at " +
+                    $"{ambient.GetDbTransaction().IsolationLevel}. Declare the level on the outermost handler.");
             // A transaction is already open on this DbContext (a nested transactional handler invoked through
             // IHandlerSender on the same scope). Join it with a savepoint instead of opening a second physical
             // transaction, which the provider would reject.
@@ -57,7 +63,9 @@ public sealed class EfUnitOfWork<TDbContext>(TDbContext dbContext) : IUnitOfWork
             return new NestedUnitOfWorkScope(dbContext, ambient, savepoint, restoreLockTimeout);
         }
 
-        var transaction = await dbContext.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var transaction = options.IsolationLevel is { } isolationLevel
+            ? await dbContext.Database.BeginTransactionAsync(isolationLevel, ct).ConfigureAwait(false)
+            : await dbContext.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
 
         if (options.LockTimeout is { } lockTimeout && IsPostgres(dbContext))
             await ApplyLockTimeoutAsync(lockTimeout, ct).ConfigureAwait(false);

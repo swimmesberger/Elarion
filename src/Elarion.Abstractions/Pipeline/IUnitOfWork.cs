@@ -12,6 +12,14 @@ public readonly record struct UnitOfWorkOptions {
     /// </summary>
     public TimeSpan? LockTimeout { get; init; }
 
+    /// <summary>
+    /// Optional isolation level of the transaction; <see langword="null"/> keeps the provider's default. A scope that
+    /// joins an ambient transaction cannot change its level: an implementation throws
+    /// <see cref="InvalidOperationException"/> when the requested level differs from the ambient one. Backends without
+    /// transactions ignore it.
+    /// </summary>
+    public System.Data.IsolationLevel? IsolationLevel { get; init; }
+
     /// <summary>The default options (no lock timeout).</summary>
     public static UnitOfWorkOptions Default => default;
 }

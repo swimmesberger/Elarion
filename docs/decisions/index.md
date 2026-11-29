@@ -118,3 +118,4 @@
 * [ADR-0120](0120-offset-pages-and-multi-key-sorts.md) - Offset pages have their own envelope (`OffsetPage<T>`, required total, no cursors), and a sort may combine several keys
 * [ADR-0121](0121-member-scoped-permissions.md) - A handler may require the permission an enum request member names (`[RequirePermissionFor]`), enforced by the pipeline, exported and decided by `canCall` from params; `rpcLimitsOf` reads one member's limits (proposed)
 * [ADR-0122](0122-typed-dynamic-values-and-runtime-sort-keys.md) - Typed dynamic values travel as a discriminated union, a sort map gains run-time key families, filters stay request members (proposed, draft)
+* [ADR-0123](0123-after-commit-work.md) - After-commit work (`IAfterCommit`) runs once the outermost handler of the scope succeeded, outside every unit-of-work owner; `[TransactionIsolation]` chooses the isolation level of the framework transaction (proposed, implemented)

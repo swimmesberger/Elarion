@@ -943,6 +943,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // The typed in-process mediator send, available wherever handlers are. Idempotent (TryAddScoped).
         sb.AppendLine(
             "        global::Elarion.HandlerSenderServiceCollectionExtensions.AddElarionHandlerSender(services);");
+        // Work a handler enqueues to run after its unit of work committed (ADR-0123). Idempotent (TryAddScoped).
+        sb.AppendLine(
+            "        global::Elarion.Pipeline.AfterCommitServiceCollectionExtensions.AddElarionAfterCommit(services);");
         // The development-time check that handlers stay inside their declared error contract (ADR-0080).
         sb.AppendLine(
             "        global::Elarion.ErrorContractMonitorServiceCollectionExtensions.AddElarionErrorContractMonitor(services);");
