@@ -25,7 +25,10 @@ public interface IIdempotencyPayloadPolicy<in TRequest, TResponse> {
     /// <summary>Whether definitive failures are stored and replayed.</summary>
     IdempotencyFailureStorage StoreFailures { get; }
 
-    /// <summary>How long a completed record is retained/replayable.</summary>
+    /// <summary>
+    /// How long a completed record is retained/replayable; <see cref="System.Threading.Timeout.InfiniteTimeSpan"/>
+    /// keeps it permanently.
+    /// </summary>
     TimeSpan Retention { get; }
 
     /// <summary>

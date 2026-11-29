@@ -390,8 +390,9 @@ public sealed partial class HandlerRegistrationGenerator {
             $"        public global::Elarion.Abstractions.Idempotency.IdempotencyConflictBehavior ConflictBehavior => (global::Elarion.Abstractions.Idempotency.IdempotencyConflictBehavior){info.ConflictBehaviorValue};");
         sb.AppendLine(
             $"        public global::Elarion.Abstractions.Idempotency.IdempotencyFailureStorage StoreFailures => (global::Elarion.Abstractions.Idempotency.IdempotencyFailureStorage){info.StoreFailuresValue};");
-        sb.AppendLine(
-            $"        public global::System.TimeSpan Retention => global::System.TimeSpan.FromHours({info.RetentionHours});");
+        sb.AppendLine(info.RetentionHours == PermanentRetentionHours
+            ? "        public global::System.TimeSpan Retention => global::System.Threading.Timeout.InfiniteTimeSpan;"
+            : $"        public global::System.TimeSpan Retention => global::System.TimeSpan.FromHours({info.RetentionHours});");
         if (info.Owner is not null)
             // The inbox's Consumer-scope owner discriminator: this handler's identity, baked in at compile time.
             sb.AppendLine($"        public string? Owner => {FormatStringLiteral(info.Owner)};");

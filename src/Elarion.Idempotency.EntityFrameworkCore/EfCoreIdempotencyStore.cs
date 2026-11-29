@@ -90,7 +90,8 @@ public sealed class EfCoreIdempotencyStore<TDbContext>(TDbContext dbContext, Tim
         CancellationToken ct) {
         var scope = MapScope(key.Scope);
         var now = timeProvider.GetUtcNow();
-        var expiresOnUtc = now + retention;
+        // A permanent key has no expiry; the purge skips rows without one.
+        DateTimeOffset? expiresOnUtc = retention == Timeout.InfiniteTimeSpan ? null : now + retention;
 
         await dbContext.Set<IdempotencyKeyEntity>()
             .Where(entity => entity.Operation == key.Operation && entity.Scope == scope

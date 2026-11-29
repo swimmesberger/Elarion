@@ -50,6 +50,12 @@ decorator uses `policy.Operation ?? typeof(TRequest).FullName` as the store key'
   equals some other handler's request type full name would share its key space. Names like `invoices.finalise` cannot.
 - Within the retention window a replay answers the stored snapshot taken at commit, not a fresh read. After it, a retry
   runs the handler again, whose own state check (already finalised) decides. Both were true before for one handler.
+- Retention matters more for an operation that replaces a key kept on a domain row, because that key never expired.
+  Adoption showed this, so `RetentionHours = IdempotentAttribute.Permanent` was added: the store writes no expiry, the
+  purge skips the row, and `ELIDEM003` now also rejects a finite retention large enough to overflow the expiry
+  (above 1 000 000 hours). Keeping the key on the row stays right when the key is domain data (shown, audited,
+  queried); the idempotency store is a replay cache that knows no application table, so a key anchored to a domain row
+  was not added.
 
 ## Rejected alternatives
 

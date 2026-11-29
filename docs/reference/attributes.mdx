@@ -491,7 +491,7 @@ See [Feature flags](/docs/capabilities/feature-flags).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `RetentionHours` | `int` (init) | `24` | How long a completed key is retained and replayable, in hours. |
+| `RetentionHours` | `int` (init) | `24` | How long a completed key is retained and replayable, in hours: 1 to `MaxRetentionHours` (1 000 000), or `IdempotentAttribute.Permanent` (`-1`) for a key that is never purged. |
 | `KeyRequired` | `bool` (init) | `true` | Whether a request without an idempotency key is rejected with a 400. Set `false` to run without idempotency when no key is supplied. |
 | `Scope` | `IdempotencyScope` (init) | `CurrentUser` | Whether the key is scoped per authenticated user or shared globally. |
 | `Fingerprint` | `bool` (init) | `true` | Whether a request fingerprint is stored so reusing the key with a *different* request body is rejected (422). |

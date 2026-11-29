@@ -9,6 +9,10 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Permanent idempotency keys: `[Idempotent(RetentionHours = IdempotentAttribute.Permanent)]`.** The store writes no
+  expiry and the retention purge skips the key, so a retry replays the first answer however late it arrives.
+  `IIdempotencyStore.CompleteAsync` treats `Timeout.InfiniteTimeSpan` as "never expires"; a custom store must do the
+  same. See [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency#how-long-a-key-lasts).
 - **Shared idempotent operations: `[Idempotent(Operation = "…")]`** (ADR-0126). Handlers that name one operation share
   one key space, so a key used through one command replays its stored answer through the other (finalising directly or
   by approving). `IIdempotencyPayloadPolicy` gains `Operation` (a default member). `ELIDEM005` rejects a blank name and
@@ -58,6 +62,8 @@ minor releases may include breaking changes.
   it, because it reads the payload.
 - `canCall`'s `CallDecision` gains `{ allowed: false, reason: 'params', member }`; an exhaustive `switch` over `reason`
   must handle it.
+- `ELIDEM003` also rejects a `RetentionHours` above 1 000 000, which overflowed the expiry at run time; use
+  `IdempotentAttribute.Permanent` for a key that never expires.
 - `rpc-schemas.ts` imports the `RpcMethods` type whenever it emits `rpcLimits`, and `rpcLimits` gains entries for
   members with a `pattern` or a `[Required]` string.
 
