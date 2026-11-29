@@ -60,8 +60,8 @@ minor releases may include breaking changes.
 - `AuthorizationRequirements` gains `MemberPermissions` (an `init` property). A custom `IAuthorizer` must evaluate it as
   it evaluates `Resources`; `ClaimsAuthorizer`, and every authorizer that wraps it, does. `AuthorizeGateAsync` ignores
   it, because it reads the payload.
-- `canCall`'s `CallDecision` gains `{ allowed: false, reason: 'params', member }`; an exhaustive `switch` over `reason`
-  must handle it.
+- **Breaking for exhaustive switches:** `canCall`'s `CallDecision` gains `{ allowed: false, reason: 'params', member }`;
+  an exhaustive `switch` over `reason` must handle it.
 - `ELIDEM003` also rejects a `RetentionHours` above 1 000 000, which overflowed the expiry at run time; use
   `IdempotentAttribute.Permanent` for a key that never expires.
 - `rpc-schemas.ts` imports the `RpcMethods` type whenever it emits `rpcLimits`, and `rpcLimits` gains entries for
