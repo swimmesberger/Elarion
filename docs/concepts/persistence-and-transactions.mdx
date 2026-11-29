@@ -202,6 +202,25 @@ work when the **outermost** handler of the scope returns a successful `Result`:
 - Two messages dispatched concurrently on one reused connection scope keep separate queues, and a handler dispatched
   into another scope has its own.
 
+When the work writes, give it a transaction by sending a handler instead of opening one by hand. The request's
+transaction has committed, so the handler you send is the outermost one of its run: the default pipeline opens a new
+transaction on the same `DbContext`, commits it on success, and rolls back only its own writes on failure. The request's
+current user and tenant stay in place, because it runs in the same scope.
+
+```csharp
+afterCommit.Enqueue(async stopping => {
+    // A failure rolls back the render's writes and nothing else; the answer has already been decided.
+    await sender.SendAsync(new RenderInvoiceDocuments.Command(invoice.Id), stopping);
+});
+
+// No transport attribute: an in-process handler, reachable only through IHandlerSender.
+public sealed class RenderInvoiceDocuments(AppDbContext db, InvoiceDocuments documents)
+    : IHandler<RenderInvoiceDocuments.Command, Result<Unit>> {
+    public sealed record Command(Guid InvoiceId) : ICommand;
+    public async ValueTask<Result<Unit>> HandleAsync(Command command, CancellationToken ct) { … }
+}
+```
+
 <Callout type="warn">
   After-commit work is **best-effort and in-process**. It runs once, on the node that handled the request, and is lost
   if the process stops between the commit and the work. Anything that must happen — a mail that must go out, a document
