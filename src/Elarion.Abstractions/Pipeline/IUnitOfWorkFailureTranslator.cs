@@ -17,12 +17,16 @@ namespace Elarion.Abstractions.Pipeline;
 /// Translate only what the caller can act on (a duplicate, an overlap, a missing referenced row), and never put the
 /// exception text in the message: it can name tables, columns and values.
 /// </para>
+/// <para>
+/// A translator meant for some handlers only reads <see cref="UnitOfWorkFailureContext.Handler"/> — a marker attribute
+/// on the handler, or its namespace — and returns <see langword="null"/> for the others, which keep the default answer.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
 /// public sealed class ConstraintTranslator : IUnitOfWorkFailureTranslator {
-///     public AppError? Translate(Exception exception) =&gt;
-///         (exception as PostgresException ?? exception.InnerException as PostgresException) switch {
+///     public AppError? Translate(UnitOfWorkFailureContext context) =&gt;
+///         (context.Exception as PostgresException ?? context.Exception.InnerException as PostgresException) switch {
 ///             { SqlState: PostgresErrorCodes.ExclusionViolation, ConstraintName: "ex_periods_overlap" }
 ///                 =&gt; AppError.Conflict("The period overlaps another one.", "schedule.overlap"),
 ///             { SqlState: PostgresErrorCodes.UniqueViolation } =&gt; AppError.Conflict("The value is already taken."),
@@ -31,10 +35,19 @@ namespace Elarion.Abstractions.Pipeline;
 /// }
 ///
 /// services.AddSingleton&lt;IUnitOfWorkFailureTranslator, ConstraintTranslator&gt;();
+///
+/// // Only for handlers marked [SettlementCommand]; every other handler keeps the default answer.
+/// public sealed class SettlementConflictTranslator : IUnitOfWorkFailureTranslator {
+///     public AppError? Translate(UnitOfWorkFailureContext context) =&gt;
+///         context.Handler.GetAttribute&lt;SettlementCommandAttribute&gt;() is not null
+///         &amp;&amp; context.Exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure }
+///             ? AppError.Conflict("The settlement changed concurrently; reload and try again.")
+///             : null;
+/// }
 /// </code>
 /// </example>
 public interface IUnitOfWorkFailureTranslator {
-    /// <summary>The error for <paramref name="exception"/>, or <see langword="null"/> to let it propagate.</summary>
-    /// <param name="exception">The exception the handler or the commit threw (often wrapping the provider's).</param>
-    AppError? Translate(Exception exception);
+    /// <summary>The error for the context's exception, or <see langword="null"/> to let it propagate.</summary>
+    /// <param name="context">The exception, and the handler whose unit of work it ended.</param>
+    AppError? Translate(UnitOfWorkFailureContext context);
 }

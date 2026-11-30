@@ -144,8 +144,68 @@ public sealed class TransactionDecoratorTests {
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
-    private sealed class Translator(Func<Exception, AppError?> translate) : IUnitOfWorkFailureTranslator {
-        public AppError? Translate(Exception exception) => translate(exception);
+    [Theory]
+    [InlineData(typeof(MarkedThrowingHandler), true)]
+    [InlineData(typeof(ThrowingHandler), false)]
+    public async Task ATranslatorScopedByAHandlerAttribute_AnswersOnlyForTheMarkedHandler(Type handlerType, bool translated) {
+        var uow = new RecordingUnitOfWork();
+        var decorator = new TransactionDecorator<TestCommand, Result<string>>(
+            new ThrowingHandler(new InvalidOperationException("serialization failure")), uow,
+            [new Translator(c => c.Handler.GetAttribute<SettlementCommandAttribute>() is not null
+                ? AppError.Conflict("changed concurrently")
+                : null)],
+            new HandlerMetadata(handlerType, typeof(TestCommand), typeof(Result<string>)));
+
+        var act = async () => await decorator.HandleAsync(new TestCommand(), Ct);
+
+        if (translated)
+            (await act()).Error.Kind.Should().Be(ErrorKind.Conflict);
+        else
+            await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task TheTranslatorGetsTheExceptionAndTheHandler() {
+        var uow = new RecordingUnitOfWork { CommitFailure = new InvalidOperationException("boom") };
+        var metadata = new HandlerMetadata(typeof(MarkedThrowingHandler), typeof(TestCommand), typeof(Result<string>));
+        UnitOfWorkFailureContext? seen = null;
+        var decorator = new TransactionDecorator<TestCommand, Result<string>>(
+            new StubHandler(Result<string>.Success("ok")), uow,
+            [new Translator(c => { seen = c; return AppError.Conflict("taken"); })], metadata);
+
+        await decorator.HandleAsync(new TestCommand(), Ct);
+
+        seen!.Exception.Message.Should().Be("boom");
+        seen.Handler.Should().BeSameAs(metadata);
+    }
+
+    [Fact]
+    public async Task WithoutHandlerMetadata_TheContextNamesTheInnerHandler() {
+        var uow = new RecordingUnitOfWork();
+        UnitOfWorkFailureContext? seen = null;
+        var decorator = new TransactionDecorator<TestCommand, Result<string>>(
+            new ThrowingHandler(new InvalidOperationException("unique")), uow,
+            [new Translator(c => { seen = c; return null; })]);
+
+        await FluentActions.Awaiting(async () => await decorator.HandleAsync(new TestCommand(), Ct))
+            .Should().ThrowAsync<InvalidOperationException>();
+
+        seen!.Handler.HandlerType.Should().Be<ThrowingHandler>();
+        seen.Handler.RequestType.Should().Be<TestCommand>();
+        seen.Handler.ResponseType.Should().Be<Result<string>>();
+    }
+
+    private sealed class Translator(Func<UnitOfWorkFailureContext, AppError?> translate) : IUnitOfWorkFailureTranslator {
+        public AppError? Translate(UnitOfWorkFailureContext context) => translate(context);
+    }
+
+    [AttributeUsage(AttributeTargets.Class)]
+    private sealed class SettlementCommandAttribute : Attribute;
+
+    [SettlementCommand]
+    private sealed class MarkedThrowingHandler : IHandler<TestCommand, Result<string>> {
+        public ValueTask<Result<string>> HandleAsync(TestCommand request, CancellationToken ct) =>
+            throw new InvalidOperationException("never called");
     }
 
     private sealed record PlainCommand : ICommand;

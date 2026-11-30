@@ -113,8 +113,8 @@ name is taken, the period overlaps another — register an `IUnitOfWorkFailureTr
 
 ```csharp
 public sealed class ConstraintTranslator : IUnitOfWorkFailureTranslator {
-    public AppError? Translate(Exception exception) =>
-        (exception as PostgresException ?? exception.InnerException as PostgresException) switch {
+    public AppError? Translate(UnitOfWorkFailureContext context) =>
+        (context.Exception as PostgresException ?? context.Exception.InnerException as PostgresException) switch {
             { SqlState: PostgresErrorCodes.ExclusionViolation, ConstraintName: "ex_periods_overlap" }
                 => AppError.Conflict("The period overlaps another one.", "schedule.overlap"),
             { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "ux_projects_name" }
@@ -134,6 +134,33 @@ outside every `SaveChangesInterceptor`. The first error a translator returns bec
 and the unit of work rolls back; a cancellation is never translated, and an exception no translator answers
 propagates unchanged. Put no exception text in the message: it names tables, columns and values. Declare the codes on
 the handlers that can return them with `[ProducesError]`.
+
+The context also carries `Handler`, the `HandlerMetadata` of the handler whose unit of work failed. A translator meant
+for one module's handlers checks it and returns `null` for every other handler, which keeps the default answer:
+
+```csharp
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class SettlementCommandAttribute : Attribute;
+
+public sealed class SettlementConflictTranslator : IUnitOfWorkFailureTranslator {
+    public AppError? Translate(UnitOfWorkFailureContext context) {
+        if (context.Handler.GetAttribute<SettlementCommandAttribute>() is null) return null;
+
+        return context.Exception switch {
+            DbUpdateConcurrencyException => Changed(),
+            { InnerException: PostgresException { SqlState: PostgresErrorCodes.SerializationFailure
+                or PostgresErrorCodes.DeadlockDetected } } => Changed(),
+            _ => null
+        };
+
+        static AppError Changed() => AppError.Conflict("The settlement changed concurrently; reload and try again.");
+    }
+}
+```
+
+`Handler` is the outermost handler of the unit of work: a nested handler joins it, and its exception surfaces there.
+A translator sees only what reaches `TransactionDecorator`. A decorator further in, or the handler itself, that
+catches an exception and returns a failure owns that exception, and no translator is asked.
 
 ### Commands without a transaction
 
