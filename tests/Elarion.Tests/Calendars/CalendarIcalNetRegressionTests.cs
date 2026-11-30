@@ -87,7 +87,7 @@ public sealed class CalendarIcalNetRegressionTests {
         var watch = Stopwatch.StartNew();
 
         var result = CalendarRecurrence.Expand([Series("20241128T080000", "FREQ=YEARLY;BYMONTH=11;BYDAY=4TH;BYSETPOS=4;WKST=MO")],
-            Utc(2025, 1, 1), Utc(2026, 1, 1));
+            Utc(2025, 1, 1), Utc(2026, 1, 1), cancellationToken: TestContext.Current.CancellationToken);
 
         result.Occurrences.Should().BeEmpty();
         watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2));
@@ -181,7 +181,7 @@ public sealed class CalendarIcalNetRegressionTests {
             "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=SU;UNTIL=20260701T000000")));
 
         result.HasErrors.Should().BeFalse();
-        var occurrences = result.Expand(Utc(2026, 1, 1), Utc(2027, 1, 1)).Occurrences;
+        var occurrences = result.Expand(Utc(2026, 1, 1), Utc(2027, 1, 1), cancellationToken: TestContext.Current.CancellationToken).Occurrences;
         occurrences.Should().HaveCount(13);
         Date(occurrences[^1]).Should().Be("20260628");
     }
