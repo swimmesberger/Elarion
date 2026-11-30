@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-11-30
+
+* **Update**: [ADR-0109](decisions/0109-icalendar-model-reader-and-writer.md) decision 8 keeps several RRULEs per item, expanded as the union of each rule's instances with its own COUNT, and rejects Ical.Net v6's one-rule model; [spec 0004](../specs/0004-icalendar-files.md) FR-031 says the same.
+
 ## 2026-11-27
 
 * **Creation**: [Ical.Net's API evolution](research/2026-11-27-icalnet-api-evolution-lessons.md) — why Ical.Net broke its API twice and which of its bug classes Elarion.Calendars avoids; its regression cases became tests, which found and fixed three recurrence bugs (folded hours, gap times, repeated BY values).
