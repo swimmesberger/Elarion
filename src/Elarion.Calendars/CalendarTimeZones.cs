@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Globalization;
 using Elarion.Calendars.Reading;
 using Elarion.Calendars.Recurrence;
+using Elarion.Calendars.TimeZones;
 
 namespace Elarion.Calendars;
 
@@ -19,10 +21,18 @@ public static class CalendarTimeZones {
     private static readonly ConcurrentDictionary<string, TimeZoneInfo?> SystemCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, CalendarComponent> ComponentCache = new(StringComparer.Ordinal);
 
+    private static readonly FrozenSet<string> UtcIds = new[] {
+        "UTC", "GMT", "Z", "UCT", "Zulu", "Universal", "Greenwich", "GMT0", "GMT+0", "GMT-0", "Etc/UTC", "Etc/GMT", "Etc/Zulu",
+        "Etc/UCT", "Etc/Universal", "Etc/Greenwich", "Etc/GMT0", "Etc/GMT+0", "Etc/GMT-0",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Resolves <paramref name="tzid"/> through the system's zones, as an IANA or a Windows id, after normalizing it:
     /// surrounding quotes and spaces, a vendor prefix ending in an IANA id (<c>/mozilla.org/20070129_1/Europe/Berlin</c>)
-    /// and a <c>(UTC+01:00) </c> display prefix are removed; <c>UTC</c>, <c>GMT</c>, <c>Etc/UTC</c> and <c>Z</c> are UTC.
+    /// and a <c>(UTC+01:00) </c> display prefix are removed; <c>UTC</c>, <c>GMT</c>, <c>Etc/UTC</c>, <c>Z</c> and their
+    /// aliases are UTC. A legacy id of the IANA database's <c>backward</c> file (<c>US/Eastern</c>, <c>Asia/Calcutta</c>)
+    /// resolves to the zone it links to when the system lacks it, and a zone the system knows only by its legacy id
+    /// (<c>Europe/Kyiv</c> as <c>Europe/Kiev</c>) resolves through that.
     /// </summary>
     public static bool TryResolve(string tzid, out TimeZoneInfo zone) {
         ArgumentNullException.ThrowIfNull(tzid);
@@ -110,9 +120,7 @@ public static class CalendarTimeZones {
     private static TimeZoneInfo? ResolveSystem(string tzid) {
         foreach (var candidate in Candidates(tzid)) {
             if (candidate.Length == 0) continue;
-            if (candidate is "UTC" or "GMT" or "Etc/UTC" or "Etc/GMT" or "Z" or "Etc/Zulu" or "Zulu" or "UCT"
-                || candidate.Equals("utc", StringComparison.OrdinalIgnoreCase))
-                return TimeZoneInfo.Utc;
+            if (UtcIds.Contains(candidate)) return TimeZoneInfo.Utc;
             if (TimeZoneInfo.TryFindSystemTimeZoneById(candidate, out var zone)) return zone;
         }
 
@@ -120,6 +128,15 @@ public static class CalendarTimeZones {
     }
 
     private static IEnumerable<string> Candidates(string tzid) {
+        var direct = DirectCandidates(tzid).ToList();
+        foreach (var candidate in direct) yield return candidate;
+        // A legacy link such as US/Eastern, or the legacy id of a zone the host knows only under its old name.
+        foreach (var candidate in direct)
+            foreach (var alternative in LegacyZoneIds.Alternatives(candidate))
+                yield return alternative;
+    }
+
+    private static IEnumerable<string> DirectCandidates(string tzid) {
         var trimmed = tzid.Trim().Trim('"').Trim();
         yield return trimmed;
         var stripped = StripDisplayPrefix(trimmed);

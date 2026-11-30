@@ -67,6 +67,23 @@ public sealed class CalendarAlarm {
     /// <summary>The sub-components, in file order.</summary>
     public IList<CalendarComponent> AdditionalComponents { get; set; } = new List<CalendarComponent>();
 
+    /// <summary>A deep copy that shares no list, property or component with this alarm.</summary>
+    public CalendarAlarm Clone() => new() {
+        Action = Action,
+        ActionText = ActionText,
+        Uid = Uid,
+        Trigger = Trigger,
+        Related = Related,
+        AbsoluteTrigger = AbsoluteTrigger,
+        Repeat = Repeat,
+        RepeatInterval = RepeatInterval,
+        Description = Description,
+        Summary = Summary,
+        Acknowledged = Acknowledged,
+        AdditionalProperties = CalendarCopy.Properties(AdditionalProperties),
+        AdditionalComponents = CalendarCopy.Components(AdditionalComponents),
+    };
+
     /// <summary>
     /// The instants the alarm triggers for <paramref name="occurrence"/> (FR-038): the trigger relative to the
     /// occurrence's start or end, or absolute, then each repeat; none for an action other than <c>AUDIO</c>,
