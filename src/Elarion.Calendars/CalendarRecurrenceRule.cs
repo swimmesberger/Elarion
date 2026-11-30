@@ -61,31 +61,31 @@ public sealed record CalendarRecurrenceRule {
     public CalendarDateTime? Until { get; init; }
 
     /// <summary><c>BYSECOND</c>.</summary>
-    public IReadOnlyList<int> BySecond { get; init; } = [];
+    public IReadOnlyList<int> BySecond { get; init => field = [.. value ?? []]; } = [];
 
     /// <summary><c>BYMINUTE</c>.</summary>
-    public IReadOnlyList<int> ByMinute { get; init; } = [];
+    public IReadOnlyList<int> ByMinute { get; init => field = [.. value ?? []]; } = [];
 
     /// <summary><c>BYHOUR</c>.</summary>
-    public IReadOnlyList<int> ByHour { get; init; } = [];
+    public IReadOnlyList<int> ByHour { get; init => field = [.. value ?? []]; } = [];
 
     /// <summary><c>BYDAY</c>.</summary>
-    public IReadOnlyList<CalendarWeekday> ByDay { get; init; } = [];
+    public IReadOnlyList<CalendarWeekday> ByDay { get; init => field = [.. value ?? []]; } = [];
 
     /// <summary><c>BYMONTHDAY</c>, negative from the month's end.</summary>
-    public IReadOnlyList<int> ByMonthDay { get; init; } = [];
+    public IReadOnlyList<int> ByMonthDay { get; init => field = [.. value ?? []]; } = [];
 
     /// <summary><c>BYYEARDAY</c>, negative from the year's end.</summary>
-    public IReadOnlyList<int> ByYearDay { get; init; } = [];
+    public IReadOnlyList<int> ByYearDay { get; init => field = [.. value ?? []]; } = [];
 
     /// <summary><c>BYWEEKNO</c>, negative from the year's end.</summary>
-    public IReadOnlyList<int> ByWeekNo { get; init; } = [];
+    public IReadOnlyList<int> ByWeekNo { get; init => field = [.. value ?? []]; } = [];
 
     /// <summary><c>BYMONTH</c>.</summary>
-    public IReadOnlyList<int> ByMonth { get; init; } = [];
+    public IReadOnlyList<int> ByMonth { get; init => field = [.. value ?? []]; } = [];
 
     /// <summary><c>BYSETPOS</c>, negative from the period's end.</summary>
-    public IReadOnlyList<int> BySetPosition { get; init; } = [];
+    public IReadOnlyList<int> BySetPosition { get; init => field = [.. value ?? []]; } = [];
 
     /// <summary>The first day of the week, <c>WKST</c>; Monday by default.</summary>
     public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
@@ -220,11 +220,32 @@ public sealed record CalendarRecurrenceRule {
         return builder.ToString();
     }
 
-    /// <inheritdoc/>
-    public bool Equals(CalendarRecurrenceRule? other) => other is not null && ToString() == other.ToString();
+    /// <summary>Whether <paramref name="other"/> states the same rule, part by part and value by value in order.</summary>
+    /// <remarks>The <c>BY</c> lists are copied when set, so a list the caller changes afterwards does not change the rule or its hash.</remarks>
+    public bool Equals(CalendarRecurrenceRule? other) =>
+        other is not null
+        && Frequency == other.Frequency && Interval == other.Interval && Count == other.Count && Nullable.Equals(Until, other.Until)
+        && WeekStart == other.WeekStart
+        && BySecond.SequenceEqual(other.BySecond) && ByMinute.SequenceEqual(other.ByMinute) && ByHour.SequenceEqual(other.ByHour)
+        && ByDay.SequenceEqual(other.ByDay) && ByMonthDay.SequenceEqual(other.ByMonthDay) && ByYearDay.SequenceEqual(other.ByYearDay)
+        && ByWeekNo.SequenceEqual(other.ByWeekNo) && ByMonth.SequenceEqual(other.ByMonth) && BySetPosition.SequenceEqual(other.BySetPosition);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => ToString().GetHashCode(StringComparison.Ordinal);
+    public override int GetHashCode() {
+        var hash = new HashCode();
+        hash.Add(Frequency);
+        hash.Add(Interval);
+        hash.Add(Count);
+        hash.Add(Until);
+        hash.Add(WeekStart);
+        foreach (var list in new[] { BySecond, ByMinute, ByHour, ByMonthDay, ByYearDay, ByWeekNo, ByMonth, BySetPosition }) {
+            hash.Add(list.Count);
+            foreach (var value in list) hash.Add(value);
+        }
+
+        foreach (var day in ByDay) hash.Add(day);
+        return hash.ToHashCode();
+    }
 
     internal static string DayCode(DayOfWeek day) => day switch {
         DayOfWeek.Monday => "MO",
