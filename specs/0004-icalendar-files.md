@@ -227,7 +227,9 @@ NativeAOT uses all of it without warnings.
   (`/mozilla.org/20070129_1/Europe/Berlin`, `/freeassociation.sourceforge.net/Europe/Berlin`), and a leading
   `(UTC±hh:mm) ` display prefix.
 - FR-026: A `TZID` MUST resolve through the system's time zones when the system knows the normalized id, as an IANA
-  or a Windows id, and otherwise through the file's `VTIMEZONE` of that id, wherever in the file it stands.
+  or a Windows id, and otherwise through the file's `VTIMEZONE` of that id, wherever in the file it stands. A legacy id
+  of the IANA `backward` file (`US/Eastern`) MUST resolve to the zone it links to when the system lacks it, and a zone
+  the system knows only by its legacy id MUST resolve through that.
 - FR-027: A `TZID` that resolves neither way MUST be a `calendar.unknown_time_zone` error on every item that uses it.
 - FR-028: A floating time MUST stay floating in the typed value and MUST be converted to UTC only in a zone the caller
   passes.
@@ -258,7 +260,8 @@ NativeAOT uses all of it without warnings.
   unchanged.
 - FR-041: The component tree MUST hold every component, property and parameter of the file in order, with values as
   written and line numbers, including unknown and `X-` ones.
-- FR-042: Components and properties MUST be constructible and copyable in code, and a typed item MUST convert to its
+- FR-042: Components and properties MUST be constructible and copyable in code, a typed item MUST copy deeply (a copy
+  shares no list, attendee, alarm, property or component with its original), and a typed item MUST convert to its
   component and back without loss.
 - FR-043: Writing MUST accept a typed calendar and a component tree, and MUST write to a stream, an `ElarionFile` and an
   `ElarionStreamedFile` served as `text/calendar; charset=utf-8`, and item by item for content not held in memory,
