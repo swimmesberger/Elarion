@@ -55,6 +55,13 @@ public sealed class CalendarOrganizer {
 
     /// <summary>The parameters the model does not map, kept for writing.</summary>
     public IList<CalendarParameter> AdditionalParameters { get; set; } = new List<CalendarParameter>();
+
+    /// <summary>A deep copy that shares no list or parameter with this organizer.</summary>
+    public CalendarOrganizer Clone() => new() {
+        Address = Address,
+        CommonName = CommonName,
+        AdditionalParameters = CalendarCopy.Parameters(AdditionalParameters),
+    };
 }
 
 /// <summary>An <c>ATTENDEE</c> of an item.</summary>
@@ -79,6 +86,17 @@ public sealed class CalendarAttendee {
 
     /// <summary>The parameters the model does not map, kept for writing.</summary>
     public IList<CalendarParameter> AdditionalParameters { get; set; } = new List<CalendarParameter>();
+
+    /// <summary>A deep copy that shares no list or parameter with this attendee.</summary>
+    public CalendarAttendee Clone() => new() {
+        Address = Address,
+        CommonName = CommonName,
+        Role = Role,
+        ParticipationStatus = ParticipationStatus,
+        Rsvp = Rsvp,
+        UserType = UserType,
+        AdditionalParameters = CalendarCopy.Parameters(AdditionalParameters),
+    };
 }
 
 /// <summary>A <c>CONFERENCE</c> of an item (RFC 7986): a URI to join it.</summary>
@@ -91,6 +109,9 @@ public sealed class CalendarConference {
 
     /// <summary>The label, <c>LABEL</c>.</summary>
     public string? Label { get; set; }
+
+    /// <summary>A copy that shares no list with this conference.</summary>
+    public CalendarConference Clone() => new() { Uri = Uri, Features = [.. Features], Label = Label };
 }
 
 /// <summary>An <c>RDATE</c> of <c>VALUE=PERIOD</c>: an extra occurrence with its own end or duration.</summary>
@@ -110,7 +131,10 @@ public sealed record CalendarPeriod {
 /// properties it models and keeps every other property and sub-component (FR-040), so writing the item writes them
 /// unchanged.
 /// </summary>
-/// <remarks>The model is mutable, so an application can build items in code; it is not thread-safe.</remarks>
+/// <remarks>
+/// The model is mutable, so an application can build items in code; it is not thread-safe. Assigning one item's lists
+/// or parts to another shares them; <see cref="Clone"/> copies an item deeply.
+/// </remarks>
 public abstract class CalendarItem {
     private protected CalendarItem() { }
 
@@ -230,6 +254,48 @@ public abstract class CalendarItem {
 
     /// <summary>The zones the item's date-times use, in order of first use.</summary>
     public IReadOnlyList<TimeZoneInfo> GetTimeZones() => CalendarItemMapper.TimeZonesOf(this);
+
+    /// <summary>
+    /// A deep copy: every list, attendee, organizer, conference, alarm, property and component is copied, so changing the
+    /// copy never changes this item. Immutable values (date-times, recurrence rules, periods, zones) are shared.
+    /// </summary>
+    public abstract CalendarItem Clone();
+
+    private protected T CopyInto<T>(T copy) where T : CalendarItem {
+        copy.Uid = Uid;
+        copy.Timestamp = Timestamp;
+        copy.Created = Created;
+        copy.LastModified = LastModified;
+        copy.Sequence = Sequence;
+        copy.Start = Start;
+        copy.RecurrenceId = RecurrenceId;
+        copy.Summary = Summary;
+        copy.Description = Description;
+        copy.Location = Location;
+        copy.Categories = [.. Categories];
+        copy.Class = Class;
+        copy.Priority = Priority;
+        copy.Url = Url;
+        copy.Geo = Geo;
+        copy.Organizer = Organizer?.Clone();
+        copy.Attendees = [.. Attendees.Select(static a => a.Clone())];
+        copy.Status = Status;
+        copy.RecurrenceRules = [.. RecurrenceRules];
+        copy.ExceptionRules = [.. ExceptionRules];
+        copy.RecurrenceDates = [.. RecurrenceDates];
+        copy.RecurrencePeriods = [.. RecurrencePeriods];
+        copy.ExceptionDates = [.. ExceptionDates];
+        copy.Alarms = [.. Alarms.Select(static a => a.Clone())];
+        copy.Color = Color;
+        copy.Conferences = [.. Conferences.Select(static c => c.Clone())];
+        copy.Comments = [.. Comments];
+        copy.Contacts = [.. Contacts];
+        copy.Resources = [.. Resources];
+        copy.RelatedTo = [.. RelatedTo];
+        copy.AdditionalProperties = CalendarCopy.Properties(AdditionalProperties);
+        copy.AdditionalComponents = CalendarCopy.Components(AdditionalComponents);
+        return copy;
+    }
 }
 
 /// <summary>A <c>VEVENT</c> (spec 0004 FR-039).</summary>
@@ -260,6 +326,9 @@ public sealed class CalendarEvent : CalendarItem {
     /// <summary>Whether the event blocks time, <c>TRANSP</c>.</summary>
     public CalendarTransparency? Transparency { get; set; }
 
+    /// <inheritdoc/>
+    public override CalendarEvent Clone() => CopyInto(new CalendarEvent { End = End, Duration = Duration, Transparency = Transparency });
+
     /// <summary>
     /// Reads an event from its component, resolving each <c>TZID</c> through the system's zones (spec 0004 FR-042);
     /// <see langword="false"/> with the errors when a time cannot be read.
@@ -288,6 +357,10 @@ public sealed class CalendarTodo : CalendarItem {
     /// <summary>How far it is done, <c>PERCENT-COMPLETE</c>, 0 to 100.</summary>
     public int? PercentComplete { get; set; }
 
+    /// <inheritdoc/>
+    public override CalendarTodo Clone() =>
+        CopyInto(new CalendarTodo { Due = Due, Duration = Duration, Completed = Completed, PercentComplete = PercentComplete });
+
     /// <summary>
     /// Reads a to-do from its component, resolving each <c>TZID</c> through the system's zones;
     /// <see langword="false"/> with the errors when a time cannot be read.
@@ -297,4 +370,13 @@ public sealed class CalendarTodo : CalendarItem {
         value = item as CalendarTodo;
         return ok && value is not null;
     }
+}
+
+/// <summary>Deep copies of the tree parts the typed model keeps.</summary>
+internal static class CalendarCopy {
+    public static List<CalendarParameter> Parameters(IEnumerable<CalendarParameter> parameters) => [.. parameters.Select(static p => p.Clone())];
+
+    public static List<CalendarProperty> Properties(IEnumerable<CalendarProperty> properties) => [.. properties.Select(static p => p.Clone())];
+
+    public static List<CalendarComponent> Components(IEnumerable<CalendarComponent> components) => [.. components.Select(static c => c.Clone())];
 }
