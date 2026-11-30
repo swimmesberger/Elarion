@@ -131,18 +131,17 @@ the same type, as `Elarion.Spreadsheets` and `Elarion.Contacts` do.
 8. **Recurrence expansion is in the package, always within a window and under two caps.** It implements RFC 5545
    recurrence completely for the Gregorian calendar: every frequency, every `BY` part, `BYSETPOS`, `WKST`, `COUNT` and
    `UNTIL`, `RDATE`s (dates, date-times and periods), `EXDATE`s, and overrides by `RECURRENCE-ID`. An item keeps every
-   `RRULE` it has: the set is the union of each rule's instances, each rule counting its own `COUNT`, and an instance two
-   rules share is one occurrence. `EXRULE`, deprecated by the RFC, is kept in the tree and not applied. Local times that do
-   not exist move forward by the gap (erratum 4271), and ambiguous ones take the first offset. Expansion always takes a
-   `[from, to)` window, stops at an occurrence cap (10,000 by default) and at a cap on candidates examined without a
-   match (100,000 by default, as libical and the Rust `rrule` crate use), and reports either as a coded error on the
-   series together with the occurrences found so far. Each occurrence carries its recurrence id, its start and end as
-   the file states them and in UTC when its zone resolves, whether its end was stated (`DTEND`, `DUE`), computed from a
-   `DURATION`, or derived by the RFC's default (one day for a date, none for a date-time), and the item it comes
+   `RRULE` it has: the set is the union of each rule's instances, each rule counting its own `COUNT`, and an instance
+   two rules share is one occurrence. `EXRULE`, deprecated by the RFC, is kept in the tree and not applied. Local times
+   that do not exist move forward by the gap (erratum 4271), and ambiguous ones take the first offset. Expansion always
+   takes a `[from, to)` window, stops at an occurrence cap (10,000 by default) and at a cap on candidates examined
+   without a match (100,000 by default, as libical and the Rust `rrule` crate use), and reports either as a coded error
+   on the series together with the occurrences found so far. Each occurrence carries its recurrence id, its start and
+   end as the file states them and in UTC when its zone resolves, whether its end was stated (`DTEND`, `DUE`), computed
+   from a `DURATION`, or derived by the RFC's default (one day for a date, none for a date-time), and the item it comes
    from, master or override. Recurring to-dos expand like events, with `DUE` as the end. An alarm resolves its trigger
-   times for an occurrence (relative to its start or end, or absolute, with its repetitions). An override
-   with `RANGE=THISANDFUTURE` is read as an override of its one instance; non-Gregorian `RSCALE` (RFC 7529) is an
-   error.
+   times for an occurrence (relative to its start or end, or absolute, with its repetitions). An override with
+   `RANGE=THISANDFUTURE` is read as an override of its one instance; non-Gregorian `RSCALE` (RFC 7529) is an error.
 9. **Writing is deterministic and interoperable.** The writer takes a typed calendar or a component tree and writes
    UTF-8 without a byte-order mark, CRLF, lines folded at 75 octets without splitting a character, text escaped and
    parameter values encoded per RFC 6868 and quoted when they need it. Typed items are written in a fixed property order
@@ -214,7 +213,9 @@ item (create, update, skip, de-duplicate).
 - **NodaTime as the one outside library, for its embedded time-zone database.** Would make results independent of the
   system's tzdata and of ICU. Rejected with the user: a second date-time vocabulary next to the BCL's, 130 KB of data,
   and a database that can lag the system's; the file's `VTIMEZONE` covers the files that matter, and tzdata is one
-  package in a container.
+  package in a container. Ical.Net's v6 confirms the cost: it moved evaluation onto NodaTime and, by removing its own
+  date arithmetic, pushed NodaTime into its users' code (see [the research note on Ical.Net's API
+  evolution](../research/2026-11-27-icalnet-api-evolution-lessons.md)).
 - **Generated typed records (`[CalendarRecord]`).** The design language's default. Rejected: the RFC fixes the fields,
   and a mapping from an application type to an event would neither express series, overrides and zones nor save code.
 - **A typed model with a bag of unknown properties, no public tree.** Simpler. Rejected: CalDAV filters and partial
@@ -238,7 +239,8 @@ item (create, update, skip, de-duplicate).
   them, and CalDAV must expand what clients store.
 - **A `VTIMEZONE` written from `GetAdjustmentRules`, or none at all (RFC 7809 by reference).** The rules differ by
   platform and invert in the southern hemisphere; omitting the component makes Outlook place times an hour off.
-  Rejected for one built from transitions.
+  Rejected for one built from transitions. Ical.Net builds from adjustment rules and has written a wrong southern
+  hemisphere `TZOFFSETTO` since 2019 (its issues 439 and 1006).
 - **`DTSTAMP` from the clock when an item has none.** Most writers do it. Rejected: the bytes change on every write,
   so a feed or a CalDAV collection looks changed to every subscriber on every poll.
 - **Exceptions for broken files.** Rejected for the same reasons as in ADR-0108: the user needs every error at once.
