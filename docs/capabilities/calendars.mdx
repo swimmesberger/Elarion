@@ -76,9 +76,11 @@ says when that happened. The code pages are held by the package, never registere
 ## Time zones
 
 A `TZID` resolves through the system's zones first, as an IANA or a Windows id, and otherwise through the file's
-`VTIMEZONE` of that id. An id neither knows is `calendar.unknown_time_zone` on each item that uses it. A floating time
-stays floating; it converts to UTC only in a zone the caller passes (`CalendarExpandOptions.FloatingTimeZone`).
-`X-WR-TIMEZONE` is reported as `CalendarHeader.SuggestedTimeZone`.
+`VTIMEZONE` of that id. Legacy ids such as `US/Eastern` or `Asia/Calcutta` resolve to the zone they link to, also on
+hosts that ship them separately (Debian's and Ubuntu's `tzdata-legacy`). An id neither knows is
+`calendar.unknown_time_zone` on each item that uses it. A floating time stays floating; it converts to UTC only in a
+zone the caller passes (`CalendarExpandOptions.FloatingTimeZone`). `X-WR-TIMEZONE` is reported as
+`CalendarHeader.SuggestedTimeZone`.
 
 Resolution depends on the host's tzdata. Slim and NativeAOT container images often lack it: install `tzdata`.
 
@@ -133,8 +135,8 @@ return CalendarWriter.ToStreamedFile(db.Shifts.AsNoTracking().AsAsyncEnumerable(
 
 Properties and components the model does not cover (`X-APPLE-*`, `X-MICROSOFT-*`, unknown components) are kept on the
 typed item and written back unchanged. The model is mutable: `Clone()` on an event, a to-do, an alarm or an attendee
-copies it deeply, where assigning another item's lists would share them. The component tree can be pruned or built in code and written with
-`CalendarWriter.WriteAsync(stream, root)`.
+copies it deeply, where assigning another item's lists would share them. The component tree can be pruned or built in
+code and written with `CalendarWriter.WriteAsync(stream, root)`.
 
 ## Limits and options
 

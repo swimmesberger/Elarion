@@ -227,7 +227,9 @@ NativeAOT uses all of it without warnings.
   (`/mozilla.org/20070129_1/Europe/Berlin`, `/freeassociation.sourceforge.net/Europe/Berlin`), and a leading
   `(UTC±hh:mm) ` display prefix.
 - FR-026: A `TZID` MUST resolve through the system's time zones when the system knows the normalized id, as an IANA
-  or a Windows id, and otherwise through the file's `VTIMEZONE` of that id, wherever in the file it stands.
+  or a Windows id, and otherwise through the file's `VTIMEZONE` of that id, wherever in the file it stands. A legacy id
+  of the IANA `backward` file (`US/Eastern`) MUST resolve to the zone it links to when the system lacks it, and a zone
+  the system knows only by its legacy id MUST resolve through that.
 - FR-027: A `TZID` that resolves neither way MUST be a `calendar.unknown_time_zone` error on every item that uses it.
 - FR-028: A floating time MUST stay floating in the typed value and MUST be converted to UTC only in a zone the caller
   passes.
