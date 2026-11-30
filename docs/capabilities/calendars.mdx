@@ -98,7 +98,9 @@ Expansion implements RFC 5545 recurrence for the Gregorian calendar: every `FREQ
 `COUNT`, `UNTIL`, `RDATE`, `EXDATE` and overrides matched by `UID` and `RECURRENCE-ID`. A local time in a
 daylight-saving gap moves forward by the gap, and the occurrence shows the wall-clock time it resolves to while its
 `RecurrenceId` keeps the time the rule named; an ambiguous one takes its first offset. A value repeated in a `BY` list
-counts once. Hourly and shorter rules step in
+counts once. An item may have several rules (`RecurrenceRules`): its occurrences are the union of theirs, each rule
+counting its own `COUNT`, and an instance two rules share is one occurrence. `EXRULE` is kept in the component and not
+applied. Hourly and shorter rules step in
 elapsed time. An override whose recurrence id is no instance is an extra occurrence, as the major clients treat it, and
 `RANGE=THISANDFUTURE` is read as an override of its one instance.
 
