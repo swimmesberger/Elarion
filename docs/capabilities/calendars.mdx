@@ -100,13 +100,14 @@ says when that happened. The code pages are held by the package, never registere
 ## Time zones
 
 A `TZID` resolves through the system's zones first, as an IANA or a Windows id, and otherwise through the file's
-`VTIMEZONE` of that id. An id neither knows is `calendar.unknown_time_zone` on each item that uses it. A vendor prefix
-is removed by trying the id's last few segments, so resolution is linear in the id's length; an id longer than
-`MaxTimeZoneIdLength` (128 characters) is not resolved at all, and a `VTIMEZONE` or `X-WR-TIMEZONE` with such an id is
-not used. Only zones the system knows are cached process-wide; an id from a file that does not resolve leaves nothing
-behind. A floating time
-stays floating; it converts to UTC only in a zone the caller passes (`CalendarExpandOptions.FloatingTimeZone`).
-`X-WR-TIMEZONE` is reported as `CalendarHeader.SuggestedTimeZone`.
+`VTIMEZONE` of that id. Legacy ids such as `US/Eastern` or `Asia/Calcutta` resolve to the zone they link to, also on
+hosts that ship them separately (Debian's and Ubuntu's `tzdata-legacy`). An id neither knows is
+`calendar.unknown_time_zone` on each item that uses it. A vendor prefix is removed by trying the id's last few
+segments, so resolution is linear in the id's length; an id longer than `MaxTimeZoneIdLength` (128 characters) is not
+resolved at all, and a `VTIMEZONE` or `X-WR-TIMEZONE` with such an id is not used. Only zones the system knows are
+cached process-wide; an id from a file that does not resolve leaves nothing behind. A floating time stays floating; it
+converts to UTC only in a zone the caller passes (`CalendarExpandOptions.FloatingTimeZone`). `X-WR-TIMEZONE` is
+reported as `CalendarHeader.SuggestedTimeZone`.
 
 Resolution depends on the host's tzdata. Slim and NativeAOT container images often lack it: install `tzdata`.
 
@@ -124,10 +125,14 @@ foreach (var occurrence in week.Occurrences)
 
 Expansion implements RFC 5545 recurrence for the Gregorian calendar: every `FREQ` and `BY` part, `BYSETPOS`, `WKST`,
 `COUNT`, `UNTIL`, `RDATE`, `EXDATE` and overrides matched by `UID` and `RECURRENCE-ID`. A local time in a
-daylight-saving gap moves forward by the gap; an ambiguous one takes its first offset. Hourly and shorter rules step in
-elapsed time. A repeated value of a `BY` list counts once, as RFC 5545 allows repeats: `BYMONTH=1,1,1` is January,
-however many items the list has. Parsing is linear in the rule's length, which the line limit bounds
-(`calendar.line_too_long`).
+daylight-saving gap moves forward by the gap, and the occurrence shows the wall-clock time it resolves to while its
+`RecurrenceId` keeps the time the rule named; an ambiguous one takes its first offset. `COUNT` counts the local times a
+rule names, before a gap moves them: on the spring day `BYHOUR=2,3` names 02:00 and 03:00, which are one instant, so
+they use two of the count and give one occurrence, and the series has one occurrence fewer than `COUNT`. An item may
+have several rules (`RecurrenceRules`): its occurrences are the union of theirs, each rule counting its own `COUNT`, and
+an instance two rules share is one occurrence. Hourly and shorter rules step in elapsed time. A repeated value of a
+`BY` list counts once, as RFC 5545 allows repeats: `BYMONTH=1,1,1` is January, however many items the list has.
+Parsing is linear in the rule's length, which the line limit bounds (`calendar.line_too_long`).
 
 - **Overrides** match their instance exactly, as RFC 5545 says: an override whose recurrence id is no instance (the
   right day at another time, say) is an extra occurrence, as the major clients treat it. A date `RECURRENCE-ID` against
@@ -177,8 +182,9 @@ return CalendarWriter.ToStreamedFile(db.Shifts.AsNoTracking().AsAsyncEnumerable(
 - Name and refresh interval are written as `NAME` and `X-WR-CALNAME`, `REFRESH-INTERVAL` and `X-PUBLISHED-TTL`.
 
 Properties and components the model does not cover (`X-APPLE-*`, `X-MICROSOFT-*`, unknown components) are kept on the
-typed item and written back unchanged. The component tree can be pruned or built in code and written with
-`CalendarWriter.WriteAsync(stream, root)`.
+typed item and written back unchanged. The model is mutable: `Clone()` on an event, a to-do, an alarm or an attendee
+copies it deeply, where assigning another item's lists would share them. The component tree can be pruned or built in
+code and written with `CalendarWriter.WriteAsync(stream, root)`.
 
 ## Limits and options
 

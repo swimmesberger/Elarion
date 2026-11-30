@@ -255,7 +255,9 @@ NativeAOT uses all of it without warnings.
   time-zone id limit of the read options, 128 characters by default; such an id is `calendar.unknown_time_zone`.
   A process-wide cache MUST hold only ids the system resolves, never an id that did not resolve.
 - FR-026: A `TZID` MUST resolve through the system's time zones when the system knows the normalized id, as an IANA
-  or a Windows id, and otherwise through the file's `VTIMEZONE` of that id, wherever in the file it stands.
+  or a Windows id, and otherwise through the file's `VTIMEZONE` of that id, wherever in the file it stands. A legacy id
+  of the IANA `backward` file (`US/Eastern`) MUST resolve to the zone it links to when the system lacks it, and a zone
+  the system knows only by its legacy id MUST resolve through that.
 - FR-027: A `TZID` that resolves neither way MUST be a `calendar.unknown_time_zone` error on every item that uses it.
 - FR-028: A floating time MUST stay floating in the typed value and MUST be converted to UTC only in a zone the caller
   passes.
@@ -266,7 +268,9 @@ NativeAOT uses all of it without warnings.
 - FR-031: Expansion MUST implement RFC 5545 recurrence for the Gregorian calendar: every `FREQ`, every `BY` part,
   `BYSETPOS`, `WKST`, `COUNT`, `UNTIL`, `INTERVAL`, `RDATE` values of every type, `EXDATE`, and overrides matched by
   `UID` and `RECURRENCE-ID`, and the RFC 2445 `EXRULE`, whose instances other than `DTSTART` are excluded. Repeated
-  values of a `BY` list MUST count once, whatever the list's length, which only the line limit bounds.
+  values of a `BY` list MUST count once, whatever the list's length, which only the line limit bounds. An item with
+  several `RRULE`s MUST expand to the union of each rule's instances, each rule counting its own `COUNT`, with an
+  instance that two rules share appearing once.
 - FR-032: A recurrence MUST move a local time that does not exist forward by the length of the gap, and MUST place an
   ambiguous local time at its first offset.
 - FR-033: Expansion MUST stop at the maximum number of occurrences of the expand options, 10,000 by default, with a
@@ -289,7 +293,8 @@ NativeAOT uses all of it without warnings.
   unchanged.
 - FR-041: The component tree MUST hold every component, property and parameter of the file in order, with values as
   written and line numbers, including unknown and `X-` ones.
-- FR-042: Components and properties MUST be constructible and copyable in code, and a typed item MUST convert to its
+- FR-042: Components and properties MUST be constructible and copyable in code, a typed item MUST copy deeply (a copy
+  shares no list, attendee, alarm, property or component with its original), and a typed item MUST convert to its
   component and back without loss.
 - FR-043: Writing MUST accept a typed calendar and a component tree, and MUST write to a stream, an `ElarionFile` and an
   `ElarionStreamedFile` served as `text/calendar; charset=utf-8`, and item by item for content not held in memory,

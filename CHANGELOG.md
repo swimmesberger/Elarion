@@ -95,7 +95,8 @@ minor releases may include breaking changes.
   under a stable `calendar.*` code, with `AddError` for the application's own and `ToAppError`; files from Google,
   Outlook, Apple and municipal feeds read without repairs (byte-order marks, UTF-16, unfolded lines, Windows and vendor
   `TZID`s, truncated times, Exchange all-day flags), and a line that is not UTF-8 is decoded with a fallback encoding.
-  `TZID`s resolve through the system and then the file's `VTIMEZONE`; `CalendarRecurrence` expands rules, extra and
+  `TZID`s resolve through the system (legacy ids such as `US/Eastern` included) and then the file's `VTIMEZONE`;
+  typed items copy deeply with `Clone()`; `CalendarRecurrence` expands rules, extra and
   excluded dates and overrides within a window, bounded by caps; `CalendarWriter` writes calendars and feeds to a
   stream, an `ElarionFile` or a streamed file, byte-identical for the same input, with a `VTIMEZONE` per zone used. No
   reflection and no third-party library, so applications keep publishing with NativeAOT. See
