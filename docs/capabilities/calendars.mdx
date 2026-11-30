@@ -132,7 +132,8 @@ return CalendarWriter.ToStreamedFile(db.Shifts.AsNoTracking().AsAsyncEnumerable(
 - Name and refresh interval are written as `NAME` and `X-WR-CALNAME`, `REFRESH-INTERVAL` and `X-PUBLISHED-TTL`.
 
 Properties and components the model does not cover (`X-APPLE-*`, `X-MICROSOFT-*`, unknown components) are kept on the
-typed item and written back unchanged. The component tree can be pruned or built in code and written with
+typed item and written back unchanged. The model is mutable: `Clone()` on an event, a to-do, an alarm or an attendee
+copies it deeply, where assigning another item's lists would share them. The component tree can be pruned or built in code and written with
 `CalendarWriter.WriteAsync(stream, root)`.
 
 ## Limits and options

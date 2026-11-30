@@ -258,7 +258,8 @@ NativeAOT uses all of it without warnings.
   unchanged.
 - FR-041: The component tree MUST hold every component, property and parameter of the file in order, with values as
   written and line numbers, including unknown and `X-` ones.
-- FR-042: Components and properties MUST be constructible and copyable in code, and a typed item MUST convert to its
+- FR-042: Components and properties MUST be constructible and copyable in code, a typed item MUST copy deeply (a copy
+  shares no list, attendee, alarm, property or component with its original), and a typed item MUST convert to its
   component and back without loss.
 - FR-043: Writing MUST accept a typed calendar and a component tree, and MUST write to a stream, an `ElarionFile` and an
   `ElarionStreamedFile` served as `text/calendar; charset=utf-8`, and item by item for content not held in memory,
