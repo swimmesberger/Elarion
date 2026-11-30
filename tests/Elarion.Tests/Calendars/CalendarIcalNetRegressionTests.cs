@@ -271,4 +271,19 @@ public sealed class CalendarIcalNetRegressionTests {
         rule.Should().NotBe(Rule("FREQ=DAILY;BYHOUR=17,9"));
         rule.Should().NotBe(rule with { Count = 3 });
     }
+
+    // https://github.com/ical-org/ical.net/issues/910: Ical.Net v6 drops multiple RRULEs. Elarion keeps them (ADR-0109,
+    // decision 8): the set is the union of each rule's instances, each rule counting its own COUNT, and an instance two
+    // rules share is one occurrence.
+    [Fact]
+    public async Task SeveralRecurrenceRules_GiveTheUnionOfTheirInstances_EachWithItsOwnCount() {
+        var read = await ReadAsync(Calendar(Event("UID:a", "DTSTAMP:20260101T000000Z", "DTSTART:20260105T090000Z",
+            "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=3", "RRULE:FREQ=DAILY;COUNT=2")));
+        var item = read.Events[0].Value!;
+
+        var occurrences = Expand(item, Utc(2026, 1, 1), Utc(2026, 2, 1));
+
+        item.RecurrenceRules.Should().HaveCount(2);
+        occurrences.Select(Date).Should().Equal("20260105", "20260106", "20260112", "20260119");
+    }
 }
