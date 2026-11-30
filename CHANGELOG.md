@@ -79,6 +79,11 @@ minor releases may include breaking changes.
   an exhaustive `switch` over `reason` must handle it.
 - `ELIDEM003` also rejects a `RetentionHours` above 1 000 000, which overflowed the expiry at run time; use
   `IdempotentAttribute.Permanent` for a key that never expires.
+- **Breaking:** `IUnitOfWorkFailureTranslator.Translate` takes a `UnitOfWorkFailureContext` instead of the bare
+  exception (ADR-0127). The context carries `Exception` and `Handler`, the `HandlerMetadata` of the handler whose unit of
+  work failed, so a translator can answer for one module's handlers only and return `null` for the rest. Change
+  `Translate(Exception exception)` to `Translate(UnitOfWorkFailureContext context)` and read `context.Exception`. See
+  [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#constraint-violations-as-results).
 - `rpc-schemas.ts` imports the `RpcMethods` type whenever it emits `rpcLimits`, and `rpcLimits` gains entries for
   members with a `pattern` or a `[Required]` string.
 

@@ -69,12 +69,12 @@ public sealed class TransactionDecoratorCommitFailureIntegrationTests(PostgreSql
     }
 
     private sealed class NotATranslator : IUnitOfWorkFailureTranslator {
-        public AppError? Translate(Exception exception) => null;
+        public AppError? Translate(UnitOfWorkFailureContext context) => null;
     }
 
     private sealed class DuplicateCodeTranslator : IUnitOfWorkFailureTranslator {
-        public AppError? Translate(Exception exception) =>
-            exception is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "uq_deferred_code" }
+        public AppError? Translate(UnitOfWorkFailureContext context) =>
+            context.Exception is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "uq_deferred_code" }
                 ? AppError.Conflict("The code is already taken.", "codes.duplicate")
                 : null;
     }

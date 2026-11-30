@@ -17,7 +17,8 @@ namespace Elarion.Pipeline;
 /// marked <see cref="NoTransactionAttribute"/>.
 /// <para>
 /// An exception from the handler or from the commit — a deferred constraint is checked only at <c>COMMIT</c> — is
-/// offered to the registered <see cref="IUnitOfWorkFailureTranslator"/>s; the first error one returns becomes the
+/// offered to the registered <see cref="IUnitOfWorkFailureTranslator"/>s, with this handler's <see cref="HandlerMetadata"/>
+/// so a translator can answer for some handlers only; the first error one returns becomes the
 /// command's failed result after the rollback, so a constraint the caller can act on answers like any other failure
 /// instead of an unexpected error.
 /// </para>
@@ -92,8 +93,14 @@ public sealed class TransactionDecorator<TRequest, TResponse>(
             return false;
         }
 
+        // The generated pipeline always passes the metadata; a hand-composed decorator without it falls back to the
+        // inner handler's type, which is the handler itself only when this decorator is innermost.
+        var context = new UnitOfWorkFailureContext {
+            Exception = exception,
+            Handler = handler ?? new HandlerMetadata(inner.GetType(), typeof(TRequest), typeof(TResponse))
+        };
         foreach (var translator in _failureTranslators)
-            if (translator.Translate(exception) is { } error)
+            if (translator.Translate(context) is { } error)
                 return ResultInspection.TryCreateFailure(error, out failure!);
 
         failure = default!;

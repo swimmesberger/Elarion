@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-11-30
+
+* **Creation**: [ADR-0127](decisions/0127-a-failure-translator-sees-the-handler.md) — IUnitOfWorkFailureTranslator receives a UnitOfWorkFailureContext with the exception and the handler, so a translator can scope its answer to one module; the old signature is replaced
+
 ## 2026-11-29
 
 * **Update**: [ADR-0126](decisions/0126-handlers-may-share-an-idempotent-operation.md) records that adoption led to a permanent idempotency retention (IdempotentAttribute.Permanent) and an ELIDEM003 upper bound, and why a key anchored to a domain row was not added
