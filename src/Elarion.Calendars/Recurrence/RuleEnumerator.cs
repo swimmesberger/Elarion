@@ -99,6 +99,7 @@ internal sealed class RuleEnumerator {
             else past = !WallPeriod(k, candidates);
             if (past) yield break;
 
+            RemoveDuplicates(candidates);
             var produced = false;
             foreach (var candidate in ApplySetPosition(candidates)) {
                 if (candidate.Local <= _start && (candidate.Utc is null || startUtc is null || candidate.Utc <= startUtc)) continue;
@@ -267,6 +268,18 @@ internal sealed class RuleEnumerator {
                 candidates.Add(new RecurrenceInstance(local, _zone is null ? null : ZoneMath.ToUtc(local, _zone)));
             }
         }
+    }
+
+    // A value repeated in a BY list (BYHOUR=9,9) names the same instant twice; the period's set holds it once, so it
+    // neither shifts BYSETPOS nor consumes COUNT twice (RFC 5545 section 3.3.10). Candidates are in time order.
+    private static void RemoveDuplicates(List<RecurrenceInstance> candidates) {
+        var kept = 0;
+        for (var i = 0; i < candidates.Count; i++) {
+            if (kept > 0 && candidates[kept - 1] == candidates[i]) continue;
+            candidates[kept++] = candidates[i];
+        }
+
+        candidates.RemoveRange(kept, candidates.Count - kept);
     }
 
     private IEnumerable<RecurrenceInstance> ApplySetPosition(List<RecurrenceInstance> candidates) {
