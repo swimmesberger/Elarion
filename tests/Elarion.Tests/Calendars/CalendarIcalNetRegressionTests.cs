@@ -240,4 +240,35 @@ public sealed class CalendarIcalNetRegressionTests {
             CultureInfo.CurrentCulture = previous;
         }
     }
+
+    // Ical.Net v6 removed arithmetic that let a date-only CalDateTime gain a time of day (its PR 727 and release notes).
+    [Fact]
+    public void Date_StaysADate_WhenMovedOrGivenATime() {
+        var date = CalendarDateTime.FromDate(new DateOnly(2026, 3, 15));
+
+        var moved = date.AddWallClock(TimeSpan.FromHours(30));
+        var timed = date.WithValue(new DateTime(2026, 3, 20, 9, 30, 0));
+
+        moved.Should().Be(CalendarDateTime.FromDate(new DateOnly(2026, 3, 16)));
+        moved.IsDate.Should().BeTrue();
+        timed.Should().Be(CalendarDateTime.FromDate(new DateOnly(2026, 3, 20)));
+        timed.Value.TimeOfDay.Should().Be(TimeSpan.Zero);
+    }
+
+    // Ical.Net compared recurrence patterns through mutable lists, so a pattern changed after it was put into a set
+    // (its issue 866 and the v5 RecurrencePattern changes).
+    [Fact]
+    public void RecurrenceRule_EqualsByItsParts_AndCopiesItsLists() {
+        var hours = new List<int> { 9, 17 };
+        var rule = new CalendarRecurrenceRule { Frequency = CalendarFrequency.Daily, ByHour = hours };
+        var same = Rule("FREQ=DAILY;BYHOUR=9,17");
+
+        hours.Add(12);
+
+        rule.ByHour.Should().Equal(9, 17);
+        rule.Should().Be(same);
+        rule.GetHashCode().Should().Be(same.GetHashCode());
+        rule.Should().NotBe(Rule("FREQ=DAILY;BYHOUR=17,9"));
+        rule.Should().NotBe(rule with { Count = 3 });
+    }
 }

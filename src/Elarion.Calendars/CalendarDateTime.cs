@@ -24,7 +24,11 @@ public enum CalendarDateTimeKind {
 /// </summary>
 /// <remarks>
 /// <see cref="Value"/> is the wall-clock time (midnight for a date, UTC for <see cref="CalendarDateTimeKind.Utc"/>).
-/// Equality compares the kind, the value and the zone's id, not the zone's rules.
+/// Equality compares the kind, the value and the zone's id, not the zone's rules and not the <see cref="TimeZoneId"/> as
+/// written, so <c>Europe/Vienna</c> 09:00 equals itself however the file spelled the id, and differs from the same instant
+/// in UTC. The type has no ordering on purpose: a floating time and a date have no instant until a zone places them, and
+/// an order that disagreed with equality is what made Ical.Net drop or keep duplicates by accident (its issue 866).
+/// Compare instants with <see cref="ToUtc"/>.
 /// </remarks>
 public readonly struct CalendarDateTime : IEquatable<CalendarDateTime> {
     private CalendarDateTime(CalendarDateTimeKind kind, DateTime value, TimeZoneInfo? timeZone, string? timeZoneId) {
@@ -90,12 +94,18 @@ public readonly struct CalendarDateTime : IEquatable<CalendarDateTime> {
         _ => null,
     };
 
-    /// <summary>This value moved by <paramref name="offset"/> in wall-clock time, keeping its kind and zone.</summary>
-    public CalendarDateTime AddWallClock(TimeSpan offset) => new(Kind, Value + offset, TimeZone, TimeZoneId);
+    /// <summary>
+    /// This value moved by <paramref name="offset"/> in wall-clock time, keeping its kind and zone. A date stays a date:
+    /// a time of day the offset would add is dropped, so a date never carries one.
+    /// </summary>
+    public CalendarDateTime AddWallClock(TimeSpan offset) => WithValue(Value + offset);
 
-    /// <summary>The same kind and zone with another wall-clock time.</summary>
-    public CalendarDateTime WithValue(DateTime value) =>
-        new(Kind, DateTime.SpecifyKind(value, Kind == CalendarDateTimeKind.Utc ? DateTimeKind.Utc : DateTimeKind.Unspecified), TimeZone, TimeZoneId);
+    /// <summary>The same kind and zone with another wall-clock time; for a date, the date of <paramref name="value"/>.</summary>
+    public CalendarDateTime WithValue(DateTime value) => Kind switch {
+        CalendarDateTimeKind.Date => new CalendarDateTime(Kind, DateTime.SpecifyKind(value.Date, DateTimeKind.Unspecified), null, null),
+        CalendarDateTimeKind.Utc => new CalendarDateTime(Kind, DateTime.SpecifyKind(TruncateToSeconds(value), DateTimeKind.Utc), null, null),
+        _ => new CalendarDateTime(Kind, DateTime.SpecifyKind(TruncateToSeconds(value), DateTimeKind.Unspecified), TimeZone, TimeZoneId),
+    };
 
     /// <inheritdoc/>
     public bool Equals(CalendarDateTime other) =>
