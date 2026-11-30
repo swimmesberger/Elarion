@@ -64,6 +64,8 @@ are enforced (and reported) too: a record in a request list is checked at its in
 | `[Url]` | absolute URL | `format: "uri"` |
 | `[Base64String]` | base64 content | `format: "byte"` |
 | `[AllowedValues(...)]` | value ∈ the declared set; `null` passes on a nullable member | `enum` (with `null` on a nullable member) |
+| `[DecimalRange(typeof(T), nameof(T.Min), nameof(T.Max))]` (Elarion) | decimal bounds read from decimal members of `T`; `null` passes | `minimum` / `maximum` (exclusive variants as `[Range]`) |
+| `[MaxDecimalPlaces(n)]` (Elarion) | at most `n` decimal places, trailing zeros not counted; `null` passes | `multipleOf: 10^-n` |
 
 `[AllowedValues]` pairs naturally with the generated variant registry: declare a switch's vocabulary once
 (`[AllowedValues(ElarionVariants.EmailBackend.Smtp, ElarionVariants.EmailBackend.Office365)]`) and the 400,
@@ -78,6 +80,44 @@ Schema applies `enum` to `null` as well, so an MCP client validating against it 
 request. Listing `null` yourself (`[AllowedValues(null, 30, 90, 365)]`) means the same and compiles in a
 nullable-enabled project. Only the attribute itself is adjusted, not a subclass of it, and code that calls
 `Validator.TryValidateObject` directly runs the BCL attribute unchanged.
+
+### Decimal bounds and decimal places
+
+C# admits no `decimal` attribute argument, so the BCL `[Range]` takes a decimal bound only as text
+(`[Range(typeof(decimal), "1", "999.9")]`) or as a `double`, which cannot hold every decimal
+(`9_999_999_999_999_999.99` rounds up). Either way the bound is a copy beside the decimal constant the rest of the code
+reads. And DataAnnotations has no attribute for "at most two decimal places", the scale of a `numeric(p, s)` column,
+which a database rounds silently on write. Elarion ships two attributes for these, both in
+`Elarion.Abstractions.Validation`
+([ADR-0128](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0128-decimal-bounds-and-scale-are-declared-from-decimals.md)):
+
+```csharp
+public static class CylinderLength {
+    public const decimal MinMm = 1m;
+    public const decimal MaxMm = 999.9m;
+    public const int Scale = 1;
+    public const string RangeMessage = "The length must be between 1 and 999.9 mm.";
+}
+
+public sealed record Command(
+    Guid Id,
+    [property: DecimalRange(typeof(CylinderLength), nameof(CylinderLength.MinMm), nameof(CylinderLength.MaxMm),
+        ErrorMessage = CylinderLength.RangeMessage)]
+    [property: MaxDecimalPlaces(CylinderLength.Scale, ErrorMessage = "At most one decimal place.")]
+    decimal? LengthMm) : ICommand;
+```
+
+- `[DecimalRange]` **is** a `RangeAttribute`: it names two static `decimal` members of a type (a `const`, a
+  `static readonly` field or a static property, public or not) and reads their values, so the bound is declared once.
+  `null` passes, `MinimumIsExclusive`/`MaximumIsExclusive` apply, values compare as decimals. A name that is no such
+  member fails when the attribute is created — at the first validation, and when the schema is exported at build time;
+  `nameof` makes a typo a compile error. Every surface that reads `[Range]` reads it, the OpenAPI document included.
+- `[MaxDecimalPlaces(n)]` refuses a value with more than `n` decimal places (`1.50` has one); integers always pass.
+  It is exported as `multipleOf` (`0.1` for one place), which the generated Zod client checks with
+  `.multipleOf(0.1)` — Zod compares with a float-safe remainder, so `30.3` passes and `30.25` fails — and which
+  `rpcLimits` lists, for a number input's `step`.
+
+Both report their explicit `ErrorMessage` on the server and in the client, like every other attribute.
 
 ### Not blank, and whole-value patterns
 

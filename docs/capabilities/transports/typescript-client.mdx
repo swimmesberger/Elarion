@@ -715,7 +715,7 @@ instead of copying them. Each is emitted only when the schema has an entry for i
 
 | Export | What it holds | Declared by |
 | --- | --- | --- |
-| `rpcLimits` | Every params member's limits by method and member path, as literal types: `minLength`, `maxLength`, `minimum`, `exclusiveMinimum`, `maximum`, `exclusiveMaximum`, `minItems`, `maxItems`, `pattern` (anchored, as the server matches it), `notBlank: true` for a string the server refuses when empty or blank (`[Required]`), and an upload member's `maxBytes`, `contentTypes` and `fileExtensions`. A nested member is reached through its parent, a list's elements through `items`. `rpcLimitsOf(method, path)` reads one member's. | The DataAnnotations the schema already exports, and [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) |
+| `rpcLimits` | Every params member's limits by method and member path, as literal types: `minLength`, `maxLength`, `minimum`, `exclusiveMinimum`, `maximum`, `exclusiveMaximum`, `multipleOf` (a decimal scale, `[MaxDecimalPlaces]`), `minItems`, `maxItems`, `pattern` (anchored, as the server matches it), `notBlank: true` for a string the server refuses when empty or blank (`[Required]`), and an upload member's `maxBytes`, `contentTypes` and `fileExtensions`. A nested member is reached through its parent, a list's elements through `items`. `rpcLimitsOf(method, path)` reads one member's. | The DataAnnotations the schema already exports, and [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) |
 | `rpcPresets` | Named request values per method, each typed as the method's params. | [`[RequestPreset]`](/docs/reference/attributes#requestpreset) on the handler |
 | `rpcSortKeys` | The keys the handler's sort map allows, in declaration order, with the direction a bare key applies and which one is the default. | The handler's [`SortMap`](/docs/capabilities/pagination#offset-pagination) |
 | `rpcMaxSortLevels` | How many of those keys one sort may combine (`+city,-name`), per method in `rpcSortKeys`. | The same `SortMap` (`MaxLevels`) |
@@ -737,6 +737,29 @@ const sortable = rpcSortKeys['invoices.list'].map((sortKey) => sortKey.key)
 const maxSortLevels = rpcMaxSortLevels['invoices.list']
 
 const currencies = rpcConstants.billing.currencies   // readonly ["EUR", "CHF"]
+```
+
+A rule shared by several modules lives outside any module (a domain class), where `[ClientConstants]` cannot go. Export
+it through a small class of the module that owns the client screen, assigning the domain constants rather than copying
+them; messages and a search pattern are strings like any other. Keep the pattern's text in a constant that the
+server's `[GeneratedRegex]` reads too, and write it in the syntax both engines share (`[0-9]` rather than `\d`, which
+matches non-ASCII digits in .NET); pass its options to the client as their own constant, since ECMAScript has no
+inline `(?i)`:
+
+```csharp
+namespace MyApp.Keys;
+
+[ClientConstants]
+internal static class CylinderRules {
+    public const decimal LengthMinMm = CylinderLength.MinMm;          // rpcConstants.keys.lengthMinMm
+    public const decimal LengthMaxMm = CylinderLength.MaxMm;
+    public const string LengthRangeMessage = CylinderLength.RangeMessage;
+    public const string LengthSearchPattern = CylinderLength.SearchPatternText;
+}
+```
+
+```ts
+const lengthSearch = new RegExp(rpcConstants.keys.lengthSearchPattern, 'i')
 ```
 
 A form field reads its limits from the contract instead of repeating them. `rpcLimitsOf(method, path)` returns one

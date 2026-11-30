@@ -94,6 +94,29 @@ public sealed class ValidationEndToEndTests {
                     ValueTask.FromResult(Result<Unit>.Success(default));
             }
 
+            // Decimal bounds read from the decimal constants, and a scale; the money bound does not fit a double.
+            internal static class Lengths {
+                public const decimal MinMm = 1m;
+                public const decimal MaxMm = 999.9m;
+                private static readonly decimal MaxAmount = 9_999_999_999_999_999.99m;
+                public static decimal Zero => 0m;
+            }
+
+            public sealed record MeasureCommand : ICommand {
+                [DecimalRange(typeof(Lengths), nameof(Lengths.MinMm), nameof(Lengths.MaxMm), ErrorMessage = "Between 1 and 999.9 mm.")]
+                [MaxDecimalPlaces(1, ErrorMessage = "At most one decimal place.")]
+                public decimal? LengthMm { get; init; }
+
+                [DecimalRange(typeof(Lengths), nameof(Lengths.Zero), "MaxAmount")]
+                [MaxDecimalPlaces(2)]
+                public decimal Amount { get; init; }
+            }
+
+            public sealed class MeasureHandler : IHandler<MeasureCommand, Result<Unit>> {
+                public ValueTask<Result<Unit>> HandleAsync(MeasureCommand request, CancellationToken ct) =>
+                    ValueTask.FromResult(Result<Unit>.Success(default));
+            }
+
             [AllowAnonymous]
             public sealed class ExportClientsHandler : IStreamHandler<ExportClientsRequest, string> {
                 public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(ExportClientsRequest request, CancellationToken ct) =>
@@ -262,6 +285,40 @@ public sealed class ValidationEndToEndTests {
         var invalid = await validator.ValidateAsync(queryType, Query(31, "day", 3), Ct);
         invalid.Should().NotBeNull();
         invalid!.FieldErrors.Keys.Should().BeEquivalentTo("days", "span", "level");
+    }
+
+    [Fact]
+    public async Task DecimalRangeAndMaxDecimalPlaces_ReadDecimalConstants_LetNullPass_AndReportTheDeclaredMessages() {
+        var assembly = CompileAndLoad();
+        var services = new ServiceCollection();
+        services.AddElarionValidation();
+        ConfigureGeneratedModuleServices(assembly, services);
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var validator = scope.ServiceProvider.GetRequiredService<IRequestValidator>();
+        var commandType = assembly.GetType("Sample.App.MeasureCommand")!;
+
+        object Command(decimal? lengthMm, decimal amount) {
+            var command = Activator.CreateInstance(commandType)!;
+            commandType.GetProperty("LengthMm")!.SetValue(command, lengthMm);
+            commandType.GetProperty("Amount")!.SetValue(command, amount);
+            return command;
+        }
+
+        (await validator.ValidateAsync(commandType, Command(null, 0m), Ct)).Should().BeNull();
+        (await validator.ValidateAsync(commandType, Command(999.9m, 9_999_999_999_999_999.99m), Ct)).Should().BeNull();
+        // Trailing zeros are no decimal places.
+        (await validator.ValidateAsync(commandType, Command(1.50m, 1.500m), Ct)).Should().BeNull();
+
+        var outOfRange = await validator.ValidateAsync(commandType, Command(1000m, 10_000_000_000_000_000m), Ct);
+        outOfRange.Should().NotBeNull();
+        outOfRange!.FieldErrors["lengthMm"].Should().Equal("Between 1 and 999.9 mm.");
+        outOfRange.FieldErrors.Should().ContainKey("amount");
+
+        var tooPrecise = await validator.ValidateAsync(commandType, Command(30.25m, 0.001m), Ct);
+        tooPrecise.Should().NotBeNull();
+        tooPrecise!.FieldErrors["lengthMm"].Should().Equal("At most one decimal place.");
+        tooPrecise.FieldErrors["amount"].Should().Equal("The field Amount must have at most 2 decimal places.");
     }
 
     private static object CreateRow(Type rowType, string code) {

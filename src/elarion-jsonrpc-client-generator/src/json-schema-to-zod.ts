@@ -102,6 +102,10 @@ export function jsonSchemaToZod(
         property, childContext(resolvedCtx, `properties.${key}`), indent + 1, false, uploadInput)
       if (!required.has(key)) {
         fieldSchema += '.optional()'
+      } else if (uploadInput && fieldSchema.endsWith(NULLISH)) {
+        // A required params member that admits null ([PresenceRequired], ADR-0129) must be sent: null, never left out.
+        // Results keep .nullish(): the server omits a null member (WhenWritingNull).
+        fieldSchema = `${fieldSchema.slice(0, -NULLISH.length)}.nullable()`
       }
       return `${pad}${formatPropertyName(key)}: ${fieldSchema},`
     })
@@ -155,8 +159,10 @@ function refinement(check: string, message: string, params: Record<string, unkno
   return `.refine(${check}, { message: ${JSON.stringify(message)}, params: ${JSON.stringify(params)} })`
 }
 
+const NULLISH = '.nullish()'
+
 function nullish(expression: string, nullable: boolean): string {
-  return nullable ? `${expression}.nullish()` : expression
+  return nullable ? `${expression}${NULLISH}` : expression
 }
 
 // A Zod check call carrying, as its last argument, the explicit DataAnnotations message the server exporter
@@ -220,6 +226,10 @@ function numberSchema(schema: JsonSchema, base: string): string {
   }
   if (schema.exclusiveMaximum !== undefined) {
     expression += check('lt', [String(schema.exclusiveMaximum)], schema, 'exclusiveMaximum')
+  }
+  if (schema.multipleOf !== undefined) {
+    // Zod compares with a float-safe remainder, so 0.3 is a multiple of 0.1 although 0.3 % 0.1 is not 0 in IEEE 754.
+    expression += check('multipleOf', [String(schema.multipleOf)], schema, 'multipleOf')
   }
   return expression
 }

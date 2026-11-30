@@ -11,6 +11,8 @@ import {
   unionAlternatives,
 } from './json-schema.js'
 
+const OR_NULLISH = ' | null | undefined'
+
 /**
  * @param uploadInput emit the params form of an `x-elarion-upload` member (`File | Blob | UploadedFileRef`: the
  *   client uploads a `File`/`Blob` before the call) instead of the reference alone.
@@ -84,8 +86,13 @@ export function jsonSchemaToTypeScript(schema: JsonSchema, ctx: SchemaContext, i
     const required = new Set(resolved.required ?? [])
     const lines = Object.entries(resolved.properties).map(([key, property]) => {
       const optional = required.has(key) ? '' : '?'
-      const propertyType = jsonSchemaToTypeScript(
+      const memberType = jsonSchemaToTypeScript(
         property, childContext(resolvedCtx, `properties.${key}`), indent + 1, uploadInput)
+      // A required params member that admits null ([PresenceRequired], ADR-0129) must be sent: `undefined` would be
+      // dropped by JSON.stringify, so the type admits null alone. Results keep `| undefined`: the server omits a null.
+      const propertyType = uploadInput && optional === '' && memberType.endsWith(OR_NULLISH)
+        ? `${memberType.slice(0, -OR_NULLISH.length)} | null`
+        : memberType
       // A member the server shows only to holders of a permission ([VisibleWith]) says so where the caller reads it.
       const doc = visibleWithDoc(property['x-elarion-visible-with'], pad)
       return `${doc}${pad}  ${formatPropertyName(key)}${optional}: ${propertyType}`

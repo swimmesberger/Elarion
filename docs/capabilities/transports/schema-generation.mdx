@@ -119,6 +119,31 @@ constructor parameter without a default are rejected rather than silently accept
 `{"query":"q"}` and binds `Note` to `null`, with no `= null` needed — including a nullable member marked `required` or
 `[JsonRequired]`, which stays a construction-site aid for the compiler only.
 
+#### Nullable members that must be sent
+
+An omitted nullable member binds `null`, and for a command that replaces a stored record that clears data: when
+`cylinders.update` gains `decimal? LengthMm`, a caller that predates it — a browser tab with the old bundle, a
+script — leaves it out, and the handler writes `null` over the stored length. Mark such a command (or one member)
+[`[PresenceRequired]`](/docs/reference/attributes#presencerequired)
+([ADR-0129](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0129-an-update-command-may-refuse-an-omitted-member.md)):
+
+```csharp
+[PresenceRequired]
+public sealed record Command(
+    Guid Id,
+    string? Notes,                                 // must be sent; null clears
+    decimal? LengthMm,                             // must be sent, also by a client that predates it
+    IReadOnlyList<DecisionAnswer>? Decisions = null)  // has a default: may be left out
+    : ICommand;
+```
+
+A nullable member that System.Text.Json itself requires — a constructor parameter without a default, a `required`
+or `[JsonRequired]` member — then stays required: leaving it out fails with invalid params (`-32602`, or 400 over
+HTTP) before the handler runs, and an explicit `null` still clears. A member with a default (`= null`, or a plain
+`init` property) stays optional. The schema lists the member in `required` with a type that admits `null`, so MCP
+clients see it and the generated client types it `T | null` (Zod `.nullable()`): a current client must pass it.
+Requests without the marker keep the rule above.
+
 ## Build-time export
 
 Add the schema generation package as private build tooling in the host project:

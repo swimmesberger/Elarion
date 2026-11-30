@@ -119,8 +119,9 @@ not scale-out (ADR-0056): document extension recipes, but keep packages usable w
 - Authorization, feature gating, and request validation use the same seam/implementation shape: attribute
   and contract in Abstractions, transport-neutral decorator in core, provider default in an opt-in package.
   Swapping a provider must not change a handler attribute or DTO.
-- Validation uses standard `System.ComponentModel.DataAnnotations`. Do not add an Elarion validation
-  attribute or a FluentValidation dependency. Business rules belong in handlers/domain services, not a
+- Validation uses standard `System.ComponentModel.DataAnnotations`. Do not add a FluentValidation dependency, or an
+  Elarion validation attribute for a rule DataAnnotations can express; a hole in that vocabulary gets a
+  `ValidationAttribute` subclass and an ADR (ADR-0128: `[DecimalRange]`, `[MaxDecimalPlaces]`). Business rules belong in handlers/domain services, not a
   pre-handler validator.
 - `Elarion.AspNetCore.OpenApi` is the only package that references `Microsoft.AspNetCore.OpenApi`; do not
   leak OpenAPI into the base HTTP transport or introduce an Elarion OpenAPI MSBuild/client-generator package.

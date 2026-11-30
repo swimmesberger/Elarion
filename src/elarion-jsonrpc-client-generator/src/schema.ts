@@ -47,6 +47,8 @@ export interface JsonSchema {
   maximum?: number
   exclusiveMinimum?: number
   exclusiveMaximum?: number
+  /** A step the value must be a multiple of: `0.1` for at most one decimal place (`[MaxDecimalPlaces(1)]`, ADR-0128). */
+  multipleOf?: number
   minItems?: number
   maxItems?: number
   /**

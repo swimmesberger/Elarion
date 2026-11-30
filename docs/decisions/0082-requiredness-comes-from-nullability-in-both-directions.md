@@ -51,6 +51,12 @@ exports it. Without it the serializer rejected a request the schema marks option
 
 There is no exporter flag or CLI switch to restore the old behaviour.
 
+> **Amendment (2026-11-30, [ADR-0129](0129-an-update-command-may-refuse-an-omitted-member.md)):** an omitted nullable
+> member on a full-replace update command clears stored data when a caller predates the member. `[PresenceRequired]`
+> on a request type or member keeps System.Text.Json's requiredness for its nullable members (a constructor parameter
+> without a default, a `required` or `[JsonRequired]` member): they must be sent, `null` allowed, and the schema lists
+> them as required. Opt-in; the rule above stays the default.
+
 ## Consequences
 
 - Generated TypeScript types and Zod schemas match what the server writes and reads: response members are present

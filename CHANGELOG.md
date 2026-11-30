@@ -9,6 +9,19 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Decimal bounds and decimal places: `[DecimalRange]` and `[MaxDecimalPlaces]`** (`Elarion.Abstractions.Validation`).
+  `[DecimalRange(typeof(T), nameof(T.Min), nameof(T.Max))]` is a `RangeAttribute` whose bounds are read from two static
+  `decimal` members, so a bound is declared once and exactly (no `double` twin); `[MaxDecimalPlaces(n)]` refuses a value
+  with more than `n` decimal places. Both let `null` pass and carry their `ErrorMessage`; the validation decorator
+  enforces them, and the schema (with MCP), the OpenAPI document and the generated Zod client carry them as
+  `minimum`/`maximum` and `multipleOf` (`.multipleOf(0.1)`); `rpcLimits` lists `multipleOf`. See
+  [Validation](https://elarion.wimmesberger.dev/docs/concepts/validation#decimal-bounds-and-decimal-places).
+- **`[PresenceRequired]`** on a request type or member refuses a call that leaves out a nullable member System.Text.Json
+  requires (a constructor parameter without a default, a `required` or `[JsonRequired]` member) with invalid params,
+  instead of binding `null` — so a caller that predates a new member of an update command no longer clears the stored
+  value. An explicit `null` still clears; members with a default stay optional. The schema lists such members as
+  required, admitting `null`. Opt-in: unmarked requests keep the ADR-0082 rule. See
+  [Schema generation](https://elarion.wimmesberger.dev/docs/capabilities/transports/schema-generation#nullable-members-that-must-be-sent).
 - **`ELRPC016`** reports a `[Handler]` whose request or response type no `JsonSerializerContext` of its assembly
   lists or reaches, so a forgotten `[JsonSerializable]` shows at the handler instead of as a failed call or schema
   export. A suggestion by default (an HTTP-only host rightly lists neither); raise it with
@@ -69,6 +82,10 @@ minor releases may include breaking changes.
   [TypeScript client](https://elarion.wimmesberger.dev/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
 
 ### Changed
+- **TypeScript client:** a params member that is both required and nullable in the schema is typed `T | null` (was
+  `T | null | undefined`) and validated with `.nullable()` (was `.nullish()`), so it must be sent. Elarion exports that
+  shape only for `[PresenceRequired]` members; result types are unchanged. Every generated `RpcMemberLimits` gains
+  `multipleOf?: number`.
 - Every scoped handler's generated pipeline gains `AfterCommitDecorator` (conditional, just inside observability) once
   `IAfterCommit` is registered, which the generated `AddElarion` now does. `TransactionDecorator` gains an optional
   `HandlerMetadata` constructor parameter, which the generator supplies.
