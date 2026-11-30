@@ -11,7 +11,8 @@ namespace Elarion.Tests.Calendars;
 /// <summary>
 /// Bugs reported against Ical.Net (https://github.com/ical-org/ical.net), ported as regression oracles (spec 0004 plan,
 /// "Tests"). Each test names the issue it comes from; the expected values follow RFC 5545, which is where a few of them
-/// differ from what the issue's reporter expected (noted per test).
+/// differ from what the issue's reporter expected (noted per test). A new Ical.Net finding goes here, one test per issue
+/// with its link.
 /// </summary>
 public sealed class CalendarIcalNetRegressionTests {
     private static CalendarEvent Series(string start, string rule, TimeZoneInfo? zone = null, TimeSpan? duration = null) {
@@ -104,6 +105,20 @@ public sealed class CalendarIcalNetRegressionTests {
         baseline.Should().HaveCount(12);
         Date(baseline[^1]).Should().Be("20100130");
         repeated.Select(o => o.StartUtc).Should().Equal(baseline.Select(o => o.StartUtc));
+    }
+
+    // The counterpart of issue 985 that deduplication within a period cannot catch: on the spring day 02:00 does not
+    // exist and moves to 03:00, so BYHOUR=2,3 names two local times that are one instant. COUNT counts the rule's local
+    // times, as RFC 5545 evaluates a rule before the recurrence set merges duplicates, so the series has one occurrence
+    // fewer than COUNT.
+    [Fact]
+    public void TwoLocalTimesThatMeetInTheSpringGap_CountTwice_AndAppearOnce() {
+        var vienna = TimeZones.Get("Europe/Vienna");
+
+        var occurrences = Expand(Series("20260328T020000", "FREQ=DAILY;BYHOUR=2,3;COUNT=6", vienna), Utc(2026, 3, 27), Utc(2026, 4, 1));
+
+        occurrences.Select(Local).Should().Equal("20260328T0200", "20260328T0300", "20260329T0300", "20260330T0200", "20260330T0300");
+        occurrences.Select(o => o.StartUtc).Should().OnlyHaveUniqueItems();
     }
 
     // https://github.com/ical-org/ical.net/issues/866 and pull 1035: duplicates that were not adjacent survived.

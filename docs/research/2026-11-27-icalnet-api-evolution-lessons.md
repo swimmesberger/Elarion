@@ -167,7 +167,7 @@ through a DST gap (`BYHOUR=2,3` on the spring day) count twice and appear once.
 **Multiple RRULEs: exposed, by choice.** `CalendarItem.RecurrenceRules` is an `IList<CalendarRecurrenceRule>`;
 `AddSeries` enumerates each rule and merges them. This is the feature Ical.Net just removed. It works here, and the tree
 keeps every RRULE either way, but the list shape is a public API decision that is cheap to make now and costly later.
-EXRULE is not modelled at all; it stays in the tree.
+EXRULE is read into `ExceptionRules` and applied (ADR-0109, amendment of 2026-11-27).
 
 **Mutable typed model: exposed.** `CalendarItem` and its parts (`CalendarAttendee`, `CalendarOrganizer`,
 `CalendarConference`) are classes with settable `IList` properties. There is no copy for a typed item, so a caller who
@@ -206,6 +206,6 @@ Change before 1.0:
 Document:
 
 6. Document that `CalendarDateTime` has no ordering on purpose, and what its equality means, because Ical.Net's ordering/equality split caused #866. Done: the type's remarks.
-7. Document how `COUNT` interacts with instances that coincide in UTC after a DST gap.
-8. Keep BCL-only types and the transition-built `VTIMEZONE` as they are: they are exactly where Ical.Net broke or failed.
-9. Keep `CalendarIcalNetRegressionTests.cs` as the place for new Ical.Net findings, one test per issue with its link.
+7. Document how `COUNT` interacts with instances that coincide in UTC after a DST gap. Done: the calendars page, pinned by a test.
+8. Keep BCL-only types and the transition-built `VTIMEZONE` as they are: they are exactly where Ical.Net broke or failed. Done: ADR-0109's alternatives cite the evidence.
+9. Keep `CalendarIcalNetRegressionTests.cs` as the place for new Ical.Net findings, one test per issue with its link. Done: its summary says so.

@@ -126,11 +126,13 @@ foreach (var occurrence in week.Occurrences)
 Expansion implements RFC 5545 recurrence for the Gregorian calendar: every `FREQ` and `BY` part, `BYSETPOS`, `WKST`,
 `COUNT`, `UNTIL`, `RDATE`, `EXDATE` and overrides matched by `UID` and `RECURRENCE-ID`. A local time in a
 daylight-saving gap moves forward by the gap, and the occurrence shows the wall-clock time it resolves to while its
-`RecurrenceId` keeps the time the rule named; an ambiguous one takes its first offset. An item may have several rules
-(`RecurrenceRules`): its occurrences are the union of theirs, each rule counting its own `COUNT`, and an instance two
-rules share is one occurrence. Hourly and shorter rules step in elapsed time. A repeated value of a `BY` list counts
-once, as RFC 5545 allows repeats: `BYMONTH=1,1,1` is January, however many items the list has. Parsing is linear in
-the rule's length, which the line limit bounds (`calendar.line_too_long`).
+`RecurrenceId` keeps the time the rule named; an ambiguous one takes its first offset. `COUNT` counts the local times a
+rule names, before a gap moves them: on the spring day `BYHOUR=2,3` names 02:00 and 03:00, which are one instant, so
+they use two of the count and give one occurrence, and the series has one occurrence fewer than `COUNT`. An item may
+have several rules (`RecurrenceRules`): its occurrences are the union of theirs, each rule counting its own `COUNT`, and
+an instance two rules share is one occurrence. Hourly and shorter rules step in elapsed time. A repeated value of a
+`BY` list counts once, as RFC 5545 allows repeats: `BYMONTH=1,1,1` is January, however many items the list has.
+Parsing is linear in the rule's length, which the line limit bounds (`calendar.line_too_long`).
 
 - **Overrides** match their instance exactly, as RFC 5545 says: an override whose recurrence id is no instance (the
   right day at another time, say) is an extra occurrence, as the major clients treat it. A date `RECURRENCE-ID` against
