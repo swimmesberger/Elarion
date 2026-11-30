@@ -130,7 +130,9 @@ the same type, as `Elarion.Spreadsheets` and `Elarion.Contacts` do.
    suggestion, not a default.
 8. **Recurrence expansion is in the package, always within a window and under two caps.** It implements RFC 5545
    recurrence completely for the Gregorian calendar: every frequency, every `BY` part, `BYSETPOS`, `WKST`, `COUNT` and
-   `UNTIL`, `RDATE`s (dates, date-times and periods), `EXDATE`s, and overrides by `RECURRENCE-ID`. Local times that do
+   `UNTIL`, `RDATE`s (dates, date-times and periods), `EXDATE`s, and overrides by `RECURRENCE-ID`. An item keeps every
+   `RRULE` it has: the set is the union of each rule's instances, each rule counting its own `COUNT`, and an instance two
+   rules share is one occurrence. `EXRULE` is applied (see the amendment below). Local times that do
    not exist move forward by the gap (erratum 4271), and ambiguous ones take the first offset. Expansion always takes a
    `[from, to)` window, stops at an occurrence cap (10,000 by default) and at a cap on candidates examined without a
    match (100,000 by default, as libical and the Rust `rrule` crate use), and reports either as a coded error on the
@@ -228,6 +230,10 @@ item (create, update, skip, de-duplicate).
   many properties the application never asked for; one badly written one should not drop an event.
 - **Unbounded or count-only expansion** (Ical.Net's lazy sequence, rrule.js's `all`). Rejected: a window and two caps
   are what every engine that survived hostile input converged on.
+- **One `RRULE` per item**, as Ical.Net v6 decided (its issue 910), with any further rule left in the tree. Simpler,
+  and RFC 5545 says `RRULE` SHOULD NOT occur more than once. Rejected: SHOULD NOT is not MUST NOT, files with several
+  rules exist, and dropping a rule loses occurrences without a trace; the union is cheap and well defined. Revisable
+  before 1.0 if the list proves a burden for CalDAV writers.
 - **Excluding sub-hourly frequencies.** Would shrink the test matrix. Rejected with the user: the iteration cap bounds
   them, and CalDAV must expand what clients store.
 - **A `VTIMEZONE` written from `GetAdjustmentRules`, or none at all (RFC 7809 by reference).** The rules differ by
