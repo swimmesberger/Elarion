@@ -237,7 +237,8 @@ NativeAOT uses all of it without warnings.
   and MUST return the occurrences that overlap the window in start order with any errors.
 - FR-031: Expansion MUST implement RFC 5545 recurrence for the Gregorian calendar: every `FREQ`, every `BY` part,
   `BYSETPOS`, `WKST`, `COUNT`, `UNTIL`, `INTERVAL`, `RDATE` values of every type, `EXDATE`, and overrides matched by
-  `UID` and `RECURRENCE-ID`.
+  `UID` and `RECURRENCE-ID`. An item with several `RRULE`s MUST expand to the union of each rule's instances, each rule
+  counting its own `COUNT`, with an instance that two rules share appearing once.
 - FR-032: A recurrence MUST move a local time that does not exist forward by the length of the gap, and MUST place an
   ambiguous local time at its first offset.
 - FR-033: Expansion MUST stop at the maximum number of occurrences of the expand options, 10,000 by default, with a

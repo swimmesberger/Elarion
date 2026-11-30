@@ -171,7 +171,10 @@ public abstract class CalendarItem {
     /// <summary>The status, <c>STATUS</c>, as written in upper case: <c>CONFIRMED</c>, <c>CANCELLED</c>, <c>COMPLETED</c>, …</summary>
     public string? Status { get; set; }
 
-    /// <summary>The recurrence rules, <c>RRULE</c>.</summary>
+    /// <summary>
+    /// The recurrence rules, <c>RRULE</c>. Several rules expand to the union of their instances, each rule counting its
+    /// own <c>COUNT</c>; an instance two rules share is one occurrence.
+    /// </summary>
     public IList<CalendarRecurrenceRule> RecurrenceRules { get; set; } = new List<CalendarRecurrenceRule>();
 
     /// <summary>The extra instances, <c>RDATE</c> of a date or date-time.</summary>

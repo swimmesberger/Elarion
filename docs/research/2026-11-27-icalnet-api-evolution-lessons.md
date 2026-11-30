@@ -198,7 +198,7 @@ they are cheap, but each one is permanent after 1.0.
 Change before 1.0:
 
 1. Deduplicate candidates within a period before counting. Done: `RuleEnumerator.RemoveDuplicates`, pinned by the `BYHOUR=9,9` case.
-2. Decide multiple RRULEs now: keep `RecurrenceRules` as a list and document merge-and-deduplicate semantics, or follow Ical.Net to one `RecurrenceRule?` with extras left in the tree and reported; either is fine, leaving it undecided is not.
+2. Decide multiple RRULEs now: keep `RecurrenceRules` as a list and document merge-and-deduplicate semantics, or follow Ical.Net to one `RecurrenceRule?` with extras left in the tree and reported; either is fine, leaving it undecided is not. Done: the list stays, with union semantics, in ADR-0109 decision 8 and FR-031.
 3. Make `AddWallClock` and `WithValue` keep a `Date` a date (reject or truncate a time of day), so the type cannot hold the state Ical.Net #933 removed. Done: both truncate to the date.
 4. Give the typed items a deep copy (or make attendee, organizer and conference immutable records), because hand-copying shares lists, as Ical.Net #976 did.
 5. Compare `CalendarRecurrenceRule` by its fields, not `ToString()`, and copy `BY` lists on `init`, so equality is cheap and the hash stable. Done.
