@@ -19,6 +19,9 @@
 
 ## 2026-11-27
 
+* **Update**: [spec 0004](../specs/0004-icalendar-files.md) FR-026 resolves legacy IANA ids such as US/Eastern, which Debian and Ubuntu ship in a separate tzdata-legacy package; the [calendars](capabilities/calendars.mdx) page follows.
+* **Update**: [spec 0004](../specs/0004-icalendar-files.md) FR-042 asks for a deep copy of typed items, as Ical.Net's shared-collection bug showed it is needed; the [calendars](capabilities/calendars.mdx) page and the [Ical.Net note](research/2026-11-27-icalnet-api-evolution-lessons.md) follow.
+* **Update**: [ADR-0109](decisions/0109-icalendar-model-reader-and-writer.md) decision 8 keeps several RRULEs per item, expanded as the union of each rule's instances with its own COUNT, and rejects Ical.Net v6's one-rule model; [spec 0004](../specs/0004-icalendar-files.md) FR-031 says the same.
 * **Update**: [spec 0004](../specs/0004-icalendar-files.md) FR-042 asks for a deep copy of typed items, as Ical.Net's shared-collection bug showed it is needed; the [calendars](capabilities/calendars.mdx) page and the [Ical.Net note](research/2026-11-27-icalnet-api-evolution-lessons.md) follow.
 * **Update**: [ADR-0109](decisions/0109-icalendar-model-reader-and-writer.md) decision 8 keeps several RRULEs per item, expanded as the union of each rule's instances with its own COUNT, and rejects Ical.Net v6's one-rule model; [spec 0004](../specs/0004-icalendar-files.md) FR-031 says the same.
 * **Update**: [ADR-0109](decisions/0109-icalendar-model-reader-and-writer.md) decision 8 keeps several RRULEs per item, expanded as the union of each rule's instances with its own COUNT, and rejects Ical.Net v6's one-rule model; [spec 0004](../specs/0004-icalendar-files.md) FR-031 says the same.

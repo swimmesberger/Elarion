@@ -255,7 +255,9 @@ NativeAOT uses all of it without warnings.
   time-zone id limit of the read options, 128 characters by default; such an id is `calendar.unknown_time_zone`.
   A process-wide cache MUST hold only ids the system resolves, never an id that did not resolve.
 - FR-026: A `TZID` MUST resolve through the system's time zones when the system knows the normalized id, as an IANA
-  or a Windows id, and otherwise through the file's `VTIMEZONE` of that id, wherever in the file it stands.
+  or a Windows id, and otherwise through the file's `VTIMEZONE` of that id, wherever in the file it stands. A legacy id
+  of the IANA `backward` file (`US/Eastern`) MUST resolve to the zone it links to when the system lacks it, and a zone
+  the system knows only by its legacy id MUST resolve through that.
 - FR-027: A `TZID` that resolves neither way MUST be a `calendar.unknown_time_zone` error on every item that uses it.
 - FR-028: A floating time MUST stay floating in the typed value and MUST be converted to UTC only in a zone the caller
   passes.

@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Globalization;
 using Elarion.Calendars.Reading;
 using Elarion.Calendars.Recurrence;
+using Elarion.Calendars.TimeZones;
 
 namespace Elarion.Calendars;
 
@@ -34,10 +36,18 @@ public static class CalendarTimeZones {
     /// <summary>The entries of both process-wide caches, for the tests that pin their bound.</summary>
     internal static int CachedEntryCount => SystemCache.Count + ComponentCache.Count;
 
+    private static readonly FrozenSet<string> UtcIds = new[] {
+        "UTC", "GMT", "Z", "UCT", "Zulu", "Universal", "Greenwich", "GMT0", "GMT+0", "GMT-0", "Etc/UTC", "Etc/GMT", "Etc/Zulu",
+        "Etc/UCT", "Etc/Universal", "Etc/Greenwich", "Etc/GMT0", "Etc/GMT+0", "Etc/GMT-0",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Resolves <paramref name="tzid"/> through the system's zones, as an IANA or a Windows id, after normalizing it:
     /// surrounding quotes and spaces, a vendor prefix ending in an IANA id (<c>/mozilla.org/20070129_1/Europe/Berlin</c>)
-    /// and a <c>(UTC+01:00) </c> display prefix are removed; <c>UTC</c>, <c>GMT</c>, <c>Etc/UTC</c> and <c>Z</c> are UTC.
+    /// and a <c>(UTC+01:00) </c> display prefix are removed; <c>UTC</c>, <c>GMT</c>, <c>Etc/UTC</c>, <c>Z</c> and their
+    /// aliases are UTC. A legacy id of the IANA database's <c>backward</c> file (<c>US/Eastern</c>, <c>Asia/Calcutta</c>)
+    /// resolves to the zone it links to when the system lacks it, and a zone the system knows only by its legacy id
+    /// (<c>Europe/Kyiv</c> as <c>Europe/Kiev</c>) resolves through that.
     /// </summary>
     /// <remarks>
     /// The work is linear in the id's length, and only zones the system knows are cached, so an id from an untrusted
@@ -134,13 +144,17 @@ public static class CalendarTimeZones {
     // ---- resolution -------------------------------------------------------------------------------------------------
 
     private static TimeZoneInfo? ResolveSystem(string tzid) {
-        foreach (var candidate in Candidates(tzid)) {
+        var candidates = Candidates(tzid);
+        foreach (var candidate in candidates) {
             if (candidate.Length == 0) continue;
-            if (candidate is "UTC" or "GMT" or "Etc/UTC" or "Etc/GMT" or "Z" or "Etc/Zulu" or "Zulu" or "UCT"
-                || candidate.Equals("utc", StringComparison.OrdinalIgnoreCase))
-                return TimeZoneInfo.Utc;
+            if (UtcIds.Contains(candidate)) return TimeZoneInfo.Utc;
             if (FindSystem(candidate) is { } zone) return zone;
         }
+
+        // A legacy link such as US/Eastern, or the legacy id of a zone the host knows only under its old name.
+        foreach (var candidate in candidates)
+            foreach (var alternative in LegacyZoneIds.Alternatives(candidate))
+                if (FindSystem(alternative) is { } legacy) return legacy;
 
         return null;
     }
