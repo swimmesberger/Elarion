@@ -100,11 +100,13 @@ Expansion implements RFC 5545 recurrence for the Gregorian calendar: every `FREQ
 `COUNT`, `UNTIL`, `RDATE`, `EXDATE` and overrides matched by `UID` and `RECURRENCE-ID`. A local time in a
 daylight-saving gap moves forward by the gap, and the occurrence shows the wall-clock time it resolves to while its
 `RecurrenceId` keeps the time the rule named; an ambiguous one takes its first offset. A value repeated in a `BY` list
-counts once. An item may have several rules (`RecurrenceRules`): its occurrences are the union of theirs, each rule
-counting its own `COUNT`, and an instance two rules share is one occurrence. `EXRULE` is kept in the component and not
-applied. Hourly and shorter rules step in
-elapsed time. An override whose recurrence id is no instance is an extra occurrence, as the major clients treat it, and
-`RANGE=THISANDFUTURE` is read as an override of its one instance.
+counts once. `COUNT` counts the local times a rule names, before a gap moves them: on the spring day `BYHOUR=2,3` names
+02:00 and 03:00, which are one instant, so they use two of the count and give one occurrence, and the series has one
+occurrence fewer than `COUNT`. An item may have several rules (`RecurrenceRules`): its occurrences are the union of
+theirs, each rule counting its own `COUNT`, and an instance two rules share is one occurrence. `EXRULE` is kept in the
+component and not applied. Hourly and shorter rules step in elapsed time. An override whose recurrence id is no instance
+is an extra occurrence, as the major clients treat it, and `RANGE=THISANDFUTURE` is read as an override of its one
+instance.
 
 Two caps bound an expansion: `MaxOccurrences` (10,000) stops with `calendar.too_many_occurrences` and the occurrences
 found; `MaxIterations` (100,000 candidates without an occurrence) stops a series with `calendar.recurrence_limit`. Each
