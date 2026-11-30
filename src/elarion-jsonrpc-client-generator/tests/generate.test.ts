@@ -183,15 +183,16 @@ describe('JSON-RPC client generator', () => {
     expect(generated.typesSource.indexOf('"a.first"')).toBeLessThan(
       generated.typesSource.indexOf('"z.second"')
     )
-    expect(generated.typesSource).toContain('nickname: string | null | undefined')
+    // A required params member that admits null must be sent (ADR-0129): null, not undefined.
+    expect(generated.typesSource).toContain('nickname: string | null\n')
     expect(generated.typesSource).toContain('tags: string[]')
-    expect(generated.typesSource).toContain('status: ("Open" | "Closed") | null | undefined')
+    expect(generated.typesSource).toContain('status: ("Open" | "Closed") | null\n')
     expect(generated.schemasSource).toContain('maybe: z.number().nullish(),')
     expect(generated.schemasSource).toContain('state: z.enum(["Open", "Closed"]).nullish(),')
     expect(generated.schemasSource).toContain('export const rpcParamsSchemas = {')
     expect(generated.schemasSource).toContain('export type RpcParamsSchemas = typeof rpcParamsSchemas')
     expect(generated.schemasSource).toContain('id: z.string().uuid(),')
-    expect(generated.schemasSource).toContain('nickname: z.string().nullish(),')
+    expect(generated.schemasSource).toContain('nickname: z.string().nullable(),')
     expect(generated.schemasSource.indexOf('export const rpcParamsSchemas')).toBeLessThan(
       generated.schemasSource.indexOf('export const rpcResultSchemas')
     )
@@ -296,11 +297,11 @@ describe('JSON-RPC client generator', () => {
 
     const generated = generateRpcClientFiles(schema)
 
-    expect(generated.typesSource).toContain('filter: number | string | null | undefined')
+    expect(generated.typesSource).toContain('filter: number | string | null\n')
     expect(generated.typesSource).toMatch(/result\?: \{\n\s+name: string\n\s+stock: number\n\s+\} \| \{\n\s+reason: number\n\s+retired\?: boolean\n\s+\} \| null \| undefined/)
     // A union element type is parenthesized inside an array.
     expect(generated.typesSource).toMatch(/history: \(\{[\s\S]+\| null \| undefined\)\[\]/)
-    expect(generated.schemasSource).toContain('filter: z.union([z.number().int(), z.string()]).nullish(),')
+    expect(generated.schemasSource).toContain('filter: z.union([z.number().int(), z.string()]).nullable(),')
     // Object cases are strict, like the server's structural classifier: a payload carrying another case's
     // properties matches no case instead of being stripped into the first one.
     expect(generated.schemasSource).toMatch(/result: z\.union\(\[z\.strictObject\(\{\n\s+name: z\.string\(\),\n\s+stock: z\.number\(\)\.int\(\),\n\s+\}\), z\.strictObject\(\{\n\s+reason: z\.number\(\)\.int\(\),\n\s+retired: z\.boolean\(\)\.optional\(\),\n\s+\}\)\]\)\.nullish\(\)\.optional\(\),/)
@@ -492,13 +493,43 @@ describe('JSON-RPC client generator', () => {
     expect(generated.schemasSource).toContain('age: z.number().int().gte(0).lte(150),')
     expect(generated.schemasSource).toContain('score: z.number().gt(0).lt(1),')
     expect(generated.schemasSource).toContain('tags: z.array(z.string().min(1)).min(1).max(10),')
-    // Constraints apply to the inner type; .nullish() stays the outermost wrapper.
-    expect(generated.schemasSource).toContain('note: z.string().min(1).max(20).nullish(),')
+    // Constraints apply to the inner type; the null wrapper stays outermost (.nullable(): note is a required member).
+    expect(generated.schemasSource).toContain('note: z.string().min(1).max(20).nullable(),')
     expect(generated.schemasSource).toContain('"constraints.check": z.number().int().gte(1),')
     // The plain TypeScript types are intentionally unchanged by constraints.
     expect(generated.typesSource).toContain('name: string')
     expect(generated.typesSource).toContain('age: number')
     expect(generated.typesSource).toContain('tags: string[]')
+  })
+
+  it('maps a decimal scale (multipleOf) onto Zod and the member limits', () => {
+    const schema = {
+      methods: {
+        'cylinders.update': {
+          params: {
+            type: 'object',
+            properties: {
+              lengthMm: {
+                type: ['number', 'null'],
+                minimum: 1,
+                maximum: 999.9,
+                multipleOf: 0.1,
+                'x-elarion-error-messages': {multipleOf: 'At most one decimal place.'},
+              },
+            },
+          },
+          result: {type: 'null'},
+        },
+      },
+    } satisfies RpcSchema
+
+    const generated = generateRpcClientFiles(schema)
+
+    expect(generated.schemasSource).toContain(
+      'lengthMm: z.number().gte(1).lte(999.9).multipleOf(0.1, "At most one decimal place.").nullish().optional(),')
+    expect(generated.schemasSource).toContain(
+      '    lengthMm: {\n      minimum: 1,\n      maximum: 999.9,\n      multipleOf: 0.1,\n    },')
+    expect(generated.schemasSource).toContain('  readonly multipleOf?: number')
   })
 
   it('documents a result member visible only with a permission', () => {
@@ -1057,6 +1088,43 @@ describe('JSON-RPC client generator', () => {
       'rpc-schemas.ts': schemasStub,
       'usage.ts': usage,
     })).toEqual([])
+  })
+
+  it('requires a params member that is required and nullable ([PresenceRequired]) under NodeNext', () => {
+    const schema = {
+      methods: {
+        'cylinders.update': {
+          params: {
+            type: 'object',
+            properties: {
+              id: {type: 'string', format: 'uuid'},
+              lengthMm: {type: ['number', 'null'], multipleOf: 0.1},
+              decisions: {type: ['array', 'null'], items: {type: 'string'}},
+            },
+            required: ['id', 'lengthMm'],
+          },
+          result: {type: 'object', properties: {lengthMm: {type: ['number', 'null']}}},
+        },
+      },
+    } satisfies RpcSchema
+    const generated = generateRpcClientFiles(schema)
+    const usage = [
+      "import type { RpcMethods } from './rpc-types.js'",
+      '',
+      "type Params = RpcMethods['cylinders.update']['params']",
+      "const cleared: Params = { id: 'a', lengthMm: null }",
+      "const set: Params = { id: 'a', lengthMm: 30.5, decisions: null }",
+      '// @ts-expect-error -- a caller must send lengthMm, null or not',
+      "const omitted: Params = { id: 'a' }",
+      '// @ts-expect-error -- undefined would be dropped from the JSON',
+      "const undefinedLength: Params = { id: 'a', lengthMm: undefined }",
+      "const result: RpcMethods['cylinders.update']['result'] = {}",
+      'export { cleared, set, omitted, undefinedLength, result }',
+      '',
+    ].join('\n')
+
+    expect(generated.schemasSource).toContain('lengthMm: z.number().multipleOf(0.1).nullable(),')
+    expect(typeCheck({'rpc-types.ts': generated.typesSource, 'usage.ts': usage})).toEqual([])
   })
 
   it('types RpcResource as never when no method has a resource', () => {

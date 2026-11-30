@@ -170,6 +170,18 @@ public static class BillingLimits {
 }
 ```
 
+### `[PresenceRequired]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class, struct, property, field, parameter
+- **Triggers:** a nullable request member that System.Text.Json requires (a constructor parameter without a default, a
+  `required` or `[JsonRequired]` member) must be sent, as a value or an explicit `null`; on a type, for every such
+  member. Leaving it out fails with invalid params instead of binding `null` (ADR-0129), which protects an update
+  command from a caller that predates a new member. The schema lists it as required, admitting `null`, and the
+  generated client types it `T | null`. A member with a default stays optional. See
+  [Nullable members that must be sent](/docs/capabilities/transports/schema-generation#nullable-members-that-must-be-sent).
+
+No parameters.
+
 ### `[UploadLimits]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** property, parameter (positional record)
@@ -578,11 +590,12 @@ See [Audit trail](/docs/concepts/auditing).
 
 ## Validation
 
-There is **no Elarion validation constraint attribute**. Request validation is declared with the standard
+Request validation is declared with the standard
 `System.ComponentModel.DataAnnotations` attributes on the handler's request DTO — `[Range]`,
 `[MinLength]`/`[MaxLength]`/`[Length]`/`[StringLength]`, `[RegularExpression]`, `[EmailAddress]`,
-`[Url]`, `[Base64String]` — with requiredness from nullability (ADR-0082; no
-`[Required]` needed). The handler-registration generator auto-attaches the framework
+`[Url]`, `[Base64String]`, `[AllowedValues]` — with requiredness from nullability (ADR-0082; no
+`[Required]` needed). Elarion adds only the two decimal rules DataAnnotations cannot express, `[DecimalRange]` and
+`[MaxDecimalPlaces]` (ADR-0128), both ordinary `ValidationAttribute`s. The handler-registration generator auto-attaches the framework
 `ValidationDecorator` (just inside the feature gate) for any handler whose request type graph carries
 validation attributes, and the same attributes are exported to the JSON-RPC schema, MCP tool schemas,
 the OpenAPI document, and the generated Zod client. Reusable custom constraints subclass a mapped
@@ -590,6 +603,36 @@ attribute (e.g. `[Slug] : RegularExpressionAttribute`). Enforcement requires the
 `Elarion.Validation` package (`AddElarionValidation()`); diagnostics `ELVAL001`/`ELVAL002`/`ELVAL003`.
 
 See [Validation](/docs/concepts/validation).
+
+### `[DecimalRange]`
+
+- **Package:** `Elarion.Abstractions` (`Elarion.Abstractions.Validation`) · **Applies to:** property, field, parameter
+- **Triggers:** a `RangeAttribute` whose bounds are two static `decimal` members of a type, named instead of copied (C#
+  has no `decimal` attribute argument). Enforced and exported like `[Range]` (`minimum`/`maximum`, the exact decimal);
+  `null` passes. A name that is no static decimal field or property fails when the attribute is created. See
+  [Decimal bounds and decimal places](/docs/concepts/validation#decimal-bounds-and-decimal-places).
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `declaringType` | `Type` | The type that declares the bounds. |
+| `minimum` / `maximum` | `string` | The names (`nameof`) of the static decimal members holding the bounds. |
+
+Inherits `ErrorMessage`, `MinimumIsExclusive` and `MaximumIsExclusive` from `RangeAttribute`.
+
+```csharp
+[property: DecimalRange(typeof(MoneyBounds), nameof(MoneyBounds.Zero), nameof(MoneyBounds.Max))] decimal Amount
+```
+
+### `[MaxDecimalPlaces]`
+
+- **Package:** `Elarion.Abstractions` (`Elarion.Abstractions.Validation`) · **Applies to:** property, field, parameter
+- **Triggers:** refuses a number with more than `places` decimal places (trailing zeros do not count; integers pass;
+  `null` passes). Exported as `multipleOf: 10^-places`, checked by the generated Zod client (`.multipleOf`) and listed
+  in `rpcLimits`.
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `places` | `int` | The decimal places a value may have, 0 to 28. |
 
 ### `[ValidationRoot]`
 

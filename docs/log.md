@@ -2,6 +2,8 @@
 
 ## 2026-11-30
 
+* **Creation**: [ADR-0129](decisions/0129-an-update-command-may-refuse-an-omitted-member.md) — [PresenceRequired] keeps System.Text.Json's requiredness for nullable members of a request, so an omitted member is refused instead of clearing data; amends [ADR-0082](decisions/0082-requiredness-comes-from-nullability-in-both-directions.md); the [glossary](../GLOSSARY.md) gained *omitted member*
+* **Creation**: [ADR-0128](decisions/0128-decimal-bounds-and-scale-are-declared-from-decimals.md) — [DecimalRange] reads decimal bounds from named decimal members and [MaxDecimalPlaces] declares a decimal scale, exported as multipleOf; amends [ADR-0027](decisions/0027-declarative-request-validation.md); the [glossary](../GLOSSARY.md) gained *decimal scale*
 * **Creation**: [ADR-0127](decisions/0127-a-failure-translator-sees-the-handler.md) — IUnitOfWorkFailureTranslator receives a UnitOfWorkFailureContext with the exception and the handler, so a translator can scope its answer to one module; the old signature is replaced
 
 ## 2026-11-29

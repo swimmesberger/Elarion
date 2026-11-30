@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Validation;
 using Elarion.Abstractions.Serialization;
 using Elarion.AspNetCore;
 using Elarion.AspNetCore.OpenApi;
@@ -52,6 +53,9 @@ public sealed partial class ElarionOpenApiEndToEndTests {
 
         [Range(1, 120)] public required int Age { get; init; }
 
+        [DecimalRange(typeof(LengthBounds), nameof(LengthBounds.MinMm), nameof(LengthBounds.MaxMm)), MaxDecimalPlaces(1)]
+        public decimal? LengthMm { get; init; }
+
         // Declared before the unlimited members, so a limit that leaked into the shared UploadedFile schema would show.
         [UploadLimits(MaxBytes = 1024, ContentTypes = ["application/pdf"])]
         public required UploadedFile Contract { get; init; }
@@ -63,6 +67,11 @@ public sealed partial class ElarionOpenApiEndToEndTests {
         [MaxLength(3), UploadLimits(MaxBytes = 2048)] public IReadOnlyList<UploadedFile> Receipts { get; init; } = [];
 
         public IReadOnlyList<UploadedFile> Scans { get; init; } = [];
+    }
+
+    private static class LengthBounds {
+        public const decimal MinMm = 1m;
+        public const decimal MaxMm = 999.9m;
     }
 
     private sealed record RegisterCustomerResponse(Guid Id);
@@ -332,6 +341,13 @@ public sealed partial class ElarionOpenApiEndToEndTests {
             var age = properties.GetProperty("age");
             age.GetProperty("minimum").GetDecimal().Should().Be(1);
             age.GetProperty("maximum").GetDecimal().Should().Be(120);
+
+            // [DecimalRange] is a RangeAttribute, which Microsoft's mapping reads; [MaxDecimalPlaces] is Elarion's
+            // transformer, in agreement with the JSON-RPC schema (ADR-0128).
+            var lengthMm = properties.GetProperty("lengthMm");
+            lengthMm.GetProperty("minimum").GetDecimal().Should().Be(1m);
+            lengthMm.GetProperty("maximum").GetDecimal().Should().Be(999.9m);
+            lengthMm.GetProperty("multipleOf").GetDecimal().Should().Be(0.1m);
 
             // An uploaded file is the staged blob's id on the wire, marked as the JSON-RPC schema marks it. The nullable
             // member is a oneOf of null and the (shared) UploadedFile schema.

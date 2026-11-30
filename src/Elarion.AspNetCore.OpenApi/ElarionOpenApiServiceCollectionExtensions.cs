@@ -57,6 +57,8 @@ public static class ElarionOpenApiServiceCollectionExtensions {
             // [AllowedValues] parity: same story — the RPC/MCP schemas emit the enum keyword for a declared
             // value set (e.g. a configuration-variant vocabulary); mirror it onto the OpenAPI document.
             options.AddSchemaTransformer<ElarionAllowedValuesSchemaTransformer>();
+            // [MaxDecimalPlaces] (ADR-0128): the RPC/MCP schemas emit multipleOf for a decimal's scale; mirror it.
+            options.AddSchemaTransformer<ElarionDecimalPlacesSchemaTransformer>();
             // Error contract (ADR-0080): every Elarion ProblemDetails carries a stable `code` and, for a typed
             // payload, `data` — document both so generated clients can branch on the code without a cast.
             options.AddSchemaTransformer<ElarionProblemDetailsSchemaTransformer>();

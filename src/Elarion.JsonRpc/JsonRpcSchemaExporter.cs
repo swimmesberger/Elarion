@@ -6,6 +6,7 @@ using System.Reflection;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Validation;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
@@ -673,13 +674,23 @@ public static class JsonRpcSchemaExporter {
         object? probe = null;
         var probed = false;
         var required = new JsonArray();
+        var typeMarked = direction == SchemaDirection.Request
+                         && ctx.TypeInfo.Type.IsDefined(typeof(PresenceRequiredAttribute), inherit: false);
         foreach (var property in ctx.TypeInfo.Properties) {
             if (!properties.TryGetPropertyValue(property.Name, out var propertySchema)) continue;
 
             if (direction == SchemaDirection.Response)
                 RejectConditionalWrite(ctx.TypeInfo.Type, property, propertySchema, options: ctx.TypeInfo.Options);
 
-            if (AllowsNull(propertySchema, property, direction)) continue;
+            if (AllowsNull(propertySchema, property, direction)) {
+                // [PresenceRequired] (ADR-0129): a nullable request member System.Text.Json requires (a constructor
+                // parameter without a default, a required or [JsonRequired] member) must be sent, null or not.
+                if (direction == SchemaDirection.Request && property.IsRequired
+                                                         && (typeMarked || IsPresenceRequired(property)))
+                    required.Add((JsonNode?)JsonValue.Create(property.Name));
+
+                continue;
+            }
 
             if (direction == SchemaDirection.Request && HasDefaultValue(ctx.TypeInfo, property, ref probe, ref probed))
                 continue;
@@ -690,6 +701,14 @@ public static class JsonRpcSchemaExporter {
         if (required.Count > 0) obj["required"] = required;
 
         return schema;
+    }
+
+    // The member-level form of [PresenceRequired], as the canonical options' WireRequiredness modifier reads it: on the
+    // property or field, or on the constructor parameter it binds to.
+    private static bool IsPresenceRequired(JsonPropertyInfo property) {
+        return property.AttributeProvider?.IsDefined(typeof(PresenceRequiredAttribute), inherit: false) == true
+               || property.AssociatedParameter?.AttributeProvider?.IsDefined(typeof(PresenceRequiredAttribute), false)
+               == true;
     }
 
     private static bool AllowsNull(JsonNode? propertySchema, JsonPropertyInfo property, SchemaDirection direction) {
@@ -957,8 +976,9 @@ public static class JsonRpcSchemaExporter {
     /// Injects JSON Schema validation keywords from a property's
     /// <c>System.ComponentModel.DataAnnotations</c> attributes, mirroring
     /// <c>Microsoft.AspNetCore.OpenApi</c>'s attribute→keyword mapping (plus
-    /// <see cref="EmailAddressAttribute"/> → <c>format: "email"</c> and
-    /// <see cref="AllowedValuesAttribute"/> → <c>enum</c>) so the JSON-RPC schema, the MCP tool input
+    /// <see cref="EmailAddressAttribute"/> → <c>format: "email"</c>,
+    /// <see cref="AllowedValuesAttribute"/> → <c>enum</c> and Elarion's <see cref="MaxDecimalPlacesAttribute"/> →
+    /// <c>multipleOf</c>) so the JSON-RPC schema, the MCP tool input
     /// schemas, and the OpenAPI document agree on the same declared constraints (ADR-0027). Attributes apply in
     /// declaration order with last-wins on duplicate keywords, matching Microsoft. Reads the attributes
     /// reflectively — appropriate for this build-time exporter.
@@ -1135,6 +1155,10 @@ public static class JsonRpcSchemaExporter {
             case Base64StringAttribute:
                 obj["format"] = "byte";
                 return ["format"];
+            case MaxDecimalPlacesAttribute places:
+                // The exact decimal step (0.1, not the double 0.1000000000000000055…), written as a JSON number.
+                obj["multipleOf"] = places.Step;
+                return ["multipleOf"];
             case AllowedValuesAttribute allowedValues: {
                 // A nullable member lets null pass (the generated validation metadata adds it, like [Range] ignores
                 // a missing value), and JSON Schema's enum applies to null too, so the export lists it as well.
@@ -1251,6 +1275,10 @@ public static class JsonRpcSchemaExporter {
         switch (operand) {
             case int intValue:
                 value = intValue;
+                return true;
+            case decimal decimalValue:
+                // A Range(typeof(decimal), …) bound once the attribute has formatted a message (it converts then).
+                value = decimalValue;
                 return true;
             case double doubleValue:
                 return decimal.TryParse(

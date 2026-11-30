@@ -247,6 +247,43 @@ public sealed class JsonRpcSchemaExporterTests {
     }
 
     [Fact]
+    public void Generate_DecimalRangeAndMaxDecimalPlaces_ExportExactBoundsAndMultipleOf_WithTheirMessages() {
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var dispatcher = new JsonRpcDispatcher(options)
+            .MapDelegate<DecimalRequest, PingResponse>(
+                "sample.decimals",
+                (_, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok")))
+            .Freeze();
+
+        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options);
+
+        using var doc = JsonDocument.Parse(schema);
+        var properties = doc.RootElement.GetProperty("methods").GetProperty("sample.decimals")
+            .GetProperty("params").GetProperty("properties");
+        var length = properties.GetProperty("lengthMm");
+        length.GetProperty("minimum").GetRawText().Should().Be("1");
+        length.GetProperty("maximum").GetRawText().Should().Be("999.9");
+        length.GetProperty("multipleOf").GetRawText().Should().Be("0.1");
+        var messages = length.GetProperty("x-elarion-error-messages");
+        messages.GetProperty("minimum").GetString().Should().Be("Between 1 and 999.9 mm.");
+        messages.GetProperty("maximum").GetString().Should().Be("Between 1 and 999.9 mm.");
+        messages.GetProperty("multipleOf").GetString().Should().Be("At most one decimal place.");
+        // A bound no double holds is written exactly, and a scale of two is a step of 0.01.
+        var amount = properties.GetProperty("amount");
+        amount.GetProperty("maximum").GetRawText().Should().Be("9999999999999999.99");
+        amount.GetProperty("multipleOf").GetRawText().Should().Be("0.01");
+        amount.TryGetProperty("x-elarion-error-messages", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void DecimalRange_NamingNoDecimalMember_FailsWithTheName() {
+        var act = () => new Elarion.Abstractions.Validation.DecimalRangeAttribute(
+            typeof(DecimalBounds), nameof(DecimalBounds.MinMm), "Missing");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*'Missing'*");
+    }
+
+    [Fact]
     public void Generate_InjectsConstraintKeywords_FromDataAnnotations() {
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         var dispatcher = new JsonRpcDispatcher(options)
@@ -703,6 +740,24 @@ public sealed class JsonRpcSchemaExporterTests {
     private sealed record PingRequest(string Message);
 
     private sealed record PingResponse(string Message);
+
+    private static class DecimalBounds {
+        public const decimal MinMm = 1m;
+        public const decimal MaxMm = 999.9m;
+        public const decimal MaxAmount = 9_999_999_999_999_999.99m;
+    }
+
+    private sealed record DecimalRequest {
+        [Elarion.Abstractions.Validation.DecimalRange(typeof(DecimalBounds), nameof(DecimalBounds.MinMm),
+            nameof(DecimalBounds.MaxMm), ErrorMessage = "Between 1 and 999.9 mm.")]
+        [Elarion.Abstractions.Validation.MaxDecimalPlaces(1, ErrorMessage = "At most one decimal place.")]
+        public decimal? LengthMm { get; init; }
+
+        [Elarion.Abstractions.Validation.DecimalRange(typeof(DecimalBounds), nameof(DecimalBounds.MinMm),
+            nameof(DecimalBounds.MaxAmount))]
+        [Elarion.Abstractions.Validation.MaxDecimalPlaces(2)]
+        public decimal Amount { get; init; }
+    }
 
     private sealed record NullableChoiceRequest {
         [AllowedValues(30, 90, 365)] public int? Days { get; init; }

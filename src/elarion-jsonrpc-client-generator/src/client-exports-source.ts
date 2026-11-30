@@ -162,6 +162,7 @@ const LIMIT_KEYWORDS = [
   'exclusiveMinimum',
   'maximum',
   'exclusiveMaximum',
+  'multipleOf',
   'minItems',
   'maxItems',
 ] as const

@@ -214,6 +214,16 @@ A type the validator checks as a whole: a handler request, or a type marked `[Va
 outside a handler request. Its module's generated metadata covers it and everything reachable from it.
 _Avoid_: validated type, validation target
 
+**Omitted member**:
+A request member the caller did not send at all, as opposed to one sent as `null`. A nullable member that is omitted
+binds `null` unless the request requires its presence (`[PresenceRequired]`).
+_Avoid_: missing value, undefined member
+
+**Decimal scale**:
+The number of decimal places a decimal value may carry, the `s` of a `numeric(p, s)` column, declared with
+`[MaxDecimalPlaces]` and exported as `multipleOf`.
+_Avoid_: precision (the total digit count), decimals
+
 ### Events and live updates
 
 **Domain event**:

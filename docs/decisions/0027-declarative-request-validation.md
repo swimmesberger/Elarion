@@ -82,6 +82,11 @@ surface for free).
 > schema) and an Elarion attribute (DataAnnotations stay the vocabulary). A subclass of the attribute, and a direct
 > `Validator.TryValidateObject` call, keep the BCL behaviour.
 
+> **Amendment (2026-11-30, [ADR-0128](0128-decimal-bounds-and-scale-are-declared-from-decimals.md)):** two decimal rules
+> DataAnnotations cannot express get Elarion attributes of that vocabulary: `[DecimalRange]`, a `RangeAttribute` whose
+> bounds are named decimal members, and `[MaxDecimalPlaces]`, exported as `multipleOf`. An Elarion validation attribute
+> needs an ADR that shows such a hole.
+
 **Tier 2 — business rules live in the handler** (or a domain `[Service]` it calls): cross-field comparisons,
 conditional rules, and every async/database-backed check, returning `AppError.Validation`/`Conflict` through the
 normal `Result<T>` channel — inside the transaction, where those checks are actually sound. There is no
