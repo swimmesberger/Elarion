@@ -88,6 +88,30 @@ public sealed class TestEndpoint {
     public required string Url { get; init; }
 }
 
+/// <summary>
+/// A row that recurs: a feed polled on an interval, with a due time of its own next to the lease, the start of its
+/// last attempt, and a failure count that marks a retry backoff carried by the due time.
+/// </summary>
+public sealed class TestFeed : ILeasedWorkRow {
+    public required Guid Id { get; init; }
+
+    /// <summary>Isolates each test's rows inside the shared table.</summary>
+    public required string Source { get; init; }
+
+    public DateTimeOffset? NextRunAtUtc { get; set; }
+
+    /// <summary>A due time that is never null, to cover a non-nullable column.</summary>
+    public DateTimeOffset DueAtUtc { get; set; }
+
+    public DateTimeOffset? LastAttemptAtUtc { get; set; }
+
+    public int Failures { get; set; }
+
+    public Guid? LockId { get; set; }
+
+    public DateTimeOffset? LockedUntilUtc { get; set; }
+}
+
 public static class TestDeliveryStates {
     public const string Queued = "queued";
     public const string Sent = "sent";
@@ -101,6 +125,8 @@ public sealed class LeasedWorkIntegrationDbContext(DbContextOptions<LeasedWorkIn
 
     public DbSet<TestEndpoint> Endpoints => Set<TestEndpoint>();
 
+    public DbSet<TestFeed> Feeds => Set<TestFeed>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         modelBuilder.Entity<TestDelivery>(entity => {
             entity.ToTable("TestDeliveries");
@@ -111,6 +137,10 @@ public sealed class LeasedWorkIntegrationDbContext(DbContextOptions<LeasedWorkIn
                 "\"CompletedAtUtc\" IS NULL",
                 snakeCase: false);
             entity.HasOne(delivery => delivery.Endpoint).WithMany().HasForeignKey(delivery => delivery.EndpointId);
+        });
+        modelBuilder.Entity<TestFeed>(entity => {
+            entity.ToTable("TestFeeds");
+            entity.Property(feed => feed.Id).ValueGeneratedNever();
         });
         modelBuilder.Entity<TestEndpoint>(entity => {
             entity.ToTable("TestEndpoints");

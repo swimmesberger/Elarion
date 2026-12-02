@@ -315,6 +315,11 @@ succeeded, so after every unit of work inside it committed, and never on a failu
 Work that must survive a crash is durable work instead (the outbox, leased work).
 _Avoid_: post-commit hook, on-committed callback, transactional listener
 
+**Bring forward**:
+To make a leased work row that recurs due sooner on request (`BringForwardAsync`): at the earliest time a minimum
+spacing after its last attempt allows, never later than it was due, and never while it backs off.
+_Avoid_: reschedule, trigger now, wake, kick, poke
+
 **Staged upload**:
 A blob written in parts through the protocol-neutral staged-upload seam and temporary (pending) until the
 caller's transaction commits it.
@@ -456,6 +461,12 @@ A domain derivation or condition written once as an expression (`Rule<TInput, TR
 query, where `Expand()` inlines it for the provider to translate, and run in memory, compiled. Business rules
 that decide a command still live in the handler; a rule is how the handler and its queries share a definition.
 _Avoid_: specification, computed property, predicate helper, expression snippet
+
+**Exception outline**:
+What an exception says about a failure without any of its text (`exception.Outline()`): the types of the exception
+and its inner exceptions, the error codes a provider attaches, and on request the stack traces. It is what a log
+line says about a failure of an operation that handled personal data.
+_Avoid_: redacted exception, sanitized exception, safe message, exception summary
 
 **Previewable command**:
 A command whose request implements `IPreviewableRequest`: the same handler previews (runs, reports its outcome

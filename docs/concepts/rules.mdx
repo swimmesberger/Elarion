@@ -1,6 +1,6 @@
 ---
 title: Rules
-description: Write a domain rule once as an expression, compose it into EF Core queries with Invoke and Expand, run the same definition in memory, and join an aggregate once when a rule uses it several times.
+description: Write a domain rule once as an expression, compose it into EF Core queries with Invoke and Expand, run the same definition in memory, name another set without holding the DbContext, and join an aggregate once when a rule uses it several times.
 ---
 
 A rich domain defines rules — "the open amount of an invoice", "is it settled", "is it overdue" — and needs each of
@@ -132,6 +132,28 @@ C# expression trees cannot contain tuple literals, so a rule over a tuple could 
 more inputs instead. Values that come from outside the query and belong together, such as a date window, can also travel
 as one record input, as the booking window [below](#predicates-built-at-run-time) does.
 
+## A rule that reads another set
+
+A rule whose condition lives in another table, with no navigation to it, needs that table's set. Capturing
+`db.Payments` would make the rule a function of the `DbContext`: built per call, passed along by every caller, and
+no longer a static field. Name the set with a placeholder instead. `QuerySets.Of<T>()`
+(`Elarion.Abstractions.Authorization`) stands for the querying context's set of `T`, and `QuerySets.Unfiltered<T>()`
+for the same set without the context's query filters:
+
+```csharp
+public static readonly Rule<Invoice, decimal, bool> HasPaymentAbove =
+    Rule.Create((Invoice invoice, decimal minimum) => QuerySets.Of<Payment>()
+        .Any(payment => payment.InvoiceId == invoice.Id && payment.Amount > minimum));
+
+var flagged = await db.Invoices.Where(invoice => HasPaymentAbove.Invoke(invoice, 10_000m)).Expand().ToListAsync(ct);
+```
+
+EF Core puts the context's set in the placeholder's place when the context options call `UseElarionQuerySets()`
+(`Elarion.EntityFrameworkCore`), once per query shape. A context without that call fails the query and names the
+fix. Such a rule translates only: run in memory, the placeholder throws, because a loaded object has no store to
+ask. The same placeholders serve [row rules](/docs/concepts/resource-authorization#visible-through-an-owner-as-part-of-a-rule),
+where they were introduced.
+
 ## Expressions without a rule
 
 `Invoke` is also an extension on `Expression<Func<…>>` with one to four inputs. Inside a query it is a marker
@@ -259,5 +281,16 @@ A rule over several aggregates (the paid and the credited sum) takes each as an 
 subquery per aggregate and pass the joined values to a rule with three or four inputs, such as `OpenGiven` in
 [Rules with more inputs](#rules-with-more-inputs).
 
-Elarion adds no `LATERAL` or CTE construct for this: EF Core inlines projections, and the join is the shape that gives
-every provider one evaluation per row.
+The same holds for a subquery that is not a sum. A predicate that asks one correlated set three questions
+("is there a seen entry", "is one newer than the mark", and the first again in the other branch) sends three
+subqueries, whether the set is named by a rule, by an expression invoked with `Invoke`, or by a
+[set placeholder](#a-rule-that-reads-another-set). Fold the questions into the aggregates that answer them
+(`Any` becomes a count or a `Max` that is null when there is none, "one newer than" becomes the `Max` of the time),
+join that grouped subquery once, and pass the values to the rule as inputs.
+
+There is no way to bind a sub-expression once inside a predicate, and Elarion adds no `LATERAL` or CTE construct for
+it. `Expand()` substitutes text, which is what lets the provider translate a rule at all; SQL has no `let` inside a
+`WHERE`; and EF Core inlines a projected value again wherever a later operator reads it, so a `Select` before the
+`Where` repeats the subquery too. Only the query's shape gives every provider one evaluation per row, and a
+predicate (`Expression<Func<T, bool>>`) cannot change the shape of the query it is applied to. Repeating a cheap
+indexed `EXISTS` is often fine: read the plan before reshaping a query.
