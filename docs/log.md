@@ -1,5 +1,10 @@
 # Update log
 
+## 2026-12-02
+
+* **Creation**: [ADR-0130](decisions/0130-a-refused-request-body-names-its-members-and-enums-hold-declared-values.md) — a refused request body is answered with its members and a reason in the shape of a failed validation, and the canonical options fail a read whose enum member is no declared member; the [glossary](../GLOSSARY.md) gained *refused body*
+* **Creation**: [ADR-0131](decisions/0131-a-rule-names-a-set-of-the-queried-store-without-holding-it.md) — QuerySets.Of<T>() is a placeholder for the queried store's set, so a rule over a pointer or a link table is a static value that EF Core resolves at query compilation; Via also takes a single reference; the [glossary](../GLOSSARY.md) gained *set placeholder*
+
 ## 2026-11-30
 
 * **Creation**: [ADR-0129](decisions/0129-an-update-command-may-refuse-an-omitted-member.md) — [PresenceRequired] keeps System.Text.Json's requiredness for nullable members of a request, so an omitted member is refused instead of clearing data; amends [ADR-0082](decisions/0082-requiredness-comes-from-nullability-in-both-directions.md); the [glossary](../GLOSSARY.md) gained *omitted member*

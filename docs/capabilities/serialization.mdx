@@ -88,6 +88,16 @@ The options are **composed** from contributions, in order (first-match-wins):
   `JsonSerializerOptions`.
 </Callout>
 
+### Enum members hold declared values
+
+The exported schema lists an enum's member names. System.Text.Json's enum converters also read any number of the
+underlying type, a numeric string and a comma list, so `"kind": 99` would arrive as a value no member has. The
+canonical options refuse it: once an object is read, every member whose type is an enum, a nullable enum, or an array,
+list or dictionary of them must hold a declared member (for a `[Flags]` enum, a combination of declared members), or
+the read fails. Over a transport that is a [refused request body](/docs/reference/result-and-errors#a-refused-request-body)
+naming the member, so a handler needs no `Enum.IsDefined` check. A declared value is accepted however it is written
+(`2`, `"cash"`). The check applies to everything read through the canonical options, stored JSON included.
+
 ### Shared-kernel types
 
 Value types every module uses (a record reference, a money amount) live in the shared kernel, outside every module.

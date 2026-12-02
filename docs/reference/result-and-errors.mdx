@@ -291,6 +291,29 @@ The numeric JSON-RPC `error.code` stays the coarse kind mapping below. Protocol-
 `AppError`, so the code and payload are identical to the original response. The payload is serialized by its runtime
 type, so it must be registered in a source-generated `JsonSerializerContext`.
 
+### A refused request body
+
+A body the canonical serializer cannot read as the request type is refused before the handler pipeline runs, after
+the authentication and permission checks. JSON-RPC answers `-32602` with `data.code` `invalid_params` and, as
+`data.data`, the refused members in the shape of a failed validation (`ValidationErrorData`): the member path as the
+`fieldErrors` key, with one of three messages, the constants of `RequestBodyRefusal`.
+
+| Message | When |
+| --- | --- |
+| `A value is required.` | a member that must be sent is missing |
+| `Null is not allowed.` | a member was sent as `null` and does not admit it |
+| `The value is not valid for this member.` | a wrong JSON type, a malformed id or date, an unknown enum name, or an enum value that is no declared member |
+
+```json title="JSON-RPC error"
+{ "code": -32602, "message": "Invalid params: items[1].kind: The value is not valid for this member.",
+  "data": { "code": "invalid_params",
+            "data": { "errors": ["The value is not valid for this member."],
+                      "fieldErrors": { "items[1].kind": ["The value is not valid for this member."] } } } }
+```
+
+An MCP tool call answers the same message as its error text and the same data. An `[HttpEndpoint]` refuses the same
+bodies with its problem response, without member names.
+
 ## `ErrorKind`
 
 `Elarion.Abstractions.ErrorKind` — the semantic category. The transport layer maps it to

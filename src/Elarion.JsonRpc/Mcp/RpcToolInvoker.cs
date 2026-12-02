@@ -78,6 +78,7 @@ public static class RpcToolInvoker {
 
         object? requestObject;
         string invalidParamsText;
+        object? invalidParamsData = null;
         try {
             // Omitted arguments are treated identically to `{}` and deserialized through the configured (source-gen)
             // resolver — reflection-free / Native-AOT-safe, and applies the request record's constructor defaults.
@@ -85,8 +86,11 @@ public static class RpcToolInvoker {
             invalidParamsText = "Could not construct request params";
         }
         catch (JsonException ex) {
+            // The refused members and why (ADR-0130), not the serializer's message: that one names CLR types.
+            var refusal = RpcRequestParams.Refusal(arguments, route.RequestType, serializerOptions, ex);
             requestObject = null;
-            invalidParamsText = $"Invalid params: {ex.Message}";
+            invalidParamsText = refusal.Message;
+            invalidParamsData = refusal.Data.Data;
         }
 
         if (requestObject is null) {
@@ -116,7 +120,7 @@ public static class RpcToolInvoker {
 
             RecordError(activity, route.Name, "-32602", "Invalid params", startTimestamp);
             return new RpcToolResult { IsError = true, Text = invalidParamsText, ErrorCode = -32602,
-                ErrorData = new RpcErrorData { Code = RpcErrorCodes.InvalidParams } };
+                ErrorData = new RpcErrorData { Code = RpcErrorCodes.InvalidParams, Data = invalidParamsData } };
         }
 
         // Per-call idempotency key from the tool arguments' _meta (the batch-correct, transport-neutral location).

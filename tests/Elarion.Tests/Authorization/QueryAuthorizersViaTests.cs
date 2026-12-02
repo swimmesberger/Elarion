@@ -203,4 +203,82 @@ public sealed class QueryAuthorizersViaTests {
                 new PrincipalClaim<Guid> { PrincipalId = Guid.Parse(user.UserId), Type = claim.Type, Value = claim.Value }))
             .AsQueryable();
     }
+
+    private static readonly Note[] Notes = [
+        new(1, AlicesOpen), new(2, AlicesRestricted), new(3, BobsOpen), new(4, null)
+    ];
+
+    private static readonly IQueryAuthorizer<Note> ByReference =
+        QueryAuthorizers.Via<Note, Contact>(note => note.Contact, ContactRule);
+
+    [Fact]
+    public void Via_AReference_ShowsTheRowsWhoseOwnerTheCallerMayAccess_AndNoneWithoutAnOwner() {
+        int[] VisibleNotes(FakeCurrentUser user, ResourceOperation? operation = null) {
+            return Notes.AsQueryable().WhereAuthorized(ByReference, user, operation).Select(note => note.Id).ToArray();
+        }
+
+        VisibleNotes(Users[0]).Should().Equal(1, 2);
+        VisibleNotes(Users[1]).Should().Equal([1, 3], "a reader of unrestricted contacts, and the owner of one");
+        VisibleNotes(Users[1], ResourceOperation.Update).Should().Equal([3], "the permission admits reading only");
+        VisibleNotes(Users[2]).Should().BeEmpty();
+        VisibleNotes(Users[3]).Should().Equal([1, 2, 3], "an unrestricted owner rule still needs an owner");
+        VisibleNotes(new FakeCurrentUser { IsAuthenticated = false }).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Via_AReference_ReadersAgreeWithItsFilter() {
+        foreach (var note in Notes) {
+            var readers = Everyone
+                .WhereAuthorizedFor(Notes.AsQueryable().Where(row => row.Id == note.Id), ByReference, Directory)
+                .ToArray();
+            var expected = Users
+                .Where(user => Notes.AsQueryable().WhereAuthorized(ByReference, user).Any(row => row.Id == note.Id))
+                .Select(user => Guid.Parse(user.UserId));
+
+            readers.Should().BeEquivalentTo(expected, "note {0}", note.Id);
+        }
+    }
+
+    [Fact]
+    public void APlaceholder_IsOneValuePerSet_AndFailsWithItsNameOutsideAStoreThatResolvesIt() {
+        var rule = QueryAuthorizers.Via<Email, Contact>(
+            QuerySets.Of<Contact>(),
+            (email, contact) => email.Links.Any(link => link.Kind == "contact" && link.RecordId == contact.Id),
+            ContactRule);
+
+        var enumerate = () => Emails.AsQueryable().WhereAuthorized(rule, Users[0]).ToArray();
+
+        QuerySets.Of<Contact>().Should().BeSameAs(QuerySets.Of<Contact>());
+        QuerySets.Unfiltered<Contact>().Should().NotBeSameAs(QuerySets.Of<Contact>());
+        enumerate.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain("QuerySets.Of<Contact>()").And.Contain("UseElarionQuerySets");
+    }
+
+    [Fact]
+    public void Resolve_PutsTheStoresSetInPlaceOfThePlaceholder() {
+        var rule = QueryAuthorizers.Via<Email, Contact>(
+            QuerySets.Of<Contact>(),
+            (email, contact) => email.Links.Any(link => link.Kind == "contact" && link.RecordId == contact.Id),
+            ContactRule);
+        var query = Emails.AsQueryable().WhereAuthorized(rule, Users[0]);
+
+        var resolved = QuerySets.Resolve(query.Expression, new InMemorySets());
+        var visible = query.Provider.CreateQuery<Email>(resolved).Select(email => email.Id).ToArray();
+
+        visible.Should().Equal(Visible(ByPointer, Users[0]));
+    }
+
+    private sealed class InMemorySets : IQuerySetSource {
+        public IQueryable<T> Set<T>()
+            where T : class {
+            return Contacts.OfType<T>().AsQueryable();
+        }
+
+        public IQueryable<T> Unfiltered<T>()
+            where T : class {
+            return Set<T>();
+        }
+    }
+
+    private sealed record Note(int Id, Contact? Contact);
 }

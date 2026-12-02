@@ -88,7 +88,10 @@ internal sealed class ElarionJsonSerialization : IElarionJsonSerialization {
         // One requiredness rule at runtime and in the schema (ADR-0082): a nullable member is optional on the wire.
         // Wrapped last, in place, so every resolver that contributed — including ones added by PostConfigure — is covered.
         for (var i = 0; i < options.TypeInfoResolverChain.Count; i++)
-            options.TypeInfoResolverChain[i] = options.TypeInfoResolverChain[i].WithAddedModifier(WireRequiredness.Apply);
+            options.TypeInfoResolverChain[i] = options.TypeInfoResolverChain[i]
+                .WithAddedModifier(WireRequiredness.Apply)
+                // An enum member holds a declared value or the read fails (ADR-0130).
+                .WithAddedModifier(WireEnums.Apply);
 
         options.MakeReadOnly();
         return options;

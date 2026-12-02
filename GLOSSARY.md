@@ -219,6 +219,17 @@ A request member the caller did not send at all, as opposed to one sent as `null
 binds `null` unless the request requires its presence (`[PresenceRequired]`).
 _Avoid_: missing value, undefined member
 
+**Set placeholder**:
+A stand-in for a set of the store a query runs against (`QuerySets.Of<T>()`), which a rule can be composed over
+without holding the store; the store's query provider puts its own set in its place when the query is compiled.
+_Avoid_: lazy set, deferred DbSet
+
+**Refused body**:
+A request body the canonical serializer could not read as the request type: a required member is missing, a member
+is `null` that does not admit it, or a value does not fit its member. Answered as invalid params with the members
+named, before the handler pipeline runs.
+_Avoid_: deserialization error, malformed params
+
 **Decimal scale**:
 The number of decimal places a decimal value may carry, the `s` of a `numeric(p, s)` column, declared with
 `[MaxDecimalPlaces]` and exported as `multipleOf`.

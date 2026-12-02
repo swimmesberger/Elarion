@@ -131,7 +131,7 @@ public sealed class JsonRpcDispatcher {
                 _logger?.LogWarning(ex, "JSON-RPC {Method} — invalid params (deserialization failed)", request.Method);
                 RecordError(activity, method, "-32602", "Invalid params", "invalid-params", startTimestamp);
                 return JsonRpcResponse.FromError(request,
-                    RpcError.InvalidParams("Invalid params: could not deserialize"));
+                    RpcRequestParams.Refusal(request.Params, route.RequestType, _jsonOptions, ex));
             }
 
             if (requestObject is null) {

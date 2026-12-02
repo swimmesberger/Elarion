@@ -301,7 +301,9 @@ public static class QueryAuthorizers {
     /// "assigned to a record the caller may access"; give unassigned rows an alternative of their own.
     /// </para>
     /// <para>
-    /// For owners that have no navigation — a <c>(kind, id)</c> pointer — use
+    /// For one owner the row references use
+    /// <see cref="Via{TEntity,TOwner}(Expression{Func{TEntity,TOwner}}, IQueryAuthorizer{TOwner}, ResourceOperation?)"/>;
+    /// for owners that have no navigation — a <c>(kind, id)</c> pointer, an id column — use
     /// <see cref="Via{TEntity,TOwner}(IQueryable{TOwner}, Expression{Func{TEntity,TOwner,bool}}, IQueryAuthorizer{TOwner}, ResourceOperation?)"/>.
     /// </para>
     /// </remarks>
@@ -330,6 +332,38 @@ public static class QueryAuthorizers {
     }
 
     /// <summary>
+    /// The rows whose <b>one owner</b> — a reference the row carries — the caller may access under
+    /// <paramref name="owner"/>. Denies a caller who is not authenticated.
+    /// </summary>
+    /// <remarks>
+    /// The filter is <c>row =&gt; reference(row) != null &amp;&amp; ownerFilter(reference(row))</c>, which a provider
+    /// translates as a join; the relation the inverse reads is the same with the owner's relation. A row without an
+    /// owner is not visible through this rule (see
+    /// <see cref="Via{TEntity,TOwner}(Expression{Func{TEntity,IEnumerable{TOwner}}}, IQueryAuthorizer{TOwner}, ResourceOperation?)"/>).
+    /// It needs no set, so the rule can be a static value.
+    /// </remarks>
+    /// <param name="reference">The row's owner (<c>task =&gt; task.Contact</c>); <see langword="null"/> for none.</param>
+    /// <param name="owner">The owner type's rule.</param>
+    /// <param name="ownerOperation">The operation asked of the owner; defaults to the operation asked of the row.</param>
+    /// <typeparam name="TEntity">The entity type being authorized.</typeparam>
+    /// <typeparam name="TOwner">The owner type.</typeparam>
+    /// <example>
+    /// <code>
+    /// // A task about a contact is visible to whoever may read that contact.
+    /// QueryAuthorizers.Via&lt;TaskItem, Contact&gt;(task =&gt; task.Contact, ContactVisibility.Authorizer)
+    /// </code>
+    /// </example>
+    public static IQueryAuthorizer<TEntity> Via<TEntity, TOwner>(
+        Expression<Func<TEntity, TOwner?>> reference,
+        IQueryAuthorizer<TOwner> owner,
+        ResourceOperation? ownerOperation = null)
+        where TEntity : class
+        where TOwner : class {
+        ArgumentNullException.ThrowIfNull(reference);
+        return Via(new ReferencedOwner<TEntity, TOwner>(reference), owner, ownerOperation);
+    }
+
+    /// <summary>
     /// The rows with <b>at least one owner</b> in <paramref name="owners"/> that <paramref name="joins"/> relates to the
     /// row and the caller may access under <paramref name="owner"/> — for owners the row points at without a
     /// navigation, such as a <c>(kind, id)</c> pointer shared by several owner types. Denies a caller who is not
@@ -348,11 +382,14 @@ public static class QueryAuthorizers {
     /// </para>
     /// <para>
     /// <paramref name="owners"/> becomes part of every query the rule filters, so it must belong to the store those
-    /// queries run against. For a <c>DbContext</c> set, compose the rule where the context lives — in a scoped
-    /// registration (<c>services.AddScoped&lt;IQueryAuthorizer&lt;Email&gt;&gt;(sp =&gt; …)</c>), not in a static field.
+    /// queries run against. Pass <see cref="QuerySets.Of{T}"/> (or <see cref="QuerySets.Unfiltered{T}"/>) to name the
+    /// queried store's set without holding the store: the rule is then a value that can live in a static field. A
+    /// <c>DbContext</c> set passed directly ties the rule to that context, so such a rule is composed where the
+    /// context lives — in a scoped registration
+    /// (<c>services.AddScoped&lt;IQueryAuthorizer&lt;Email&gt;&gt;(sp =&gt; …)</c>), not in a static field.
     /// </para>
     /// </remarks>
-    /// <param name="owners">The owners' set (<c>db.Contacts</c>).</param>
+    /// <param name="owners">The owners' set (<c>QuerySets.Of&lt;Contact&gt;()</c>, or <c>db.Contacts</c>).</param>
     /// <param name="joins">Whether an owner is one of the row's owners.</param>
     /// <param name="owner">The owner type's rule.</param>
     /// <param name="ownerOperation">The operation asked of the owner; defaults to the operation asked of the row.</param>
@@ -362,7 +399,7 @@ public static class QueryAuthorizers {
     /// <code>
     /// // An e-mail is visible to whoever may read a contact one of its links points at.
     /// QueryAuthorizers.Via&lt;Email, Contact&gt;(
-    ///     db.Contacts,
+    ///     QuerySets.Of&lt;Contact&gt;(),
     ///     (e, contact) =&gt; e.Links.Any(link =&gt; link.Kind == RecordKind.Contact &amp;&amp; link.RecordId == contact.Id),
     ///     ContactVisibility.Authorizer)
     /// </code>
@@ -686,6 +723,18 @@ public static class QueryAuthorizers {
             return condition is null
                 ? Expression.Call(AnyMethod, source)
                 : Expression.Call(AnyWhereMethod, source, Expression.Lambda<Func<TOwner, bool>>(condition, owner));
+        }
+    }
+
+    // The owner is one reference of the row: reference(row) != null && condition, the condition read on the reference.
+    private sealed class ReferencedOwner<TEntity, TOwner>(Expression<Func<TEntity, TOwner?>> reference)
+        : OwnerSource<TEntity, TOwner> {
+        public override Expression Exists(ParameterExpression row, ParameterExpression owner, Expression? condition) {
+            var referenced = new Rebinder(reference.Parameters[0], row).Visit(reference.Body);
+            var present = Expression.NotEqual(referenced, Expression.Constant(null, typeof(TOwner)));
+            return condition is null
+                ? present
+                : Expression.AndAlso(present, new Rebinder(owner, referenced).Visit(condition));
         }
     }
 
