@@ -2,6 +2,9 @@
 
 ## 2026-12-02
 
+* **Update**: the [Rules](concepts/rules.mdx) page now shows a rule that reads another set through the QuerySets placeholders of [ADR-0131](decisions/0131-a-rule-names-a-set-of-the-queried-store-without-holding-it.md), and says why a subquery named several times cannot be bound once inside a predicate.
+* **Creation**: [ADR-0133](decisions/0133-an-exception-outline-is-what-a-log-line-may-say-about-a-failure.md) — exception.Outline() gives the exception types, provider codes and optionally the stack traces, never a message; described in [Telemetry](capabilities/telemetry.mdx).
+* **Creation**: [ADR-0132](decisions/0132-a-request-brings-a-leased-work-rows-next-run-forward.md) — BringForwardAsync makes recurring leased work rows due at the earliest time a minimum spacing after their last attempt allows, never later than they were due and never while they back off; described in [Coordination](capabilities/coordination.mdx).
 * **Creation**: [ADR-0130](decisions/0130-a-refused-request-body-names-its-members-and-enums-hold-declared-values.md) — a refused request body is answered with its members and a reason in the shape of a failed validation, and the canonical options fail a read whose enum member is no declared member; the [glossary](../GLOSSARY.md) gained *refused body*
 * **Creation**: [ADR-0131](decisions/0131-a-rule-names-a-set-of-the-queried-store-without-holding-it.md) — QuerySets.Of<T>() is a placeholder for the queried store's set, so a rule over a pointer or a link table is a static value that EF Core resolves at query compilation; Via also takes a single reference; the [glossary](../GLOSSARY.md) gained *set placeholder*
 

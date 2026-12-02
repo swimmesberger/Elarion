@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Text.RegularExpressions;
 using AwesomeAssertions;
+using Elarion.Abstractions.Authorization;
 using Elarion.EntityFrameworkCore;
 using Elarion.Expressions;
 using Elarion.Tests.Infrastructure;
@@ -53,7 +54,39 @@ public sealed class RuleTranslationIntegrationTests(PostgreSqlRulesFixture fixtu
     private static readonly Rule<RuleBooking, decimal, bool> AmountAbove =
         Rule.Create((RuleBooking booking, decimal minimum) => booking.Amount > minimum);
 
+    // A rule that reads another set names it with a placeholder (ADR-0131), so it holds no context and stays static.
+    private static readonly Rule<RuleInvoice, decimal, bool> HasPaymentAbove =
+        Rule.Create((RuleInvoice invoice, decimal minimum) => QuerySets.Of<RulePayment>()
+            .Any(payment => payment.InvoiceId == invoice.Id && payment.Amount > minimum));
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task ARuleOverASetPlaceholder_IsStatic_AndTranslatesAgainstTheQueryingContext() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        await using var db = fixture.CreateContext(ruleCheck: true, querySets: true);
+
+        var numbers = await db.Invoices
+            .Where(invoice => HasPaymentAbove.Invoke(invoice, 45m) && !IsSettled.Invoke(invoice))
+            .Expand()
+            .OrderBy(invoice => invoice.Number).Select(invoice => invoice.Number).ToListAsync(Ct);
+
+        // A-1 is settled; A-4's 50 settles it with the 30; A-2 (40), A-3 (none) and A-5 (20, 30) have no such payment.
+        numbers.Should().BeEmpty();
+        (await db.Invoices.Where(invoice => HasPaymentAbove.Invoke(invoice, 45m)).Expand()
+            .OrderBy(invoice => invoice.Number).Select(invoice => invoice.Number).ToListAsync(Ct))
+            .Should().Equal("A-1", "A-4");
+    }
+
+    [Fact]
+    public async Task ARuleOverASetPlaceholder_FailsByName_WhenTheContextDoesNotResolveIt() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        await using var db = fixture.CreateContext();
+
+        var query = () => db.Invoices.Where(invoice => HasPaymentAbove.Invoke(invoice, 45m)).Expand().ToListAsync(Ct);
+
+        (await query.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*UseElarionQuerySets*");
+    }
 
     [Fact]
     public async Task RuleInAFilter_TranslatesAfterExpand_AndMatchesInMemory() {
@@ -444,10 +477,12 @@ public sealed class PostgreSqlRulesFixture : IAsyncLifetime {
         await TestContainerLifecycle.Shared.DisposeAsync(_container);
     }
 
-    /// <summary>Creates a fresh context bound to the container, optionally with the unexpanded-rule check.</summary>
-    public RulesDbContext CreateContext(bool ruleCheck = false) {
+    /// <summary>Creates a fresh context bound to the container, optionally with the unexpanded-rule check and the
+    /// set placeholders resolved.</summary>
+    public RulesDbContext CreateContext(bool ruleCheck = false, bool querySets = false) {
         var options = new DbContextOptionsBuilder<RulesDbContext>().UseNpgsql(_connectionString);
         if (ruleCheck) options.UseElarionRuleCheck();
+        if (querySets) options.UseElarionQuerySets();
 
         return new RulesDbContext(options.Options);
     }

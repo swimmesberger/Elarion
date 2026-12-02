@@ -9,6 +9,18 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Leased work: bring a recurring row's next run forward with `BringForwardAsync`**
+  (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0132). One `UPDATE` over the rows a request is about, in the
+  caller's transaction: each row becomes due at the request's time, or `MinSpacing` after its last attempt began when
+  that is later; a row already due sooner is left alone, and so is a row matching `BackingOff`. Returns how many rows
+  became due sooner. See
+  [Coordination](https://elarion.wimmesberger.dev/docs/capabilities/coordination#rows-that-recur-bringing-the-next-run-forward).
+- **`exception.Outline()`** (`Elarion.Diagnostics`, ADR-0133) is what a log line says about a failure of an operation
+  that handled personal data: the exception types from the outermost to the innermost, the code a provider attaches
+  (`DbException.SqlState`, `SocketErrorCode`, the HTTP status) and, with `stackTrace: true`, the stack traces. It
+  never reads a message. Log it as a value and pass no exception object:
+  `logger.LogWarning("… failed: {Failure}", exception.Outline())`. See
+  [Telemetry](https://elarion.wimmesberger.dev/docs/capabilities/telemetry#logging-a-failure-without-its-message).
 - **Set placeholders: `QuerySets.Of<T>()` and `QuerySets.Unfiltered<T>()`** (`Elarion.Abstractions.Authorization`)
   name the queried store's set without holding the store, so a rule that goes `Via` an id column or a `(kind, id)`
   pointer, or reads a link table inside `Rows`/`ForUser`, is a static value instead of a function of the `DbContext`.

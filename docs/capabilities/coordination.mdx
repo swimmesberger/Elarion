@@ -386,6 +386,56 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) {
 }
 ```
 
+### Rows that recur: bringing the next run forward
+
+A row that is worked again and again (a mailbox fetched every ten minutes, a feed polled hourly) keeps a column of
+its own that says when it is due next. The claim filters on it (`Eligible = m => m.NextFetchAt <= now`), stamps the
+start of the attempt (`OnClaim = s => s.SetProperty(m => m.LastAttemptAt, now)`), and the finalize writes the next
+due time. When something outside the worker wants the row sooner, such as a command that wrote a change the worker
+has to carry out, call `BringForwardAsync` on the rows concerned:
+
+```csharp
+// In the command's transaction: commits or rolls back with the change that caused it.
+await db.Mailboxes.Where(m => touched.Contains(m.Id)).BringForwardAsync(new LeasedWorkBringForward<Mailbox> {
+    DueAt = m => m.NextFetchAt,
+    NowUtc = now,
+    LastAttemptAt = m => m.LastAttemptAt,
+    MinSpacing = TimeSpan.FromMinutes(1),
+    BackingOff = m => m.ConsecutiveFailures > 0,
+}, ct);
+```
+
+It is one `UPDATE` and returns how many rows became due sooner:
+
+- A row becomes due at `NowUtc`, or `MinSpacing` after its last attempt began when that is later. A burst of requests
+  starts one run per spacing, not one per request. Without `MinSpacing` every row becomes due at `NowUtc`.
+- A row already due at or before that time, including an overdue one, is not written: a request never makes a row
+  due later.
+- A row whose due column is `null` counts as not scheduled, and the request schedules it.
+- A row matching `BackingOff` is not written. Name the rows whose retry backoff the due column itself carries (the
+  failed finalize wrote the retry time into it). A backoff written as the finalize's `VisibleAfterUtc` needs no
+  predicate: the lease columns are not touched, and the claim does not take the row before that deadline however
+  soon it is due.
+
+`DueAt` and `LastAttemptAt` select `DateTimeOffset` properties of the row, nullable or not. The times are sent as
+parameters, so all requests share one query plan.
+
+**A row that is claimed while the request arrives is not helped by this call**: its due time lies in the past, and
+its worker's finalize writes the next one. Let that finalize decide from the work still waiting, in its own
+statement, instead of from the interval alone:
+
+```csharp
+var byInterval = now + interval;
+var soon = now + MinSpacing < byInterval ? now + MinSpacing : byInterval;
+await db.Mailboxes.FinalizeClaimAsync(mailbox.Id, lockId, new LeasedWorkFinalize<Mailbox> {
+    Update = s => s.SetProperty(m => m.NextFetchAt,
+        m => db.PendingChanges.Any(c => c.MailboxId == m.Id) ? soon : byInterval),
+}, ct);
+```
+
+The rule and what was rejected are in
+[ADR-0132](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0132-a-request-brings-a-leased-work-rows-next-run-forward.md).
+
 ### Testing a worker
 
 The claim and every finalize are `ExecuteUpdate` statements, which EF InMemory cannot run — and InMemory would hide

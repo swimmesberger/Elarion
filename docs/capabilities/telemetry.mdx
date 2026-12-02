@@ -201,6 +201,39 @@ Keep the two key styles idiomatic to their sink — OpenTelemetry semantic-conve
 (`tenant.id`), PascalCase keys in the scope (`TenantId`) — and keep `Enrich` cheap and non-throwing: it
 runs on every handler invocation. See [ADR-0033](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0033-user-context-trace-and-log-enrichment.md).
 
+## Logging a failure without its message
+
+An exception's message is written by whoever threw it and often quotes what the operation handled: a database
+provider puts the conflicting key into a unique violation, a parser the text it could not read. Code that works on
+personal data or content (mail, contacts, imported files) and catches an exception to go on must keep that message
+out of the log. Log the exception's **outline** instead, and pass no exception object to the logger:
+
+```csharp
+using Elarion.Diagnostics;
+
+catch (Exception exception) when (exception is not OperationCanceledException) {
+    // Not logger.LogWarning(exception, …): a logging provider would write the message.
+    logger.LogWarning("Mailbox {MailboxId}: the read state was not recorded: {Failure}",
+        mailboxId, exception.Outline());
+}
+```
+
+```text
+Mailbox 7: the read state was not recorded: Microsoft.EntityFrameworkCore.DbUpdateException <- Npgsql.PostgresException [SqlState 23505]
+```
+
+`exception.Outline()` is one line: the full type names from the outermost to the innermost exception, each followed
+by the code its provider attaches: the SQLSTATE of a `DbException`, the `SocketErrorCode` of a `SocketException`,
+the status code of an `HttpRequestException`. An `AggregateException` is followed through its first inner exception
+and says how many it holds; a chain is cut after eight exceptions. `exception.Outline(stackTrace: true)` appends
+the stack trace of every exception in the chain, which names methods and source locations.
+
+The outline never reads `Message`, `Data` or `ToString()` of an exception. Its text is built when the line is
+formatted. A structured sink records it as text, not as an exception, so exception-based grouping and alerting do
+not see these failures; where the message cannot hold such content, `logger.LogError(exception, …)` stays the right
+call. The decision is
+[ADR-0133](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0133-an-exception-outline-is-what-a-log-line-may-say-about-a-failure.md).
+
 ## Client-side telemetry
 
 A frontend call can join the same distributed trace as the server work it triggers. The server side needs
