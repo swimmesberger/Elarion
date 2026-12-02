@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Set placeholders: `QuerySets.Of<T>()` and `QuerySets.Unfiltered<T>()`** (`Elarion.Abstractions.Authorization`)
+  name the queried store's set without holding the store, so a rule that goes `Via` an id column or a `(kind, id)`
+  pointer, or reads a link table inside `Rows`/`ForUser`, is a static value instead of a function of the `DbContext`.
+  Entity Framework Core resolves them when the context options call **`UseElarionQuerySets()`**
+  (`Elarion.EntityFrameworkCore`); an unresolved placeholder fails and names itself. `QueryAuthorizers.Via` also takes
+  a single reference (`Via<TaskItem, Contact>(task => task.Contact, rule)`). See
+  [Resource authorization](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#visible-through-an-owner-as-part-of-a-rule).
 - **Decimal bounds and decimal places: `[DecimalRange]` and `[MaxDecimalPlaces]`** (`Elarion.Abstractions.Validation`).
   `[DecimalRange(typeof(T), nameof(T.Min), nameof(T.Max))]` is a `RangeAttribute` whose bounds are read from two static
   `decimal` members, so a bound is declared once and exactly (no `double` twin); `[MaxDecimalPlaces(n)]` refuses a value
@@ -82,6 +89,18 @@ minor releases may include breaking changes.
   [TypeScript client](https://elarion.wimmesberger.dev/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
 
 ### Changed
+- **A refused request body names its members.** JSON-RPC answered a body the serializer could not read with
+  "Invalid params: could not deserialize". It now answers the refused members and why, in the shape of a failed
+  validation (`fieldErrors` keyed by member path) under the same `-32602` and `invalid_params`; the messages are the
+  constants of `RequestBodyRefusal`. MCP answers the same text and data instead of the serializer's message, which
+  named CLR types. A client that matched the old message text must change. See
+  [Result and errors](https://elarion.wimmesberger.dev/docs/reference/result-and-errors#a-refused-request-body).
+- **An enum member holds a declared value, or the read fails.** `"kind": 99`, `"99"` and a comma list on an enum
+  without `[Flags]` used to reach the handler as an undefined value; the canonical options now refuse them, for
+  members typed as an enum, a nullable enum, or an array, list or dictionary of them, and name the member. A declared
+  value is accepted however it is written. Handlers need no `Enum.IsDefined` check for request members. This also
+  applies to stored JSON read through the canonical options. See
+  [Serialization](https://elarion.wimmesberger.dev/docs/capabilities/serialization#enum-members-hold-declared-values).
 - **TypeScript client:** a params member that is both required and nullable in the schema is typed `T | null` (was
   `T | null | undefined`) and validated with `.nullable()` (was `.nullish()`), so it must be sent. Elarion exports that
   shape only for `[PresenceRequired]` members; result types are unchanged. Every generated `RpcMemberLimits` gains

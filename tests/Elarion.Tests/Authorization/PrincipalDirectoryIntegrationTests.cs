@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Authorization.EntityFrameworkCore;
+using Elarion.EntityFrameworkCore;
 using Elarion.EntityFrameworkCore.Identity;
 using Elarion.Tests.Identity;
 using Elarion.Tests.Infrastructure;
@@ -26,7 +27,7 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
 
     private ServiceProvider BuildProvider(Action<IServiceCollection>? configure = null) {
         var services = new ServiceCollection();
-        services.AddDbContext<ReadersDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
+        services.AddDbContext<ReadersDbContext>(options => options.UseNpgsql(fixture.ConnectionString).UseElarionQuerySets());
         services.AddElarionResourceAuthorization<ReadersDbContext>();
         configure?.Invoke(services);
         services.AddElarionIdentityPrincipalDirectory<ReadersDbContext, ApplicationRole, Guid>();
@@ -281,6 +282,11 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
             ("pointer", QueryAuthorizers.Via<Memo, Dossier>(
                 db.Dossiers,
                 (memo, dossier) => memo.Links.Any(link => link.Kind == "dossier" && link.RecordId == dossier.Id),
+                dossierRule)),
+            // The same pointer over a placeholder for the queried store's set: the rule holds no context.
+            ("placeholder", QueryAuthorizers.Via<Memo, Dossier>(
+                QuerySets.Of<Dossier>(),
+                (memo, dossier) => memo.Links.Any(link => link.Kind == "dossier" && link.RecordId == dossier.Id),
                 dossierRule))
         ];
         (string Name, FakeCurrentUser User)[] principals = [
@@ -313,6 +319,70 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
                 visible.Should().BeEquivalentTo(expected, "({0}) both directions read one rule for {1}", form, name);
             }
         }
+    }
+
+    // Composed once, without a context: what a static rule of an application looks like.
+    private static readonly IQueryAuthorizer<Dossier> OwnDossiers =
+        QueryAuthorizers.ForUser<Dossier, Guid>((dossier, userId) => dossier.OwnerId == userId);
+
+    private static readonly IQueryAuthorizer<MemoLink> LinkByReference =
+        QueryAuthorizers.Via<MemoLink, Dossier>(link => link.Dossier, OwnDossiers);
+
+    private static readonly IQueryAuthorizer<Memo> MemoByPlaceholderInARow = QueryAuthorizers.ForUser<Memo, Guid>(
+        (memo, userId) => QuerySets.Of<MemoLink>().Any(link =>
+            link.MemoId == memo.Id
+            && QuerySets.Unfiltered<Dossier>().Any(dossier => dossier.Id == link.RecordId && dossier.OwnerId == userId)));
+
+    [Fact]
+    public async Task Via_AReference_AndPlaceholdersInsideARule_AreStaticRulesTheContextResolves() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = BuildProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ReadersDbContext>();
+        var directory = scope.ServiceProvider.GetRequiredService<IPrincipalDirectory<Guid>>();
+        var cast = new Cast(db).Add("owner").Add("other");
+        var own = await SeedDossierAsync(db, cast["owner"], restricted: false);
+        var foreign = await SeedDossierAsync(db, cast["other"], restricted: false);
+        var mine = Memo(new MemoLink { Kind = "dossier", RecordId = own.Id, DossierId = own.Id });
+        var theirs = Memo(new MemoLink { Kind = "dossier", RecordId = foreign.Id, DossierId = foreign.Id });
+        var loose = Memo(new MemoLink { Kind = "invoice", RecordId = own.Id });
+        db.AddRange(mine, theirs, loose);
+        await db.SaveChangesAsync(ct);
+        Guid[] memoIds = [mine.Id, theirs.Id, loose.Id];
+        var owner = Principal(cast["owner"]);
+
+        var links = await db.Set<MemoLink>().Where(link => memoIds.Contains(link.MemoId))
+            .WhereAuthorized(LinkByReference, owner)
+            .Select(link => link.MemoId)
+            .ToListAsync(ct);
+        var linkReaders = await cast.Everyone
+            .WhereAuthorizedFor(db.Set<MemoLink>().Where(link => link.MemoId == mine.Id), LinkByReference, directory)
+            .ToListAsync(ct);
+        var memos = await db.Set<Memo>().Where(memo => memoIds.Contains(memo.Id))
+            .WhereAuthorized(MemoByPlaceholderInARow, owner)
+            .Select(memo => memo.Id)
+            .ToListAsync(ct);
+
+        links.Should().Equal([mine.Id], "a link without a dossier has no owner, and the other dossier is not the caller's");
+        cast.Named(linkReaders).Should().Equal("owner");
+        memos.Should().BeEquivalentTo([mine.Id, loose.Id], "the row rule reads both sets of the querying context");
+    }
+
+    [Fact]
+    public async Task APlaceholder_FailsWithItsName_WhenTheContextDoesNotResolveIt() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        await using var db = new ReadersDbContext(
+            new DbContextOptionsBuilder<ReadersDbContext>().UseNpgsql(fixture.ConnectionString).Options);
+        var rule = QueryAuthorizers.Via<Memo, Dossier>(
+            QuerySets.Of<Dossier>(), (memo, dossier) => memo.Links.Any(link => link.RecordId == dossier.Id), OwnDossiers);
+
+        var query = async () => await db.Set<Memo>()
+            .WhereAuthorized(rule, Principal(Guid.CreateVersion7()))
+            .ToListAsync(TestContext.Current.CancellationToken);
+
+        (await query.Should().ThrowAsync<InvalidOperationException>())
+            .Which.Message.Should().Contain("QuerySets.Of<Dossier>()").And.Contain("UseElarionQuerySets");
     }
 
     private static Memo Memo(params MemoLink[] links) {

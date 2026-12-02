@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Elarion.Abstractions.Serialization;
 
 namespace Elarion.JsonRpc;
 
@@ -34,5 +35,19 @@ internal static class RpcRequestParams {
     internal static object? Deserialize(JsonElement? paramsElement, Type requestType, JsonSerializerOptions options) {
         var element = paramsElement is { ValueKind: not JsonValueKind.Undefined } present ? present : EmptyObject;
         return element.Deserialize(options.GetTypeInfo(requestType));
+    }
+
+    /// <summary>
+    /// The invalid-params error for a body <see cref="Deserialize"/> could not read: it names the refused members
+    /// and why (ADR-0130), in the shape of a failed validation, under the <c>invalid_params</c> code.
+    /// </summary>
+    internal static RpcError Refusal(
+        JsonElement? paramsElement, Type requestType, JsonSerializerOptions options, JsonException exception) {
+        var refusal = RequestBodyRefusal.Describe(paramsElement, options.GetTypeInfo(requestType), exception);
+        return new RpcError {
+            Code = -32602,
+            Message = RequestBodyRefusal.Summarize(refusal),
+            Data = new RpcErrorData { Code = RpcErrorCodes.InvalidParams, Data = refusal }
+        };
     }
 }

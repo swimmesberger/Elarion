@@ -147,28 +147,46 @@ public static readonly IQueryAuthorizer<Email> Visibility = QueryAuthorizers.Any
     QueryAuthorizers.Via<Email, Contact>(
         email => email.Links.Select(link => link.Contact), ContactVisibility.Authorizer));
 
-// Owners behind a (kind, id) pointer, which has no navigation: one EXISTS per owner kind, over its set.
-services.AddScoped<IQueryAuthorizer<Email>>(sp => {
-    var db = sp.GetRequiredService<AppDbContext>();
-    return QueryAuthorizers.AnyOf(
-        QueryAuthorizers.ForUser<Email, Guid>((email, userId) => email.SenderId == userId),
-        QueryAuthorizers.Via<Email, Contact>(
-            db.Contacts,
-            (email, contact) => email.Links.Any(l => l.Kind == RecordKind.Contact && l.RecordId == contact.Id),
-            ContactVisibility.Authorizer),
-        QueryAuthorizers.Via<Email, Property>(
-            db.Properties,
-            (email, property) => email.Links.Any(l => l.Kind == RecordKind.Property && l.RecordId == property.Id),
-            PropertyVisibility.Authorizer));
-});
+// One owner behind a reference: a static rule.
+public static readonly IQueryAuthorizer<TaskItem> TaskVisibility =
+    QueryAuthorizers.Via<TaskItem, Contact>(task => task.Contact, ContactVisibility.Authorizer);
+
+// Owners behind an id column or a (kind, id) pointer, which has no navigation: one EXISTS per owner kind, over the
+// queried store's set of that kind. QuerySets.Of<T>() names the set without holding a DbContext, so this is a
+// static rule too.
+public static readonly IQueryAuthorizer<Email> VisibilityByPointer = QueryAuthorizers.AnyOf(
+    QueryAuthorizers.ForUser<Email, Guid>((email, userId) => email.SenderId == userId),
+    QueryAuthorizers.Via<Email, Contact>(
+        QuerySets.Of<Contact>(),
+        (email, contact) => email.Links.Any(l => l.Kind == RecordKind.Contact && l.RecordId == contact.Id),
+        ContactVisibility.Authorizer),
+    QueryAuthorizers.Via<Email, Property>(
+        QuerySets.Of<Property>(),
+        (email, property) => email.Links.Any(l => l.Kind == RecordKind.Property && l.RecordId == property.Id),
+        PropertyVisibility.Authorizer));
 ```
 
 - **A row needs an owner.** A row with none is not visible through `Via`, also to a caller the owner's rule does not
   restrict — unlike `WhereAuthorizedVia`, which keeps every row for such a caller. Give unassigned rows an alternative
   of their own.
 - **Narrow a shared pointer to the owner's kind** in the join, as above, for the reason given for `WhereAuthorizedVia`.
-- **The set form belongs to a scope.** `db.Contacts` becomes part of every query the rule filters, so compose that
-  rule where the context lives — a scoped registration — not in a static field.
+- **Name the set with a placeholder.** `QuerySets.Of<T>()` stands for the queried store's set of `T`, and
+  `QuerySets.Unfiltered<T>()` for the same set without the store's query filters (archived or soft-deleted owners
+  included; EF Core then lifts the filters of the whole query). Entity Framework Core puts the querying context's set
+  in its place when the context options call `UseElarionQuerySets()`:
+
+  ```csharp
+  builder.Services.AddDbContext<AppDbContext>(options => options
+      .UseNpgsql(connectionString)
+      .UseElarionQuerySets());
+  ```
+
+  The same placeholder works inside any rule expression that reads another set
+  (`QueryAuthorizers.Rows<Email>(email => QuerySets.Of<EmailLink>().Any(l => l.EmailId == email.Id))`). A query that
+  reaches a placeholder nothing resolves fails and names it. LINQ to Objects resolves none, so a unit test over
+  in-memory rows passes the rows as the set, or resolves the query with `QuerySets.Resolve`.
+- **A set passed directly belongs to a scope.** `db.Contacts` becomes part of every query the rule filters, so a rule
+  composed over it lives where the context lives (a scoped registration), not in a static field.
 - **The owner is asked about the row's operation.** Pass `ownerOperation: ResourceOperation.Read` to let whoever may
   read the record also change what is assigned to it.
 
@@ -209,7 +227,7 @@ services.AddSingleton(ContactVisibility.Authorizer);
 | `When(condition, then)` / `WhenPermission(permission, then)` / `WhenRole(role, then)` | `then`, to callers passing the gate |
 | `UnlessClaim(claimType, then)` / `UnlessClaim(claimType, value, then)` | `then`, to callers **without** the claim ([withdrawing an alternative](#withdrawing-an-alternative-for-a-session)) |
 | `ForOperations(authorizer, operations…)` | `authorizer`, for the listed operations only |
-| `Via(owners, ownerRule)` / `Via(ownerSet, joins, ownerRule)` | the rows with an owner `ownerRule` grants ([through an owner](#visible-through-an-owner-as-part-of-a-rule)) |
+| `Via(owners, ownerRule)` / `Via(reference, ownerRule)` / `Via(ownerSet, joins, ownerRule)` | the rows with an owner `ownerRule` grants ([through an owner](#visible-through-an-owner-as-part-of-a-rule)) |
 | `AnyOf(…)` / `AllOf(…)` | the union / the intersection |
 | `From((user, operation) => …)` | whatever the delegate returns — **unchecked** |
 
