@@ -22,7 +22,7 @@ jobs:
   publish-dotnet:
     name: Publish NuGet packages
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -110,9 +110,41 @@ jobs:
           user: ${{ env.NUGET_USER }}
 
       - name: Publish to NuGet.org
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          dotnet nuget push "artifacts/nuget/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --skip-duplicate
-          dotnet nuget push "artifacts/nuget/*.snupkg" --source https://api.nuget.org/v3/index.json --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --skip-duplicate
+          # One push per package, each with its own short timeout and retries: a single upload that stalls must not
+          # lose the run, because a re-run publishes under a new version and leaves this one incomplete. A push that
+          # reached the server before it stalled is a duplicate on the retry, which --skip-duplicate accepts.
+          push() {
+            local file="$1"
+            for attempt in 1 2 3 4; do
+              if dotnet nuget push "$file" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate --timeout 60; then
+                return 0
+              fi
+              echo "::warning::Pushing $(basename "$file") failed (attempt $attempt of 4)."
+              sleep $((attempt * 10))
+            done
+            echo "::error::Pushing $(basename "$file") failed 4 times."
+            return 1
+          }
+
+          # The Elarion package goes last: it is the one an application pins, so it exists only once the rest does.
+          meta="artifacts/nuget/Elarion.${VERSION}.nupkg"
+          if [ ! -f "$meta" ]; then
+            echo "::error::$meta was not packed."
+            exit 1
+          fi
+
+          shopt -s nullglob
+          for file in artifacts/nuget/*.nupkg artifacts/nuget/*.snupkg; do
+            if [ "$file" != "$meta" ]; then
+              push "$file"
+            fi
+          done
+          push "$meta"
 
       - name: Upload NuGet artifacts
         uses: actions/upload-artifact@v7.0.2
