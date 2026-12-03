@@ -139,12 +139,17 @@ jobs:
           fi
 
           shopt -s nullglob
-          for file in artifacts/nuget/*.nupkg artifacts/nuget/*.snupkg; do
+          for file in artifacts/nuget/*.nupkg; do
             if [ "$file" != "$meta" ]; then
               push "$file"
             fi
           done
           push "$meta"
+
+          # Symbols after every package: NuGet.org refuses a symbol package whose package it does not have yet.
+          for file in artifacts/nuget/*.snupkg; do
+            push "$file"
+          done
 
       - name: Upload NuGet artifacts
         uses: actions/upload-artifact@v7.0.2
