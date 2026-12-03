@@ -8,6 +8,8 @@ minor releases may include breaking changes.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-03
+
 ### Added
 - **Leased work: bring a recurring row's next run forward with `BringForwardAsync`**
   (`Elarion.EntityFrameworkCore.LeasedWork`, ADR-0132). One `UPDATE` over the rows a request is about, in the
@@ -3338,7 +3340,8 @@ Initial preview line.
 - Optional Entity Framework Core source generation for `DbSet`s and entity configuration.
 - OpenTelemetry-compatible tracing and metrics for JSON-RPC, scheduling, caching, and resilience.
 
-[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.1
 [0.5.0]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.0
 [0.4.6]: https://github.com/swimmesberger/Elarion/releases/tag/v0.4.6
 [0.4.5]: https://github.com/swimmesberger/Elarion/releases/tag/v0.4.5
