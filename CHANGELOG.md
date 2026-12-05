@@ -8,6 +8,8 @@ minor releases may include breaking changes.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-05
+
 ### Added
 - **`Elarion.EntityFrameworkCore.Design`: migration Designer files carry no copy of the model** (ADR-0134, spec
   0009). A design-time package for the startup project, next to `Microsoft.EntityFrameworkCore.Design`. After
@@ -3368,7 +3370,8 @@ Initial preview line.
 - Optional Entity Framework Core source generation for `DbSet`s and entity configuration.
 - OpenTelemetry-compatible tracing and metrics for JSON-RPC, scheduling, caching, and resilience.
 
-[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.2
 [0.5.1]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.1
 [0.5.0]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.0
 [0.4.6]: https://github.com/swimmesberger/Elarion/releases/tag/v0.4.6
