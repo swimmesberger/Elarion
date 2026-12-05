@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-05
+
+* **Creation**: [ADR-0134](decisions/0134-old-migration-designer-files-carry-no-entities.md) and [spec 0009](../specs/0009-migration-designer-files.md) — Elarion.EntityFrameworkCore.Design lets the newest EF Core Designer file take its model from the snapshot and removes the entities from the older ones when a migration is added, each only after the SQL that reads its model was generated both ways and found identical; described in [Entity Framework Core](capabilities/entity-framework.mdx).
+
 ## 2026-12-02
 
 * **Update**: the [Rules](concepts/rules.mdx) page now shows a rule that reads another set through the QuerySets placeholders of [ADR-0131](decisions/0131-a-rule-names-a-set-of-the-queried-store-without-holding-it.md), and says why a subquery named several times cannot be bound once inside a predicate.
