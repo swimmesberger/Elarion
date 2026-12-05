@@ -46,6 +46,23 @@ See [Modules](/docs/concepts/modules).
 
 See [Services](/docs/concepts/services).
 
+### `[GenerateKernelServiceRegistration]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** method (a `static partial` extension method the generator implements)
+- **Triggers:** the `ModuleServiceRegistrationGenerator` fills in the method body with every **kernel service** of the declaring assembly — every `[Service]` class whose namespace lies under no `[AppModule]` — registered with its own scope, contracts and hosted-service forwarder, exactly as a module registers its services. A service inside a module is never included. The method is pulled by the host's composition root, once; no bootstrapper invokes it and no configuration gates it. It works with or without `[assembly: UseElarion]`. The method shape is fixed (`ELSG022` otherwise): `static partial IServiceCollection Name(this IServiceCollection services)` on a non-generic static partial class, without a hand-written implementation. No parameters.
+
+```csharp
+public static partial class KernelServices {
+    [GenerateKernelServiceRegistration]
+    public static partial IServiceCollection AddKernelServices(this IServiceCollection services);
+}
+
+// host composition root:
+services.AddKernelServices();
+```
+
+Diagnostics `ELSG021` (a kernel service in an assembly without the method — warning) / `ELSG022` (invalid method shape) / `ELSG023` (a second method in the assembly). See [Services — kernel services](/docs/concepts/services#kernel-services).
+
 ### `[GenerateContractSetRegistration]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** method (a `static partial` extension method the generator implements)

@@ -3,6 +3,7 @@
 ## 2026-12-05
 
 * **Creation**: [ADR-0134](decisions/0134-old-migration-designer-files-carry-no-entities.md) and [spec 0009](../specs/0009-migration-designer-files.md) — Elarion.EntityFrameworkCore.Design lets the newest EF Core Designer file take its model from the snapshot and removes the entities from the older ones when a migration is added, each only after the SQL that reads its model was generated both ways and found identical; described in [Entity Framework Core](capabilities/entity-framework.mdx).
+* **Creation**: [ADR-0135](decisions/0135-the-host-registers-the-kernel-services-with-one-generated-method.md), kernel-service registration, and the glossary term kernel service
 
 ## 2026-12-02
 

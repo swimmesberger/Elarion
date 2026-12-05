@@ -42,10 +42,50 @@ validation metadata, scheduled jobs, event consumers, module API); a module's ha
 is reserved for the non-generated registrations only. See
 [Modules](/docs/concepts/modules) and [Source generation](/docs/concepts/source-generation).
 
-<Callout type="info">
-  A service whose namespace falls under no `[AppModule]` is not picked up by any module aggregation, so
-  it never reaches DI. Keep `[Service]` classes inside a module's namespace.
-</Callout>
+A service whose namespace falls under no `[AppModule]` is a **kernel service**: no module registers it.
+The host registers all of them with one generated method, described next.
+
+## Kernel services
+
+A service two modules share cannot live in either of them: everything inside a module is module-internal
+([`ELMOD002`](/docs/concepts/cross-module-communication)), so it lives under no module, in the shared kernel
+or next to a platform-capability port. Declare one `static partial` extension method in the assembly, and
+the generator fills in its body with every `[Service]` of the assembly that lies under no `[AppModule]`:
+
+```csharp title="KernelServices.cs"
+using Elarion.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace MyApp.Infrastructure;
+
+public static partial class KernelServices {
+    [GenerateKernelServiceRegistration]
+    public static partial IServiceCollection AddKernelServices(this IServiceCollection services);
+}
+```
+
+```csharp title="Program.cs"
+builder.Services.AddKernelServices();
+```
+
+Each service is registered exactly as a module would register it: its scope, its contracts (explicit,
+inferred or `AsSelf`) and the hosted-service forwarder. A service inside a module is never part of this
+method, so nothing is registered twice. The method is **pulled** by the host, once, from its composition
+root: no bootstrapper calls it and no `Modules:{Name}:Enabled` switch gates it, because a kernel service
+belongs to no module that could be switched off.
+
+- **Compilation-local.** The method registers the kernel services of its own assembly. Each assembly with
+  kernel services declares its own method, and the host calls each.
+- **One per assembly.** A second method is an error ([`ELSG023`](/docs/reference/diagnostics)) and is
+  implemented empty; a method of the wrong shape is [`ELSG022`](/docs/reference/diagnostics).
+- **Only the registration.** A `[ConsumeEvent]` method, a scheduled job or an actor still needs a module;
+  their own `… is not in any module` warnings stay.
+
+An assembly that has kernel services and no such method gets a warning for each of them
+([`ELSG021`](/docs/reference/diagnostics)): nothing would register them, and the first sign would be a
+failed resolution at run time. The generated per-service `Add{ServiceName}Service()` helpers are not a
+registration API of their own; when you register a kernel service by hand on purpose, suppress `ELSG021`
+for it.
 
 ## Contract resolution
 
@@ -168,8 +208,10 @@ implementations; a host wanting external ones registers them explicitly.
 
 When do you use which?
 
-- **`[Service]`** — feature-gated module services, *pushed* by the gated module bootstrapper. The
-  registration lives and dies with the module.
+- **`[Service]` inside a module** — feature-gated module services, *pushed* by the gated module
+  bootstrapper. The registration lives and dies with the module.
+- **`[Service]` under no module** — [kernel services](#kernel-services), one service per contract shared by
+  modules, *pulled* by the host's `[GenerateKernelServiceRegistration]` method, never gated.
 - **Contract sets** — unconditional infrastructure seams, *pulled* by the host from its composition
   root, exactly once. Nothing gates the composition; the registry consuming
   `IEnumerable<TContract>` validates the set at startup and is free to fail loudly on an invalid

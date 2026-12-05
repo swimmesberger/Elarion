@@ -65,6 +65,11 @@ _Avoid_: client, SDK, module contract (a different thing)
 The types declared under no module, entities above all, which every module may reference freely.
 _Avoid_: common, shared library, core (which names the `Elarion` package)
 
+**Kernel service**:
+A `[Service]` class declared under no module. The host registers every kernel service of an assembly through one
+`[GenerateKernelServiceRegistration]` method; no module switch gates it.
+_Avoid_: shared service, global service, module-less service
+
 **Platform capability**:
 A domain-blind mechanism the host offers to all modules through a port declared outside every module.
 Domain-aware behavior that is always on is a core module instead.

@@ -18,9 +18,6 @@ public sealed class ContractSetRegistrationGenerator : IIncrementalGenerator {
     private const string AttributeMetadataName =
         "Elarion.Abstractions.GenerateContractSetRegistrationAttribute";
 
-    private const string ServiceCollectionFqn =
-        "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
-
     private static readonly DiagnosticDescriptor InvalidContractSetContract = new(
         "ELSG014",
         "Contract-set type must be an interface or abstract class",
@@ -150,7 +147,7 @@ public sealed class ContractSetRegistrationGenerator : IIncrementalGenerator {
         var fmt = SymbolDisplayFormat.FullyQualifiedFormat;
         var location = LocationInfo.From((ctx.TargetNode as MethodDeclarationSyntax)?.Identifier.GetLocation());
 
-        if (!IsValidContractSetMethod(method)) {
+        if (!RegistrationMethodShape.IsValid(method)) {
             return new DeclarationResult(
                 null,
                 ImmutableArray.Create(DiagnosticInfo.Create(InvalidContractSetMethod, location, method.Name)));
@@ -161,7 +158,7 @@ public sealed class ContractSetRegistrationGenerator : IIncrementalGenerator {
             null,
             GetNamespace(containingType),
             containingType.Name,
-            GetAccessibilityKeyword(method.DeclaredAccessibility),
+            RegistrationMethodShape.AccessibilityKeyword(method.DeclaredAccessibility),
             method.Name,
             method.Parameters[0].Name,
             GetDescriptorFactory(ctx.Attributes[0]),
@@ -190,39 +187,6 @@ public sealed class ContractSetRegistrationGenerator : IIncrementalGenerator {
         return new DeclarationResult(
             declaration with { ContractFqn = contract.ToDisplayString(fmt) },
             EquatableArray<DiagnosticInfo>.Empty);
-    }
-
-    private static bool IsValidContractSetMethod(IMethodSymbol method) {
-        return method is {
-                   IsStatic: true,
-                   IsPartialDefinition: true,
-                   PartialImplementationPart: null,
-                   IsExtensionMethod: true,
-                   Arity: 0,
-                   Parameters.Length: 1
-               } &&
-               IsServiceCollection(method.ReturnType) &&
-               IsServiceCollection(method.Parameters[0].Type) &&
-               !IsGenericOrNestedInGenericType(method.ContainingType);
-    }
-
-    private static bool IsServiceCollection(ITypeSymbol type) {
-        return string.Equals(
-            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            ServiceCollectionFqn,
-            StringComparison.Ordinal);
-    }
-
-    private static string GetAccessibilityKeyword(Accessibility accessibility) {
-        return accessibility switch {
-            Accessibility.Public => "public",
-            Accessibility.Internal => "internal",
-            Accessibility.Private => "private",
-            Accessibility.ProtectedOrInternal => "protected internal",
-            Accessibility.ProtectedAndInternal => "private protected",
-            Accessibility.Protected => "protected",
-            _ => "internal"
-        };
     }
 
     private static string GetDescriptorFactory(AttributeData attribute) {
