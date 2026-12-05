@@ -360,6 +360,77 @@ Interceptors added in `AddDbContext`'s own options callback run at that callback
 usually first. That is the right place for an application soft-delete interceptor: it turns a deletion into an update
 before auditing records it. An interceptor your persistence assembly adds in `OnConfiguring` runs after all of these.
 
+## Migration Designer files
+
+`dotnet ef migrations add` writes the whole model into every migration's **Designer file** (`<id>.Designer.cs`).
+With a hundred migrations the persistence project compiles a hundred copies of the model, which costs compiler
+memory on every build and a model copy in the repository per migration. Nothing reads most of them again: EF Core
+uses a migration's model to generate the SQL of its own `Up` and of the next migration's `Down`, and, for the
+migration before the newest, to rebuild the snapshot on `dotnet ef migrations remove`.
+
+`Elarion.EntityFrameworkCore.Design` removes the entities from the Designer files older than the newest two.
+Reference it from the **startup project**, next to `Microsoft.EntityFrameworkCore.Design`:
+
+```xml
+<PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+<PackageReference Include="Elarion.EntityFrameworkCore.Design" PrivateAssets="all" />
+```
+
+That is the whole setup. From then on `dotnet ef migrations add` works as before and afterwards looks at every
+older Designer file that still declares entities:
+
+- It generates the SQL of that migration's `Up` and of the next migration's `Down` twice — against the model as the
+  Designer file builds it and against the same model without entities — for a direct migrate and for an idempotent
+  script.
+- When all of it is identical, the `modelBuilder.Entity(…)` statements are removed from the file. The attributes,
+  the class and the statements about the model as a whole (`ProductVersion`, sequences) stay byte for byte.
+- When anything differs, the file stays whole and the command says why:
+
+```text
+20260808201040_Contracts.Designer.cs keeps its entities: Contracts.Up cannot be generated without them (…).
+Removed the entities from 120 older Designer file(s); the SQL of their migrations is unchanged.
+```
+
+A migration's own file, its id and the model snapshot are never touched, so a database migrates exactly as it did.
+The first `migrations add` after the package is referenced rewrites every older Designer file at once; commit that
+on its own.
+
+| MSBuild property (startup project) | Default | Meaning |
+| --- | --- | --- |
+| `ElarionWholeMigrationDesigners` | `2` | How many of the newest Designer files keep their entities, the one being added included. Never fewer than two. |
+| `ElarionSlimMigrationDesigners` | `true` | `false` leaves EF Core's own scaffolder in place. |
+
+<Callout type="warn">
+`dotnet ef migrations remove` rebuilds the snapshot from the Designer file **before** the newest. That file is
+whole after a `migrations add`, so removing the migration you just added works. Removing a second one in a row
+would rebuild the snapshot from a Designer file without entities; the command refuses, before it changes a file,
+and tells you to restore the snapshot from version control and delete the migration's two files. Raise
+`ElarionWholeMigrationDesigners` if you remove several migrations in a row often.
+</Callout>
+
+Two analyzer diagnostics, both **Info**, name the hand-written operations that make EF Core read entities from the
+model, and so keep a Designer file whole for as long as the migration exists:
+
+| Diagnostic | Reported for | Write instead |
+| --- | --- | --- |
+| `ELEFC003` | `InsertData`, `UpdateData`, `DeleteData` through an overload without column types | The overload with `columnTypes` / `keyColumnTypes`, or `migrationBuilder.Sql` |
+| `ELEFC004` | `AddColumn`, `AlterColumn` or a `CreateTable` column without `type:`; `AlterColumn` without `oldType:` | The store type, as `dotnet ef migrations add` writes it |
+
+Never edit a migration that was already applied somewhere to satisfy them. To hold new migrations to it, raise the
+severity in `.editorconfig` (`dotnet_diagnostic.ELEFC003.severity = error`) and suppress it in the existing files.
+
+**Best practice: keep Designer files out of diffs.** A pull request that adds a migration still adds one whole
+Designer file, and now empties an older one. Mark them as generated in `.gitattributes`, so a pull request
+collapses them and `git diff` prints one line per file; the snapshot stays readable, because its diff is the
+change to the model:
+
+```text
+**/Migrations/*.Designer.cs linguist-generated=true -diff
+```
+
+The design and the alternatives that were rejected are in
+[ADR-0134](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0134-old-migration-designer-files-carry-no-entities.md).
+
 ## Pagination
 
 List handlers page against the `DbContext` and return a transport-neutral envelope: `Page<T>` with

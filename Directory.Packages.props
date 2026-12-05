@@ -42,6 +42,10 @@
          C# 15 unions are recognisable without a newer Roslyn API: they carry System.Runtime.CompilerServices.UnionAttribute. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.6.0"/>
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0"/>
+    <!-- Only the test project references this: Microsoft.EntityFrameworkCore.Design brings Roslyn's workspaces at its own
+         version, which pin Microsoft.CodeAnalysis.CSharp exactly (NU1608 next to the version above). Keep both in step. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.6.0"/>
+    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.6.0"/>
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15"/>
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15"/>
     <PackageVersion Include="Microsoft.Extensions.Caching.Postgres" Version="1.2.2"/>
