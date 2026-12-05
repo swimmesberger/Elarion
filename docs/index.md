@@ -7,6 +7,8 @@ okf_version: "0.2"
 * [How we work with coding agents](workflow.md) - the process from idea to merge, how much of it a change needs, practices, and which skill does what.
 * [Architecture](architecture.md) - how the framework is shaped and why, with the decisions behind it.
 * [Packaged modules](packaged-modules.md) - proposed direction: modules that own their data and ship as NuGet and npm packages from a module suite, composed by several applications in their own look; what Elarion must add, in order.
+* [Framework review, December 2026](framework-review-2026-12.md) - an outside review at 0.5.1: what to keep, nine changes with their reasons (the ninth on modules as assemblies), and what it did not verify; nothing in it is decided.
+* [Next generation](next-gen.md) - proposed direction for the feat/next-gen branch: the host, module, handler and decorator an application writes afterwards, fourteen decisions, the wire in full, and eight slices in build order; backward compatibility is not a goal there.
 * [Decisions](decisions/index.md) - the architecture decision records and their format.
 * [Glossary](../GLOSSARY.md) - the framework's terms with the words to avoid; at the repository root, where the domain-modeling skills look.
 * [Specifications](../specs/README.md) - the spec format; one file per feature next to it.
@@ -28,6 +30,7 @@ okf_version: "0.2"
 * [vCard libraries and producers](research/2026-11-26-vcard-libraries-and-producers.md) - which .NET vCard libraries are AOT-safe and safe against hostile uploads, and what Android, Google, Apple, Outlook, Thunderbird and Nextcloud write into .vcf files; input for ADR-0110.
 * [CardDAV clients](research/2026-11-27-carddav-clients.md) - how iOS, macOS, Thunderbird, DAVx5 and Evolution discover, sync and present CardDAV address books, which vCard version each asks for and how each treats a read-only address book; input for ADR-0113.
 * [DAV conformance suites](research/2026-11-27-dav-conformance-suites.md) - the edge cases of Apple's CalDAVTester, litmus, sabre, Radicale, Xandikos, Cyrus and the DAV clients, ported as Elarion's tests; the faults they found and the answers Elarion pins where those projects disagree.
+* [RPC over HTTP, one URL per operation](research/2026-12-05-rpc-over-http-one-url-per-operation.md) - how gRPC, Connect, Twirp, tRPC, Smithy, AIP-136, Slack, Dropbox and Telegram shape URLs, methods, errors, safe calls and batching, the status of the HTTP QUERY method (RFC 10008) and its .NET support, and what MCP requires of its transport; input for decision 13 of the next-generation concept.
 
 # Published documentation
 

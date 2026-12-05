@@ -2,6 +2,9 @@
 
 ## 2026-12-05
 
+* **Creation**: research note [RPC over HTTP, one URL per operation](research/2026-12-05-rpc-over-http-one-url-per-operation.md) — the URL shapes, methods, error models, safe-call and batching rules of gRPC, Connect, Twirp, tRPC, Smithy RPC v2, AIP-136, Slack, Dropbox and Telegram, the HTTP QUERY method (RFC 10008) with its .NET support, and what MCP requires of its transport; input for decision 13 of [Next generation](next-gen.md).
+* **Creation**: [Next generation](next-gen.md), the concept for the feat/next-gen branch: the code an application writes after the rewrite, fourteen decisions with their rejected alternatives and eight slices in build order, taken from the [framework review](framework-review-2026-12.md); nothing in it is built.
+* **Creation**: the [framework review of December 2026](framework-review-2026-12.md), an outside review of Elarion's concepts and direction at 0.5.1 with nine proposed changes and their reasons, written down so it is not lost; nothing in it is decided. The first point follows the author's answer that the batteries are the product, and the ninth says where the module concept is undefined once a module is an assembly.
 * **Creation**: [ADR-0134](decisions/0134-old-migration-designer-files-carry-no-entities.md) and [spec 0009](../specs/0009-migration-designer-files.md) — Elarion.EntityFrameworkCore.Design lets the newest EF Core Designer file take its model from the snapshot and removes the entities from the older ones when a migration is added, each only after the SQL that reads its model was generated both ways and found identical; described in [Entity Framework Core](capabilities/entity-framework.mdx).
 * **Creation**: [ADR-0135](decisions/0135-the-host-registers-the-kernel-services-with-one-generated-method.md), kernel-service registration, and the glossary term kernel service
 
