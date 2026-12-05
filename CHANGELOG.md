@@ -9,16 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
-- **`Elarion.EntityFrameworkCore.Design`: old migration Designer files carry no entities** (ADR-0134, spec 0009). A
-  design-time package for the startup project, next to `Microsoft.EntityFrameworkCore.Design`. After
-  `dotnet ef migrations add`, every Designer file older than the newest two loses its copy of the model's entities,
-  each only after the SQL of its migration's `Up` and of the next migration's `Down` was generated with and without
-  them and came out identical; a file that fails the comparison stays whole and the command says why. A migration's
-  `Up`, `Down`, id and the snapshot never change. `dotnet ef migrations remove` refuses to rebuild the snapshot from a
-  Designer file without entities. `ElarionWholeMigrationDesigners` sets how many stay whole,
-  `ElarionSlimMigrationDesigners=false` turns it off. With `ElarionNewestMigrationDesignerFromSnapshot=true` the
-  newest Designer file takes its model from the snapshot instead of carrying a copy, so a commit that adds a
-  migration adds about 45 lines of Designer file, not the model; `migrations remove` is then done by hand. See
+- **`Elarion.EntityFrameworkCore.Design`: migration Designer files carry no copy of the model** (ADR-0134, spec
+  0009). A design-time package for the startup project, next to `Microsoft.EntityFrameworkCore.Design`. After
+  `dotnet ef migrations add`, the new Designer file takes its model from the model snapshot (about 45 lines), and
+  every older one loses its copy of the model's entities, each only after the SQL of its migration's `Up` and of the
+  next migration's `Down` was generated with and without them and came out identical; a file that fails the
+  comparison keeps them and the command says why. A migration's `Up`, `Down`, id and the snapshot never change.
+  `dotnet ef migrations remove` refuses to rebuild the snapshot from a Designer file without entities, so the
+  newest migration is removed by hand. `ElarionNewestMigrationDesignerFromSnapshot=false` keeps the newest Designer
+  files whole instead (`ElarionWholeMigrationDesigners`, default 2), which keeps `migrations remove`;
+  `ElarionSlimMigrationDesigners=false` turns the package off. See
   [Entity Framework Core](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework#migration-designer-files).
 - **`ELEFC003` and `ELEFC004`** (`Elarion.EntityFrameworkCore`, Info): a data operation without column types and a
   column operation without a store type make EF Core read the migration's model, which keeps that Designer file

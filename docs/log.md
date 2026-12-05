@@ -2,7 +2,7 @@
 
 ## 2026-12-05
 
-* **Creation**: [ADR-0134](decisions/0134-old-migration-designer-files-carry-no-entities.md) and [spec 0009](../specs/0009-migration-designer-files.md) — Elarion.EntityFrameworkCore.Design removes the entities from EF Core Designer files older than the newest two when a migration is added, each only after the SQL that reads its model was generated both ways and found identical, and on request the newest takes its model from the snapshot; described in [Entity Framework Core](capabilities/entity-framework.mdx).
+* **Creation**: [ADR-0134](decisions/0134-old-migration-designer-files-carry-no-entities.md) and [spec 0009](../specs/0009-migration-designer-files.md) — Elarion.EntityFrameworkCore.Design lets the newest EF Core Designer file take its model from the snapshot and removes the entities from the older ones when a migration is added, each only after the SQL that reads its model was generated both ways and found identical; described in [Entity Framework Core](capabilities/entity-framework.mdx).
 
 ## 2026-12-02
 

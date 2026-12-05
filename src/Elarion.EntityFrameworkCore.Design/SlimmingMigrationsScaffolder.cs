@@ -12,18 +12,18 @@ namespace Elarion.EntityFrameworkCore.Design;
 
 /// <summary>
 /// The migrations scaffolder of an Elarion application (ADR-0134). <c>dotnet ef migrations add</c> works as it
-/// does in EF Core and then removes the entities from the Designer files older than the newest few;
-/// <c>dotnet ef migrations remove</c> refuses when it would rebuild the snapshot from such a file. With
-/// <see cref="MigrationDesignerSettings.NewestFromSnapshot"/> the newest Designer file carries no copy of the
-/// model either: it takes the snapshot's, and gets a file of its own when the next migration is added.
+/// does in EF Core and then removes the entities from the older Designer files;
+/// <c>dotnet ef migrations remove</c> refuses when it would rebuild the snapshot from such a file. Unless
+/// <see cref="MigrationDesignerSettings.NewestFromSnapshot"/> is turned off, the newest Designer file carries no
+/// copy of the model either: it takes the snapshot's, and gets a file of its own when the next migration is added.
 /// </summary>
 /// <remarks>
 /// <para>
 /// EF Core writes the whole model into every migration's Designer file. It reads that model in three places:
 /// to generate the SQL of the migration's own <c>Up</c>, to generate the SQL of the next migration's
 /// <c>Down</c>, and, for the migration before the newest, to rebuild the snapshot on <c>migrations remove</c>.
-/// The newest Designer files therefore stay whole (<see cref="MigrationDesignerSettings.Whole"/>), and an older
-/// one is rewritten only when <see cref="ModelIndependenceProof"/> finds the SQL unchanged. A Designer file
+/// Without the snapshot-backed newest file, the newest Designer files therefore stay whole
+/// (<see cref="MigrationDesignerSettings.Whole"/>). An older one is rewritten only when <see cref="ModelIndependenceProof"/> finds the SQL unchanged. A Designer file
 /// that fails the comparison stays whole, and the command says which and why.
 /// </para>
 /// <para>

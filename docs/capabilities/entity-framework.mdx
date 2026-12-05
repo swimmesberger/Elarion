@@ -364,79 +364,87 @@ before auditing records it. An interceptor your persistence assembly adds in `On
 
 `dotnet ef migrations add` writes the whole model into every migration's **Designer file** (`<id>.Designer.cs`).
 With a hundred migrations the persistence project compiles a hundred copies of the model, which costs compiler
-memory on every build and a model copy in the repository per migration. Nothing reads most of them again: EF Core
-uses a migration's model to generate the SQL of its own `Up` and of the next migration's `Down`, and, for the
-migration before the newest, to rebuild the snapshot on `dotnet ef migrations remove`.
+memory on every build, and a pull request that adds one column adds several thousand lines. Nothing reads most of
+those copies again: EF Core uses a migration's model to generate the SQL of its own `Up` and of the next
+migration's `Down`, and, for the migration before the newest, to rebuild the snapshot on
+`dotnet ef migrations remove`.
 
-`Elarion.EntityFrameworkCore.Design` removes the entities from the Designer files older than the newest two.
-Reference it from the **startup project**, next to `Microsoft.EntityFrameworkCore.Design`:
+With `Elarion.EntityFrameworkCore.Design` no Designer file keeps a copy of the model unless its migration needs
+one. Reference it from the **startup project**, next to `Microsoft.EntityFrameworkCore.Design`:
 
 ```xml
 <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
 <PackageReference Include="Elarion.EntityFrameworkCore.Design" PrivateAssets="all" />
 ```
 
-That is the whole setup. From then on `dotnet ef migrations add` works as before and afterwards looks at every
-older Designer file that still declares entities:
+That is the whole setup. From then on `dotnet ef migrations add` does three things after EF Core wrote its files:
 
-- It generates the SQL of that migration's `Up` and of the next migration's `Down` twice — against the model as the
-  Designer file builds it and against the same model without entities — for a direct migrate and for an idempotent
-  script.
-- When all of it is identical, the `modelBuilder.Entity(…)` statements are removed from the file. The attributes,
-  the class and the statements about the model as a whole (`ProductVersion`, sequences) stay byte for byte.
-- When anything differs, the file stays whole and the command says why:
+- **The new migration's Designer file takes its model from the snapshot.** The newest migration's model is the
+  model snapshot's, so the file has no `BuildTargetModel`; its `TargetModel` returns the snapshot's model. It is
+  about 45 lines, whatever the size of the model.
+- **The migration that was the newest gets a Designer file of its own again**, built from the snapshot as it was
+  before the add.
+- **Every older Designer file that still declares entities is looked at.**
+
+Whether a file keeps its entities is decided the same way each time:
+
+- The SQL of that migration's `Up` and of the next migration's `Down` is generated twice — against the model with
+  its entities and against the same model without them — for a direct migrate and for an idempotent script.
+- When all of it is identical, the file carries no `modelBuilder.Entity(…)` statements. The attributes, the class
+  and the statements about the model as a whole (`ProductVersion`, sequences) stay.
+- When anything differs, the file keeps its entities and the command says why:
 
 ```text
+20261205145436_AddHandoverNote.Designer.cs takes its model from the snapshot.
 20260808201040_Contracts.Designer.cs keeps its entities: Contracts.Up cannot be generated without them (…).
 Removed the entities from 120 older Designer file(s); the SQL of their migrations is unchanged.
 ```
 
 A migration's own file, its id and the model snapshot are never touched, so a database migrates exactly as it did.
-The first `migrations add` after the package is referenced rewrites every older Designer file at once; commit that
-on its own.
-
-| MSBuild property (startup project) | Default | Meaning |
-| --- | --- | --- |
-| `ElarionWholeMigrationDesigners` | `2` | How many of the newest Designer files keep their entities, the one being added included. Never fewer than two. |
-| `ElarionNewestMigrationDesignerFromSnapshot` | `false` | `true`: no Designer file keeps a copy of the model, see [below](#small-diffs-the-newest-designer-file-takes-its-model-from-the-snapshot). |
-| `ElarionSlimMigrationDesigners` | `true` | `false` leaves EF Core's own scaffolder in place. |
+A commit that adds a migration holds the migration, two short Designer files, and the snapshot's diff, which is the
+change to the model. The first `migrations add` after the package is referenced rewrites every older Designer file
+at once; commit that on its own.
 
 <Callout type="warn">
-`dotnet ef migrations remove` rebuilds the snapshot from the Designer file **before** the newest. That file is
-whole after a `migrations add`, so removing the migration you just added works. Removing a second one in a row
-would rebuild the snapshot from a Designer file without entities; the command refuses, before it changes a file,
-and tells you to restore the snapshot from version control and delete the migration's two files. Raise
-`ElarionWholeMigrationDesigners` if you remove several migrations in a row often.
-</Callout>
+Three things work differently from plain EF Core:
 
-### Small diffs: the newest Designer file takes its model from the snapshot
-
-With the default, a pull request that adds a migration still adds one whole Designer file and empties an older
-one: thousands of lines for one new column. The newest migration's model is the model snapshot's, though, so the
-copy can go as well:
-
-```xml
-<PropertyGroup>
-  <ElarionNewestMigrationDesignerFromSnapshot>true</ElarionNewestMigrationDesignerFromSnapshot>
-</PropertyGroup>
-```
-
-- The Designer file of a new migration is about 45 lines. It has no `BuildTargetModel`; its `TargetModel` returns
-  the snapshot's model.
-- The next `migrations add` gives the migration before it a Designer file of its own again: without entities when
-  its `Up` and the new migration's `Down` generate the same SQL either way, with them otherwise.
-- A commit that adds a migration then holds the migration, two short Designer files, and the snapshot's diff, which
-  is the change to the model.
-
-What you give up:
-
-- **`dotnet ef migrations remove` refuses.** Remove the newest migration by hand: restore the snapshot file from
-  version control and delete the migration's two files.
+- **`dotnet ef migrations remove` refuses**, before it changes a file: it would rebuild the snapshot from a
+  Designer file without entities. Remove the newest migration by hand: restore the snapshot file from version
+  control and delete the migration's two files.
 - **Two branches that each add a migration** leave the older of the two with a Designer file that still points at
   the snapshot. It throws as soon as its model is read and names the newer migration. Add the newer one again on
   top, as you would to repair the snapshot after such a merge.
 - **Edit a new migration's `Down` before you add the next one, and state column types in it.** The comparison uses
   the `Down` as it was scaffolded. The next `migrations add` warns when a `Down` can no longer be turned into SQL.
+</Callout>
+
+| MSBuild property (startup project) | Default | Meaning |
+| --- | --- | --- |
+| `ElarionNewestMigrationDesignerFromSnapshot` | `true` | `false`: the newest Designer files keep a copy of the model, see below. |
+| `ElarionWholeMigrationDesigners` | `2` | Only with the property above set to `false`: how many of the newest Designer files keep their entities, the one being added included. Never fewer than two. |
+| `ElarionSlimMigrationDesigners` | `true` | `false` leaves EF Core's own scaffolder in place. |
+
+### Keeping `migrations remove`: the newest Designer files stay whole
+
+```xml
+<PropertyGroup>
+  <ElarionNewestMigrationDesignerFromSnapshot>false</ElarionNewestMigrationDesignerFromSnapshot>
+</PropertyGroup>
+```
+
+Then the new Designer file is as EF Core wrote it, the one before it stays whole as well, and only the files older
+than those two are compared and emptied. The persistence project compiles two copies of the model instead of one
+per migration, so the compiler's memory is dealt with, and:
+
+- `dotnet ef migrations remove` works for the migration you just added. Removing a second one in a row is refused
+  as above; raise `ElarionWholeMigrationDesigners` if you do that often.
+- A merge of two migration branches behaves as in EF Core.
+- A pull request that adds a migration adds one whole Designer file and empties an older one. Mark them as
+  generated in `.gitattributes`, so a pull request collapses them and `git diff` prints one line per file:
+
+```text
+**/Migrations/*.Designer.cs linguist-generated=true -diff
+```
 
 Two analyzer diagnostics, both **Info**, name the hand-written operations that make EF Core read entities from the
 model, and so keep a Designer file whole for as long as the migration exists:
@@ -448,15 +456,6 @@ model, and so keep a Designer file whole for as long as the migration exists:
 
 Never edit a migration that was already applied somewhere to satisfy them. To hold new migrations to it, raise the
 severity in `.editorconfig` (`dotnet_diagnostic.ELEFC003.severity = error`) and suppress it in the existing files.
-
-**Best practice: keep Designer files out of diffs.** Unless the newest takes its model from the snapshot, a pull
-request that adds a migration still adds one whole Designer file and empties an older one. Mark them as generated in `.gitattributes`, so a pull request
-collapses them and `git diff` prints one line per file; the snapshot stays readable, because its diff is the
-change to the model:
-
-```text
-**/Migrations/*.Designer.cs linguist-generated=true -diff
-```
 
 The design and the alternatives that were rejected are in
 [ADR-0134](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0134-old-migration-designer-files-carry-no-entities.md).

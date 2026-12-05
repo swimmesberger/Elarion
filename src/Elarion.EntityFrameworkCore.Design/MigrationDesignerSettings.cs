@@ -8,14 +8,15 @@ namespace Elarion.EntityFrameworkCore.Design;
 /// </summary>
 /// <param name="Whole">
 /// How many of the newest Designer files keep their entities, the one being added included. At least two: the
-/// newest, and the one before it, from which <c>dotnet ef migrations remove</c> rebuilds the snapshot. Not used
-/// when <paramref name="NewestFromSnapshot"/> is set.
+/// newest, and the one before it, from which <c>dotnet ef migrations remove</c> rebuilds the snapshot. Used
+/// only when <paramref name="NewestFromSnapshot"/> is off.
 /// </param>
 /// <param name="NewestFromSnapshot">
 /// The newest Designer file takes its model from the model snapshot instead of carrying a copy, and the one
-/// before it loses its entities as soon as the next migration is added.
+/// before it loses its entities as soon as the next migration is added. The default; a project turns it off to
+/// keep <paramref name="Whole"/> Designer files with their entities.
 /// </param>
-internal sealed record MigrationDesignerSettings(int Whole, bool NewestFromSnapshot = false) {
+internal sealed record MigrationDesignerSettings(int Whole, bool NewestFromSnapshot = true) {
     public const string WholeMetadataKey = "Elarion.MigrationDesigners.Whole";
     public const string NewestFromSnapshotMetadataKey = "Elarion.MigrationDesigners.NewestFromSnapshot";
     public const int MinimumWhole = 2;
@@ -41,5 +42,5 @@ internal sealed record MigrationDesignerSettings(int Whole, bool NewestFromSnaps
             int.TryParse(whole, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
                 ? Math.Max(parsed, MinimumWhole)
                 : MinimumWhole,
-            string.Equals(newestFromSnapshot, "true", StringComparison.OrdinalIgnoreCase));
+            !string.Equals(newestFromSnapshot?.Trim(), "false", StringComparison.OrdinalIgnoreCase));
 }
