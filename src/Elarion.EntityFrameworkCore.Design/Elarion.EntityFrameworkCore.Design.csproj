@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Design-time services for EF Core migrations in an Elarion application (ADR-0134): on `dotnet ef migrations add`, the Designer files older than the newest few lose their copy of the model's entities — each only after the SQL of the migrations that read its model was generated with and without them and came out identical — so the compiler and the repository carry a handful of model copies instead of one per migration. `dotnet ef migrations remove` refuses to rebuild the snapshot from a Designer file without entities. Referenced by the startup project next to Microsoft.EntityFrameworkCore.Design, with PrivateAssets="all"; never loaded at run time.</Description>
+    <IsAotCompatible>false</IsAotCompatible>
+    <!-- Microsoft.EntityFrameworkCore.Design's build props turn this on for the project that references it, so the
+         tools can start it; this library is never started. -->
+    <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design"/>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The targets file adds the [DesignTimeServicesReference] that makes `dotnet ef` find these services, and
+         carries the two MSBuild settings into the assembly. buildTransitive is deliberately not used: the
+         reference belongs on the startup project alone. -->
+    <None Include="build\Elarion.EntityFrameworkCore.Design.targets" Pack="true" PackagePath="build\"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

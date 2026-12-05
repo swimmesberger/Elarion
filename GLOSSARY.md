@@ -456,6 +456,13 @@ A contact of kind group (`ContactKind.Group`) whose members are references to ot
 4.0, and published over CardDAV like any contact.
 _Avoid_: distribution list, contact list, mailing list (for the card)
 
+**Designer file**:
+The second file `dotnet ef migrations add` writes for an EF migration (`<id>.Designer.cs`): the migration's id and
+the whole model as it is after that migration. A Designer file is **whole** while it declares the model's entities;
+`Elarion.EntityFrameworkCore.Design` removes them from the older ones and lets the newest take its model from the
+model snapshot (ADR-0134).
+_Avoid_: metadata file, migration snapshot (the model snapshot is the one file for the newest model)
+
 **Migration plan**:
 The one ordered sequence in which SQL scripts, C# code steps and EF migrations run, with one version
 sequence, one history and one lock; roll-forward only.

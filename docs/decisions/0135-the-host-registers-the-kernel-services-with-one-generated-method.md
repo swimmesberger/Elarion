@@ -1,10 +1,10 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0134: The host registers the kernel services with one generated method"
+title: "ADR-0135: The host registers the kernel services with one generated method"
 description: "A [Service] under no module is a kernel service; the host declares one [GenerateKernelServiceRegistration] partial method per assembly and the generator registers every kernel service in it, never gated; ELSG021 warns about a kernel service that nothing registers."
 status: stable
 ---
-# ADR-0134: The host registers the kernel services with one generated method
+# ADR-0135: The host registers the kernel services with one generated method
 
 - Status: Accepted (implemented 2026-12-05)
 - Date: 2026-12-05
