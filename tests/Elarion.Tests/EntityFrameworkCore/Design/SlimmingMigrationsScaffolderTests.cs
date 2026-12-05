@@ -133,12 +133,128 @@ public sealed class SlimmingMigrationsScaffolderTests : IDisposable {
         remove.Should().NotThrow();
     }
 
-    private void Add(DbContext context, string name) {
+    [Fact]
+    public void Save_FromSnapshot_WritesANewestDesignerFileThatTakesItsModelFromTheSnapshot() {
+        using var context = Snap();
+        WriteDesigner("20260601000200_AddNotes");
+
+        var files = Add(context, "AddTags", FromSnapshot);
+
+        File.ReadAllText(files.MetadataFile!).Should().NotContain("modelBuilder.Entity(")
+            .And.NotContain("BuildTargetModel")
+            .And.Contain("public override global::Microsoft.EntityFrameworkCore.Metadata.IModel TargetModel")
+            .And.Contain("new global::Elarion.Tests.EntityFrameworkCore.Design.SnapSnapshot().Model");
+        File.ReadAllText(files.SnapshotFile!).Should().Contain("modelBuilder.Entity(");
+        _reporter.Information.Should().Contain(
+            $"{Path.GetFileName(files.MetadataFile)} takes its model from the snapshot.");
+    }
+
+    [Fact]
+    public void Save_FromSnapshot_GivesThePreviousNewestADesignerFileOfItsOwnWithoutEntities() {
+        using var context = Snap();
+        var previous = WriteDesigner("20260601000200_AddNotes");
+
+        Add(context, "AddTags", FromSnapshot);
+
+        _reporter.Information.Where(m => m.Contains("keeps", StringComparison.Ordinal)).Should().BeEmpty();
+        File.ReadAllText(previous).Should().NotContain("modelBuilder.Entity(")
+            .And.NotContain("TargetModel =>")
+            .And.Contain("[Migration(\"20260601000200_AddNotes\")]")
+            .And.Contain("partial class AddSnapNotes")
+            .And.Contain("protected override void BuildTargetModel(ModelBuilder modelBuilder)")
+            .And.Contain("modelBuilder.HasAnnotation(\"ProductVersion\", \"10.0.15\");");
+        _reporter.Information.Should().Contain(
+            "Removed the entities from 1 older Designer file(s); the SQL of their migrations is unchanged.");
+    }
+
+    [Fact]
+    public void Save_FromSnapshot_WritesThePreviousNewestWholeWhenTheNewDownReadsItsEntities() {
+        using var context = new RebuildContext(
+            new DbContextOptionsBuilder<RebuildContext>().UseSqlite("Data Source=:memory:").Options);
+        var previous = WriteDesigner("20260701000100_CreateItems");
+
+        Add(context, "AddText", FromSnapshot);
+
+        // The new migration adds a column; taking it away again rebuilds the table on SQLite, from the model.
+        File.ReadAllText(previous).Should().Contain("modelBuilder.Entity(")
+            .And.Contain("b.ToTable(\"items\"")
+            .And.Contain("protected override void BuildTargetModel(ModelBuilder modelBuilder)")
+            .And.NotContain("IModel TargetModel");
+        _reporter.Information.Should().ContainSingle(message => message.StartsWith(
+            "20260701000100_CreateItems.Designer.cs keeps its entities: the Down of the migration that was just added",
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Save_FromSnapshot_GivesANewestDesignerFileItsEntitiesBackWhenTheNewDownReadsThem() {
+        // The state after the newest migration was removed by hand: the newest compiled migration has a
+        // Designer file without entities, which was right for the Down of the migration that is gone.
+        using var context = new RestoreContext(
+            new DbContextOptionsBuilder<RestoreContext>().UseSqlite("Data Source=:memory:").Options);
+        var previous = WriteDesigner("20260801000100_CreateItems");
+
+        Add(context, "AddText", FromSnapshot);
+
+        File.ReadAllText(previous).Should().Contain("modelBuilder.Entity(\"Item\"")
+            .And.Contain("partial class CreateRestoreItems");
+        _reporter.Information.Should().ContainSingle(message => message.StartsWith(
+            "20260801000100_CreateItems.Designer.cs has got back its entities: the Down of the migration that was just added",
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Save_FromSnapshot_RemovesTheEntitiesFromEveryOlderDesignerFileThatPassesTheComparison() {
+        using var context = Saved();
+        var designers = SavedContext.MigrationIds.ToDictionary(id => id, WriteDesigner);
+
+        Add(context, "Next", FromSnapshot);
+
+        // No window: the newest of the four compiled migrations is compared against the Down just scaffolded.
+        File.ReadAllText(designers["20260301000400_Marker"]).Should().NotContain("modelBuilder.Entity(");
+        File.ReadAllText(designers["20260301000100_CreateItems"]).Should().NotContain("modelBuilder.Entity(");
+        File.ReadAllText(designers["20260301000300_SeedItems"]).Should().Be(Designer("20260301000300_SeedItems"));
+        _reporter.Information.Should().Contain(
+            "Removed the entities from 3 older Designer file(s); the SQL of their migrations is unchanged.");
+    }
+
+    [Fact]
+    public void Save_FromSnapshot_WarnsAboutADownThatWasEditedToNeedTheEntitiesOfTheMigrationBeforeIt() {
+        using var context = Snap();
+        WriteDesigner("20260601000200_AddNotes");
+
+        Add(context, "AddTags", FromSnapshot);
+
+        _reporter.Warnings.Should().ContainSingle(message => message.StartsWith(
+            "AddSnapNotes.Down cannot be turned into SQL because 20260601000100_CreateItems.Designer.cs no longer carries entities",
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RemoveMigration_FromSnapshot_RefusesBecauseTheDesignerFileBeforeTheNewestHasNoEntities() {
+        using var context = Snap();
         using var services = DesignTimeServices(context);
         using var scope = services.CreateScope();
         var scaffolder = scope.ServiceProvider.GetRequiredService<IMigrationsScaffolder>();
-        scaffolder.Save(_projectDir, scaffolder.ScaffoldMigration(name, "Sample"), outputDir: null, dryRun: false);
+
+        var remove = () => scaffolder.RemoveMigration(_projectDir, "Sample", force: false, language: null, dryRun: true);
+
+        remove.Should().Throw<OperationException>()
+            .WithMessage("The snapshot cannot be rebuilt from 20260601000100_CreateItems:*");
     }
+
+    private static readonly MigrationDesignerSettings FromSnapshot = new(Whole: 2, NewestFromSnapshot: true);
+
+    private MigrationFiles Add(DbContext context, string name, MigrationDesignerSettings? settings = null) {
+        using var services = DesignTimeServices(context);
+        using var scope = services.CreateScope();
+        var scaffolder = scope.ServiceProvider.GetRequiredService<IMigrationsScaffolder>();
+        if (settings is not null)
+            ((SlimmingMigrationsScaffolder)scaffolder).Settings = settings;
+        return scaffolder.Save(_projectDir, scaffolder.ScaffoldMigration(name, "Sample"), outputDir: null, dryRun: false);
+    }
+
+    private static SnapContext Snap()
+        => new(new DbContextOptionsBuilder<SnapContext>().UseSqlite("Data Source=:memory:").Options);
 
     // The composition of DesignTimeServicesBuilder.CreateServiceCollection: the context's services, the
     // referenced design-time services (ours), the provider's, then EF Core's own, which only fill what is
@@ -200,7 +316,7 @@ public sealed class SlimmingMigrationsScaffolderTests : IDisposable {
 
             """;
 
-    private static void Items(ModelBuilder modelBuilder) {
+    internal static void Items(ModelBuilder modelBuilder) {
         modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
         modelBuilder.Entity("Item", b => {
             b.Property<int>("Id").HasColumnType("INTEGER").HasColumnName("id");
@@ -214,7 +330,9 @@ public sealed class SlimmingMigrationsScaffolderTests : IDisposable {
 
         public void WriteError(string message) { }
 
-        public void WriteWarning(string message) { }
+        public List<string> Warnings { get; } = [];
+
+        public void WriteWarning(string message) => Warnings.Add(message);
 
         public void WriteInformation(string message) => Information.Add(message);
 
@@ -325,6 +443,102 @@ public sealed class SlimmingMigrationsScaffolderTests : IDisposable {
     [DbContext(typeof(WholeContext))]
     public sealed class WholeSnapshot : ModelSnapshot {
         protected override void BuildModel(ModelBuilder modelBuilder) => Items(modelBuilder);
+    }
+
+    /// <summary>Items and notes are migrated; the context has tags on top, which the next migration creates.</summary>
+    public sealed class SnapContext(DbContextOptions<SnapContext> options) : DbContext(options) {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) {
+            foreach (var (entity, table) in new[] { ("Item", "items"), ("Note", "notes"), ("Tag", "tags") })
+                modelBuilder.Entity(entity, b => {
+                    // As the snapshot has it: a snapshot is built without conventions and generates no keys.
+                    b.Property<int>("Id").HasColumnType("INTEGER").HasColumnName("id").ValueGeneratedNever();
+                    b.HasKey("Id");
+                    b.ToTable(table);
+                });
+        }
+    }
+
+    [DbContext(typeof(SnapContext))]
+    [Migration("20260601000100_CreateItems")]
+    public sealed class CreateSnapItems : Migration {
+        protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("SELECT 1;");
+
+        protected override void BuildTargetModel(ModelBuilder modelBuilder)
+            => modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
+    }
+
+    [DbContext(typeof(SnapContext))]
+    [Migration("20260601000200_AddNotes")]
+    public sealed class AddSnapNotes : Migration {
+        // What the package writes for the newest migration: the snapshot's model.
+        public override Microsoft.EntityFrameworkCore.Metadata.IModel TargetModel => new SnapSnapshot().Model;
+
+        protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("SELECT 2;");
+
+        // Edited by hand after it was scaffolded: without column types this reads the table from the model of
+        // the migration before, which has none.
+        protected override void Down(MigrationBuilder migrationBuilder) => migrationBuilder.DeleteData("items", "id", 1);
+    }
+
+    public sealed class RebuildContext(DbContextOptions<RebuildContext> options) : DbContext(options) {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity("Item", b => {
+                b.Property<int>("Id").HasColumnType("INTEGER").HasColumnName("id").ValueGeneratedNever();
+                b.Property<string>("Text").HasColumnType("TEXT").HasColumnName("text");
+                b.HasKey("Id");
+                b.ToTable("items");
+            });
+    }
+
+    [DbContext(typeof(RebuildContext))]
+    [Migration("20260701000100_CreateItems")]
+    public sealed class CreateRebuildItems : Migration {
+        public override Microsoft.EntityFrameworkCore.Metadata.IModel TargetModel => new RebuildSnapshot().Model;
+
+        protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("SELECT 1;");
+    }
+
+    public sealed class RestoreContext(DbContextOptions<RestoreContext> options) : DbContext(options) {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity("Item", b => {
+                b.Property<int>("Id").HasColumnType("INTEGER").HasColumnName("id").ValueGeneratedNever();
+                b.Property<string>("Text").HasColumnType("TEXT").HasColumnName("text");
+                b.HasKey("Id");
+                b.ToTable("items");
+            });
+    }
+
+    [DbContext(typeof(RestoreContext))]
+    [Migration("20260801000100_CreateItems")]
+    public sealed class CreateRestoreItems : Migration {
+        protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("SELECT 1;");
+
+        protected override void BuildTargetModel(ModelBuilder modelBuilder)
+            => modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
+    }
+
+    [DbContext(typeof(RestoreContext))]
+    public sealed class RestoreSnapshot : ModelSnapshot {
+        protected override void BuildModel(ModelBuilder modelBuilder) => Items(modelBuilder);
+    }
+
+    [DbContext(typeof(RebuildContext))]
+    public sealed class RebuildSnapshot : ModelSnapshot {
+        protected override void BuildModel(ModelBuilder modelBuilder) => Items(modelBuilder);
+    }
+}
+
+// Not nested: the snapshot's name goes into the Designer file that takes its model from it.
+[DbContext(typeof(SlimmingMigrationsScaffolderTests.SnapContext))]
+public sealed class SnapSnapshot : ModelSnapshot {
+    protected override void BuildModel(ModelBuilder modelBuilder) {
+        modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
+        foreach (var table in new[] { ("Item", "items"), ("Note", "notes") })
+            modelBuilder.Entity(table.Item1, b => {
+                b.Property<int>("Id").HasColumnType("INTEGER").HasColumnName("id");
+                b.HasKey("Id");
+                b.ToTable(table.Item2);
+            });
     }
 }
 #pragma warning restore EF1001

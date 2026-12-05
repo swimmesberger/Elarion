@@ -2,12 +2,15 @@
   <!-- `dotnet ef` reads [DesignTimeServicesReference] from the startup assembly and the migrations assembly and
        runs the named IDesignTimeServices before its own registrations. ElarionSlimMigrationDesigners=false leaves
        the package referenced and inert; ElarionWholeMigrationDesigners is how many of the newest Designer files
-       keep their entities (default 2, the minimum). -->
+       keep their entities (default 2, the minimum); ElarionNewestMigrationDesignerFromSnapshot=true makes the
+       newest Designer file take its model from the snapshot instead. -->
   <ItemGroup Condition="'$(ElarionSlimMigrationDesigners)' != 'false'">
     <AssemblyAttribute Include="Microsoft.EntityFrameworkCore.Design.DesignTimeServicesReferenceAttribute">
       <_Parameter1>Elarion.EntityFrameworkCore.Design.ElarionDesignTimeServices, Elarion.EntityFrameworkCore.Design</_Parameter1>
     </AssemblyAttribute>
     <AssemblyMetadata Include="Elarion.MigrationDesigners.Whole" Value="$(ElarionWholeMigrationDesigners)"
                       Condition="'$(ElarionWholeMigrationDesigners)' != ''"/>
+    <AssemblyMetadata Include="Elarion.MigrationDesigners.NewestFromSnapshot" Value="$(ElarionNewestMigrationDesignerFromSnapshot)"
+                      Condition="'$(ElarionNewestMigrationDesignerFromSnapshot)' != ''"/>
   </ItemGroup>
 </Project>

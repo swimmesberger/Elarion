@@ -454,7 +454,8 @@ _Avoid_: distribution list, contact list, mailing list (for the card)
 **Designer file**:
 The second file `dotnet ef migrations add` writes for an EF migration (`<id>.Designer.cs`): the migration's id and
 the whole model as it is after that migration. A Designer file is **whole** while it declares the model's entities;
-`Elarion.EntityFrameworkCore.Design` removes them from the older ones (ADR-0134).
+`Elarion.EntityFrameworkCore.Design` removes them from the older ones, and on request lets the newest take its
+model from the model snapshot (ADR-0134).
 _Avoid_: metadata file, migration snapshot (the model snapshot is the one file for the newest model)
 
 **Migration plan**:

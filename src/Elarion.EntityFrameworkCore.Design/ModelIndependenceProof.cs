@@ -32,6 +32,9 @@ internal sealed class ModelIndependenceProof(
     private static readonly MethodInfo BuildTargetModel = typeof(Migration).GetMethod(
         "BuildTargetModel", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
+    private static readonly MethodInfo BuildModel = typeof(ModelSnapshot).GetMethod(
+        "BuildModel", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
     private static readonly MigrationsSqlGenerationOptions[] OptionSets = [
         MigrationsSqlGenerationOptions.Default,
         MigrationsSqlGenerationOptions.Script | MigrationsSqlGenerationOptions.Idempotent,
@@ -43,33 +46,63 @@ internal sealed class ModelIndependenceProof(
     /// </summary>
     /// <param name="migration">The migration whose Designer file is the candidate.</param>
     /// <param name="next">The migration after it, whose <c>Down</c> is generated against the candidate's model.</param>
-    public string? WhyEntitiesAreNeeded(TypeInfo migration, TypeInfo next) {
+    public string? WhyEntitiesAreNeeded(TypeInfo migration, TypeInfo next)
+        => WhyEntitiesAreNeeded(
+            () => Create(migration).TargetModel,
+            () => BuildWithoutEntities(Create(migration)),
+            () => Create(migration).UpOperations, $"{migration.Name}.Up",
+            () => Create(next).DownOperations, $"{next.Name}.Down");
+
+    /// <summary>
+    /// The same answer for a model and operations that do not come from two compiled migrations: the model of
+    /// a Designer file that takes it from the snapshot, and the <c>Down</c> of a migration that was scaffolded
+    /// a moment ago and is not compiled yet.
+    /// </summary>
+    /// <remarks>
+    /// Every factory is called once per generated script. A generator may complete an operation in place
+    /// (Npgsql writes the store type it resolved into a column operation), which would hide what the second
+    /// run reads.
+    /// </remarks>
+    public string? WhyEntitiesAreNeeded(
+        Func<IModel> wholeModel,
+        Func<IModel> entityFreeModel,
+        Func<IReadOnlyList<MigrationOperation>> up, string upName,
+        Func<IReadOnlyList<MigrationOperation>> nextDown, string nextDownName) {
         IModel whole, entityFree;
         try {
-            whole = modelRuntimeInitializer.Initialize(Create(migration).TargetModel);
-            entityFree = modelRuntimeInitializer.Initialize(BuildWithoutEntities(Create(migration)));
+            whole = modelRuntimeInitializer.Initialize(wholeModel());
+            entityFree = modelRuntimeInitializer.Initialize(entityFreeModel());
         }
         catch (Exception exception) {
             return $"its model could not be built ({exception.GetType().Name}: {exception.Message})";
         }
 
         foreach (var options in OptionSets) {
-            // A fresh migration for every run: a generator may complete an operation in place (Npgsql writes
-            // the store type it resolved into a column operation), which would hide what the second run reads.
-            var up = Differ(
-                () => Create(migration).UpOperations, whole, entityFree, options,
-                $"{migration.Name}.Up");
-            if (up is not null)
-                return up;
-
-            var down = Differ(
-                () => Create(next).DownOperations, whole, entityFree, options,
-                $"{next.Name}.Down");
-            if (down is not null)
-                return down;
+            if (Differ(up, whole, entityFree, options, upName) is { } upReason)
+                return upReason;
+            if (Differ(nextDown, whole, entityFree, options, nextDownName) is { } downReason)
+                return downReason;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Answers why <paramref name="operations"/> cannot be turned into SQL against <paramref name="model"/>, or
+    /// <see langword="null"/> when they can.
+    /// </summary>
+    public string? WhyItCannotBeGenerated(Func<IReadOnlyList<MigrationOperation>> operations, Func<IModel> model) {
+        string[] sql;
+        try {
+            sql = Generate(operations(), modelRuntimeInitializer.Initialize(model()), MigrationsSqlGenerationOptions.Default);
+        }
+        catch (Exception exception) {
+            return $"{exception.GetType().Name}: {exception.Message}";
+        }
+
+        return sql is [var only] && only.StartsWith(FailurePrefix, StringComparison.Ordinal)
+            ? only[FailurePrefix.Length..]
+            : null;
     }
 
     private string? Differ(
@@ -107,10 +140,16 @@ internal sealed class ModelIndependenceProof(
 
     private Migration Create(TypeInfo migration) => migrationsAssembly.CreateMigration(migration, activeProvider);
 
-    private static IModel BuildWithoutEntities(Migration migration) {
+    /// <summary>The model <paramref name="migration"/>'s Designer file builds, without its entities.</summary>
+    public static IModel BuildWithoutEntities(Migration migration) => BuildWithoutEntities(BuildTargetModel, migration);
+
+    /// <summary>The model <paramref name="snapshot"/> builds, without its entities.</summary>
+    public static IModel BuildWithoutEntities(ModelSnapshot snapshot) => BuildWithoutEntities(BuildModel, snapshot);
+
+    private static IModel BuildWithoutEntities(MethodInfo build, object target) {
         var builder = new EntityFreeModelBuilder();
         try {
-            BuildTargetModel.Invoke(migration, [builder]);
+            build.Invoke(target, [builder]);
         }
         catch (TargetInvocationException exception) when (exception.InnerException is { } inner) {
             throw inner;

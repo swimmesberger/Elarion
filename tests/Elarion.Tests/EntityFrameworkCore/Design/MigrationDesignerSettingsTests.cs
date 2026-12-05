@@ -5,7 +5,8 @@ using Xunit;
 namespace Elarion.Tests.EntityFrameworkCore.Design;
 
 /// <summary>
-/// How many Designer files stay whole: the project's setting, never fewer than two.
+/// How many Designer files stay whole: the project's setting, never fewer than two. And whether the newest
+/// takes its model from the snapshot: only when the project says so.
 /// </summary>
 public sealed class MigrationDesignerSettingsTests {
     [Theory]
@@ -21,8 +22,19 @@ public sealed class MigrationDesignerSettingsTests {
         MigrationDesignerSettings.FromMetadata(metadata).Whole.Should().Be(whole);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("false", false)]
+    [InlineData("yes", false)]
+    [InlineData("true", true)]
+    [InlineData("True", true)]
+    public void FromMetadata_TakesTheNewestDesignerFromTheSnapshotOnlyWhenAskedTo(string? metadata, bool expected) {
+        MigrationDesignerSettings.FromMetadata(null, metadata).NewestFromSnapshot.Should().Be(expected);
+    }
+
     [Fact]
     public void Read_FallsBackToTheMinimumWhenNoAssemblyCarriesTheSetting() {
-        MigrationDesignerSettings.Read().Whole.Should().Be(MigrationDesignerSettings.MinimumWhole);
+        MigrationDesignerSettings.Read().Should().Be(new MigrationDesignerSettings(MigrationDesignerSettings.MinimumWhole));
     }
 }

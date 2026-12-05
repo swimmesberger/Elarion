@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Spec 0009: old migration Designer files carry no entities"
-description: "What an EF Core application gets from Elarion.EntityFrameworkCore.Design: Designer files older than the newest few lose their copy of the model's entities when a migration is added, only where the generated SQL is proven unchanged."
+description: "What an EF Core application gets from Elarion.EntityFrameworkCore.Design: Designer files older than the newest few lose their copy of the model's entities when a migration is added, only where the generated SQL is proven unchanged; on request the newest takes its model from the snapshot, so a migration adds no model copy at all."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-05T13:30:00Z }
 status: draft
 ---
@@ -50,6 +50,29 @@ exactly as it did.
 - Given `ElarionSlimMigrationDesigners` set to `false`, when a migration is added, then EF Core's own scaffolder
   runs and no Designer file changes.
 
+### Add a migration without adding a copy of the model (P1)
+
+`ElarionNewestMigrationDesignerFromSnapshot` is `true` in the project file.
+
+- Given a migration is added, then its Designer file declares no entity and no `BuildTargetModel`: its `TargetModel`
+  is the model of the model snapshot, and the file is under fifty lines whatever the size of the model.
+- Given that migration is the newest of its context, when EF Core reads its model, then it gets the snapshot's
+  model, with the product version and every entity.
+- Given the next migration is added, then the Designer file of the one before is written anew with a
+  `BuildTargetModel` of its own: without entities when its `Up` and the new migration's `Down` generate the same SQL
+  either way, with the entities of the snapshot as it was before the add otherwise, and the command says why.
+- Given the new migration's `Down` reads the model (a dropped column on SQLite), then the Designer file before it
+  is written with its entities.
+- Given a Designer file that takes its model from the snapshot while a later migration of the same context exists
+  (two branches each added a migration and were merged), when EF Core reads its model, then it fails and says to
+  add the later migration again; it never answers with the snapshot's model.
+- Given a later migration of another context in the same assembly, then the newest migration of this context still
+  answers.
+- Given the `Down` of the newest compiled migration was edited by hand and can no longer be turned into SQL against
+  the Designer file before it, which has no entities, when the next migration is added, then the command warns and
+  names both.
+- Given the setting, then `ElarionWholeMigrationDesigners` has no effect: every older Designer file is a candidate.
+
 ### Remove a migration without losing the snapshot (P1)
 
 - Given the two newest Designer files whole, when the newest migration is removed, then the command works as in
@@ -95,6 +118,17 @@ exactly as it did.
 - **FR-013**: `ELEFC003` and `ELEFC004` MUST have severity Info, and SHOULD NOT be raised by Elarion for a migration
   that exists already.
 - **FR-014**: The package MUST NOT be needed at run time and SHOULD be referenced with `PrivateAssets="all"`.
+- **FR-015**: With `ElarionNewestMigrationDesignerFromSnapshot=true`, the Designer file of an added migration MUST
+  take its model from the model snapshot and MUST NOT contain a copy of it. Without the setting, FR-004 holds.
+- **FR-016**: Such a Designer file MUST fail, with a message that says what to do, when its model is read while a
+  later migration of the same context exists in the assembly.
+- **FR-017**: When the next migration is added, the Designer file of the migration that was the newest MUST get a
+  `BuildTargetModel` of its own, built from the snapshot as it was before the add. It MUST carry the entities
+  unless FR-002 holds for its `Up` and the `Down` operations EF Core scaffolded for the new migration.
+- **FR-018**: A Designer file without entities that was the newest and fails FR-017's comparison against a new
+  migration (after the one it was compared with was removed by hand) MUST get its entities back.
+- **FR-019**: Adding a migration MUST warn when the newest compiled migration's `Down` cannot be turned into SQL
+  against the Designer file before it and that file has no entities.
 
 ## Success criteria
 
@@ -103,12 +137,15 @@ exactly as it did.
 - **SC-002**: The script that migrates an empty database to the newest migration, and the script that reverts it,
   are the same before and after a Designer file is rewritten.
 - **SC-003**: A developer never chooses which Designer file may be rewritten, and never checks one by hand.
+- **SC-004**: With `ElarionNewestMigrationDesignerFromSnapshot=true`, a commit that adds a migration changes the
+  migration's file, two Designer files of under fifty lines each, and the snapshot by the change to the model.
 
 ## Out of scope
 
 - Squashing migrations into a new baseline.
-- Rewriting the newest Designer file to reuse the snapshot, which would make a migration's pull request small; see
-  the rejected alternatives of ADR-0134.
+- Covering edits made by hand to a new migration's `Down` after it was scaffolded, in the mode of FR-015: the
+  comparison runs when the migration is saved. FR-019 reports the case that fails outright, one migration late.
+- `dotnet ef migrations remove` in the mode of FR-015 beyond FR-008: the newest migration is removed by hand.
 - Languages other than C# for migrations.
 - A command that rewrites Designer files without adding a migration; the first `dotnet ef migrations add` after the
   package is referenced does it for every older file.

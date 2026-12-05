@@ -16,7 +16,9 @@ minor releases may include breaking changes.
   them and came out identical; a file that fails the comparison stays whole and the command says why. A migration's
   `Up`, `Down`, id and the snapshot never change. `dotnet ef migrations remove` refuses to rebuild the snapshot from a
   Designer file without entities. `ElarionWholeMigrationDesigners` sets how many stay whole,
-  `ElarionSlimMigrationDesigners=false` turns it off. See
+  `ElarionSlimMigrationDesigners=false` turns it off. With `ElarionNewestMigrationDesignerFromSnapshot=true` the
+  newest Designer file takes its model from the snapshot instead of carrying a copy, so a commit that adds a
+  migration adds about 45 lines of Designer file, not the model; `migrations remove` is then done by hand. See
   [Entity Framework Core](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework#migration-designer-files).
 - **`ELEFC003` and `ELEFC004`** (`Elarion.EntityFrameworkCore`, Info): a data operation without column types and a
   column operation without a store type make EF Core read the migration's model, which keeps that Designer file

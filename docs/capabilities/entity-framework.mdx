@@ -398,6 +398,7 @@ on its own.
 | MSBuild property (startup project) | Default | Meaning |
 | --- | --- | --- |
 | `ElarionWholeMigrationDesigners` | `2` | How many of the newest Designer files keep their entities, the one being added included. Never fewer than two. |
+| `ElarionNewestMigrationDesignerFromSnapshot` | `false` | `true`: no Designer file keeps a copy of the model, see [below](#small-diffs-the-newest-designer-file-takes-its-model-from-the-snapshot). |
 | `ElarionSlimMigrationDesigners` | `true` | `false` leaves EF Core's own scaffolder in place. |
 
 <Callout type="warn">
@@ -407,6 +408,35 @@ would rebuild the snapshot from a Designer file without entities; the command re
 and tells you to restore the snapshot from version control and delete the migration's two files. Raise
 `ElarionWholeMigrationDesigners` if you remove several migrations in a row often.
 </Callout>
+
+### Small diffs: the newest Designer file takes its model from the snapshot
+
+With the default, a pull request that adds a migration still adds one whole Designer file and empties an older
+one: thousands of lines for one new column. The newest migration's model is the model snapshot's, though, so the
+copy can go as well:
+
+```xml
+<PropertyGroup>
+  <ElarionNewestMigrationDesignerFromSnapshot>true</ElarionNewestMigrationDesignerFromSnapshot>
+</PropertyGroup>
+```
+
+- The Designer file of a new migration is about 45 lines. It has no `BuildTargetModel`; its `TargetModel` returns
+  the snapshot's model.
+- The next `migrations add` gives the migration before it a Designer file of its own again: without entities when
+  its `Up` and the new migration's `Down` generate the same SQL either way, with them otherwise.
+- A commit that adds a migration then holds the migration, two short Designer files, and the snapshot's diff, which
+  is the change to the model.
+
+What you give up:
+
+- **`dotnet ef migrations remove` refuses.** Remove the newest migration by hand: restore the snapshot file from
+  version control and delete the migration's two files.
+- **Two branches that each add a migration** leave the older of the two with a Designer file that still points at
+  the snapshot. It throws as soon as its model is read and names the newer migration. Add the newer one again on
+  top, as you would to repair the snapshot after such a merge.
+- **Edit a new migration's `Down` before you add the next one, and state column types in it.** The comparison uses
+  the `Down` as it was scaffolded. The next `migrations add` warns when a `Down` can no longer be turned into SQL.
 
 Two analyzer diagnostics, both **Info**, name the hand-written operations that make EF Core read entities from the
 model, and so keep a Designer file whole for as long as the migration exists:
@@ -419,8 +449,8 @@ model, and so keep a Designer file whole for as long as the migration exists:
 Never edit a migration that was already applied somewhere to satisfy them. To hold new migrations to it, raise the
 severity in `.editorconfig` (`dotnet_diagnostic.ELEFC003.severity = error`) and suppress it in the existing files.
 
-**Best practice: keep Designer files out of diffs.** A pull request that adds a migration still adds one whole
-Designer file, and now empties an older one. Mark them as generated in `.gitattributes`, so a pull request
+**Best practice: keep Designer files out of diffs.** Unless the newest takes its model from the snapshot, a pull
+request that adds a migration still adds one whole Designer file and empties an older one. Mark them as generated in `.gitattributes`, so a pull request
 collapses them and `git diff` prints one line per file; the snapshot stays readable, because its diff is the
 change to the model:
 

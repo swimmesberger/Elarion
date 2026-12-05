@@ -8,25 +8,38 @@ namespace Elarion.EntityFrameworkCore.Design;
 /// </summary>
 /// <param name="Whole">
 /// How many of the newest Designer files keep their entities, the one being added included. At least two: the
-/// newest, and the one before it, from which <c>dotnet ef migrations remove</c> rebuilds the snapshot.
+/// newest, and the one before it, from which <c>dotnet ef migrations remove</c> rebuilds the snapshot. Not used
+/// when <paramref name="NewestFromSnapshot"/> is set.
 /// </param>
-internal sealed record MigrationDesignerSettings(int Whole) {
+/// <param name="NewestFromSnapshot">
+/// The newest Designer file takes its model from the model snapshot instead of carrying a copy, and the one
+/// before it loses its entities as soon as the next migration is added.
+/// </param>
+internal sealed record MigrationDesignerSettings(int Whole, bool NewestFromSnapshot = false) {
     public const string WholeMetadataKey = "Elarion.MigrationDesigners.Whole";
+    public const string NewestFromSnapshotMetadataKey = "Elarion.MigrationDesigners.NewestFromSnapshot";
     public const int MinimumWhole = 2;
 
     /// <summary>
     /// Reads the settings the package's build targets wrote into the referencing assembly as assembly metadata
-    /// (MSBuild property <c>ElarionWholeMigrationDesigners</c>). <c>dotnet ef</c> has loaded that assembly, the
-    /// startup project's, by the time a migration is saved; it is not the entry assembly, hence the search.
+    /// (MSBuild properties <c>ElarionWholeMigrationDesigners</c> and
+    /// <c>ElarionNewestMigrationDesignerFromSnapshot</c>). <c>dotnet ef</c> has loaded that assembly, the startup
+    /// project's, by the time a migration is saved; it is not the entry assembly, hence the search.
     /// </summary>
-    public static MigrationDesignerSettings Read()
-        => FromMetadata(AppDomain.CurrentDomain.GetAssemblies()
+    public static MigrationDesignerSettings Read() {
+        var metadata = AppDomain.CurrentDomain.GetAssemblies()
             .Where(assembly => !assembly.IsDynamic)
             .SelectMany(assembly => assembly.GetCustomAttributes<AssemblyMetadataAttribute>())
-            .FirstOrDefault(metadata => metadata.Key == WholeMetadataKey)?.Value);
+            .ToList();
+        return FromMetadata(
+            metadata.FirstOrDefault(entry => entry.Key == WholeMetadataKey)?.Value,
+            metadata.FirstOrDefault(entry => entry.Key == NewestFromSnapshotMetadataKey)?.Value);
+    }
 
-    public static MigrationDesignerSettings FromMetadata(string? whole)
-        => new(int.TryParse(whole, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
-            ? Math.Max(parsed, MinimumWhole)
-            : MinimumWhole);
+    public static MigrationDesignerSettings FromMetadata(string? whole, string? newestFromSnapshot = null)
+        => new(
+            int.TryParse(whole, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+                ? Math.Max(parsed, MinimumWhole)
+                : MinimumWhole,
+            string.Equals(newestFromSnapshot, "true", StringComparison.OrdinalIgnoreCase));
 }
