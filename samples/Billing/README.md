@@ -139,7 +139,7 @@ when a handler's request/response shape changes:
 # 1. Re-export the schema from the built host
 dotnet build samples/Billing/Billing.Api
 dotnet run --project src/Elarion.AspNetCore.SchemaGeneration.Tool -- \
-  --assembly samples/Billing/Billing.Api/bin/Debug/net10.0/Billing.Api.dll \
+  --assembly samples/Billing/Billing.Api/bin/Debug/net11.0/Billing.Api.dll \
   --output samples/Billing/rpc-schema.json
 
 # 2. Regenerate the typed client

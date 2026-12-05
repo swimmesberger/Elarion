@@ -27,13 +27,14 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   appropriate public package directly.
 - Generator implementation projects are bundled implementation details, not independently selectable
   packages. Do not reconstruct a second package catalog here.
-- Runtime packages build for `net10.0` (LTS) and `net11.0` (`Directory.Build.props`); `*.Generators` projects stay
-  `netstandard2.0`. Packages on the .NET release train resolve to the major of the framework being built
-  (`Directory.Packages.props`); the EF Core stack stays on 10.x for both until the Npgsql EF Core 11 provider ships.
-  Bridge an API difference between the majors with `#if NET11_0_OR_GREATER` in the package, and, for generated
-  code, by having the generator detect which shape the compilation references (as `ValidationResolverGenerator`
-  does) — generated code compiles against the consumer's framework, not ours. Keep the generators' Roslyn floor at
-  the oldest consumer SDK band, not at `global.json`.
+- Runtime packages build for `net11.0` only (`Directory.Build.props`, ADR-0136); `*.Generators` projects stay
+  `netstandard2.0`. Packages on the .NET release train are at the 11.x major (`Directory.Packages.props`); the EF
+  Core stack stays on 10.x until the Npgsql EF Core 11 provider ships. Do not reference a Microsoft.Extensions
+  abstractions package (dependency injection, logging, hosting, options, configuration): the framework provides
+  them, and the build fails with `NU1510`. There is one target framework, so no `#if` on a framework symbol and no
+  generator that probes which shape the compilation references. Generated code compiles against the consumer's
+  framework, which is `net11.0` or later. Keep the generators' Roslyn floor at the oldest consumer SDK band, not
+  at `global.json`.
 - Package-specific API shape, dependencies, supported providers, and typical references belong in the
   package reference. Read the relevant capability page before adding actors, connections, blobs, devices,
   migrations, a transport, or frontend tooling.

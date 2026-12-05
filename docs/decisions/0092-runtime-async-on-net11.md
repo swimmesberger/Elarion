@@ -6,7 +6,8 @@ status: stable
 ---
 # ADR-0092: The net11 build compiles with runtime async
 
-- Status: Accepted
+- Status: Accepted (the `net10.0` build it keeps unchanged is removed by
+  [ADR-0136](0136-runtime-packages-target-the-current-dotnet-release-only.md))
 - Date: 2026-11-13
 - Related: [ADR-0066](0066-low-allocation-connection-dispatch.md) (the pooled `ValueTask` state machines the net10 build keeps), [ADR-0042](0042-in-memory-actors.md) (the actor call path measured below),
   [ADR-0027](0027-declarative-request-validation.md) (the .NET 11 multi-targeting this builds on)

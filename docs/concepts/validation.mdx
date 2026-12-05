@@ -241,10 +241,9 @@ graph carries validation attributes. Two consequences:
 
 ### On .NET 11
 
-Behavior is the same on both target frameworks; the plumbing differs. `Microsoft.Extensions.Validation` 11 no
-longer exposes the walker that runs the attributes (its own generator compiles that walker into each application),
-so the `net11.0` build of `Elarion.Validation` carries the same walker, and the generated resolvers bind to it. The
-.NET 11 walker also runs `AsyncValidationAttribute`s (after every synchronous attribute of the member passed) and
+`Microsoft.Extensions.Validation` 11 does not expose the walker that runs the attributes (its own generator
+compiles that walker into each application), so `Elarion.Validation` carries the same walker, and the generated
+resolvers bind to it. The walker also runs `AsyncValidationAttribute`s (after every synchronous attribute of the member passed) and
 `IAsyncValidatableObject`. Both still run in the validation decorator, **before the transaction** — see the next
 section for what that rules out.
 

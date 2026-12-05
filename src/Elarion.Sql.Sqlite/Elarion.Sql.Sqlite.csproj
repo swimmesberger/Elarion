@@ -16,8 +16,6 @@
          known-vulnerable e_sqlite3 (NU1903). The 3.x bundle also supplies the native library the driver
          needs, so referencing it explicitly is the recommended pattern. -->
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3"/>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions"/>
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions"/>
   </ItemGroup>
 
   <ItemGroup>

@@ -31,6 +31,12 @@ minor releases may include breaking changes.
   [Services](https://elarion.wimmesberger.dev/docs/concepts/services#kernel-services).
 
 ### Changed
+- **BREAKING: the packages target `net11.0` only** (ADR-0136). The `net10.0` assets are gone, so an application
+  moves to .NET 11 before it takes this version; .NET 10 and .NET 11 end support on the same day (2028-11-14).
+  One framework means one behaviour: validation, the OpenAPI document (3.2 by default) and the async model no
+  longer differ by target, and every published build is the build the tests ran. `Elarion.AspNetCore.SchemaGeneration`
+  ships one tool build (`tools/net11.0/`). The packages no longer depend on the Microsoft.Extensions abstractions
+  packages, which .NET 11 provides.
 - **`ELSG021` warns about a `[Service]` that nothing registers**: a class under no `[AppModule]` in an assembly
   that declares no `[GenerateKernelServiceRegistration]` method. Such a service was silently left out of DI before;
   with warnings as errors the build now fails until the method is declared (or the warning suppressed where the

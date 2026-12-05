@@ -30,7 +30,7 @@ body:
     attributes:
       label: Version
       description: Package version (and .NET SDK version, if relevant).
-      placeholder: "e.g. 0.1.0-preview.x, .NET 10.0.103"
+      placeholder: "e.g. 0.5.1, .NET 11.0.100"
     validations:
       required: true
   - type: textarea

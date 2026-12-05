@@ -375,9 +375,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   validator — on .NET 11 that includes `AsyncValidationAttribute` and `IAsyncValidatableObject`: they run in
   Elarion's validation decorator, before the transaction, so a uniqueness or existence check there is a race
   (`ELVAL003`).
-- **C# 15 (net11 projects only).** Unions (`union Pet(Cat, Dog)`), `closed` classes, `[with(...), ..]`
+- **C# 15.** Unions (`union Pet(Cat, Dog)`), `closed` classes, `[with(...), ..]`
   collection arguments, extension indexers, and labeled `break`/`continue` are newer than most training data;
-  they exist only when the project targets `net11.0` (C# 14 on `net10.0`). Use `closed` records and unions for
+  an application on Elarion targets `net11.0`, so they are available. Use `closed` records and unions for
   domain logic and actor state — prefer a `null` arm over `_` when switching on a union, since a `default` union
   holds `null`. Do not use a union as a handler's return type instead of `Result<T>`. Union-typed DTO properties are
   supported (schema `anyOf`, TypeScript/Zod unions, validation of the active case), but a union with two or more

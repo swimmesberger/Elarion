@@ -1,4 +1,3 @@
-#if NET11_0_OR_GREATER
 // Adapted from the Microsoft.Extensions.Validation 11.0.0 source-generator templates (dotnet/aspnetcore,
 // src/Validation), Copyright (c) .NET Foundation and Contributors, licensed under the MIT License — see
 // THIRD-PARTY-NOTICES.md. Differences from the template: the display name is a constructor string (Elarion's
@@ -223,4 +222,3 @@ public abstract class ValidatablePropertyInfo : ValidatableInfo, IValidatablePro
         });
     }
 }
-#endif

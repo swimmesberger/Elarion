@@ -92,10 +92,8 @@ public sealed class ValidationResolverGeneratorTests {
 
         var generated = GetGenerated(Run(source), "AppValidatableInfoResolver.g.cs");
 
-        // The test compilation references the Elarion.Validation build of the running framework, so each target
-        // framework pins its own shape: Microsoft.Extensions.Validation 11 no longer exposes the walker base
-        // classes, and the net11 build of Elarion.Validation carries them instead (ADR-0027).
-#if NET11_0_OR_GREATER
+        // Microsoft.Extensions.Validation 11 does not expose the walker base classes; Elarion.Validation carries
+        // them instead (ADR-0027).
         generated.Should().Contain(
             "private sealed class ElarionValidatableTypeInfo : global::Elarion.Validation.Metadata.ValidatableTypeInfo");
         generated.Should().Contain(
@@ -104,18 +102,11 @@ public sealed class ValidationResolverGeneratorTests {
         generated.Should().Contain(
             "out global::Microsoft.Extensions.Validation.IValidatableParameterInfo? validatableInfo)");
         generated.Should().NotContain("global::Microsoft.Extensions.Validation.ValidatableTypeInfo");
-#else
-        generated.Should().Contain(
-            "private sealed class ElarionValidatableTypeInfo : global::Microsoft.Extensions.Validation.ValidatableTypeInfo");
-        generated.Should().Contain("out global::Microsoft.Extensions.Validation.IValidatableInfo? validatableInfo)");
-        generated.Should().NotContain("Elarion.Validation.Metadata");
-#endif
 
         AssertGeneratedOutputCompiles(source);
         Run(source).Diagnostics.Should().NotContain(diagnostic => diagnostic.Id == "ELVAL003");
     }
 
-#if NET11_0_OR_GREATER
     [Fact]
     public void UnionProperty_RegistersEveryCaseType_ButNotTheUnion() {
         // The shape the compiler lowers `union Lookup(Found, Missing)` to (the test compiler predates the keyword):
@@ -223,7 +214,6 @@ public sealed class ValidationResolverGeneratorTests {
             .Should().Contain("new global::Sample.App.EmailAvailableAttribute(),");
         AssertGeneratedOutputCompiles(source);
     }
-#endif
 
     [Fact]
     public void AllowedValuesRequest_EmitsConstantConstructedEnumAttribute() {

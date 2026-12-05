@@ -6,10 +6,10 @@
     <PackageVersion Include="Aspire.Hosting.AppHost" Version="13.6.5"/>
     <PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.6.5"/>
     <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="13.6.5"/>
-    <!-- Transitive security pins (GHSA-qhrr-8q5h-9q3h, GHSA-846f-f764-76mx): Aspire.Hosting 13.5.x pulls MessagePack 2.5.302 and
-         BenchmarkDotNet 0.15.x pulls System.Security.Cryptography.Pkcs 9.0.4. Samples/benchmarks only; drop once upstream catches up. -->
+    <!-- Transitive security pin (GHSA-qhrr-8q5h-9q3h): Aspire.Hosting 13.5.x pulls MessagePack 2.5.302. Samples
+         only; drop once upstream catches up. The pin of System.Security.Cryptography.Pkcs for the benchmarks
+         (GHSA-846f-f764-76mx) went with net10.0: on net11.0 the framework provides the package (NU1510). -->
     <PackageVersion Include="MessagePack" Version="2.5.307"/>
-    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.15"/>
     <PackageVersion Include="AwesomeAssertions" Version="9.6.0"/>
     <!-- tests/Elarion.Benchmarks only. A preview: 0.15.x does not recognize net11.0 (the runtime async comparison
          runs on it); return to a stable release once one supports .NET 11. -->
@@ -67,38 +67,10 @@
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.16.0"/>
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3"/>
   </ItemGroup>
-  <!-- Packages that ship on the .NET release train resolve to the major of the target framework being built
-       (Directory.Build.props builds every runtime package for net10.0 and net11.0). Matching majors keep a net11
-       consumer from receiving assets compiled against the .NET 10 surface — in particular Microsoft.OpenApi (2.x on
-       net10, 3.x on net11, where Microsoft.AspNetCore.OpenApi 11 requires it) and the Microsoft.Extensions.Validation
-       surface the generated validation resolvers compile against. On net11 the Microsoft.Extensions abstractions are
-       part of the shared framework, so those references are pruned there (no NU1510 while net10 is also targeted). -->
-  <ItemGroup Condition="'$(TargetFramework)' != 'net11.0'">
-    <!-- Keep Microsoft.OpenApi at or above Microsoft.AspNetCore.OpenApi's floor (10.0.15 requires [2.13.0, 3.0.0); GHSA-v5pm-xwqc-g5wc is fixed in 2.7.5).
-         Stay on the 2.x line here: Microsoft.AspNetCore.OpenApi 10's XML-comment source generator assigns
-         IOpenApiMediaType.Example, which 3.x made read-only (CS0200). -->
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.AspNetCore.DataProtection" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.OpenApi" Version="2.13.0"/>
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.Caching.Hybrid" Version="10.11.0"/>
-    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.15"/>
-    <PackageVersion Include="Microsoft.Extensions.Resilience" Version="10.11.0"/>
-    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.0"/>
-    <PackageVersion Include="Microsoft.Extensions.Validation" Version="10.0.15"/>
-  </ItemGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+  <!-- Packages that ship on the .NET release train, at the major of the one target framework (net11.0,
+       ADR-0136). The Microsoft.Extensions abstractions (dependency injection, logging, hosting, options,
+       configuration) are part of the framework there, so no project references them as packages. -->
+  <ItemGroup>
     <!-- Microsoft.AspNetCore.OpenApi 11 requires Microsoft.OpenApi [3.11.0, 4.0.0). -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection" Version="11.0.0"/>
@@ -108,15 +80,10 @@
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Caching.Hybrid" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.0"/>
-    <PackageVersion Include="Microsoft.Extensions.Options" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Resilience" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.0"/>
     <PackageVersion Include="Microsoft.Extensions.Validation" Version="11.0.0"/>

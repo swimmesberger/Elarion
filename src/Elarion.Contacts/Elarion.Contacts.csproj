@@ -14,8 +14,6 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Configuration.Binder"/>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions"/>
-    <PackageReference Include="Microsoft.Extensions.Options"/>
   </ItemGroup>
 
   <!-- The content-line layer shared with Elarion.Calendars (ADR-0110, decision 2): internal, compiled into both. -->

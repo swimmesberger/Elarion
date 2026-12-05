@@ -81,7 +81,8 @@ gets fixed.
   [ADR-0081](decisions/0081-one-migration-plan.md)).
 - Canonical JSON is one framework-owned configuration, so framework subsystems never collide with the host's
   JSON options ([ADR-0023](decisions/0023-canonical-json-serialization.md)).
-- Runtime packages build for `net10.0` and `net11.0`; the `net11.0` build compiles with runtime async
+- Runtime packages build for `net11.0` only
+  ([ADR-0136](decisions/0136-runtime-packages-target-the-current-dotnet-release-only.md)) and compile with runtime async
   ([ADR-0092](decisions/0092-runtime-async-on-net11.md)).
 
 ## Sources
