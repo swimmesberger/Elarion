@@ -83,6 +83,12 @@ jobs, and event consumers, and gate all of it per module (`Modules:{Name}:Enable
 "isn't found" at runtime, the cause is its namespace not being under a module, the module being
 disabled, or a build diagnostic you skipped — never a missing `AddScoped`.
 
+A `[Service]` that two modules share lives under no module (inside one it is module-internal,
+`ELMOD002`): it is a kernel service. Do not hand-register it; declare once per assembly
+`[GenerateKernelServiceRegistration] public static partial IServiceCollection AddKernelServices(this IServiceCollection services);`
+and call it from the host. It registers every `[Service]` of the assembly under no module, never gated;
+without it the build warns `ELSG021` for each such service.
+
 For module-less infrastructure seams (N implementations of one contract composed into a dispatch
 table at boot — packet bindings, codec catalogs, pipeline stages), don't wrap them in a fake module:
 author a `static partial IServiceCollection AddMyBindings(this IServiceCollection services);`

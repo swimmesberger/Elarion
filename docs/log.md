@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-05
+
+* **Creation**: [ADR-0134](decisions/0134-the-host-registers-the-kernel-services-with-one-generated-method.md), kernel-service registration, and the glossary term kernel service
+
 ## 2026-12-02
 
 * **Update**: the [Rules](concepts/rules.mdx) page now shows a rule that reads another set through the QuerySets placeholders of [ADR-0131](decisions/0131-a-rule-names-a-set-of-the-queried-store-without-holding-it.md), and says why a subquery named several times cannot be bound once inside a predicate.

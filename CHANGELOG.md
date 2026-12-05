@@ -8,6 +8,20 @@ minor releases may include breaking changes.
 
 ## [Unreleased]
 
+### Added
+- **Kernel services: `[GenerateKernelServiceRegistration]`** (`Elarion.Abstractions`, ADR-0134). A `[Service]` class
+  under no `[AppModule]` is a kernel service; declare one `static partial IServiceCollection
+  AddKernelServices(this IServiceCollection services)` per assembly with the attribute, call it from the host, and the
+  generator registers every kernel service of the assembly with its scope, contracts and hosted-service forwarder,
+  never gated on a module. A service shared by two modules no longer needs a hand-written registration. See
+  [Services](https://elarion.wimmesberger.dev/docs/concepts/services#kernel-services).
+
+### Changed
+- **`ELSG021` warns about a `[Service]` that nothing registers**: a class under no `[AppModule]` in an assembly
+  that declares no `[GenerateKernelServiceRegistration]` method. Such a service was silently left out of DI before;
+  with warnings as errors the build now fails until the method is declared (or the warning suppressed where the
+  class is registered by hand). `ELSG022` and `ELSG023` reject a wrongly shaped or a second method.
+
 ## [0.5.1] - 2026-12-03
 
 ### Added

@@ -446,6 +446,9 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
                      [System.AttributeUsage(System.AttributeTargets.Assembly)]
                      public sealed class UseElarionAttribute : System.Attribute;
 
+                     [System.AttributeUsage(System.AttributeTargets.Method)]
+                     public sealed class GenerateKernelServiceRegistrationAttribute : System.Attribute;
+
                      [System.AttributeUsage(System.AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
                      public sealed class ServiceAttribute : System.Attribute {
                          public ServiceAttribute(params System.Type[] serviceTypes) {
@@ -494,6 +497,263 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
             "ServicesCombined");
     }
 
+    private const string KernelServicesDeclaration =
+        """
+        namespace Sample.Composition {
+            public static partial class KernelServices {
+                [Elarion.Abstractions.GenerateKernelServiceRegistration]
+                public static partial Microsoft.Extensions.DependencyInjection.IServiceCollection AddKernelServices(
+                    this Microsoft.Extensions.DependencyInjection.IServiceCollection services);
+            }
+        }
+        """;
+
+    [Fact]
+    public void KernelServices_ServiceOutsideEveryModule_IsRegisteredByTheDeclaredMethod_AndOnlyThere() {
+        var source = CreateSource(
+            """
+            namespace Sample.Modules.Billing {
+                [Elarion.Abstractions.Modules.AppModule("Billing")]
+                public static partial class BillingModule {
+                }
+            }
+
+            namespace Sample.Modules.Billing.Services {
+                [Elarion.Abstractions.Service]
+                public sealed class InvoiceService {
+                }
+            }
+
+            namespace Sample.Shared {
+                public interface IClock {
+                }
+
+                [Elarion.Abstractions.Service(Scope = Elarion.Abstractions.ServiceScope.Singleton)]
+                internal sealed class SystemClock : IClock {
+                }
+            }
+            """ + KernelServicesDeclaration);
+
+        var result = Generate(source);
+        var kernel = GetGeneratedSource(result, "Sample_Composition_KernelServices_AddKernelServices.KernelServices.g.cs");
+        var module = GetGeneratedSource(result, "BillingServiceExtensions.g.cs");
+
+        kernel.Should().Contain("public static partial IServiceCollection AddKernelServices(this IServiceCollection services)");
+        kernel.Should().Contain("global::Sample.Shared.SystemClockServiceRegistration.AddSystemClockService(services);");
+        kernel.Should().NotContain("InvoiceService", "a module's service is registered by its module, never twice");
+        module.Should().Contain("InvoiceServiceServiceRegistration.AddInvoiceServiceService(services);");
+        module.Should().NotContain("SystemClock");
+        result.Diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void KernelServices_RegistrationHonoursScopeContractsAndHostedServices() {
+        var source = CreateSource(
+            """
+            namespace Sample.Shared {
+                public interface IFirst {
+                }
+
+                public interface ISecond {
+                }
+
+                public interface IQueueRunner {
+                }
+
+                [Elarion.Abstractions.Service(typeof(IFirst), Scope = Elarion.Abstractions.ServiceScope.Transient)]
+                public sealed class PinnedService : IFirst, ISecond {
+                }
+
+                [Elarion.Abstractions.Service(typeof(IQueueRunner), Scope = Elarion.Abstractions.ServiceScope.Singleton)]
+                public sealed class QueueWorker : Microsoft.Extensions.Hosting.BackgroundService, IQueueRunner {
+                    protected override System.Threading.Tasks.Task ExecuteAsync(System.Threading.CancellationToken stoppingToken) =>
+                        System.Threading.Tasks.Task.CompletedTask;
+                }
+            }
+            """ + KernelServicesDeclaration);
+
+        var result = Generate(source);
+        var kernel = GetGeneratedSource(result, "Sample_Composition_KernelServices_AddKernelServices.KernelServices.g.cs");
+        var pinned = GetGeneratedSource(result, "Sample_Shared_PinnedService.g.cs");
+        var worker = GetGeneratedSource(result, "Sample_Shared_QueueWorker.g.cs");
+
+        kernel.Should().Contain("global::Sample.Shared.PinnedServiceServiceRegistration.AddPinnedServiceService(services);");
+        kernel.Should().Contain("global::Sample.Shared.QueueWorkerServiceRegistration.AddQueueWorkerService(services);");
+        pinned.Should().Contain("typeof(global::Sample.Shared.IFirst)");
+        pinned.Should().Contain("ServiceLifetime.Transient");
+        pinned.Should().NotContain("ISecond");
+        worker.Should().Contain("typeof(global::Microsoft.Extensions.Hosting.IHostedService)");
+        worker.Should().Contain("GetRequiredService<global::Sample.Shared.IQueueRunner>()");
+    }
+
+    [Fact]
+    public void KernelServices_ScopedHostedService_ReportsTheServiceDiagnostic_AndIsNotRegistered() {
+        var source = CreateSource(
+            """
+            namespace Sample.Shared {
+                [Elarion.Abstractions.Service]
+                public sealed class QueueWorker : Microsoft.Extensions.Hosting.BackgroundService {
+                    protected override System.Threading.Tasks.Task ExecuteAsync(System.Threading.CancellationToken stoppingToken) =>
+                        System.Threading.Tasks.Task.CompletedTask;
+                }
+            }
+            """ + KernelServicesDeclaration);
+
+        var result = Generate(source);
+        var kernel = GetGeneratedSource(result, "Sample_Composition_KernelServices_AddKernelServices.KernelServices.g.cs");
+
+        result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSG001");
+        kernel.Should().NotContain("QueueWorker");
+    }
+
+    [Fact]
+    public void KernelServices_WorkWithoutTheAssemblyTrigger() {
+        var source = CreateSource(
+            """
+            namespace Sample.Shared {
+                [Elarion.Abstractions.Service]
+                public sealed class Clock {
+                }
+            }
+            """ + KernelServicesDeclaration,
+            assemblyTrigger: string.Empty);
+
+        var result = Generate(source);
+        var kernel = GetGeneratedSource(result, "Sample_Composition_KernelServices_AddKernelServices.KernelServices.g.cs");
+
+        kernel.Should().Contain("global::Sample.Shared.ClockServiceRegistration.AddClockService(services);");
+        GetGeneratedSource(result, "Sample_Shared_Clock.g.cs").Should().Contain("typeof(global::Sample.Shared.Clock)");
+    }
+
+    [Fact]
+    public void KernelServices_NoServices_ImplementsTheMethodEmpty() {
+        var result = Generate(CreateSource(KernelServicesDeclaration));
+        var kernel = GetGeneratedSource(result, "Sample_Composition_KernelServices_AddKernelServices.KernelServices.g.cs");
+
+        kernel.Should().Contain("return services;");
+        result.Diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void KernelServices_NoDeclaredMethod_WarnsForEveryServiceOutsideEveryModule() {
+        var source = CreateSource(
+            """
+            namespace Sample.Modules.Billing {
+                [Elarion.Abstractions.Modules.AppModule("Billing")]
+                public static partial class BillingModule {
+                }
+
+                [Elarion.Abstractions.Service]
+                public sealed class InvoiceService {
+                }
+            }
+
+            namespace Sample.Shared {
+                [Elarion.Abstractions.Service]
+                public sealed class Clock {
+                }
+            }
+            """);
+
+        var result = Generate(source);
+
+        var warning = result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSG021").Subject;
+        warning.Severity.Should().Be(DiagnosticSeverity.Warning);
+        warning.GetMessage().Should().Contain("global::Sample.Shared.Clock");
+        var line = warning.Location.GetLineSpan().StartLinePosition.Line;
+        source.Split('\n')[line].Should().Contain("class Clock", "the warning points at the service's declaration");
+    }
+
+    [Fact]
+    public void KernelServices_NoTriggerAndNoMethod_ReportNothing() {
+        var source = CreateSource(
+            """
+            namespace Sample.Shared {
+                [Elarion.Abstractions.Service]
+                public sealed class Clock {
+                }
+            }
+            """,
+            assemblyTrigger: string.Empty);
+
+        Generate(source).Diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void KernelServices_InvalidMethodShape_ReportsTheShapeError_AndNoUnregisteredWarning() {
+        var source = CreateSource(
+            """
+            namespace Sample.Shared {
+                [Elarion.Abstractions.Service]
+                public sealed class Clock {
+                }
+            }
+
+            namespace Sample.Composition {
+                public static partial class KernelServices {
+                    [Elarion.Abstractions.GenerateKernelServiceRegistration]
+                    public static void AddKernelServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection services) {
+                    }
+                }
+            }
+            """);
+
+        var result = Generate(source);
+
+        result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSG022" && d.Severity == DiagnosticSeverity.Error);
+        result.Diagnostics.Should().NotContain(d => d.Id == "ELSG021");
+    }
+
+    [Fact]
+    public void KernelServices_SecondMethod_IsAnError_AndImplementedEmpty() {
+        var source = CreateSource(
+            """
+            namespace Sample.Shared {
+                [Elarion.Abstractions.Service]
+                public sealed class Clock {
+                }
+            }
+
+            namespace Sample.Composition {
+                public static partial class MoreKernelServices {
+                    [Elarion.Abstractions.GenerateKernelServiceRegistration]
+                    public static partial Microsoft.Extensions.DependencyInjection.IServiceCollection AddMoreKernelServices(
+                        this Microsoft.Extensions.DependencyInjection.IServiceCollection services);
+                }
+            }
+            """ + KernelServicesDeclaration);
+
+        var result = Generate(source);
+        var first = GetGeneratedSource(result, "Sample_Composition_KernelServices_AddKernelServices.KernelServices.g.cs");
+        var second = GetGeneratedSource(
+            result,
+            "Sample_Composition_MoreKernelServices_AddMoreKernelServices.KernelServices.g.cs");
+
+        result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSG023" && d.Severity == DiagnosticSeverity.Error);
+        // The first declaration by file position registers; the source above puts MoreKernelServices first.
+        second.Should().Contain("AddClockService(services);");
+        first.Should().NotContain("AddClockService");
+    }
+
+    [Fact]
+    public void KernelServices_IrrelevantEdit_ReusesPipeline() {
+        var source = CreateSource(
+            """
+            namespace Sample.Shared {
+                [Elarion.Abstractions.Service]
+                public sealed class Clock {
+                }
+            }
+            """ + KernelServicesDeclaration);
+
+        GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
+            new ModuleServiceRegistrationGenerator(),
+            source,
+            "Services",
+            "KernelServiceRegistrations",
+            "ServicesCombined");
+    }
+
     private static GeneratorDriverRunResult Generate(
         string source,
         bool assertGeneratedOutputCompiles = true) {
@@ -505,8 +765,10 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
             CreateMetadataReferences(),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
+        // CS8795 (partial method lacks an implementation) is expected pre-generation: the generator supplies the
+        // implementation part of a [GenerateKernelServiceRegistration] method.
         compilation.GetDiagnostics()
-            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Id != "CS8795")
             .Should().BeEmpty();
 
         // The ConfigureDefaultServices skeleton ships in the same generator assembly and supplies the partial-method
@@ -522,7 +784,7 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
 
         var nonGeneratorDiagnostics = generatorDiagnostics.Concat(result.Diagnostics)
             .Where(d => d.Severity == DiagnosticSeverity.Error &&
-                        d.Id is not "ELSG001" and not "ELSG002" and not "ELSG003");
+                        d.Id is not "ELSG001" and not "ELSG002" and not "ELSG003" and not "ELSG022" and not "ELSG023");
         nonGeneratorDiagnostics.Should().BeEmpty();
 
         if (assertGeneratedOutputCompiles)
