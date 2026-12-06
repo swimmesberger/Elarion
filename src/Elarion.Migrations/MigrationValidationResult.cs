@@ -5,6 +5,12 @@ public sealed record MigrationValidationError {
     /// <summary>The step (name, file name or resource name) the problem concerns, when attributable to one.</summary>
     public string? StepName { get; init; }
 
+    /// <summary>
+    /// The <see cref="MigrationStream"/> the problem concerns, or <see langword="null"/> for the application's stream
+    /// and for a problem of no stream in particular (ADR-0143).
+    /// </summary>
+    public string? Stream { get; init; }
+
     /// <summary>What is wrong and how to resolve it.</summary>
     public required string Message { get; init; }
 }
@@ -18,7 +24,10 @@ public sealed record MigrationValidationResult {
     /// </summary>
     public required IReadOnlyList<MigrationValidationError> Errors { get; init; }
 
-    /// <summary>The steps a <see cref="IMigrationRunner.MigrateAsync"/> would apply, in execution order.</summary>
+    /// <summary>
+    /// The steps a <see cref="IMigrationRunner.MigrateAsync"/> would apply, in execution order: stream by stream, each
+    /// stream's steps in its version order.
+    /// </summary>
     public required IReadOnlyList<MigrationStepInfo> Pending { get; init; }
 
     /// <summary>Whether <see cref="Errors"/> is empty.</summary>

@@ -102,6 +102,20 @@ minor releases may include breaking changes.
   `AddElarion` first fails, naming every module involved, when configuration switches off a module the host did not
   name switchable, or a module an enabled module depends on.
 
+- **Migration streams: a module that owns a schema migrates on its own** (`Elarion.Migrations`, ADR-0143, spec 0016).
+  `[AppModule("TimeTracking", Schema = "time_tracking")]` gives the module a migration stream: its own version
+  sequence and its own history, `time_tracking.elarion_schema_history` on PostgreSQL (the schema is created when
+  missing) and `time_tracking_elarion_schema_history` on SQLite, on the application's one connection under the
+  plan's one lock. The generated `AddElarion` registers the stream with the new `AddElarionMigrationStream`, outside
+  the module's switch, so a switched-off module's steps still run; its scripts are found under the module's
+  namespace and in its parts without an `AddScripts` call. Streams run in module dependency order, ties by name, the
+  application's own steps last; every stream is checked before any step runs, and a failure leaves the streams before
+  it complete. Baseline scripts, repeatable scripts, code steps, EF steps, validation and the pending list work per
+  stream; `MigrationStepInfo.Stream`, `MigrationValidationError.Stream` and `MigrationFailedStateException.Stream`
+  name it. `MigrationOptions.AddStream` and `MigrationStream` declare a stream by hand. Nothing changes for an
+  application until a module declares its schema. See
+  [Migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-migration-streams).
+
 ### Changed
 - **BREAKING: the SQL session is the unit of work; the unit of work per `DbContext` is gone** (ADR-0142, spec 0015).
   `AddElarionUnitOfWork<TDbContext>()`, `EfUnitOfWork<TDbContext>`, `AddElarionSqlUnitOfWork()`,
@@ -119,6 +133,14 @@ minor releases may include breaking changes.
 - **BREAKING: `ConfigureEntities` is renamed `ConfigureElarion`** (`Elarion.EntityFrameworkCore`): call
   `ConfigureElarion(modelBuilder)` from `OnModelCreating`. A context that called `modelBuilder.UseElarion{Feature}()`
   for a feature may put `[GenerateElarion{Feature}]` on the context instead; use one or the other, not both.
+- **BREAKING: `BaselineAsync` and `ResolveFailedAsync` take an optional `stream`** before the cancellation token
+  (ADR-0143); `null` is the application's stream. A call that passed the token by position names it:
+  `BaselineAsync("…", "…", cancellationToken: ct)`, `ResolveFailedAsync("…", ResolveAction.Retry, cancellationToken: ct)`.
+- **BREAKING: the migration provider seam asks for a history by location** (ADR-0143). `IMigrationSession` loses
+  its history methods (`EnsureHistoryTableAsync`, `HistoryTableExistsAsync`, `LoadHistoryAsync`, `InsertHistoryRowAsync`,
+  `DeleteHistoryRowAsync`, `MarkHistoryRowAppliedAsync`) and gains `GetHistory(MigrationHistoryLocation)`,
+  which returns an `IMigrationHistory`; a provider outside the framework moves its history code there. The
+  `MigrationRunner` constructor takes the registered streams as an optional last parameter.
 - **BREAKING: a concurrency failure is no longer an unexpected error** (ADR-0138). A stale row, a serialization
   failure, a deadlock or a lock timeout in a command was an exception answered `internal` (HTTP 500, JSON-RPC
   `-32603`); it is now a `Conflict` (HTTP 409, JSON-RPC `-32002`) with one of the `concurrency.*` codes. A client that

@@ -16,7 +16,7 @@ namespace Elarion.Sql.PostgreSql;
 internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
     private readonly NpgsqlConnection _connection;
     private readonly IAsyncDisposable _lifetime;
-    private readonly SchemaHistory _history;
+    private readonly string? _schema;
     private readonly int _commandTimeoutSeconds;
     private readonly bool _holdsLock;
     private readonly long _advisoryLockKey;
@@ -27,7 +27,6 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         NpgsqlConnection connection,
         IAsyncDisposable lifetime,
         string? schema,
-        string historyTableName,
         int commandTimeoutSeconds,
         bool holdsLock,
         long advisoryLockKey,
@@ -40,21 +39,18 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         _advisoryLockKey = advisoryLockKey;
         _lockTimeoutSeconds = lockTimeoutSeconds;
         _logger = logger;
-        _history = new SchemaHistory(connection, schema, historyTableName, commandTimeoutSeconds);
+        _schema = schema;
     }
 
     public DbConnection Connection => _connection;
 
-    public Task EnsureHistoryTableAsync(CancellationToken cancellationToken) {
-        return _history.EnsureTableAsync(cancellationToken);
-    }
-
-    public Task<bool> HistoryTableExistsAsync(CancellationToken cancellationToken) {
-        return _history.TableExistsAsync(cancellationToken);
-    }
-
-    public Task<IReadOnlyList<AppliedMigrationRow>> LoadHistoryAsync(CancellationToken cancellationToken) {
-        return _history.LoadAsync(cancellationToken);
+    /// <summary>
+    /// The application's stream keeps its history in the schema of the connection's search path; a module's stream
+    /// in the schema it names, which the history creates when missing (ADR-0143).
+    /// </summary>
+    public IMigrationHistory GetHistory(MigrationHistoryLocation location) {
+        return new SchemaHistory(_connection, location.Schema ?? _schema, location.Schema is not null,
+            location.TableName, _commandTimeoutSeconds);
     }
 
     public async Task ExecuteSqlAsync(string sql, DbTransaction? transaction, CancellationToken cancellationToken) {
@@ -92,19 +88,6 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
     // Exactly pg_dump's line: CREATE SCHEMA, one (possibly quoted) name, a semicolon. Anything else is left alone.
     [GeneratedRegex("""^CREATE SCHEMA ("(?:[^"]|"")+"|[^\s;"]+);$""", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex PgDumpCreateSchema();
-
-    public Task InsertHistoryRowAsync(MigrationHistoryRecord historyRow, DbTransaction? transaction,
-        CancellationToken cancellationToken) {
-        return _history.InsertAsync(historyRow, transaction, cancellationToken);
-    }
-
-    public Task DeleteHistoryRowAsync(int installedRank, CancellationToken cancellationToken) {
-        return _history.DeleteAsync(installedRank, cancellationToken);
-    }
-
-    public Task MarkHistoryRowAppliedAsync(int installedRank, string? checksum, CancellationToken cancellationToken) {
-        return _history.MarkAppliedAsync(installedRank, checksum, cancellationToken);
-    }
 
     public async ValueTask DisposeAsync() {
         if (_holdsLock) await ReleaseLockAsync();

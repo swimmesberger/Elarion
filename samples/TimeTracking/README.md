@@ -2,11 +2,13 @@
 
 The module model of [ADR-0140](../../docs/decisions/0140-the-module-model.md) end to end: a module split into a
 contract, an implementation and a provider part, a second module that depends on it through the contract, and a host
-that composes them with nothing but project references.
+that composes them with nothing but project references. The module keeps its tables in a schema of its own and brings
+its migrations as a stream of their own ([ADR-0143](../../docs/decisions/0143-module-migration-streams.md)).
 
 ```
 TimeTracking.Contract   [assembly: ModuleContracts("TimeTracking")]   ITimesheet, the request and response types
-TimeTracking            [AppModule("TimeTracking")]                   the timesheet store and RecordTime, internal
+TimeTracking            [AppModule("TimeTracking", Schema = "time_tracking")]
+                                                                      the timesheet store, RecordTime, Migrations/
 TimeTracking.Csv        [assembly: ModulePart("TimeTracking")]        the CSV export, internal
 Payroll                 [AppModule("Payroll")]                        GetPayslip, which injects ITimesheet
 TimeTracking.Api        [assembly: SwitchableModules("Payroll", "TimeTracking")]
@@ -22,15 +24,25 @@ TimeTracking.Api        [assembly: SwitchableModules("Payroll", "TimeTracking")]
   inject a contract nobody registered. A module the host does not name is always on.
 - **One export.** In `TimeTracking` and `TimeTracking.Csv` only the module class is public; a public type there is
   reported (`ELMOD011`). Payroll is a module in one assembly and keeps the single-project rules.
+- **A migration stream.** TimeTracking declares its schema, so its `Migrations/V1__create_time_entries.sql` is version 1
+  of the module's own stream, recorded in `time_tracking.elarion_schema_history`, apart from the application's
+  `elarion_schema_history`. The host calls `AddElarionMigrations()` without naming a script: the generated
+  `AddElarion` registers the module's stream. It does so outside the module's switch: a switched-off module keeps its
+  tables, and its migrations still run.
 
 ## Run it
 
+The host needs a PostgreSQL database; on start it creates the `time_tracking` schema and runs the module's stream.
+
 ```bash
-dotnet run --project samples/TimeTracking/TimeTracking.Api
+docker run -d --name time-tracking-db -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17-alpine
+ConnectionStrings__TimeTracking='Host=localhost;Username=postgres;Password=postgres' \
+  dotnet run --project samples/TimeTracking/TimeTracking.Api
 curl -X POST localhost:5000/time-entries -H 'content-type: application/json' \
   -d '{"person":"ada","project":"engine","hours":3}'
 curl localhost:5000/payslips/ada
 curl localhost:5000/time-entries/ada/csv
 ```
 
-`samples/TimeTracking/TimeTracking.Tests` runs the same requests in process, and the start check.
+`samples/TimeTracking/TimeTracking.Tests` runs the same requests in process against PostgreSQL in a container (the
+tests that need it skip without Docker), the start check, and the module's stream with the module switched on and off.

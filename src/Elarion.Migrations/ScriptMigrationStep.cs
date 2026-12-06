@@ -1,9 +1,17 @@
+using System.Reflection;
+
 namespace Elarion.Migrations;
 
 /// <summary>One discovered, parsed, and checksummed embedded SQL script, as a plan step.</summary>
 internal sealed class ScriptMigrationStep : MigrationStep {
     /// <summary>The full manifest resource name the script came from.</summary>
     public required string ResourceName { get; init; }
+
+    /// <summary>
+    /// The assembly the script is embedded in; with <see cref="ResourceName"/> it decides the script's stream
+    /// (ADR-0143). <see langword="null"/> only for a script built by hand in a test, which belongs to the application.
+    /// </summary>
+    public Assembly? SourceAssembly { get; init; }
 
     /// <summary>The script file name (the resource name's last segment), e.g. <c>V1__init.sql</c>.</summary>
     public required string ScriptName { get; init; }

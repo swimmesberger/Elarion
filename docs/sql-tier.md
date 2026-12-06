@@ -578,10 +578,10 @@ flag (2.9).
   reverse path: a `down` script that never ran is untested code, Rails itself calls data migrations hard to roll
   back, and `db reset` covers the development case. An earlier state of this page said that every tool has one;
   the [migration note](research/2026-12-06-schema-migration-workflows.md) corrected that. The author's call.
-- **The version of a module's step.** A module's steps join the application's one version space. Either they are
-  copied into the application with versions of its own, as Rails engines and Laravel packages do, which makes the
-  order visible and an upgrade of the module a command; or the module keeps its versions and the plan orders
-  them, which needs no command and lets two modules' versions interleave in ways nobody chose.
+- **The version of a module's step.** Decided in [ADR-0143](decisions/0143-module-migration-streams.md): neither
+  copied into the application with versions of its own, as Rails engines and Laravel packages do, nor interleaved
+  with the application's versions. A module that declares its schema has a migration stream of its own, with its
+  own versions and its history in its schema; the streams run in module dependency order, the application's last.
 - **Where the commands live.** In the application, as in Rails, Laravel and Django (`dotnet run -- db migrate`),
   the application is never searched for and code steps of the plan are at hand. The snapshot no longer stands
   in the way: `db snapshot` needs the scripts and a database and not the application (2.3), so it can be a tool

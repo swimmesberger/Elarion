@@ -140,7 +140,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         bool HasMapEndpoints,
         bool HasGetJsonTypeInfoResolver,
         bool HasConfigureEndpointGroup,
-        bool EmitDefaultServices
+        bool EmitDefaultServices,
+        string? Schema
     ) {
         /// <summary>Whether the host names the module in <c>[assembly: SwitchableModules]</c>, so configuration can
         /// switch it off; set once the composition is known.</summary>
@@ -306,6 +307,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Combine(context.CompilationProvider)
             .Select(static (source, _) => ProbeReferencedSiblings(source.Left, source.Right))
             .WithTrackingName("BootstrapperSiblings");
+        // Whether the host can register migration streams (ADR-0143): Elarion.Migrations is referenced.
+        var hasMigrationStreams = context.CompilationProvider
+            .Select(static (compilation, _) =>
+                compilation.GetTypeByMetadataName(MigrationStreamMetadataName) is not null);
 
         // The module model of the current compilation (ADR-0140): its modules' derived dependencies, the part it is
         // (when it is one), and the modules the host names as switchable.
@@ -325,12 +330,13 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Combine(trigger)
             .Combine(rootNamespace)
             .Combine(moduleModel)
+            .Combine(hasMigrationStreams)
             .Select(static (source, ct) => {
-                var (((((((((manifests, modules), moduleEndpoints), httpEndpoints), rpcMethods), resourceFilters),
-                    siblings), hasTrigger), rootNs), current) = source;
+                var ((((((((((manifests, modules), moduleEndpoints), httpEndpoints), rpcMethods), resourceFilters),
+                    siblings), hasTrigger), rootNs), current), migrationStreams) = source;
                 return BuildBootstrapperOutput(
                     manifests, modules, moduleEndpoints, httpEndpoints, rpcMethods, resourceFilters,
-                    siblings, hasTrigger, rootNs, current, ct);
+                    siblings, hasTrigger, rootNs, current, migrationStreams, ct);
             })
             .WithTrackingName("Bootstrapper");
 
@@ -354,6 +360,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         bool hasTrigger,
         string rootNs,
         CurrentModuleModel current,
+        bool hasMigrationStreams,
         CancellationToken ct) {
         if (!hasTrigger)
             return new BootstrapperOutput(null, EquatableArray<DiagnosticInfo>.Empty);
@@ -393,7 +400,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var composed = sorted
             .Select(entry => entry with { Switchable = switchable.Contains(entry.ModuleName) })
             .ToList();
-        var composition = new Composition(composed, switchable, dependencies, parts);
+        var composition = new Composition(composed, switchable, dependencies, parts, hasMigrationStreams);
         var target = new ClassTarget(rootNs.Length == 0 ? null : rootNs, BootstrapperTypeName);
         var code = BuildSource(target, composition, transport, contributors);
         return new BootstrapperOutput(code, diagnostics.ToEquatableArray());
@@ -407,13 +414,14 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     /// <summary>
     /// The composed modules in initialization order, which of them the host lets configuration switch off, the
-    /// modules each depends on, and the parts each is extended by.
+    /// modules each depends on, the parts each is extended by, and whether the host can register migration streams.
     /// </summary>
     private sealed record Composition(
         List<ModuleEntry> Modules,
         HashSet<string> Switchable,
         Dictionary<string, List<string>> Dependencies,
-        Dictionary<string, List<ElarionManifest.ModulePart>> Parts);
+        Dictionary<string, List<ElarionManifest.ModulePart>> Parts,
+        bool HasMigrationStreams);
 
     private static EquatableArray<string> ReadSwitchableModules(Compilation compilation) {
         var names = new SortedSet<string>(StringComparer.Ordinal);
@@ -855,7 +863,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             module.HasMapEndpoints,
             module.HasGetJsonTypeInfoResolver,
             module.HasConfigureEndpointGroup,
-            emitDefaultServices);
+            emitDefaultServices,
+            module.Schema);
     }
 
     /// <summary>
@@ -1099,6 +1108,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // Refuse a composition configuration cannot start: a module switched off that the host did not name as
         // switchable, or an enabled module that depends on a disabled one (ADR-0140).
         sb.AppendLine($"        {ModuleSwitchesFqn}.EnsureStartable(configuration, {ModuleSwitchTableName});");
+        AppendMigrationStreams(sb, composition);
         // The typed in-process mediator send, available wherever handlers are. Idempotent (TryAddScoped).
         sb.AppendLine(
             "        global::Elarion.HandlerSenderServiceCollectionExtensions.AddElarionHandlerSender(services);");
@@ -1297,6 +1307,76 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine("}");
 
         return sb.ToString();
+    }
+
+    private const string MigrationStreamMetadataName = "Elarion.Migrations.MigrationStream";
+    private const string MigrationStreamFqn = "global::Elarion.Migrations.MigrationStream";
+    private const string MigrationStreamScopeFqn = "global::Elarion.Migrations.MigrationStreamScope";
+
+    /// <summary>
+    /// Registers the migration stream of every composed module that declares its schema (ADR-0143), outside the
+    /// module switches: a switched-off module's steps still run and its tables stay. A stream's scopes are the
+    /// module's own assembly under its namespace and each of its parts as a whole (ADR-0140's membership); it depends
+    /// on the streams of the modules it depends on, directly or through modules without a stream. Emitted only when
+    /// the host references Elarion.Migrations.
+    /// </summary>
+    private static void AppendMigrationStreams(StringBuilder sb, Composition composition) {
+        if (!composition.HasMigrationStreams)
+            return;
+
+        var streams = composition.Modules.Where(static m => m.Schema is not null).ToList();
+        if (streams.Count == 0)
+            return;
+
+        var withStream = new HashSet<string>(streams.Select(static m => m.ModuleName), StringComparer.Ordinal);
+        sb.AppendLine("        // The migration streams of the modules that own a schema (ADR-0143), switched off or not.");
+        foreach (var module in streams) {
+            sb.AppendLine(
+                $"        global::Elarion.Migrations.MigrationServiceCollectionExtensions.AddElarionMigrationStream(services, new {MigrationStreamFqn}");
+            sb.AppendLine("            {");
+            sb.AppendLine($"                Name = {SourceString(module.ModuleName)},");
+            sb.AppendLine($"                Schema = {SourceString(module.Schema!)},");
+            var dependsOn = StreamDependencies(module.ModuleName, composition.Dependencies, withStream);
+            if (dependsOn.Count > 0)
+                sb.AppendLine(
+                    $"                DependsOn = new string[] {{ {string.Join(", ", dependsOn.Select(SourceString))} }},");
+            sb.AppendLine($"                Scopes = new {MigrationStreamScopeFqn}[]");
+            sb.AppendLine("                {");
+            var ns = module.Namespace.Length == 0 ? "null" : SourceString(module.Namespace);
+            sb.AppendLine($"                    new {MigrationStreamScopeFqn}(typeof({module.TypeFqn}).Assembly, {ns}),");
+            if (composition.Parts.TryGetValue(module.ModuleName, out var parts))
+                foreach (var part in parts)
+                    sb.AppendLine($"                    new {MigrationStreamScopeFqn}(typeof({part.RegistrarFqn}).Assembly, null),");
+            sb.AppendLine("                },");
+            sb.AppendLine("            });");
+        }
+    }
+
+    // The modules with a stream that a module depends on, directly or through modules without one, sorted.
+    private static List<string> StreamDependencies(
+        string module,
+        Dictionary<string, List<string>> dependencies,
+        HashSet<string> withStream) {
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<string>(StringComparer.Ordinal) { module };
+        var pending = new Stack<string>();
+        pending.Push(module);
+        while (pending.Count > 0) {
+            if (!dependencies.TryGetValue(pending.Pop(), out var direct))
+                continue;
+
+            foreach (var dependency in direct) {
+                if (!visited.Add(dependency))
+                    continue;
+
+                if (withStream.Contains(dependency))
+                    found.Add(dependency);
+                else
+                    pending.Push(dependency);
+            }
+        }
+
+        return found.ToList();
     }
 
     private const string ModuleSwitchesFqn = "global::Elarion.Modules.ModuleSwitches";

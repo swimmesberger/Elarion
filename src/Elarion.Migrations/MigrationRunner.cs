@@ -6,8 +6,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Elarion.Migrations;
 
 /// <summary>
-/// The database-neutral <see cref="IMigrationRunner"/> (ADR-0060, ADR-0081): merges the steps of every source
-/// into one version-ordered plan and owns the roll-forward execution policy, driving a database
+/// The database-neutral <see cref="IMigrationRunner"/> (ADR-0060, ADR-0081, ADR-0143): merges the steps of every
+/// source into one plan of migration streams — each stream version-ordered with a history of its own, the streams
+/// in dependency order and the application's last — and owns the roll-forward execution policy, driving a database
 /// <see cref="IMigrationDatabase"/> provider for the lock, the history-table SQL, and SQL execution. A
 /// transactional step runs in a transaction on the plan's connection and its history row commits in that same
 /// transaction, so a failed step leaves no trace and needs no repair.
@@ -23,19 +24,26 @@ public class MigrationRunner : IMigrationRunner {
     private readonly ILogger _logger;
     private readonly IServiceProvider _services;
     private readonly IReadOnlyList<IMigrationStepSource> _sources;
+    private readonly MigrationStreamSet _streams;
 
     /// <summary>Creates a runner over the given database provider and options.</summary>
     /// <param name="database">The database-specific provider supplying locking, history SQL, and execution.</param>
-    /// <param name="options">The migration options (step sources, out-of-order policy, timeouts).</param>
+    /// <param name="options">The migration options (step sources, streams, out-of-order policy, timeouts).</param>
     /// <param name="logger">Optional logger; a null logger is used when omitted.</param>
     /// <param name="services">
     /// The provider steps resolve their scoped services from (a fresh scope per step); omitted, steps see an
     /// empty provider — fine for pure SQL plans.
     /// </param>
     /// <param name="additionalSources">Step sources beyond those carried by <paramref name="options"/> (the DI path adds the registered ones).</param>
-    /// <exception cref="InvalidOperationException">No step source is configured at all.</exception>
+    /// <param name="additionalStreams">
+    /// Migration streams beyond those carried by <paramref name="options"/> (the DI path adds the registered ones, which
+    /// include the streams the generated bootstrapper registers for modules).
+    /// </param>
+    /// <exception cref="InvalidOperationException">No step source and no stream is configured at all.</exception>
+    /// <exception cref="MigrationException">A stream is malformed, named twice, or shares its history with another.</exception>
     public MigrationRunner(IMigrationDatabase database, MigrationOptions options, ILogger? logger = null,
-        IServiceProvider? services = null, IEnumerable<IMigrationStepSource>? additionalSources = null) {
+        IServiceProvider? services = null, IEnumerable<IMigrationStepSource>? additionalSources = null,
+        IEnumerable<MigrationStream>? additionalStreams = null) {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentNullException.ThrowIfNull(options);
         _database = database;
@@ -43,44 +51,62 @@ public class MigrationRunner : IMigrationRunner {
         _logger = logger ?? NullLogger.Instance;
         _services = services ?? EmptyServiceProvider.Instance;
 
+        MigrationTableName.Validate(options.HistoryTableName);
+        _streams = MigrationStreamSet.Create(
+            [.. options.Streams, .. additionalStreams ?? []], options.HistoryTableName);
+
+        // The scripts in the streams' scopes are discovered beside the configured script sources, in one pass, so a
+        // resource that both cover is read once.
+        var scriptSources = options.ScriptSources.Concat(_streams.ScriptSources).ToList();
         var sources = new List<IMigrationStepSource>();
-        if (options.ScriptSources.Count > 0) sources.Add(new ScriptStepSource(options.ScriptSources));
+        if (scriptSources.Count > 0) sources.Add(new ScriptStepSource(scriptSources));
 
         sources.AddRange(options.StepSources);
         if (additionalSources is not null) sources.AddRange(additionalSources);
 
         if (sources.Count == 0)
             throw new InvalidOperationException(
-                "A migration runner requires at least one step source: options.AddScripts(assembly, resourceNamePrefix), a registered ICodeMigration, or an EF Core migration source.");
+                "A migration runner requires at least one step source: options.AddScripts(assembly, resourceNamePrefix), a registered ICodeMigration, an EF Core migration source, or a migration stream.");
 
         _sources = sources;
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<MigrationStepResult>> MigrateAsync(CancellationToken cancellationToken = default) {
-        var steps = DiscoverOrThrow();
+        var catalog = DiscoverOrThrow();
 
         await using var session = await _database.ConnectAsync(true, cancellationToken);
-        await session.EnsureHistoryTableAsync(cancellationToken);
-        // Read after the lock is held: an instance that waited behind another runner sees its records and no-ops.
-        var rows = await session.LoadHistoryAsync(cancellationToken);
-        var plan = MigrationPlanner.Build(steps, rows);
 
-        ThrowIfBlocked(plan);
+        // Every stream is planned and checked before any step runs: a stream that is blocked stops the whole plan, so
+        // no stream runs ahead of a problem the operator has to see first. The histories are read after the lock is
+        // held: an instance that waited behind another runner sees its records and no-ops.
+        var runs = new List<(PlannedStream Stream, IMigrationHistory History, int NextRank, MigrationPlan Plan)>();
+        foreach (var stream in catalog.Streams) {
+            var history = session.GetHistory(stream.Definition.Location);
+            await history.EnsureTableAsync(cancellationToken);
+            var rows = await history.LoadAsync(cancellationToken);
+            var nextRank = rows.Count == 0 ? 1 : rows.Max(r => r.InstalledRank) + 1;
+            runs.Add((stream, history, nextRank, MigrationPlanner.Build(stream.Steps, rows)));
+        }
 
-        var nextRank = rows.Count == 0 ? 1 : rows.Max(r => r.InstalledRank) + 1;
+        foreach (var run in runs)
+            ThrowIfBlocked(run.Stream.Definition, run.Plan);
+
+        // Stream by stream, never interleaved: a step that fails stops the run, and every stream before it is complete.
         var applied = new List<MigrationStepResult>();
+        foreach (var (stream, history, firstRank, plan) in runs) {
+            var nextRank = firstRank;
+            if (plan.PendingBaseline is not null)
+                applied.Add(await ApplyAsync(session, history, plan.PendingBaseline, nextRank++, cancellationToken));
 
-        if (plan.PendingBaseline is not null)
-            applied.Add(await ApplyAsync(session, plan.PendingBaseline, nextRank++, cancellationToken));
+            foreach (var planned in plan.PendingVersioned.Concat(plan.PendingRepeatable)) {
+                if (plan.OutOfOrder.Contains(planned))
+                    _logger.LogWarning(
+                        "Applying migration {StepName} of {Stream} out of order: version {Version} is below an already-applied version.",
+                        planned.Step.Name, stream.Definition.DisplayName, planned.Version!.Text);
 
-        foreach (var planned in plan.PendingVersioned.Concat(plan.PendingRepeatable)) {
-            if (plan.OutOfOrder.Contains(planned))
-                _logger.LogWarning(
-                    "Applying migration {StepName} out of order: version {Version} is below an already-applied version.",
-                    planned.Step.Name, planned.Version!.Text);
-
-            applied.Add(await ApplyAsync(session, planned, nextRank++, cancellationToken));
+                applied.Add(await ApplyAsync(session, history, planned, nextRank++, cancellationToken));
+            }
         }
 
         if (applied.Count == 0)
@@ -93,61 +119,70 @@ public class MigrationRunner : IMigrationRunner {
 
     /// <inheritdoc />
     public async Task<MigrationValidationResult> ValidateAsync(CancellationToken cancellationToken = default) {
-        var steps = MigrationStepCatalog.Build(_sources, _services);
+        var catalog = MigrationCatalog.Build(_sources, _streams, _services);
 
         await using var session = await _database.ConnectAsync(false, cancellationToken);
-        var rows = await LoadIfExistsAsync(session, cancellationToken);
-
-        var plan = MigrationPlanner.Build(steps, rows);
-        var errors = new List<MigrationValidationError>();
-        errors.AddRange(steps.Errors);
-        errors.AddRange(plan.Errors);
-        foreach (var row in plan.FailedRows)
-            errors.Add(new MigrationValidationError {
-                StepName = row.StepName,
-                Message = FailedRowMessage(row)
-            });
-
-        if (_options.OutOfOrder == OutOfOrderPolicy.Deny)
-            foreach (var planned in plan.OutOfOrder)
+        var errors = new List<MigrationValidationError>(catalog.Errors);
+        var pending = new List<MigrationStepInfo>();
+        foreach (var stream in catalog.Streams) {
+            var definition = stream.Definition;
+            var rows = await LoadIfExistsAsync(session.GetHistory(definition.Location), cancellationToken);
+            var plan = MigrationPlanner.Build(stream.Steps, rows);
+            errors.AddRange(plan.Errors.Select(error => Tag(definition, error)));
+            foreach (var row in plan.FailedRows)
                 errors.Add(new MigrationValidationError {
-                    StepName = planned.Step.Name,
-                    Message = OutOfOrderMessage(planned)
+                    StepName = row.StepName,
+                    Stream = definition.Name,
+                    Message = FailedRowMessage(definition, row)
                 });
 
-        return new MigrationValidationResult {
-            Errors = errors,
-            Pending = plan.Pending.Select(p => p.ToInfo()).ToList()
-        };
+            if (_options.OutOfOrder == OutOfOrderPolicy.Deny)
+                foreach (var planned in plan.OutOfOrder)
+                    errors.Add(new MigrationValidationError {
+                        StepName = planned.Step.Name,
+                        Stream = definition.Name,
+                        Message = OutOfOrderMessage(definition, planned)
+                    });
+
+            pending.AddRange(plan.Pending.Select(p => p.ToInfo()));
+        }
+
+        return new MigrationValidationResult { Errors = errors, Pending = pending };
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<MigrationStepInfo>> GetPendingAsync(CancellationToken cancellationToken = default) {
-        var steps = DiscoverOrThrow();
+        var catalog = DiscoverOrThrow();
 
         await using var session = await _database.ConnectAsync(false, cancellationToken);
-        var rows = await LoadIfExistsAsync(session, cancellationToken);
+        var pending = new List<MigrationStepInfo>();
+        foreach (var stream in catalog.Streams) {
+            var rows = await LoadIfExistsAsync(session.GetHistory(stream.Definition.Location), cancellationToken);
+            pending.AddRange(MigrationPlanner.Build(stream.Steps, rows).Pending.Select(p => p.ToInfo()));
+        }
 
-        return MigrationPlanner.Build(steps, rows).Pending.Select(p => p.ToInfo()).ToList();
+        return pending;
     }
 
     /// <inheritdoc />
-    public async Task BaselineAsync(string version, string? description = null,
+    public async Task BaselineAsync(string version, string? description = null, string? stream = null,
         CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
         if (!MigrationVersion.TryParse(version, out var parsed))
             throw new MigrationException(
                 $"Baseline version '{version}' is malformed; expected numeric segments separated by '.' or '_'.");
 
+        var definition = _streams.Find(stream);
         await using var session = await _database.ConnectAsync(true, cancellationToken);
-        await session.EnsureHistoryTableAsync(cancellationToken);
-        var rows = await session.LoadHistoryAsync(cancellationToken);
+        var history = session.GetHistory(definition.Location);
+        await history.EnsureTableAsync(cancellationToken);
+        var rows = await history.LoadAsync(cancellationToken);
         if (rows.Count > 0)
             throw new MigrationException(
-                $"Cannot baseline at version {parsed.Text}: the history table already has {rows.Count} row(s). "
-                + "Baselining is only for adopting an existing database before its first migration run.");
+                $"Cannot baseline {definition.DisplayName} at version {parsed.Text}: its history table already has "
+                + $"{rows.Count} row(s). Baselining is only for adopting an existing database before its first migration run.");
 
-        await session.InsertHistoryRowAsync(
+        await history.InsertAsync(
             new MigrationHistoryRecord {
                 InstalledRank = 1,
                 Kind = MigrationOutcomes.Baseline,
@@ -160,93 +195,108 @@ public class MigrationRunner : IMigrationRunner {
             },
             null,
             cancellationToken);
-        _logger.LogInformation("Baselined schema history at version {Version}.", parsed.Text);
+        _logger.LogInformation("Baselined the schema history of {Stream} at version {Version}.",
+            definition.DisplayName, parsed.Text);
     }
 
     /// <inheritdoc />
-    public async Task ResolveFailedAsync(string version, ResolveAction action,
+    public async Task ResolveFailedAsync(string version, ResolveAction action, string? stream = null,
         CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrWhiteSpace(version);
         if (!MigrationVersion.TryParse(version, out var parsed))
             throw new MigrationException(
                 $"Version '{version}' is malformed; expected numeric segments separated by '.' or '_'.");
 
-        var steps = MigrationStepCatalog.Build(_sources, _services);
+        var definition = _streams.Find(stream);
+        var steps = MigrationCatalog.Build(_sources, _streams, _services).Streams
+            .First(s => s.Definition == definition).Steps;
 
         await using var session = await _database.ConnectAsync(true, cancellationToken);
-        await session.EnsureHistoryTableAsync(cancellationToken);
-        var rows = await session.LoadHistoryAsync(cancellationToken);
+        var history = session.GetHistory(definition.Location);
+        await history.EnsureTableAsync(cancellationToken);
+        var rows = await history.LoadAsync(cancellationToken);
         var failed = rows.FirstOrDefault(row =>
             row.Outcome == MigrationOutcomes.Failed
             && row.Version is not null
             && MigrationVersion.TryParse(row.Version, out var rowVersion)
             && rowVersion.Equals(parsed));
         if (failed is null)
-            throw new MigrationException($"No failed migration with version {parsed.Text} exists in the history.");
+            throw new MigrationException(
+                $"No failed migration with version {parsed.Text} exists in the history of {definition.DisplayName}.");
 
         if (action == ResolveAction.Retry) {
-            await session.DeleteHistoryRowAsync(failed.InstalledRank, cancellationToken);
+            await history.DeleteAsync(failed.InstalledRank, cancellationToken);
             _logger.LogInformation(
-                "Resolved failed migration {StepName} (version {Version}) as Retry; the next migrate reruns it.",
-                failed.StepName, parsed.Text);
+                "Resolved failed migration {StepName} (version {Version}) of {Stream} as Retry; the next migrate reruns it.",
+                failed.StepName, parsed.Text, definition.DisplayName);
         }
         else {
             var planned = steps.Versioned.FirstOrDefault(p => p.Version!.Equals(parsed));
-            await session.MarkHistoryRowAppliedAsync(failed.InstalledRank, planned?.Step.Checksum, cancellationToken);
+            await history.MarkAppliedAsync(failed.InstalledRank, planned?.Step.Checksum, cancellationToken);
             _logger.LogInformation(
-                "Resolved failed migration {StepName} (version {Version}) as MarkApplied.",
-                failed.StepName, parsed.Text);
+                "Resolved failed migration {StepName} (version {Version}) of {Stream} as MarkApplied.",
+                failed.StepName, parsed.Text, definition.DisplayName);
         }
     }
 
-    private static async Task<IReadOnlyList<AppliedMigrationRow>> LoadIfExistsAsync(IMigrationSession session,
+    private static async Task<IReadOnlyList<AppliedMigrationRow>> LoadIfExistsAsync(IMigrationHistory history,
         CancellationToken cancellationToken) {
-        return await session.HistoryTableExistsAsync(cancellationToken)
-            ? await session.LoadHistoryAsync(cancellationToken)
+        return await history.ExistsAsync(cancellationToken)
+            ? await history.LoadAsync(cancellationToken)
             : [];
     }
 
-    private MigrationStepCatalog DiscoverOrThrow() {
-        var steps = MigrationStepCatalog.Build(_sources, _services);
-        if (steps.Errors.Count > 0)
+    private MigrationCatalog DiscoverOrThrow() {
+        var catalog = MigrationCatalog.Build(_sources, _streams, _services);
+        if (catalog.Errors.Count > 0)
             throw new MigrationException(
                 "Migration step validation failed:\n" +
-                string.Join("\n", steps.Errors.Select(e => "- " + e.Message)));
+                string.Join("\n", catalog.Errors.Select(e => "- " + e.Message)));
 
-        return steps;
+        return catalog;
     }
 
-    private void ThrowIfBlocked(MigrationPlan plan) {
+    private void ThrowIfBlocked(PlannedStreamDefinition stream, MigrationPlan plan) {
         if (plan.FailedRows.Count > 0) {
             var row = plan.FailedRows[0];
-            throw new MigrationFailedStateException(row.Version ?? "", row.StepName, FailedRowMessage(row));
+            throw new MigrationFailedStateException(row.Version ?? "", row.StepName, FailedRowMessage(stream, row),
+                stream.Name);
         }
 
         if (plan.Errors.Count > 0)
             throw new MigrationException(
-                "Migration validation failed:\n" + string.Join("\n", plan.Errors.Select(e => "- " + e.Message)));
+                "Migration validation failed:\n" +
+                string.Join("\n", plan.Errors.Select(e => "- " + Tag(stream, e).Message)));
 
         if (_options.OutOfOrder == OutOfOrderPolicy.Deny && plan.OutOfOrder.Count > 0)
             throw new MigrationException(
                 "Out-of-order migrations denied (OutOfOrderPolicy.Deny):\n"
-                + string.Join("\n", plan.OutOfOrder.Select(p => "- " + OutOfOrderMessage(p))));
+                + string.Join("\n", plan.OutOfOrder.Select(p => "- " + OutOfOrderMessage(stream, p))));
     }
 
-    private async Task<MigrationStepResult> ApplyAsync(IMigrationSession session, PlannedStep planned, int installedRank,
-        CancellationToken cancellationToken) {
+    // A problem of a stream other than the application's says which stream it is in.
+    private static MigrationValidationError Tag(PlannedStreamDefinition stream, MigrationValidationError error) {
+        return stream.Name is null
+            ? error
+            : error with { Stream = stream.Name, Message = $"Migration stream '{stream.Name}': {error.Message}" };
+    }
+
+    private async Task<MigrationStepResult> ApplyAsync(IMigrationSession session, IMigrationHistory history,
+        PlannedStep planned, int installedRank, CancellationToken cancellationToken) {
         var step = planned.Step;
-        _logger.LogInformation("Applying migration {StepName} ({Kind})…", step.Name, step.Kind);
+        _logger.LogInformation("Applying migration {StepName} ({Kind}) of {Stream}…", step.Name, step.Kind,
+            planned.Stream is null ? "the application's stream" : $"stream '{planned.Stream}'");
         var stopwatch = Stopwatch.StartNew();
 
         // A fresh scope per step: scoped services (a DbContext, an ISqlSession) never leak between steps.
         await using var scope = AsyncScope();
         MigrationOutcome outcome;
         try {
-            outcome = await RunStepAsync(session, planned, scope.ServiceProvider, installedRank, stopwatch,
+            outcome = await RunStepAsync(session, history, planned, scope.ServiceProvider, installedRank, stopwatch,
                 cancellationToken);
         }
         catch (Exception ex) when (ex is not MigrationException and not OperationCanceledException) {
-            throw new MigrationExecutionException(step.Name, FailureMessage(step, ex), ex);
+            throw new MigrationExecutionException(step.Name, FailureMessage(planned, ex), ex);
         }
 
         _logger.LogInformation("Migration {StepName} {Outcome} in {DurationMs} ms.", step.Name,
@@ -254,15 +304,16 @@ public class MigrationRunner : IMigrationRunner {
         return new MigrationStepResult { Step = planned.ToInfo(), Outcome = outcome, Duration = stopwatch.Elapsed };
     }
 
-    private async Task<MigrationOutcome> RunStepAsync(IMigrationSession session, PlannedStep planned,
-        IServiceProvider services, int installedRank, Stopwatch stopwatch, CancellationToken cancellationToken) {
+    private async Task<MigrationOutcome> RunStepAsync(IMigrationSession session, IMigrationHistory history,
+        PlannedStep planned, IServiceProvider services, int installedRank, Stopwatch stopwatch,
+        CancellationToken cancellationToken) {
         var step = planned.Step;
 
         // Repeatables have no "already done" notion beyond their checksum; versioned steps may declare one.
         if (planned.Version is not null
             && await step.IsAlreadySatisfiedAsync(new MigrationStepContext(step, services, session, null),
                 cancellationToken)) {
-            await session.InsertHistoryRowAsync(
+            await history.InsertAsync(
                 Row(planned, installedRank, MigrationOutcomes.Satisfied, stopwatch.ElapsedMilliseconds), null,
                 cancellationToken);
             return MigrationOutcome.Satisfied;
@@ -275,7 +326,7 @@ public class MigrationRunner : IMigrationRunner {
             var isBaseline = step is ScriptMigrationStep { IsBaseline: true };
             await using var transaction = await session.Connection.BeginTransactionAsync(cancellationToken);
             await step.ExecuteAsync(new MigrationStepContext(step, services, session, transaction), cancellationToken);
-            await session.InsertHistoryRowAsync(
+            await history.InsertAsync(
                 Row(planned, installedRank, isBaseline ? MigrationOutcomes.Baseline : MigrationOutcomes.Applied,
                     stopwatch.ElapsedMilliseconds), transaction, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -287,12 +338,12 @@ public class MigrationRunner : IMigrationRunner {
         }
         catch (Exception ex) when (ex is not OperationCanceledException) {
             if (planned.Version is not null && step.RecordsFailedRow)
-                await RecordFailureAsync(session, planned, installedRank, stopwatch, cancellationToken);
+                await RecordFailureAsync(history, planned, installedRank, stopwatch, cancellationToken);
 
             throw;
         }
 
-        await session.InsertHistoryRowAsync(
+        await history.InsertAsync(
             Row(planned, installedRank, MigrationOutcomes.Applied, stopwatch.ElapsedMilliseconds), null,
             cancellationToken);
         return MigrationOutcome.Applied;
@@ -302,10 +353,10 @@ public class MigrationRunner : IMigrationRunner {
         return new AsyncServiceScopeHolder(_services);
     }
 
-    private async Task RecordFailureAsync(IMigrationSession session, PlannedStep planned, int installedRank,
+    private async Task RecordFailureAsync(IMigrationHistory history, PlannedStep planned, int installedRank,
         Stopwatch stopwatch, CancellationToken cancellationToken) {
         try {
-            await session.InsertHistoryRowAsync(
+            await history.InsertAsync(
                 Row(planned, installedRank, MigrationOutcomes.Failed, stopwatch.ElapsedMilliseconds), null,
                 cancellationToken);
         }
@@ -329,32 +380,42 @@ public class MigrationRunner : IMigrationRunner {
         };
     }
 
-    private static string FailureMessage(MigrationStep step, Exception ex) {
+    private static string FailureMessage(PlannedStep planned, Exception ex) {
+        var step = planned.Step;
+        var where = planned.Stream is null ? "" : $" of migration stream '{planned.Stream}'";
         if (step.UseTransaction)
-            return $"Migration '{step.Name}' failed and was rolled back; no history row was recorded. "
+            return $"Migration '{step.Name}'{where} failed and was rolled back; no history row was recorded. "
                    + $"Fix the step and rerun. Cause: {ex.Message}";
 
         if (step.Version is not null && step.RecordsFailedRow)
             return
-                $"Migration '{step.Name}' failed while running outside a transaction and may be half-applied; "
+                $"Migration '{step.Name}'{where} failed while running outside a transaction and may be half-applied; "
                 + "a failed history row was recorded and subsequent runs fail closed. Resolve it with "
-                + $"IMigrationRunner.ResolveFailedAsync(\"{step.Version}\", ResolveAction.Retry | MarkApplied). Cause: {ex.Message}";
+                + $"{ResolveCall(planned.Stream, planned.Version!.Text)}. Cause: {ex.Message}";
 
-        return $"Migration '{step.Name}' failed while running outside a transaction; nothing was recorded and the "
-               + "next run retries it. Its partial writes remain, so it must be idempotent. "
+        return $"Migration '{step.Name}'{where} failed while running outside a transaction; nothing was recorded and "
+               + "the next run retries it. Its partial writes remain, so it must be idempotent. "
                + $"Cause: {ex.Message}";
     }
 
-    private static string FailedRowMessage(AppliedMigrationRow row) {
+    private static string FailedRowMessage(PlannedStreamDefinition stream, AppliedMigrationRow row) {
+        var where = stream.Name is null ? "" : $" of migration stream '{stream.Name}'";
         return
-            $"Migration '{row.StepName}' (version {row.Version}) previously failed while running outside a transaction "
-            + $"and may be half-applied. Resolve it with IMigrationRunner.ResolveFailedAsync(\"{row.Version}\", "
-            + "ResolveAction.Retry | MarkApplied) before migrating again.";
+            $"Migration '{row.StepName}' (version {row.Version}){where} previously failed while running outside a "
+            + $"transaction and may be half-applied. Resolve it with {ResolveCall(stream.Name, row.Version ?? "")} "
+            + "before migrating again.";
     }
 
-    private static string OutOfOrderMessage(PlannedStep planned) {
+    private static string ResolveCall(string? stream, string version) {
+        return stream is null
+            ? $"IMigrationRunner.ResolveFailedAsync(\"{version}\", ResolveAction.Retry | MarkApplied)"
+            : $"IMigrationRunner.ResolveFailedAsync(\"{version}\", ResolveAction.Retry | MarkApplied, stream: \"{stream}\")";
+    }
+
+    private static string OutOfOrderMessage(PlannedStreamDefinition stream, PlannedStep planned) {
+        var where = stream.Name is null ? "" : $" of migration stream '{stream.Name}'";
         return
-            $"Migration '{planned.Step.Name}' (version {planned.Version!.Text}) is versioned below an already-applied migration.";
+            $"Migration '{planned.Step.Name}' (version {planned.Version!.Text}){where} is versioned below an already-applied migration.";
     }
 
     /// <summary>

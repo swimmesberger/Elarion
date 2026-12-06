@@ -1,8 +1,8 @@
-using System.Collections.Concurrent;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Modules;
+using Elarion.Sql;
 using TimeTracking.Contract;
 
 [assembly: UseElarion]
@@ -14,7 +14,13 @@ namespace TimeTracking;
 /// <c>TimeTracking.Csv</c> part; this assembly holds the rest, and only this class is public (ELMOD011): the host's
 /// bootstrapper calls it, and everything else registers through the module's generated services class.
 /// </summary>
-[AppModule("TimeTracking")]
+/// <remarks>
+/// The module owns the <c>time_tracking</c> schema, so its migrations are a stream of their own (ADR-0143): the
+/// scripts in <c>Migrations/</c> have their own version sequence and their own history,
+/// <c>time_tracking.elarion_schema_history</c>. The host registers no script of the module; referencing the module is
+/// enough.
+/// </remarks>
+[AppModule("TimeTracking", Schema = "time_tracking")]
 public static partial class TimeTrackingModule {
     /// <summary>The module's source-generated JSON context, covering the contract types its operations return.</summary>
     public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() {
@@ -22,19 +28,34 @@ public static partial class TimeTrackingModule {
     }
 }
 
-/// <summary>An in-memory timesheet: the sample keeps no database, so a restart forgets the recorded work.</summary>
-[Service(typeof(ITimesheet), Scope = ServiceScope.Singleton)]
-internal sealed class Timesheet : ITimesheet {
-    private readonly ConcurrentDictionary<string, ConcurrentQueue<TimeEntry>> _entries = new(StringComparer.Ordinal);
+/// <summary>A row of the module's <c>time_entries</c> table, in the module's schema.</summary>
+[SqlRecord("time_tracking.time_entries")]
+internal sealed partial record TimeEntryRow {
+    [SqlKey] [SqlGenerated] public long Id { get; init; }
 
-    public TimeEntry Record(string person, string project, decimal hours) {
-        var entry = new TimeEntry(person, project, hours);
-        _entries.GetOrAdd(person, static _ => new ConcurrentQueue<TimeEntry>()).Enqueue(entry);
-        return entry;
+    public required string Person { get; init; }
+
+    public required string Project { get; init; }
+
+    public required decimal Hours { get; init; }
+
+    public TimeEntry ToEntry() => new(Person, Project, Hours);
+}
+
+/// <summary>The timesheet, kept in the module's own table.</summary>
+[Service(typeof(ITimesheet))]
+internal sealed class Timesheet(ISqlSession db) : ITimesheet {
+    public async Task<TimeEntry> RecordAsync(string person, string project, decimal hours,
+        CancellationToken cancellationToken) {
+        var row = await db.InsertAsync(
+            new TimeEntryRow { Person = person, Project = project, Hours = hours }, cancellationToken);
+        return row.ToEntry();
     }
 
-    public IReadOnlyList<TimeEntry> EntriesOf(string person) {
-        return _entries.TryGetValue(person, out var entries) ? entries.ToArray() : [];
+    public async Task<IReadOnlyList<TimeEntry>> EntriesOfAsync(string person, CancellationToken cancellationToken) {
+        var rows = await db.QueryAsync<TimeEntryRow>(
+            $"{TimeEntryRow.Select} WHERE person = {person} ORDER BY id", cancellationToken);
+        return rows.ConvertAll(static row => row.ToEntry());
     }
 }
 
@@ -42,11 +63,10 @@ internal sealed class Timesheet : ITimesheet {
 [Handler("timeTracking.record")]
 [HttpEndpoint("time-entries")]
 internal sealed class RecordTime(ITimesheet timesheet) : IHandler<RecordTimeCommand, Result<TimeEntry>> {
-    public ValueTask<Result<TimeEntry>> HandleAsync(RecordTimeCommand command, CancellationToken ct) {
-        if (command.Hours <= 0)
-            return ValueTask.FromResult<Result<TimeEntry>>(AppError.Validation("Hours must be positive."));
+    public async ValueTask<Result<TimeEntry>> HandleAsync(RecordTimeCommand command, CancellationToken ct) {
+        if (command.Hours <= 0) return AppError.Validation("Hours must be positive.");
 
-        return ValueTask.FromResult<Result<TimeEntry>>(timesheet.Record(command.Person, command.Project, command.Hours));
+        return await timesheet.RecordAsync(command.Person, command.Project, command.Hours, ct);
     }
 }
 

@@ -528,9 +528,16 @@ model snapshot (ADR-0134).
 _Avoid_: metadata file, migration snapshot (the model snapshot is the one file for the newest model)
 
 **Migration plan**:
-The one ordered sequence in which SQL scripts, C# code steps and EF migrations run, with one version
-sequence, one history and one lock; roll-forward only.
+The one ordered sequence in which SQL scripts, C# code steps and EF migrations run, under one lock; roll-forward
+only. It is made of migration streams, each with one version sequence and one history.
 _Avoid_: migration set, changelog, schema history (which is one part of it)
+
+**Migration stream**:
+The steps of the migration plan that share a version sequence and a history. A module that declares its schema
+(`[AppModule("TimeTracking", Schema = "time_tracking")]`) has one, with its history in that schema; every step
+that belongs to no stream is in the application's stream, which runs last. Streams run in module dependency order
+on the application's one connection (ADR-0143).
+_Avoid_: module migrations (for the stream itself), migration set, sub-plan, schema history (which is one part of it)
 
 **Baseline script**:
 A script of the migration plan, `B{version}__{description}.sql`, that holds the schema as it is after the step of

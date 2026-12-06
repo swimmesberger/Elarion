@@ -1,6 +1,6 @@
 ---
 title: Migrations
-description: One migration plan for both host tiers — SQL scripts, C# code steps and EF Core migrations share one version sequence, one history and one lock. Startup-applied, roll-forward, PostgreSQL and SQLite providers.
+description: One migration plan for both host tiers — SQL scripts, C# code steps and EF Core migrations share one version sequence, one history and one lock, and a module that owns a schema brings its own stream. Startup-applied, roll-forward, PostgreSQL and SQLite providers.
 ---
 
 Elarion applies schema **and data** changes through one **migration plan**
@@ -20,6 +20,10 @@ The runner merges **every** step of **every** source into **one version-ordered 
 release a single ordered plan instead of three tools and a deployment-ordering convention: the expand
 migration, the C# backfill and the contract migration run in that order, once per database, no matter how
 many instances start together.
+
+A module that owns a schema brings its migrations as a **stream** of their own: its own version sequence and
+history, in its schema, run by the same plan under the same lock before the application's steps
+([Module migration streams](#module-migration-streams)). Everything below holds within a stream.
 
 The engine is **database-neutral**; a provider package supplies the SQL and locking:
 
@@ -228,7 +232,8 @@ and for every step kind.
 
 ### The history table
 
-One table, `elarion_schema_history`, one row per step:
+One table per stream, `elarion_schema_history`, one row per step. The application's stream keeps it where the
+connection points; a module's stream keeps it in the module's schema:
 
 | Column | Meaning |
 | --- | --- |
@@ -269,6 +274,7 @@ IMigrationRunner runner = app.Services.GetRequiredService<IMigrationRunner>();
 
 await runner.ResolveFailedAsync("20260713093000", ResolveAction.Retry);       // rerun the fixed script
 await runner.ResolveFailedAsync("20260713093000", ResolveAction.MarkApplied); // schema was completed by hand
+await runner.ResolveFailedAsync("3", ResolveAction.Retry, stream: "TimeTracking"); // a step of a module's stream
 ```
 
 A deliberate in-code decision at the call site — not a CLI habit. An unknown directive (a typo like
@@ -310,6 +316,80 @@ Give them distinct `advisoryLockKey` values to let them migrate concurrently.
 SQLite has no schema concept — its "schema names" are ATTACHed database files — so use a separate database
 file per tenant there instead.
 
+A module's schema is a different thing: it lives on the application's connection, next to the application's
+objects, and its history is its own ([below](#module-migration-streams)).
+
+## Module migration streams
+
+A module that owns its data declares its schema, and its migrations become a **stream** of their own
+([ADR-0143](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0143-module-migration-streams.md)):
+
+```csharp
+[AppModule("TimeTracking", Schema = "time_tracking")]
+public static partial class TimeTrackingModule;
+```
+
+```text
+TimeTracking/Migrations/V1__create_time_entries.sql   -- CREATE TABLE time_tracking.time_entries (…)
+TimeTracking/Migrations/V2__add_billable.sql
+```
+
+- **Its own versions.** The module's `V1` is version 1 of the module, whatever the application's scripts or
+  another module's are numbered. Duplicates, ordering, out-of-order checks, baseline scripts, repeatable scripts
+  and failed rows are judged within the stream.
+- **Its own history, in its schema.** On PostgreSQL `time_tracking.elarion_schema_history`, created with the schema
+  when missing. SQLite has no schemas: there the history is the table `time_tracking_elarion_schema_history`, and
+  the module's scripts prefix their tables the same way. The application's stream keeps its history where it
+  always was.
+- **Found through the module.** The generated `AddElarion` registers the stream, so the host calls
+  `AddElarionMigrations()` without an `AddScripts` for the module. A step belongs to the stream by the module's
+  membership ([ADR-0140](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0140-the-module-model.md)):
+  an embedded script whose resource name starts with the module's namespace (`TimeTracking.Migrations.…`, so
+  embed `Migrations/**/*.sql` in the module's project), anything in a part assembly
+  (`[assembly: ModulePart]`), a code step by its type, an EF Core migration by its `DbContext`.
+- **In module order, the application last.** Streams run in the modules' dependency order, ties by name, one
+  stream after another, never interleaved; the application's own steps run after every module's. Every stream is
+  read and validated before any step runs; a failing step stops the run, and the streams before it stay complete.
+- **On the application's one connection, under one lock.** A module's handler and the application's share
+  transactions, and one migration lock serializes everything.
+- **A switched-off module still migrates.** The stream is registered outside the module's switch: its tables stay
+  current for the day the module is switched on. A code step or EF context the module registers in its own
+  services is switched with it; scripts always run.
+
+`GetPendingAsync`, `ValidateAsync` and `MigrateAsync` report the stream of each step (`MigrationStepInfo.Stream`,
+`MigrationValidationError.Stream`, `null` for the application's). `BaselineAsync` and `ResolveFailedAsync` take a
+`stream:` argument. A failure names the stream and the call that resolves it.
+
+A baseline script of a module's stream is a dump of the module's schema without its history:
+
+```bash
+pg_dump --schema-only --no-owner --no-privileges --schema=time_tracking \
+  --exclude-table='*.elarion_schema_history' --file=B2__time_tracking.sql "$DATABASE_URL"
+```
+
+and the application's baseline script leaves the modules' schemas out (`--exclude-schema=time_tracking`).
+
+A stream can also be declared by hand, for steps that belong to no module:
+`options.AddStream(new MigrationStream { Name = "Audit", Schema = "audit", Scopes = [new(typeof(AuditStep).Assembly, "MyApp.Audit")] })`,
+or `services.AddElarionMigrationStream(…)`, which is what the bootstrapper emits.
+
+**Moving an existing module into a stream.** Until a module declares its schema, nothing changes. A module whose
+steps already ran in the application's stream moves in one release: declare the schema, delete its old steps (a
+deployed database keeps their rows, and the plan ignores a recorded step that is no longer planned), and start
+its stream with a step that moves its tables into the schema where they exist and creates them where they do not:
+
+```sql
+-- TimeTracking/Migrations/V1__own_schema.sql
+DO $$
+BEGIN
+  IF to_regclass('public.time_entries') IS NOT NULL THEN
+    ALTER TABLE public.time_entries SET SCHEMA time_tracking;
+  ELSE
+    CREATE TABLE time_tracking.time_entries (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY /* … */);
+  END IF;
+END $$;
+```
+
 ## Out-of-order scripts
 
 When a merge lands a step versioned below one already applied, the default policy is **`Warn`**: the
@@ -332,7 +412,10 @@ deploy gates; everything ships in the box, no feature tiers:
 IMigrationRunner runner = app.Services.GetRequiredService<IMigrationRunner>();
 
 // One-time adoption of an existing database (history must be empty):
-await runner.BaselineAsync("20260713093000", "adopt existing schema", ct);
+await runner.BaselineAsync("20260713093000", "adopt existing schema", cancellationToken: ct);
+
+// The same for a module's stream, whose history is its own:
+await runner.BaselineAsync("2", "adopt the time_tracking tables", stream: "TimeTracking", cancellationToken: ct);
 
 // Health check / deploy gate — read-only:
 MigrationValidationResult validation = await runner.ValidateAsync(ct);
@@ -364,9 +447,10 @@ pg_dump --schema-only --no-owner --no-privileges \
 ```
 
 ```bash
-# SQLite: the schema table, without SQLite's own objects and the two history tables
+# SQLite: the schema table, without SQLite's own objects and the history tables
 sqlite3 app.db "SELECT sql || ';' FROM sqlite_schema WHERE sql IS NOT NULL
-  AND name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('elarion_schema_history', '__EFMigrationsHistory')
+  AND name NOT LIKE 'sqlite_%' AND tbl_name NOT LIKE '%elarion_schema_history'
+  AND tbl_name <> '__EFMigrationsHistory'
   ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, rowid" \
   > B20261201120000__baseline.sql
 ```
@@ -422,7 +506,8 @@ At least one step source is required. The neutral options apply to every provide
 | `AddScripts(assembly, prefix?)` | — | Assemblies + optional resource-name prefix to scan for SQL scripts |
 | `AddCodeMigrations(...)` / `AddCodeMigration<T>()` | — | Code steps (the options form is for non-DI use) |
 | `AddStepSource(source)` | — | A further step source, e.g. `AddEntityFrameworkMigrations<TContext>()` |
-| `HistoryTableName` | `elarion_schema_history` | The runner-created history table |
+| `AddStream(stream)` | — | A [migration stream](#module-migration-streams) declared by hand; a module's is registered by the bootstrapper |
+| `HistoryTableName` | `elarion_schema_history` | The runner-created history table, in every stream's place |
 | `OutOfOrder` | `Warn` | `Warn` (apply + log) or `Deny` (fail the run) |
 | `ApplyOnStartup` | `true` | Register the migrate-before-ready hosted service |
 | `CommandTimeout` | none | Per-command timeout; long DDL is normal, so unlimited by default. **PostgreSQL only** — SQLite has no server-side statement timeout, so it is ignored there |
@@ -436,7 +521,8 @@ connection, not to the migration set. SQLite adds neither.
 ## What it deliberately is not
 
 No undo, no repair, no placeholders/variable substitution, no dialect *setting*, no feature tiers, no
-repeatable code steps, no step dependency graph — order is the version, and that is the whole model. A new
+repeatable code steps, no step dependency graph — order is the version within a stream and the module order
+between streams, and that is the whole model. A new
 database engine is a new **provider package** implementing the `IMigrationDatabase` seam — never a
 `Dialect` flag on one runner; a new kind of step is a new **step source** implementing `IMigrationStepSource`.
 If you need any of the rejected features, replace the tool (Flyway or Evolve in CI) rather than growing this

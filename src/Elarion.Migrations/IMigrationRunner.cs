@@ -4,8 +4,10 @@ namespace Elarion.Migrations;
 /// Applies the migration plan to a database (ADR-0057/0060/0081): the steps of every source — embedded SQL
 /// scripts named <c>V{version}__{description}.sql</c> (versioned, applied once) or
 /// <c>R__{description}.sql</c> (repeatable, re-applied whenever its checksum changes), <see cref="ICodeMigration"/>
-/// code steps, and EF Core migrations — merged into <em>one</em> version-ordered sequence with one history and
-/// one lock, so SQL, code and EF steps interleave within a release. It is the schema tool of both host tiers:
+/// code steps, and EF Core migrations — merged into one version-ordered sequence per <see cref="MigrationStream"/>,
+/// each stream with a history of its own and all under one lock, so SQL, code and EF steps interleave within a
+/// release (ADR-0143). The streams of modules run in dependency order, the application's stream last; a stream's
+/// steps never interleave with another stream's. It is the schema tool of both host tiers:
 /// the EF-free (NativeAOT) tier with scripts and code steps, EF applications with EF migrations as a step source.
 /// The database-specific work (locking, history-table SQL, SQL execution) is supplied by a provider
 /// through <see cref="IMigrationDatabase"/>; the engine here is provider-neutral.
@@ -31,10 +33,12 @@ namespace Elarion.Migrations;
 /// </remarks>
 public interface IMigrationRunner {
     /// <summary>
-    /// Validates checksums, then applies all pending steps: versioned steps of every kind in one version order
-    /// (out-of-order arrivals per <see cref="MigrationOptions.OutOfOrder"/>), repeatable
+    /// Validates every stream, then applies all pending steps stream by stream: in each, versioned steps of every
+    /// kind in one version order (out-of-order arrivals per <see cref="MigrationOptions.OutOfOrder"/>), repeatable
     /// scripts afterwards in name order when their checksum changed. A step whose
-    /// <see cref="MigrationStep.IsAlreadySatisfiedAsync"/> holds is recorded as satisfied without running.
+    /// <see cref="MigrationStep.IsAlreadySatisfiedAsync"/> holds is recorded as satisfied without running. A problem
+    /// in any stream stops the run before a step runs; a step that fails stops it after the streams before it are
+    /// complete.
     /// </summary>
     /// <returns>The steps recorded by this run, in execution order; empty when everything was up to date.</returns>
     /// <exception cref="MigrationException">
@@ -62,9 +66,14 @@ public interface IMigrationRunner {
     /// </summary>
     /// <param name="version">The version the existing schema corresponds to, e.g. <c>"20260713093000"</c> or <c>"1.2"</c>.</param>
     /// <param name="description">Optional description recorded on the baseline row; defaults to <c>baseline</c>.</param>
+    /// <param name="stream">
+    /// The <see cref="MigrationStream"/> to baseline (ADR-0143): its history must be empty, and only its steps are
+    /// affected. <see langword="null"/>, the default, is the application's stream.
+    /// </param>
     /// <param name="cancellationToken">Cancels waiting for the lock or the write.</param>
-    /// <exception cref="MigrationException">The version is malformed or the history is not empty.</exception>
-    Task BaselineAsync(string version, string? description = null, CancellationToken cancellationToken = default);
+    /// <exception cref="MigrationException">The version is malformed, the stream is unknown, or its history is not empty.</exception>
+    Task BaselineAsync(string version, string? description = null, string? stream = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Resolves the failed history row of a no-transaction migration: <see cref="ResolveAction.Retry"/>
@@ -74,7 +83,12 @@ public interface IMigrationRunner {
     /// </summary>
     /// <param name="version">The version of the failed migration, as reported by the fail-closed error.</param>
     /// <param name="action">The resolution to apply.</param>
+    /// <param name="stream">
+    /// The <see cref="MigrationStream"/> whose history holds the failed row, as the error names it
+    /// (<see cref="MigrationFailedStateException.Stream"/>); <see langword="null"/>, the default, is the application's.
+    /// </param>
     /// <param name="cancellationToken">Cancels waiting for the lock or the write.</param>
-    /// <exception cref="MigrationException">No failed migration with that version exists.</exception>
-    Task ResolveFailedAsync(string version, ResolveAction action, CancellationToken cancellationToken = default);
+    /// <exception cref="MigrationException">The stream is unknown, or no failed migration with that version exists in its history.</exception>
+    Task ResolveFailedAsync(string version, ResolveAction action, string? stream = null,
+        CancellationToken cancellationToken = default);
 }

@@ -64,8 +64,7 @@ internal sealed class SqliteMigrationDatabase : IMigrationDatabase {
             throw;
         }
 
-        var history = new SqliteSchemaHistory(connection, _options.HistoryTableName, CommandTimeoutSeconds);
-        return new SqliteMigrationSession(connection, history, CommandTimeoutSeconds, gate);
+        return new SqliteMigrationSession(connection, CommandTimeoutSeconds, gate);
     }
 
     private async Task<SemaphoreSlim> AcquireGateAsync(CancellationToken cancellationToken) {

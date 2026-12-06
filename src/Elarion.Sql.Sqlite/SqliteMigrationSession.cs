@@ -11,21 +11,13 @@ namespace Elarion.Sql.Sqlite;
 /// </summary>
 internal sealed class SqliteMigrationSession(
     SqliteConnection connection,
-    SqliteSchemaHistory history,
     int commandTimeoutSeconds,
     SemaphoreSlim? gate) : IMigrationSession {
     public DbConnection Connection => connection;
 
-    public Task EnsureHistoryTableAsync(CancellationToken cancellationToken) {
-        return history.EnsureTableAsync(cancellationToken);
-    }
-
-    public Task<bool> HistoryTableExistsAsync(CancellationToken cancellationToken) {
-        return history.TableExistsAsync(cancellationToken);
-    }
-
-    public Task<IReadOnlyList<AppliedMigrationRow>> LoadHistoryAsync(CancellationToken cancellationToken) {
-        return history.LoadAsync(cancellationToken);
+    /// <summary>SQLite has no schemas: a stream's schema becomes the start of its history table's name (ADR-0143).</summary>
+    public IMigrationHistory GetHistory(MigrationHistoryLocation location) {
+        return new SqliteSchemaHistory(connection, SqliteSchemaHistory.TableNameOf(location), commandTimeoutSeconds);
     }
 
     public async Task ExecuteSqlAsync(string sql, DbTransaction? transaction, CancellationToken cancellationToken) {
@@ -37,19 +29,6 @@ internal sealed class SqliteMigrationSession(
         command.CommandTimeout = commandTimeoutSeconds;
         command.Transaction = (SqliteTransaction?)transaction;
         await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public Task InsertHistoryRowAsync(MigrationHistoryRecord historyRow, DbTransaction? transaction,
-        CancellationToken cancellationToken) {
-        return history.InsertAsync(historyRow, transaction, cancellationToken);
-    }
-
-    public Task DeleteHistoryRowAsync(int installedRank, CancellationToken cancellationToken) {
-        return history.DeleteAsync(installedRank, cancellationToken);
-    }
-
-    public Task MarkHistoryRowAppliedAsync(int installedRank, string? checksum, CancellationToken cancellationToken) {
-        return history.MarkAppliedAsync(installedRank, checksum, cancellationToken);
     }
 
     public async ValueTask DisposeAsync() {

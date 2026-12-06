@@ -136,7 +136,7 @@ public sealed class PostgreSqlMigrationRunnerIntegrationTests(PostgreSqlMigratio
 
         // Retry after fixing the script (idempotent against the partial state).
         var fixedRunner = CreateRunner(connectionString, "NoTxFailFixed.");
-        await fixedRunner.ResolveFailedAsync("2", ResolveAction.Retry, TestToken);
+        await fixedRunner.ResolveFailedAsync("2", ResolveAction.Retry, cancellationToken: TestToken);
         var applied = await fixedRunner.MigrateAsync(TestToken);
         applied.Should().ContainSingle().Which.Step.Version.Should().Be("2");
         (await ScalarAsync(
@@ -154,7 +154,7 @@ public sealed class PostgreSqlMigrationRunnerIntegrationTests(PostgreSqlMigratio
         var act = () => runner.MigrateAsync(TestToken);
         await act.Should().ThrowAsync<MigrationExecutionException>();
 
-        await runner.ResolveFailedAsync("2", ResolveAction.MarkApplied, TestToken);
+        await runner.ResolveFailedAsync("2", ResolveAction.MarkApplied, cancellationToken: TestToken);
 
         (await runner.MigrateAsync(TestToken)).Should().BeEmpty();
         (await runner.ValidateAsync(TestToken)).IsValid.Should().BeTrue();
@@ -170,7 +170,7 @@ public sealed class PostgreSqlMigrationRunnerIntegrationTests(PostgreSqlMigratio
         var runner = CreateRunner(connectionString, "Basic.");
         await runner.MigrateAsync(TestToken);
 
-        var act = () => runner.ResolveFailedAsync("1", ResolveAction.Retry, TestToken);
+        var act = () => runner.ResolveFailedAsync("1", ResolveAction.Retry, cancellationToken: TestToken);
         (await act.Should().ThrowAsync<MigrationException>()).Which.Message.Should().Contain("No failed migration");
     }
 

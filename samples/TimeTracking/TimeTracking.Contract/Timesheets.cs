@@ -8,10 +8,10 @@ public sealed record TimeEntry(string Person, string Project, decimal Hours);
 /// <summary>The recorded work of every person, for the modules that build on it.</summary>
 public interface ITimesheet {
     /// <summary>Records <paramref name="hours"/> of work by <paramref name="person"/> on <paramref name="project"/>.</summary>
-    TimeEntry Record(string person, string project, decimal hours);
+    Task<TimeEntry> RecordAsync(string person, string project, decimal hours, CancellationToken cancellationToken);
 
     /// <summary>The work <paramref name="person"/> recorded, oldest first.</summary>
-    IReadOnlyList<TimeEntry> EntriesOf(string person);
+    Task<IReadOnlyList<TimeEntry>> EntriesOfAsync(string person, CancellationToken cancellationToken);
 }
 
 /// <summary>Records a block of work (<c>POST /time-entries</c>).</summary>

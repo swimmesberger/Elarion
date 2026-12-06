@@ -5,14 +5,21 @@ using Microsoft.Data.Sqlite;
 namespace Elarion.Sql.Sqlite;
 
 /// <summary>
-/// SQLite operations on the <c>elarion_schema_history</c> table over the session's dedicated connection
+/// SQLite operations on one stream's <c>elarion_schema_history</c> table over the session's dedicated connection
 /// (ADR-0060). SQLite has full transactional DDL, so a transactional migration's history row commits with
 /// its step exactly as on PostgreSQL — the roll-forward, no-repair invariant holds unchanged. A table written
 /// by the script-only runner is upgraded in place on the first exclusive run and read through column aliases
-/// until then.
+/// until then. SQLite has no schemas, so a stream that names one keeps its history in a table whose name starts
+/// with the schema's (<c>time_tracking_elarion_schema_history</c>, ADR-0143).
 /// </summary>
-internal sealed class SqliteSchemaHistory(SqliteConnection connection, string tableName, int commandTimeoutSeconds) {
+internal sealed class SqliteSchemaHistory(SqliteConnection connection, string tableName, int commandTimeoutSeconds)
+    : IMigrationHistory {
     private readonly string _quotedTable = '"' + tableName + '"';
+
+    /// <summary>The table name of a history location: the schema, an underscore and the table, when it names a schema.</summary>
+    public static string TableNameOf(MigrationHistoryLocation location) {
+        return location.Schema is null ? location.TableName : $"{location.Schema}_{location.TableName}";
+    }
 
     public async Task EnsureTableAsync(CancellationToken cancellationToken) {
         var sql = $"""
@@ -54,7 +61,7 @@ internal sealed class SqliteSchemaHistory(SqliteConnection connection, string ta
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) > 0;
     }
 
-    public async Task<bool> TableExistsAsync(CancellationToken cancellationToken) {
+    public async Task<bool> ExistsAsync(CancellationToken cancellationToken) {
         await using var command =
             NewCommand("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = $name");
         command.Parameters.AddWithValue("$name", tableName);

@@ -133,6 +133,106 @@ public sealed class ModuleModelGeneratorTests {
         run.AssertCompiles();
     }
 
+    // ADR-0143: a module that declares its schema gets a migration stream, which the bootstrapper registers outside the
+    // module's switch, scoped to the module's assembly under its namespace and to each of its parts.
+    [Fact]
+    public void AModuleThatDeclaresItsSchema_GetsAMigrationStream_RegisteredWhetherOrNotItIsSwitchedOff() {
+        var contract = Image(PricingContract, "Acme.Pricing.Contract");
+        var taxContract = Image(TaxContract, "Acme.Tax.Contract");
+        var tax = Image(TaxModule, "Acme.Tax", taxContract);
+        var pricing = Image(
+            PricingModule.Replace("[Elarion.Abstractions.Modules.AppModule(\"Pricing\")]",
+                "[Elarion.Abstractions.Modules.AppModule(\"Pricing\", Schema = \"pricing\")]", StringComparison.Ordinal),
+            "Acme.Pricing", contract);
+        var excel = Image(PricingExcelPart, "Acme.Pricing.Excel", taxContract);
+        var invoicing = Image(
+            InvoicingModule.Replace("[Elarion.Abstractions.Modules.AppModule(\"Invoicing\")]",
+                "[Elarion.Abstractions.Modules.AppModule(\"Invoicing\", Schema = \"invoicing\")]",
+                StringComparison.Ordinal),
+            "Acme.Invoicing", contract);
+
+        var run = RunBootstrapper(Host("Invoicing", "Pricing"), contract, taxContract, tax, pricing, excel, invoicing);
+
+        run.Diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
+        var addElarion = Slice(run.Source, "public static void AddElarion(");
+        addElarion.Should().Contain(
+            """
+                    global::Elarion.Migrations.MigrationServiceCollectionExtensions.AddElarionMigrationStream(services, new global::Elarion.Migrations.MigrationStream
+                        {
+                            Name = "Pricing",
+                            Schema = "pricing",
+                            Scopes = new global::Elarion.Migrations.MigrationStreamScope[]
+                            {
+                                new global::Elarion.Migrations.MigrationStreamScope(typeof(global::Acme.Pricing.PricingModule).Assembly, "Acme.Pricing"),
+                                new global::Elarion.Migrations.MigrationStreamScope(typeof(global::Acme.Pricing.Excel.PricingModulePartElarionModuleServices).Assembly, null),
+                            },
+                        });
+            """.ReplaceLineEndings("\n"));
+        var streams = StreamRegistrations(addElarion);
+        streams.Keys.Should().Equal("Pricing", "Invoicing");
+        streams["Invoicing"].Should().Contain("Schema = \"invoicing\",")
+            .And.Contain("DependsOn = new string[] { \"Pricing\" },")
+            .And.Contain("typeof(global::Acme.Invoicing.InvoicingModule).Assembly, \"Acme.Invoicing\"");
+        // Tax declares no schema: its migrations stay in the application's stream.
+        // Outside every switch: the registrations come before the first gated module call.
+        addElarion.IndexOf("AddElarionMigrationStream", StringComparison.Ordinal)
+            .Should().BeLessThan(addElarion.IndexOf("if (IsModuleEnabled", StringComparison.Ordinal));
+        run.AssertCompiles();
+    }
+
+    [Fact]
+    public void AStreamDependsOnTheStreamsItReachesThroughModulesWithout() {
+        var taxContract = Image(TaxContract, "Acme.Tax.Contract");
+        var tax = Image(
+            TaxModule.Replace("[Elarion.Abstractions.Modules.AppModule(\"Tax\")]",
+                "[Elarion.Abstractions.Modules.AppModule(\"Tax\", Schema = \"tax\")]", StringComparison.Ordinal),
+            "Acme.Tax", taxContract);
+        var contract = Image(PricingContract, "Acme.Pricing.Contract");
+        var pricing = Image(PricingModule, "Acme.Pricing", contract);
+        var excel = Image(PricingExcelPart, "Acme.Pricing.Excel", taxContract);
+        var invoicing = Image(
+            InvoicingModule.Replace("[Elarion.Abstractions.Modules.AppModule(\"Invoicing\")]",
+                "[Elarion.Abstractions.Modules.AppModule(\"Invoicing\", Schema = \"invoicing\")]",
+                StringComparison.Ordinal),
+            "Acme.Invoicing", contract);
+
+        var run = RunBootstrapper(Host(), contract, taxContract, tax, pricing, excel, invoicing);
+
+        // Invoicing depends on Pricing, which has no stream, through whose part it reaches Tax.
+        var streams = StreamRegistrations(run.Source);
+        streams.Keys.Should().Equal("Tax", "Invoicing");
+        streams["Invoicing"].Should().Contain("DependsOn = new string[] { \"Tax\" },");
+        streams["Tax"].Should().NotContain("DependsOn");
+        run.AssertCompiles();
+    }
+
+    [Fact]
+    public void WithoutASchema_NoModuleGetsAMigrationStream() {
+        var contract = Image(PricingContract, "Acme.Pricing.Contract");
+        var pricing = Image(PricingModule, "Acme.Pricing", contract);
+
+        var run = RunBootstrapper(Host(), contract, pricing);
+
+        run.Source.Should().NotContain("AddElarionMigrationStream");
+        run.AssertCompiles();
+    }
+
+    // The emitted stream registrations by name, in emission order.
+    private static OrderedDictionary<string, string> StreamRegistrations(string source) {
+        const string marker = "AddElarionMigrationStream(services, ";
+        var result = new OrderedDictionary<string, string>(StringComparer.Ordinal);
+        var at = source.IndexOf(marker, StringComparison.Ordinal);
+        while (at >= 0) {
+            var end = source.IndexOf("});", at, StringComparison.Ordinal);
+            var block = source[at..end];
+            var nameStart = block.IndexOf("Name = \"", StringComparison.Ordinal) + "Name = \"".Length;
+            result.Add(block[nameStart..block.IndexOf('"', nameStart)], block);
+            at = source.IndexOf(marker, end, StringComparison.Ordinal);
+        }
+
+        return result;
+    }
+
     [Fact]
     public void ADependencyOnAModuleTheApplicationDoesNotCompose_IsABuildError() {
         var contract = Image(PricingContract, "Acme.Pricing.Contract");

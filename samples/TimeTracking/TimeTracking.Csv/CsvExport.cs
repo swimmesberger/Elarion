@@ -28,8 +28,8 @@ internal sealed class CsvTimesheetWriter {
 [HttpEndpoint("time-entries/{person}/csv")]
 internal sealed class ExportTimesheet(ITimesheet timesheet, CsvTimesheetWriter writer)
     : IHandler<ExportTimesheetQuery, Result<TimesheetExport>> {
-    public ValueTask<Result<TimesheetExport>> HandleAsync(ExportTimesheetQuery query, CancellationToken ct) {
-        return ValueTask.FromResult<Result<TimesheetExport>>(
-            new TimesheetExport(query.Person, writer.Write(timesheet.EntriesOf(query.Person))));
+    public async ValueTask<Result<TimesheetExport>> HandleAsync(ExportTimesheetQuery query, CancellationToken ct) {
+        var entries = await timesheet.EntriesOfAsync(query.Person, ct);
+        return new TimesheetExport(query.Person, writer.Write(entries));
     }
 }

@@ -96,6 +96,8 @@ internal static class ElarionManifest {
 
     // An [AppModule] of the assembly. DependsOn holds the modules its types inject a type of (ADR-0140), derived by
     // ModuleDependencyDiscovery, sorted; the host bootstrapper orders the modules by it and checks it at start.
+    // Schema is the module's declared schema, which gives it a migration stream of its own (ADR-0143); it rides a
+    // count-gated appended field (no key bump): an 8-field entry predates it and decodes with none.
     public sealed record Module(
         string ModuleName,
         string Namespace,
@@ -104,7 +106,8 @@ internal static class ElarionManifest {
         bool HasConfigureServices,
         bool HasMapEndpoints,
         bool HasGetJsonTypeInfoResolver,
-        bool HasConfigureEndpointGroup
+        bool HasConfigureEndpointGroup,
+        string? Schema = null
     );
 
     // The assembly is a part of a module ([assembly: ModulePart], ADR-0140): every entry of its manifest belongs to
@@ -278,7 +281,8 @@ internal static class ElarionManifest {
             EncodeBool(module.HasConfigureServices),
             EncodeBool(module.HasMapEndpoints),
             EncodeBool(module.HasGetJsonTypeInfoResolver),
-            EncodeBool(module.HasConfigureEndpointGroup));
+            EncodeBool(module.HasConfigureEndpointGroup),
+            module.Schema);
     }
 
     public static string EncodeModuleEndpoints(ModuleEndpoints hooks) {
@@ -473,7 +477,7 @@ internal static class ElarionManifest {
 
     public static bool TryDecodeModule(string value, out Module? module) {
         module = null;
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count != 8)
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (8 or 9))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null)
             return false;
@@ -492,7 +496,8 @@ internal static class ElarionManifest {
             hasConfigureServices,
             hasMapEndpoints,
             hasGetJsonTypeInfoResolver,
-            hasConfigureEndpointGroup);
+            hasConfigureEndpointGroup,
+            fields.Count > 8 ? fields[8] : null);
         return true;
     }
 

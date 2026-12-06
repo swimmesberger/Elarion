@@ -190,7 +190,10 @@ disappears completely and consistently:
 - its `GetJsonTypeInfoResolver()` contribution is left out;
 - its parts' registrations go with it.
 
-Its migration steps still run and its tables stay: a module switched off today may be switched on tomorrow.
+Its migration steps still run and its tables stay: a module switched off today may be switched on tomorrow. A module
+that declares its schema (`[AppModule("TimeTracking", Schema = "time_tracking")]`) brings its migrations as a
+[stream of their own](/docs/capabilities/migrations#module-migration-streams), registered outside its switch; the
+streams run in the order below, before the application's own steps.
 
 This is the canonical statement of the gating contract: a module is enabled or disabled **as one
 unit**, across services, endpoints, and every transport. Handlers that belong to no module

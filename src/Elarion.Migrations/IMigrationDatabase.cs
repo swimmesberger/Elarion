@@ -21,48 +21,23 @@ public interface IMigrationDatabase {
 }
 
 /// <summary>
-/// A single migration session over one dedicated connection: the history-table operations the
-/// <see cref="MigrationRunner"/> drives plus SQL execution. The runner owns transaction scope — it begins a
-/// transaction on <see cref="Connection"/> and passes it to <see cref="InsertHistoryRowAsync"/> and
-/// <see cref="ExecuteSqlAsync"/> — so a step's writes and its history row commit or roll back together. All
-/// calls run sequentially on the one connection, never concurrently. Disposal releases any exclusive lock
-/// the session holds and closes the connection.
+/// A single migration session over one dedicated connection: the history tables of the plan's streams plus SQL
+/// execution. The runner owns transaction scope — it begins a transaction on <see cref="Connection"/> and passes it
+/// to <see cref="IMigrationHistory.InsertAsync"/> and <see cref="ExecuteSqlAsync"/> — so a step's writes and its
+/// history row commit or roll back together. All calls run sequentially on the one connection, never concurrently.
+/// Disposal releases any exclusive lock the session holds and closes the connection.
 /// </summary>
 public interface IMigrationSession : IAsyncDisposable {
     /// <summary>The session's open connection, which holds the exclusive lock for an exclusive session.</summary>
     DbConnection Connection { get; }
 
     /// <summary>
-    /// Creates the history table and its version uniqueness constraint if they do not exist, and upgrades a
-    /// table written by the script-only runner (ADR-0057/0060) in place to the step-shaped layout.
+    /// The history table at <paramref name="location"/>, on this session's connection (ADR-0143): the application's
+    /// stream keeps it where the connection points, a module's stream in the module's schema. Creates nothing; see
+    /// <see cref="IMigrationHistory.EnsureTableAsync"/>.
     /// </summary>
-    Task EnsureHistoryTableAsync(CancellationToken cancellationToken);
-
-    /// <summary>Whether the history table already exists (read-only sessions use this before loading).</summary>
-    Task<bool> HistoryTableExistsAsync(CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Loads every history row in ascending <c>installed_rank</c> order. A table of the pre-step layout is read
-    /// as step-shaped rows (kind <c>sql</c>) without being modified, so read-only sessions work before the
-    /// first exclusive run upgrades it.
-    /// </summary>
-    Task<IReadOnlyList<AppliedMigrationRow>> LoadHistoryAsync(CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Inserts a history row, in <paramref name="transaction"/> when one is given — that is how a transactional
-    /// step's row commits atomically with its writes (the roll-forward, no-repair invariant).
-    /// </summary>
-    Task InsertHistoryRowAsync(MigrationHistoryRecord historyRow, DbTransaction? transaction,
-        CancellationToken cancellationToken);
-
-    /// <summary>Deletes the history row with the given rank (resolving a failed migration as retry).</summary>
-    Task DeleteHistoryRowAsync(int installedRank, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Marks the row with the given rank as <c>applied</c>, setting its checksum when
-    /// <paramref name="checksum"/> is non-null (resolving a failed migration as mark-applied).
-    /// </summary>
-    Task MarkHistoryRowAppliedAsync(int installedRank, string? checksum, CancellationToken cancellationToken);
+    /// <param name="location">Where the history lives; its names are plain identifiers the runner has checked.</param>
+    IMigrationHistory GetHistory(MigrationHistoryLocation location);
 
     /// <summary>
     /// Executes <paramref name="sql"/>: as one command in <paramref name="transaction"/> when given, otherwise
@@ -82,4 +57,64 @@ public interface IMigrationSession : IAsyncDisposable {
     Task ExecuteBaselineScriptAsync(string sql, DbTransaction transaction, CancellationToken cancellationToken) {
         return ExecuteSqlAsync(sql, transaction, cancellationToken);
     }
+}
+
+/// <summary>
+/// Where one stream's history table lives (ADR-0143). The application's stream has no schema of its own and keeps
+/// its history where the connection points; a module's stream names its schema.
+/// </summary>
+public sealed record MigrationHistoryLocation {
+    /// <summary>
+    /// The schema of the table, or <see langword="null"/> for where the connection points (PostgreSQL: the first
+    /// schema of the connection's <c>Search Path</c>). A provider without schemas (SQLite) names the table
+    /// <c>{schema}_{table}</c> instead.
+    /// </summary>
+    public string? Schema { get; init; }
+
+    /// <summary>The table name.</summary>
+    public required string TableName { get; init; }
+
+    /// <summary>The location as logs and messages name it: <c>schema.table</c>, or the table alone.</summary>
+    public override string ToString() {
+        return Schema is null ? TableName : $"{Schema}.{TableName}";
+    }
+}
+
+/// <summary>
+/// One stream's history table on an <see cref="IMigrationSession"/>: the operations the
+/// <see cref="MigrationRunner"/> drives. The row of a transactional step is inserted in that step's transaction.
+/// </summary>
+public interface IMigrationHistory {
+    /// <summary>
+    /// Creates the table and its version uniqueness constraint if they do not exist, first creating the location's
+    /// schema when it names one that is missing, and upgrades a table written by the script-only runner
+    /// (ADR-0057/0060) in place to the step-shaped layout. Called by exclusive sessions only.
+    /// </summary>
+    Task EnsureTableAsync(CancellationToken cancellationToken);
+
+    /// <summary>Whether the table already exists (read-only sessions use this before loading).</summary>
+    Task<bool> ExistsAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Loads every row in ascending <c>installed_rank</c> order. A table of the pre-step layout is read as
+    /// step-shaped rows (kind <c>sql</c>) without being modified, so read-only sessions work before the first
+    /// exclusive run upgrades it.
+    /// </summary>
+    Task<IReadOnlyList<AppliedMigrationRow>> LoadAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Inserts a row, in <paramref name="transaction"/> when one is given — that is how a transactional step's row
+    /// commits atomically with its writes (the roll-forward, no-repair invariant).
+    /// </summary>
+    Task InsertAsync(MigrationHistoryRecord historyRow, DbTransaction? transaction,
+        CancellationToken cancellationToken);
+
+    /// <summary>Deletes the row with the given rank (resolving a failed migration as retry).</summary>
+    Task DeleteAsync(int installedRank, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks the row with the given rank as <c>applied</c>, setting its checksum when <paramref name="checksum"/> is
+    /// non-null (resolving a failed migration as mark-applied).
+    /// </summary>
+    Task MarkAppliedAsync(int installedRank, string? checksum, CancellationToken cancellationToken);
 }

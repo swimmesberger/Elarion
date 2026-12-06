@@ -29,8 +29,18 @@ internal static class AppModuleDiscovery {
                 HasStaticMethod(type, "ConfigureServices", 2),
                 HasStaticMethod(type, "MapEndpoints", 1),
                 HasStaticMethod(type, "GetJsonTypeInfoResolver", 0),
-                HasStaticMethod(type, "ConfigureEndpointGroup", 1));
+                HasStaticMethod(type, "ConfigureEndpointGroup", 1),
+                ReadSchema(attr));
         }
+
+        return null;
+    }
+
+    // The module's declared schema (ADR-0143); a blank value is no schema.
+    private static string? ReadSchema(AttributeData attribute) {
+        foreach (var argument in attribute.NamedArguments)
+            if (argument.Key == "Schema" && argument.Value.Value is string schema && schema.Trim().Length > 0)
+                return schema;
 
         return null;
     }

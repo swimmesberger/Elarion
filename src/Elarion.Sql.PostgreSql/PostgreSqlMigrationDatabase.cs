@@ -68,7 +68,6 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
             connection,
             lifetime,
             _schema,
-            _options.HistoryTableName,
             CommandTimeoutSeconds,
             exclusive,
             _advisoryLockKey,

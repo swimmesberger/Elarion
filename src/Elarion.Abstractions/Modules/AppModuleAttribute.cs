@@ -58,4 +58,15 @@ public sealed class AppModuleAttribute(string name) : Attribute {
     /// <see cref="ModulePartAttribute"/> and <see cref="ModuleContractsAttribute"/>, and for logging.
     /// </summary>
     public string Name { get; } = name;
+
+    /// <summary>
+    /// The database schema the module's tables live in (<c>time_tracking</c>), a plain identifier. Declaring it gives
+    /// the module its own migration stream (ADR-0143): the module's migrations — the embedded <c>.sql</c> scripts under
+    /// its namespace and in its parts, its code migrations, the EF Core migrations of its <c>DbContext</c> — have their
+    /// own versions and their own history in this schema, and the host runs them in module dependency order on the
+    /// application's one connection, whether or not configuration switches the module off. The schema is part of the
+    /// module's model: the module's scripts and its <c>DbContext</c> name it, the connection's search path does not.
+    /// <see langword="null"/> (the default) keeps the module's migrations in the application's stream.
+    /// </summary>
+    public string? Schema { get; init; }
 }

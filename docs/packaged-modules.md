@@ -160,7 +160,10 @@ application cannot reference that application's entities, and the module's table
   the module (`time_tracking`).
 - Its migrations are its own: their own version sequence and history, kept in the module's schema. The host's
   migration plan runs the migrations of every composed module at start, under the plan's one lock. Upgrading
-  the module is raising its package version; its migrations come with it.
+  the module is raising its package version; its migrations come with it. Built as the module's migration stream
+  ([ADR-0143](decisions/0143-module-migration-streams.md)): `[AppModule("TimeTracking", Schema = "time_tracking")]`
+  gives the module its stream, the streams run in module dependency order before the application's own steps, and
+  a switched-off module's steps still run.
 - It works on the application's connection, so a handler that calls a module contract writes both modules'
   rows in one transaction ([ADR-0015](decisions/0015-ef-core-transaction-participation.md)). The schema is
   therefore part of the module's model, not of the connection's search path.
@@ -450,7 +453,8 @@ test runs on every change.
 
 Each is revisable, and each becomes an ADR when its step in section 13 begins.
 
-1. **A packaged module owns its data:** its schema, its migrations, references by ID. Rejected: the
+1. **A packaged module owns its data:** its schema, its migrations (a migration stream of its own,
+   [ADR-0143](decisions/0143-module-migration-streams.md)), references by ID. Rejected: the
    application's shared data layer (a package cannot know an application's entities); a generic `jsonb` store per
    module (ADR-0008's option 2: untyped, no constraints).
 2. **Versioned packages from one suite with one version.** Rejected: copying a module's source into each
@@ -482,7 +486,7 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | `[ModuleContract]`; `ELMOD002` inside an assembly; a contract assembly (`[assembly: ModuleContracts]`) across assemblies, `ELMOD011` for a public type beside it | shipped ([ADR-0140](decisions/0140-the-module-model.md)) |
 | A module in several assemblies: a contract assembly, the implementation, parts (`[assembly: ModulePart]`) | shipped ([ADR-0140](decisions/0140-the-module-model.md)) |
 | A module owning entities by placing them in its namespace; a scoped `DbContext` per module | shipped |
-| A schema per module with its own migration history, on the application's connection | not built: a schema is the connection's search path today, so a second schema means a second connection with its own history and no shared transaction |
+| A schema per module with its own migration history, on the application's connection | shipped: a module that declares its schema has a migration stream ([ADR-0143](decisions/0143-module-migration-streams.md)) |
 | Required ports checked at start | not built |
 | Extension points on the backend, declared and checked | partial: a module can consume `IEnumerable<T>` of a contract, and contract-set registration ([ADR-0070](decisions/0070-contract-set-registration.md)) composes a set for host assemblies; nothing declares or checks a point |
 | A build error for a required module the host does not compose | shipped: dependencies are derived from injected types, `ELMOD012` ([ADR-0140](decisions/0140-the-module-model.md)) |
@@ -507,7 +511,9 @@ short stack.
    schema, references by ID, contracts for what others use, its UI calling only its own operations. This needs
    nothing from Elarion but step 3.
 3. **Elarion: a migration stream per module:** the schema in the module's model, the history in the module's
-   schema, on the application's connection, ordered within the one migration plan.
+   schema, on the application's connection, ordered within the one migration plan. Built:
+   [ADR-0143](decisions/0143-module-migration-streams.md), [spec 0016](../specs/0016-module-migrations.md), and the
+   TimeTracking sample's module migrates in its own stream.
 4. **Elarion: `[RequiredPort]` and `[ExtensionPoint]`** in Abstractions, the start check that names the module
    and the port. (The host build error for a required module that is not composed shipped with
    [ADR-0140](decisions/0140-the-module-model.md).)

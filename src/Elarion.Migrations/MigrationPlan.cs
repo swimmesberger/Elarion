@@ -1,19 +1,20 @@
 namespace Elarion.Migrations;
 
-/// <summary>A step with its parsed version, as the plan orders it.</summary>
-internal sealed record PlannedStep(MigrationStep Step, MigrationVersion? Version) {
+/// <summary>A step with its parsed version and its stream (<see langword="null"/>: the application's), as the plan orders it.</summary>
+internal sealed record PlannedStep(MigrationStep Step, MigrationVersion? Version, string? Stream = null) {
     public MigrationStepInfo ToInfo() {
         return new MigrationStepInfo {
             Kind = Step.Kind,
             Name = Step.Name,
             Version = Version?.Text,
             Description = Step.Description,
-            Checksum = Step.Checksum
+            Checksum = Step.Checksum,
+            Stream = Stream
         };
     }
 }
 
-/// <summary>The merged steps of every source: one version-ordered sequence plus every discovery problem.</summary>
+/// <summary>The steps of one stream: one version-ordered sequence plus every problem found among them.</summary>
 internal sealed record MigrationStepCatalog {
     /// <summary>Versioned steps of all kinds in one ascending version order.</summary>
     public required IReadOnlyList<PlannedStep> Versioned { get; init; }
@@ -30,7 +31,16 @@ internal sealed record MigrationStepCatalog {
     /// <summary>Every discovery problem: source errors, unparseable versions, duplicates across all kinds.</summary>
     public required IReadOnlyList<MigrationValidationError> Errors { get; init; }
 
+    /// <summary>The steps of <paramref name="sources"/> as one stream, the application's.</summary>
     public static MigrationStepCatalog Build(IEnumerable<IMigrationStepSource> sources, IServiceProvider services) {
+        var (planned, errors) = Discover(sources, services);
+        var catalog = FromSteps(planned, null);
+        return catalog with { Errors = [.. errors, .. catalog.Errors] };
+    }
+
+    /// <summary>Every step of every source with its parsed version, and every problem the sources reported.</summary>
+    public static (List<PlannedStep> Planned, List<MigrationValidationError> Errors) Discover(
+        IEnumerable<IMigrationStepSource> sources, IServiceProvider services) {
         var errors = new List<MigrationValidationError>();
         var planned = new List<PlannedStep>();
 
@@ -55,25 +65,39 @@ internal sealed record MigrationStepCatalog {
             }
         }
 
-        // One version space for every kind: a SQL script and a code step may not claim the same version, or the
-        // history could not tell which one ran. A baseline script is outside it, since it carries the version of the
-        // step it ends with; two baseline scripts may still not share one.
+        return (planned, errors);
+    }
+
+    /// <summary>The catalog of one stream's steps, with the problems among them.</summary>
+    /// <param name="steps">The steps of the stream, each carrying <paramref name="stream"/>.</param>
+    /// <param name="stream">The stream's name, <see langword="null"/> for the application's.</param>
+    public static MigrationStepCatalog FromSteps(IEnumerable<PlannedStep> steps, string? stream) {
+        var errors = new List<MigrationValidationError>();
+        var planned = steps.ToList();
+        var where = stream is null ? "" : $" in migration stream '{stream}'";
+
+        // One version space for every kind of a stream: a SQL script and a code step may not claim the same version, or
+        // the history could not tell which one ran. A baseline script is outside it, since it carries the version of
+        // the step it ends with; two baseline scripts may still not share one. Streams do not share a version space
+        // (ADR-0143): each has its own history.
         var baselines = planned.Where(IsBaseline).OrderBy(p => p.Version).ToList();
         planned.RemoveAll(IsBaseline);
         foreach (var group in planned.Where(p => p.Version is not null).GroupBy(p => p.Version!)
                      .Where(g => g.Count() > 1)) {
             var origins = string.Join(", ", group.Select(p => $"'{p.Step.Origin}'"));
             errors.Add(new MigrationValidationError {
+                Stream = stream,
                 Message =
-                    $"Duplicate migration version {group.Key.Text}: {origins}. Each version must exist exactly once across all steps."
+                    $"Duplicate migration version {group.Key.Text}{where}: {origins}. Each version must exist exactly once across all steps of a stream."
             });
         }
 
         foreach (var group in baselines.GroupBy(p => p.Version!).Where(g => g.Count() > 1)) {
             var origins = string.Join(", ", group.Select(p => $"'{p.Step.Origin}'"));
             errors.Add(new MigrationValidationError {
+                Stream = stream,
                 Message =
-                    $"Duplicate baseline script version {group.Key.Text}: {origins}. Each baseline script needs a version of its own."
+                    $"Duplicate baseline script version {group.Key.Text}{where}: {origins}. Each baseline script needs a version of its own."
             });
         }
 
@@ -82,8 +106,9 @@ internal sealed record MigrationStepCatalog {
             var origins = string.Join(", ", group.Select(p => $"'{p.Step.Origin}'"));
             errors.Add(new MigrationValidationError {
                 StepName = group.Key,
+                Stream = stream,
                 Message =
-                    $"Duplicate repeatable migration '{group.Key}': {origins}. Repeatable script file names must be unique."
+                    $"Duplicate repeatable migration '{group.Key}'{where}: {origins}. Repeatable script file names must be unique."
             });
         }
 

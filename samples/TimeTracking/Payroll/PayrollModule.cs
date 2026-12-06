@@ -35,9 +35,9 @@ public sealed class GetPayslip(ITimesheet timesheet) : IHandler<GetPayslip.Query
     public sealed record Response(string Person, decimal Hours, decimal Amount);
 
     /// <inheritdoc />
-    public ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var hours = timesheet.EntriesOf(query.Person).Sum(static entry => entry.Hours);
-        return ValueTask.FromResult<Result<Response>>(new Response(query.Person, hours, hours * HourlyRate));
+    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
+        var hours = (await timesheet.EntriesOfAsync(query.Person, ct)).Sum(static entry => entry.Hours);
+        return new Response(query.Person, hours, hours * HourlyRate);
     }
 }
 

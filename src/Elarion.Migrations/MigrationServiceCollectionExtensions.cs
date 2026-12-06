@@ -15,8 +15,10 @@ public static class MigrationServiceCollectionExtensions {
     /// <see cref="MigrationOptions.AddScripts"/>, every registered <see cref="ICodeMigration"/> (see
     /// <see cref="AddCodeMigration{T}"/> and <c>[GenerateContractSetRegistration(typeof(ICodeMigration))]</c>),
     /// every <see cref="IMigrationStepSource"/> added through the options or registered as a service (EF Core
-    /// migrations), into one version-ordered sequence. Applies pending migrations before the host reports ready
-    /// unless <see cref="MigrationOptions.ApplyOnStartup"/> is disabled.
+    /// migrations), into one version-ordered sequence per migration stream: the streams added through the options or
+    /// registered as a service (<see cref="AddElarionMigrationStream"/>; the generated bootstrapper registers one per
+    /// module that declares its schema) and the application's (ADR-0143). Applies pending migrations before the host
+    /// reports ready unless <see cref="MigrationOptions.ApplyOnStartup"/> is disabled.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">
@@ -50,8 +52,25 @@ public static class MigrationServiceCollectionExtensions {
                 options,
                 logger,
                 provider,
-                sources);
+                sources,
+                provider.GetServices<MigrationStream>());
         });
+    }
+
+    /// <summary>
+    /// Registers a migration stream (ADR-0143) that every runner the host builds through
+    /// <see cref="AddElarionMigrations"/> includes. The generated bootstrapper calls this in <c>AddElarion</c> for each
+    /// module that declares its schema (<c>[AppModule(…, Schema = …)]</c>), whether or not configuration switches the
+    /// module off: a switched-off module's steps still run and its tables stay.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionMigrationStream(this IServiceCollection services, MigrationStream stream) {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(stream);
+        services.AddSingleton(stream);
+        return services;
     }
 
     /// <summary>

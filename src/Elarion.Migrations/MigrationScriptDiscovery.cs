@@ -87,6 +87,7 @@ internal static class MigrationScriptDiscovery {
 
         return new ScriptMigrationStep {
             ResourceName = resourceName,
+            SourceAssembly = assembly,
             ScriptName = scriptName,
             ParsedVersion = version,
             ScriptDescription = description,

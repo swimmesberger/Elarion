@@ -96,6 +96,9 @@ internal sealed class EntityFrameworkMigrationStep<TContext>(string migrationId,
 
     public override bool UseTransaction => useTransaction;
 
+    // The context decides the stream (ADR-0143): a module's context puts its migrations in the module's stream.
+    public override Type OwnerType => typeof(TContext);
+
     public override async ValueTask<bool> IsAlreadySatisfiedAsync(MigrationStepContext context,
         CancellationToken cancellationToken) {
         var db = context.Services.GetRequiredService<TContext>();
