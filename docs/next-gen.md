@@ -438,29 +438,108 @@ may end with "not worth it", which is why it starts as a spike.
 
 ## 6. Open questions
 
+Nine applications built on the framework were read on 2026-12-05 for what they say about these questions; how
+they were read is in [The SQL tier as the main path](sql-tier.md#5-what-the-applications-say). Where they answer
+a question, the answer is given as a proposal. They are not named, and nothing here is shaped for one of them.
+What applications do measures what a change costs; it does not say which model is right. So each question was
+also checked against what other frameworks chose
+([research note](research/2026-12-05-tenancy-authorization-and-module-hooks-in-other-frameworks.md)), and where the two disagree the precedents weigh
+more.
+
 - **Decision 9.** Is a permission derived from the operation name wanted as the default, or only the
   authenticated caller of decision 10? The review recommends the derived permission; it is the more opinionated
   of the two.
+  *From the applications:* the shape of decision 9 is confirmed and its enforcement by default is not. One
+  application declares 278 permissions, each a resource and a verb: `read` on 91 handlers, `write` on 136, and
+  another verb on 33; the resource is the first part of the operation name in four of five cases, and a parent
+  resource in the rest. That is decision 9's convention, written out by hand. Three applications use roles and
+  no permissions: two put one role on about half of their handlers, one a role on four. Five declare neither.
+  Enforced as it stands, the default would refuse every call of eight applications until each had granted
+  permissions it never modelled.
+  Proposal: every operation declares the derived permission, and the host says in one line who holds permissions
+  (every authenticated caller, or grants per role); a host that says neither fails at start, not at the first
+  call.
+  *From other frameworks:* deriving the name is common (Django, CanCanCan, Laravel policies, Google Cloud IAM).
+  Two verbs are not: none stops at read and write, the smallest set is four, and the platforms that enforce by
+  default use one permission per operation. No application framework enforces a derived permission on an
+  operation that declared nothing, and none fails at start; the nearest is a one-line grant of everything
+  (`is_superuser`, `Gate::before`, `can :manage, :all`). Revised proposal, replacing the one above: the permission
+  of an operation is its name (`orders.cancel`), which needs no guessed verb; the generated catalog groups
+  permissions by resource and by query or command, so that "may read everything" stays one line; the check is
+  enforced, and an unknown grant refuses the call; the application template carries the one line that grants
+  everything to a role, and a host with no grant at all logs a warning at start. This is stricter than any
+  application framework read, and it is the point of decision 9. It changes the decision's text: `{resource}.read`
+  and `{resource}.write` become two groups in the catalog instead of two permissions.
 - **The SQL tier as the recommended default.** What must it offer before the documentation recommends it over EF
   Core? Decision 14 covers the stores. It does not cover what applications use EF for beyond mapping:
   composing a query from a filter, a sort and a page, resource rules as expressions, and change tracking. Does
   the invariant "not an ORM: no query builder" stay, or is a generated, typed way to compose `WHERE`, `ORDER BY`
   and paging the next thing the SQL tier needs? This decides more of the developer experience than any slice
-  above, and this page does not answer it.
+  above. [The SQL tier as the main path](sql-tier.md) proposes the answer: nine gaps, with keys and the
+  statements by key first, and no query builder.
+- **Concurrent writes.** Nothing in section 3 says how a command behaves when another runs at the same time.
+  The author wants that to be a core concern of every write: versions, row and advisory locks, isolation levels,
+  and the framework's answer to the failures they produce. The proposal is its own page,
+  [Concurrency control](concurrency.md), because it crosses the pipeline, both persistence tiers and the wire. It
+  would add to section 3: a default answer to a stale row, a serialization failure, a deadlock and a lock
+  timeout; a repeated run of a transaction the database aborted; a default lock timeout; `[Transaction]` in place
+  of `[TransactionIsolation]`; and `[Exclusive]` for commands that must run one after another.
+  *From the applications:* none of the nine uses `[TransactionIsolation]`, a failure translator or `[Resilient]`,
+  seven have no version on any entity, and four take advisory locks by hand.
 - **Declared errors as a type.** With C# 15, a handler's errors could be a union (`NotFound`,
   `CreditLimitExceeded`) instead of a list of `[ProducesError]` attributes: a caller's `switch` is then
   exhaustive, the schema's error contract is derived from the type, and the TypeScript client gets a
-  discriminated union. It would be a tenth point of the review's kind (a hand-kept list replaced by something
+  discriminated union. *From the applications:* two keep the list in full (538 declarations on 392 handlers, 61
+  on 84) and the other seven keep one declaration between them, so the error contract is absent from most
+  schemas today. *From other frameworks:* a list carried by the type is established (Effect, tRPC's `.errors()`,
+  ASP.NET Core's `Results<…>`). The exhaustive `switch` is a gain only inside one codebase: Swift, Smithy and
+  Rust treat exhaustiveness across a published boundary as the cost, because a new error then breaks every
+  caller. So the generated client's union stays open (it always has an unknown case), and the union covers the
+  handler's own errors, not those of the pipeline around it. It would be a tenth point of the review's kind (a hand-kept list replaced by something
   the compiler checks), and it changes `Result<T>`. Union-typed DTO properties already work on `net11.0` (schema
   `anyOf`, TypeScript and Zod unions, validation of the active case); a union as a handler's return type is what
   the `elarion` skill forbids today. Wanted, and if so as a spike beside slice H?
 - **Decision 3.** Should a module be switchable by default, or only when the host says so? Fewer switchable
   modules mean fewer disabled states to keep consistent.
+  *From the applications:* one switches a module per deployment and three mark exactly one module as not
+  switchable; no other use of the switch was found. That fits decision 3 as written: everything switchable, the
+  host pins. It does not argue for more.
+  *From other frameworks:* in the general-purpose frameworks a module is switched only where the host says so
+  (NestJS, Laravel, Spring Boot, Rails); switchable by default is what the administrator-operated systems do
+  (Orchard Core, Odoo). ABP and Django both state that the schema cannot follow a configuration switch.
+  Revised proposal: a module is not switchable unless the host names it, which inverts decision 3 (the host
+  names the few that can be off instead of pinning the many that cannot); and the decision gains the sentence it
+  lacks: a disabled module's migration steps still run and its tables stay, only its operations, jobs and
+  consumers are off.
 - **Decision 8.** Is "an application assembly gets the bootstrapper" precise enough for test hosts and tools, or
   does the host keep one attribute?
 - Whether `ConfigureServices` on a module survives. With `[Service]`, kernel services and the configuration
   binding generator, the review found few reasons for it, and it is the one hook where order between modules
   matters.
+  *From the applications:* six of nine use it, in thirteen modules. Much of what it holds is plain
+  registrations that `[Service]` covers and options binding that the configuration binding generator covers. The
+  rest has no attribute today: one instance registered as itself, as an interface and as a hosted service;
+  several implementations of one interface; a keyed service; a registration computed from configuration.
+  Proposal: it survives as the one place for those, and the documentation stops showing it for anything else.
+  *From other frameworks:* every framework read that discovers services keeps such a hook (Laravel `register`
+  and `boot`, Spring `@Bean`, ABP `ConfigureServices`), and ABP names the same remainder as its purpose. The
+  proposal stands on that, not on the applications' use. The order between modules follows the derived
+  dependencies of decision 2, as Spring Modulith's initializers do.
+- **Three things the applications confirm without a question.** No batch call was found in any of the nine
+  clients, so decision 13 removes nothing they use. `DependsOn` is declared on two modules of one application
+  and nowhere else, so the declared list is empty almost everywhere, whatever the modules depend on; decision 2
+  replaces it. Seven applications keep every module in one project and two spread theirs over four: the
+  membership rule of decision 1 has to stay as convenient for the one-project case as it is today.
+  The precedents are split on decision 2: ABP, NestJS, Orchard Core and Odoo declare dependencies by hand, Spring
+  Modulith and Mix derive them. Spring Modulith also keeps an optional declared list as an allow-list that the
+  derived graph is verified against. That is a constraint on the derived graph, not a second source, and a
+  possible later addition.
+- **Decision 10 has a second entry point.** Authenticated unless `[AllowAnonymous]` is the posture ASP.NET Core
+  and Spring recommend. Spring's documentation warns that a default living in one layer is not enough when
+  another entry point exists. Event consumers are exempt from decision 10, so what a consumer may do on whose
+  behalf needs its own sentence in the decision.
+- **All nine target `net10.0`.** Each moves to .NET 11 before it can take this branch
+  ([ADR-0136](decisions/0136-runtime-packages-target-the-current-dotnet-release-only.md)).
 
 ## Sources
 
@@ -468,6 +547,8 @@ may end with "not worth it", which is why it starts as a spike.
 - [SQL mapping](capabilities/sql-mapping.mdx), [Migrations](capabilities/migrations.mdx) and the EdgeTelemetry
   sample under `samples/EdgeTelemetry/`, for the SQL tier as it is
 - [Packaged modules](packaged-modules.md), whose steps 3 to 5 assume decisions 1, 2 and 12
+- [Tenant scoping, authorization defaults, module hooks and declared errors in other frameworks](research/2026-12-05-tenancy-authorization-and-module-hooks-in-other-frameworks.md),
+  for the precedents the open questions of section 6 were checked against
 - [Decorator pipelines](concepts/decorator-pipelines.mdx), [Modules](concepts/modules.mdx),
   [Services](concepts/services.mdx), [Authorization](concepts/authorization.mdx),
   [Serialization](capabilities/serialization.mdx)

@@ -325,6 +325,18 @@ To make a leased work row that recurs due sooner on request (`BringForwardAsync`
 spacing after its last attempt allows, never later than it was due, and never while it backs off.
 _Avoid_: reschedule, trigger now, wake, kick, poke
 
+**Key statement**:
+A statement the SQL tier generates for a SQL record whose only predicate is the record's key, with its version
+when it has one: find, update, delete, upsert and the partial update. Every other statement is hand-written SQL
+(proposed, ADR-0137).
+_Avoid_: CRUD method, repository method, generated query
+
+**Concurrency failure**:
+An exception that ends a unit of work because another transaction ran at the same time. There are four kinds: a
+stale row, a serialization failure, a deadlock, and a lock that was not available in time. The framework
+classifies it and answers it as a conflict (ADR-0138).
+_Avoid_: transient error, retryable error, race error
+
 **Staged upload**:
 A blob written in parts through the protocol-neutral staged-upload seam and temporary (pending) until the
 caller's transaction commits it.
