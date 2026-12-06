@@ -218,14 +218,14 @@ export interface RpcMethodInfo {
  * the server authorizes every call.
  */
 export const rpcMethodInfo: { readonly [M in RpcMethod]: RpcMethodInfo } = {
-  "clients.create": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["clients.write"],"roles":[],"serverChecks":false},"tags":{}},
-  "clients.get": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["clients.read"],"roles":[],"serverChecks":false},"tags":{}},
-  "clients.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["clients.read"],"roles":[],"serverChecks":false},"tags":{}},
+  "clients.create": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["clients.create"],"roles":[],"serverChecks":false},"tags":{}},
+  "clients.get": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["clients.get"],"roles":[],"serverChecks":false},"tags":{}},
+  "clients.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["clients.list"],"roles":[],"serverChecks":false},"tags":{}},
   "elarion.session": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":false,"permissions":[],"roles":[],"serverChecks":false},"tags":{}},
-  "invoices.clientDunning": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.read"],"roles":[],"serverChecks":false},"tags":{}},
-  "invoices.create": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.write"],"roles":[],"serverChecks":false},"tags":{}},
-  "invoices.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.read"],"roles":[],"serverChecks":false},"tags":{}},
-  "invoices.sendStatus": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.read"],"roles":[],"serverChecks":false},"tags":{}},
+  "invoices.clientDunning": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.clientDunning"],"roles":[],"serverChecks":false},"tags":{}},
+  "invoices.create": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.create"],"roles":[],"serverChecks":false},"tags":{}},
+  "invoices.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.list"],"roles":[],"serverChecks":false},"tags":{}},
+  "invoices.sendStatus": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.sendStatus"],"roles":[],"serverChecks":false},"tags":{}},
 }
 
 /**

@@ -22,7 +22,7 @@ export const invoicingManifest = defineModule({
         icon: ReceiptText,
         to: "/invoices",
         order: 20,
-        when: {permission: Permissions.invoices.read},
+        when: {permission: Permissions.invoices.list},
       },
     ]),
     contribute(clientRowActions, [
@@ -37,7 +37,7 @@ export const invoicingManifest = defineModule({
             default: m.CreateInvoiceForClient,
           }))
         ),
-        when: {permission: Permissions.invoices.write},
+        when: {permission: Permissions.invoices.create},
       },
     ]),
   ],
@@ -48,9 +48,9 @@ export const invoicingRoute = createRoute({
   path: "/invoices",
   // The route-level mirror of the sidebar item's `when` — the same clause shape, evaluated with the same
   // semantics — so a deep link into a hidden module bounces home. UX only: the handlers behind this page
-  // still enforce [RequirePermission] on every call.
+  // still enforce their permission on every call.
   beforeLoad: redirectUnless(
-    {module: Modules.Invoicing, permission: Permissions.invoices.read},
+    {module: Modules.Invoicing, permission: Permissions.invoices.list},
     "/"
   ),
   component: lazyRouteComponent(() => import("./InvoicesPage"), "InvoicesPage"),

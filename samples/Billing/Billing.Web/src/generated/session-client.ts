@@ -47,15 +47,18 @@ export type FlagName = (typeof Flags)[keyof typeof Flags]
 /** The declared permission catalog, nested by resource → verb (values are the composed claim strings). */
 export const Permissions = {
   "clients": {
-    "read": "clients.read",
-    "write": "clients.write",
+    "create": "clients.create",
+    "get": "clients.get",
+    "list": "clients.list",
   },
   "invoices": {
-    "read": "invoices.read",
-    "write": "invoices.write",
+    "clientDunning": "invoices.clientDunning",
+    "create": "invoices.create",
+    "list": "invoices.list",
+    "sendStatus": "invoices.sendStatus",
   },
 } as const
-export type PermissionName = "clients.read" | "clients.write" | "invoices.read" | "invoices.write"
+export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "invoices.clientDunning" | "invoices.create" | "invoices.list" | "invoices.sendStatus"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string

@@ -95,7 +95,7 @@
       "requires": {
         "authenticated": true,
         "permissions": [
-          "clients.write"
+          "clients.create"
         ]
       }
     },
@@ -150,7 +150,7 @@
       "requires": {
         "authenticated": true,
         "permissions": [
-          "clients.read"
+          "clients.get"
         ]
       },
       "readOnly": true
@@ -208,7 +208,7 @@
       "requires": {
         "authenticated": true,
         "permissions": [
-          "clients.read"
+          "clients.list"
         ]
       },
       "readOnly": true
@@ -334,7 +334,7 @@
       "requires": {
         "authenticated": true,
         "permissions": [
-          "invoices.read"
+          "invoices.clientDunning"
         ]
       },
       "readOnly": true
@@ -445,7 +445,7 @@
       "requires": {
         "authenticated": true,
         "permissions": [
-          "invoices.write"
+          "invoices.create"
         ]
       }
     },
@@ -511,7 +511,7 @@
       "requires": {
         "authenticated": true,
         "permissions": [
-          "invoices.read"
+          "invoices.list"
         ]
       },
       "readOnly": true
@@ -575,7 +575,7 @@
       "requires": {
         "authenticated": true,
         "permissions": [
-          "invoices.read"
+          "invoices.sendStatus"
         ]
       },
       "readOnly": true
@@ -598,24 +598,39 @@
     },
     "permissions": [
       {
-        "permission": "clients.read",
+        "permission": "clients.create",
         "resource": "clients",
-        "verb": "read"
+        "verb": "create"
       },
       {
-        "permission": "clients.write",
+        "permission": "clients.get",
         "resource": "clients",
-        "verb": "write"
+        "verb": "get"
       },
       {
-        "permission": "invoices.read",
-        "resource": "invoices",
-        "verb": "read"
+        "permission": "clients.list",
+        "resource": "clients",
+        "verb": "list"
       },
       {
-        "permission": "invoices.write",
+        "permission": "invoices.clientDunning",
         "resource": "invoices",
-        "verb": "write"
+        "verb": "clientDunning"
+      },
+      {
+        "permission": "invoices.create",
+        "resource": "invoices",
+        "verb": "create"
+      },
+      {
+        "permission": "invoices.list",
+        "resource": "invoices",
+        "verb": "list"
+      },
+      {
+        "permission": "invoices.sendStatus",
+        "resource": "invoices",
+        "verb": "sendStatus"
       }
     ]
   }

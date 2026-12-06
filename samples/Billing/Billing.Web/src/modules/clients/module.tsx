@@ -20,7 +20,7 @@ export const clientsManifest = defineModule({
         icon: Users,
         to: "/clients",
         order: 10,
-        when: {permission: Permissions.clients.read},
+        when: {permission: Permissions.clients.list},
       },
     ]),
   ],
