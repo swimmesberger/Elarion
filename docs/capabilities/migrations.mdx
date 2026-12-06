@@ -11,7 +11,7 @@ A plan is made of typed **steps** contributed by step **sources**:
 
 | Step kind | Source | Declared as |
 | --- | --- | --- |
-| `sql` | Embedded scripts | `V{version}__{description}.sql` (once, ordered) and `R__{description}.sql` (repeatable) |
+| `sql` | Embedded scripts | `V{version}__{description}.sql` (once, ordered), `R__{description}.sql` (repeatable) and `B{version}__{description}.sql` (a baseline script, new databases only) |
 | `code` | `ICodeMigration` implementations | A C# class with a `Version`, discovered at compile time |
 | `ef` | EF Core migrations (`Elarion.Migrations.EntityFrameworkCore`) | The `20260713093000_AddDevices` migrations of a `DbContext` |
 
@@ -190,12 +190,13 @@ Scripts are embedded resources (discovery reads the assembly manifest — AOT-sa
 | --- | --- |
 | `V{version}__{description}.sql` | Versioned: applied exactly once, in version order |
 | `R__{description}.sql` | Repeatable: re-applied whenever its checksum changes, after all versioned scripts, in name order |
+| `B{version}__{description}.sql` | Baseline script: the schema after the step of its version, run only on a database whose history is empty ([below](#starting-a-new-database-from-a-baseline-script)) |
 
 - **Use timestamp versions** (`V20260713093000__add_devices.sql`): they make branch-merge collisions
   structurally rare instead of policing them at deploy time — and they are the same timestamps code steps
   and EF migrations carry, which is what lets the three interleave.
 - A version belongs to **one step across all kinds**: a script and a code step claiming the same version fail
-  validation naming both.
+  validation naming both. A baseline script is the exception: it carries the version of the step it ends with.
 - Multi-segment versions separate segments with single underscores (`V1_2__…` is version 1.2) — file
   names cannot contain dots, because folder paths become dot-separated resource-name segments.
 - Validation is **fail-closed and total**: within the configured scope (assembly + optional resource
@@ -237,7 +238,7 @@ One table, `elarion_schema_history`, one row per step:
 | `step_name` | Script file name, code-migration type name, EF migration id |
 | `description` | Human-readable description |
 | `checksum` | SHA-256 of a script's normalized content; null for code and EF steps |
-| `outcome` | `applied`, `satisfied`, `baseline`, or `failed` |
+| `outcome` | `applied`, `satisfied`, `baseline` (from `BaselineAsync` or a baseline script), or `failed` |
 | `applied_at`, `duration_ms` | Server timestamp and measured duration |
 
 A history table written by the earlier script-only runner (`script_name`, `state`, no `kind`) is **upgraded in
@@ -321,7 +322,8 @@ the run naming the offenders.
 
 `BaselineAsync(version)` marks an existing schema as already at a version — steps of every kind at or below
 it are treated as applied and never run. It is explicit only (allowed solely while the history is empty);
-there is no `baselineOnMigrate` auto-magic.
+there is no `baselineOnMigrate` auto-magic. It creates nothing: for a database that has no schema yet, a
+[baseline script](#starting-a-new-database-from-a-baseline-script) is the one that builds it.
 
 `ValidateAsync` (checksum + pending report, no writes) and `GetPendingAsync` back health checks and
 deploy gates; everything ships in the box, no feature tiers:
@@ -337,6 +339,79 @@ MigrationValidationResult validation = await runner.ValidateAsync(ct);
 if (!validation.IsValid) Report(validation.Errors);          // checksum drift, malformed scripts
 IReadOnlyList<MigrationStepInfo> pending = await runner.GetPendingAsync(ct);
 ```
+
+## Starting a new database from a baseline script
+
+A new database runs every step since the first: every test database, every developer's database, every new
+tenant. A **baseline script** replaces that history with one file
+([ADR-0139](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0139-a-new-database-starts-from-a-baseline-script.md)). It holds the schema as it is after the step of its version, and:
+
+- it runs only on a database whose history is **empty**, first, in one transaction with its history row (outcome
+  `baseline`); every versioned step of every kind at or below its version is then skipped, and the steps above it
+  and the repeatable scripts run as usual;
+- a database that has history **never runs it** and does not notice it;
+- with several baseline scripts, only the one with the highest version runs.
+
+Give it the version of the last step it holds: `B20261201120000__baseline.sql` is the state after the step
+`20261201120000`. Write it with the database's own tool, from a database the plan migrated, and add the output
+**unchanged**:
+
+```bash
+# PostgreSQL: the whole database, without the two history tables
+pg_dump --schema-only --no-owner --no-privileges \
+  --exclude-table='*.elarion_schema_history' --exclude-table='*."__EFMigrationsHistory"' \
+  --file=B20261201120000__baseline.sql "$DATABASE_URL"
+```
+
+```bash
+# SQLite: the schema table, without SQLite's own objects and the two history tables
+sqlite3 app.db "SELECT sql || ';' FROM sqlite_schema WHERE sql IS NOT NULL
+  AND name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('elarion_schema_history', '__EFMigrationsHistory')
+  ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, rowid" \
+  > B20261201120000__baseline.sql
+```
+
+The runner handles what `pg_dump` writes for a restore into an empty database rather than for a migration: it
+drops the `\restrict` and `\unrestrict` client lines, sends `CREATE SCHEMA <name>;` as `CREATE SCHEMA IF NOT
+EXISTS`, and resets the session's settings after the script (the dump empties the search path), so the steps
+after it run in the schema of your `Search Path`. Any other line that starts with a backslash fails validation.
+The patterns need `*.` because a table name without a schema only matches the default search path. Do not use
+`--schema` alone: it leaves out the extensions your tables use; a database that holds several schemas dumps one
+with `--schema=<name>` plus `--extension=<name>` for each extension. The SQLite shell's `.schema` is not usable:
+it cannot leave the history table out.
+
+Things to know:
+
+- **Old steps may go.** Once every deployed database has run the steps a baseline script stands for, delete them;
+  the plan ignores a recorded step that is no longer planned.
+- **A database too far behind is refused.** When a database's history ends below the newest baseline script and
+  the plan no longer holds the steps between, migrating and validating fail and say so. Migrate that database with
+  a release that still holds those steps.
+- **Data is not in a schema dump.** Rows that old steps inserted (roles, reference data) go into the baseline
+  script as `INSERT`s or into a repeatable script.
+- **`pg_dump` names the schema.** A baseline script made by it runs into the schema it was dumped from.
+- **Dump from the main line.** A step merged after the dump, with a version at or below the baseline script's,
+  runs on deployed databases and is skipped on new ones.
+- **Its checksum is recorded, never compared.** Editing a baseline script after it ran changes nothing for the
+  databases that ran it. It is always transactional: `-- elarion: no-transaction` fails validation.
+
+## Leaving EF Core migrations
+
+An application that runs its EF Core migrations through the plan can stop, without touching a deployed database
+and without converting a migration:
+
+1. Write a baseline script with the version of the **last EF migration**, from a database the plan migrated
+   (`B20260901000300__baseline.sql` after `20260901000300_RequireSlug`).
+2. Remove `AddEntityFrameworkMigrations<TContext>()` from `AddElarionMigrations`, and with it the migrations and
+   the model snapshot if nothing else needs them.
+3. Write every later schema change as a SQL script with a later version.
+
+A deployed database keeps its `ef` rows, skips the baseline script and runs the new scripts. A new database runs
+the baseline script and never meets EF. `__EFMigrationsHistory` stays on deployed databases until a later script
+drops it; the dump command above leaves it out of new ones. Converting the EF migrations one by one into scripts of
+the same versions is refused: a version recorded for an `ef` step cannot be claimed by a `sql` step. An
+application that keeps reading through EF Core has two descriptions of its schema afterwards, the model and the
+scripts, and nothing compares them.
 
 ## Options
 

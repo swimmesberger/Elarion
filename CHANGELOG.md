@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Baseline scripts: `B{version}__{description}.sql`** (`Elarion.Migrations`, ADR-0139, spec 0012). A migration
+  script that holds the schema after the step of its version runs only on a database whose history is empty, and
+  every versioned step at or below its version is then skipped; a database with history never runs it. A new
+  database no longer replays the whole history, old steps may be deleted, and an application leaves EF Core's
+  migrations by a baseline script at the version of its last EF migration. The output of `pg_dump --schema-only`
+  runs unchanged (the runner drops its `\restrict` lines, tolerates its `CREATE SCHEMA` and resets the session's
+  settings after it). A database whose history ends below the newest baseline script, while the plan no longer
+  holds the steps between, is refused by migrating and validating. `IMigrationSession` gains
+  `ExecuteBaselineScriptAsync`, with a default implementation. See
+  [Migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script).
 - **`Elarion.EntityFrameworkCore.Design`: migration Designer files carry no copy of the model** (ADR-0134, spec
   0009). A design-time package for the startup project, next to `Microsoft.EntityFrameworkCore.Design`. After
   `dotnet ef migrations add`, the new Designer file takes its model from the model snapshot (about 45 lines), and

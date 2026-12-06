@@ -21,6 +21,12 @@ internal sealed record MigrationStepCatalog {
     /// <summary>Repeatable steps, sorted by name (ordinal).</summary>
     public required IReadOnlyList<PlannedStep> Repeatable { get; init; }
 
+    /// <summary>
+    /// Baseline scripts in ascending version order (ADR-0139). They stand outside the version space of
+    /// <see cref="Versioned"/>: a baseline script carries the version of the last step it holds.
+    /// </summary>
+    public required IReadOnlyList<PlannedStep> Baselines { get; init; }
+
     /// <summary>Every discovery problem: source errors, unparseable versions, duplicates across all kinds.</summary>
     public required IReadOnlyList<MigrationValidationError> Errors { get; init; }
 
@@ -50,13 +56,24 @@ internal sealed record MigrationStepCatalog {
         }
 
         // One version space for every kind: a SQL script and a code step may not claim the same version, or the
-        // history could not tell which one ran.
+        // history could not tell which one ran. A baseline script is outside it, since it carries the version of the
+        // step it ends with; two baseline scripts may still not share one.
+        var baselines = planned.Where(IsBaseline).OrderBy(p => p.Version).ToList();
+        planned.RemoveAll(IsBaseline);
         foreach (var group in planned.Where(p => p.Version is not null).GroupBy(p => p.Version!)
                      .Where(g => g.Count() > 1)) {
             var origins = string.Join(", ", group.Select(p => $"'{p.Step.Origin}'"));
             errors.Add(new MigrationValidationError {
                 Message =
                     $"Duplicate migration version {group.Key.Text}: {origins}. Each version must exist exactly once across all steps."
+            });
+        }
+
+        foreach (var group in baselines.GroupBy(p => p.Version!).Where(g => g.Count() > 1)) {
+            var origins = string.Join(", ", group.Select(p => $"'{p.Step.Origin}'"));
+            errors.Add(new MigrationValidationError {
+                Message =
+                    $"Duplicate baseline script version {group.Key.Text}: {origins}. Each baseline script needs a version of its own."
             });
         }
 
@@ -74,13 +91,24 @@ internal sealed record MigrationStepCatalog {
             Versioned = planned.Where(p => p.Version is not null).OrderBy(p => p.Version).ToList(),
             Repeatable = planned.Where(p => p.Version is null).OrderBy(p => p.Step.Name, StringComparer.Ordinal)
                 .ToList(),
+            Baselines = baselines,
             Errors = errors
         };
+    }
+
+    private static bool IsBaseline(PlannedStep planned) {
+        return planned.Step is ScriptMigrationStep { IsBaseline: true };
     }
 }
 
 /// <summary>What a run would do, given the discovered steps and the current history.</summary>
 internal sealed record MigrationPlan {
+    /// <summary>
+    /// The baseline script a run starts with: the one with the highest version, when the history is empty; otherwise
+    /// <see langword="null"/>.
+    /// </summary>
+    public PlannedStep? PendingBaseline { get; init; }
+
     /// <summary>Pending versioned steps in version order, all kinds interleaved (out-of-order ones included).</summary>
     public required IReadOnlyList<PlannedStep> PendingVersioned { get; init; }
 
@@ -96,7 +124,13 @@ internal sealed record MigrationPlan {
     /// <summary>Unresolved failed rows from earlier non-transactional steps — each blocks a migrate.</summary>
     public required IReadOnlyList<AppliedMigrationRow> FailedRows { get; init; }
 
-    public IEnumerable<PlannedStep> Pending => PendingVersioned.Concat(PendingRepeatable);
+    public IEnumerable<PlannedStep> Pending {
+        get {
+            if (PendingBaseline is not null) yield return PendingBaseline;
+            foreach (var planned in PendingVersioned) yield return planned;
+            foreach (var planned in PendingRepeatable) yield return planned;
+        }
+    }
 }
 
 /// <summary>Pure planning shared by migrate, validate, and pending queries.</summary>
@@ -126,6 +160,29 @@ internal static class MigrationPlanner {
                 baseline = version;
 
             if (maxKnown is null || version.CompareTo(maxKnown) > 0) maxKnown = version;
+        }
+
+        // A baseline script builds a new database and nothing else (ADR-0139): it runs on an empty history, and the
+        // versions it stands for are then skipped like the versions below an explicit baseline.
+        PlannedStep? pendingBaseline = null;
+        var newestBaseline = steps.Baselines.Count == 0 ? null : steps.Baselines[^1];
+        if (history.Count == 0 && newestBaseline is not null) {
+            pendingBaseline = newestBaseline;
+            baseline = newestBaseline.Version;
+        }
+        else if (newestBaseline is not null && (maxKnown is null || maxKnown.CompareTo(newestBaseline.Version!) < 0)
+                                             && !steps.Versioned.Any(p =>
+                                                 (maxKnown is null || p.Version!.CompareTo(maxKnown) > 0)
+                                                 && p.Version!.CompareTo(newestBaseline.Version!) <= 0)) {
+            // The database stops below the baseline script and the steps that would bring it there are gone: newer
+            // steps would run on a schema that lacks the older ones.
+            errors.Add(new MigrationValidationError {
+                StepName = newestBaseline.Step.Name,
+                Message = $"The database's history ends at version {maxKnown?.Text ?? "(none)"}, below the baseline "
+                          + $"script '{newestBaseline.Step.Name}' (version {newestBaseline.Version!.Text}), and the plan no "
+                          + "longer holds the steps between them. A baseline script runs only on an empty database; "
+                          + "migrate this database with a release that still holds those steps first."
+            });
         }
 
         var pendingVersioned = new List<PlannedStep>();
@@ -175,6 +232,7 @@ internal static class MigrationPlanner {
             .ToList();
 
         return new MigrationPlan {
+            PendingBaseline = pendingBaseline,
             PendingVersioned = pendingVersioned,
             OutOfOrder = outOfOrder,
             PendingRepeatable = pendingRepeatable,

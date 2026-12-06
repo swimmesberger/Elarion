@@ -20,6 +20,32 @@ public sealed class MigrationPlannerTests {
         return MigrationStepCatalog.Build([source], EmptyServiceProvider.Instance);
     }
 
+    /// <summary>Script steps by prefix and version: <c>V1</c>, <c>B2</c>, or <c>R</c> for one repeatable.</summary>
+    private static MigrationStepCatalog ScriptCatalog(params string[] scripts) {
+        var steps = scripts.Select(script => new ScriptMigrationStep {
+            ResourceName = script + "__s.sql",
+            ScriptName = script + "__s.sql",
+            Sql = "SELECT 1;",
+            ContentChecksum = "c" + script,
+            NoTransaction = false,
+            ParsedVersion = script == "R" ? null : Version(script[1..]),
+            ScriptDescription = "s",
+            IsBaseline = script[0] == 'B'
+        }).ToList<MigrationStep>();
+        return MigrationStepCatalog.Build([new FixedStepSource(steps)], EmptyServiceProvider.Instance);
+    }
+
+    private static MigrationVersion Version(string text) {
+        MigrationVersion.TryParse(text, out var version).Should().BeTrue();
+        return version!;
+    }
+
+    private sealed class FixedStepSource(IReadOnlyList<MigrationStep> steps) : IMigrationStepSource {
+        public MigrationStepSet Discover(IServiceProvider services) {
+            return new MigrationStepSet { Steps = steps, Errors = [] };
+        }
+    }
+
     private static AppliedMigrationRow Row(int rank, string kind, string? version, string outcome,
         string? checksum = null) {
         return new AppliedMigrationRow {
@@ -63,6 +89,58 @@ public sealed class MigrationPlannerTests {
 
         plan.Errors.Should().BeEmpty();
         plan.PendingVersioned.Select(p => p.Version!.Text).Should().Equal("2");
+    }
+
+    [Fact]
+    public void EmptyHistory_StartsWithTheNewestBaselineScript_AndSkipsWhatItStandsFor() {
+        var plan = MigrationPlanner.Build(ScriptCatalog("V1", "V2", "V3", "B1", "B2", "R"), []);
+
+        plan.Errors.Should().BeEmpty();
+        plan.PendingBaseline!.Step.Name.Should().Be("B2__s.sql");
+        plan.PendingVersioned.Select(p => p.Step.Name).Should().Equal("V3__s.sql");
+        plan.Pending.Select(p => p.Step.Name).Should().Equal("B2__s.sql", "V3__s.sql", "R__s.sql");
+    }
+
+    [Fact]
+    public void HistoryWithRows_RunsNoBaselineScript() {
+        var plan = MigrationPlanner.Build(ScriptCatalog("V1", "V2", "V3", "B2"), [Row(1, "sql", "1", "applied")]);
+
+        plan.Errors.Should().BeEmpty();
+        plan.PendingBaseline.Should().BeNull();
+        plan.PendingVersioned.Select(p => p.Version!.Text).Should().Equal("2", "3");
+    }
+
+    [Fact]
+    public void ADatabaseAtTheBaselineScriptsVersion_NeedsNoDeletedStep() {
+        var plan = MigrationPlanner.Build(ScriptCatalog("B2", "V3"),
+            [Row(1, "sql", "1", "applied"), Row(2, "sql", "2", "applied")]);
+
+        plan.Errors.Should().BeEmpty();
+        plan.PendingVersioned.Select(p => p.Version!.Text).Should().Equal("3");
+    }
+
+    [Fact]
+    public void ADatabaseBehindTheBaselineScript_WhoseStepsWereDeleted_IsRefused() {
+        var plan = MigrationPlanner.Build(ScriptCatalog("B2", "V3"), [Row(1, "sql", "1", "applied")]);
+
+        plan.Errors.Should().ContainSingle().Which.Message.Should().Contain("ends at version 1")
+            .And.Contain("B2__s.sql").And.Contain("no longer holds the steps");
+    }
+
+    [Fact]
+    public void ADatabaseWithOnlyRepeatableRows_IsBehindABaselineScriptWithoutSteps() {
+        var plan = MigrationPlanner.Build(ScriptCatalog("B2", "V3", "R"), [Row(1, "sql", null, "applied", "c")]);
+
+        plan.Errors.Should().ContainSingle().Which.Message.Should().Contain("(none)");
+    }
+
+    [Fact]
+    public void ARecordedBaselineScript_SkipsWhatItStandsFor_AndItsChecksumIsNeverCompared() {
+        var plan = MigrationPlanner.Build(ScriptCatalog("B2", "V3"), [Row(1, "sql", "2", "baseline", "other")]);
+
+        plan.Errors.Should().BeEmpty();
+        plan.PendingBaseline.Should().BeNull();
+        plan.PendingVersioned.Select(p => p.Version!.Text).Should().Equal("3");
     }
 
     [Fact]

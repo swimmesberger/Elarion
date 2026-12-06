@@ -71,6 +71,9 @@ public class MigrationRunner : IMigrationRunner {
         var nextRank = rows.Count == 0 ? 1 : rows.Max(r => r.InstalledRank) + 1;
         var applied = new List<MigrationStepResult>();
 
+        if (plan.PendingBaseline is not null)
+            applied.Add(await ApplyAsync(session, plan.PendingBaseline, nextRank++, cancellationToken));
+
         foreach (var planned in plan.PendingVersioned.Concat(plan.PendingRepeatable)) {
             if (plan.OutOfOrder.Contains(planned))
                 _logger.LogWarning(
@@ -267,14 +270,16 @@ public class MigrationRunner : IMigrationRunner {
 
         if (step.UseTransaction) {
             // The history row commits atomically with the step — the no-repair invariant. A throw leaves the
-            // transaction uncommitted; disposing it rolls the step and its row back together.
+            // transaction uncommitted; disposing it rolls the step and its row back together. A baseline script's
+            // row says baseline: it marks the versions it stands for as present, like BaselineAsync's row.
+            var isBaseline = step is ScriptMigrationStep { IsBaseline: true };
             await using var transaction = await session.Connection.BeginTransactionAsync(cancellationToken);
             await step.ExecuteAsync(new MigrationStepContext(step, services, session, transaction), cancellationToken);
             await session.InsertHistoryRowAsync(
-                Row(planned, installedRank, MigrationOutcomes.Applied, stopwatch.ElapsedMilliseconds), transaction,
-                cancellationToken);
+                Row(planned, installedRank, isBaseline ? MigrationOutcomes.Baseline : MigrationOutcomes.Applied,
+                    stopwatch.ElapsedMilliseconds), transaction, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            return MigrationOutcome.Applied;
+            return isBaseline ? MigrationOutcome.Baseline : MigrationOutcome.Applied;
         }
 
         try {

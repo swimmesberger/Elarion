@@ -8,10 +8,13 @@ internal sealed class ScriptMigrationStep : MigrationStep {
     /// <summary>The script file name (the resource name's last segment), e.g. <c>V1__init.sql</c>.</summary>
     public required string ScriptName { get; init; }
 
-    /// <summary>The normalized (BOM-stripped, CRLF→LF) script content.</summary>
+    /// <summary>
+    /// The normalized (BOM-stripped, CRLF→LF) script content as it is sent; for a baseline script without the dump
+    /// tool's client lines.
+    /// </summary>
     public required string Sql { get; init; }
 
-    /// <summary>SHA-256 (lowercase hex) of the normalized content.</summary>
+    /// <summary>SHA-256 (lowercase hex) of the normalized content of the file.</summary>
     public required string ContentChecksum { get; init; }
 
     /// <summary>Whether the script carries the <c>-- elarion: no-transaction</c> directive.</summary>
@@ -21,6 +24,12 @@ internal sealed class ScriptMigrationStep : MigrationStep {
     public required MigrationVersion? ParsedVersion { get; init; }
 
     public required string ScriptDescription { get; init; }
+
+    /// <summary>
+    /// Whether this is a baseline script (<c>B{version}__{description}.sql</c>, ADR-0139): it runs only on a database
+    /// whose history is empty, and stands for every versioned step at or below its version.
+    /// </summary>
+    public bool IsBaseline { get; init; }
 
     public override string Kind => MigrationStepKinds.Sql;
 
@@ -41,7 +50,9 @@ internal sealed class ScriptMigrationStep : MigrationStep {
     public override bool RecordsFailedRow => ParsedVersion is not null;
 
     public override Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
-        return context.ExecuteSqlAsync(Sql, cancellationToken);
+        return IsBaseline
+            ? context.ExecuteBaselineScriptAsync(Sql, cancellationToken)
+            : context.ExecuteSqlAsync(Sql, cancellationToken);
     }
 }
 

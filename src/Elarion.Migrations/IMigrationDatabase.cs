@@ -71,4 +71,15 @@ public interface IMigrationSession : IAsyncDisposable {
     /// them in <see cref="MigrationExecutionException"/>.
     /// </summary>
     Task ExecuteSqlAsync(string sql, DbTransaction? transaction, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Executes a baseline script (ADR-0139) in <paramref name="transaction"/>: the output of the database's own dump
+    /// tool, run on a database whose history is empty. The runner has removed the dump tool's client lines; the
+    /// provider adapts what else the tool writes for a restore into an empty database and not for a session that goes
+    /// on, and leaves the session's settings as it found them, so the steps after the baseline script run as they
+    /// would without it. The default runs the script like any other.
+    /// </summary>
+    Task ExecuteBaselineScriptAsync(string sql, DbTransaction transaction, CancellationToken cancellationToken) {
+        return ExecuteSqlAsync(sql, transaction, cancellationToken);
+    }
 }

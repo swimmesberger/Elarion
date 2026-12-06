@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.RegularExpressions;
 using Elarion.Migrations;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -12,7 +13,7 @@ namespace Elarion.Sql.PostgreSql;
 /// through the connection's lifetime owner: the pooled connection itself, or the
 /// <see cref="UnpooledNpgsqlSession"/> a connection-string database opened it through.
 /// </summary>
-internal sealed class PostgreSqlMigrationSession : IMigrationSession {
+internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
     private readonly NpgsqlConnection _connection;
     private readonly IAsyncDisposable _lifetime;
     private readonly SchemaHistory _history;
@@ -73,6 +74,24 @@ internal sealed class PostgreSqlMigrationSession : IMigrationSession {
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
     }
+
+    /// <summary>
+    /// Runs the output of <c>pg_dump --schema-only</c> (spec 0012). Two things in it are written for a restore into an
+    /// empty database: <c>CREATE SCHEMA &lt;name&gt;;</c>, for the schema this session already created, is sent as
+    /// <c>CREATE SCHEMA IF NOT EXISTS</c>; and the <c>SET</c> statements and the empty search path the dump sets outlive
+    /// the transaction, so <c>RESET ALL</c> returns every setting to the connection's own, including the schema of the
+    /// <c>Search Path</c>, before the later steps run.
+    /// </summary>
+    public async Task ExecuteBaselineScriptAsync(string sql, DbTransaction transaction,
+        CancellationToken cancellationToken) {
+        await ExecuteSqlAsync(PgDumpCreateSchema().Replace(sql, "CREATE SCHEMA IF NOT EXISTS $1;"), transaction,
+            cancellationToken);
+        await ExecuteSqlAsync("RESET ALL", transaction, cancellationToken);
+    }
+
+    // Exactly pg_dump's line: CREATE SCHEMA, one (possibly quoted) name, a semicolon. Anything else is left alone.
+    [GeneratedRegex("""^CREATE SCHEMA ("(?:[^"]|"")+"|[^\s;"]+);$""", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex PgDumpCreateSchema();
 
     public Task InsertHistoryRowAsync(MigrationHistoryRecord historyRow, DbTransaction? transaction,
         CancellationToken cancellationToken) {

@@ -362,6 +362,10 @@ before auditing records it. An interceptor your persistence assembly adds in `On
 
 ## Migration Designer files
 
+EF migrations run as steps of the [migration plan](/docs/capabilities/migrations#ef-core-migrations-as-steps); an
+application that wants to stop writing them moves to SQL scripts with a baseline script, as
+[Leaving EF Core migrations](/docs/capabilities/migrations#leaving-ef-core-migrations) describes.
+
 `dotnet ef migrations add` writes the whole model into every migration's **Designer file** (`<id>.Designer.cs`).
 With a hundred migrations the persistence project compiles a hundred copies of the model, which costs compiler
 memory on every build, and a pull request that adds one column adds several thousand lines. Nothing reads most of

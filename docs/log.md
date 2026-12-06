@@ -2,6 +2,10 @@
 
 ## 2026-12-06
 
+* **Update**: [Migrations](capabilities/migrations.mdx) documents baseline scripts and leaving EF Core migrations ([ADR-0139](decisions/0139-a-new-database-starts-from-a-baseline-script.md), [spec 0012](../specs/0012-baseline-scripts.md), now built); GLOSSARY.md's *Baseline script* is current
+* **Update**: [plan 0012](../specs/0012-baseline-scripts.plan.md) records the spike on the dump tools: the documented `pg_dump` and SQLite commands, and the three things the runner handles in `pg_dump`'s output (`\restrict` lines, `CREATE SCHEMA`, the session's settings)
+* **Decision**: the author accepted [ADR-0139](decisions/0139-a-new-database-starts-from-a-baseline-script.md) and approved [spec 0012](../specs/0012-baseline-scripts.md); step 1 of its plan, the spike on the dump tools' output, comes next
+* **Decision**: [ADR-0139](decisions/0139-a-new-database-starts-from-a-baseline-script.md) proposes baseline scripts (`B{version}__name.sql`), run only on an empty history, as the way to start a new database without the whole history and to leave EF Core's migrations; [spec 0012](../specs/0012-baseline-scripts.md) and its plan say what and how; GLOSSARY.md gains *Baseline script*
 * **Update**: [The SQL tier as the main path](sql-tier.md) measures the migration plan against those tools: the plan holds up at run time; 2.6 adds `db status`, a baseline script for new databases, the way off EF Core's migrations, a lock timeout per step and the module version question, and section 6 corrects the claim that every tool has `down` migrations
 * **Research**: [Schema migration workflows](research/2026-12-06-schema-migration-workflows.md) reads Flyway, Rails, Laravel, Prisma, Drizzle Kit and EF Core from first migration to production, as input for the migration story of the SQL tier
 * **Update**: [spec 0011](../specs/0011-concurrency-failure-answers.md), FR-005 amended by the author's decision: SQLite's busy database is classified under EF Core too, through a new package `Elarion.EntityFrameworkCore.Sqlite`, so that an EF application on PostgreSQL carries no SQLite assembly; plan 0011 says where the classifier lives and why.

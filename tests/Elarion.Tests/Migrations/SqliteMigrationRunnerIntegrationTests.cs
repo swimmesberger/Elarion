@@ -204,6 +204,27 @@ public sealed class SqliteMigrationRunnerIntegrationTests(SqliteMigrationsFixtur
         (await runner.MigrateAsync(TestToken)).Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task BaselineScript_FromTheSchemaQuery_BuildsANewDatabase_AndADeployedOneIgnoresIt() {
+        var fresh = fixture.CreateConnectionString();
+        var deployed = fixture.CreateConnectionString();
+        await CreateRunner(deployed, "BaselineHistory.").MigrateAsync(TestToken);
+
+        var onFresh = await CreateRunner(fresh, "BaselinePruned.").MigrateAsync(TestToken);
+        var onDeployed = await CreateRunner(deployed, "BaselinePruned.").MigrateAsync(TestToken);
+
+        onFresh.Select(a => $"{a.Step.Name}:{a.Outcome}").Should().Equal(
+            "B2__baseline.sql:Baseline", "V3__add_note.sql:Applied", "R__order_view.sql:Applied");
+        onDeployed.Select(a => a.Step.Name).Should().Equal("V3__add_note.sql");
+        foreach (var connectionString in new[] { fresh, deployed }) {
+            (await ScalarAsync(connectionString, "SELECT count(*) FROM pragma_table_info('mig_orders') WHERE name = 'note'"))
+                .Should().Be(1L);
+            (await ScalarAsync(connectionString, "SELECT count(*) FROM sqlite_schema WHERE name = 'mig_orders_total'"))
+                .Should().Be(1L);
+            (await CreateRunner(connectionString, "BaselinePruned.").ValidateAsync(TestToken)).IsValid.Should().BeTrue();
+        }
+    }
+
     private static IMigrationRunner CreateRunner(
         string connectionString,
         string scenario,

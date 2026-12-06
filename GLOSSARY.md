@@ -480,6 +480,13 @@ The one ordered sequence in which SQL scripts, C# code steps and EF migrations r
 sequence, one history and one lock; roll-forward only.
 _Avoid_: migration set, changelog, schema history (which is one part of it)
 
+**Baseline script**:
+A script of the migration plan, `B{version}__{description}.sql`, that holds the schema as it is after the step of
+its version. It runs only on a database whose history is empty, and the steps at or below its version are then
+skipped; a database with history never runs it (ADR-0139). Not `BaselineAsync`, which marks an existing
+schema as being at a version and creates nothing.
+_Avoid_: squashed migration, schema file, initial migration
+
 **Rule**:
 A domain derivation or condition written once as an expression (`Rule<TInput, TResult>`): invoked inside a
 query, where `Expand()` inlines it for the provider to translate, and run in memory, compiled. Business rules

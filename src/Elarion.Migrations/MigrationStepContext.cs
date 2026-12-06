@@ -58,6 +58,10 @@ public sealed class MigrationStepContext {
         return _session.ExecuteSqlAsync(sql, Transaction, cancellationToken);
     }
 
+    internal Task ExecuteBaselineScriptAsync(string sql, CancellationToken cancellationToken) {
+        return _session.ExecuteBaselineScriptAsync(sql, Transaction!, cancellationToken);
+    }
+
     /// <summary>Resolves a required service from <see cref="Services"/>.</summary>
     /// <typeparam name="T">The service type.</typeparam>
     public T GetRequiredService<T>() where T : notnull {
