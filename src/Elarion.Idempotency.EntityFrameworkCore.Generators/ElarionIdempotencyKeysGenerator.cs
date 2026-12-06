@@ -132,7 +132,7 @@ public sealed class ElarionIdempotencyKeysGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureEntities, so it composes with [GenerateElarionIdentity]/[GenerateElarionResourceGrants].");
+            "    // end of ConfigureElarion, so it composes with [GenerateElarionIdentity]/[GenerateElarionResourceGrants].");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine($"        {IdempotencyNamespace}.IdempotencyModelBuilderExtensions.ApplyElarionIdempotencyKeys(");
         sb.AppendLine(

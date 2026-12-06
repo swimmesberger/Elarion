@@ -9,6 +9,7 @@ using Elarion.Abstractions.Serialization;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Idempotency.EntityFrameworkCore;
 using Elarion.Pipeline;
+using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Idempotency;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,7 +18,8 @@ using Xunit;
 namespace Elarion.Tests.Pipeline;
 
 /// <summary>
-/// Previewable commands against real PostgreSQL through the EF Core unit of work (<c>AddElarionUnitOfWork</c>), composed
+/// Previewable commands against real PostgreSQL through the SQL session with an EF Core context on it
+/// (<c>AddElarionPostgreSql</c>, <c>AddElarionDbContext</c>), composed
 /// the way the generated pipeline composes them: the preview decorator outside the application's transaction
 /// decorator. A preview leaves no rows, an unchanged decision commits, and a decision that changed since the preview
 /// refuses to commit.
@@ -34,8 +36,9 @@ public sealed class PreviewDecoratorIntegrationTests(PostgreSqlUnitOfWorkFixture
     private async Task<Result<PreviewImportOutcome>> ImportAsync(
         PreviewImportCommand command, bool withTransactionDecorator = true) {
         var services = new ServiceCollection();
-        services.AddScoped(_ => fixture.CreateContext());
-        services.AddElarionUnitOfWork<UnitOfWorkDbContext>();
+        services.AddLogging();
+        services.AddElarionPostgreSql(fixture.ConnectionString);
+        services.AddElarionDbContext<UnitOfWorkDbContext>((options, connection) => options.UseNpgsql(connection));
         services.ConfigureElarionJson(options => options.TypeInfoResolvers.Add(PreviewTestJsonContext.Default));
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
@@ -57,11 +60,11 @@ public sealed class PreviewDecoratorIntegrationTests(PostgreSqlUnitOfWorkFixture
     }
 
     [Fact]
-    public async Task EfUnitOfWork_ClaimsRollback() {
+    public async Task TheSqlSession_ClaimsRollback() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
 
-        ((IUnitOfWork)new EfUnitOfWork<UnitOfWorkDbContext>(context)).SupportsRollback.Should().BeTrue();
+        session.UnitOfWork.SupportsRollback.Should().BeTrue();
     }
 
     [Fact]
@@ -177,8 +180,9 @@ public sealed class PreviewIdempotencyIntegrationTests(PostgreSqlIdempotencyStor
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private Task<Result<PreviewImportOutcome>> ImportAsync(PreviewImportCommand command, string key) {
-        var context = fixture.CreateContext();
-        var unitOfWork = new EfUnitOfWork<IdempotencyIntegrationDbContext>(context);
+        var session = fixture.CreateSession();
+        var context = session.Context;
+        var unitOfWork = session.UnitOfWork;
         var json = PreviewTestJson.Create();
         var decorator = new IdempotencyDecorator<PreviewImportCommand, Result<PreviewImportOutcome>>(
             new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(new WriteDemoRow(context), unitOfWork, json),

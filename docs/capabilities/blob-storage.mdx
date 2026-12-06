@@ -186,7 +186,8 @@ Then register the store in the host:
 using Elarion.Blobs.PostgreSql;
 
 var connectionString = builder.Configuration.GetConnectionString("Database")!;
-builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
+builder.Services.AddElarionPostgreSql(connectionString);
+builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
 
 builder.Services.AddElarionPostgreSqlBlobStore<AppDbContext>();
 ```
@@ -200,6 +201,11 @@ callbacks, and targets the same database by construction. Every EF connection sh
 (ADR-0041).
 
 ### One shared connection pool
+
+A context registered on the SQL session (`AddElarionPostgreSql` + `AddElarionDbContext`, as above) runs on a
+connection from the session's data source, so the context, the SQL tier, migrations and the blob store share one pool
+by construction. The rest of this section is for a context registered with `AddDbContext` and its own connection
+string.
 
 The blob registrations take **no connection argument at all** — not
 `AddElarionPostgreSqlBlobStore<TDbContext>()`, not

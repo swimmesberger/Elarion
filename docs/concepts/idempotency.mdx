@@ -222,7 +222,11 @@ record — the second operation claims its own row rather than replaying the fir
 Core ships an in-memory store for dev/test; the durable, atomic guarantee comes from the EF Core store:
 
 ```csharp
-// Register the durable store, the EF unit of work, and the retention purge worker.
+// The database registers the SQL session, the unit of work; the context enlists in it.
+builder.Services.AddElarionPostgreSql(connectionString);
+builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
+
+// Register the durable store and the retention purge worker.
 builder.Services.AddElarionIdempotencyEntityFrameworkCore<AppDbContext>();
 
 // Or tune the purge worker's cadence:
@@ -233,7 +237,7 @@ builder.Services.AddElarionIdempotencyEntityFrameworkCore<AppDbContext>(
 [GenerateDbSets]
 [GenerateElarionIdempotencyKeys(SnakeCase = true)]
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 
 // Capture the HTTP header into the request scope (after authentication).
@@ -255,13 +259,13 @@ boundary — the key row commits **atomically inside the same transaction** as t
 [Persistence & transactions](/docs/concepts/persistence-and-transactions) for how handlers, decorators, and
 events share that transaction.
 
-Three properties of that shared EF Core unit of work are worth calling out:
+Three properties of that shared unit of work, the scope's SQL session, are worth calling out:
 
-- **Commit flushes the change tracker.** The scope calls `SaveChangesAsync` before committing, so a handler that
-  mutated the `DbContext` but forgot to save still has its writes persisted atomically with the transaction (a
-  no-op when the handler already saved).
+- **Commit flushes the change tracker.** The session calls `SaveChangesAsync` on every enlisted context before
+  committing, so a handler that mutated the `DbContext` but forgot to save still has its writes persisted atomically
+  with the transaction (a no-op when the handler already saved).
 - **Nested transactional handlers join, not clash.** A transactional command that invokes another transactional
-  command through `IHandlerSender` on the **same** scope/`DbContext` does not open a second physical transaction
+  command through `IHandlerSender` on the **same** scope does not open a second physical transaction
   (which the provider would reject). The inner scope joins the ambient transaction with a **savepoint**: its
   commit releases the savepoint, its rollback rolls back only the inner handler's writes, and the outer scope
   still owns the real commit.

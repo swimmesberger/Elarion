@@ -132,7 +132,7 @@ lives in **one `Persistence` layer in the application**: the `[EntityConfigurati
 
 `[EntityConfiguration]` is the single source of truth for an entity's participation: it drives both the
 generated `DbSet<T>` and the configuration application. The generator emits direct `ApplyConfiguration<T>`
-calls into a generated `ConfigureEntities(ModelBuilder)` on the context — no `ApplyConfigurationsFromAssembly`
+calls into a generated `ConfigureElarion(ModelBuilder)` on the context — no `ApplyConfigurationsFromAssembly`
 reflection. Because the configurations and the `DbContext` share an assembly, that emission is in-place and
 needs no cross-assembly manifest. Keep the layer flat while there is one `DbContext`; use one folder per
 `DbContext` once you [scope](#graduating-to-a-bounded-context).

@@ -1,18 +1,18 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Pipeline;
-using Elarion.EntityFrameworkCore.UnitOfWork;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Elarion.Tests.Pipeline;
 
 /// <summary>
-/// Integration tests for <see cref="EfUnitOfWork{TDbContext}"/> against real PostgreSQL: the scope flushes the
-/// change tracker on commit (so a handler that forgot to save still persists), and a nested scope on an already
-/// open transaction joins it via a savepoint instead of throwing, committing/rolling back only its own writes.
+/// Integration tests for an EF Core context on the SQL session (ADR-0142, spec 0015) against real PostgreSQL: the
+/// session's unit of work saves the enlisted context's changes on commit (so a handler that forgot to save still
+/// persists), and a nested scope on an already open transaction joins it via a savepoint instead of throwing,
+/// committing/rolling back only its own writes.
 /// </summary>
 [Trait("Category", "Integration")]
-public sealed class EfUnitOfWorkIntegrationTests(PostgreSqlUnitOfWorkFixture fixture)
+public sealed class SqlSessionDbContextIntegrationTests(PostgreSqlUnitOfWorkFixture fixture)
     : IClassFixture<PostgreSqlUnitOfWorkFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,8 +25,9 @@ public sealed class EfUnitOfWorkIntegrationTests(PostgreSqlUnitOfWorkFixture fix
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = NewId();
 
-        await using (var context = fixture.CreateContext()) {
-            var uow = new EfUnitOfWork<UnitOfWorkDbContext>(context);
+        await using (var session = fixture.CreateSession()) {
+            var context = session.Context;
+            var uow = session.UnitOfWork;
             await using var scope = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             // Mutate but deliberately never call SaveChangesAsync — the commit must flush it (H1).
             context.Widgets.Add(new WidgetRow { Id = id, Name = "unsaved" });
@@ -43,8 +44,9 @@ public sealed class EfUnitOfWorkIntegrationTests(PostgreSqlUnitOfWorkFixture fix
         var outerId = NewId();
         var innerId = NewId();
 
-        await using (var context = fixture.CreateContext()) {
-            var uow = new EfUnitOfWork<UnitOfWorkDbContext>(context);
+        await using (var session = fixture.CreateSession()) {
+            var context = session.Context;
+            var uow = session.UnitOfWork;
             await using var outer = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             context.Widgets.Add(new WidgetRow { Id = outerId, Name = "outer" });
             await context.SaveChangesAsync(Ct);
@@ -67,8 +69,9 @@ public sealed class EfUnitOfWorkIntegrationTests(PostgreSqlUnitOfWorkFixture fix
     public async Task NestedScope_AppliesLockTimeout_AndCommitRestoresTheAmbientValue() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        await using var context = fixture.CreateContext();
-        var uow = new EfUnitOfWork<UnitOfWorkDbContext>(context);
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var uow = session.UnitOfWork;
         await using var outer = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
         var ambient = await CurrentLockTimeoutAsync(context);
 
@@ -90,8 +93,9 @@ public sealed class EfUnitOfWorkIntegrationTests(PostgreSqlUnitOfWorkFixture fix
     public async Task NestedScope_Rollback_RevertsTheLockTimeout() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        await using var context = fixture.CreateContext();
-        var uow = new EfUnitOfWork<UnitOfWorkDbContext>(context);
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var uow = session.UnitOfWork;
         await using var outer = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
         var ambient = await CurrentLockTimeoutAsync(context);
 
@@ -118,8 +122,9 @@ public sealed class EfUnitOfWorkIntegrationTests(PostgreSqlUnitOfWorkFixture fix
         var outerId = NewId();
         var innerId = NewId();
 
-        await using (var context = fixture.CreateContext()) {
-            var uow = new EfUnitOfWork<UnitOfWorkDbContext>(context);
+        await using (var session = fixture.CreateSession()) {
+            var context = session.Context;
+            var uow = session.UnitOfWork;
             await using var outer = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             context.Widgets.Add(new WidgetRow { Id = outerId, Name = "outer" });
             await context.SaveChangesAsync(Ct);

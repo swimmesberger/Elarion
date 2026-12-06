@@ -12,7 +12,7 @@ namespace Elarion.Auditing.EntityFrameworkCore;
 /// [GenerateDbSets]
 /// [GenerateElarionAuditing]
 /// public sealed partial class AppDbContext(DbContextOptions&lt;AppDbContext&gt; options) : DbContext(options) {
-///     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+///     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 /// }
 /// </code>
 /// </example>

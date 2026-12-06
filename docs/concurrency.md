@@ -346,5 +346,5 @@ Each step changes a framework invariant or the public surface and gets its ADR a
   [spec 0010](../specs/0010-sql-key-statements.md), [spec 0011](../specs/0011-concurrency-failure-answers.md)
 - `docs/concepts/persistence-and-transactions.mdx`, `docs/capabilities/coordination.mdx`,
   `docs/capabilities/resilience.mdx`, `docs/concepts/idempotency.mdx`
-- `src/Elarion/Pipeline/TransactionDecorator.cs`, `src/Elarion.Sql/SqlUnitOfWork.cs`,
+- `src/Elarion/Pipeline/TransactionDecorator.cs`, `src/Elarion.Sql/SqlSession.cs`,
   `src/Elarion.EntityFrameworkCore.UnitOfWork/DbContextLockExtensions.cs`

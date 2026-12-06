@@ -30,9 +30,9 @@ public readonly record struct UnitOfWorkOptions {
 /// decorator) can wrap a handler in one atomic commit/rollback, without depending on EF Core directly.
 /// </summary>
 /// <remarks>
-/// The heavy EF Core implementation lives in the opt-in <c>Elarion.EntityFrameworkCore.UnitOfWork</c> package
-/// (mirroring the caching/resilience seam-plus-sibling split); core ships a no-op in-memory implementation for
-/// dev/test.
+/// The implementation is the scoped SQL session of <c>Elarion.Sql</c>, on both host tiers (ADR-0142): it owns the
+/// connection and the transaction, and an EF Core context registered with <c>AddElarionDbContext</c> enlists in it.
+/// Core ships a no-op in-memory implementation for dev/test.
 /// </remarks>
 public interface IUnitOfWork {
     /// <summary>
@@ -42,7 +42,7 @@ public interface IUnitOfWork {
     /// </summary>
     /// <remarks>
     /// Fail-closed: the default is <see langword="false"/>, so an implementation claims the capability explicitly. The
-    /// EF Core and SQL-tier units of work return <see langword="true"/>; the in-memory (no-op) default does not.
+    /// SQL session returns <see langword="true"/>; the in-memory (no-op) default does not.
     /// </remarks>
     bool SupportsRollback => false;
 
@@ -55,9 +55,9 @@ public interface IUnitOfWork {
 /// </summary>
 public interface IUnitOfWorkScope : IAsyncDisposable {
     /// <summary>
-    /// Commits all work done in the scope. A backend that owns a change tracker (the EF Core implementation)
-    /// first flushes pending changes so a handler that forgot to save still persists its writes atomically with
-    /// the transaction — a no-op when the handler already saved.
+    /// Commits all work done in the scope. The SQL session first saves the tracked changes of every enlisted EF Core
+    /// context, so a handler that forgot to save still persists its writes atomically with the transaction (a no-op
+    /// when the handler already saved).
     /// </summary>
     ValueTask CommitAsync(CancellationToken ct);
 

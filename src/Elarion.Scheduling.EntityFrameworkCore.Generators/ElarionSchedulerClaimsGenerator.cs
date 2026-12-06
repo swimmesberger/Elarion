@@ -131,7 +131,7 @@ public sealed class ElarionSchedulerClaimsGenerator : IIncrementalGenerator {
         sb.AppendLine();
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
-        sb.AppendLine("    // end of ConfigureEntities, so it composes with the other [GenerateElarion*] features.");
+        sb.AppendLine("    // end of ConfigureElarion, so it composes with the other [GenerateElarion*] features.");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine($"        {SchedulingNamespace}.SchedulerModelBuilderExtensions.UseElarionSchedulerClaims(");
         sb.AppendLine(

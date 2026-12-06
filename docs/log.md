@@ -2,6 +2,7 @@
 
 ## 2026-12-06
 
+* **Update**: the SQL session is the unit of work on both host tiers and EF Core contexts enlist in it ([ADR-0142](decisions/0142-the-sql-session-is-the-unit-of-work.md), amending [ADR-0015](decisions/0015-ef-core-transaction-participation.md); spec 0015); slice E of [Next generation](next-gen.md) marked built, the SQL session and enlist added to the glossary, [Concurrency control](concurrency.md) points at the session
 * **Update**: spec 0011 is built: [plan 0011](../specs/0011-concurrency-failure-answers.plan.md) gains its as-built notes (the SQLSTATE classifier asked first and not registered, AddElarionSqliteUnitOfWork, the preview decorator as a third owner), and [Concurrency control](concurrency.md) section 4.1 says so
 * **Update**: accepted [ADR-0137](decisions/0137-the-sql-tier-generates-the-statements-by-key.md) and marked [spec 0010](../specs/0010-sql-key-statements.md) stable: the key statements are built, and the ADR records the decisions taken while building them
 * **Update**: [Packaged modules](packaged-modules.md) and [The next generation of Elarion](next-gen.md) mark the module model (slice A) as built with ADR-0140: DependsOn and the core module kind are gone, required modules are derived from injected contracts

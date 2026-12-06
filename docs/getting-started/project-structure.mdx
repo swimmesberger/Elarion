@@ -39,7 +39,7 @@ the host compilation too, so `Program`, the modules, and the trigger can share o
   directly. For EF Core that is the **application** project: it holds the persistence layer (the
   `[EntityConfiguration]` configurations, the `[GenerateDbSets]` concrete `DbContext`, and
   migrations — the database is application logic, not an infrastructure detail), so its generator emits the
-  `DbSet`s and `ConfigureEntities` in place. Reference **`Elarion.EntityFrameworkCore`** there. Entities
+  `DbSet`s and `ConfigureElarion` in place. Reference **`Elarion.EntityFrameworkCore`** there. Entities
   themselves stay plain classes with no marker, so a pure domain/entity project needs no reference. (If you
   split the entities/configurations into a *separate* assembly from the `DbContext`, each needs the
   reference, and the context reads the configurations from the other assembly's emitted manifest.) Without

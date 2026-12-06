@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Pipeline;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -28,7 +29,9 @@ public readonly record struct EachInTransactionResult {
 /// <remarks>
 /// <para>
 /// A scheduled job has no pipeline transaction, and one transaction around the whole list makes every item share the
-/// fate of the worst one. Per item this method opens a transaction on the context, runs the work, saves and commits
+/// fate of the worst one. Per item this method opens a transaction (on the scope's SQL session when the context was
+/// registered with <c>AddElarionDbContext</c>, so the item's statements on the session commit with it; on the context
+/// otherwise), runs the work, saves and commits
 /// when the work returns <see langword="true"/>, and rolls back when it returns <see langword="false"/> (the item no
 /// longer needs the work) or throws. A failure is logged with the item and counted; the run goes on. Cancellation is
 /// not a failure: it rolls the current item back and is rethrown.
@@ -116,25 +119,47 @@ public static class DbContextEachInTransactionExtensions {
         var strategy = db.Database.CreateExecutionStrategy();
         int committed = 0, skipped = 0, failed = 0;
 
+        // A context created on the SQL session (AddElarionDbContext) begins each item's transaction on the session,
+        // so the item's statements on the session and on every other context of the scope commit with it. A context
+        // of its own begins it on the context.
+        var unitOfWork = SqlSessionOptionsExtension.Find(db);
+
         foreach (var item in snapshot) {
             ct.ThrowIfCancellationRequested();
             try {
-                var done = await strategy.ExecuteAsync(
-                    (db, work, item),
-                    static async (state, token) => {
-                        // A retried attempt starts from what is committed, like the first one.
-                        state.db.ChangeTracker.Clear();
-                        var transaction = await state.db.Database.BeginTransactionAsync(token).ConfigureAwait(false);
-                        await using (transaction.ConfigureAwait(false)) {
-                            if (!await state.work(state.item, token).ConfigureAwait(false))
-                                return false; // disposing the transaction rolls it back
+                var done = unitOfWork is null
+                    ? await strategy.ExecuteAsync(
+                        (db, work, item),
+                        static async (state, token) => {
+                            // A retried attempt starts from what is committed, like the first one.
+                            state.db.ChangeTracker.Clear();
+                            var transaction = await state.db.Database.BeginTransactionAsync(token).ConfigureAwait(false);
+                            await using (transaction.ConfigureAwait(false)) {
+                                if (!await state.work(state.item, token).ConfigureAwait(false))
+                                    return false; // disposing the transaction rolls it back
 
-                            await state.db.SaveChangesAsync(token).ConfigureAwait(false);
-                            await transaction.CommitAsync(token).ConfigureAwait(false);
-                            return true;
-                        }
-                    },
-                    ct).ConfigureAwait(false);
+                                await state.db.SaveChangesAsync(token).ConfigureAwait(false);
+                                await transaction.CommitAsync(token).ConfigureAwait(false);
+                                return true;
+                            }
+                        },
+                        ct).ConfigureAwait(false)
+                    : await strategy.ExecuteAsync(
+                        (db, work, item, unitOfWork),
+                        static async (state, token) => {
+                            state.db.ChangeTracker.Clear();
+                            var scope = await state.unitOfWork.BeginAsync(UnitOfWorkOptions.Default, token)
+                                .ConfigureAwait(false);
+                            await using (scope.ConfigureAwait(false)) {
+                                if (!await state.work(state.item, token).ConfigureAwait(false))
+                                    return false; // disposing the scope rolls it back
+
+                                // Saves the context's changes (and every other enlisted context's), then commits.
+                                await scope.CommitAsync(token).ConfigureAwait(false);
+                                return true;
+                            }
+                        },
+                        ct).ConfigureAwait(false);
 
                 if (done) committed++;
                 else skipped++;

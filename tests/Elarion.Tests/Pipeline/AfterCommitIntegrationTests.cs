@@ -2,7 +2,6 @@ using System.Data;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
-using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Pipeline;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -22,11 +21,12 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     public async Task TheWorkRuns_WhenTheWritesAreVisibleToAnotherConnection_AndTheTrackerIsFlushed() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = Guid.CreateVersion7().ToString("N");
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         var work = new AfterCommitWork();
         int? committedRows = null;
         EntityState? trackedState = null;
-        var handler = Pipeline(context, work, new InsertWidget(context, work, (row, ct) => {
+        var handler = Pipeline(session.UnitOfWork, work, new InsertWidget(context, work, (row, ct) => {
             trackedState = context.Entry(row).State;
             return CountAsync(id, ct).ContinueWith(count => committedRows = count.Result, ct);
         }));
@@ -42,10 +42,11 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     public async Task FailedResult_CommitsNothing_AndRunsNoWork() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = Guid.CreateVersion7().ToString("N");
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         var work = new AfterCommitWork();
         var ran = false;
-        var handler = Pipeline(context, work, new InsertWidget(context, work, (_, _) => {
+        var handler = Pipeline(session.UnitOfWork, work, new InsertWidget(context, work, (_, _) => {
             ran = true;
             return Task.CompletedTask;
         }) { Fail = true });
@@ -66,12 +67,13 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = Guid.CreateVersion7().ToString("N");
         var followUpId = Guid.CreateVersion7().ToString("N");
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         var work = new AfterCommitWork();
         var followUp = new InsertFollowUp(context) { Fail = followUpFails };
-        var followUpPipeline = Pipeline(context, work, followUp);
+        var followUpPipeline = Pipeline(session.UnitOfWork, work, followUp);
         Result<string>? followUpResult = null;
-        var handler = Pipeline(context, work, new InsertWidget(context, work, async (_, ct) =>
+        var handler = Pipeline(session.UnitOfWork, work, new InsertWidget(context, work, async (_, ct) =>
             followUpResult = await followUpPipeline.HandleAsync(new Insert(followUpId), ct)));
 
         var result = await handler.HandleAsync(new Insert(id), Ct);
@@ -86,9 +88,10 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     [Fact]
     public async Task TransactionIsolation_OpensTheUnitOfWorkAtTheDeclaredLevel() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         var decorator = new TransactionDecorator<ReadIsolation, Result<string>>(
-            new ReadIsolationHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [], [],
+            new ReadIsolationHandler(context), session.UnitOfWork, [], [],
             new HandlerMetadata(typeof(SerializableHandler), typeof(ReadIsolation), typeof(Result<string>)));
 
         var result = await decorator.HandleAsync(new ReadIsolation(), Ct);
@@ -99,9 +102,10 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     [Fact]
     public async Task WithoutTransactionIsolation_TheProviderDefaultApplies() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         var decorator = new TransactionDecorator<ReadIsolation, Result<string>>(
-            new ReadIsolationHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [], [],
+            new ReadIsolationHandler(context), session.UnitOfWork, [], [],
             new HandlerMetadata(typeof(ReadIsolationHandler), typeof(ReadIsolation), typeof(Result<string>)));
 
         var result = await decorator.HandleAsync(new ReadIsolation(), Ct);
@@ -112,8 +116,9 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     [Fact]
     public async Task NestedScope_AskingForAnotherLevel_Throws_InsteadOfRunningWeaker() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
-        var unitOfWork = new EfUnitOfWork<UnitOfWorkDbContext>(context);
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var unitOfWork = session.UnitOfWork;
         await using var outer = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
 
         var act = async () => await unitOfWork.BeginAsync(
@@ -127,10 +132,10 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
         return await other.Widgets.CountAsync(row => row.Id == id, ct);
     }
 
-    private static IHandler<Insert, Result<string>> Pipeline(UnitOfWorkDbContext context, AfterCommitWork work,
+    private static IHandler<Insert, Result<string>> Pipeline(IUnitOfWork unitOfWork, AfterCommitWork work,
         IHandler<Insert, Result<string>> inner) {
         return new AfterCommitDecorator<Insert, Result<string>>(
-            new TransactionDecorator<Insert, Result<string>>(inner, new EfUnitOfWork<UnitOfWorkDbContext>(context), [], []),
+            new TransactionDecorator<Insert, Result<string>>(inner, unitOfWork, [], []),
             work,
             new HandlerMetadata(typeof(InsertWidget), typeof(Insert), typeof(Result<string>)));
     }

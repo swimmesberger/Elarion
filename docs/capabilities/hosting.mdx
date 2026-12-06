@@ -51,7 +51,8 @@ off a module the host did not name, or a module an enabled module depends on; se
 ```csharp
 var builder = WebApplication.CreateSlimBuilder(args);
 
-builder.Services.AddDbContext<AppDbContext>(/* provider setup */);
+builder.Services.AddElarionPostgreSql(connectionString);   // the SQL session: the unit of work
+builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
 builder.Services.AddScoped<DbContext>(sp => sp.GetRequiredService<AppDbContext>());
 
 // Scheduled-job descriptors are registered per module by AddElarion below; the host picks the runtime.

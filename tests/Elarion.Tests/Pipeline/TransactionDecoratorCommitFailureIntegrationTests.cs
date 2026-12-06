@@ -1,7 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
-using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Pipeline;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -27,10 +26,11 @@ public sealed class TransactionDecoratorCommitFailureIntegrationTests(PostgreSql
     public async Task DeferredConstraintViolatedAtCommit_IsTranslatedToTheCommandsFailure_AndNothingCommits() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var code = Guid.CreateVersion7().ToString("N");
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         await context.Database.ExecuteSqlRawAsync(CreateTable, Ct);
         var decorator = new TransactionDecorator<InsertTwice, Result<string>>(
-            new InsertTwiceHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context),
+            new InsertTwiceHandler(context), session.UnitOfWork,
             [new NotATranslator(), new DuplicateCodeTranslator()], []);
 
         var result = await decorator.HandleAsync(new InsertTwice(code), Ct);
@@ -47,10 +47,11 @@ public sealed class TransactionDecoratorCommitFailureIntegrationTests(PostgreSql
     [Fact]
     public async Task DeferredConstraintViolatedAtCommit_WithoutATranslator_StillThrows() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         await context.Database.ExecuteSqlRawAsync(CreateTable, Ct);
         var decorator = new TransactionDecorator<InsertTwice, Result<string>>(
-            new InsertTwiceHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [], []);
+            new InsertTwiceHandler(context), session.UnitOfWork, [], []);
 
         var act = async () => await decorator.HandleAsync(new InsertTwice(Guid.CreateVersion7().ToString("N")), Ct);
 

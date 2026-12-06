@@ -82,8 +82,8 @@ other rules, call `Expand()` on the query as well. `Expand()` also works on any 
 Keep rules in static fields, as above, and turn on the rule check, so no row can pass silently:
 
 ```csharp
-builder.Services.AddDbContext<AppDbContext>(options => options
-    .UseNpgsql(connectionString)
+builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options
+    .UseNpgsql(connection)
     .UseElarionRuleCheck());   // Elarion.EntityFrameworkCore
 ```
 

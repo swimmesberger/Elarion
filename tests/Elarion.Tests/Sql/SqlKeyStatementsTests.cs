@@ -126,7 +126,7 @@ public abstract class SqlKeyStatementsTests {
         await using (var setup = NewSession()) await setup.InsertAsync(country, Ct);
 
         await using (var session = NewSession()) {
-            var unitOfWork = new SqlUnitOfWork(session);
+            IUnitOfWork unitOfWork = session;
             await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
             var inserted = await session.InsertAsync(
                 new KeyOrder { Id = Guid.CreateVersion7(), Customer = "Inserted" }, Ct);

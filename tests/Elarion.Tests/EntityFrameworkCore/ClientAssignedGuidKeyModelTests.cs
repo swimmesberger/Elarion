@@ -103,10 +103,10 @@ public sealed class ClientAssignedGuidKeyModelTests {
                     }
 
                     protected override void OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder modelBuilder) {
-                        // Mapped before ConfigureEntities so it is present while the generated pass runs —
+                        // Mapped before ConfigureElarion so it is present while the generated pass runs —
                         // it lives in another assembly and must be left alone.
                         modelBuilder.Entity<Elarion.Tests.EntityFrameworkCore.ForeignAssemblyEntity>();
-                        ConfigureEntities(modelBuilder);
+                        ConfigureElarion(modelBuilder);
                     }
                 }
 

@@ -147,8 +147,8 @@ curl localhost:5217/devices/edge-1
 - **`Program.cs`** — the slim builder plus `AddElarion(configuration)` (the generated bootstrapper:
   module-gated handler registrations + JSON contexts), `AddElarionHttpJson()` (canonical JSON onto
   minimal-API binding, ProblemDetails included), `AddElarionSqlMappers()`, and — after the single
-  `AddElarionPostgreSql(connectionString)` picks the provider — the neutral `AddElarionSqlUnitOfWork()` and
-  `AddElarionMigrations(…)` for schema-before-traffic. Each unary endpoint is one
+  `AddElarionPostgreSql(connectionString)` picks the provider and registers the SQL session, which is the unit of
+  work — the neutral `AddElarionMigrations(…)` for schema-before-traffic. Each unary endpoint is one
   line: bind → typed handler call → `ElarionHttpResults.ToResult` (200 / 400 / 404 ProblemDetails).
   The stream endpoint is the same RDG-visible shape: its typed `MapGet` builds the request and returns
   `ElarionHttpResults.ToStreamResult`; that lazy result owns native SSE framing and invocation lifetime,

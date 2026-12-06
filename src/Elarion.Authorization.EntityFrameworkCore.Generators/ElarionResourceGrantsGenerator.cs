@@ -132,7 +132,7 @@ public sealed class ElarionResourceGrantsGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureEntities, so it composes with [GenerateElarionIdentity] on the same context.");
+            "    // end of ConfigureElarion, so it composes with [GenerateElarionIdentity] on the same context.");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine($"        {GrantsNamespace}.ResourceGrantsModelBuilderExtensions.ApplyElarionResourceGrants(");
         sb.AppendLine(

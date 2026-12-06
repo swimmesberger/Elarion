@@ -14,7 +14,7 @@ namespace Elarion.EntityFrameworkCore.Identity;
 /// [GenerateDbSets]
 /// [GenerateElarionIdentity&lt;ApplicationUser, ApplicationRole, Guid&gt;(SnakeCase = true)]
 /// public sealed partial class AppDbContext(DbContextOptions&lt;AppDbContext&gt; options) : DbContext(options) {
-///     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+///     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 /// }
 /// </code>
 /// </example>

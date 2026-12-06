@@ -1,7 +1,6 @@
 using System.Data.Common;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Migrations;
-using Elarion.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -10,18 +9,18 @@ namespace Elarion.Sql.Sqlite;
 /// <summary>
 /// The single SQLite provider registration for the EF-free tier: <see cref="AddElarionSqlite"/> picks SQLite for
 /// <b>every</b> subsystem at once, mirroring <c>AddElarionPostgreSql</c>. It registers a
-/// <see cref="DbDataSource"/> over <c>Microsoft.Data.Sqlite</c> plus the <see cref="ISqlDatabase"/>
-/// the <see cref="ISqlSession"/> access tier opens from, and the <see cref="IMigrationDatabaseFactory"/> the neutral
-/// <c>AddElarionMigrations</c> resolves, and the classifier that answers a busy database as <c>concurrency.locked</c>
-/// (ADR-0138). The neutral <c>AddElarionSqlUnitOfWork</c> and <c>AddElarionMigrations</c>
-/// wire the subsystems without naming a provider.
+/// <see cref="DbDataSource"/> over <c>Microsoft.Data.Sqlite</c>, the <see cref="ISqlDatabase"/> with the scoped
+/// <see cref="ISqlSession"/> that is the unit of work of every request scope (ADR-0142), the
+/// <see cref="IMigrationDatabaseFactory"/> the neutral <c>AddElarionMigrations</c> resolves, and the classifier that
+/// answers a busy database as <c>concurrency.locked</c> (ADR-0138). An application on EF Core and SQLite calls it too
+/// and joins its context to the same session with <c>AddElarionDbContext</c>.
 /// </summary>
 public static class SqliteServiceCollectionExtensions {
     /// <summary>
     /// Registers SQLite as the provider for the EF-free tier over <paramref name="connectionString"/> (e.g.
-    /// <c>Data Source=app.db</c>): a <see cref="DbDataSource"/> and the <see cref="ISqlDatabase"/>
-    /// for the access tier, and the <see cref="IMigrationDatabaseFactory"/> for migrations. Pair with the neutral
-    /// <c>AddElarionSqlUnitOfWork()</c> and <c>AddElarionMigrations(configure)</c>.
+    /// <c>Data Source=app.db</c>): a <see cref="DbDataSource"/>, the <see cref="ISqlDatabase"/> and the scoped
+    /// session that is the unit of work, and the <see cref="IMigrationDatabaseFactory"/> for migrations. Pair with the
+    /// neutral <c>AddElarionMigrations(configure)</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">The SQLite connection string (e.g. <c>Data Source=app.db</c>).</param>
@@ -29,7 +28,7 @@ public static class SqliteServiceCollectionExtensions {
     /// <example>
     /// <code>
     /// builder.Services.AddElarionSqlite(builder.Configuration.GetConnectionString("Default")!);
-    /// builder.Services.AddElarionSqlUnitOfWork();
+    /// // On EF Core as well: builder.Services.AddElarionDbContext&lt;AppDbContext&gt;((o, connection) =&gt; o.UseSqlite(connection));
     /// builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
     /// </code>
     /// </example>

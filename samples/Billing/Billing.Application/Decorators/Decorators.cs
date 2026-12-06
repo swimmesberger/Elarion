@@ -15,8 +15,8 @@ public sealed class LoggingDecorator<TRequest, TResponse>(
 
 // The transaction/unit-of-work decorator is framework-owned
 // (Elarion.Pipeline.TransactionDecorator, over IUnitOfWork) so features like idempotency compose
-// on the same boundary. The sample references it directly in its [DecoratorList] and registers the EF unit of
-// work with AddElarionUnitOfWork<BillingDbContext>().
+// on the same boundary. The sample references it directly in its [DecoratorList]; the unit of work is the SQL
+// session the host registers with AddElarionPostgreSql, which BillingDbContext joins through AddElarionDbContext.
 //
 // Validation is framework-owned too (ADR-0027): wire-shape rules are DataAnnotations on the request DTOs, and
 // the handler generator auto-attaches Elarion.Pipeline.ValidationDecorator (over the

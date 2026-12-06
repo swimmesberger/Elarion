@@ -18,7 +18,7 @@ namespace Elarion.EntityFrameworkCore;
 /// [GenerateDbSets]
 /// [GenerateElarionTenantScoping]
 /// public partial class AppDbContext(DbContextOptions&lt;AppDbContext&gt; options) : DbContext(options) {
-///     protected override void OnModelCreating(ModelBuilder modelBuilder) =&gt; ConfigureEntities(modelBuilder);
+///     protected override void OnModelCreating(ModelBuilder modelBuilder) =&gt; ConfigureElarion(modelBuilder);
 /// }
 /// </code>
 /// </example>

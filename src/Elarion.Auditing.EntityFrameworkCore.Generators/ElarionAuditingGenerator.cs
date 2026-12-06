@@ -132,7 +132,7 @@ public sealed class ElarionAuditingGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureEntities, so it composes with [GenerateElarionIdempotencyKeys]/[GenerateElarionSettings].");
+            "    // end of ConfigureElarion, so it composes with [GenerateElarionIdempotencyKeys]/[GenerateElarionSettings].");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine($"        {AuditingNamespace}.AuditingModelBuilderExtensions.UseElarionAuditing(");
         sb.AppendLine(

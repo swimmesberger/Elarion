@@ -7,7 +7,7 @@ using Xunit;
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>
-/// Docker-gated PostgreSQL fixture for the SQL-tier <see cref="ISqlSession"/>/<c>SqlUnitOfWork</c> integration
+/// Docker-gated PostgreSQL fixture for the SQL-tier <see cref="ISqlSession"/> and unit-of-work integration
 /// tests: starts a real container when Docker is available and skips (never fails) when not. Creates a small
 /// widget table once; tests use unique ids so they never collide.
 /// </summary>

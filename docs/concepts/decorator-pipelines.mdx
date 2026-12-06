@@ -120,8 +120,8 @@ public sealed class LoggingDecorator<TRequest, TResponse>(
 The framework ships this one for you: `Elarion.Pipeline.TransactionDecorator<TRequest, TResponse>`
 commits on success and rolls back on failure, using `IResultLike` to inspect the outcome without knowing the
 concrete response type. It wraps the handler in a single [`IUnitOfWork`](/docs/concepts/persistence-and-transactions)
-boundary rather than a raw `DbContext`, so every feature composes the same unit of work. Wire it with
-`AddElarionUnitOfWork<AppDbContext>()` and list it once in your application's `[DecoratorList]`; its `AppliesTo`
+boundary rather than a raw `DbContext`, so every feature composes the same unit of work: the scope's SQL session,
+which registering the database (`AddElarionPostgreSql`, `AddElarionSqlite`) provides. List it once in your application's `[DecoratorList]`; its `AppliesTo`
 predicate then decides per handler whether it attaches.
 
 "Should this handler open a unit of work?" is true for **commands** and false for **queries and domain-event

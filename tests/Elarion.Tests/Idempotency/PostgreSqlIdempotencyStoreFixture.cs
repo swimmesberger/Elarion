@@ -19,6 +19,8 @@ public sealed class PostgreSqlIdempotencyStoreFixture : IAsyncLifetime {
 
     private string ConnectionString { get; set; } = "";
 
+    private SqlSessionTestHost<IdempotencyIntegrationDbContext>? _host;
+
     public async ValueTask InitializeAsync() {
         PostgreSqlContainer container;
         try {
@@ -34,11 +36,21 @@ public sealed class PostgreSqlIdempotencyStoreFixture : IAsyncLifetime {
         ConnectionString = container.GetConnectionString();
         await using var context = CreateContext();
         await context.Database.EnsureCreatedAsync();
+        _host = new SqlSessionTestHost<IdempotencyIntegrationDbContext>(ConnectionString);
         IsAvailable = true;
     }
 
     public async ValueTask DisposeAsync() {
+        if (_host is not null) await _host.DisposeAsync();
         await TestContainerLifecycle.Shared.DisposeAsync(_container);
+    }
+
+    /// <summary>
+    /// A request scope of a host with the SQL session and the context on it (ADR-0142); the host disposes it at the
+    /// latest when the fixture ends.
+    /// </summary>
+    public SessionScope<IdempotencyIntegrationDbContext> CreateSession() {
+        return _host!.CreateScope();
     }
 
     public IdempotencyIntegrationDbContext CreateContext() {

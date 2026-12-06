@@ -1,4 +1,3 @@
-using System.Data.Common;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
@@ -7,8 +6,8 @@ using Elarion.Auditing;
 using Elarion.Auditing.EntityFrameworkCore;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Pipeline;
+using Elarion.Sql.PostgreSql;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -117,7 +116,7 @@ public sealed class EfCoreAuditTrailIntegrationTests(PostgreSqlAuditTrailFixture
         // The unit-of-work COMMIT itself fails (the connection-drop/serialization-failure shape): the enlisted
         // success record rolls back with the business write, and "Recorded" must not have been set — the outer
         // decorator writes the detached Failed record instead of leaving no audit trace at all.
-        await using var host = Compose(new FailNextCommitInterceptor());
+        await using var host = Compose(failCommit: true);
         var act = async () => await host.Run(async (db, scope, ct) => {
             var property = await db.Properties.SingleAsync(p => p.Id == id, ct);
             property.Street = "New Street";
@@ -169,36 +168,45 @@ public sealed class EfCoreAuditTrailIntegrationTests(PostgreSqlAuditTrailFixture
         db.ChangeTracker.Clear();
     }
 
-    private ComposedHost Compose(IInterceptor? extraInterceptor = null) {
-        return new ComposedHost(fixture.ConnectionString, extraInterceptor);
+    private ComposedHost Compose(bool failCommit = false) {
+        return new ComposedHost(fixture.ConnectionString, failCommit);
     }
 
     private sealed record DemoCommand : ICommand;
 
-    /// <summary>Fails exactly one transaction commit — the connection-drop-at-COMMIT shape. Subsequent
-    /// commits (and the detached write's autocommit save) proceed normally.</summary>
-    private sealed class FailNextCommitInterceptor : DbTransactionInterceptor {
-        private bool _failed;
+    /// <summary>
+    /// A COMMIT that fails: the SQL session's transaction rolls back and the commit throws, as when the connection
+    /// drops at COMMIT. An EF Core interceptor cannot stage this any more: the session commits the transaction, and a
+    /// context's interceptors observe the commit afterwards (ADR-0142).
+    /// </summary>
+    private sealed class FailingCommitUnitOfWork(IUnitOfWork inner) : IUnitOfWork {
+        public bool SupportsRollback => inner.SupportsRollback;
 
-        public override InterceptionResult TransactionCommitting(
-            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result) {
-            ThrowOnce();
-            return result;
+        public async ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) {
+            return new Scope(await inner.BeginAsync(options, ct));
         }
 
-        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
-            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result,
-            CancellationToken cancellationToken = default) {
-            ThrowOnce();
-            return ValueTask.FromResult(result);
-        }
+        private sealed class Scope(IUnitOfWorkScope inner) : IUnitOfWorkScope {
+            public async ValueTask CommitAsync(CancellationToken ct) {
+                await inner.RollbackAsync(ct);
+                throw new InvalidOperationException("commit lost");
+            }
 
-        private void ThrowOnce() {
-            if (_failed)
-                return;
+            public ValueTask RollbackAsync(CancellationToken ct) {
+                return inner.RollbackAsync(ct);
+            }
 
-            _failed = true;
-            throw new InvalidOperationException("commit lost");
+            public ValueTask CreateSavepointAsync(string name, CancellationToken ct) {
+                return inner.CreateSavepointAsync(name, ct);
+            }
+
+            public ValueTask RollbackToSavepointAsync(string name, CancellationToken ct) {
+                return inner.RollbackToSavepointAsync(name, ct);
+            }
+
+            public ValueTask DisposeAsync() {
+                return inner.DisposeAsync();
+            }
         }
     }
 
@@ -213,20 +221,23 @@ public sealed class EfCoreAuditTrailIntegrationTests(PostgreSqlAuditTrailFixture
     }
 
     /// <summary>
-    /// The real DI composition (<c>AddDbContext</c> + <c>AddElarionUnitOfWork</c> +
-    /// <c>AddElarionAuditingEntityFrameworkCore</c>, interceptor attached via the options-configuration seam),
-    /// plus the manually assembled decorator chain in generated-pipeline order.
+    /// The real DI composition (<c>AddElarionPostgreSql</c> + <c>AddElarionDbContext</c> +
+    /// <c>AddElarionAuditingEntityFrameworkCore</c>, interceptor attached via the options-configuration seam): the
+    /// SQL session commits, and the context's replay of that commit is what the audit interceptor observes. Plus
+    /// the manually assembled decorator chain in generated-pipeline order.
     /// </summary>
     private sealed class ComposedHost : IAsyncDisposable {
         private readonly ServiceProvider _provider;
 
-        public ComposedHost(string connectionString, IInterceptor? extraInterceptor = null) {
+        private readonly bool _failCommit;
+
+        public ComposedHost(string connectionString, bool failCommit) {
+            _failCommit = failCommit;
             var services = new ServiceCollection();
-            services.AddDbContext<AuditIntegrationDbContext>(options => {
-                options.UseNpgsql(connectionString);
-                if (extraInterceptor is not null) options.AddInterceptors(extraInterceptor);
-            });
-            services.AddElarionUnitOfWork<AuditIntegrationDbContext>();
+            services.AddLogging();
+            services.AddElarionPostgreSql(connectionString);
+            services.AddElarionDbContext<AuditIntegrationDbContext>(
+                (options, connection) => options.UseNpgsql(connection));
             services.AddElarionAuditingEntityFrameworkCore<AuditIntegrationDbContext>();
             _provider = services.BuildServiceProvider();
         }
@@ -240,6 +251,7 @@ public sealed class EfCoreAuditTrailIntegrationTests(PostgreSqlAuditTrailFixture
             var auditScope = scope.ServiceProvider.GetRequiredService<AuditScope>();
             var trail = scope.ServiceProvider.GetRequiredService<IAuditTrail>();
             var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            if (_failCommit) unitOfWork = new FailingCommitUnitOfWork(unitOfWork);
 
             var handler = new DelegateHandler(db, auditScope, body);
             var commit = new AuditCommitDecorator<DemoCommand, Result<string>>(handler, auditScope, trail);

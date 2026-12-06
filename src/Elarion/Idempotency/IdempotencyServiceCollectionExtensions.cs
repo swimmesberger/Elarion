@@ -10,7 +10,8 @@ namespace Elarion.Idempotency;
 /// <summary>
 /// Registers the transport-neutral idempotency building blocks with their in-memory defaults: the scoped key
 /// accessor, its dispatch-scope initializer, the in-memory store, and a no-op unit of work. A durable host
-/// swaps the store and unit of work by calling <c>AddElarionIdempotencyEntityFrameworkCore&lt;TDbContext&gt;</c>.
+/// swaps the store by calling <c>AddElarionIdempotencyEntityFrameworkCore&lt;TDbContext&gt;</c>, and the unit of work by
+/// registering its database: the SQL session is the unit of work (ADR-0142).
 /// </summary>
 public static class IdempotencyServiceCollectionExtensions {
     /// <summary>Adds the idempotency accessor/initializer and the in-memory store + no-op unit of work.</summary>

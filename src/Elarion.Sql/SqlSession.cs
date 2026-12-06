@@ -1,33 +1,305 @@
+using System.Data;
 using System.Data.Common;
+using System.Globalization;
+using Elarion.Abstractions.Pipeline;
 
 namespace Elarion.Sql;
 
 /// <summary>
-/// The scoped <see cref="ISqlSession"/>: pins one pooled connection — from the data source the
-/// <see cref="ISqlDatabase"/> hands out for the scope — and tracks the transaction the
-/// <see cref="SqlUnitOfWork"/> opens on it. Registered as a scoped service and shared (by reference) with the
-/// scope's <c>IUnitOfWork</c>, so the unit of work and the handler always act on the same physical connection.
+/// The scoped SQL session, and the scope's unit of work (ADR-0142): it pins one pooled connection, from the data
+/// source the <see cref="ISqlDatabase"/> hands out for the scope, and owns the transaction on it. The scope's
+/// <see cref="ISqlSession"/>, <see cref="ISqlSessionEnlistment"/> and <see cref="IUnitOfWork"/> are this one
+/// instance, so the framework transaction and idempotency decorators, a handler's statements and every enlisted
+/// participant (an EF Core context on the same connection) act on one connection and one transaction.
 /// </summary>
-internal sealed class SqlSession(ISqlDatabase database) : ISqlSession {
+/// <remarks>
+/// <para>
+/// There is no change tracker here: a statement on the session has executed by the time a commit runs, so a commit
+/// first asks the enlisted participants to write what they hold back and then commits. A rollback discards the
+/// session's statements and every participant's alike.
+/// </para>
+/// <para>
+/// A unit of work begun while one is open <b>joins</b> it: when a transactional command invokes another through
+/// <c>IHandlerSender</c> on the same scope, the inner <see cref="BeginAsync"/> returns a savepoint-backed nested
+/// scope (savepoint on begin, release on commit, roll back to the savepoint on rollback). PostgreSQL forbids a second
+/// physical transaction on one connection, and the outer scope owns the real commit.
+/// </para>
+/// <para>
+/// <see cref="UnitOfWorkOptions.LockTimeout"/> is applied with <c>SET LOCAL lock_timeout</c> on Npgsql connections
+/// only (detected by connection type, because this package takes no Npgsql dependency); other providers have no
+/// such setting and ignore it.
+/// </para>
+/// </remarks>
+internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlSessionEnlistment, IUnitOfWork {
     private DbConnection? _connection;
+    private List<ISqlSessionParticipant>? _participants;
+
+    // Monotonic per-scope counter so nested savepoint names never collide when a command chain nests more than one
+    // level deep.
+    private int _nestingDepth;
 
     /// <inheritdoc />
-    public DbTransaction? CurrentTransaction { get; internal set; }
+    public DbTransaction? CurrentTransaction { get; private set; }
 
-    // The unit of work owns the transaction lifetime; the session only carries the reference so the convenience
-    // methods can enlist it. Kept as a field (not a property) so a nested savepoint counter can Interlocked on it.
-    internal int NestingDepth;
+    /// <inheritdoc />
+    /// <remarks>A real database transaction: rolling back (or back to a savepoint) discards the scope's writes.</remarks>
+    public bool SupportsRollback => true;
+
+    /// <inheritdoc />
+    public DbConnection Connection => _connection ??= database.GetDataSource().CreateConnection();
 
     /// <inheritdoc />
     public async ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
-        // Open once and cache: every later call returns the same open connection so a transaction begun on it
-        // stays in effect for the whole scope. The provider decides which data source this scope opens from
-        // (single, tenant-routed, replica). A pooled connection is cheap to hold for a request's duration.
-        return _connection ??= await database.GetDataSource()
-            .OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        // One connection object for the scope. It is opened here when it is not open: a participant that opened it
+        // itself outside a transaction may have closed it again, which returns it to the pool and is harmless.
+        var connection = Connection;
+        if (connection.State == ConnectionState.Open) return connection;
+
+        if (connection.State == ConnectionState.Broken) await connection.CloseAsync().ConfigureAwait(false);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return connection;
+    }
+
+    /// <inheritdoc />
+    public void Enlist(ISqlSessionParticipant participant) {
+        ArgumentNullException.ThrowIfNull(participant);
+
+        (_participants ??= []).Add(participant);
+        if (CurrentTransaction is { } transaction) participant.Join(transaction);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) {
+        var connection = await GetConnectionAsync(ct).ConfigureAwait(false);
+
+        if (CurrentTransaction is { } ambient) {
+            // The level of a running transaction cannot change: refuse a different one instead of running weaker
+            // (or stronger) than the joining handler declared (ADR-0123).
+            if (options.IsolationLevel is { } requested && requested != ambient.IsolationLevel)
+                throw new InvalidOperationException(
+                    $"A unit of work asked for isolation level {requested}, but it joins an open transaction at " +
+                    $"{ambient.IsolationLevel}. Declare the level on the outermost handler.");
+
+            var savepoint = "elarion_uow_nested_" + Interlocked.Increment(ref _nestingDepth)
+                .ToString(CultureInfo.InvariantCulture);
+            await ambient.SaveAsync(savepoint, ct).ConfigureAwait(false);
+            await NotifySavepointAsync(SqlSavepointAction.Created, savepoint, ct).ConfigureAwait(false);
+
+            string? restoreLockTimeout = null;
+            if (options.LockTimeout is { } nestedLockTimeout && SqlProviderDetection.IsNpgsql(connection)) {
+                // The requested timeout must bound the nested scope's lock waits too (a nested [Idempotent] command
+                // must not block unbounded on the claim row while holding the outer scope's locks). SET LOCAL lasts
+                // to the end of the PHYSICAL transaction, so capture the ambient value first: the commit path
+                // restores it when this nested scope exits. (Rolling back to the savepoint reverts it by itself.)
+                restoreLockTimeout = await ReadLockTimeoutAsync(connection, ambient, ct).ConfigureAwait(false);
+                await ApplyLockTimeoutAsync(connection, ambient, nestedLockTimeout, ct).ConfigureAwait(false);
+            }
+
+            return new NestedScope(this, connection, ambient, savepoint, restoreLockTimeout);
+        }
+
+        var transaction = options.IsolationLevel is { } isolationLevel
+            ? await connection.BeginTransactionAsync(isolationLevel, ct).ConfigureAwait(false)
+            : await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        CurrentTransaction = transaction;
+
+        try {
+            if (_participants is { } participants)
+                foreach (var participant in participants)
+                    participant.Join(transaction);
+
+            if (options.LockTimeout is { } lockTimeout && SqlProviderDetection.IsNpgsql(connection))
+                await ApplyLockTimeoutAsync(connection, transaction, lockTimeout, ct).ConfigureAwait(false);
+        }
+        catch {
+            await EndAsync(transaction, false, CancellationToken.None).ConfigureAwait(false);
+            await transaction.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        return new RootScope(this, transaction);
     }
 
     public async ValueTask DisposeAsync() {
+        // A transaction still open when the scope ends dies with it (disposing it rolls back); the participants are
+        // scoped too and are already gone.
+        if (CurrentTransaction is { } transaction) {
+            CurrentTransaction = null;
+            await transaction.DisposeAsync().ConfigureAwait(false);
+        }
+
         if (_connection is not null) await _connection.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private async ValueTask FlushAsync(CancellationToken ct) {
+        if (_participants is not { } participants) return;
+
+        foreach (var participant in participants) await participant.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask NotifySavepointAsync(SqlSavepointAction action, string name, CancellationToken ct) {
+        if (_participants is not { } participants) return;
+
+        foreach (var participant in participants)
+            await participant.SavepointAsync(action, name, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Detaches the ended transaction and tells every participant, each even when an earlier one fails, so none keeps
+    /// a dead transaction. The first failure is rethrown afterwards.
+    /// </summary>
+    private async ValueTask EndAsync(DbTransaction transaction, bool committed, CancellationToken ct) {
+        if (!ReferenceEquals(CurrentTransaction, transaction)) return;
+
+        CurrentTransaction = null;
+        if (_participants is not { } participants) return;
+
+        Exception? failure = null;
+        foreach (var participant in participants)
+            try {
+                await participant.LeaveAsync(committed, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) {
+                failure ??= ex;
+            }
+
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+    }
+
+    private static async Task ApplyLockTimeoutAsync(
+        DbConnection connection, DbTransaction transaction, TimeSpan lockTimeout, CancellationToken ct) {
+        // lock_timeout takes a value in milliseconds when no unit is given. SET LOCAL scopes it to the current
+        // transaction. The value is a bounded integer we compute, not user input, so it is safe to inline.
+        var milliseconds = (int)Math.Max(0, Math.Round(lockTimeout.TotalMilliseconds));
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false)) {
+            command.Transaction = transaction;
+            command.CommandText = "SET LOCAL lock_timeout = " + milliseconds.ToString(CultureInfo.InvariantCulture);
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<string> ReadLockTimeoutAsync(
+        DbConnection connection, DbTransaction transaction, CancellationToken ct) {
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false)) {
+            command.Transaction = transaction;
+            command.CommandText = "SELECT current_setting('lock_timeout')";
+            var value = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            return value as string ?? "0";
+        }
+    }
+
+    private static async Task RestoreLockTimeoutAsync(
+        DbConnection connection, DbTransaction transaction, string value, CancellationToken ct) {
+        // set_config(..., is_local: true) reverts at the end of the transaction like SET LOCAL, but takes the value
+        // as a bound parameter (the captured ambient string), so it is injection-safe.
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false)) {
+            command.Transaction = transaction;
+            command.CommandText = "SELECT set_config('lock_timeout', @value, true)";
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = "value";
+            parameter.Value = value;
+            command.Parameters.Add(parameter);
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// The root scope that owns the physical transaction. Commit flushes the participants and commits; dispose
+    /// without an explicit commit rolls back. Either way the session drops the transaction, so the next unit of work
+    /// on the scope starts a fresh one.
+    /// </summary>
+    private sealed class RootScope(SqlSession session, DbTransaction transaction) : IUnitOfWorkScope {
+        private bool _completed;
+
+        public async ValueTask CommitAsync(CancellationToken ct) {
+            await session.FlushAsync(ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            _completed = true;
+            await session.EndAsync(transaction, true, ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask RollbackAsync(CancellationToken ct) {
+            await transaction.RollbackAsync(ct).ConfigureAwait(false);
+            _completed = true;
+            await session.EndAsync(transaction, false, ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask CreateSavepointAsync(string name, CancellationToken ct) {
+            await transaction.SaveAsync(name, ct).ConfigureAwait(false);
+            await session.NotifySavepointAsync(SqlSavepointAction.Created, name, ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask RollbackToSavepointAsync(string name, CancellationToken ct) {
+            await transaction.RollbackAsync(name, ct).ConfigureAwait(false);
+            await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, name, ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask DisposeAsync() {
+            // Disposing an uncommitted transaction rolls it back (the "dispose == rollback" contract). The session
+            // drops it either way; a failed commit also lands here, still attached.
+            try {
+                await transaction.DisposeAsync().ConfigureAwait(false);
+            }
+            finally {
+                if (!_completed) await session.EndAsync(transaction, false, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A nested scope that joins the ambient transaction via a savepoint. It never commits or rolls back the physical
+    /// transaction (the outer root scope owns that): commit flushes the participants and releases the savepoint,
+    /// rollback discards only this nested handler's writes by rolling back to the savepoint. When the nested scope
+    /// applied its own <c>lock_timeout</c>, the commit path restores the captured ambient value (SET LOCAL would
+    /// otherwise persist to the end of the physical transaction); rolling back to the savepoint reverts it by itself.
+    /// </summary>
+    private sealed class NestedScope(
+        SqlSession session,
+        DbConnection connection,
+        DbTransaction transaction,
+        string savepoint,
+        string? restoreLockTimeout) : IUnitOfWorkScope {
+        private bool _completed;
+
+        public async ValueTask CommitAsync(CancellationToken ct) {
+            await session.FlushAsync(ct).ConfigureAwait(false);
+            await transaction.ReleaseAsync(savepoint, ct).ConfigureAwait(false);
+            _completed = true;
+            await session.NotifySavepointAsync(SqlSavepointAction.Released, savepoint, ct).ConfigureAwait(false);
+            if (restoreLockTimeout is not null)
+                // Releasing the savepoint keeps this scope's SET LOCAL alive for the rest of the physical
+                // transaction: put the ambient value back so the outer scope's statements are unaffected.
+                await RestoreLockTimeoutAsync(connection, transaction, restoreLockTimeout, ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask RollbackAsync(CancellationToken ct) {
+            await transaction.RollbackAsync(savepoint, ct).ConfigureAwait(false);
+            _completed = true;
+            await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, savepoint, ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask CreateSavepointAsync(string name, CancellationToken ct) {
+            await transaction.SaveAsync(name, ct).ConfigureAwait(false);
+            await session.NotifySavepointAsync(SqlSavepointAction.Created, name, ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask RollbackToSavepointAsync(string name, CancellationToken ct) {
+            await transaction.RollbackAsync(name, ct).ConfigureAwait(false);
+            await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, name, ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask DisposeAsync() {
+            if (_completed) return;
+
+            // Dispose without an explicit commit rolls back this nested unit of work only, never the ambient
+            // transaction the outer scope still owns.
+            _completed = true;
+            await transaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+            await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, savepoint, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
     }
 }

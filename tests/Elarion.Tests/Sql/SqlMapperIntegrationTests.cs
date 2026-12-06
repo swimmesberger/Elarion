@@ -130,7 +130,6 @@ public sealed class SqlMapperIntegrationTests(PostgreSqlSqlMapperFixture fixture
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(fixture.ConnectionString);
-        services.AddElarionSqlSession();
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ISqlSession>();

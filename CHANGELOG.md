@@ -64,9 +64,23 @@ minor releases may include breaking changes.
   Each failure counts on `elarion.handler.concurrency_failures` (tagged `elarion.concurrency.kind`), and a default
   answer is logged as a warning. See
   [Concurrency failures](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#concurrency-failures).
-- **`Elarion.EntityFrameworkCore.Sqlite`**: `AddElarionSqliteUnitOfWork<TDbContext>()` registers the EF Core unit of
-  work and answers a busy or locked SQLite database as `concurrency.locked`. `AddElarionSqlite` does the same on the
-  SQL tier, and `AddElarionUnitOfWork<TDbContext>()` classifies `DbUpdateConcurrencyException` as a stale row.
+- **SQLite and EF Core classify their concurrency failures**: `AddElarionSqlite` answers a busy or locked SQLite
+  database as `concurrency.locked`, on the SQL tier and for an EF Core context on SQLite, and `AddElarionDbContext`
+  classifies `DbUpdateConcurrencyException` as a stale row.
+- **One unit of work per request scope: the SQL session** (`Elarion.Sql`, `Elarion.EntityFrameworkCore.UnitOfWork`,
+  ADR-0142, spec 0015). Registering the database (`AddElarionPostgreSql`, `AddElarionSqlite`,
+  `AddElarionSqlDatabase`) registers the scoped session as `ISqlSession`, as the `IUnitOfWork` and as the new
+  `ISqlSessionEnlistment`. `AddElarionDbContext<TContext>((options, connection) => …)` registers an EF Core context on
+  the session's connection that enlists in its transaction: a handler on a context, a handler on the session and the
+  framework stores commit and roll back together, several contexts share one database and one transaction, the
+  session saves every enlisted context before it commits, and the contexts' transaction interceptors (in-memory
+  integration events, settings notifications, the audit trail) observe the session's commit, rollback and savepoints.
+  `RunEachInTransactionAsync` on an enlisted context runs each item in a unit of work on the session.
+  `ISqlSessionParticipant` is the seam for anything else that buffers writes. See
+  [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#registering-the-session).
+- **`ConfigureElarion` applies the framework's tables** (`Elarion.EntityFrameworkCore`): the method `[GenerateDbSets]`
+  generates applies the entity configurations and the tables of every `[GenerateElarion{Feature}]` attribute on the
+  context, so `OnModelCreating` is one call.
 - **A `[DecoratorList]` decorator may take an optional service**: a reference-type constructor parameter with a
   `null` default is resolved with `GetService`, so the decorator works when nothing registers it.
 
@@ -89,6 +103,22 @@ minor releases may include breaking changes.
   name switchable, or a module an enabled module depends on.
 
 ### Changed
+- **BREAKING: the SQL session is the unit of work; the unit of work per `DbContext` is gone** (ADR-0142, spec 0015).
+  `AddElarionUnitOfWork<TDbContext>()`, `EfUnitOfWork<TDbContext>`, `AddElarionSqlUnitOfWork()`,
+  `AddElarionSqlSession()` and `SqlUnitOfWork` are removed, and so is the unreleased package
+  `Elarion.EntityFrameworkCore.Sqlite` with `AddElarionSqliteUnitOfWork<TDbContext>()`.
+  `AddElarionIdempotencyEntityFrameworkCore<TDbContext>()` no longer registers a unit of work. Migration: an EF host
+  replaces `AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString))` and `AddElarionUnitOfWork<AppDbContext>()`
+  with `AddElarionPostgreSql(connectionString)` (package `Elarion.Sql.PostgreSql`) and
+  `AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection))`; on SQLite, `AddElarionSqlite` and
+  `o.UseSqlite(connection)`. An EF-free host deletes its `AddElarionSqlUnitOfWork()` or `AddElarionSqlSession()` call.
+  A handler that began a transaction with `db.Database.BeginTransactionAsync()` begins it on the injected
+  `IUnitOfWork` instead, so the session's statements and every other context join it. A context's
+  `TransactionCommitting` interceptor now runs after the session committed and can no longer veto the commit, and a
+  context on the session cannot be pooled.
+- **BREAKING: `ConfigureEntities` is renamed `ConfigureElarion`** (`Elarion.EntityFrameworkCore`): call
+  `ConfigureElarion(modelBuilder)` from `OnModelCreating`. A context that called `modelBuilder.UseElarion{Feature}()`
+  for a feature may put `[GenerateElarion{Feature}]` on the context instead; use one or the other, not both.
 - **BREAKING: a concurrency failure is no longer an unexpected error** (ADR-0138). A stale row, a serialization
   failure, a deadlock or a lock timeout in a command was an exception answered `internal` (HTTP 500, JSON-RPC
   `-32603`); it is now a `Conflict` (HTTP 409, JSON-RPC `-32002`) with one of the `concurrency.*` codes. A client that

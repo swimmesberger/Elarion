@@ -29,7 +29,8 @@ web-framework dependency. In a single-project host, reference both.
 ```csharp
 // Program.cs
 builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, AppDbContext>();
-builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString));
+builder.Services.AddElarionPostgreSql(connectionString);
+builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
 ```
 
 `AddElarionIdentity<TUser, TRole, TDbContext>`:
@@ -51,7 +52,7 @@ its generator come from `Elarion.EntityFrameworkCore.Identity`, so this assembly
 [GenerateDbSets]
 [GenerateElarionIdentity<ApplicationUser, ApplicationRole, Guid>(SnakeCase = true)]
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 
 public sealed class ApplicationUser : IdentityUser<Guid>;
@@ -64,7 +65,7 @@ relationships, max-lengths — through the EF generator's **per-feature** model-
 `[GenerateElarion…]` feature, so Identity composes with resource grants, idempotency keys, and any other feature
 on the same context). The neutral `OnEntitiesConfigured` seam stays reserved for **your** hand-written model
 configuration — implement it for a global query filter or extra mapping without colliding with Identity. So the
-single `ConfigureEntities(modelBuilder)` call configures **both** your domain entities (from
+single `ConfigureElarion(modelBuilder)` call configures **both** your domain entities (from
 `[EntityConfiguration]`) and Identity, with no `<TUser, TRole, TKey>` repeated at the call site and no
 `IdentityDbContext` in the hierarchy. (Requires `[GenerateDbSets]` on the same context, else `ELIDN001`.)
 

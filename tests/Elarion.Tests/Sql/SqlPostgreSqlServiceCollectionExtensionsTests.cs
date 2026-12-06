@@ -1,4 +1,6 @@
 using AwesomeAssertions;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Idempotency;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +24,6 @@ public sealed class SqlPostgreSqlServiceCollectionExtensionsTests {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(ConnectionString);
-        services.AddElarionSqlUnitOfWork();
 
         using var provider = services.BuildServiceProvider();
 
@@ -36,7 +37,6 @@ public sealed class SqlPostgreSqlServiceCollectionExtensionsTests {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(ConnectionString);
-        services.AddElarionSqlUnitOfWork();
 
         await using var provider = services.BuildServiceProvider();
         // The session is IAsyncDisposable (it owns a connection), so its scope must dispose asynchronously —
@@ -51,11 +51,45 @@ public sealed class SqlPostgreSqlServiceCollectionExtensionsTests {
         var dataSource = NpgsqlDataSource.Create(ConnectionString);
         var services = new ServiceCollection();
         services.AddElarionPostgreSql(dataSource);
-        services.AddElarionSqlSession();
 
         using var provider = services.BuildServiceProvider();
 
         provider.GetRequiredService<NpgsqlDataSource>().Should().BeSameAs(dataSource);
         provider.GetRequiredService<ISqlDatabase>().GetDataSource().Should().BeSameAs(dataSource);
+    }
+
+    [Fact]
+    public async Task AddElarionPostgreSql_TheSessionIsTheUnitOfWorkAndTheEnlistment() {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(ConnectionString);
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Should().BeSameAs(session);
+        scope.ServiceProvider.GetRequiredService<ISqlSessionEnlistment>().Should().BeSameAs(session);
+        scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SupportsRollback.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AddElarionPostgreSql_ReplacesTheInMemoryUnitOfWork_InEitherOrder() {
+        var before = new ServiceCollection();
+        before.AddLogging();
+        before.AddElarionIdempotency();
+        before.AddElarionPostgreSql(ConnectionString);
+        var after = new ServiceCollection();
+        after.AddLogging();
+        after.AddElarionPostgreSql(ConnectionString);
+        after.AddElarionIdempotency();
+
+        foreach (var services in new[] { before, after }) {
+            services.Count(d => d.ServiceType == typeof(IUnitOfWork)).Should().Be(1);
+            await using var provider = services.BuildServiceProvider();
+            await using var scope = provider.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                .Should().BeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
+        }
     }
 }

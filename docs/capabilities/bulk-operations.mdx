@@ -37,8 +37,8 @@ The provider registers on the context options — the same composition point as 
 service-collection call:
 
 ```csharp
-services.AddDbContext<AppDbContext>(options => options
-    .UseNpgsql(connectionString)
+services.AddElarionDbContext<AppDbContext>((options, connection) => options
+    .UseNpgsql(connection)
     .UseElarionPostgreSqlBulkOperations());
 ```
 

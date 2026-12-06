@@ -417,8 +417,14 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   Don't catch `DbUpdateConcurrencyException`, a serialization failure, a deadlock or a lock timeout, and write no
   translator for them: the framework answers a command that lost to a concurrent one with a `Conflict` coded
   `concurrency.conflict` (reload first), `concurrency.contended` or `concurrency.locked` (send again), already in
-  the command's declared errors. On EF Core with SQLite register `AddElarionSqliteUnitOfWork<TDbContext>()`
-  (`Elarion.EntityFrameworkCore.Sqlite`) in place of `AddElarionUnitOfWork<TDbContext>()`.
+  the command's declared errors.
+- **One unit of work per request: the SQL session.** Register the database once (`AddElarionPostgreSql`,
+  `AddElarionSqlite`), and each context on it with
+  `AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with
+  `AddDbContext` or a pool. A handler may inject the context, `ISqlSession` or both: everything commits together.
+  When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
+  with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`,
+  and a framework feature's tables come from its `[GenerateElarion{Feature}]` attribute on the context.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
   `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
   `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a

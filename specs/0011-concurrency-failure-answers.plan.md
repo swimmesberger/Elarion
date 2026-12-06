@@ -11,7 +11,10 @@ How [spec 0011](0011-concurrency-failure-answers.md) is built. The decision and 
 [ADR-0138](../docs/decisions/0138-a-concurrency-failure-has-a-default-answer.md). Built on 2026-12-06 (steps 2 to
 7, in one change rather than a stack); where the build settles or departs from this plan is in
 [As built](#as-built). Step 1, the spike, ran first; what it found is the last section of this plan and has been
-worked into the sections above it.
+worked into the sections above it. [Spec 0015](0015-sql-session-unit-of-work.md) later removed
+`Elarion.EntityFrameworkCore.Sqlite` and the EF unit of work this plan names: the SQLite classifier lives in
+`Elarion.Sql.Sqlite`, which an EF Core context on SQLite uses through the SQL session, and `AddElarionDbContext`
+registers the stale-row classifier.
 
 ## What changes where
 

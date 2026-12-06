@@ -91,6 +91,7 @@ using Elarion.Messaging.Outbox;
 using Elarion.JsonRpc;
 using Elarion.Resilience;
 using Elarion.Scheduling;
+using Elarion.Sql.PostgreSql;
 using Elarion.Validation;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Metrics;
@@ -101,13 +102,12 @@ var builder = WebApplication.CreateSlimBuilder(args);
 // Clock — used by handlers, jobs, and the current-user snapshot.
 builder.Services.AddSingleton(TimeProvider.System);
 
-// Database: the context lives in the application's persistence layer (the database is application logic);
-// handlers inject the concrete BillingDbContext. Provider registration (UseNpgsql + connection) is the host's job.
-builder.Services.AddDbContext<BillingDbContext>(o =>
-    o.UseNpgsql(builder.Configuration.GetConnectionString("billing")));
-// The unit of work behind Elarion.Pipeline.TransactionDecorator (and the inbox/idempotency decorators):
-// every transactional handler begins, commits, and rolls back on the billing context.
-builder.Services.AddElarionUnitOfWork<BillingDbContext>();
+// Database: the scoped SQL session owns the connection and the transaction of a request and is the unit of
+// work behind Elarion.Pipeline.TransactionDecorator (and the inbox/idempotency decorators). The context lives in
+// the application's persistence layer (the database is application logic); it is created on the session's
+// connection and enlists in its transaction. Handlers inject the concrete BillingDbContext.
+builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("billing")!);
+builder.Services.AddElarionDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection));
 
 // Integration events: durable, after-commit delivery via the EF Core outbox on the billing context.
 builder.Services.AddElarionOutbox<BillingDbContext>();

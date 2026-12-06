@@ -873,7 +873,7 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 ### `[GenerateDbSets]`
 
 - **Package:** `Elarion.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** applied to a partial DbContext class; generates a `DbSet<T>` property for each `[EntityConfiguration]` entity and `ConfigureEntities(ModelBuilder)` directly onto that class (reflection-free, AOT-friendly direct `ApplyConfiguration<T>` calls).
+- **Triggers:** applied to a partial DbContext class; generates a `DbSet<T>` property for each `[EntityConfiguration]` entity and `ConfigureElarion(ModelBuilder)` directly onto that class (reflection-free, AOT-friendly direct `ApplyConfiguration<T>` calls).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |

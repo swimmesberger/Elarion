@@ -156,8 +156,8 @@ The EF tier keeps its **EF migrations** — `dotnet ef migrations add` and the m
 but runs them through the plan instead of `Database.MigrateAsync()`:
 
 ```csharp
-builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(cs));
-builder.Services.AddElarionPostgreSql(cs);                       // the plan's connection and advisory lock
+builder.Services.AddElarionPostgreSql(cs);                       // the session, the plan's connection and lock
+builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
 builder.Services.AddCodeMigration<BackfillOrderTotals>();
 builder.Services.AddElarionMigrations(o => o.AddEntityFrameworkMigrations<AppDbContext>());
 ```

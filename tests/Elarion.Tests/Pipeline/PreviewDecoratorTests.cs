@@ -231,11 +231,10 @@ public sealed class PreviewDecoratorTests {
 
     [Fact]
     public void OnlyRealTransactionsClaimRollback() {
-        // Fail closed: the seam defaults to false, the no-op in-memory unit of work keeps it, the SQL tier claims it
-        // (the EF unit of work is covered by the PostgreSQL integration test).
+        // Fail closed: the seam defaults to false, the no-op in-memory unit of work keeps it, the SQL session claims it.
         ((IUnitOfWork)new InMemoryUnitOfWork()).SupportsRollback.Should().BeFalse();
         ((IUnitOfWork)new RecordingUnitOfWork(false)).SupportsRollback.Should().BeFalse();
-        ((IUnitOfWork)new SqlUnitOfWork(null!)).SupportsRollback.Should().BeTrue();
+        ((IUnitOfWork)new SqlSession(null!)).SupportsRollback.Should().BeTrue();
     }
 
     [Fact]

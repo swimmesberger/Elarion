@@ -141,7 +141,7 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 The concrete `BillingDbContext` lives in the application's persistence layer — the database is application
 logic, not an infrastructure detail — beside the configurations and migrations. Annotate it with
 `[GenerateDbSets]`: the generator emits the matching `DbSet` properties into this partial class and a
-`ConfigureEntities` call that applies every discovered configuration.
+`ConfigureElarion` call that applies every discovered configuration.
 
 ```csharp title="src/Billing.Application/Persistence/BillingDbContext.cs"
 using Elarion.EntityFrameworkCore;
@@ -155,7 +155,7 @@ public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> 
     : DbContext(options) {
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
-        ConfigureEntities(modelBuilder);   // generated
+        ConfigureElarion(modelBuilder);   // generated
         modelBuilder.UseElarionOutbox();   // integration-event outbox table (Elarion.Messaging.Outbox)
     }
 }
@@ -163,7 +163,7 @@ public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> 
 
 <Callout type="info">
   `[GenerateDbSets]` goes on the concrete context, the single declaration point for the model. The
-  generated `DbSet`s and `ConfigureEntities` are emitted onto this class, so handlers query it directly.
+  generated `DbSet`s and `ConfigureElarion` are emitted onto this class, so handlers query it directly.
 </Callout>
 
 </Step>
@@ -245,19 +245,21 @@ The host needs to register `BillingDbContext` before EF tooling can find it. Add
 ```csharp title="src/Billing.Api/Program.cs"
 using Billing.Application;
 using Billing.Application.Persistence;
+using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Sql.PostgreSql;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
-builder.Services.AddDbContext<BillingDbContext>(o =>
-    o.UseNpgsql(builder.Configuration.GetConnectionString("billing")));
+builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("billing")!);
+builder.Services.AddElarionDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection));
 
 var app = builder.Build();
 app.Run();
 ```
 
 Handlers inject `BillingDbContext` directly. The transaction boundary does not need the context at all: it
-goes through the `IUnitOfWork` seam, which [Host the API](/docs/tutorial/hosting) registers over this context.
+goes through the `IUnitOfWork` seam, the SQL session that `AddElarionPostgreSql` registers and the context enlists in.
 
 ```bash
 dotnet ef migrations add Initial \

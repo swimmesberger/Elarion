@@ -1,33 +1,58 @@
 ---
 title: Persistence & transactions
-description: How Elarion's EF Core stores and the event buses participate in the caller's database transaction — what commits and rolls back together, and what is delivered after commit.
+description: How the scoped SQL session is the unit of work on both host tiers, how EF Core contexts, the framework stores and the event buses participate in its transaction — what commits and rolls back together, and what is delivered after commit.
 ---
 
-Elarion's data stores are designed to **compose with your unit of work**. A handler can
-open a transaction on its `DbContext`, call one or more framework stores, and have their
-writes commit — or roll back — atomically with its own business data. Nothing opens a
+Elarion's data stores are designed to **compose with your unit of work**. A request scope has one: the scoped
+**SQL session**, which owns the scope's connection and its transaction on both host tiers. An EF Core context is
+created on the session's connection and enlists in its transaction, so a handler that writes through a context, a
+handler that writes through the session and the framework stores commit — or roll back — together. Nothing opens a
 side connection that escapes your transaction.
 
 <Callout type="info">
-  Every EF Core store acts on the **`DbContext` you inject**, so it rides that context's
-  current transaction. You do not pass a transaction around; you share the `DbContext`.
-  See [ADR-0015](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0015-ef-core-transaction-participation.md).
+  Every EF Core store acts on the **`DbContext` you inject**, so it rides that context's current transaction, which is
+  the session's. You do not pass a transaction around; you share the scope. See
+  [ADR-0015](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0015-ef-core-transaction-participation.md)
+  and [ADR-0142](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0142-the-sql-session-is-the-unit-of-work.md).
 </Callout>
+
+## Registering the session
+
+Register the database once, and every context on it:
+
+```csharp
+builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("app")!);   // or AddElarionSqlite
+builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
+builder.Services.AddElarionDbContext<ReportingDbContext>((options, connection) => options.UseNpgsql(connection));
+```
+
+`AddElarionPostgreSql` (`Elarion.Sql.PostgreSql`), `AddElarionSqlite` (`Elarion.Sql.Sqlite`) and
+`AddElarionSqlDatabase` (`Elarion.Sql`) register the session. It is resolved as `ISqlSession` (for SQL-tier
+statements), as `IUnitOfWork` (for the framework decorators) and as `ISqlSessionEnlistment` (for what joins it), and
+it replaces the in-memory unit of work. `AddElarionDbContext<TContext>` (`Elarion.EntityFrameworkCore.UnitOfWork`)
+registers a scoped context on it: the delegate chooses the EF Core provider over the session's connection, and every
+instance joins the transaction the session has open, also when it is resolved after the transaction began. Several
+context types share the one connection and the one transaction. Register a context type only this way, not also with
+`AddDbContext` (the call refuses), and not pooled; resolving the context without a registered session fails with the
+registrations to make.
+
+An EF-free host registers only the database; nothing else changes for it.
 
 ## The contract
 
-Wrap framework writes in your own transaction and they are part of it:
+Wrap framework writes in your own unit of work and they are part of it:
 
 ```csharp
-[Handler("billing.archive")]
+[Handler("billing.archive"), NoTransaction]
 public sealed class ArchiveInvoice(
     BillingDbContext db,
+    IUnitOfWork unitOfWork,
     ISettingsManager settings,
     IBlobStore blobs)
     : IHandler<ArchiveInvoice.Command, Result<Unit>> {
 
     public async ValueTask<Result<Unit>> HandleAsync(Command command, CancellationToken ct) {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct);
 
         db.Invoices.Remove(await db.Invoices.FindAsync([command.Id], ct));
         await db.SaveChangesAsync(ct);
@@ -41,6 +66,9 @@ public sealed class ArchiveInvoice(
     }
 }
 ```
+
+Begin it on `IUnitOfWork`, not on `db.Database.BeginTransactionAsync`: a transaction the context begins itself is one
+the session does not know, so a statement on the session and every other context stay outside it.
 
 ## Let the framework own the boundary
 
@@ -75,15 +103,17 @@ themselves, so a handler is never wrapped in two nested transactions — only an
 consumer gets the plain transaction).
 
 Under the hood it composes the EF-free `IUnitOfWork`/`IUnitOfWorkScope` seam
-(`Elarion.Abstractions.Pipeline`). `EfUnitOfWork<TDbContext>` implements it over
-`DbContext.Database.BeginTransactionAsync`, with savepoint support and — on PostgreSQL — a
-`SET LOCAL lock_timeout` derived from `UnitOfWorkOptions.LockTimeout` (a blocked statement
-fast-fails instead of waiting; other providers ignore it). Two behaviors make the boundary
-forgiving:
+(`Elarion.Abstractions.Pipeline`). The SQL session implements it on its connection, with savepoint support and — on
+PostgreSQL — a `SET LOCAL lock_timeout` derived from `UnitOfWorkOptions.LockTimeout` (a blocked statement fast-fails
+instead of waiting; other providers ignore it). Three behaviors make the boundary forgiving:
 
-- **Commit flushes the change tracker** — the scope calls `SaveChangesAsync` before
-  committing, so a handler that mutated the `DbContext` but forgot to save still persists its
-  writes atomically with the transaction (a no-op when it already saved).
+- **Commit flushes the change tracker** — before committing, the session calls `SaveChangesAsync` on every enlisted
+  context, so a handler that mutated a `DbContext` but forgot to save still persists its writes atomically with the
+  transaction (a no-op when it already saved).
+- **The contexts observe the transaction** — each commit, rollback and savepoint of the session reaches every
+  enlisted context's transaction interceptors as if the context had performed it, so the in-memory integration
+  events, settings change notifications and the audit trail work as on a context's own transaction. The `…ing` events
+  (`TransactionCommitting`) come after the session's operation, so an interceptor cannot veto it.
 - **A nested transactional handler joins with a savepoint** — when a transactional command
   invokes another transactional command through `IHandlerSender` on the same scope, the inner
   `BeginAsync` sees the ambient transaction and creates a savepoint instead of opening a second
@@ -91,18 +121,14 @@ forgiving:
   savepoint, the inner rollback discards only the inner writes, and the outer scope still owns
   the real commit.
 
-Wire it with `AddElarionUnitOfWork<TDbContext>()`, which replaces the default in-memory unit of
-work:
-
-```csharp
-services.AddElarionUnitOfWork<AppDbContext>();
-```
+The [registration above](#registering-the-session) is all the wiring; the session replaces the default in-memory
+unit of work.
 
 [Idempotency](/docs/concepts/idempotency) composes this same `IUnitOfWork` boundary — the
 `[Idempotent]` handler claims its key inside the transaction it owns, which is why
 `TransactionDecorator` steps aside for it. A [previewable command](/docs/concepts/previewable-commands) uses it to
 run the command and roll it back; it relies on the rollback, so it checks `IUnitOfWork.SupportsRollback` (true for
-the EF Core and SQL-tier units of work, false for the in-memory default) and refuses to preview without it.
+the SQL session, false for the in-memory default) and refuses to preview without it.
 
 ### Concurrency failures
 
@@ -138,11 +164,10 @@ classifier:
 
 - **PostgreSQL**, on EF Core or on the SQL tier: the SQLSTATE of the `DbException` anywhere in the exception's chain,
   read by core. Nothing to register.
-- **EF Core**: `AddElarionUnitOfWork<TDbContext>()` classifies `DbUpdateConcurrencyException` as a stale row.
-- **EF Core on SQLite**: `AddElarionSqliteUnitOfWork<TDbContext>()` from `Elarion.EntityFrameworkCore.Sqlite` in place
-  of `AddElarionUnitOfWork<TDbContext>()`; it also classifies a busy or locked database. Microsoft.Data.Sqlite waits
-  up to its command timeout (`Default Timeout`, thirty seconds) before it reports one.
-- **The SQL tier on SQLite**: `AddElarionSqlite` classifies a busy or locked database.
+- **EF Core**: `AddElarionDbContext<TContext>()` classifies `DbUpdateConcurrencyException` as a stale row.
+- **SQLite**, on EF Core or on the SQL tier: `AddElarionSqlite` classifies a busy or locked database.
+  Microsoft.Data.Sqlite waits up to its command timeout (`Default Timeout`, thirty seconds; EF Core's
+  `CommandTimeout` for a context's commands) before it reports one.
 - **Another database**: register an `IConcurrencyFailureClassifier` that maps its codes to a
   `ConcurrencyFailureKind`. It is asked after the built-in SQLSTATE classifier, in registration order, and the first
   kind wins.
@@ -323,7 +348,9 @@ decorator attaches to every scoped handler once it is registered. Singleton hand
 
 A [scheduled job](/docs/capabilities/scheduling) has no pipeline transaction, and a job that walks a list of rows
 usually wants each row to stand alone: one that fails must not undo or stop the others. `RunEachInTransactionAsync`
-(`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop:
+(`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop. On a context registered with `AddElarionDbContext`, each
+item's transaction is a unit of work on the session, so the item's statements on the session and on every other
+context commit with it:
 
 ```csharp
 [ScheduledJob("tasks.dueNotices", FixedRate = "1h")]
@@ -366,7 +393,7 @@ must read one coherent snapshot declares its level:
 public sealed class CloseSettlement(AppDbContext db) : IHandler<CloseSettlement.Command, Result<Unit>> { … }
 ```
 
-The EF Core and SQL-tier units of work open the transaction at that level; the in-memory unit of work ignores it. A
+The SQL session opens the transaction at that level; the in-memory unit of work ignores it. A
 nested handler joins the outer transaction with a savepoint and cannot change its level, so a nested unit of work that
 asks for a different level throws instead of running weaker than declared — declare the level on the outermost handler.
 A serialization failure (SQLSTATE `40001`) is answered as `concurrency.contended` (see
@@ -378,7 +405,7 @@ an exception.
 
 | Store / bus | Technique | Participates in your transaction |
 |---|---|---|
-| **Framework command boundary** (`TransactionDecorator` over `IUnitOfWork`) | `EfUnitOfWork<TDbContext>` opens the transaction; commits on success, rolls back otherwise | Yes — it *is* your transaction (commands & integration events) |
+| **Framework command boundary** (`TransactionDecorator` over `IUnitOfWork`) | the SQL session opens the transaction, every context joins it; commits on success, rolls back otherwise | Yes — it *is* your transaction (commands & integration events) |
 | **Settings** (`EfCoreSettingsStore`) | `ExecuteUpdate`/`ExecuteDelete` + raw `INSERT` on the injected context | Yes |
 | **Resource grants** (`EfCoreResourceGrantStore`) | change tracker + `ExecuteDelete` | Yes |
 | **Outbox capture** (`EfCoreOutboxStore.Append`) | change tracker, committed with your data | Yes |
@@ -405,12 +432,13 @@ Two things intentionally run **after** your transaction commits rather than insi
 
 <Callout type="info">
   The **in-memory** integration tier is commit-gated by EF Core interceptors that
-  `AddElarionInMemoryEventBus<TContext>()` attaches to your context automatically — so a plain
-  `AddDbContext<TContext>()` is all you write:
+  `AddElarionInMemoryEventBus<TContext>()` attaches to your context automatically — so registering the context on the
+  session is all you write. The interceptors observe the session's commit through the context:
 
   ```csharp
   services.AddElarionInMemoryEventBus<AppDbContext>();
-  services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString));
+  services.AddElarionPostgreSql(connectionString);
+  services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
   ```
 
   The durable [outbox](/docs/capabilities/events/backends) tier commit-gates

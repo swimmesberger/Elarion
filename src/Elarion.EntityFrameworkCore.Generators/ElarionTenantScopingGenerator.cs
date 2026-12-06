@@ -106,7 +106,7 @@ public sealed class ElarionTenantScopingGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureEntities — last, so it also covers entities the other seams added and the");
+            "    // end of ConfigureElarion — last, so it also covers entities the other seams added and the");
         sb.AppendLine("    // children EF discovered through navigations.");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine(

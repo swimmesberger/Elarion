@@ -336,12 +336,13 @@ wiring, in `Elarion.AspNetCore.Identity`) in `Program.cs`:
 [GenerateDbSets]
 [GenerateElarionIdentity<ApplicationUser, ApplicationRole, Guid>(SnakeCase = true)]
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 
 // Program.cs
 builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, AppDbContext>();
-builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString));
+builder.Services.AddElarionPostgreSql(connectionString);
+builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
 // cookie policy, AddAuthorization policies, UseAuthentication/UseElarionCurrentUser stay host-owned
 ```
 

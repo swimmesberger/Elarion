@@ -40,18 +40,19 @@ transport-neutral and lives in `Elarion`; how it reaches the database lives in t
 [GenerateDbSets]
 [GenerateElarionTenantScoping]
 public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 ```
 
 ```csharp
-builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString));
+builder.Services.AddElarionPostgreSql(connectionString);
+builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
 builder.Services.AddElarionTenantScoping();                                   // ITenantContext + claim resolver
 builder.Services.AddElarionTenantScopingEntityFrameworkCore<AppDbContext>();  // filter value + write stamp
 ```
 
 <Callout type="warn">
-  Use `AddDbContext`, **not** `AddDbContextPool`. A pooled context builds its options once, so every
+  Use `AddElarionDbContext` (or `AddDbContext`), **not** `AddDbContextPool`. A pooled context builds its options once, so every
   scope would serve the *first* scope's tenant — a silent cross-tenant leak. The registration fails
   fast rather than degrading quietly.
 </Callout>

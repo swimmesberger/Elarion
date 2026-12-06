@@ -19,7 +19,7 @@ public sealed class ElarionIdempotencyKeysGeneratorTests {
         public partial class AppDbContext : DbContext
         {
             public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
-            protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+            protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
         }
         """;
 

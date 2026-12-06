@@ -6,7 +6,8 @@ namespace Elarion.Idempotency;
 /// <summary>
 /// A no-op <see cref="IUnitOfWork"/> for single-instance dev/test hosts with no database transaction. Commit
 /// and rollback do nothing; the in-memory store manages its own dedup state and honors abandon/complete
-/// explicitly. The durable EF Core unit of work (opt-in package) replaces this with a real transaction.
+/// explicitly. Registering a database for the SQL session (<c>AddElarionPostgreSql</c>, <c>AddElarionSqlite</c>)
+/// replaces it with the session, whose transaction is the unit of work on both host tiers (ADR-0142).
 /// </summary>
 internal sealed class InMemoryUnitOfWork(ILogger<InMemoryUnitOfWork>? logger = null) : IUnitOfWork {
     private int _warned;
@@ -22,9 +23,9 @@ internal sealed class InMemoryUnitOfWork(ILogger<InMemoryUnitOfWork>? logger = n
 
         logger.LogWarning(
             "The in-memory (no-op) IUnitOfWork is in use: commit and rollback do nothing, so a failed command's " +
-            "writes are NOT rolled back. It is for single-process dev/test only. Call " +
-            "AddElarionUnitOfWork<TDbContext>() from Elarion.EntityFrameworkCore.UnitOfWork for a real " +
-            "database transaction in production.");
+            "writes are NOT rolled back. It is for single-process dev/test only. Register the database " +
+            "(AddElarionPostgreSql from Elarion.Sql.PostgreSql, AddElarionSqlite from Elarion.Sql.Sqlite): its " +
+            "SQL session is the unit of work, with a real database transaction.");
     }
 
     private sealed class NoopScope : IUnitOfWorkScope {

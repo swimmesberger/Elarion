@@ -1,11 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>EF Core transaction/unit-of-work boundary for Elarion: an IUnitOfWork over a DbContext transaction (with PostgreSQL lock_timeout and savepoint support) that the framework transaction and idempotency decorators compose on.</Description>
+    <Description>EF Core on the Elarion SQL session (ADR-0142): AddElarionDbContext creates a DbContext on the session's connection and enlists it in the session's transaction, which is the unit of work the framework transaction and idempotency decorators commit; plus row and advisory locks on a context, one transaction per item for background jobs, and the stale-row classifier.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- The SQL session is the unit of work (ADR-0142); a context is created on its connection and enlists in it. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

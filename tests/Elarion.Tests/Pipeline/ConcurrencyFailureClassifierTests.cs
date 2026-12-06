@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Pipeline;
-using Elarion.EntityFrameworkCore.Sqlite;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Pipeline;
 using Elarion.Sql.Sqlite;
@@ -66,7 +65,7 @@ public sealed class ConcurrencyFailureClassifierTests {
         // Registered before an application's classifier for another database, the type-based one still gives way.
         var exception = new DbUpdateConcurrencyException("save", new SqliteException("busy", 5));
         var classifiers = new IConcurrencyFailureClassifier[] {
-            new StaleRowConcurrencyFailureClassifier(), new Elarion.Sqlite.SqliteConcurrencyFailureClassifier()
+            new StaleRowConcurrencyFailureClassifier(), new Elarion.Sql.Sqlite.SqliteConcurrencyFailureClassifier()
         };
 
         UnitOfWorkFailureAnswers.Classify(exception, classifiers).Should().Be(ConcurrencyFailureKind.LockNotAvailable);
@@ -79,14 +78,14 @@ public sealed class ConcurrencyFailureClassifierTests {
     public void ABusyOrLockedSqliteDatabase_IsALockNotAvailable(int errorCode, int extendedErrorCode) {
         var exception = new DbUpdateException("save", new SqliteException("database is locked", errorCode, extendedErrorCode));
 
-        new Elarion.Sqlite.SqliteConcurrencyFailureClassifier().Classify(exception)
+        new Elarion.Sql.Sqlite.SqliteConcurrencyFailureClassifier().Classify(exception)
             .Should().Be(ConcurrencyFailureKind.LockNotAvailable);
     }
 
     [Fact]
     public void AnotherSqliteError_IsNoConcurrencyFailure() {
         // SQLITE_CONSTRAINT (19) is a constraint, which stays with the application's translator.
-        new Elarion.Sqlite.SqliteConcurrencyFailureClassifier().Classify(new SqliteException("constraint", 19))
+        new Elarion.Sql.Sqlite.SqliteConcurrencyFailureClassifier().Classify(new SqliteException("constraint", 19))
             .Should().BeNull();
     }
 
@@ -97,14 +96,17 @@ public sealed class ConcurrencyFailureClassifierTests {
     }
 
     [Fact]
-    public void TheEfUnitOfWork_RegistersTheStaleRowClassifier() {
-        Classifiers(services => services.AddElarionUnitOfWork<EmptyDbContext>())
+    public void AContextOnTheSession_RegistersTheStaleRowClassifier() {
+        Classifiers(services => services.AddElarionDbContext<EmptyDbContext>((o, connection) => o.UseSqlite(connection)))
             .Should().ContainSingle().Which.Should().BeOfType<StaleRowConcurrencyFailureClassifier>();
     }
 
     [Fact]
-    public void TheEfUnitOfWorkOnSqlite_RegistersTheStaleRowAndTheBusyDatabaseClassifiers() {
-        var classifiers = Classifiers(services => services.AddElarionSqliteUnitOfWork<EmptyDbContext>());
+    public void EfCoreOnSqlite_RegistersTheStaleRowAndTheBusyDatabaseClassifiers() {
+        var classifiers = Classifiers(services => {
+            services.AddElarionSqlite("Data Source=:memory:");
+            services.AddElarionDbContext<EmptyDbContext>((o, connection) => o.UseSqlite(connection));
+        });
 
         classifiers.Should().HaveCount(2);
         classifiers.Select(c => c.Classify(new SqliteException("busy", 5)))
@@ -121,10 +123,10 @@ public sealed class ConcurrencyFailureClassifierTests {
     }
 
     [Fact]
-    public void RegisteringTwice_RegistersOneClassifier() {
+    public void TwoContextsOnTheSession_RegisterOneClassifier() {
         Classifiers(services => {
-            services.AddElarionUnitOfWork<EmptyDbContext>();
-            services.AddElarionUnitOfWork<EmptyDbContext>();
+            services.AddElarionDbContext<EmptyDbContext>((o, connection) => o.UseSqlite(connection));
+            services.AddElarionDbContext<OtherEmptyDbContext>((o, connection) => o.UseSqlite(connection));
         }).Should().ContainSingle();
     }
 
@@ -145,4 +147,6 @@ public sealed class ConcurrencyFailureClassifierTests {
     }
 
     private sealed class EmptyDbContext(DbContextOptions<EmptyDbContext> options) : DbContext(options);
+
+    private sealed class OtherEmptyDbContext(DbContextOptions<OtherEmptyDbContext> options) : DbContext(options);
 }

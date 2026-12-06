@@ -40,7 +40,7 @@ public static class ElarionModelBuilderExtensions {
     /// <code>
     /// protected override void OnModelCreating(ModelBuilder modelBuilder) {
     ///     base.OnModelCreating(modelBuilder);
-    ///     ConfigureEntities(modelBuilder);              // generated
+    ///     ConfigureElarion(modelBuilder);              // generated
     ///     modelBuilder.UseElarionEnumStringConversions(typeof(Invoice).Assembly);
     /// }
     /// </code>

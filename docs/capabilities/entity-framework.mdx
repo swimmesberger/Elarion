@@ -8,7 +8,7 @@ style for persistence wiring that the rest of Elarion uses — generated `DbSet<
 direct `IEntityTypeConfiguration<T>` calls instead of reflection-based assembly scanning.
 
 It generates, onto your **concrete `DbContext`**, a `DbSet<T>` for every entity you configure plus a
-`ConfigureEntities(ModelBuilder)` method that applies your configurations. Handlers use that `DbContext`
+`ConfigureElarion(ModelBuilder)` method that applies your configurations. Handlers use that `DbContext`
 **directly** — its `DbSet`s, LINQ, raw SQL, and provider functions. There is no repository layer, and no
 context interface in front of it: the database is application logic, not an abstraction.
 
@@ -131,7 +131,7 @@ await db.SaveChangesAsync(ct);
 // → DbUpdateConcurrencyException (dotnet/efcore#35090)
 ```
 
-The generated `ConfigureEntities` therefore ends with a client-assigned-keys pass that declares every
+The generated `ConfigureElarion` therefore ends with a client-assigned-keys pass that declares every
 domain entity's single-property `Guid` primary key `ValueGenerated.Never`. It is scoped to the
 **assemblies of the discovered `[EntityConfiguration]` entities**, so navigation-discovered children —
 exactly where the heuristic detonates — are covered, while Identity, DataProtection, and Elarion feature
@@ -164,7 +164,7 @@ lives in [ADR-0038](https://github.com/swimmesberger/Elarion/blob/main/docs/deci
 ## Generating DbSets
 
 Annotate your **concrete partial `DbContext`** with `[GenerateDbSets]`. The generator emits, onto that
-class, a `DbSet<T>` for every configured entity and a `ConfigureEntities(ModelBuilder)` method — call it
+class, a `DbSet<T>` for every configured entity and a `ConfigureElarion(ModelBuilder)` method — call it
 from `OnModelCreating`:
 
 ```csharp
@@ -177,7 +177,7 @@ namespace MyApp.Persistence;
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
-        ConfigureEntities(modelBuilder);   // generated
+        ConfigureElarion(modelBuilder);   // generated
     }
 }
 ```
@@ -185,6 +185,41 @@ public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options)
 The `DbContext`, its configurations, and the migrations all live together in the application's
 `Persistence` layer; provider registration (`UseNpgsql(...)` + the connection string) is the host's job.
 Handlers inject the concrete `AppDbContext` and query its `DbSet`s.
+
+### The framework's tables
+
+A framework feature that stores rows in your context (the outbox, auditing, settings, blob storage, identity and the
+others) has a `[GenerateElarion{Feature}]` attribute. Put it on the `[GenerateDbSets]` context, and the generated
+`ConfigureElarion` applies the feature's tables too, after your entity configurations; `OnModelCreating` stays one
+call:
+
+```csharp
+[GenerateDbSets, GenerateElarionOutbox, GenerateElarionAuditing]
+public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
+}
+```
+
+Each feature also keeps its `modelBuilder.UseElarion{Feature}()` extension, for a context without `[GenerateDbSets]`.
+Use one or the other for a feature, not both. The attribute is the way forward: the extensions go as each store moves
+onto the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work).
+
+## Registering the context
+
+A context is registered on the scope's SQL session, which owns the connection and the transaction and is the unit of
+work ([Persistence and transactions](/docs/concepts/persistence-and-transactions#registering-the-session)). Reference
+`Elarion.EntityFrameworkCore.UnitOfWork` and the provider's SQL package, register the database, then each context:
+
+```csharp
+builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("app")!);
+builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
+```
+
+The delegate receives the session's connection and chooses the provider over it; everything else EF Core accepts
+(interceptors, provider options, a naming-convention plugin) goes there too. Every instance of the context joins
+the transaction the session has open, and the session saves the context's changes before it commits. Several
+contexts, scoped as above or not, share the connection and the transaction. On SQLite it is the same with
+`AddElarionSqlite` and `options.UseSqlite(connection)`; there is no separate EF Core package for SQLite.
 
 ## Multiple contexts with scopes
 
@@ -217,7 +252,7 @@ Scope behavior:
 ## Entity configuration
 
 The generator discovers `[EntityConfiguration]` implementations in the current and referenced
-assemblies and emits a reflection-free, AOT-friendly `ConfigureEntities(ModelBuilder)` built from
+assemblies and emits a reflection-free, AOT-friendly `ConfigureElarion(ModelBuilder)` built from
 direct `ApplyConfiguration<T>` calls, equivalent to:
 
 ```csharp
@@ -265,7 +300,7 @@ a post-pass, after the configurations have run, and **pass the assemblies that o
 ```csharp
 protected override void OnModelCreating(ModelBuilder modelBuilder) {
     base.OnModelCreating(modelBuilder);
-    ConfigureEntities(modelBuilder);              // generated
+    ConfigureElarion(modelBuilder);              // generated
     modelBuilder.UseElarionEnumStringConversions(typeof(Invoice).Assembly);
 }
 ```
@@ -356,8 +391,8 @@ configurations apply in **registration order** — so the order of the `Add…` 
 | `AddElarionAuditingEntityFrameworkCore<T>()` | `SavingChanges` — captures the field-level changes | after tenant scoping, so it records the final values |
 | The integration event bus / outbox | after the save or commit | anywhere — it reacts to the commit, not the change set |
 
-Interceptors added in `AddDbContext`'s own options callback run at that callback's registration position, which is
-usually first. That is the right place for an application soft-delete interceptor: it turns a deletion into an update
+Interceptors added in `AddElarionDbContext`'s delegate run at that call's registration position, which is usually
+first. That is the right place for an application soft-delete interceptor: it turns a deletion into an update
 before auditing records it. An interceptor your persistence assembly adds in `OnConfiguring` runs after all of these.
 
 ## Migration Designer files

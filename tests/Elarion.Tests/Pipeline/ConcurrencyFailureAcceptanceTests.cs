@@ -4,7 +4,9 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Pipeline;
+using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Elarion.Tests.Pipeline;
@@ -32,8 +34,9 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
             await seed.SaveChangesAsync(Ct);
         }
 
-        await using var context = fixture.CreateContext();
-        var result = await Decorate(context, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var result = await Decorate(session, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
             db.Widgets.Add(new WidgetRow { Id = id, Name = "side effect" });
             await db.SaveChangesAsync(ct);
             var row = await db.VersionedWidgets.SingleAsync(r => r.Id == id, ct);
@@ -61,8 +64,9 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
 
         // At Serializable the snapshot is taken by the first read; a row another command changed after it cannot be
         // updated ("could not serialize access due to concurrent update"), and EF reports it from SaveChanges.
-        await using var context = fixture.CreateContext();
-        var result = await Decorate(context, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var result = await Decorate(session, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
             var row = await db.VersionedWidgets.SingleAsync(r => r.Id == id, ct);
             await ChangeElsewhereAsync(id, "theirs", ct);
             row.Name = "mine";
@@ -86,8 +90,9 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
         await using var otherTransaction = await other.Database.BeginTransactionAsync(IsolationLevel.Serializable, Ct);
         await CountAsync(other, group, Ct);
 
-        await using var context = fixture.CreateContext();
-        var result = await Decorate(context, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var result = await Decorate(session, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
             await CountAsync(db, group, ct);
             await db.Database.ExecuteSqlRawAsync(
                 "INSERT INTO concurrency_items (grp, n) VALUES ({0}, 1)", [group], ct);
@@ -116,10 +121,11 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
         // Each command locks its first row, waits until the other holds its own, then asks for the other's row.
         var aLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var bLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var contextA = fixture.CreateContext();
-        await using var contextB = fixture.CreateContext();
-        var commandA = Decorate(contextA, LockInOrder(contextA, "a", first, second, aLocked, bLocked.Task));
-        var commandB = Decorate(contextB, LockInOrder(contextB, "b", second, first, bLocked, aLocked.Task));
+        await using var sessionA = fixture.CreateSession();
+        await using var sessionB = fixture.CreateSession();
+        var (contextA, contextB) = (sessionA.Context, sessionB.Context);
+        var commandA = Decorate(sessionA, LockInOrder(contextA, "a", first, second, aLocked, bLocked.Task));
+        var commandB = Decorate(sessionB, LockInOrder(contextB, "b", second, first, bLocked, aLocked.Task));
 
         var results = await Task.WhenAll(
             commandA.HandleAsync(new Command(), Ct).AsTask(), commandB.HandleAsync(new Command(), Ct).AsTask());
@@ -148,8 +154,9 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
         await using var held = await holder.Database.BeginTransactionAsync(Ct);
         await holder.Database.ExecuteSqlRawAsync("SELECT 1 FROM concurrency_rows WHERE id = {0} FOR UPDATE", [id], Ct);
 
-        await using var context = fixture.CreateContext();
-        var result = await Decorate(context, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var result = await Decorate(session, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
             await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = 50", ct);
             await db.Database.ExecuteSqlRawAsync(
                 "UPDATE concurrency_rows SET owner = 'command' WHERE id = {0}", [id], ct);
@@ -174,12 +181,13 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
         await using var held = await holder.Database.BeginTransactionAsync(Ct);
         await holder.Database.ExecuteSqlRawAsync("SELECT 1 FROM concurrency_rows WHERE id = {0} FOR UPDATE", [id], Ct);
 
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         var decorator = new TransactionDecorator<Command, Result<string>>(
             new Handler<UnitOfWorkDbContext>(context, async (db, ct) =>
                 await db.Database.ExecuteSqlRawAsync(
                     "SELECT 1 FROM concurrency_rows WHERE id = {0} FOR UPDATE NOWAIT", [id], ct)),
-            new EfUnitOfWork<UnitOfWorkDbContext>(context),
+            session.UnitOfWork,
             [new KindTranslator(ConcurrencyFailureKind.LockNotAvailable, AppError.Conflict("In use.", "rows.in_use"))],
             [new StaleRowConcurrencyFailureClassifier()]);
 
@@ -193,11 +201,11 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
         new(typeof(SerializableHandler), typeof(Command), typeof(Result<string>));
 
     private static TransactionDecorator<Command, Result<string>> Decorate(
-        UnitOfWorkDbContext context, IHandler<Command, Result<string>> handler, HandlerMetadata? metadata = null) {
-        // The classifiers an application on EF Core gets from AddElarionUnitOfWork; core reads the SQLSTATE itself.
+        SessionScope<UnitOfWorkDbContext> session, IHandler<Command, Result<string>> handler, HandlerMetadata? metadata = null) {
+        // The classifiers an application on EF Core gets from AddElarionDbContext; core reads the SQLSTATE itself.
         return new TransactionDecorator<Command, Result<string>>(
-            handler, new EfUnitOfWork<UnitOfWorkDbContext>(context), [],
-            [new StaleRowConcurrencyFailureClassifier()], metadata);
+            handler, session.UnitOfWork, [],
+            [.. session.Services.GetServices<IConcurrencyFailureClassifier>()], metadata);
     }
 
     private static Handler<UnitOfWorkDbContext> LockInOrder(

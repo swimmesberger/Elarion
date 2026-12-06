@@ -330,6 +330,18 @@ _Avoid_: serializer, parser, framer (which is the adapter's job)
 
 ### Persistence and files
 
+**SQL session**:
+The scoped `ISqlSession` of a request scope: it owns the scope's one connection and its transaction, on both host
+tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the database registers it. Statements on it
+join its transaction; an EF Core context enlists in it (ADR-0142).
+_Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
+
+**Enlist**:
+To take part in the SQL session's transaction as an `ISqlSessionParticipant`: join each transaction the session
+begins, write what it buffered before every commit, and learn of the end and of every savepoint. An EF Core context
+registered with `AddElarionDbContext` enlists (ADR-0142).
+_Avoid_: attach, register (a context with the session), subscribe
+
 **After-commit work**:
 Best-effort, in-process work a handler enqueues on `IAfterCommit`; it runs once the outermost handler of the scope
 succeeded, so after every unit of work inside it committed, and never on a failure, a preview or an idempotent replay.

@@ -10,7 +10,7 @@
          fed by the InvoiceOverdue integration event (ADR-0046). -->
     <ProjectReference Include="..\..\..\src\Elarion.Actors\Elarion.Actors.csproj"/>
     <!-- Actor state snapshotting (ADR-0047): the dunning actor's escalation latch persists as a jsonb
-         snapshot row (modelBuilder.UseElarionActorSnapshots() in BillingDbContext), so it survives idle
+         snapshot row ([GenerateElarionActorSnapshots] on BillingDbContext), so it survives idle
          passivation and restarts. -->
     <ProjectReference Include="..\..\..\src\Elarion.Actors.PostgreSql\Elarion.Actors.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.EntityFrameworkCore\Elarion.EntityFrameworkCore.csproj"/>
@@ -18,7 +18,7 @@
          because the database is application logic, not an infrastructure detail. -->
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
     <!-- Framework audit trail (ADR-0045): the durable EF sink + the audit-log table config
-         (modelBuilder.UseElarionAuditing() in BillingDbContext). Handlers opt in with [Auditable]. -->
+         ([GenerateElarionAuditing] on BillingDbContext). Handlers opt in with [Auditable]. -->
     <ProjectReference Include="..\..\..\src\Elarion.Auditing.EntityFrameworkCore\Elarion.Auditing.EntityFrameworkCore.csproj"/>
     <!-- Declarative request validation (ADR-0027): referencing Elarion.Validation is what activates the
          resolver generator, which turns the DataAnnotations on handler request DTOs into per-module
@@ -29,13 +29,24 @@
   <!-- Building from source, the generators are referenced as analyzers (consuming Elarion from NuGet
        they ship bundled in the Elarion / Elarion.EntityFrameworkCore packages). The EF Core generator
        runs here because this assembly now holds the whole persistence layer — the [EntityConfiguration]
-       types AND the concrete BillingDbContext — so it emits both the interface and class-side DbSets and
-       ConfigureEntities in one place (no cross-assembly manifest needed). -->
+       types AND the concrete BillingDbContext — so it emits the DbSets and ConfigureElarion in one
+       place (no cross-assembly manifest needed). -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
     <ProjectReference Include="..\..\..\src\Elarion.EntityFrameworkCore.Generators\Elarion.EntityFrameworkCore.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+    <!-- The [GenerateElarion*] attributes on BillingDbContext: each feature's generator applies its table through
+         ConfigureElarion (bundled in the feature's package when consumed from NuGet). -->
+    <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox.Generators\Elarion.Messaging.Outbox.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Auditing.EntityFrameworkCore.Generators\Elarion.Auditing.EntityFrameworkCore.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Actors.PostgreSql.Generators\Elarion.Actors.PostgreSql.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
   </ItemGroup>

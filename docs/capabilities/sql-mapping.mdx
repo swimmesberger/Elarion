@@ -394,25 +394,25 @@ The generated members reserve two more names on every record, `ByKey` and `Set` 
 
 Because a handler injects `ISqlSession` — one connection pinned for the request scope — several
 statements can run in one transaction. That is what makes a command that writes more than once atomic.
-This tier supplies the same `IUnitOfWork` seam the EF tier does, so the framework
-[`TransactionDecorator`](/docs/capabilities/entity-framework) wraps a command handler in one
-commit/rollback with no per-handler transaction code. On PostgreSQL, `Elarion.Sql.PostgreSql` registers
+The session **is** the scope's `IUnitOfWork`, on this tier and on the EF tier alike, so the framework
+[`TransactionDecorator`](/docs/concepts/persistence-and-transactions#let-the-framework-own-the-boundary) wraps a
+command handler in one commit/rollback with no per-handler transaction code, and an EF Core context registered with
+`AddElarionDbContext` joins the same transaction. On PostgreSQL, `Elarion.Sql.PostgreSql` registers
 one **central data source** — the shared core, EF Core's `DbContext` analogue — that the access tier and
 [migrations](/docs/capabilities/migrations) both draw from, so the database is configured once:
 
 ```csharp
-// Pick the provider once — one NpgsqlDataSource shared by every subsystem (command logging auto-wired):
+// Pick the provider once — one NpgsqlDataSource shared by every subsystem (command logging auto-wired),
+// and the scoped session that is the unit of work:
 builder.Services.AddElarionPostgreSql(connectionString);
 // ...then the neutral registrations name no provider:
-builder.Services.AddElarionSqlUnitOfWork();
 builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
 ```
 
-`AddElarionSqlUnitOfWork()` registers the scoped `ISqlSession` and replaces the default no-op
-`IUnitOfWork` with `SqlUnitOfWork`, which opens the transaction on the session's shared connection. The
-handler calls the convenience surface on the session; every read and write runs on that connection and
-enlists the open transaction automatically. (A read-only host that never writes can register just
-`AddElarionSqlSession()` — the session with per-call auto-commit, no transaction machinery.)
+Every registration of the database below also registers the scoped session, as `ISqlSession`, as the `IUnitOfWork`
+(replacing the default no-op) and as `ISqlSessionEnlistment`, all one instance per scope; there is no second call.
+The handler calls the convenience surface on the session; every read and write runs on that connection and enlists
+the open transaction automatically. Outside a transaction a statement runs on its own (auto-commit).
 
 **`ISqlDatabase` is the application's database handle — the tier's `DbContext`/`IDbContextFactory`
 counterpart, and the only thing the session resolves, so there is no ambient `DbDataSource` the tier
@@ -464,13 +464,15 @@ public sealed class PlaceOrder(ISqlSession db) {
 - **Lock timeout.** `UnitOfWorkOptions.LockTimeout` applies `SET LOCAL lock_timeout` on PostgreSQL
   (how `[Idempotent]` fast-fails a concurrent duplicate to a 409 instead of blocking); other ADO.NET
   providers ignore it, the closest semantics they can offer.
-- **No change tracker.** Unlike EF there is no pending-change buffer to flush — the handler's
-  statements have already executed on the connection inside the transaction, so commit only commits.
-- **Without it.** With neither `AddElarionSqlUnitOfWork()` nor `AddElarionSqlSession()` registered, a
-  command handler that injects `ISqlSession` fails to resolve at activation; and if only the session is
-  registered, the framework's `IUnitOfWork` stays the core no-op (commit/rollback do nothing, logged
-  once) so a failed multi-write command is **not** rolled back. Register `AddElarionSqlUnitOfWork()` on
-  any EF-free host whose handlers write.
+- **No change tracker.** The session buffers nothing — the handler's statements have already executed on
+  the connection inside the transaction. Before it commits, it asks what enlisted in it to write what it holds back:
+  an EF Core context saves its tracked changes.
+- **Enlistment.** `ISqlSessionEnlistment.Enlist(ISqlSessionParticipant)` adds a participant that joins every
+  transaction the session begins, is flushed before each commit, is told when the transaction ended and about every
+  savepoint. `AddElarionDbContext` enlists each EF Core context this way; a participant of your own (a second
+  library's change buffer) uses the same seam.
+- **Without it.** With no database registered, a handler that injects `ISqlSession` fails to resolve at
+  activation, and the framework's `IUnitOfWork` stays the core no-op (commit/rollback do nothing, logged once).
 
 **A write cannot silently escape its transaction.** Every write on this surface enlists the session's
 transaction automatically (`InsertManyAsync` without one opens its own — a batch is atomic on its own), and

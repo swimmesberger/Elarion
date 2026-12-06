@@ -1,15 +1,14 @@
 using Elarion.Abstractions.Pipeline;
 using Microsoft.Data.Sqlite;
 
-namespace Elarion.Sqlite;
+namespace Elarion.Sql.Sqlite;
 
 /// <summary>
 /// Classifies a busy or locked SQLite database (<c>SQLITE_BUSY</c>, also <c>SQLITE_BUSY_SNAPSHOT</c>, and
 /// <c>SQLITE_LOCKED</c>) as <see cref="ConcurrencyFailureKind.LockNotAvailable"/> (ADR-0138).
 /// </summary>
 /// <remarks>
-/// Compiled into <c>Elarion.Sql.Sqlite</c> and <c>Elarion.EntityFrameworkCore.Sqlite</c>, neither of which references
-/// the other. Nothing on <c>DbException</c> identifies a busy database: its <c>SqlState</c> is null, its
+/// Registered by <c>AddElarionSqlite</c>, on the SQL tier and under EF Core alike (ADR-0142). Nothing on <c>DbException</c> identifies a busy database: its <c>SqlState</c> is null, its
 /// <c>ErrorCode</c> the generic <c>E_FAIL</c> and <c>IsTransient</c> false. So this reads the
 /// <see cref="SqliteException"/> itself, anywhere in the chain (EF Core wraps it in a <c>DbUpdateException</c>).
 /// Microsoft.Data.Sqlite raises it only after its command timeout, which it spends retrying the busy statement.

@@ -151,7 +151,7 @@ public sealed class ElarionIdentityGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureEntities, so it composes with other [GenerateElarion*] features on the same");
+            "    // end of ConfigureElarion, so it composes with other [GenerateElarion*] features on the same");
         sb.AppendLine(
             "    // context and leaves the neutral OnEntitiesConfigured seam for the host's own configuration.");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");

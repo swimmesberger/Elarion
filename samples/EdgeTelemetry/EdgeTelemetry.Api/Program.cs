@@ -36,9 +36,10 @@ var connectionString = builder.Configuration.GetConnectionString("Telemetry")
                        ?? throw new InvalidOperationException("Missing connection string 'Telemetry'.");
 
 // The single PostgreSQL provider registration for the whole EF-free tier — pick the database once, and the
-// neutral AddElarionSqlUnitOfWork()/AddElarionMigrations() below need no provider name. AddElarionPostgreSql
-// registers one central NpgsqlDataSource (the shared core, EF Core's DbContext analogue), the
-// ISqlDatabase the ISqlSession opens from, and the migration-database factory the runner
+// neutral AddElarionMigrations() below needs no provider name. AddElarionPostgreSql registers one central
+// NpgsqlDataSource (the shared core), the ISqlDatabase with the scoped ISqlSession that handlers inject and that is
+// the unit of work of every request (command handlers such as telemetry.ingest commit their writes atomically
+// through the framework transaction decorator, ADR-0142), and the migration-database factory the runner
 // resolves — so the access tier and migrations share one source. The slim builder maps exactly the
 // PostgreSQL types this app uses (uuid, text, timestamptz, double precision, jsonb-as-string). Command
 // LOGGING — the EF Core `LogTo`/`Database.Command` equivalent — is wired from the host's logger factory
@@ -67,12 +68,6 @@ builder.Services.AddElarionHttpJson();
 // The generated per-assembly mapper registration (ISqlRowMapper<T> singletons; the ReadingRow mapper
 // takes the canonical JSON accessor for its jsonb column).
 builder.Services.AddElarionSqlMappers();
-
-// The EF-free unit of work: registers the scoped ISqlSession handlers inject and the SqlUnitOfWork so
-// command handlers (telemetry.ingest) commit their writes atomically through the framework transaction
-// decorator — the AOT-tier counterpart to AddElarionUnitOfWork<TDbContext>(). The session opens from the
-// ISqlDatabase registered above.
-builder.Services.AddElarionSqlUnitOfWork();
 
 // Readings as spreadsheets (ADR-0108): the scoped SpreadsheetReader the import handler injects, with its read limits bound
 // from the "Spreadsheets" section (source-generated binding), and the request validator that checks every imported row

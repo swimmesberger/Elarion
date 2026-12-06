@@ -1,7 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
-using Elarion.EntityFrameworkCore.Sqlite;
+using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
@@ -38,7 +38,6 @@ public sealed class ConcurrencyFailureSqliteAcceptanceTests : IDisposable {
     public async Task ABusyDatabaseOnTheSqlTier_IsLocked() {
         var services = new ServiceCollection();
         services.AddElarionSqlite(ConnectionString);
-        services.AddElarionSqlUnitOfWork();
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
@@ -55,8 +54,9 @@ public sealed class ConcurrencyFailureSqliteAcceptanceTests : IDisposable {
     [Fact]
     public async Task ABusyDatabaseOnEfCore_IsLocked() {
         var services = new ServiceCollection();
-        services.AddDbContext<NotesContext>(options => options.UseSqlite(ConnectionString, sqlite => sqlite.CommandTimeout(1)));
-        services.AddElarionSqliteUnitOfWork<NotesContext>();
+        services.AddElarionSqlite(ConnectionString);
+        services.AddElarionDbContext<NotesContext>((options, connection) =>
+            options.UseSqlite(connection, sqlite => sqlite.CommandTimeout(1)));
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<NotesContext>();

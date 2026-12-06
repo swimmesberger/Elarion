@@ -109,7 +109,7 @@ public sealed class ElarionDavStoreGenerator : IIncrementalGenerator {
         sb.AppendLine($"    public DbSet<{StoreNamespace}.DavChangeEntity> ElarionDavChanges => Set<{StoreNamespace}.DavChangeEntity>();");
         sb.AppendLine();
         sb.AppendLine("    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
-        sb.AppendLine("    // end of ConfigureEntities, so it composes with the other [GenerateElarion*] features.");
+        sb.AppendLine("    // end of ConfigureElarion, so it composes with the other [GenerateElarion*] features.");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine($"        {StoreNamespace}.DavStoreModelBuilderExtensions.UseElarionDavStore(");
         sb.AppendLine($"            modelBuilder, schema: {SourceLiterals.String(target.Schema)}, snakeCase: {(target.SnakeCase ? "true" : "false")});");

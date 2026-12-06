@@ -130,7 +130,7 @@ public sealed class ElarionRoleLeasesGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureEntities, so it composes with [GenerateElarionActorSnapshots] and friends.");
+            "    // end of ConfigureElarion, so it composes with [GenerateElarionActorSnapshots] and friends.");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine($"        {CoordinationNamespace}.RoleLeaseModelBuilderExtensions.UseElarionRoleLeases(");
         sb.AppendLine(

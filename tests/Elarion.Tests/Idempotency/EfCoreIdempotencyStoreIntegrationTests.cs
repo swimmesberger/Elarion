@@ -33,8 +33,9 @@ public sealed class EfCoreIdempotencyStoreIntegrationTests(PostgreSqlIdempotency
         IdempotencyConflictBehavior conflict = IdempotencyConflictBehavior.Conflict,
         int handlerDelayMs = 0,
         TimeSpan? retention = null) {
-        var context = fixture.CreateContext();
-        var unitOfWork = new EfUnitOfWork<IdempotencyIntegrationDbContext>(context);
+        var session = fixture.CreateSession();
+        var context = session.Context;
+        var unitOfWork = session.UnitOfWork;
         var store = new EfCoreIdempotencyStore<IdempotencyIntegrationDbContext>(context, TimeProvider.System);
         return new IdempotencyDecorator<DemoCommand, Result<string>>(
             new DemoHandler(context, key, handlerDelayMs),
@@ -125,10 +126,11 @@ public sealed class EfCoreIdempotencyStoreIntegrationTests(PostgreSqlIdempotency
     }
 
     private IdempotencyDecorator<DemoCommand, Result<string>> BuildFingerprintingDecorator(string key) {
-        var context = fixture.CreateContext();
+        var session = fixture.CreateSession();
+        var context = session.Context;
         return new IdempotencyDecorator<DemoCommand, Result<string>>(
             new DemoHandler(context, key, 0),
-            new EfUnitOfWork<IdempotencyIntegrationDbContext>(context),
+            session.UnitOfWork,
             new EfCoreIdempotencyStore<IdempotencyIntegrationDbContext>(context, TimeProvider.System),
             new FixedKeyAccessor(key),
             new DemoPolicy(IdempotencyConflictBehavior.Conflict, true),
@@ -150,11 +152,13 @@ public sealed class EfCoreIdempotencyStoreIntegrationTests(PostgreSqlIdempotency
             sessionDefault = await CurrentLockTimeoutAsync(probe);
         }
 
-        var context = fixture.CreateContext();
+        var session = fixture.CreateSession();
+
+        var context = session.Context;
         var handler = new LockTimeoutProbeHandler(context);
         var decorator = new IdempotencyDecorator<DemoCommand, Result<string>>(
             handler,
-            new EfUnitOfWork<IdempotencyIntegrationDbContext>(context),
+            session.UnitOfWork,
             new EfCoreIdempotencyStore<IdempotencyIntegrationDbContext>(context, TimeProvider.System),
             new FixedKeyAccessor(key),
             new DemoPolicy(conflict),
@@ -219,10 +223,11 @@ public sealed class EfCoreIdempotencyStoreIntegrationTests(PostgreSqlIdempotency
     }
 
     private IdempotencyDecorator<DemoCommand, Result<string>> BuildInboxDecorator(string messageId, string owner) {
-        var context = fixture.CreateContext();
+        var session = fixture.CreateSession();
+        var context = session.Context;
         return new IdempotencyDecorator<DemoCommand, Result<string>>(
             new DemoHandler(context, messageId, 0),
-            new EfUnitOfWork<IdempotencyIntegrationDbContext>(context),
+            session.UnitOfWork,
             new EfCoreIdempotencyStore<IdempotencyIntegrationDbContext>(context, TimeProvider.System),
             new FixedKeyAccessor(messageId),
             new InboxPolicy(owner),

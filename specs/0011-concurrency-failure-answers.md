@@ -106,11 +106,10 @@ A developer writes a command and no failure translator.
 - **FR-003**: Without any registration by the application, the framework MUST classify an exception that
   carries SQLSTATE `40001` as `SerializationFailure`, `40P01` as `Deadlock` and `55P03` as `LockNotAvailable`,
   also when another exception wraps it.
-- **FR-004**: With the EF Core unit of work registered, the framework MUST classify EF Core's concurrency
-  exception as `StaleRow`, unless FR-003 classifies the same exception.
-- **FR-005**: With the SQLite provider of the SQL tier registered, or with the package
-  `Elarion.EntityFrameworkCore.Sqlite` registered for EF Core on SQLite, the framework MUST classify SQLite's busy
-  and locked database as `LockNotAvailable`.
+- **FR-004**: With an EF Core context registered on the SQL session, the framework MUST classify EF Core's
+  concurrency exception as `StaleRow`, unless FR-003 classifies the same exception.
+- **FR-005**: With the SQLite provider of the SQL tier registered, which an EF Core context on SQLite uses as well,
+  the framework MUST classify SQLite's busy and locked database as `LockNotAvailable`.
 - **FR-006**: When several classifiers recognise one exception, a kind that comes from the database's code MUST
   win over a kind that comes from the exception's type.
 - **FR-007**: When an exception ends the unit of work of a command whose response is a result, no failure

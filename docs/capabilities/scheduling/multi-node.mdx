@@ -177,7 +177,7 @@ builder.Services.AddElarionSchedulerEntityFrameworkCore<AppDbContext>();
 [GenerateDbSets]
 [GenerateElarionSchedulerClaims]                     // or: modelBuilder.UseElarionSchedulerClaims();
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 ```
 

@@ -7,7 +7,7 @@ using Xunit;
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>
-/// Integration tests for the EF-free SQL-tier unit of work (<see cref="ISqlSession"/> + <c>SqlUnitOfWork</c>)
+/// Integration tests for the EF-free SQL-tier unit of work (the <see cref="ISqlSession"/>, which is the unit of work)
 /// against real PostgreSQL: a handler's raw-SQL writes commit or roll back atomically on the session's shared
 /// connection, reads inside the scope observe its own uncommitted writes, a nested scope joins the ambient
 /// transaction via a savepoint, and a requested lock timeout is applied and restored.
@@ -38,7 +38,7 @@ public sealed class SqlUnitOfWorkIntegrationTests(PostgreSqlSqlSessionFixture fi
         var id = Guid.NewGuid();
 
         await using (var session = NewSession()) {
-            var uow = new SqlUnitOfWork(session);
+            IUnitOfWork uow = session;
             await using var scope = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await session.InsertAsync(new SqlWidget { Id = id, Name = "committed" }, Ct);
             await scope.CommitAsync(Ct);
@@ -53,7 +53,7 @@ public sealed class SqlUnitOfWorkIntegrationTests(PostgreSqlSqlSessionFixture fi
         var id = Guid.NewGuid();
 
         await using (var session = NewSession()) {
-            var uow = new SqlUnitOfWork(session);
+            IUnitOfWork uow = session;
             await using var scope = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await session.InsertAsync(new SqlWidget { Id = id, Name = "rolled-back" }, Ct);
             await scope.RollbackAsync(Ct);
@@ -68,7 +68,7 @@ public sealed class SqlUnitOfWorkIntegrationTests(PostgreSqlSqlSessionFixture fi
         var id = Guid.NewGuid();
 
         await using (var session = NewSession()) {
-            var uow = new SqlUnitOfWork(session);
+            IUnitOfWork uow = session;
             // No explicit commit or rollback: leaving the scope must roll the transaction back.
             await using var scope = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await session.InsertAsync(new SqlWidget { Id = id, Name = "abandoned" }, Ct);
@@ -83,7 +83,7 @@ public sealed class SqlUnitOfWorkIntegrationTests(PostgreSqlSqlSessionFixture fi
         var id = Guid.NewGuid();
 
         await using var session = NewSession();
-        var uow = new SqlUnitOfWork(session);
+        IUnitOfWork uow = session;
         await using var scope = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
         await session.InsertAsync(new SqlWidget { Id = id, Name = "in-flight" }, Ct);
 
@@ -106,7 +106,7 @@ public sealed class SqlUnitOfWorkIntegrationTests(PostgreSqlSqlSessionFixture fi
         var innerId = Guid.NewGuid();
 
         await using (var session = NewSession()) {
-            var uow = new SqlUnitOfWork(session);
+            IUnitOfWork uow = session;
             await using var outer = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await session.InsertAsync(new SqlWidget { Id = outerId, Name = "outer" }, Ct);
 
@@ -131,7 +131,7 @@ public sealed class SqlUnitOfWorkIntegrationTests(PostgreSqlSqlSessionFixture fi
         var innerId = Guid.NewGuid();
 
         await using (var session = NewSession()) {
-            var uow = new SqlUnitOfWork(session);
+            IUnitOfWork uow = session;
             await using var outer = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await session.InsertAsync(new SqlWidget { Id = outerId, Name = "outer" }, Ct);
 
@@ -153,7 +153,7 @@ public sealed class SqlUnitOfWorkIntegrationTests(PostgreSqlSqlSessionFixture fi
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
         await using var session = NewSession();
-        var uow = new SqlUnitOfWork(session);
+        IUnitOfWork uow = session;
         await using var scope = await uow.BeginAsync(
             new UnitOfWorkOptions { LockTimeout = TimeSpan.FromSeconds(2) }, Ct);
 
@@ -166,7 +166,7 @@ public sealed class SqlUnitOfWorkIntegrationTests(PostgreSqlSqlSessionFixture fi
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
         await using var session = NewSession();
-        var uow = new SqlUnitOfWork(session);
+        IUnitOfWork uow = session;
         await using var outer = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
         var ambient = await CurrentLockTimeoutAsync(session);
 

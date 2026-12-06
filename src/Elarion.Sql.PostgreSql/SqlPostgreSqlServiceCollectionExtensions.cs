@@ -11,10 +11,10 @@ namespace Elarion.Sql.PostgreSql;
 /// <see cref="AddElarionPostgreSql(IServiceCollection, string, System.Action{NpgsqlSlimDataSourceBuilder}, string, long)"/> picks
 /// PostgreSQL for <b>every</b> subsystem at once. It registers one central <see cref="NpgsqlDataSource"/> — the
 /// shared core, analogous to how a <c>DbContext</c> is central in EF Core — plus the
-/// <see cref="ISqlDatabase"/> the <see cref="ISqlSession"/> access tier opens from and the
-/// <see cref="IMigrationDatabaseFactory"/> the neutral <c>AddElarionMigrations</c> resolves. The neutral
-/// <c>AddElarionSqlUnitOfWork</c> and <c>AddElarionMigrations</c> then wire the subsystems without naming a
-/// provider, so swapping databases is a one-line change here. Keeps <c>Elarion.Sql</c> and
+/// <see cref="ISqlDatabase"/> with the scoped <see cref="ISqlSession"/> that is the unit of work of every request
+/// scope (ADR-0142), and the <see cref="IMigrationDatabaseFactory"/> the neutral <c>AddElarionMigrations</c>
+/// resolves. An EF Core context joins the same session with <c>AddElarionDbContext</c>, so swapping databases is a
+/// one-line change here. Keeps <c>Elarion.Sql</c> and
 /// <c>Elarion.Migrations</c> free of any Npgsql reference (ADR-0058).
 /// </summary>
 public static class SqlPostgreSqlServiceCollectionExtensions {
@@ -22,9 +22,9 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     /// Registers a container-owned <see cref="NpgsqlDataSource"/> built from <paramref name="connectionString"/>
     /// (command logging wired from the container's logger factory, array type mappings enabled so
     /// <see cref="SqlArray"/> parameters bind as PostgreSQL arrays) and, over it, the
-    /// <see cref="ISqlDatabase"/> (for the access tier) and the
+    /// <see cref="ISqlDatabase"/> and the scoped session that is the unit of work (for the access tier), and the
     /// <see cref="IMigrationDatabaseFactory"/> (for migrations). Pair with the neutral
-    /// <c>AddElarionSqlUnitOfWork()</c> and <c>AddElarionMigrations(configure)</c>.
+    /// <c>AddElarionMigrations(configure)</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">The connection string of the database.</param>
@@ -51,7 +51,6 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     /// builder.Services.AddElarionPostgreSql(connectionString,
     ///     db => { if (builder.Environment.IsDevelopment()) db.EnableParameterLogging(); },
     ///     schema: "app");
-    /// builder.Services.AddElarionSqlUnitOfWork();
     /// builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
     /// </code>
     /// </example>

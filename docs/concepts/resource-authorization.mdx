@@ -176,8 +176,8 @@ public static readonly IQueryAuthorizer<Email> VisibilityByPointer = QueryAuthor
   in its place when the context options call `UseElarionQuerySets()`:
 
   ```csharp
-  builder.Services.AddDbContext<AppDbContext>(options => options
-      .UseNpgsql(connectionString)
+  builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options
+      .UseNpgsql(connection)
       .UseElarionQuerySets());
   ```
 
@@ -321,7 +321,7 @@ and the table mapping, like `[GenerateElarionIdentity]`):
 [GenerateDbSets]
 [GenerateElarionResourceGrants]
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 ```
 

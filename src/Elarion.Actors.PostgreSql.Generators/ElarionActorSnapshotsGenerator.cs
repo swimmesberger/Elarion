@@ -130,7 +130,7 @@ public sealed class ElarionActorSnapshotsGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureEntities, so it composes with [GenerateElarionSettings]/[GenerateElarionIdempotencyKeys].");
+            "    // end of ConfigureElarion, so it composes with [GenerateElarionSettings]/[GenerateElarionIdempotencyKeys].");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine(
             $"        {ActorsPostgreSqlNamespace}.ActorSnapshotModelBuilderExtensions.UseElarionActorSnapshots(");

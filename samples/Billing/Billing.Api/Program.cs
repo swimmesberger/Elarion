@@ -23,6 +23,7 @@ using Elarion.JsonRpc;
 using Elarion.Messaging.Outbox;
 using Elarion.Resilience;
 using Elarion.Scheduling;
+using Elarion.Sql.PostgreSql;
 using Elarion.Validation;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Logs;
@@ -34,14 +35,21 @@ var builder = WebApplication.CreateSlimBuilder(args);
 // Clock — used by handlers, jobs, and the current-user snapshot.
 builder.Services.AddSingleton(TimeProvider.System);
 
-// Database: the context lives in the application's persistence layer (the database is application logic);
-// handlers inject the concrete BillingDbContext directly — there is no IAppDbContext abstraction. Provider
-// *registration* is the host's job — the connection string is injected by the Aspire AppHost ("billing").
-builder.Services.AddDbContext<BillingDbContext>(o =>
-    o.UseNpgsql(builder.Configuration.GetConnectionString("billing")));
-// The framework transaction decorator commits over the EF Core unit of work on the billing context; features
-// like idempotency compose on the same boundary.
-builder.Services.AddElarionUnitOfWork<BillingDbContext>();
+// Database: named once. AddElarionPostgreSql registers the PostgreSQL data source and the scoped SQL session over
+// it, which is the unit of work of every request: the framework transaction decorator commits its transaction. The
+// connection string is injected by the Aspire AppHost ("billing"); the build-time schema tool builds the host
+// without it and never opens a connection.
+var billingDatabase = builder.Configuration.GetConnectionString("billing")
+                      ?? (JsonRpcSchemaGeneration.IsRunning
+                          ? "Host=unused"
+                          : throw new InvalidOperationException("Missing connection string 'billing'."));
+builder.Services.AddElarionPostgreSql(billingDatabase);
+
+// The context lives in the application's persistence layer (the database is application logic); handlers inject
+// the concrete BillingDbContext directly — there is no IAppDbContext abstraction. AddElarionDbContext creates it on
+// the session's connection and enlists it in the session's transaction, so the context, the session and the
+// framework stores (outbox, audit trail, actor snapshots) commit together.
+builder.Services.AddElarionDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection));
 
 // Integration events: durable, after-commit delivery via the EF Core outbox on the billing context.
 builder.Services.AddElarionOutbox<BillingDbContext>();
@@ -76,7 +84,7 @@ builder.Services.AddElarionResilience();
 if (JsonRpcSchemaGeneration.IsRunning)
     builder.Services.AddElarionHandlerCaching();
 else
-    builder.Services.AddElarionPostgreSqlHandlerCaching(builder.Configuration.GetConnectionString("billing")!);
+    builder.Services.AddElarionPostgreSqlHandlerCaching(billingDatabase);
 
 // Transport-neutral current user, filled from the authenticated principal.
 builder.Services.AddElarionCurrentUser(options => options.UserIdClaimType = "sub");

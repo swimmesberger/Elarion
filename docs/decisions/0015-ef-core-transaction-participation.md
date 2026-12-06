@@ -6,7 +6,8 @@ status: stable
 ---
 # ADR-0015: EF Core stores enlist in the caller's ambient transaction
 
-- Status: Accepted
+- Status: Accepted (amended by [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md): the transaction a store
+  rides is the scope's SQL session's, which the context joined)
 - Date: 2026-06-29
 - Related: [ADR-0001](0001-event-transaction-phase.md) (event dispatch timing and
   transactional delivery), [persistence and transactions](../concepts/persistence-and-transactions.mdx)

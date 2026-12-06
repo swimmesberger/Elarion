@@ -6,10 +6,19 @@ namespace Elarion.EntityFrameworkCore;
 /// <list type="bullet">
 ///   <item><description>a <c>DbSet&lt;T&gt;</c> property for each entity configured by an
 ///     <c>[EntityConfiguration]</c> class</description></item>
-///   <item><description>a <c>ConfigureEntities(ModelBuilder)</c> method that applies every discovered
-///     <c>[EntityConfiguration]</c> (call it from <c>OnModelCreating</c>)</description></item>
+///   <item><description>a <c>ConfigureElarion(ModelBuilder)</c> method that applies every discovered
+///     <c>[EntityConfiguration]</c> and the tables of every <c>[GenerateElarion*]</c> feature on the context (call it
+///     from <c>OnModelCreating</c>)</description></item>
 /// </list>
 /// </summary>
+/// <example>
+/// <code>
+/// [GenerateDbSets]
+/// public sealed partial class AppDbContext(DbContextOptions&lt;AppDbContext&gt; options) : DbContext(options) {
+///     protected override void OnModelCreating(ModelBuilder modelBuilder) =&gt; ConfigureElarion(modelBuilder);
+/// }
+/// </code>
+/// </example>
 /// <remarks>
 /// The database is application logic, not an abstraction: handlers work directly against the concrete
 /// <c>DbContext</c> (LINQ, raw SQL, provider functions), so there is no generated context interface — the

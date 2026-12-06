@@ -21,7 +21,7 @@ stay app concerns.
 [GenerateDbSets]
 [GenerateElarionDeviceIdentity]
 public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 
 // One call registers the whole chain — pairing service, HMAC verifier, durable stores:

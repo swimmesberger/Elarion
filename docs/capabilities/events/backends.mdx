@@ -58,8 +58,9 @@ If you only need the integration tier (the domain plane is already wired elsewhe
 pump, and the two interceptors, sharing the same `EventSubscriptionRegistry`.
 
 <Callout type="warn">
-  The interceptors are resolved per scope by `AddDbContext`, so the in-memory integration tier needs an EF
-  Core context registered the normal way. Events flushed but not yet delivered when the process exits are
+  The interceptors are resolved per scope by the context's options, so the in-memory integration tier needs an EF
+  Core context registered with `AddElarionDbContext` (or `AddDbContext`); on the session they observe the session's
+  commit through the context. Events flushed but not yet delivered when the process exits are
   **lost** — reach for the outbox when that is unacceptable.
 </Callout>
 
@@ -96,7 +97,7 @@ model-config seam (`ELOBX001` if `[GenerateDbSets]` is missing):
 [GenerateDbSets]
 [GenerateElarionOutbox]
 public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 ```
 

@@ -48,8 +48,6 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.6.0"/>
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15"/>
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15"/>
-    <!-- Elarion.EntityFrameworkCore.Sqlite reads SqliteException; at the version EF Core's SQLite provider brings. -->
-    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.15"/>
     <PackageVersion Include="Microsoft.Extensions.Caching.Postgres" Version="1.2.2"/>
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5"/>
     <!-- Elarion.Spreadsheets reads .xlsx, .xlsb and .xls through it, behind an internal interface (ADR-0108). -->

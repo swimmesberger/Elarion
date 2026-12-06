@@ -142,7 +142,7 @@ public sealed class ElarionDeviceIdentityGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureEntities, so it composes with [GenerateElarionSettings]/[GenerateElarionActorSnapshots].");
+            "    // end of ConfigureElarion, so it composes with [GenerateElarionSettings]/[GenerateElarionActorSnapshots].");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine(
             $"        {DevicesEntityFrameworkCoreNamespace}.DeviceIdentityModelBuilderExtensions.UseElarionDeviceIdentity(");

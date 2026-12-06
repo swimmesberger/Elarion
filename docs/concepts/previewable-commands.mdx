@@ -126,15 +126,15 @@ writes and the [audit](/docs/concepts/auditing) success record. Anything outside
 ## Requirements and composition
 
 A preview needs a unit of work whose rollback really discards writes. `IUnitOfWork.SupportsRollback` says so; it is
-fail-closed (`false` by default), and the EF Core (`AddElarionUnitOfWork<TDbContext>()`) and SQL-tier units of work
-set it. Without one — no unit of work registered, or only the in-memory no-op default — a preview or a fingerprinted
+fail-closed (`false` by default), and the SQL session, the unit of work of both host tiers (`AddElarionPostgreSql`,
+`AddElarionSqlite`), sets it. Without one — no unit of work registered, or only the in-memory no-op default — a preview or a fingerprinted
 commit answers `500`/`Internal`, code `preview.unsupported`, and the handler never runs. A preview can never commit.
 
 The preview decorator sits just inside [idempotency](/docs/concepts/idempotency) and outside your `[DecoratorList]`
 ([order](/docs/concepts/decorator-pipelines#order-matters)), so it owns the unit of work of a preview or a
 fingerprinted commit:
 
-- The handler runs in a nested scope that is committed on success, so the EF unit of work flushes the change tracker
+- The handler runs in a nested scope that is committed on success, so the SQL session flushes every enlisted context's change tracker
   (`SaveChanges`) inside the preview too: a constraint violation surfaces in the preview exactly as it would on
   commit, instead of a preview that says yes to a commit that fails.
 - Your transaction decorator still attaches (a previewable request is an `ICommand`); its scope nests with a
