@@ -33,8 +33,8 @@ A method also says what a client may know **before** calling it, each member omi
 `memberPermissions` a client decides from a call's params (below), and `serverChecks` for a policy, claim or resource
 requirement only the server can evaluate; `readOnly` for an `IQuery`
 request; and `tags`, the handler's [`[ClientTag]`](/docs/reference/attributes#clienttag) hints. They are computed at
-compile time from the same declarations the authorization decorator enforces (an `[ElarionAuthorizationDefaults]`
-in scope sets `authenticated`), and the generated client exposes them as
+compile time from the same declarations the authorization decorator enforces (a handler that declares nothing lists
+its operation's own permission, which is its name, and sets `authenticated`), and the generated client exposes them as
 [`rpcMethodInfo`](/docs/capabilities/transports/typescript-client#method-requirements-and-ui-gating). The schema
 ships with the client, so it shows every method's required permission names, the same vocabulary the `capabilities`
 block lists.

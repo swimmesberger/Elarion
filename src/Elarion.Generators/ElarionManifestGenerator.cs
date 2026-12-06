@@ -139,8 +139,24 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .Select(static (guard, _) => guard!)
             .Collect();
 
-        var permissions = requiredPermissions.Combine(declaredPermissions)
-            .Select(static (pair, _) => pair.Left.AddRange(pair.Right).ToEquatableArray())
+        // The permission each operation requires by default (ADR-0141), resolved against the current compilation like
+        // the handler registration generator resolves the one it enforces.
+        var operationPermissions = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                static (node, _) => node is ClassDeclarationSyntax { BaseList: not null },
+                static (ctx, ct) => HandlerCandidates.Identify(ctx, ct))
+            .Where(static candidate => candidate is not null)
+            .Collect()
+            .Select(static (candidates, _) => HandlerCandidates.FlattenSortedDistinct(candidates))
+            .Combine(ModuleProviders.CollectModules(context))
+            .Combine(context.CompilationProvider)
+            .Select(static (source, ct) => PermissionDiscovery.ResolveOperationPermissions(
+                source.Left.Left, source.Left.Right, source.Right, ct))
+            .WithTrackingName("ManifestOperationPermissions");
+
+        var permissions = requiredPermissions.Combine(declaredPermissions).Combine(operationPermissions)
+            .Select(static (pair, _) =>
+                pair.Left.Left.AddRange(pair.Left.Right).AddRange(pair.Right.AsImmutableArray).ToEquatableArray())
             .WithTrackingName("ManifestPermissions");
 
         var roles = context.SyntaxProvider
@@ -370,11 +386,12 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         var permissionSet = new HashSet<ElarionManifest.Permission>();
         foreach (var guard in permissionGuards)
         foreach (var value in guard.Values)
-            permissionSet.Add(new ElarionManifest.Permission(guard.Namespace, value.Resource, value.Verb));
+            permissionSet.Add(new ElarionManifest.Permission(guard.Namespace, value.Resource, value.Verb, guard.Kind));
         var permissions = permissionSet
             .OrderBy(static p => p.Resource, StringComparer.Ordinal)
             .ThenBy(static p => p.Verb, StringComparer.Ordinal)
             .ThenBy(static p => p.Namespace, StringComparer.Ordinal)
+            .ThenBy(static p => p.Kind)
             .ToArray();
 
         var roleSet = new HashSet<ElarionManifest.Role>();

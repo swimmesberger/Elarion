@@ -14,7 +14,7 @@ internal static class MemberPermissionBindings {
     /// <summary>
     /// Returns <paramref name="requirements"/> with the member-scoped permissions of <paramref name="request"/>.
     /// <paramref name="declared"/> is how many <c>[RequirePermissionFor]</c> the handler declares
-    /// (<see cref="HandlerAuthorizationRequirements.Resolve(Type, bool, out int)"/>). A handler that declares more than it
+    /// (<see cref="HandlerAuthorizationRequirements.Resolve(Type, string?, out int)"/>). A handler that declares more than it
     /// has bindings — a pipeline built by hand rather
     /// than by the generated registration — gets a requirement nothing satisfies for each missing one, so the call is
     /// denied (Unauthorized or Forbidden, as the authorizer decides) instead of skipping the check.

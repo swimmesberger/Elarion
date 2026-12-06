@@ -3,6 +3,8 @@ using System.Reflection;
 using Elarion.Abstractions.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Elarion.Authorization;
 
@@ -14,8 +16,11 @@ public static class AuthorizationServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="AuthorizationOptions"/>, the default <see cref="IAuthorizer"/>
     /// (<see cref="ClaimsAuthorizer"/>) and the default <see cref="IPermissionChecker"/>
-    /// (<see cref="ClaimsPermissionChecker"/>). Required by any host whose handlers use authorization attributes;
-    /// <c>AddElarionIdentity</c> calls this for you.
+    /// (<see cref="ClaimsPermissionChecker"/>). Required by every host with an operation that is not
+    /// <c>[AllowAnonymous]</c>, since every other operation requires its permission (ADR-0141); <c>AddElarionIdentity</c>
+    /// calls this for you. <paramref name="configure"/> is where the host grants permissions, in one line:
+    /// <c>AddElarionAuthorization(grants =&gt; grants.GrantAll("admin"))</c>. A host that grants nothing logs a warning
+    /// at start.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -61,6 +66,10 @@ public static class AuthorizationServiceCollectionExtensions {
 
         var options = new AuthorizationOptions();
         configure?.Invoke(options);
+        // A checker registered before this call is the host's own permission decision, so the start check does not
+        // second-guess it.
+        var hasCustomPermissionChecker = services.Any(static descriptor =>
+            descriptor.ServiceType == typeof(IPermissionChecker) && !descriptor.IsKeyedService);
 
         services.TryAddSingleton(options);
         // The concrete type is a first-class service so a host decorator can take it as its inner authorizer;
@@ -77,6 +86,13 @@ public static class AuthorizationServiceCollectionExtensions {
         // The generated per-module PermissionCatalogModule contributions (registered via ConfigureDefaultServices)
         // aggregate into this catalog, so seeding/admin code can enumerate every [RequirePermission]/[RequireRole].
         services.TryAddSingleton<IPermissionCatalog, PermissionCatalog>();
+        // A host that grants no permission refuses every operation that requires one; say so once, at start.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, PermissionGrantStartupCheck>(sp =>
+            new PermissionGrantStartupCheck(
+                sp.GetRequiredService<AuthorizationOptions>(),
+                hasCustomPermissionChecker,
+                sp.GetService<ILogger<PermissionGrantStartupCheck>>()
+                ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<PermissionGrantStartupCheck>.Instance)));
         return services;
     }
 
@@ -86,11 +102,9 @@ public static class AuthorizationServiceCollectionExtensions {
     /// once per rule and the rules run in registration order, first denial winning.
     /// </summary>
     /// <remarks>
-    /// A rule only runs where the authorization decorator is attached, which the handler-registration generator
-    /// does at compile time for handlers carrying a <c>[Require*]</c> attribute or in scope of
-    /// <c>[ElarionAuthorizationDefaults]</c>. Pair the rule with an assembly-level
-    /// <c>[assembly: ElarionAuthorizationDefaults(RequireAuthenticated = true)]</c> to have it cover every handler.
-    /// <c>[AllowAnonymous]</c> handlers skip authorization entirely, rules included.
+    /// A rule runs for every call that enters the application through an operation: every handler is authorized by
+    /// default (ADR-0141). <c>[AllowAnonymous]</c> handlers skip authorization entirely, rules included, and so do event
+    /// consumers and the in-process calls of an operation that declares no requirement of its own.
     /// </remarks>
     /// <example>
     /// <code>

@@ -19,29 +19,26 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     /// <summary>
-    /// Builds the module [DecoratorList] and [ElarionAuthorizationDefaults] maps once per resolution pass, by
+    /// Builds the module [DecoratorList], [ElarionAuditDefaults] and [HandlerTelemetry] maps once per resolution pass, by
     /// re-resolving each discovered [AppModule] type from the CURRENT compilation (a symbol-table lookup per
     /// module — never a tree scan) and reading its attributes fresh. Reading fresh matters: the [DecoratorList]
     /// meta-attribute usually sits on a pipeline-attribute CLASS in another file, so a cached read against the
     /// module's own tree would go stale when that class changes.
     /// </summary>
     internal static (List<(string Namespace, AttributeData DecoratorList)> DecoratorLists,
-        List<(string Namespace, bool RequireAuthenticated)> AuthDefaults,
         List<string> AuditDefaultNamespaces,
         List<(string Namespace, int TelemetryMode)> TelemetryDefaults) BuildModuleMaps(
             Compilation compilation,
             EquatableArray<ModuleScanner.Module> modules,
             CancellationToken ct) {
         var decoratorLists = new List<(string, AttributeData)>();
-        var authDefaults = new List<(string, bool)>();
         var auditDefaults = new List<string>();
         var telemetryDefaults = new List<(string, int)>();
         var decoratorListMeta = compilation.GetTypeByMetadataName(DecoratorListAttributeMetadataName);
-        var defaultsAttr = compilation.GetTypeByMetadataName(AuthorizationDefaultsAttributeMetadataName);
         var auditDefaultsAttr = compilation.GetTypeByMetadataName(AuditDefaultsAttributeMetadataName);
         var telemetryAttr = compilation.GetTypeByMetadataName(HandlerTelemetryAttributeMetadataName);
-        if (decoratorListMeta is null && defaultsAttr is null && auditDefaultsAttr is null && telemetryAttr is null)
-            return (decoratorLists, authDefaults, auditDefaults, telemetryDefaults);
+        if (decoratorListMeta is null && auditDefaultsAttr is null && telemetryAttr is null)
+            return (decoratorLists, auditDefaults, telemetryDefaults);
 
         // Deterministic order: modules sorted by namespace then name, matching ELMOD001's documented
         // "alphabetically first" ownership tie-break for modules sharing a namespace.
@@ -58,13 +55,6 @@ public sealed partial class HandlerRegistrationGenerator {
                     decoratorLists.Add((module.Namespace, decoratorList));
             }
 
-            if (defaultsAttr is not null) {
-                var defaults = attributes
-                    .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, defaultsAttr));
-                if (defaults is not null)
-                    authDefaults.Add((module.Namespace, ReadRequireAuthenticated(defaults)));
-            }
-
             if (auditDefaultsAttr is not null &&
                 attributes.Any(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, auditDefaultsAttr)))
                 auditDefaults.Add(module.Namespace);
@@ -74,7 +64,7 @@ public sealed partial class HandlerRegistrationGenerator {
                 telemetryDefaults.Add((module.Namespace, moduleMode));
         }
 
-        return (decoratorLists, authDefaults, auditDefaults, telemetryDefaults);
+        return (decoratorLists, auditDefaults, telemetryDefaults);
     }
 
     /// <summary>Reads the [HandlerTelemetry] mode from an attribute list; null when undeclared.</summary>

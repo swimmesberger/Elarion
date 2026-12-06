@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Elarion.Actors;
 using Elarion.AspNetCore;
 using Elarion.AspNetCore.Identity;
+using Elarion.Authorization;
 using Elarion.AspNetCore.Streams;
 using Elarion.ClientEvents.AspNetCore;
 using LiveQuotes.Api;
@@ -20,6 +21,11 @@ builder.Services.AddSingleton(TimeProvider.System);
 // Transport-neutral current user, filled from the authenticated principal. Client-event subscriptions
 // are fail-closed and require an authenticated user, so even this open demo carries a principal.
 builder.Services.AddElarionCurrentUser(options => options.UserIdClaimType = "sub");
+
+// Every handler requires a signed-in caller holding the permission named like its operation (ADR-0141):
+// market.quotes, market.quote. This open demo grants every permission to every signed-in caller in one line;
+// a real host grants them per role, for example grants.GrantAll("admin").
+builder.Services.AddElarionAuthorization(grants => grants.GrantAllToAuthenticated());
 
 // Resource-scoped subscriptions ({topic, resource: symbol}) are fail-closed by default, but the
 // QuoteChanged contract declares [AllowAnyResource] — a symbol is a routing key, not an entitlement —

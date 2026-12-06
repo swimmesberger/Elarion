@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Pipeline;
@@ -8,30 +6,40 @@ using System.Diagnostics;
 
 namespace Elarion.Pipeline;
 
-/// <summary>Applies handler authorization before a stream is accepted.</summary>
+/// <summary>
+/// Applies handler authorization before a stream is accepted: the requirements the stream handler declares, or the
+/// operation's implicit one (an authenticated caller holding the permission named like it, ADR-0141).
+/// </summary>
+/// <param name="inner">The next stream handler in the pipeline.</param>
+/// <param name="metadata">The stream handler's compile-time facts.</param>
+/// <param name="authorizer">The authorization decision.</param>
+/// <param name="operationPermission">
+/// The operation's implicit permission; supplied by the generator when the handler declares no caller requirement.
+/// </param>
+/// <param name="resourceBindings">The typed accessors of the handler's <c>[RequireResource]</c> ids.</param>
+/// <param name="memberPermissionBindings">The typed accessors of the handler's <c>[RequirePermissionFor]</c> members.</param>
 public sealed class StreamAuthorizationDecorator<TRequest, TItem>(
     IStreamHandler<TRequest, TItem> inner,
     StreamHandlerMetadata metadata,
     IAuthorizer authorizer,
-    bool requireAuthenticatedByDefault = false,
+    string? operationPermission = null,
     IReadOnlyList<ResourceRequirementBinding<TRequest>>? resourceBindings = null,
     IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null
 ) : IStreamHandler<TRequest, TItem> {
     /// <inheritdoc />
     public async ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) {
-        var type = metadata.HandlerType;
-        var allowAnonymous = type.GetCustomAttribute<AllowAnonymousAttribute>(true) is not null;
-        var requirements = new AuthorizationRequirements(
-            allowAnonymous,
-            requireAuthenticatedByDefault,
-            type.GetCustomAttributes<RequirePermissionAttribute>(true).Select(x => x.Permission).ToArray(),
-            type.GetCustomAttributes<RequireRoleAttribute>(true).Select(x => x.Role).ToArray(),
-            type.GetCustomAttributes<RequireClaimAttribute>(true).ToArray(),
-            type.GetCustomAttributes<RequirePolicyAttribute>(true).Select(x => x.Policy).ToArray(),
-            resourceBindings?.Select(binding => binding.Resolve(request)).ToArray() ?? []) { HandlerType = type };
+        var requirements = HandlerAuthorizationRequirements.Resolve(
+            metadata.HandlerType, operationPermission, out var declaredMemberPermissions);
+        if (resourceBindings is { Count: > 0 })
+            requirements = requirements with {
+                Resources = resourceBindings.Select(binding => binding.Resolve(request)).ToArray()
+            };
+
         requirements = MemberPermissionBindings.Apply(
-            requirements, type.GetCustomAttributes<RequirePermissionForAttribute>(true).Count(),
-            memberPermissionBindings, request);
+            requirements, declaredMemberPermissions, memberPermissionBindings, request);
+        if (!requirements.HasAny && !requirements.AllowAnonymous)
+            return await inner.HandleAsync(request, ct).ConfigureAwait(false);
+
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
         if (error is null)
             return await inner.HandleAsync(request, ct).ConfigureAwait(false);

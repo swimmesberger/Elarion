@@ -28,6 +28,7 @@ public sealed class ErrorContractGeneratorTests {
         Header
         + $$"""
             {{attributes}}
+            {{(attributes.Contains("Authorization.", StringComparison.Ordinal) ? "" : Anonymous)}}
             [Handler("tokens.redeem")]
             public sealed class Redeem : IHandler<Redeem.Command, Result<Redeem.Response>> {
                 public sealed record Command(string Token);
@@ -102,6 +103,7 @@ public sealed class ErrorContractGeneratorTests {
             [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class)]
             public sealed class AppPipelineAttribute : System.Attribute;
 
+            [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("orders.place")]
             public sealed class Place : IHandler<Place.Command, Result<string>> {
                 public sealed record Command(string Id) : ICommand;
@@ -109,6 +111,7 @@ public sealed class ErrorContractGeneratorTests {
                     ValueTask.FromResult<Result<string>>(request.Id);
             }
 
+            [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("orders.get")]
             public sealed class Get : IHandler<Get.Query, Result<string>> {
                 public sealed record Query(string Id) : IQuery;
@@ -117,6 +120,7 @@ public sealed class ErrorContractGeneratorTests {
             }
 
             [NoTransaction]
+            [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("orders.notify")]
             public sealed class Notify : IHandler<Notify.Command, Result<string>> {
                 public sealed record Command(string Id) : ICommand;
@@ -125,6 +129,7 @@ public sealed class ErrorContractGeneratorTests {
             }
 
             [Idempotent]
+            [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("orders.pay")]
             public sealed class Pay : IHandler<Pay.Command, Result<string>> {
                 public sealed record Command(string Id) : ICommand;
@@ -155,6 +160,7 @@ public sealed class ErrorContractGeneratorTests {
 
             namespace Sample.Errors;
 
+            [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("imports.commit")]
             public sealed class Import : IHandler<Import.Command, Result<Import.Outcome>> {
                 public sealed record Command(bool Preview = false, string? PreviewFingerprint = null) : IPreviewableRequest;
@@ -170,6 +176,7 @@ public sealed class ErrorContractGeneratorTests {
 
             // A previewable request whose response cannot carry a fingerprint gets no decorator (ELPREV001, reported
             // by the handler generator), so no preview errors either.
+            [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("imports.plain")]
             public sealed class Plain : IHandler<Plain.Command, Result<string>> {
                 public sealed record Command(bool Preview = false, string? PreviewFingerprint = null) : IPreviewableRequest;
@@ -201,6 +208,7 @@ public sealed class ErrorContractGeneratorTests {
 
             namespace Sample.Errors;
 
+            [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("imports.statement")]
             public sealed class ImportStatement : IHandler<ImportStatement.Command, Result<int>> {
                 public sealed record Command(
@@ -214,6 +222,7 @@ public sealed class ErrorContractGeneratorTests {
             }
 
             // Only the limit kinds a request declares are implied; its own declaration of a code still wins.
+            [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("imports.contacts")]
             [ProducesError(ErrorCodes.UploadNotFound, ErrorKind.Validation, typeof(string))]
             public sealed class ImportContacts : IHandler<ImportContacts.Command, Result<int>> {
@@ -224,6 +233,7 @@ public sealed class ErrorContractGeneratorTests {
             }
 
             // An uploaded file without declared limits implies nothing: its handler declares what it passes.
+            [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("imports.plain")]
             public sealed class ImportPlain : IHandler<ImportPlain.Command, Result<int>> {
                 public sealed record Command(UploadedFile File);
@@ -279,6 +289,22 @@ public sealed class ErrorContractGeneratorTests {
         var generated = Run(Handler("[Elarion.Abstractions.Authorization.RequirePermission(\"a\", \"read\")]"), out _);
 
         generated.Should().Contain("unauthorized").And.Contain("forbidden");
+    }
+
+    [Fact]
+    public void AHandlerThatDeclaresNoRequirement_ImpliesUnauthorizedAndForbidden() {
+        // ADR-0141: it requires its operation's own permission, which refuses like a declared requirement.
+        var generated = Run(Header + """
+            [Handler("tokens.redeem")]
+            public sealed class Redeem : IHandler<Redeem.Command, Result<Redeem.Response>> {
+                public sealed record Command(string Token);
+                public sealed record Response(string Name);
+                public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<Response>>(AppError.NotFound("x"));
+            }
+            """, out _);
+
+        ContractOf(generated, "tokens.redeem").Should().Equal("forbidden:Forbidden:", "unauthorized:Unauthorized:");
     }
 
     [Fact]
@@ -374,6 +400,10 @@ public sealed class ErrorContractGeneratorTests {
     // A multi-handler source for the scope tests: two modules, an assembly-wide pipeline with two decorators, and a
     // handler that overrides the pipeline. Each test fills in its own assembly, module, decorator and handler
     // declarations.
+    // The scoped handlers are anonymous so their contracts hold only what each test declares; an operation that takes
+    // its own permission (ADR-0141) also lists unauthorized and forbidden.
+    private const string Anonymous = "[Elarion.Abstractions.Authorization.AllowAnonymous]";
+
     private static string Scoped(
         string assemblyAttributes = "",
         string ordersModuleAttributes = "",
@@ -423,6 +453,7 @@ public sealed class ErrorContractGeneratorTests {
               public static class OrdersModule { }
 
               {{handlerAttributes}}
+              {{(handlerAttributes.Contains("Require", StringComparison.Ordinal) ? "" : Anonymous)}}
               [Handler("orders.get")]
               public sealed class GetOrder : IHandler<GetOrder.Query, Result<GetOrder.Response>> {
                   public sealed record Query(string Id) : IQuery;
@@ -431,6 +462,7 @@ public sealed class ErrorContractGeneratorTests {
                       ValueTask.FromResult<Result<Response>>(new Response(request.Id));
               }
 
+              [Elarion.Abstractions.Authorization.AllowAnonymous]
               [Handler("orders.place")]
               public sealed class PlaceOrder : IHandler<PlaceOrder.Command, Result<PlaceOrder.Response>> {
                   public sealed record Command(string Id) : ICommand;
@@ -440,6 +472,7 @@ public sealed class ErrorContractGeneratorTests {
               }
 
               [Sample.Scoped.BarePipeline]
+              [Elarion.Abstractions.Authorization.AllowAnonymous]
               [Handler("orders.ping")]
               public sealed class PingOrders : IHandler<PingOrders.Command, Result<PingOrders.Response>> {
                   public sealed record Command : ICommand;
@@ -453,6 +486,7 @@ public sealed class ErrorContractGeneratorTests {
               [AppModule("Billing")]
               public static class BillingModule { }
 
+              [Elarion.Abstractions.Authorization.AllowAnonymous]
               [Handler("billing.get")]
               public sealed class GetBill : IHandler<GetBill.Query, Result<GetBill.Response>> {
                   public sealed record Query(string Id) : IQuery;

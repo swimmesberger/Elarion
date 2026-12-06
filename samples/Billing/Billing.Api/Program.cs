@@ -89,10 +89,11 @@ else
 // Transport-neutral current user, filled from the authenticated principal.
 builder.Services.AddElarionCurrentUser(options => options.UserIdClaimType = "sub");
 
-// Declarative authorization: the [RequirePermission]/[RequireRole]/… attributes on handlers are enforced by
-// a generated decorator before the handler runs — the same check under JSON-RPC, MCP, and HTTP, evaluated
-// against ICurrentUser's claims with no HttpContext dependency. Registers the default ClaimsAuthorizer.
-builder.Services.AddElarionAuthorization();
+// Authorization (ADR-0141): every handler requires a signed-in caller holding the permission named like its
+// operation (clients.create, invoices.list, …) unless it declares otherwise, enforced by a generated decorator
+// before the handler runs — the same check under JSON-RPC, MCP, and HTTP, evaluated against ICurrentUser with no
+// HttpContext dependency. The host says who holds permissions: here every permission is granted to the admin role.
+builder.Services.AddElarionAuthorization(grants => grants.GrantAll("admin"));
 
 // Declarative request validation (ADR-0027): the DataAnnotations on handler request DTOs are enforced by a
 // generated, auto-attached decorator before a request reaches caching, the pipeline, or the transaction —
@@ -195,8 +196,8 @@ app.UseCors(DevCorsPolicy);
 app.UseAuthentication();
 
 // Development-only: stamp a stable dev principal so ICurrentUser resolves without an external issuer. It
-// carries the permission claims the handlers require ([RequirePermission("clients", Verbs.Read)], …) so the
-// authorization checks pass locally; a real issuer would mint these from the user's roles/scopes.
+// carries the admin role, which the grant above gives every permission, so the authorization checks pass
+// locally; a real issuer would mint the user's roles.
 if (app.Environment.IsDevelopment())
     app.Use(async (context, next) => {
         if (context.User.Identity?.IsAuthenticated != true)
@@ -204,10 +205,7 @@ if (app.Environment.IsDevelopment())
                 new ClaimsIdentity(
                     [
                         new Claim("sub", "dev-user"),
-                        new Claim("permission", "clients.read"),
-                        new Claim("permission", "clients.write"),
-                        new Claim("permission", "invoices.read"),
-                        new Claim("permission", "invoices.write")
+                        new Claim(ClaimTypes.Role, "admin")
                     ],
                     "Development"));
         await next();

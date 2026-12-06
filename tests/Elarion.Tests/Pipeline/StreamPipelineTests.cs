@@ -335,14 +335,15 @@ public sealed class StreamPipelineTests {
         using var activity = new Activity("stream").Start();
         var steps = new List<string>();
         var authorizer = new ClaimsAuthorizer(
-            new StubCurrentUser(), [], new AllowAllResourceAuthorizer(), new AuthorizationOptions(),
+            new StubCurrentUser(), [], new AllowAllResourceAuthorizer(),
+            new AuthorizationOptions().GrantAllToAuthenticated(),
             NullLogger<ClaimsAuthorizer>.Instance,
             [new DenyingGlobalRule(AppError.NotFound("Not found."))]);
         var decorator = new StreamAuthorizationDecorator<Request, int>(
             new ProbeHandler(steps),
             new StreamHandlerMetadata(typeof(ProbeHandler), typeof(Request), typeof(int)),
             authorizer,
-            requireAuthenticatedByDefault: true);
+            operationPermission: "probes.stream");
 
         var result = await decorator.HandleAsync(new Request(), TestContext.Current.CancellationToken);
 
@@ -419,7 +420,8 @@ public sealed class StreamPipelineTests {
         using var activity = new Activity("stream").Start();
         var decorator = new StreamAuthorizationDecorator<Request, int>(new ProbeHandler([]),
             new StreamHandlerMetadata(typeof(ProbeHandler), typeof(Request), typeof(int)),
-            new RecordingAuthorizer(AppError.Unauthorized("no")));
+            new RecordingAuthorizer(AppError.Unauthorized("no")),
+            "probes.stream");
 
         var result = await decorator.HandleAsync(new Request(), TestContext.Current.CancellationToken);
 

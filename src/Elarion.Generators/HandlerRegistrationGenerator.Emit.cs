@@ -176,7 +176,7 @@ public sealed partial class HandlerRegistrationGenerator {
             // first, so an unauthenticated or forbidden caller gets 401/403 instead of an invalid-params error.
             if (handler.HasAuthorization)
                 sb.AppendLine(
-                    $"        services.Add(ServiceDescriptor.KeyedSingleton<global::Elarion.Abstractions.Dispatch.IHandlerGate>(typeof({handler.RequestFqn}), new global::Elarion.Pipeline.AuthorizationGate(__handlerMetadata{(handler.RequireAuthenticatedByDefault ? ", requireAuthenticatedByDefault: true" : string.Empty)})));");
+                    $"        services.Add(ServiceDescriptor.KeyedSingleton<global::Elarion.Abstractions.Dispatch.IHandlerGate>(typeof({handler.RequestFqn}), new global::Elarion.Pipeline.AuthorizationGate(__handlerMetadata{(handler.OperationPermission is { } permission ? ", " + FormatStringLiteral(permission) : string.Empty)})));");
         }
     }
 
@@ -567,6 +567,15 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler) {
+        // A handler reached without authorization — an event consumer, an [AllowAnonymous] handler — marks its call
+        // as an application call, as the authorization decorator does for an admitted one (ADR-0141).
+        if (handler.RunsAsApplicationCall) {
+            sb.AppendLine(
+                $"                handler = new global::Elarion.Pipeline.ApplicationCallDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(handler);");
+            AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.ApplicationCallDecorator<,>", false);
+            return;
+        }
+
         if (!handler.HasAuthorization)
             return;
 
@@ -576,10 +585,10 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine("                    __handlerMetadata,");
         sb.Append(
             "                    sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>()");
-        if (handler.RequireAuthenticatedByDefault) {
+        if (handler.OperationPermission is { } operationPermission) {
             sb.Append(",");
             sb.AppendLine();
-            sb.Append("                    requireAuthenticatedByDefault: true");
+            sb.Append($"                    operationPermission: {FormatStringLiteral(operationPermission)}");
         }
 
         if (!handler.ResourceBindings.IsEmpty) {
@@ -713,6 +722,21 @@ public sealed partial class HandlerRegistrationGenerator {
     private static void AppendCacheInvalidationDecorator(StringBuilder sb, HandlerInfo handler) {
         if (handler.CacheInvalidation is null)
             return;
+
+        // The default invalidation of a command's resources (ADR-0141) attaches only when the host registers a cache.
+        if (handler.CacheInvalidation.Implicit) {
+            sb.AppendLine(
+                "                if (sp.GetService<global::Elarion.Abstractions.Caching.IHandlerCache>() is { } __cache)");
+            sb.AppendLine("                {");
+            sb.AppendLine(
+                $"                    handler = new global::Elarion.Pipeline.CacheInvalidationDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+            sb.AppendLine("                        handler,");
+            sb.AppendLine("                        __cache,");
+            sb.AppendLine($"                        new {handler.HandlerName}CacheInvalidationPolicy());");
+            AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.CacheInvalidationDecorator<,>", true);
+            sb.AppendLine("                }");
+            return;
+        }
 
         sb.AppendLine(
             $"                handler = new global::Elarion.Pipeline.CacheInvalidationDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");

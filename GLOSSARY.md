@@ -178,16 +178,36 @@ A declarative authorization condition on a handler (`[Require*]`), enforced in t
 the transport and whatever the provider.
 _Avoid_: policy (an ASP.NET host concept), guard, permission check
 
+**Operation permission**:
+The permission a handler that declares no requirement takes: an authenticated caller must hold the permission named
+like its operation (`invoices.create`). A declared requirement replaces it, `[AllowAnonymous]` removes it, and an
+event consumer does not take it.
+_Avoid_: default permission, implicit role, derived verb (`invoices.write`)
+
+**Permission grant**:
+The host's statement of who holds permissions, given to `AddElarionAuthorization` (`GrantAll("admin")`,
+`Grant(role, …)`, `GrantAllToAuthenticated()`, `GrantFromClaims()`). The default permission checker combines the
+grants with the caller's permission claims.
+_Avoid_: role mapping, permission seed (seeding writes claims to a store)
+
+**Application call**:
+Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): a handler the authorization
+check admitted, an event consumer, a scheduled job. A handler it calls in process is checked against what it declares
+only, never against its operation permission.
+_Avoid_: system call, internal call, trusted call
+
 **Resource (invalidation)**:
 What an operation reads (a query, `[Reads]`) or writes (a command, `[Writes]`), as a plain lower-case string; by default
 the operation name's prefix up to the last dot. A successful command invalidates, in the generated client, every query
-that reads a resource it writes. Not a cache tag, which names server-side cache entries.
+that reads a resource it writes, and on the server the cache entries tagged with it. It is the default cache tag of a
+`[Cacheable]` query and the default resource type of an audit record; an explicit cache tag may still name something
+else.
 _Avoid_: invalidation tag, query tag, cache key (for this)
 
 **Permission checker**:
-The one synchronous decision whether the current caller holds a permission (`IPermissionChecker`). The
-`[RequirePermission]` gate, handler code, members visible by permission and the client snapshot all ask it, so a host
-changes what a caller holds in one place.
+The one synchronous decision whether the current caller holds a permission (`IPermissionChecker`). The permission
+gate, handler code, members visible by permission and the client snapshot all ask it, so a host changes what a caller
+holds in one place; the default answers from the permission grants and the caller's permission claims.
 _Avoid_: `HasClaim` on the permission claim type, permission service
 
 **Member-scoped permission**:

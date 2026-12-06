@@ -6,7 +6,8 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// Shared discovery of <c>[RequirePermission(resource, verb)]</c>/<c>[DeclarePermission(resource, verb)]</c>/
-/// <c>[RequireRole("…")]</c> off a class or record (a handler, a client-event contract, a row-level rule), used by
+/// <c>[RequireRole("…")]</c> off a class or record (a handler, a client-event contract, a row-level rule), and of the
+/// permission an operation requires by default — its own name (ADR-0141) — used by
 /// both <see cref="ElarionManifestGenerator"/> (which records them in the assembly manifest for cross-assembly
 /// aggregation) and <see cref="PermissionCatalogGenerator"/> (which emits the runtime catalog contributions and
 /// the compile-time <c>ElarionPermissions</c> static). Keeping it in one place means the two generators can never
@@ -34,15 +35,86 @@ internal static class PermissionDiscovery {
     // Must match RequirePermissionAttribute.Separator — the resource/verb join in the composed permission string.
     public const string Separator = ".";
 
-    /// <summary>A permission as <c>(resource, verb)</c> plus the composed <c>{resource}.{verb}</c> string.</summary>
+    /// <summary>
+    /// A permission as <c>(resource, verb)</c> plus the composed <c>{resource}.{verb}</c> string. An operation name
+    /// without a dot has the resource <c>""</c> and is its own verb.
+    /// </summary>
     public sealed record PermissionValue(string Resource, string Verb, string Permission);
 
-    /// <summary>Every <c>[RequirePermission]</c> on one handler.</summary>
+    /// <summary>
+    /// Every <c>[RequirePermission]</c>/<c>[DeclarePermission]</c> on one type, or the implicit permission of one
+    /// operation (<see cref="IsImplicit"/>). <see cref="Kind"/> is the kind of the operation when the type is a
+    /// handler, which places its permissions in the catalog's <c>Queries</c> or <c>Commands</c> group; null otherwise.
+    /// </summary>
     public sealed record PermissionGuard(
         string HandlerFqn,
         string Namespace,
         EquatableArray<PermissionValue> Values,
-        LocationInfo Location);
+        LocationInfo Location,
+        OperationDefaults.Kind? Kind = null,
+        bool IsImplicit = false);
+
+    /// <summary>Composes a permission string; a resource of <c>""</c> leaves the verb alone.</summary>
+    public static string Compose(string resource, string verb) {
+        return resource.Length == 0 ? verb : resource + Separator + verb;
+    }
+
+    /// <summary>
+    /// Resolves the implicit permission of every handler candidate (<see cref="HandlerCandidates.Identify"/>) against
+    /// the current compilation, by the rule the handler registration generator enforces
+    /// (<see cref="OperationDefaults.TakesImplicitRequirement"/>): the operation's name, explicit or inferred and
+    /// prefixed with its owning module.
+    /// </summary>
+    public static EquatableArray<PermissionGuard> ResolveOperationPermissions(
+        EquatableArray<string> candidates,
+        EquatableArray<ModuleScanner.Module> modules,
+        Compilation compilation,
+        CancellationToken ct) {
+        var result = ImmutableArray.CreateBuilder<PermissionGuard>();
+        foreach (var name in candidates) {
+            ct.ThrowIfCancellationRequested();
+            if (compilation.Assembly.GetTypeByMetadataName(name) is not { IsAbstract: false, IsGenericType: false } type)
+                continue;
+
+            ITypeSymbol request;
+            bool canRefuse;
+            if (HandlerShape.FindHandlerInterface(type) is { } unary) {
+                request = unary.TypeArguments[0];
+                canRefuse = OperationDefaults.CanRefuse(unary.TypeArguments[1], compilation);
+            }
+            else if (HandlerShape.FindStreamHandlerInterface(type) is { } stream) {
+                request = stream.TypeArguments[0];
+                canRefuse = true;
+            }
+            else {
+                continue;
+            }
+
+            if (!OperationDefaults.TakesImplicitRequirement(type, request, canRefuse))
+                continue;
+
+            var ns = Namespace(type);
+            var operation = OperationDefaults.OperationName(
+                type, ModuleScanner.FindBest(ns, modules.AsImmutableArray)?.Name);
+            var value = new PermissionValue(
+                OperationDefaults.Resource(operation) ?? "", OperationDefaults.Verb(operation), operation);
+            result.Add(new PermissionGuard(
+                type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                ns,
+                ImmutableArray.Create(value),
+                LocationInfo.From(type),
+                OperationDefaults.KindOf(request),
+                IsImplicit: true));
+        }
+
+        return result.ToImmutable();
+    }
+
+    // The kind of a handler's operation, or null when the type is not a handler.
+    private static OperationDefaults.Kind? KindOf(INamedTypeSymbol type) {
+        var handler = HandlerShape.FindHandlerInterface(type) ?? HandlerShape.FindStreamHandlerInterface(type);
+        return handler is null ? null : OperationDefaults.KindOf(handler.TypeArguments[0]);
+    }
 
     /// <summary>Every <c>[RequireRole]</c> on one handler.</summary>
     public sealed record RoleGuard(
@@ -69,7 +141,8 @@ internal static class PermissionDiscovery {
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             Namespace(type),
             values.ToImmutable().ToEquatableArray(),
-            LocationInfo.From(type));
+            LocationInfo.From(type),
+            KindOf(type));
     }
 
     public static RoleGuard? ReadRoles(GeneratorAttributeSyntaxContext ctx) {

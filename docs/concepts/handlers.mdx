@@ -113,7 +113,9 @@ unit-of-work-per-message shape. Two opt-in declarations tune the hot path (ADR-0
   the framework knows its own service lifetimes and reads `[Service(Scope = …)]` declarations in the
   compilation; anything unverifiable is an error, deliberately without an escape hatch), and the pipeline
   must not attach scope-dependent features such as transactions, idempotency, authorization, validation,
-  caching, or auditing (`ELSG013`). Per-caller log enrichment is definitionally unavailable on a singleton
+  caching, or auditing (`ELSG013`). Authorization includes the operation's own permission, which every handler
+  that declares no requirement takes, so a singleton handler is `[AllowAnonymous]`
+  ([Authorization](/docs/concepts/authorization#the-default-the-operations-own-permission)). Per-caller log enrichment is definitionally unavailable on a singleton
   handler; its span and execution metric remain. `[Resilient]` composes fine.
 - `[HandlerTelemetry(HandlerTelemetryMode.None)]` — on the handler, the module class, or the assembly
   (nearest wins) — makes the generator not emit the observability decorator at all: no span, metric,

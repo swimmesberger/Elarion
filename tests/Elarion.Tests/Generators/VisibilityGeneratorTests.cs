@@ -377,6 +377,7 @@ public sealed class VisibilityGeneratorTests {
 
                                                  public sealed record ShowContact : IQuery;
 
+                                                 [RequireAuthenticated]
                                                  public sealed class ShowContactHandler : IHandler<ShowContact, Result<Contact>> {
                                                      public ValueTask<Result<Contact>> HandleAsync(ShowContact request, CancellationToken ct) =>
                                                          ValueTask.FromResult(Result<Contact>.Success(new Contact(

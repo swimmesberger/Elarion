@@ -97,6 +97,18 @@ public sealed class ModuleBootstrapperTransportTests {
         }
         """;
 
+    // The client metadata of an operation that requires its own permission (ADR-0141).
+    // The errors an operation that takes its own permission declares (ADR-0141).
+    private const string ImplicitErrors =
+        "new global::Elarion.Abstractions.ErrorContract[] { "
+        + "new global::Elarion.Abstractions.ErrorContract { Code = \"forbidden\", Kind = global::Elarion.Abstractions.ErrorKind.Forbidden }, "
+        + "new global::Elarion.Abstractions.ErrorContract { Code = \"unauthorized\", Kind = global::Elarion.Abstractions.ErrorKind.Unauthorized } }";
+
+    private static string Implicit(string operation) {
+        return "new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { RequiresAuthentication = true, "
+               + $"Permissions = new string[] {{ \"{operation}\" }} }}";
+    }
+
     private const string HostSource =
         """
         using Elarion.AspNetCore;
@@ -147,7 +159,7 @@ public sealed class ModuleBootstrapperTransportTests {
             "if (!await global::Elarion.AspNetCore.ElarionHttpEndpointBinder.TryAdmitAsync<global::Sample.Billing.GetInvoice.Query>(__context)) return;");
         // The per-module handler method maps that module's [Handler] operation onto the registry with its flags.
         generated.Should().Contain(
-            "dispatcher.Map<global::Sample.Billing.GetInvoiceRpc.Query, global::Sample.Billing.GetInvoiceRpc.Response>(\"invoices.get\", global::Elarion.Abstractions.HandlerTransports.All, errors: global::System.Array.Empty<global::Elarion.Abstractions.ErrorContract>());");
+            "dispatcher.Map<global::Sample.Billing.GetInvoiceRpc.Query, global::Sample.Billing.GetInvoiceRpc.Response>(\"invoices.get\", global::Elarion.Abstractions.HandlerTransports.All, errors: " + ImplicitErrors + ", client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { RequiresAuthentication = true, Permissions = new string[] { \"invoices.get\" } });");
 
         // Each generated endpoint is tagged with its owning module so OpenAPI groups operations by module.
         generated.Should().Contain(".WithTags(\"Billing\")");
@@ -275,8 +287,8 @@ public sealed class ModuleBootstrapperTransportTests {
     [Fact]
     public void Bootstrapper_RegistersClientMetadataThroughTheManifest() {
         // What a client may know before calling — evaluable requirements, a server-only flag and [ClientTag] hints —
-        // is read off the handler (base types included), with the authentication a module's
-        // [ElarionAuthorizationDefaults] requires merged in, and survives the manifest round-trip.
+        // is read off the handler (base types included), with the permission an operation requires by default
+        // (its name, ADR-0141) merged in, and survives the manifest round-trip.
         const string modulesSource =
             """
             using System.Threading;
@@ -287,7 +299,6 @@ public sealed class ModuleBootstrapperTransportTests {
 
             namespace Sample.Ledger {
                 [AppModule("Ledger")]
-                [ElarionAuthorizationDefaults]
                 public static class LedgerModule { }
 
                 public sealed record Command;
@@ -346,15 +357,14 @@ public sealed class ModuleBootstrapperTransportTests {
             $"\"ledger.import\", global::Elarion.Abstractions.HandlerTransports.All, errors: ");
         generated.Should().Contain(
             $"client: {metadata} {{ RequiresAuthentication = true, Permissions = new string[] {{ \"ledger.import\", \"ledger.write\" }}, HasServerChecks = true, Tags = new global::System.Collections.Generic.Dictionary<string, string> {{ [\"timeout\"] = \"180s\", [\"viewAs\"] = \"refused\" }} }});");
-        // [AllowAnonymous] wins over the module default and drops every requirement; tags stay.
+        // [AllowAnonymous] drops every requirement, the operation's own included; tags stay.
         generated.Should().Contain(
             $"client: {metadata} {{ AllowAnonymous = true, Tags = new global::System.Collections.Generic.Dictionary<string, string> {{ [\"cache\"] = \"short\" }} }});");
-        // No declaration of its own: the module's [ElarionAuthorizationDefaults] still requires a signed-in caller.
-        generated.Should().Contain($"\"ledger.summary\"");
-        generated.Should().Contain($"client: {metadata} {{ RequiresAuthentication = true }});");
-        // Nothing to say about an unguarded handler outside any default: the registration is unchanged.
+        // No declaration of its own: the operation requires a signed-in caller holding its own permission.
         generated.Should().Contain(
-            "(\"open.ping\", global::Elarion.Abstractions.HandlerTransports.All, errors: global::System.Array.Empty<global::Elarion.Abstractions.ErrorContract>());");
+            $"(\"ledger.summary\", global::Elarion.Abstractions.HandlerTransports.All, errors: {ImplicitErrors}, client: {Implicit("ledger.summary")});");
+        generated.Should().Contain(
+            $"(\"open.ping\", global::Elarion.Abstractions.HandlerTransports.All, errors: {ImplicitErrors}, client: {Implicit("open.ping")});");
 
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -363,8 +373,8 @@ public sealed class ModuleBootstrapperTransportTests {
 
     [Fact]
     public void Bootstrapper_RegistersClientMetadataForHostCompilationHandlers() {
-        // The single-project layout resolves the assembly's [ElarionAuthorizationDefaults] from the current
-        // compilation, the same way the registration generator attaches the authorization decorator.
+        // The single-project layout resolves the operation's own permission from the current compilation, the same
+        // way the registration generator passes it to the authorization decorator.
         const string hostSource =
             """
             using System.Threading;
@@ -375,7 +385,6 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.AspNetCore;
 
             [assembly: GenerateModuleBootstrapper]
-            [assembly: ElarionAuthorizationDefaults]
 
             namespace Host.App {
                 [AppModule("App")]
@@ -407,7 +416,7 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain(
             $"client: {metadata} {{ RequiresAuthentication = true, Roles = new string[] {{ \"Clerk\" }} }});");
         generated.Should().Contain(
-            $"(\"things.count\", global::Elarion.Abstractions.HandlerTransports.All, errors: global::System.Array.Empty<global::Elarion.Abstractions.ErrorContract>(), client: {metadata} {{ RequiresAuthentication = true }});");
+            $"(\"things.count\", global::Elarion.Abstractions.HandlerTransports.All, errors: {ImplicitErrors}, client: {Implicit("things.count")});");
 
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -1125,9 +1134,9 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain("MapAppHttp(__elarionEndpoints);");
         generated.Should().Contain("app.MapGet(\"things/{id}\",");
         generated.Should().Contain(
-            "dispatcher.Map<global::Host.App.GetThing.Query, global::Host.App.GetThing.Response>(\"app.getThing\", global::Elarion.Abstractions.HandlerTransports.All, errors: global::System.Array.Empty<global::Elarion.Abstractions.ErrorContract>());");
+            "dispatcher.Map<global::Host.App.GetThing.Query, global::Host.App.GetThing.Response>(\"app.getThing\", global::Elarion.Abstractions.HandlerTransports.All, errors: " + ImplicitErrors + ", client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { RequiresAuthentication = true, Permissions = new string[] { \"app.getThing\" } });");
         generated.Should().Contain(
-            "dispatcher.Map<global::Host.App.ArchiveThing.Command, global::Host.App.ArchiveThing.Response>(\"things.archive\", global::Elarion.Abstractions.HandlerTransports.Mcp, errors: global::System.Array.Empty<global::Elarion.Abstractions.ErrorContract>());");
+            "dispatcher.Map<global::Host.App.ArchiveThing.Command, global::Host.App.ArchiveThing.Response>(\"things.archive\", global::Elarion.Abstractions.HandlerTransports.Mcp, errors: " + ImplicitErrors + ", client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { RequiresAuthentication = true, Permissions = new string[] { \"things.archive\" } });");
         generated.Should().Contain("GetAppMcpMetadata()");
 
         // Feature-module gating applies to host-compilation handlers exactly like referenced ones.
@@ -1201,13 +1210,17 @@ public sealed class ModuleBootstrapperTransportTests {
             "dispatcher.Map<global::Host.App.GetThing.Query, global::Host.App.GetThing.Response>(\"things.get\", "
             + "global::Elarion.Abstractions.HandlerTransports.All, errors: "
             + $"new {contract}[] {{ new {contract} {{ Code = \"business_rule\", Kind = {kind}.BusinessRule }}, "
-            + $"new {contract} {{ Code = \"not_found\", Kind = {kind}.NotFound }} }});");
+            + $"new {contract} {{ Code = \"forbidden\", Kind = {kind}.Forbidden }}, "
+            + $"new {contract} {{ Code = \"not_found\", Kind = {kind}.NotFound }}, "
+            + $"new {contract} {{ Code = \"unauthorized\", Kind = {kind}.Unauthorized }} }}, client: {Implicit("things.get")});");
         generated.Should().Contain(
             "dispatcher.Map<global::Host.App.ArchiveThing.Command, global::Host.App.ArchiveThing.Response>(\"things.archive\", "
             + "global::Elarion.Abstractions.HandlerTransports.All, errors: "
             + $"new {contract}[] {{ new {contract} {{ Code = \"business_rule\", Kind = {kind}.BusinessRule }}, "
             + $"new {contract} {{ Code = \"conflict\", Kind = {kind}.Conflict, DataType = typeof(global::Host.App.ConstraintProblem) }}, "
-            + $"new {contract} {{ Code = \"not_found\", Kind = {kind}.NotFound }} }});");
+            + $"new {contract} {{ Code = \"forbidden\", Kind = {kind}.Forbidden }}, "
+            + $"new {contract} {{ Code = \"not_found\", Kind = {kind}.NotFound }}, "
+            + $"new {contract} {{ Code = \"unauthorized\", Kind = {kind}.Unauthorized }} }}, client: {Implicit("things.archive")});");
 
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)

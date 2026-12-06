@@ -6,6 +6,7 @@ using Microsoft.Extensions.Primitives;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Abstractions.Substitution;
+using Elarion.Pipeline;
 
 namespace Elarion.Scheduling;
 
@@ -1154,6 +1155,9 @@ public sealed class InMemoryScheduler(
 
         SchedulerTelemetry.ActiveJobRuns.Add(1, CreateTags(descriptor, "active"));
         try {
+            // A job runs on behalf of the application (ADR-0141): a handler it calls in process is checked against
+            // the requirements that handler declares, not against the implicit one of an entering caller.
+            using var applicationCall = ApplicationCall.Begin();
             await using var scope = scopeFactory.CreateAsyncScope();
             var context = new InMemoryScheduledJobContext(
                 item.RunId,

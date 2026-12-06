@@ -5,25 +5,22 @@ using Billing.Application.Modules.Clients.Services;
 using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
-using Elarion.Abstractions.Authorization;
-using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
-/// <summary>Creates a client. <c>[RequirePermission]</c> requires the <c>clients.write</c> permission before
-/// the handler runs. The DataAnnotations on <see cref="Command"/> auto-attach the framework validation
-/// decorator (ADR-0027) ahead of the default pipeline (logging → transaction), so a bad request never opens a
-/// transaction. The handler scopes the row to the current user, invalidates the clients cache on success, and
-/// is exposed over JSON-RPC and as an MCP tool. The <c>[Description]</c> attributes flow through to the MCP
-/// tool surface. <c>[ProducesError]</c> declares the duplicate-email conflict, so the generated client types it.</summary>
+/// <summary>Creates a client. The operation is <c>clients.create</c>, so its resource is <c>clients</c> and,
+/// with nothing declared (ADR-0141), the caller needs the <c>clients.create</c> permission, a success invalidates
+/// the cache of <c>clients</c>, and the audit record names <c>clients</c>. The DataAnnotations on
+/// <see cref="Command"/> auto-attach the framework validation decorator (ADR-0027) ahead of the default pipeline
+/// (logging → transaction), so a bad request never opens a transaction. The handler scopes the row to the current
+/// user and is exposed over JSON-RPC and as an MCP tool. The <c>[Description]</c> attributes flow through to the
+/// MCP tool surface. <c>[ProducesError]</c> declares the duplicate-email conflict, so the generated client types it.</summary>
 [Handler("clients.create")]
 [ProducesError(ErrorKind.Conflict)]
 [HttpEndpoint("clients")]
-[RequirePermission("clients", Verbs.Write)]
-[CacheInvalidate("clients")]
-[Auditable] // framework audit trail (ADR-0045): one compliance record per invocation; SetResource below pins the resource
+[Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the clients resource
 [Description("Creates a new client for the current account.")]
 public sealed class CreateClient(
     BillingDbContext db,
@@ -65,11 +62,11 @@ public sealed class CreateClient(
         db.Clients.Add(client);
         await db.SaveChangesAsync(ct);
 
-        // The framework audit trail captured this whole invocation automatically ([Auditable] above);
-        // SetResource just pins WHICH client, so the compliance record is queryable by resource. The record
-        // commits atomically with the transaction, and [Audited] on Client adds the created row's snapshot.
-        // The resource type is the same "clients" vocabulary as [RequirePermission("clients", …)] above.
-        audit.SetResource("clients", client.Id.ToString());
+        // The framework audit trail captured this whole invocation automatically ([Auditable] above), under the
+        // operation's resource, clients; SetResourceId pins WHICH client, so the compliance record is queryable by
+        // resource. The record commits atomically with the transaction, and [Audited] on Client adds the created
+        // row's snapshot.
+        audit.SetResourceId(client.Id.ToString());
 
         return new Response(client.Id, client.Number);
     }

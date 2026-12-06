@@ -7,8 +7,6 @@ using Billing.Application.Modules.Invoicing.Jobs;
 using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
-using Elarion.Abstractions.Authorization;
-using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Scheduling;
@@ -17,15 +15,14 @@ using Microsoft.EntityFrameworkCore;
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
 /// <summary>Persists a <c>Draft</c> invoice and enqueues the send job in deferred-retry mode, returning
-/// the stable <c>JobId</c> so the caller can poll progress. Requires the <c>invoices.write</c> permission.
+/// the stable <c>JobId</c> so the caller can poll progress. Requires the <c>invoices.create</c> permission and
+/// invalidates the cache of <c>invoices</c>, both by default (ADR-0141).
 /// The <see cref="InvoiceCreated"/> integration event is recorded in the same unit of work — it commits
 /// with the invoice, or not at all. <c>[ProducesError]</c> declares the credit-limit refusal that Core's
 /// account-standing contract returns; the assembly-wide <c>not_found</c> default covers the unknown client.</summary>
 [Handler("invoices.create")]
 [ProducesError(ErrorKind.BusinessRule)]
-[RequirePermission("invoices", Verbs.Write)]
-[CacheInvalidate("invoices")]
-[Auditable] // framework audit trail (ADR-0045): one compliance record per invocation; SetResource below pins the resource
+[Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the invoices resource
 [Description("Creates a draft invoice and sends it to the client in the background.")]
 public sealed class CreateInvoice(
     BillingDbContext db,
@@ -97,8 +94,8 @@ public sealed class CreateInvoice(
             },
             ct);
 
-        // Same "invoices" resource vocabulary as [RequirePermission("invoices", …)] above, so auth and audit agree.
-        audit.SetResource("invoices", invoice.Id.ToString());
+        // The record already names the operation's resource, invoices; this pins which invoice.
+        audit.SetResourceId(invoice.Id.ToString());
         return new Response(invoice.Id, invoice.Number, handle.JobId);
     }
 }

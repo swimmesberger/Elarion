@@ -14,7 +14,8 @@ namespace Elarion.Abstractions.Auditing;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Auditable(Resource = "property")]
+/// [Handler("properties.update")]
+/// [Auditable]   // records the resource "properties", the prefix of the operation's name; Resource names another
 /// public sealed class UpdatePropertyHandler : IHandler&lt;UpdatePropertyCommand, Result&lt;PropertyResponse&gt;&gt; { … }
 /// </code>
 /// </example>
@@ -27,8 +28,9 @@ public sealed class AuditableAttribute : Attribute {
     public bool Enabled { get; init; } = true;
 
     /// <summary>
-    /// The resource type recorded when the handler does not set one at runtime via
-    /// <see cref="IAuditScope.SetResource"/> (e.g. <c>"property"</c>). Optional.
+    /// The resource type recorded when the handler does not set one at runtime via <see cref="IAuditScope.SetResource"/>
+    /// (e.g. <c>"property"</c>). Optional: without it the record names the operation's resource, the prefix of its name
+    /// up to the last dot (<c>invoices.create</c> records <c>invoices</c>; ADR-0141).
     /// </summary>
     public string? Resource { get; init; }
 }

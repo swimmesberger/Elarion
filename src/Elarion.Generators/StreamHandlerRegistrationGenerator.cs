@@ -20,9 +20,6 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
     private const string Trigger = "Elarion.Abstractions.GenerateModuleHandlersAttribute";
     private const string ValidationExtensions = "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
 
-    private const string AuthorizationDefaults =
-        "Elarion.Abstractions.Authorization.ElarionAuthorizationDefaultsAttribute";
-
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
         var candidates = context.SyntaxProvider.CreateSyntaxProvider(
@@ -98,7 +95,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                     .Select(static binding => new ResourceBinding(binding.ResourceTypeFqn, binding.Operation,
                         binding.IdPath, binding.ResourceTypeName, binding.DenyAsNotFound))
                     .ToImmutableArray().ToEquatableArray();
-            var hasAuthorization = ParseAuthorization(type, compilation, modules, out var requireAuthenticatedByDefault);
+            var hasAuthorization = ParseAuthorization(type, request, modules, out var operationPermission);
             var memberPermissions = hasAuthorization
                 ? HandlerRegistrationGenerator.ReadMemberPermissions(type, request, compilation, rootNamespace,
                     diagnostics)
@@ -108,7 +105,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                 request.ToDisplayString(format), item.ToDisplayString(format),
                 ParseDecorators(type, request, item, compilation, maps, format, diagnostics),
                 hasAuthorization,
-                requireAuthenticatedByDefault,
+                operationPermission,
                 resources,
                 memberPermissions,
                 ParseFeatureGates(type, diagnostics),
@@ -138,50 +135,27 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         return resources;
     }
 
-    private static bool ResolveAuthDefault(INamedTypeSymbol type, Compilation compilation,
-        EquatableArray<ModuleScanner.Module> modules) {
-        if (HasAttribute(type, "Elarion.Abstractions.Authorization.AllowAnonymousAttribute")) return false;
-        var attribute = compilation.GetTypeByMetadataName(AuthorizationDefaults);
-        if (attribute is null) return false;
-        AttributeData? selected = null;
-        var best = -1;
-        foreach (var module in modules) {
-            if (!ModuleScanner.Contains(module, type.ContainingNamespace.ToDisplayString()) ||
-                module.Namespace.Length <= best) continue;
-            if (ModuleScanner.ResolveType(compilation, module) is { } symbol) {
-                var found = symbol.GetAttributes()
-                    .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, attribute));
-                if (found is not null) {
-                    selected = found;
-                    best = module.Namespace.Length;
-                }
-            }
-        }
-
-        selected ??= compilation.Assembly.GetAttributes()
-            .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, attribute));
-        return selected?.NamedArguments.FirstOrDefault(p => p.Key == "RequireAuthenticated").Value.Value as bool? ??
-               true;
-    }
-
-    // Keep the attachment decision aligned with the unary ParseAuthorization path. In particular,
-    // AllowAnonymous is inherited and wins over both inherited explicit requirements and module/assembly defaults;
-    // emitting the decorator in that case would needlessly require IAuthorizer from DI for a public stream.
-    private static bool ParseAuthorization(INamedTypeSymbol type, Compilation compilation,
-        EquatableArray<ModuleScanner.Module> modules, out bool requireAuthenticatedByDefault) {
-        var allowAnonymous = HasAttribute(type, "Elarion.Abstractions.Authorization.AllowAnonymousAttribute");
-        requireAuthenticatedByDefault = !allowAnonymous && ResolveAuthDefault(type, compilation, modules);
-        if (allowAnonymous)
+    // Keep the attachment decision aligned with the unary ParseAuthorization path (ADR-0141): AllowAnonymous is
+    // inherited and wins; a stream that declares no caller requirement takes the implicit one, the permission named
+    // like its operation. A stream always responds with a Result, so it can always refuse a call.
+    private static bool ParseAuthorization(INamedTypeSymbol type, ITypeSymbol request,
+        EquatableArray<ModuleScanner.Module> modules, out string? operationPermission) {
+        operationPermission = null;
+        if (OperationDefaults.IsAnonymous(type))
             return false;
 
-        return HasAttribute(type,
-                   "Elarion.Abstractions.Authorization.RequirePermissionAttribute",
-                   "Elarion.Abstractions.Authorization.RequireRoleAttribute",
-                   "Elarion.Abstractions.Authorization.RequireClaimAttribute",
-                   "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
-                   "Elarion.Abstractions.Authorization.RequireResourceAttribute",
-                   MemberPermissionDiscovery.AttributeMetadataName) ||
-               requireAuthenticatedByDefault;
+        if (OperationDefaults.TakesImplicitRequirement(type, request, canRefuse: true))
+            operationPermission = OperationDefaults.OperationName(
+                type, ModuleScanner.FindBest(type.ContainingNamespace.ToDisplayString(), modules.AsImmutableArray)?.Name);
+
+        return operationPermission is not null || HasAttribute(type,
+            "Elarion.Abstractions.Authorization.RequirePermissionAttribute",
+            "Elarion.Abstractions.Authorization.RequireRoleAttribute",
+            "Elarion.Abstractions.Authorization.RequireClaimAttribute",
+            "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
+            "Elarion.Abstractions.Authorization.RequireResourceAttribute",
+            OperationDefaults.RequireAuthenticatedAttribute,
+            MemberPermissionDiscovery.AttributeMetadataName);
     }
 
     // The leveled [HandlerTelemetry] resolution (ADR-0066), aligned with the unary generator: the stream
@@ -472,7 +446,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
 
         if (handler.HasAuthorization) {
             sb.AppendLine(
-                $"        handler = new global::Elarion.Pipeline.StreamAuthorizationDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata, sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>(), {handler.RequireAuthenticatedByDefault.ToString().ToLowerInvariant()}, new global::Elarion.Abstractions.Authorization.ResourceRequirementBinding<{handler.RequestFqn}>[] {{");
+                $"        handler = new global::Elarion.Pipeline.StreamAuthorizationDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata, sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>(), {(handler.OperationPermission is { } permission ? HandlerRegistrationGenerator.FormatStringLiteral(permission) : "null")}, new global::Elarion.Abstractions.Authorization.ResourceRequirementBinding<{handler.RequestFqn}>[] {{");
             foreach (var resource in handler.Resources)
                 sb.AppendLine(
                     $"            new(typeof({resource.ResourceTypeFqn}), new global::Elarion.Abstractions.Authorization.ResourceOperation({HandlerRegistrationGenerator.FormatStringLiteral(resource.Operation)}), static request => request.{resource.IdPath}, {(resource.ResourceTypeName is null ? "null" : HandlerRegistrationGenerator.FormatStringLiteral(resource.ResourceTypeName))}{(resource.DenyAsNotFound ? $", {HandlerRegistrationGenerator.ResourceDenialNotFoundFqn}" : string.Empty)}),");
@@ -553,7 +527,8 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         string ItemFqn,
         EquatableArray<Decorator> Decorators,
         bool HasAuthorization,
-        bool RequireAuthenticatedByDefault,
+        // The operation's name when the stream takes the implicit requirement (ADR-0141); null otherwise.
+        string? OperationPermission,
         EquatableArray<ResourceBinding> Resources,
         EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions,
         bool HasFeature,

@@ -35,20 +35,12 @@ namespace Elarion.Abstractions.Authorization;
 /// that does not declare itself allowed in some session mode, failing closed on an undeclared one.
 /// </para>
 /// <para>
-/// <b>A rule only runs where the authorization decorator is attached.</b> The decorator is attached at compile
-/// time by the handler-registration generator, and only for handlers that carry a <c>[Require*]</c> attribute or
-/// that are in scope of <c>[ElarionAuthorizationDefaults]</c>. A host that wants broad coverage therefore pairs
-/// the rule with an assembly-level default:
-/// </para>
-/// <code>
-/// [assembly: ElarionAuthorizationDefaults]
-/// </code>
-/// <para>
-/// That covers every handler <b>except event-consumer handlers</b> (a handler whose request implements
-/// <c>IDomainEvent</c>/<c>IIntegrationEvent</c>): the generator deliberately skips <i>implicit</i>
-/// default-driven attachment for those, because consumers are dispatched on a delivery scope with no
-/// authenticated user. A consumer that carries an <b>explicit</b> <c>[Require*]</c> does get the decorator, and is
-/// then rejected as unauthenticated on that scope — before any rule is consulted.
+/// <b>A rule runs where a caller enters the application.</b> Every operation is authorized — by its declared
+/// requirements, or by the implicit one (an authenticated caller holding the operation's permission, ADR-0141) — so a
+/// rule covers every handler except three: an <c>[AllowAnonymous]</c> handler, an <b>event consumer</b> (a handler
+/// whose request implements <c>IDomainEvent</c>/<c>IIntegrationEvent</c>, which acts on behalf of the application),
+/// and a handler another handler, consumer or job calls in process without declaring a requirement of its own (the
+/// call that entered was already authorized, rules included).
 /// </para>
 /// </remarks>
 /// <example>

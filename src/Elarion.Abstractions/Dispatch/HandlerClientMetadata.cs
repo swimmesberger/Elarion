@@ -20,12 +20,15 @@ public sealed record HandlerClientMetadata {
     public bool AllowAnonymous { get; init; }
 
     /// <summary>
-    /// The caller must be authenticated — because the handler declares a requirement or an
-    /// <c>[ElarionAuthorizationDefaults]</c> in its scope requires it.
+    /// The caller must be authenticated: true for every operation that is not <c>[AllowAnonymous]</c>, since an
+    /// operation without a declaration requires its own permission (ADR-0141).
     /// </summary>
     public bool RequiresAuthentication { get; init; }
 
-    /// <summary>The permissions the handler requires, all of them (<c>[RequirePermission]</c>), in ordinal order.</summary>
+    /// <summary>
+    /// The permissions the handler requires, all of them (<c>[RequirePermission]</c>, or the operation's own name when it
+    /// declares no requirement), in ordinal order.
+    /// </summary>
     public IReadOnlyList<string> Permissions { get; init; } = [];
 
     /// <summary>The roles the handler requires, all of them (<c>[RequireRole]</c>), in ordinal order.</summary>

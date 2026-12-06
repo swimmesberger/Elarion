@@ -244,7 +244,6 @@ using Billing.Application.Modules.Invoicing.Events;
 using Billing.Application.Modules.Invoicing.Jobs;
 using Billing.Application.Persistence;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Scheduling;
@@ -252,8 +251,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
-[Handler("invoices.create")]
-[CacheInvalidate("invoices")]
+[Handler("invoices.create")]   // a command on invoices: a success evicts the "invoices" cache
 [Description("Creates a draft invoice and sends it to the client in the background.")]
 public sealed class CreateInvoice(
     BillingDbContext db,
@@ -396,7 +394,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
-[Cacheable("invoices", DurationSeconds = 30)]
+[Cacheable(DurationSeconds = 30)]   // tagged "invoices", the operation's resource
 [Handler("invoices.list")]
 public sealed class ListInvoices(BillingDbContext db, ICurrentUser user)
     : IHandler<ListInvoices.Query, Result<ListInvoices.Response>> {

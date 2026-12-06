@@ -5,7 +5,7 @@ namespace Elarion.Authorization;
 /// <summary>
 /// The default <see cref="IPermissionCatalog"/>: aggregates every <see cref="PermissionCatalogModule"/> the
 /// generators register (one per enabled module, across all assemblies) into the deduplicated, ordinally sorted
-/// permission and role sets plus the per-resource and per-verb groupings. Computed once from the injected
+/// permission and role sets plus the per-resource, per-verb and query/command groupings. Computed once from the injected
 /// contributions, so it reflects exactly the enabled modules wired into the container.
 /// </summary>
 internal sealed class PermissionCatalog : IPermissionCatalog {
@@ -21,6 +21,8 @@ internal sealed class PermissionCatalog : IPermissionCatalog {
         Roles = Distinct(Modules.SelectMany(module => module.Roles));
         ByResource = Group(entries, entry => entry.Resource);
         ByVerb = Group(entries, entry => entry.Verb);
+        Queries = Distinct(Modules.SelectMany(module => module.Queries));
+        Commands = Distinct(Modules.SelectMany(module => module.Commands));
     }
 
     public IReadOnlyList<string> Permissions { get; }
@@ -30,6 +32,10 @@ internal sealed class PermissionCatalog : IPermissionCatalog {
     public IReadOnlyDictionary<string, IReadOnlyList<string>> ByResource { get; }
 
     public IReadOnlyDictionary<string, IReadOnlyList<string>> ByVerb { get; }
+
+    public IReadOnlyList<string> Queries { get; }
+
+    public IReadOnlyList<string> Commands { get; }
 
     public IReadOnlyList<PermissionCatalogModule> Modules { get; }
 

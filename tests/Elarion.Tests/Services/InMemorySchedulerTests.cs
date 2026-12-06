@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Scheduling;
+using Elarion.Pipeline;
 using Elarion.Resilience;
 using Elarion.Scheduling;
 using Xunit;
@@ -43,6 +44,26 @@ public sealed class InMemorySchedulerTests {
         await hostedService.StopAsync(cts.Token);
 
         observed.Should().Be("queued");
+    }
+
+    [Fact]
+    public async Task AJob_RunsAsAnApplicationCall() {
+        // ADR-0141: a job acts on behalf of the application, so a handler it calls in process skips the implicit
+        // requirement of an entering caller (a declared requirement still applies).
+        using var cts = new CancellationTokenSource(WaitTimeout);
+        await using var provider = CreateProvider(new FakeTimeProvider());
+        var hostedService = provider.GetRequiredService<IHostedService>();
+        await hostedService.StartAsync(cts.Token);
+        var recorder = provider.GetRequiredService<SchedulerRecorder>();
+
+        await provider.GetRequiredService<IJobScheduler>().EnqueueAsync<TestRuntimeJob, TestPayload>(
+            new TestPayload { Value = "application" },
+            cts.Token);
+        await recorder.WaitAsync(cts.Token);
+        await hostedService.StopAsync(cts.Token);
+
+        recorder.RanAsApplicationCall.Should().BeTrue();
+        ApplicationCall.IsActive.Should().BeFalse();
     }
 
     [Fact]
@@ -1440,6 +1461,8 @@ public sealed class InMemorySchedulerTests {
 
         public bool HasObserved => _completion.Task.IsCompleted;
 
+        public bool RanAsApplicationCall { get; set; }
+
         public void Record(string value) {
             _completion.TrySetResult(value);
         }
@@ -1457,6 +1480,7 @@ public sealed class InMemorySchedulerTests {
     [ScheduledJob("test.runtime")]
     private sealed class TestRuntimeJob(SchedulerRecorder recorder) : IScheduledJob<TestPayload> {
         public ValueTask ExecuteAsync(TestPayload payload, IScheduledJobContext context, CancellationToken ct) {
+            recorder.RanAsApplicationCall = ApplicationCall.IsActive;
             recorder.Record(payload.Value);
             return ValueTask.CompletedTask;
         }

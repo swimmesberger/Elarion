@@ -100,10 +100,14 @@ internal static class RpcMethodEmission {
         bool HasServerChecks,
         EquatableArray<ClientTag> Tags,
         // [RequirePermissionFor], in declaration order (ADR-0121).
-        EquatableArray<ClientMemberPermission> MemberPermissions = default) {
+        EquatableArray<ClientMemberPermission> MemberPermissions = default,
+        // The operation requires the permission named like it (ADR-0141), which ClientRequirementScopes adds to
+        // Permissions once it knows the resolved name; a model leaving that stage, or decoded from a manifest, has it
+        // resolved and this flag cleared.
+        bool TakesOperationPermission = false) {
         public bool IsEmpty =>
             !AllowAnonymous && !RequiresAuthentication && Permissions.IsEmpty && Roles.IsEmpty && !HasServerChecks
-            && Tags.IsEmpty && MemberPermissions.IsEmpty;
+            && Tags.IsEmpty && MemberPermissions.IsEmpty && !TakesOperationPermission;
     }
 
     /// <summary>
@@ -233,10 +237,11 @@ internal static class RpcMethodEmission {
     };
 
     /// <summary>
-    /// Reads the client metadata a handler declares itself (its own and its base types' attributes, which are all
-    /// <c>Inherited = true</c>, matching the runtime authorization decorator). Authentication required by an
-    /// <c>[ElarionAuthorizationDefaults]</c> in scope is merged in a second stage (<see cref="ClientRequirementScopes"/>),
-    /// which also resolves the catalog references of member-scoped permissions.
+    /// Reads the client metadata of a handler (its own and its base types' attributes, which are all
+    /// <c>Inherited = true</c>, matching the runtime authorization decorator), with the operation's implicit
+    /// requirement when it takes one (ADR-0141): an authenticated caller holding the permission named like the
+    /// operation. That permission is added in a second stage (<see cref="ClientRequirementScopes"/>), which knows the
+    /// resolved name of an inferred operation and also resolves the catalog references of member-scoped permissions.
     /// </summary>
     public static ClientMetadata ReadClientMetadata(INamedTypeSymbol type, ITypeSymbol requestType, Compilation compilation) {
         var allowAnonymous = false;
@@ -289,14 +294,18 @@ internal static class RpcMethodEmission {
         var memberPermissions = MemberPermissionDiscovery.Read(type, requestType, compilation, null)
             .Select(static requirement => new ClientMemberPermission(requirement.Member, requirement.Values, requirement.AnyOf))
             .ToEquatableArray();
+        // A [Handler] responds with Result<T>, so it can always refuse a call.
+        var takesOperationPermission = OperationDefaults.TakesImplicitRequirement(type, requestType, canRefuse: true);
         return new ClientMetadata(
             false,
-            permissions.Count > 0 || roles.Count > 0 || hasServerChecks || !memberPermissions.IsEmpty,
+            takesOperationPermission || permissions.Count > 0 || roles.Count > 0 || hasServerChecks
+            || !memberPermissions.IsEmpty || OperationDefaults.DeclaresCallerRequirement(type),
             permissions.ToEquatableArray(),
             roles.ToEquatableArray(),
             hasServerChecks,
             sortedTags,
-            memberPermissions);
+            memberPermissions,
+            takesOperationPermission);
     }
 
     private static string ErrorsExpression(Model entry) {
@@ -446,7 +455,7 @@ internal static class RpcMethodEmission {
     /// query reads, anything else writes; the other one is reported (<see cref="ResourceDeclarationOnWrongKind"/>)
     /// and ignored.
     /// </summary>
-    private static ResourceDeclaration ReadResources(
+    internal static ResourceDeclaration ReadResources(
         INamedTypeSymbol type, ITypeSymbol requestType, Action<DiagnosticInfo>? report) {
         var isQuery = requestType is INamedTypeSymbol named && HandlerShape.Implements(named, "Elarion.Abstractions.IQuery");
         var expected = isQuery ? ReadsAttributeMetadataName : WritesAttributeMetadataName;

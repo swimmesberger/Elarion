@@ -43,6 +43,50 @@ public sealed class ElarionManifestGeneratorTests {
     }
 
     [Fact]
+    public void Manifest_PublishesTheOperationsOwnPermission_WithItsKind() {
+        // ADR-0141: the implicit permission of a handler that declares none reaches consuming assemblies' catalogs,
+        // marked q(uery) or c(ommand) so their Queries/Commands groups include it; an anonymous handler publishes none.
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Authorization;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Manifest;
+
+            [AppModule("Invoicing")]
+            public static class InvoicingModule { }
+
+            public sealed record ListInvoicesQuery : IQuery;
+            public sealed record CreateInvoiceCommand : ICommand;
+            public sealed record PingQuery : IQuery;
+
+            public sealed class ListInvoices : IHandler<ListInvoicesQuery, Result<int>> {
+                public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) => default;
+            }
+
+            [Handler("invoices.create")]
+            public sealed class CreateInvoice : IHandler<CreateInvoiceCommand, Result<int>> {
+                public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
+            }
+
+            [AllowAnonymous]
+            public sealed class Ping : IHandler<PingQuery, Result<int>> {
+                public ValueTask<Result<int>> HandleAsync(PingQuery request, CancellationToken ct) => default;
+            }
+            """;
+
+        var generated = RunGenerator(source, out _);
+
+        generated.Should().Contain("\"Elarion.Manifest.Permission.v1\", \"15:Sample.Manifest8:invoices6:create1:c\"");
+        generated.Should()
+            .Contain("\"Elarion.Manifest.Permission.v1\", \"15:Sample.Manifest9:invoicing12:listInvoices1:q\"");
+        generated.Should().NotContain(":ping");
+    }
+
+    [Fact]
     public void Manifest_WarnsWhenMcpHandlerIsAppliedToJsonRpcOnlyHandler() {
         const string source =
             """

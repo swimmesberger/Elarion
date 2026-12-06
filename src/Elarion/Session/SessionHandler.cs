@@ -77,7 +77,7 @@ public sealed class SessionHandler(
     }
 
     // The claims first (the shape every host had before the checker existed), then the catalog permissions the checker
-    // grants beyond them; with the default checker the second part adds nothing.
+    // grants beyond them: the host's grants (ADR-0141), or whatever a replacement checker decides.
     private string[] HeldPermissions(string permissionClaimType) {
         var claims = currentUser.GetClaimValues(permissionClaimType);
         if (permissionChecker is null || permissionCatalog is null || !currentUser.IsAuthenticated) return [.. claims];

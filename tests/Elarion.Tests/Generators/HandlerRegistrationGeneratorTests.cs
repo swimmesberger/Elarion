@@ -170,6 +170,7 @@ public sealed class HandlerRegistrationGeneratorTests {
         var result = RunSingletonSource(
             """
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(TimeProvider clock) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
                         ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse(clock.GetUtcNow().ToString())));
@@ -197,6 +198,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 public sealed class PricingService : IPricingService { }
 
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IPricingService pricing) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
                         ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
@@ -213,6 +215,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 public interface IMysteryService { }
 
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IMysteryService mystery) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
                         ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
@@ -227,6 +230,7 @@ public sealed class HandlerRegistrationGeneratorTests {
         var result = RunSingletonSource(
             """
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 [Elarion.Abstractions.Caching.Cacheable("sample:ping")]
                 public sealed class Ping : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
@@ -247,6 +251,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 public sealed class PricingService : IPricingService { }
 
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IPricingService pricing, TimeProvider clock)
                     : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>

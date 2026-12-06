@@ -78,7 +78,14 @@ dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api -c Release -o out
 ./out/EdgeTelemetry.Api
 ```
 
+Every call carries the device key: each handler requires a signed-in caller holding the permission named like its
+operation ([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)), and the
+host signs a device in from the `X-Device-Key` header (`Telemetry:DeviceKey` in `appsettings.json`) with the
+`device` role, which one line grants every permission: `AddElarionAuthorization(grants => grants.GrantAll("device"))`.
+
 ```bash
+alias curl='curl -H "X-Device-Key: local-development-key"'
+
 curl -X POST localhost:5217/readings -H 'Content-Type: application/json' -d '[
   {"deviceId":"edge-1","metric":"temperature","value":21.5,"recordedAt":"2026-07-14T10:00:00Z"},
   {"deviceId":"edge-1","metric":"temperature","value":23.0,"recordedAt":"2026-07-14T10:30:00Z",

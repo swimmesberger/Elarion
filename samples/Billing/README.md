@@ -44,6 +44,10 @@ for when each would graduate to its own assembly.
   on request DTOs (ADR-0027 — the same constraints flow into `rpc-schema.json`, OpenAPI, and the Zod
   client), per-user caching with tag invalidation, a durable integration-event outbox, deferred-retry
   background jobs with a resilience policy, and a nightly cron.
+- **Defaults from the operation's name** (ADR-0141) — `invoices.create` requires the permission
+  `invoices.create`, invalidates the cache of `invoices` and names `invoices` in its audit record without an
+  attribute saying so; a query's `[Cacheable]` caches under its resource. The host grants every permission
+  to the `admin` role in one line, `AddElarionAuthorization(grants => grants.GrantAll("admin"))`.
 - **Every transport from one definition** — `[Handler]` handlers map onto one shared `HandlerDispatcher`,
   with JSON-RPC **and** MCP as thin adapters over it (each surface chosen via the handler's `Transports` flag).
 - **Real persistence** — PostgreSQL via EF Core (snake_case tables), schema created on startup with `EnsureCreated`, all provisioned by Aspire.
@@ -98,7 +102,7 @@ when starting a new app — is the vocabulary binding, the points, the shell, an
   contributed dialog) is its own chunk; the Invoicing route's `beforeLoad` uses the package's
   `redirectUnless` guard with the same `when` clause shape as its sidebar item, so a deep link into a
   hidden module bounces home. Hiding is UX only — every handler still enforces its
-  `[RequirePermission]`/`[FeatureGate]` server-side.
+  permission (its operation's name, ADR-0141) and `[FeatureGate]` server-side.
 
 The kernel's unit tests live with the package: `npm --prefix src/elarion-contributions test`.
 

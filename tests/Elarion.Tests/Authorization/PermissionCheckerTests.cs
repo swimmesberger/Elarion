@@ -164,6 +164,29 @@ public sealed class PermissionCheckerTests {
         result.Value.User.Permissions.Should().Equal("banking.read");
     }
 
+    [Fact]
+    public async Task TheSessionSnapshotListsTheGrantedCatalogPermissions() {
+        // ADR-0141: a host grant is part of the default checker's answer, so the client sees what the gate allows.
+        var user = new FakeCurrentUser { IsAuthenticated = true, Roles = ["clerk"] };
+        var checker = new ClaimsPermissionChecker(user, new AuthorizationOptions().Grant("clerk", "invoices.create"));
+        var catalog = new PermissionCatalog([
+            new PermissionCatalogModule {
+                Module = "Invoicing",
+                Permissions = [
+                    new PermissionCatalogEntry { Permission = "invoices.create", Resource = "invoices", Verb = "create" },
+                    new PermissionCatalogEntry { Permission = "invoices.void", Resource = "invoices", Verb = "void" }
+                ],
+                Roles = []
+            }
+        ]);
+        var session = new SessionHandler(user, ClientCapabilityManifest.Empty, permissionChecker: checker,
+            permissionCatalog: catalog);
+
+        var result = await session.HandleAsync(new SessionRequest(), TestContext.Current.CancellationToken);
+
+        result.Value.User.Permissions.Should().Equal("invoices.create");
+    }
+
     private static AuthorizationRequirements Requirements(string permission) {
         return new AuthorizationRequirements(false, false, [permission], [], [], [], []);
     }

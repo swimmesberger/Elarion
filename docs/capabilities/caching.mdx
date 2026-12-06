@@ -4,9 +4,16 @@ description: Declarative handler result caching with [Cacheable] and tag-based i
 ---
 
 Elarion can cache handler results declaratively. Mark a read handler with `[Cacheable]` and the
-generator wraps it in a cache decorator; mark a write handler with `[CacheInvalidate]` and it clears
-the matching entries. Caching is opt-in per handler and integrates with the same
-[decorator pipeline](/docs/concepts/decorator-pipelines) as everything else.
+generator wraps it in a cache decorator, stored under the operation's resource; a command clears the
+entries of the resources it writes when it succeeds, with no attribute. Caching is opt-in per query and
+integrates with the same [decorator pipeline](/docs/concepts/decorator-pipelines) as everything else.
+
+An operation's **resource** is the prefix of its name up to the last dot: `clients.get` reads `clients`,
+`clients.update` writes `clients`. `[Reads]` on a query and `[Writes]` on a command add resources
+([ADR-0124](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0124-commands-invalidate-the-queries-that-read-what-they-write.md)).
+The resources are the default cache tags, so a query and the commands that change what it reads agree
+without naming a tag
+([ADR-0141](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)).
 
 <Callout type="info">
   Only **successful** `Result<T>` responses are cached. Validation and domain failures are returned
@@ -20,11 +27,11 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Microsoft.EntityFrameworkCore;
 
-[Cacheable("clients", DurationSeconds = 120)]
+[Cacheable(DurationSeconds = 120)]   // cached under "clients", the operation's resource
 [Handler("clients.get")]
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
-    public sealed record Query(Guid Id);
+    public sealed record Query(Guid Id) : IQuery;
     public sealed record Response(Guid Id, string Name);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
@@ -48,7 +55,7 @@ looks it up, and only runs the handler on a miss.
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `tags` (constructor) | none | Logical cache tags for grouping and invalidation. |
+| `tags` (constructor) | the operation's resources | Logical cache tags for grouping and invalidation. With none and no resource (a name without a dot and no `[Reads]`) the build fails with [`ELCACHE002`](/docs/reference/diagnostics). |
 | `DurationSeconds` | `60` | Entry lifetime, applied to both the distributed and local cache layers. |
 | `Scope` | `CurrentUser` | Whether keys and tags are isolated per user or shared globally. |
 | `KeyProperties` | all public request properties | Which request properties contribute to the key. An unknown name is reported at build time ([`ELCACHE007`](/docs/reference/diagnostics)). |
@@ -86,15 +93,21 @@ means every user *of the tenant in scope*.
 
 ## Invalidating with tags
 
-A command handler clears cached entries by tag with `[CacheInvalidate]`. Invalidation is tag-based,
-so the writer does not need to know the concrete keys produced by read handlers:
+A command clears the cached entries of its resources after it succeeds, with no attribute: `clients.update`
+evicts the tag `clients` (and every resource its `[Writes]` names), in the `Global` scope described below.
+The invalidation is attached only when the host registers a handler cache (`AddElarionHandlerCaching`), so an
+application without one pays nothing. A query, a `[Cacheable]` handler, a singleton and an event consumer get
+none, and a command whose writes must not evict anything declares `[Writes(IncludeNameResource = false)]`.
+
+Invalidation is tag-based, so the writer does not need to know the concrete keys produced by read handlers.
+Declare `[CacheInvalidate]` to name other tags or another scope; without tags it names the same resources:
 
 ```csharp
-[CacheInvalidate("clients")]
+[CacheInvalidate("clients", "reports")]
 [Handler("clients.update")]
 public sealed class UpdateClient(AppDbContext db)
     : IHandler<UpdateClient.Command, Result<UpdateClient.Response>> {
-    public sealed record Command(Guid Id, string Name);
+    public sealed record Command(Guid Id, string Name) : ICommand;
     public sealed record Response(Guid Id);
 
     public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
@@ -105,13 +118,14 @@ public sealed class UpdateClient(AppDbContext db)
 
         client.Name = command.Name;
         await db.SaveChangesAsync(ct);
-        // The decorator invalidates the "clients" tag on success.
+        // The decorator invalidates the "clients" and "reports" tags on success.
         return new Response(client.Id);
     }
 }
 ```
 
-`[CacheInvalidate]` takes the same `tags` and `Scope` as `[Cacheable]`. The scopes compose precisely:
+`[CacheInvalidate]` takes the same `tags` and `Scope` as `[Cacheable]`. A declared one requires the handler
+cache like `[Cacheable]` does. The scopes compose precisely:
 
 - A **`Global`** invalidation (the default) evicts the globally shared entries **and** every user's
   `CurrentUser`-scoped entries for the listed tags. User-scoped entries are deliberately also stamped

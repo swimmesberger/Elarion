@@ -32,9 +32,6 @@ public sealed partial class HandlerRegistrationGenerator {
     private const string AllowAnonymousAttributeMetadataName =
         "Elarion.Abstractions.Authorization.AllowAnonymousAttribute";
 
-    private const string AuthorizationDefaultsAttributeMetadataName =
-        "Elarion.Abstractions.Authorization.ElarionAuthorizationDefaultsAttribute";
-
     private const string FeatureGateAttributeMetadataName = "Elarion.Abstractions.Features.FeatureGateAttribute";
     private const string FeatureVariantAttributeMetadataName = "Elarion.Abstractions.Features.FeatureVariantAttribute";
     private const string IdempotentAttributeMetadataName = "Elarion.Abstractions.Idempotency.IdempotentAttribute";
@@ -70,7 +67,9 @@ public sealed partial class HandlerRegistrationGenerator {
         CacheableInfo? Cacheable,
         CacheInvalidationInfo? CacheInvalidation,
         bool HasAuthorization,
-        bool RequireAuthenticatedByDefault,
+        // The operation's name when the handler takes the implicit requirement (ADR-0141) — an authenticated caller
+        // holding the permission named like the operation — passed to the authorization decorator; null otherwise.
+        string? OperationPermission,
         EquatableArray<ResourceBindingInfo> ResourceBindings,
         bool HasFeatureGates,
         bool HasValidation,
@@ -99,7 +98,11 @@ public sealed partial class HandlerRegistrationGenerator {
         UploadLimitsInfo? UploadLimits = null,
         // The member-scoped permissions ([RequirePermissionFor], ADR-0121), emitted as bindings the authorization
         // decorator resolves per call; their AnyOf expressions already name this compilation's catalog.
-        EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions = default
+        EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions = default,
+        // The handler admits every caller it is reached by without an authorization decorator — an event consumer or
+        // an [AllowAnonymous] handler — so it marks its call as an application call (ADR-0141): the handlers it calls
+        // in process skip their implicit requirement, as they do inside an authorized operation.
+        bool RunsAsApplicationCall = false
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.
@@ -181,7 +184,10 @@ public sealed partial class HandlerRegistrationGenerator {
 
     internal sealed record CacheInvalidationInfo(
         EquatableArray<string> Tags,
-        int ScopeValue
+        int ScopeValue,
+        // The command's default invalidation of its resources (ADR-0141), attached only when a handler cache is
+        // registered; false for a declared [CacheInvalidate], which requires one.
+        bool Implicit = false
     );
 
     internal sealed record CacheKeyPropertyInfo(string Name);
@@ -197,7 +203,8 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor EmptyCacheTagsDescriptor = new(
         "ELCACHE002",
         "Handler cache tags are required",
-        "Handler '{0}' must define at least one non-empty cache tag",
+        "Handler '{0}' must define at least one non-empty cache tag: name them, or give the operation a resource "
+        + "(a name with a dot, or [Reads])",
         "Elarion.Abstractions.Caching",
         DiagnosticSeverity.Error,
         true);

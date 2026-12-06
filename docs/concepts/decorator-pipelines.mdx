@@ -256,12 +256,15 @@ its trigger applies:
 2. [After-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) — every scoped handler once
    `IAfterCommit` is registered (runs the enqueued work after the outermost handler succeeded).
 3. [Audit](/docs/concepts/auditing) outcome observer — `[Auditable]`.
-4. Authorization — `[Require*]` or `[ElarionAuthorizationDefaults]` in scope.
+4. [Authorization](/docs/concepts/authorization) — every handler that answers `Result`, except `[AllowAnonymous]`
+   handlers and event consumers (which get a marker that their in-process calls are
+   [application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)).
 5. [Visibility](/docs/concepts/authorization#members-only-some-callers-see) — a response with `[VisibleWith]`
    members (hides them per caller, outside caching and idempotency).
 6. [Feature gate](/docs/concepts/feature-flags) — `[FeatureGate]`.
 7. [Validation](/docs/concepts/validation) — DataAnnotations on the request graph.
-8. Cache invalidation — `[CacheInvalidate]`.
+8. [Cache invalidation](/docs/capabilities/caching#invalidating-with-tags) — `[CacheInvalidate]`, or any command
+   that can fail once a handler cache is registered (it evicts the operation's resources).
 9. [Resilience](/docs/capabilities/resilience) — `[Resilient]`.
 10. [Idempotency](/docs/concepts/idempotency) — `[Idempotent]` commands (owns the unit of work), or the
     inbox for integration-event consumers.

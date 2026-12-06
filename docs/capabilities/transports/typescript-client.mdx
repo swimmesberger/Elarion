@@ -611,8 +611,8 @@ handler's own declarations, so the UI never repeats them:
 | Field | From |
 | --- | --- |
 | `requires.anonymous` | `[AllowAnonymous]` |
-| `requires.authenticated` | any requirement, or an `[ElarionAuthorizationDefaults]` in scope |
-| `requires.permissions` / `requires.roles` | `[RequirePermission]` / `[RequireRole]` (all required) |
+| `requires.authenticated` | any requirement, the operation's own permission included |
+| `requires.permissions` / `requires.roles` | the operation's own permission (its name) when the handler declares no requirement, `[RequirePermission]` / `[RequireRole]` (all required) |
 | `requires.memberPermissions` | `[RequirePermissionFor]` (all required; present only on a method that declares one) — decided from the call's params |
 | `requires.serverChecks` | `[RequirePolicy]`, `[RequireClaim]` or `[RequireResource]` — only the server can tell |
 | `readOnly` | the request is an `IQuery` |

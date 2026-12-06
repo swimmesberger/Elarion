@@ -44,10 +44,12 @@ internal static class ElarionManifest {
     public sealed record SettingContainer(string ContainerFqn, bool IsPublic);
     public const string FeatureFlagKey = "Elarion.Manifest.FeatureFlag.v1";
 
-    // A [RequirePermission(resource, verb)]/[RequireRole] declared by a handler, carried so the host-side
-    // ElarionPermissions static can aggregate the permission catalog across referenced module assemblies.
-    // Namespace is the declaring handler's namespace (the static resolves the owning module by longest prefix).
-    public sealed record Permission(string Namespace, string Resource, string Verb);
+    // A [RequirePermission(resource, verb)]/[RequireRole] declared by a handler, or the permission an operation
+    // requires by default (its name, ADR-0141), carried so the host-side ElarionPermissions static can aggregate the
+    // permission catalog across referenced module assemblies. Namespace is the declaring handler's namespace (the
+    // static resolves the owning module by longest prefix); Kind the operation's kind when it is a handler's (an
+    // optional fourth field, so a manifest without it stays readable). A dotless operation name has Resource "".
+    public sealed record Permission(string Namespace, string Resource, string Verb, OperationDefaults.Kind? Kind = null);
 
     public sealed record Role(string Namespace, string Value);
 
@@ -235,7 +237,10 @@ internal static class ElarionManifest {
                 if (byResource != 0)
                     return byResource;
                 var byVerb = string.Compare(a.Verb, b.Verb, StringComparison.Ordinal);
-                return byVerb != 0 ? byVerb : string.Compare(a.Namespace, b.Namespace, StringComparison.Ordinal);
+                if (byVerb != 0)
+                    return byVerb;
+                var byNamespace = string.Compare(a.Namespace, b.Namespace, StringComparison.Ordinal);
+                return byNamespace != 0 ? byNamespace : Nullable.Compare(a.Kind, b.Kind);
             });
 
             roles.Sort(static (a, b) => {
@@ -376,17 +381,33 @@ internal static class ElarionManifest {
     }
 
     public static string EncodePermission(Permission permission) {
-        return ElarionManifestCodec.EncodeFields(permission.Namespace, permission.Resource, permission.Verb);
+        return permission.Kind is { } kind
+            ? ElarionManifestCodec.EncodeFields(
+                permission.Namespace, permission.Resource, permission.Verb, kind == OperationDefaults.Kind.Query ? "q" : "c")
+            : ElarionManifestCodec.EncodeFields(permission.Namespace, permission.Resource, permission.Verb);
     }
 
     public static bool TryDecodePermission(string value, out Permission? permission) {
         permission = null;
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count != 3)
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (3 or 4))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null)
             return false;
 
-        permission = new Permission(fields[0]!, fields[1]!, fields[2]!);
+        OperationDefaults.Kind? kind = null;
+        if (fields.Count == 4)
+            switch (fields[3]) {
+                case "q":
+                    kind = OperationDefaults.Kind.Query;
+                    break;
+                case "c":
+                    kind = OperationDefaults.Kind.Command;
+                    break;
+                default:
+                    return false;
+            }
+
+        permission = new Permission(fields[0]!, fields[1]!, fields[2]!, kind);
         return true;
     }
 

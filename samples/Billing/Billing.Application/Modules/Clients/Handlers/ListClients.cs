@@ -2,19 +2,17 @@ using System.Collections.Generic;
 using Billing.Application.Domain;
 using Billing.Application.Persistence;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
-/// <summary>Lists the current account's clients. Requires the <c>clients.read</c> permission, and is cached
-/// under the same <c>clients</c> tag that <see cref="CreateClient"/> invalidates, so the list refreshes the
-/// moment a client is added.</summary>
+/// <summary>Lists the current account's clients. Requires the <c>clients.list</c> permission, its own name, and is
+/// cached under its resource, <c>clients</c>, which <see cref="CreateClient"/> invalidates by default, so the list
+/// refreshes the moment a client is added (ADR-0141).</summary>
 [Handler("clients.list")]
-[RequirePermission("clients", Verbs.Read)]
-[Cacheable("clients", DurationSeconds = 60)]
+[Cacheable(DurationSeconds = 60)]
 public sealed class ListClients(BillingDbContext db, ICurrentUser user)
     : IHandler<ListClients.Query, Result<ListClients.Response>> {
     public sealed record Query : IQuery;

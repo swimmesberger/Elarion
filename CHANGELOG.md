@@ -83,6 +83,23 @@ minor releases may include breaking changes.
   context, so `OnModelCreating` is one call.
 - **A `[DecoratorList]` decorator may take an optional service**: a reference-type constructor parameter with a
   `null` default is resolved with `GetService`, so the decorator works when nothing registers it.
+- **Permission grants on `AddElarionAuthorization`** (`Elarion.Abstractions`, `Elarion`, ADR-0141, spec 0014).
+  `AddElarionAuthorization(grants => grants.GrantAll("admin"))` gives a role every permission; `Grant(role, …)`,
+  `GrantAllToAuthenticated()`, `GrantToAuthenticated(…)` and `GrantFromClaims(claimType)` cover the other postures.
+  The default `IPermissionChecker` answers *authenticated, and granted or carrying the permission claim*. A host with
+  no grant and no permission checker of its own logs a warning at start. See
+  [Granting permissions](https://elarion.wimmesberger.dev/docs/concepts/authorization#granting-permissions).
+- **`[RequireAuthenticated]`** (`Elarion.Abstractions`): any signed-in caller, in place of the operation's own
+  permission.
+- **`ApplicationCall`** (`Elarion`): marks code that runs on behalf of the application. An admitted handler, an event
+  consumer, an `[AllowAnonymous]` handler, an actor event relay and a scheduled job run as one, and a handler called
+  in process from it is checked against its declared requirements only. `ApplicationCall.Begin()` starts one at an
+  application's own entry point that serves no caller. See
+  [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts).
+- **`Queries` and `Commands` permission groups**: `ElarionPermissions.Queries`/`.Commands`, the same two on each
+  resource's accessor class (`ElarionPermissions.Invoices.Commands`), on `IPermissionCatalog` and on
+  `PermissionCatalogModule`. The manifest carries each permission's kind to the catalogs of other assemblies.
+- **`IAuditScope.SetResourceId(id)`**: the id of the resource acted on, under the default resource type.
 
 - **A module can span assemblies** (`Elarion.Abstractions`, ADR-0140, spec 0013). `[assembly: ModuleContracts("Name")]`
   makes an assembly that references only `Elarion.Abstractions` the module's contract assembly: its types belong to
@@ -141,6 +158,32 @@ minor releases may include breaking changes.
   `DeleteHistoryRowAsync`, `MarkHistoryRowAppliedAsync`) and gains `GetHistory(MigrationHistoryLocation)`,
   which returns an `IMigrationHistory`; a provider outside the framework moves its history code there. The
   `MigrationRunner` constructor takes the registered streams as an optional last parameter.
+- **BREAKING: every handler requires its operation's permission by default** (ADR-0141, spec 0014). A handler that
+  declares no requirement now requires an authenticated caller holding the permission named like its operation
+  (`[Handler("invoices.create")]` requires `invoices.create`; a bare `[Handler]` its inferred
+  `{module}.{operation}`). A declared `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`,
+  `[RequireClaim]`, `[RequirePolicy]` or `[RequireAuthenticated]` replaces it; `[RequireResource]` adds to it;
+  `[AllowAnonymous]`, event consumers and handlers that do not answer a `Result` take none. The permission joins the
+  catalog, the schema's `requires` and the generated client, and every such operation declares the `unauthorized`
+  and `forbidden` errors. A singleton handler that takes it is `ELSG013`.
+  **Migration:** add a grant line to every host, usually
+  `AddElarionAuthorization(grants => grants.GrantAll("admin"))` or `grants.GrantAllToAuthenticated()` (or
+  `GrantFromClaims()` when the identity provider issues the operation names as permission claims); mark public
+  operations (sign-in, health, public reads) `[AllowAnonymous]`; make a singleton handler `[AllowAnonymous]` or
+  scoped; replace `[assembly: ElarionAuthorizationDefaults]` by nothing, or by `[RequireAuthenticated]` on the
+  handlers that need only a signed-in caller. Role grants and seeded claims that list `{resource}.read` and
+  `{resource}.write` switch to the operation names, or to the catalog's `Queries`/`Commands` groups.
+- **BREAKING: a command invalidates the cache of its resources** (ADR-0141). Without `[CacheInvalidate]`, a command
+  that answers a `Result` evicts the operation's resources (the name's prefix and `[Writes]`) in the `Global` scope
+  after it succeeds, when a handler cache is registered; without one nothing is attached. `[Cacheable]` and
+  `[CacheInvalidate]` without tags use the same resources, and `ELCACHE002` now fires only when there is no tag and
+  no resource. **Migration:** drop tags that repeat the resource; a command whose writes must not evict declares
+  `[Writes(IncludeNameResource = false)]`.
+- **An audit record names the operation's resource** when neither `[Auditable(Resource = …)]` nor
+  `IAuditScope.SetResource` names one (`invoices.create` records `invoices`).
+- **`ClaimsPermissionChecker`, `AuthorizationDecorator`, `AuthorizationGate` and `StreamAuthorizationDecorator` take
+  the operation permission**: the decorators and the gate an optional `operationPermission` argument (generated code
+  passes it), the checker the grants through `AuthorizationOptions`.
 - **BREAKING: a concurrency failure is no longer an unexpected error** (ADR-0138). A stale row, a serialization
   failure, a deadlock or a lock timeout in a command was an exception answered `internal` (HTTP 500, JSON-RPC
   `-32603`); it is now a `Conflict` (HTTP 409, JSON-RPC `-32002`) with one of the `concurrency.*` codes. A client that
@@ -189,6 +232,10 @@ minor releases may include breaking changes.
   `[assembly: SwitchableModules(…)]` to the host's bootstrapper assembly, naming every module your configuration
   switches off (or may switch off); move host handlers that sat under a referenced module's namespace into that
   module's assembly; rebuild every assembly that declares modules.
+
+### Removed
+- **BREAKING: `[ElarionAuthorizationDefaults]`** (ADR-0141). Its effect, an authenticated caller by default, is part
+  of the new default; delete the attribute.
 
 ## [0.5.1] - 2026-12-03
 

@@ -46,7 +46,9 @@ internal static class ErrorContractDiscovery {
         "Elarion.Abstractions.Authorization.RequirePermissionAttribute",
         "Elarion.Abstractions.Authorization.RequireRoleAttribute",
         "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
-        "Elarion.Abstractions.Authorization.RequireResourceAttribute"
+        "Elarion.Abstractions.Authorization.RequireResourceAttribute",
+        "Elarion.Abstractions.Authorization.RequirePermissionForAttribute",
+        OperationDefaults.RequireAuthenticatedAttribute
     ];
 
     public static readonly DiagnosticDescriptor InvalidErrorCode = new(
@@ -182,9 +184,9 @@ internal static class ErrorContractDiscovery {
             .ToEquatableArray();
     }
 
-    // The failures the framework pipeline adds to a handler. Only what is knowable from the handler's own
-    // attributes and request graph: assembly/module authorization defaults are not visible per handler, which is
-    // why the runtime check always admits the default unauthorized/forbidden codes.
+    // The failures the framework pipeline adds to a handler: what is knowable from the handler's own attributes and
+    // request graph, and the operation's implicit requirement (ADR-0141), which refuses with unauthorized/forbidden
+    // like a declared one. The runtime check admits the default unauthorized/forbidden codes regardless.
     private static IEnumerable<ErrorDeclaration> ImpliedErrors(
         INamedTypeSymbol handler, INamedTypeSymbol requestType, Compilation compilation, bool isIdempotent,
         ITypeSymbol? responseValueType) {
@@ -210,7 +212,8 @@ internal static class ErrorContractDiscovery {
                     hasHiddenResource = true;
             }
 
-        if (hasAuthorization) {
+        // A [Handler] responds with Result<T>, so it can always refuse: an undeclared one takes the implicit requirement.
+        if (hasAuthorization || OperationDefaults.TakesImplicitRequirement(handler, requestType, canRefuse: true)) {
             yield return new ErrorDeclaration("unauthorized", "Unauthorized", null);
             yield return new ErrorDeclaration("forbidden", "Forbidden", null);
         }

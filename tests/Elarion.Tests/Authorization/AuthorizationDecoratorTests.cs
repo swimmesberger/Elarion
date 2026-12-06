@@ -18,10 +18,11 @@ public sealed class AuthorizationDecoratorTests {
     private static AuthorizationDecorator<GuardedCommand, Result<string>> Decorate(
         Type handlerType,
         ICurrentUser user,
-        bool requireAuthenticatedByDefault = false,
+        string? operationPermission = null,
         IEnumerable<NamedAuthorizationPolicy>? policies = null,
-        AuthorizationOptions? options = null) {
-        var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
+        AuthorizationOptions? options = null,
+        IHandler<GuardedCommand, Result<string>>? inner = null) {
+        inner ??= new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
         var authorizer = new ClaimsAuthorizer(
             user, policies ?? [], new StubResourceAuthorizer(), options ?? new AuthorizationOptions(),
             NullLogger<ClaimsAuthorizer>.Instance);
@@ -29,14 +30,14 @@ public sealed class AuthorizationDecoratorTests {
             inner,
             new HandlerMetadata(handlerType, typeof(GuardedCommand), typeof(Result<string>)),
             authorizer,
-            requireAuthenticatedByDefault);
+            operationPermission);
     }
 
     private static AuthorizationDecorator<GuardedCommand, Result<string>> DecorateWithGlobalRules(
         Type handlerType,
         ICurrentUser user,
         IEnumerable<IGlobalAuthorizationRule> globalRules,
-        bool requireAuthenticatedByDefault = false) {
+        string? operationPermission = null) {
         var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
         var authorizer = new ClaimsAuthorizer(
             user, [], new StubResourceAuthorizer(), new AuthorizationOptions(),
@@ -45,7 +46,7 @@ public sealed class AuthorizationDecoratorTests {
             inner,
             new HandlerMetadata(handlerType, typeof(GuardedCommand), typeof(Result<string>)),
             authorizer,
-            requireAuthenticatedByDefault);
+            operationPermission);
     }
 
     private static AuthorizationDecorator<GuardedCommand, Result<string>> DecorateWithResource(
@@ -58,7 +59,7 @@ public sealed class AuthorizationDecoratorTests {
             inner,
             new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)),
             authorizer,
-            false,
+            null,
             [
                 new ResourceRequirementBinding<GuardedCommand>(
                     typeof(string), ResourceOperation.Update, static command => command.Id)
@@ -90,7 +91,7 @@ public sealed class AuthorizationDecoratorTests {
             inner,
             new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)),
             authorizer,
-            false,
+            null,
             [
                 new ResourceRequirementBinding<GuardedCommand>(
                     typeof(Contact), ResourceOperation.Read, static command => command.Id,
@@ -137,7 +138,7 @@ public sealed class AuthorizationDecoratorTests {
             inner,
             new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)),
             authorizer,
-            false,
+            null,
             [
                 new ResourceRequirementBinding<GuardedCommand>(
                     typeof(Contact), ResourceOperation.Read, static command => command.Id)
@@ -159,7 +160,7 @@ public sealed class AuthorizationDecoratorTests {
             inner,
             new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)),
             authorizer,
-            false,
+            null,
             [
                 new ResourceRequirementBinding<GuardedCommand>(
                     typeof(Contact), ResourceOperation.Read, static command => command.Id, "Contact")
@@ -305,9 +306,9 @@ public sealed class AuthorizationDecoratorTests {
         var calls = new List<string>();
         var decorator = DecorateWithGlobalRules(
             typeof(NoAttributesHandler),
-            new FakeCurrentUser { IsAuthenticated = true },
+            new FakeCurrentUser { IsAuthenticated = true, Claims = [("permission", "guarded.run")] },
             [new RecordingGlobalRule(null, calls, "rule")],
-            true);
+            "guarded.run");
 
         var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
 
@@ -370,18 +371,110 @@ public sealed class AuthorizationDecoratorTests {
     }
 
     [Fact]
-    public async Task SecureByDefaultRequiresAuthenticationForUnannotatedHandler() {
-        var anonymous = new FakeCurrentUser { IsAuthenticated = false };
-        var decorator = Decorate(typeof(NoAttributesHandler), anonymous, true);
+    public async Task OperationPermission_RefusesAnAnonymousCaller() {
+        var decorator = Decorate(typeof(NoAttributesHandler), new FakeCurrentUser(), "guarded.run");
 
         var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
 
         result.Error.Kind.Should().Be(ErrorKind.Unauthorized);
+    }
 
-        var authenticated = new FakeCurrentUser { IsAuthenticated = true };
-        var allowedDecorator = Decorate(typeof(NoAttributesHandler), authenticated, true);
-        var allowed = await allowedDecorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
-        allowed.IsSuccess.Should().BeTrue();
+    [Fact]
+    public async Task OperationPermission_RefusesASignedInCallerWithoutTheGrant() {
+        // Fails closed: being signed in is not enough, and no grant means no permission.
+        var decorator = Decorate(
+            typeof(NoAttributesHandler), new FakeCurrentUser { IsAuthenticated = true }, "guarded.run");
+
+        var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        result.Error.Kind.Should().Be(ErrorKind.Forbidden);
+    }
+
+    [Fact]
+    public async Task OperationPermission_AdmitsACallerWhoseRoleIsGrantedIt() {
+        var options = new AuthorizationOptions().GrantAll("admin");
+        var decorator = Decorate(
+            typeof(NoAttributesHandler), new FakeCurrentUser { IsAuthenticated = true, Roles = ["admin"] },
+            "guarded.run", options: options);
+
+        var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        result.IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task OperationPermission_AdmitsACallerWithThePermissionClaim() {
+        var decorator = Decorate(
+            typeof(NoAttributesHandler),
+            new FakeCurrentUser { IsAuthenticated = true, Claims = [("permission", "guarded.run")] },
+            "guarded.run");
+
+        var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        result.IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task OperationPermission_IsSkippedForAnApplicationCall_ButADeclaredRequirementIsNot() {
+        // Inside an admitted operation, an event consumer or a job, the application acts: a handler it calls in
+        // process is not re-checked against the caller's permissions — but what a handler declares still holds.
+        var anonymous = new FakeCurrentUser();
+        using (ApplicationCall.Begin()) {
+            var implicitOnly = await Decorate(typeof(NoAttributesHandler), anonymous, "guarded.run")
+                .HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+            implicitOnly.IsSuccess.Should().BeTrue();
+
+            var declared = await Decorate(typeof(RequirePermissionHandler), anonymous)
+                .HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+            declared.Error.Kind.Should().Be(ErrorKind.Unauthorized);
+        }
+
+        ApplicationCall.IsActive.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AnAdmittedCall_RunsItsHandlerAsAnApplicationCall() {
+        var inner = new ApplicationCallProbe();
+        var decorator = Decorate(
+            typeof(NoAttributesHandler),
+            new FakeCurrentUser { IsAuthenticated = true, Claims = [("permission", "guarded.run")] },
+            "guarded.run", inner: inner);
+
+        ApplicationCall.IsActive.Should().BeFalse();
+        await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        inner.SawApplicationCall.Should().BeTrue();
+        ApplicationCall.IsActive.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ARefusedCall_NeverReachesTheHandler() {
+        var inner = new ApplicationCallProbe();
+        var decorator = Decorate(typeof(NoAttributesHandler), new FakeCurrentUser(), "guarded.run", inner: inner);
+
+        await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        inner.SawApplicationCall.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ApplicationCallDecorator_MarksTheCallForTheHandlersItCalls() {
+        var inner = new ApplicationCallProbe();
+        var decorator = new ApplicationCallDecorator<GuardedCommand, Result<string>>(inner);
+
+        await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        inner.SawApplicationCall.Should().BeTrue();
+        ApplicationCall.IsActive.Should().BeFalse();
+    }
+
+    private sealed class ApplicationCallProbe : IHandler<GuardedCommand, Result<string>> {
+        public bool? SawApplicationCall { get; private set; }
+
+        public ValueTask<Result<string>> HandleAsync(GuardedCommand request, CancellationToken ct) {
+            SawApplicationCall = ApplicationCall.IsActive;
+            return ValueTask.FromResult(Result<string>.Success("ok"));
+        }
     }
 
     [Fact]

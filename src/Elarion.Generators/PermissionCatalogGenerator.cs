@@ -9,13 +9,16 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// Generates the permission catalog from every <c>[RequirePermission(resource, verb)]</c>/<c>[RequireRole("…")]</c>
-/// on a handler. Two surfaces, both with zero central-list maintenance:
+/// on a handler and from the permission each operation requires by default, its own name (ADR-0141). Each permission
+/// of a handler is also grouped by the kind of its operation — <c>Queries</c> or <c>Commands</c> — so "may read
+/// everything" or "may write invoices" is one grant. Two surfaces, both with zero central-list maintenance:
 /// <list type="bullet">
 /// <item>the runtime <c>IPermissionCatalog</c> — one <c>PermissionCatalogModule</c> per module registered through
 /// the module's gated <c>ConfigureDefaultServices</c> (cross-assembly via DI);</item>
-/// <item>the compile-time <c>ElarionPermissions</c> static (<c>All</c>/<c>Roles</c>/<c>ByModule</c>/<c>ByResource</c>/
-/// <c>ByVerb</c> + typed accessors), emitted into the assembly's root namespace and aggregated cross-assembly from
-/// the Elarion manifest, so static role policy can grant by resource or verb (the Kubernetes-RBAC axes).</item>
+/// <item>the compile-time <c>ElarionPermissions</c> static (<c>All</c>/<c>Roles</c>/<c>Queries</c>/<c>Commands</c>/
+/// <c>ByModule</c>/<c>ByResource</c>/<c>ByVerb</c> + typed accessors, each resource with its own <c>Queries</c> and
+/// <c>Commands</c>), emitted into the assembly's root namespace and aggregated cross-assembly from the Elarion manifest,
+/// so static role policy can grant by resource, verb or kind (the Kubernetes-RBAC axes).</item>
 /// </list>
 /// <para>Trigger: <c>[assembly: UseElarion]</c> or <c>[assembly: GeneratePermissionCatalog]</c>.</para>
 /// </summary>
@@ -78,8 +81,25 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
             .Select(static (guard, _) => guard!)
             .Collect();
 
-        var permissions = required.Combine(declared)
-            .Select(static (pair, _) => pair.Left.AddRange(pair.Right).ToEquatableArray())
+        var modules = ModuleProviders.CollectModules(context);
+
+        // The permission each operation requires by default (ADR-0141), resolved against the current compilation by the
+        // rule the handler registration generator enforces.
+        var operationPermissions = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                static (node, _) => node is ClassDeclarationSyntax { BaseList: not null },
+                static (ctx, ct) => HandlerCandidates.Identify(ctx, ct))
+            .Where(static candidate => candidate is not null)
+            .Collect()
+            .Select(static (candidates, _) => HandlerCandidates.FlattenSortedDistinct(candidates))
+            .Combine(modules)
+            .Combine(context.CompilationProvider)
+            .Select(static (source, ct) => PermissionDiscovery.ResolveOperationPermissions(
+                source.Left.Left, source.Left.Right, source.Right, ct));
+
+        var permissions = required.Combine(declared).Combine(operationPermissions)
+            .Select(static (pair, _) =>
+                pair.Left.Left.AddRange(pair.Left.Right).AddRange(pair.Right.AsImmutableArray).ToEquatableArray())
             .WithTrackingName(TrackingNames.Permissions);
 
         var roles = context.SyntaxProvider
@@ -92,7 +112,6 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
             .Collect()
             .WithTrackingName(TrackingNames.Roles);
 
-        var modules = ModuleProviders.CollectModules(context);
         var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
 
         // Runtime catalog: per-module DI registrations wired into ConfigureDefaultServices (current assembly only;
@@ -135,17 +154,27 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
             module => module,
             _ => new SortedDictionary<string, PermissionDiscovery.PermissionValue>(StringComparer.Ordinal));
         var moduleRoles = modules.ToDictionary(module => module, _ => new SortedSet<string>(StringComparer.Ordinal));
+        var moduleQueries = modules.ToDictionary(module => module, _ => new SortedSet<string>(StringComparer.Ordinal));
+        var moduleCommands = modules.ToDictionary(module => module, _ => new SortedSet<string>(StringComparer.Ordinal));
         var reportedUnmatched = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var guard in permissions) {
             var module = FindBestModule(guard.Namespace, modules);
             if (module is null) {
-                ReportUnmatched(spc, reportedUnmatched, guard.HandlerFqn, guard.Location);
+                // An operation outside every module is already reported where it is mapped (ELRPC001); its implicit
+                // permission stays in ElarionPermissions, just not in a module's runtime entry.
+                if (!guard.IsImplicit)
+                    ReportUnmatched(spc, reportedUnmatched, guard.HandlerFqn, guard.Location);
                 continue;
             }
 
-            foreach (var value in guard.Values)
+            foreach (var value in guard.Values) {
                 modulePermissions[module][value.Permission] = value;
+                if (guard.Kind == OperationDefaults.Kind.Query)
+                    moduleQueries[module].Add(value.Permission);
+                else if (guard.Kind == OperationDefaults.Kind.Command)
+                    moduleCommands[module].Add(value.Permission);
+            }
         }
 
         foreach (var guard in roles) {
@@ -165,7 +194,7 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
             if (perms.Count == 0 && roleNames.Count == 0)
                 continue;
 
-            EmitModuleRegistration(spc, module, perms.Values, roleNames);
+            EmitModuleRegistration(spc, module, perms.Values, roleNames, moduleQueries[module], moduleCommands[module]);
         }
     }
 
@@ -179,7 +208,9 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         SourceProductionContext spc,
         ModuleScanner.Module module,
         IEnumerable<PermissionDiscovery.PermissionValue> permissions,
-        SortedSet<string> roles) {
+        SortedSet<string> roles,
+        SortedSet<string> queries,
+        SortedSet<string> commands) {
         var moduleName = module.Name;
 
         var sb = new StringBuilder();
@@ -198,7 +229,7 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         sb.AppendLine("{");
         sb.AppendLine("    /// <summary>");
         sb.AppendLine(
-            $"    /// Registers the {moduleName} module's [RequirePermission]/[RequireRole] declarations as a PermissionCatalogModule.");
+            $"    /// Registers the {moduleName} module's permissions and roles as a PermissionCatalogModule.");
         sb.AppendLine("    /// </summary>");
         sb.AppendLine($"    public static IServiceCollection Add{moduleName}Permissions(");
         sb.AppendLine("        this IServiceCollection services)");
@@ -213,6 +244,8 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
                 $"                new {PermissionCatalogEntryFqn} {{ Permission = {Literal(value.Permission)}, Resource = {Literal(value.Resource)}, Verb = {Literal(value.Verb)} }},");
         sb.AppendLine("            },");
         sb.AppendLine($"            Roles = {StringArrayLiteral(roles)},");
+        sb.AppendLine($"            Queries = {StringArrayLiteral(queries)},");
+        sb.AppendLine($"            Commands = {StringArrayLiteral(commands)},");
         sb.AppendLine("        });");
         sb.AppendLine("        return services;");
         sb.AppendLine("    }");
@@ -233,7 +266,8 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
 
     // --- Compile-time ElarionPermissions static ---
 
-    private sealed record ResolvedPermission(string Resource, string Verb, string Permission, string? Module);
+    private sealed record ResolvedPermission(
+        string Resource, string Verb, string Permission, string? Module, OperationDefaults.Kind? Kind);
 
     private static void EmitStatic(
         SourceProductionContext spc,
@@ -254,14 +288,16 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         foreach (var guard in permissions)
         foreach (var value in guard.Values)
             resolved.Add(new ResolvedPermission(
-                value.Resource, value.Verb, value.Permission, FindBestModule(guard.Namespace, currentModules)?.Name));
+                value.Resource, value.Verb, value.Permission, FindBestModule(guard.Namespace, currentModules)?.Name,
+                guard.Kind));
         foreach (var result in manifests)
         foreach (var permission in result.Data.Permissions)
             resolved.Add(new ResolvedPermission(
                 permission.Resource,
                 permission.Verb,
-                permission.Resource + PermissionDiscovery.Separator + permission.Verb,
-                result.Data.OwnerOf(permission.Namespace)));
+                PermissionDiscovery.Compose(permission.Resource, permission.Verb),
+                result.Data.OwnerOf(permission.Namespace),
+                permission.Kind));
 
         var roleSet = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var guard in roles)
@@ -275,7 +311,9 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
 
         var all = new SortedSet<string>(resolved.Select(p => p.Permission), StringComparer.Ordinal);
         var byModule = GroupBy(resolved, p => p.Module);
-        var byResource = GroupBy(resolved, p => p.Resource);
+        var byResource = GroupBy(resolved, p => p.Resource.Length == 0 ? null : p.Resource);
+        var queries = Of(resolved, OperationDefaults.Kind.Query);
+        var commands = Of(resolved, OperationDefaults.Kind.Command);
         var byVerb = GroupBy(resolved, p => p.Verb);
         var accessors = BuildAccessors(resolved, spc);
 
@@ -292,10 +330,9 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         }
 
         sb.AppendLine("/// <summary>");
-        sb.AppendLine("/// The compile-time catalog of every [RequirePermission]/[RequireRole] declared across the");
-        sb.AppendLine(
-            "/// application (and referenced module assemblies). Reference it from static role policy so the");
-        sb.AppendLine("/// permission lists are never hand-maintained.");
+        sb.AppendLine("/// The compile-time catalog of every permission across the application (and referenced module");
+        sb.AppendLine("/// assemblies) — the one each operation requires by default, its name, and every [RequirePermission] —");
+        sb.AppendLine("/// and every [RequireRole]. Grant from it so the permission lists are never hand-maintained.");
         sb.AppendLine("/// </summary>");
         sb.AppendLine("public static partial class ElarionPermissions");
         sb.AppendLine("{");
@@ -305,6 +342,12 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         sb.AppendLine("    /// <summary>All distinct role names, ordinally sorted.</summary>");
         sb.AppendLine($"    public static {ReadOnlyListFqn} Roles {{ get; }} = {StringArrayLiteral(roleSet)};");
         sb.AppendLine();
+        sb.AppendLine("    /// <summary>The permissions of every query, ordinally sorted: \"may read everything\".</summary>");
+        sb.AppendLine($"    public static {ReadOnlyListFqn} Queries {{ get; }} = {StringArrayLiteral(queries)};");
+        sb.AppendLine();
+        sb.AppendLine("    /// <summary>The permissions of every command, ordinally sorted: \"may write everything\".</summary>");
+        sb.AppendLine($"    public static {ReadOnlyListFqn} Commands {{ get; }} = {StringArrayLiteral(commands)};");
+        sb.AppendLine();
         AppendStringMap(sb, "ByModule", "Permissions grouped by owning module.", byModule);
         sb.AppendLine();
         AppendStringMap(sb, "ByResource", "Permissions grouped by resource (Kubernetes \"all verbs on a resource\").",
@@ -312,10 +355,15 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         sb.AppendLine();
         AppendStringMap(sb, "ByVerb", "Permissions grouped by verb (Kubernetes \"this verb across all resources\").",
             byVerb);
-        AppendAccessors(sb, accessors);
+        AppendAccessors(sb, accessors, resolved);
         sb.AppendLine("}");
 
         spc.AddSource("ElarionPermissions.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
+    }
+
+    private static SortedSet<string> Of(IEnumerable<ResolvedPermission> permissions, OperationDefaults.Kind kind) {
+        return new SortedSet<string>(
+            permissions.Where(p => p.Kind == kind).Select(static p => p.Permission), StringComparer.Ordinal);
     }
 
     private static SortedDictionary<string, SortedSet<string>> GroupBy(
@@ -348,7 +396,13 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         sb.AppendLine("    };");
     }
 
-    // --- Typed accessors: resource -> nested class, verb -> const member ---
+    // --- Typed accessors: resource -> nested class, verb -> const member, plus the resource's Queries/Commands ---
+
+    // The members of ElarionPermissions itself; a resource class of the same name would not compile, so it is left out
+    // (its permissions stay in All and in the groups).
+    private static readonly HashSet<string> ReservedGroupNames = new(StringComparer.Ordinal) {
+        "All", "Roles", "Queries", "Commands", "ByModule", "ByResource", "ByVerb", "ElarionPermissions"
+    };
 
     private static SortedDictionary<string, SortedDictionary<string, string>> BuildAccessors(
         IEnumerable<ResolvedPermission> permissions, SourceProductionContext spc) {
@@ -358,7 +412,7 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         foreach (var permission in permissions.OrderBy(p => p.Permission, StringComparer.Ordinal)) {
             var group = Pascal(permission.Resource);
             var member = Pascal(permission.Verb);
-            if (group.Length == 0 || member.Length == 0)
+            if (group.Length == 0 || member.Length == 0 || ReservedGroupNames.Contains(group) || member == group)
                 continue;
 
             var path = group + "." + member;
@@ -380,14 +434,29 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
     }
 
     private static void AppendAccessors(StringBuilder sb,
-        SortedDictionary<string, SortedDictionary<string, string>> groups) {
+        SortedDictionary<string, SortedDictionary<string, string>> groups,
+        IReadOnlyList<ResolvedPermission> permissions) {
         foreach (var groupEntry in groups) {
+            var inGroup = permissions.Where(p => Pascal(p.Resource) == groupEntry.Key).ToList();
             sb.AppendLine();
             sb.AppendLine($"    /// <summary>Permissions on the '{groupEntry.Key}' resource.</summary>");
             sb.AppendLine($"    public static class {groupEntry.Key}");
             sb.AppendLine("    {");
             foreach (var memberEntry in groupEntry.Value)
                 sb.AppendLine($"        public const string {memberEntry.Key} = {Literal(memberEntry.Value)};");
+            // A verb named like a group keeps its constant; the group is then left out.
+            if (!groupEntry.Value.ContainsKey("Queries")) {
+                sb.AppendLine("        /// <summary>The permissions of this resource's queries: \"may read it\".</summary>");
+                sb.AppendLine(
+                    $"        public static {ReadOnlyListFqn} Queries {{ get; }} = {StringArrayLiteral(Of(inGroup, OperationDefaults.Kind.Query))};");
+            }
+
+            if (!groupEntry.Value.ContainsKey("Commands")) {
+                sb.AppendLine("        /// <summary>The permissions of this resource's commands: \"may write it\".</summary>");
+                sb.AppendLine(
+                    $"        public static {ReadOnlyListFqn} Commands {{ get; }} = {StringArrayLiteral(Of(inGroup, OperationDefaults.Kind.Command))};");
+            }
+
             sb.AppendLine("    }");
         }
     }

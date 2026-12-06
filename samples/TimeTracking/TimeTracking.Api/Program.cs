@@ -1,5 +1,8 @@
+using System.Security.Claims;
 using Elarion.Abstractions.Modules;
 using Elarion.AspNetCore;
+using Elarion.AspNetCore.Identity;
+using Elarion.Authorization;
 using Elarion.Migrations;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
@@ -20,6 +23,11 @@ var connectionString = builder.Configuration.GetConnectionString("TimeTracking")
 // each module in its own schema.
 builder.Services.AddElarionPostgreSql(connectionString);
 
+// Who may call (ADR-0141): every handler requires a signed-in caller holding the permission named like its
+// operation (timeTracking.record, payroll.payslip, …). The one grant line gives the admin role every permission.
+builder.Services.AddElarionCurrentUser(options => options.UserIdClaimType = "sub");
+builder.Services.AddElarionAuthorization(grants => grants.GrantAll("admin"));
+
 // Every module in dependency order (TimeTracking before Payroll), each with its parts, each behind its switch. It also
 // registers the migration stream of TimeTracking, which declares its schema (ADR-0143): outside the switch, because a
 // switched-off module keeps its tables and its migrations still run.
@@ -30,6 +38,15 @@ builder.Services.AddElarionHttpJson();
 builder.Services.AddElarionMigrations();
 
 var app = builder.Build();
+
+// Demo principal: every request runs as a fixed administrator so the sample needs no issuer. Replace it with real
+// authentication (JWT bearer, Identity, …); see samples/Billing.
+app.Use(async (context, next) => {
+    context.User = new ClaimsPrincipal(new ClaimsIdentity(
+        [new Claim("sub", "demo-user"), new Claim(ClaimTypes.Role, "admin")], "Demo"));
+    await next();
+});
+app.UseElarionCurrentUser();
 
 app.MapElarionEndpoints(app.Configuration);
 

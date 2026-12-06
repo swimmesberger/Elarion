@@ -13,6 +13,7 @@ public sealed partial class HandlerRegistrationGenerator {
         Compilation compilation,
         SymbolDisplayFormat fmt,
         bool isEventConsumer,
+        IReadOnlyList<string> resources,
         ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
         var cacheableAttrSymbol = compilation.GetTypeByMetadataName(CacheableAttributeMetadataName);
         if (cacheableAttrSymbol is null)
@@ -38,6 +39,10 @@ public sealed partial class HandlerRegistrationGenerator {
         var tags = attr.ConstructorArguments.Length > 0
             ? ParseStringArray(attr.ConstructorArguments[0])
             : ImmutableArray<string>.Empty;
+        // No tag named: the query is cached under the resources it reads — its name's prefix and its [Reads] — which
+        // are the tags a command writing them invalidates by default (ADR-0141). None at all is ELCACHE002.
+        if (tags.IsDefaultOrEmpty)
+            tags = resources.ToImmutableArray();
         var durationSeconds = 60;
         var scopeValue = 0;
         var requestedKeyProperties = ImmutableArray<string>.Empty;
@@ -61,21 +66,39 @@ public sealed partial class HandlerRegistrationGenerator {
         return new CacheableInfo(tags, durationSeconds, scopeValue, keyProperties, resultValueFqn);
     }
 
+    // [CacheInvalidate] as declared, its tags defaulting to the operation's resources; without it, a command that can
+    // succeed invalidates the resources it writes — its name's prefix and its [Writes] — by default (ADR-0141). The
+    // implicit invalidation is attached only when the host registers a handler cache, so an application without one
+    // pays nothing; a declared one requires the cache, as before.
     private static CacheInvalidationInfo? ParseCacheInvalidation(
         INamedTypeSymbol classSymbol,
-        Compilation compilation) {
+        ITypeSymbol requestType,
+        ITypeSymbol responseType,
+        Compilation compilation,
+        bool isEventConsumer,
+        bool isCacheable,
+        int handlerScopeValue,
+        IReadOnlyList<string> resources) {
         var cacheInvalidateAttrSymbol = compilation.GetTypeByMetadataName(CacheInvalidateAttributeMetadataName);
         if (cacheInvalidateAttrSymbol is null)
             return null;
 
         var attr = classSymbol.GetAttributes()
             .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, cacheInvalidateAttrSymbol));
-        if (attr is null)
-            return null;
+        if (attr is null) {
+            // Global scope (1), like the attribute's default: the writer is rarely the reader whose cache is stale.
+            // A singleton handler cannot resolve the scoped cache when its chain is built, so it gets none.
+            var invalidates = !isEventConsumer && !isCacheable && handlerScopeValue != 1 && resources.Count > 0 &&
+                              OperationDefaults.KindOf(requestType) == OperationDefaults.Kind.Command &&
+                              ResponseSupportsFailure(responseType, compilation);
+            return invalidates ? new CacheInvalidationInfo(resources.ToImmutableArray(), 1, Implicit: true) : null;
+        }
 
         var tags = attr.ConstructorArguments.Length > 0
             ? ParseStringArray(attr.ConstructorArguments[0])
             : ImmutableArray<string>.Empty;
+        if (tags.IsDefaultOrEmpty)
+            tags = resources.ToImmutableArray();
         // Mirror CacheInvalidateAttribute.Scope's default of HandlerCacheScope.Global (= 1): the mutating caller is
         // usually not the user whose cached read must be evicted, so over-invalidation is the safe default. (The
         // generator cannot reference the Abstractions enum, hence the literal. Cacheable stays CurrentUser = 0.)

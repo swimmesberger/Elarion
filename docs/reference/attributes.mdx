@@ -379,7 +379,7 @@ See [Actors](/docs/concepts/actors).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tags` | `params string[]` (ctor) → `Tags` | empty | Logical cache tags for grouping and invalidation. |
+| `tags` | `params string[]` (ctor) → `Tags` | the operation's resources | Logical cache tags for grouping and invalidation; without them the operation's resources (its name's prefix and `[Reads]`), and `ELCACHE002` when it has none. |
 | `DurationSeconds` | `int` (init) | `60` | Entry lifetime in seconds for both distributed and local cache layers. |
 | `Scope` | `HandlerCacheScope` (init) | `CurrentUser` | Whether generated keys/tags are scoped to the current user or shared globally. |
 | `KeyProperties` | `string[]` (init) | `[]` | Request property names included in the generated key; when empty, all public request properties are used. Invalid names are reported at build time. |
@@ -390,11 +390,11 @@ scope ([tenant isolation](/docs/capabilities/caching#tenant-isolation)).
 ### `[CacheInvalidate]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a mutating handler as invalidating cached entries for the given tags. Invalidation runs only after the inner handler returns a successful `Result<T>`; failed validation or business results do not evict cached reads.
+- **Triggers:** marks a mutating handler as invalidating cached entries for the given tags. Invalidation runs only after the inner handler returns a successful `Result<T>`; failed validation or business results do not evict cached reads. A command without the attribute already evicts its resources once a handler cache is registered; declare it to name other tags or a scope.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tags` | `params string[]` (ctor) → `Tags` | empty | Logical cache tags to invalidate after a successful handler result. |
+| `tags` | `params string[]` (ctor) → `Tags` | the operation's resources | Logical cache tags to invalidate after a successful handler result; without them the operation's resources (its name's prefix and `[Writes]`). |
 | `Scope` | `HandlerCacheScope` (init) | `Global` | `Global` evicts the globally shared entries **and** every user's `CurrentUser`-scoped entries for the tags (safe over-invalidation — the mutating caller is usually not the user whose cached read must be evicted); `CurrentUser` clears only the invoking user's entries. |
 
 <Callout type="warn">
@@ -604,14 +604,14 @@ See [Persistence & transactions](/docs/concepts/persistence-and-transactions#iso
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Enabled` | `bool` (init) | `true` | Set `false` to opt a handler out under `[ElarionAuditDefaults]`. |
-| `Resource` | `string?` (init) | `null` | Fallback resource **type** only (the record's `ResourceType`) — used when the handler does not call `IAuditScope.SetResource`. It never sets the resource *id*; `SetResource(type, id)` supplies both and its type wins, so don't set `Resource` when the handler calls `SetResource`. Use the **same string as the handler's `[RequirePermission(resource, …)]`** (the plural, K8s-RBAC resource name — `clients`, `invoices`) so authorization and audit share one vocabulary. |
+| `Resource` | `string?` (init) | the operation's resource | Fallback resource **type** only (the record's `ResourceType`) — used when the handler does not call `IAuditScope.SetResource`. Without it the type is the operation's resource, the prefix of its name up to the last dot (`invoices.create` → `invoices`). It never sets the resource *id*: `IAuditScope.SetResourceId(id)` adds the id under this type, `SetResource(type, id)` supplies both and its type wins. |
 
 See [Audit trail](/docs/concepts/auditing).
 
 ### `[ElarionAuditDefaults]`
 
 - **Package:** `Elarion.Abstractions` (Auditing) · **Applies to:** assembly or module class (single, not inherited)
-- **Triggers:** opts the scope into audit-by-default: every **command** handler is audited as if it carried `[Auditable]`, unless it opts out with `[Auditable(Enabled = false)]`. Queries and event consumers are never audited by defaults (read auditing is per-handler; a delivery scope has no caller). Mirrors `[ElarionAuthorizationDefaults]`.
+- **Triggers:** opts the scope into audit-by-default: every **command** handler is audited as if it carried `[Auditable]`, unless it opts out with `[Auditable(Enabled = false)]`. Queries and event consumers are never audited by defaults (read auditing is per-handler; a delivery scope has no caller).
 
 See [Audit trail](/docs/concepts/auditing).
 
@@ -695,7 +695,7 @@ Handler requirements are class attributes the handler-registration generator rea
 ### `[RequirePermission]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (`AllowMultiple`, inherited)
-- **Triggers:** requires the principal to hold a permission to perform a verb on a resource — the Kubernetes-RBAC `(resource, verb)` shape, sugar for `[RequireClaim(PermissionClaimType, "{resource}.{verb}")]`. Surfaced into the generated permission catalog (see `[GeneratePermissionCatalog]`).
+- **Triggers:** requires the principal to hold a permission to perform a verb on a resource — the Kubernetes-RBAC `(resource, verb)` shape — in place of the operation's own permission (its name) that a handler which declares no requirement takes. The check asks `IPermissionChecker`: a host grant or a claim of `PermissionClaimType` with the value `{resource}.{verb}`. Surfaced into the generated permission catalog (see `[GeneratePermissionCatalog]`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -784,7 +784,12 @@ Handler requirements are class attributes the handler-registration generator rea
 ### `[AllowAnonymous]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
-- **Triggers:** marks a handler as public; authorization is skipped entirely and wins over any `Require*` attribute and over an `[ElarionAuthorizationDefaults]` deny-by-default scope. Marker only — no parameters.
+- **Triggers:** marks a handler as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute. Its in-process calls run as application calls. Marker only — no parameters.
+
+### `[RequireAuthenticated]`
+
+- **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
+- **Triggers:** requires an authenticated caller and nothing else, in place of the operation's own permission that a handler which declares no requirement takes (ADR-0141). Marker only — no parameters.
 
 ### `[AuthorizationPolicy]`
 
@@ -794,15 +799,6 @@ Handler requirements are class attributes the handler-registration generator rea
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string` (ctor) → `Name` | required | The policy name `[RequirePolicy]` resolves. |
-
-### `[ElarionAuthorizationDefaults]`
-
-- **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** assembly | class (single, not inherited)
-- **Triggers:** flips the in-scope handlers to **deny-by-default** — every handler requires authentication unless `[AllowAnonymous]`. Resolved most-specific-wins (a `[AppModule]`-class scope overrides the assembly scope), like `[DefaultPipeline]`.
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `RequireAuthenticated` | `bool` (init) | `true` | Whether in-scope handlers require an authenticated principal. |
 
 ### `[RequireResource]`
 

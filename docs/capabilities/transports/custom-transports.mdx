@@ -66,7 +66,8 @@ services.AddElarionAuthorization();
 ```
 
 Putting `ClaimsPrincipal` in `DispatchScopeContext` then gives the handler the same authorization behavior
-as an HTTP request. Without an authenticated principal, `[Require*]` handlers fail as unauthorized.
+as an HTTP request. Without an authenticated principal, every handler that is not `[AllowAnonymous]` fails as
+unauthorized.
 
 ## Invoke the handler
 

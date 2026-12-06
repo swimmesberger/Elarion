@@ -49,6 +49,8 @@ public sealed class AuthorizationGeneratorTests {
         // bind the payload still answers an unauthorized caller with 401/403 instead of invalid params.
         generated.Should().Contain("KeyedSingleton<global::Elarion.Abstractions.Dispatch.IHandlerGate>(typeof(");
         generated.Should().Contain("new global::Elarion.Pipeline.AuthorizationGate(__handlerMetadata)");
+        // A declared permission replaces the operation's own (ADR-0141).
+        generated.Should().NotContain("operationPermission");
         // Authorization is the outermost functional gate, just inside the observability decorator.
         generated.IndexOf("AuthorizationDecorator", StringComparison.Ordinal)
             .Should().BeLessThan(generated.IndexOf("ObservabilityDecorator", StringComparison.Ordinal));
@@ -57,7 +59,9 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void DoesNotAttachToUnannotatedHandlerByDefault() {
+    public void RequiresTheOperationsOwnPermission_WhenTheHandlerDeclaresNone() {
+        // ADR-0141: every handler is authorized; one that declares nothing requires an authenticated caller holding
+        // the permission named like its operation — here inferred, "{module}.{operation}".
         const string source = Preamble +
                               """
 
@@ -68,7 +72,7 @@ public sealed class AuthorizationGeneratorTests {
                                   public sealed record ReadThingQuery(int Id) : IQuery;
                                   public sealed record ReadThingResponse(string Name);
 
-                                  public sealed class OpenHandler : IHandler<ReadThingQuery, Result<ReadThingResponse>> {
+                                  public sealed class ReadThingHandler : IHandler<ReadThingQuery, Result<ReadThingResponse>> {
                                       public ValueTask<Result<ReadThingResponse>> HandleAsync(ReadThingQuery request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<ReadThingResponse>.Success(new ReadThingResponse("x")));
                                   }
@@ -76,56 +80,152 @@ public sealed class AuthorizationGeneratorTests {
                               """;
 
         var (result, _) = Run(source);
-        var generated = GetGenerated(result, "Sample_App_OpenHandler.g.cs");
+        var generated = GetGenerated(result, "Sample_App_ReadThingHandler.g.cs");
 
-        generated.Should().NotContain("AuthorizationDecorator");
-        generated.Should().NotContain("IHandlerGate");
+        generated.Should().Contain("global::Elarion.Pipeline.AuthorizationDecorator<");
+        generated.Should().Contain("operationPermission: \"app.readThing\"");
+        generated.Should().Contain("new global::Elarion.Pipeline.AuthorizationGate(__handlerMetadata, \"app.readThing\")");
+        AssertCompiles(source, generated);
     }
 
     [Fact]
-    public void SecureByDefaultAttachesToUnannotatedHandlerButNotAllowAnonymous() {
-        const string source =
-            """
-            using System;
-            using System.Threading;
-            using System.Threading.Tasks;
-            using Elarion.Abstractions;
-            using Elarion.Abstractions.Authorization;
-            using Elarion.Abstractions.Modules;
+    public void TheOperationsPermissionIsItsExplicitName() {
+        const string source = Preamble +
+                              """
 
-            [assembly: UseElarion]
-            [assembly: ElarionAuthorizationDefaults]
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
 
-            namespace Sample.App {
-                [AppModule("App")]
-                public static class AppModule { }
+                                  public sealed record CreateInvoiceCommand(int Id) : ICommand;
 
-                public sealed record ReadThingQuery(int Id) : IQuery;
-                public sealed record ReadThingResponse(string Name);
-
-                public sealed class DefaultGuardedHandler : IHandler<ReadThingQuery, Result<ReadThingResponse>> {
-                    public ValueTask<Result<ReadThingResponse>> HandleAsync(ReadThingQuery request, CancellationToken ct) =>
-                        ValueTask.FromResult(Result<ReadThingResponse>.Success(new ReadThingResponse("x")));
-                }
-
-                public sealed record PublicQuery(int Id) : IQuery;
-
-                [AllowAnonymous]
-                public sealed class PublicHandler : IHandler<PublicQuery, Result<ReadThingResponse>> {
-                    public ValueTask<Result<ReadThingResponse>> HandleAsync(PublicQuery request, CancellationToken ct) =>
-                        ValueTask.FromResult(Result<ReadThingResponse>.Success(new ReadThingResponse("x")));
-                }
-            }
-            """;
+                                  [Handler("invoices.create")]
+                                  public sealed class CreateInvoiceHandler : IHandler<CreateInvoiceCommand, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              }
+                              """;
 
         var (result, _) = Run(source);
 
-        var guarded = GetGenerated(result, "Sample_App_DefaultGuardedHandler.g.cs");
-        guarded.Should().Contain("AuthorizationDecorator");
-        guarded.Should().Contain("requireAuthenticatedByDefault: true");
+        GetGenerated(result, "Sample_App_CreateInvoiceHandler.g.cs")
+            .Should().Contain("operationPermission: \"invoices.create\"");
+    }
 
+    [Fact]
+    public void ARequireResourceKeepsTheOperationsPermission_ARequireAuthenticatedReplacesIt() {
+        // [RequireResource] says which record, not who: the operation's own permission still applies.
+        // [RequireAuthenticated] says who — any signed-in caller — and replaces it.
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record Thing;
+                                  public sealed record EditThingCommand(int Id) : ICommand;
+                                  public sealed record ShowProfileQuery : IQuery;
+
+                                  [RequireResource(typeof(Thing), Id = nameof(EditThingCommand.Id))]
+                                  public sealed class EditThingHandler : IHandler<EditThingCommand, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(EditThingCommand request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+
+                                  [RequireAuthenticated]
+                                  public sealed class ShowProfileHandler : IHandler<ShowProfileQuery, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(ShowProfileQuery request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              }
+                              """;
+
+        var (result, _) = Run(source);
+
+        GetGenerated(result, "Sample_App_EditThingHandler.g.cs")
+            .Should().Contain("operationPermission: \"app.editThing\"");
+        var profile = GetGenerated(result, "Sample_App_ShowProfileHandler.g.cs");
+        profile.Should().Contain("global::Elarion.Pipeline.AuthorizationDecorator<");
+        profile.Should().NotContain("operationPermission");
+    }
+
+    [Fact]
+    public void AllowAnonymousTakesNoRequirement_AndRunsAsAnApplicationCall() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record PublicQuery(int Id) : IQuery;
+
+                                  [AllowAnonymous]
+                                  public sealed class PublicHandler : IHandler<PublicQuery, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(PublicQuery request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              }
+                              """;
+
+        var (result, _) = Run(source);
         var open = GetGenerated(result, "Sample_App_PublicHandler.g.cs");
+
         open.Should().NotContain("AuthorizationDecorator");
+        open.Should().NotContain("IHandlerGate");
+        open.Should().Contain("global::Elarion.Pipeline.ApplicationCallDecorator<");
+        AssertCompiles(source, open);
+    }
+
+    [Fact]
+    public void AHandlerThatCannotRefuseACall_TakesNoRequirement() {
+        // A response that is not a Result is dispatched by no transport, so only application code reaches it.
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record PlainQuery(int Id) : IQuery;
+
+                                  public sealed class PlainHandler : IHandler<PlainQuery, int> {
+                                      public ValueTask<int> HandleAsync(PlainQuery request, CancellationToken ct) => ValueTask.FromResult(1);
+                                  }
+                              }
+                              """;
+
+        var (result, diagnostics) = Run(source);
+
+        GetGenerated(result, "Sample_App_PlainHandler.g.cs").Should().NotContain("AuthorizationDecorator");
+        diagnostics.Should().NotContain(d => d.Id == "ELAUTH001");
+    }
+
+    [Fact]
+    public void ASingletonHandlerTakingTheOperationsPermission_IsReported() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record PingQuery : IQuery;
+
+                                  [Handler(Scope = ServiceScope.Singleton)]
+                                  public sealed class PingHandler : IHandler<PingQuery, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(PingQuery request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              }
+                              """;
+
+        var (_, diagnostics) = Run(source);
+
+        diagnostics.Should().Contain(d => d.Id == "ELSG013" &&
+                                          d.GetMessage().Contains("[AllowAnonymous]", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -220,10 +320,9 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void DenyByDefaultExcludesEventConsumerHandlers() {
-        // Under [ElarionAuthorizationDefaults] deny-by-default, an event-consumer handler (request : IDomainEvent/
-        // IIntegrationEvent) must NOT get the implicit authorization decorator — its delivery scope has no user, so
-        // it would fail every consumer (H9). Explicit [Require*] on a consumer still attaches (covered elsewhere).
+    public void AnEventConsumerTakesNoRequirement_AndRunsAsAnApplicationCall() {
+        // An event consumer acts on behalf of the application (ADR-0141): its delivery scope has no caller, so the
+        // implicit requirement would fail every delivery. The handlers it calls in process skip theirs too.
         const string source =
             """
             using System;
@@ -235,7 +334,6 @@ public sealed class AuthorizationGeneratorTests {
             using Elarion.Abstractions.Modules;
 
             [assembly: UseElarion]
-            [assembly: ElarionAuthorizationDefaults]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -251,13 +349,15 @@ public sealed class AuthorizationGeneratorTests {
             """;
 
         var (result, _) = Run(source);
-        GetGenerated(result, "Sample_App_OrderPlacedConsumer.g.cs").Should().NotContain("AuthorizationDecorator");
+        var consumer = GetGenerated(result, "Sample_App_OrderPlacedConsumer.g.cs");
+        consumer.Should().NotContain("AuthorizationDecorator");
+        consumer.Should().Contain("global::Elarion.Pipeline.ApplicationCallDecorator<");
     }
 
     [Fact]
-    public void DenyByDefaultStillAttachesToExplicitlyGuardedEventConsumer() {
+    public void AnExplicitRequirementStillAttachesToAnEventConsumer() {
         // An EXPLICIT [Require*] on an event consumer is a deliberate app choice and must still attach, even though
-        // the IMPLICIT deny-by-default does not.
+        // the implicit requirement does not.
         const string source =
             """
             using System;
@@ -269,7 +369,6 @@ public sealed class AuthorizationGeneratorTests {
             using Elarion.Abstractions.Modules;
 
             [assembly: UseElarion]
-            [assembly: ElarionAuthorizationDefaults]
 
             namespace Sample.App {
                 [AppModule("App")]

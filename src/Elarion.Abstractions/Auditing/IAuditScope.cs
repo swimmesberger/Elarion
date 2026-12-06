@@ -23,6 +23,12 @@ public interface IAuditScope {
     /// </summary>
     void SetResource(string type, string id, string? parentType = null, string? parentId = null);
 
+    /// <summary>
+    /// Names the id of the resource this invocation acted on, keeping its type: <c>[Auditable(Resource = …)]</c>, or
+    /// the operation's resource, the prefix of its name up to the last dot (ADR-0141).
+    /// </summary>
+    void SetResourceId(string id);
+
     /// <summary>Appends one field-level change to the invocation's record.</summary>
     void AddChange(AuditChange change);
 

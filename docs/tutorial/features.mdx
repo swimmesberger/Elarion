@@ -221,11 +221,12 @@ public sealed class ClientNumberGenerator(BillingDbContext db) : IClientNumberGe
 `CreateClient` is a state change, so its request is a nested `Command`. It runs through the pipeline
 (the framework's validation gate, then authorization, then logging → transaction), scopes the row to the current
 user, invalidates the clients cache on success, and is exposed over JSON-RPC.
-`[RequirePermission("clients", "create")]` enforces the `clients.create` permission claim in the handler
-pipeline — transport-neutral, so the same gate protects the JSON-RPC and MCP surfaces alike
-([Authorization](/docs/concepts/authorization)). `[Auditable]` records the compliance audit trail
-automatically (`audit.SetResource` just pins *which* client was acted on, using the same `clients` resource
-vocabulary). `[Handler]` names the operation; the name is
+None of that needs an attribute: the operation is `clients.create`, so its **resource** is `clients`, the prefix
+of its name. A caller needs the `clients.create` permission, enforced in the handler pipeline — transport-neutral,
+so the same gate protects the JSON-RPC and MCP surfaces alike ([Authorization](/docs/concepts/authorization)) —
+and a success evicts the cache of `clients`. `[Auditable]` records the compliance audit trail automatically under
+the resource `clients` (`audit.SetResourceId` just pins *which* client was acted on). `[Handler]` names the
+operation; the name is
 optional, and when omitted Elarion infers `{module}.{operation}` by convention (here `clients.createClient`
 from module `Clients` and the handler type name minus its `Handler`/`Command`/`Query`/`Request` suffix,
 camelCased). An explicit name like `"clients.create"` is recommended for stable public/wire contracts. The
@@ -239,17 +240,13 @@ using Billing.Application.Modules.Clients.Services;
 using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
-using Elarion.Abstractions.Authorization;
-using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
-[Handler("clients.create")]
-[RequirePermission("clients", "create")]   // pipeline-enforced: caller needs the "clients.create" permission claim
-[CacheInvalidate("clients")]
-[Auditable]   // framework audit trail: one compliance record per invocation (SetResource pins which client)
+[Handler("clients.create")]   // requires the "clients.create" permission; a success evicts the "clients" cache
+[Auditable]   // framework audit trail: one compliance record per invocation (SetResourceId pins which client)
 [Description("Creates a new client for the current account.")]
 public sealed class CreateClient(
     BillingDbContext db,
@@ -289,7 +286,7 @@ public sealed class CreateClient(
         db.Clients.Add(client);
         await db.SaveChangesAsync(ct);
 
-        audit.SetResource("clients", client.Id.ToString());   // audit resource type = the [RequirePermission] vocabulary
+        audit.SetResourceId(client.Id.ToString());   // the resource type is the operation's: "clients"
 
         return new Response(client.Id, client.Number);
     }
@@ -342,7 +339,8 @@ Business rules stay in the handler: the duplicate-email check above is a databas
 
 Reads are `IQuery` types, so `TransactionDecorator`'s `AppliesTo` predicate excludes them — no
 per-handler tag, no transaction around a read. `GetClient` is marked `[Cacheable]`: the generator
-inserts a cache decorator that keys off the request and only runs the handler on a miss. The default `CurrentUser` scope isolates entries per account, so one user's cached
+inserts a cache decorator that keys off the request and only runs the handler on a miss, tagged with the
+operation's resource, `clients`. The default `CurrentUser` scope isolates entries per account, so one user's cached
 client is never served to another.
 
 ```csharp title="src/Billing.Application/Modules/Clients/Handlers/GetClient.cs"
@@ -354,7 +352,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
-[Cacheable("clients", DurationSeconds = 120)]
+[Cacheable(DurationSeconds = 120)]   // tagged "clients", the operation's resource
 [Handler("clients.get")]
 public sealed class GetClient(BillingDbContext db, ICurrentUser user)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
@@ -374,8 +372,8 @@ public sealed class GetClient(BillingDbContext db, ICurrentUser user)
 }
 ```
 
-`ListClients` is the read the frontend's table calls. It is cached under the same `clients` tag, so
-`CreateClient`'s `[CacheInvalidate("clients")]` clears it the moment a client is added.
+`ListClients` is the read the frontend's table calls. It is cached under the same `clients` resource, so
+`CreateClient`, a command on `clients`, clears it the moment a client is added.
 
 ```csharp title="src/Billing.Application/Modules/Clients/Handlers/ListClients.cs"
 using System.Collections.Generic;
@@ -387,7 +385,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
-[Cacheable("clients", DurationSeconds = 60)]
+[Cacheable(DurationSeconds = 60)]
 [Handler("clients.list")]
 public sealed class ListClients(BillingDbContext db, ICurrentUser user)
     : IHandler<ListClients.Query, Result<ListClients.Response>> {

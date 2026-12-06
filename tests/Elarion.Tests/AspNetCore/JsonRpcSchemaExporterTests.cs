@@ -726,6 +726,10 @@ public sealed class JsonRpcSchemaExporterTests {
 
         public IReadOnlyList<string> Roles { get; } = [.. roles.Order()];
 
+        public IReadOnlyList<string> Queries { get; } = [];
+
+        public IReadOnlyList<string> Commands { get; } = [];
+
         public IReadOnlyDictionary<string, IReadOnlyList<string>> ByResource { get; } =
             new Dictionary<string, IReadOnlyList<string>>();
 

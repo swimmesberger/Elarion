@@ -203,6 +203,75 @@ public sealed class PermissionCatalogGeneratorTests {
         RunForDiagnostics(source).Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
     }
 
+    private const string OperationSource = Preamble +
+                                           """
+
+                                           namespace Sample.App {
+                                               using System.Threading;
+                                               using System.Threading.Tasks;
+
+                                               [AppModule("Invoicing")]
+                                               public static partial class InvoicingModule { }
+
+                                               public sealed record ListInvoicesQuery : IQuery;
+                                               public sealed record CreateInvoiceCommand : ICommand;
+                                               public sealed record PingQuery : IQuery;
+                                               public sealed record ArchiveCommand : ICommand;
+
+                                               public sealed class ListInvoices : IHandler<ListInvoicesQuery, Result<int>> {
+                                                   public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) => default;
+                                               }
+
+                                               [Handler("invoices.create")]
+                                               public sealed class CreateInvoice : IHandler<CreateInvoiceCommand, Result<int>> {
+                                                   public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
+                                               }
+
+                                               [AllowAnonymous]
+                                               public sealed class Ping : IHandler<PingQuery, Result<int>> {
+                                                   public ValueTask<Result<int>> HandleAsync(PingQuery request, CancellationToken ct) => default;
+                                               }
+
+                                               [RequirePermission("archive", "run")]
+                                               public sealed class Archive : IHandler<ArchiveCommand, Result<int>> {
+                                                   public ValueTask<Result<int>> HandleAsync(ArchiveCommand request, CancellationToken ct) => default;
+                                               }
+                                           }
+                                           """;
+
+    [Fact]
+    public void TheOperationsOwnPermissionsJoinTheCatalog() {
+        // ADR-0141: a handler that declares no requirement requires the permission named like its operation, so the
+        // catalog lists it; an anonymous one requires none.
+        var result = Generate(OperationSource);
+        var permissions = GetGenerated(result, "ElarionPermissions.g.cs");
+
+        permissions.Should().Contain(
+            "public static global::System.Collections.Generic.IReadOnlyList<string> All { get; } = new string[] { \"archive.run\", \"invoices.create\", \"invoicing.listInvoices\" };");
+        permissions.Should().Contain("public const string Create = \"invoices.create\";");
+        permissions.Should().Contain("public const string ListInvoices = \"invoicing.listInvoices\";");
+        permissions.Should().NotContain("ping");
+        RunForDiagnostics(OperationSource).Should().NotContain(d => d.Id == "ELPERM001");
+    }
+
+    [Fact]
+    public void PermissionsAreGroupedByQueryAndCommand() {
+        var result = Generate(OperationSource);
+        var permissions = GetGenerated(result, "ElarionPermissions.g.cs");
+
+        permissions.Should().Contain(
+            "public static global::System.Collections.Generic.IReadOnlyList<string> Queries { get; } = new string[] { \"invoicing.listInvoices\" };");
+        permissions.Should().Contain(
+            "public static global::System.Collections.Generic.IReadOnlyList<string> Commands { get; } = new string[] { \"archive.run\", \"invoices.create\" };");
+        // Each resource carries its own groups, so "may write invoices" is one line of a grant.
+        permissions.Should().Contain(
+            "        public static global::System.Collections.Generic.IReadOnlyList<string> Commands { get; } = new string[] { \"invoices.create\" };");
+
+        var extensions = GetGenerated(result, "InvoicingPermissionCatalogExtensions.g.cs");
+        extensions.Should().Contain("Queries = new string[] { \"invoicing.listInvoices\" },");
+        extensions.Should().Contain("Commands = new string[] { \"archive.run\", \"invoices.create\" },");
+    }
+
     [Fact]
     public void IrrelevantEditReusesOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(

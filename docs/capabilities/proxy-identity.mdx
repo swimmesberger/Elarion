@@ -22,8 +22,8 @@ The optional **`Elarion.AspNetCore.ProxyIdentity`** package is that adapter:
 - exposes an `ExternalIdentity` record (issuer, subject, e-mail with a trust decision, name, groups, roles) and an
   optional session-snapshot section.
 
-Authentication stays a host concern: handlers still declare `[RequirePermission]`/`[RequireRole]` and read
-`ICurrentUser`; only the host wiring changes ([authorization](/docs/concepts/authorization)).
+Authentication stays a host concern: handlers still require their operation's permission (or declare
+`[RequireRole]`, …) and read `ICurrentUser`; only the host wiring changes ([authorization](/docs/concepts/authorization)).
 
 ## Wiring
 
@@ -32,7 +32,7 @@ using Elarion.AspNetCore.Identity;        // UseElarionCurrentUser
 using Elarion.AspNetCore.ProxyIdentity;   // AddElarionProxyIdentity
 
 builder.Services.AddElarionProxyIdentity(builder.Configuration, builder.Environment);  // section "ProxyIdentity"
-builder.Services.AddElarionAuthorization();
+builder.Services.AddElarionAuthorization(grants => grants.GrantAll("admin"));
 
 var app = builder.Build();
 app.UseElarionCrossOriginProtection();   // the proxy's session cookie is an ambient credential (see below)

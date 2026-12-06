@@ -1,6 +1,5 @@
 using Billing.Application.Modules.Invoicing.Actors;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Authorization;
 using Elarion.Actors;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
@@ -13,10 +12,9 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// <see cref="ClientDunningState"/> is the query contract: the threshold, the escalation latch, and
 /// the <c>NeedsAttention</c> interpretation live on the record the reader deserializes. A client with
 /// no dunning history simply has no snapshot → <see cref="ClientDunningState.Initial"/>. Requires the
-/// <c>invoices.read</c> permission.
+/// <c>invoices.clientDunning</c> permission (ADR-0141).
 /// </summary>
 [Handler("invoices.clientDunning")]
-[RequirePermission("invoices", Verbs.Read)]
 public sealed class GetClientDunning(IActorStateReader dunningStates)
     : IHandler<GetClientDunning.Query, Result<GetClientDunning.Response>> {
     public sealed record Query(Guid ClientId) : IQuery;

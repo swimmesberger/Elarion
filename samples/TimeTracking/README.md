@@ -29,6 +29,10 @@ TimeTracking.Api        [assembly: SwitchableModules("Payroll", "TimeTracking")]
   `elarion_schema_history`. The host calls `AddElarionMigrations()` without naming a script: the generated
   `AddElarion` registers the module's stream. It does so outside the module's switch: a switched-off module keeps its
   tables, and its migrations still run.
+- **Who may call.** Every handler requires its operation's permission (`timeTracking.record`, `payroll.payslip`, …;
+  [ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)). The host signs every
+  request in as a demo administrator and grants that role everything in one line:
+  `AddElarionAuthorization(grants => grants.GrantAll("admin"))`.
 
 ## Run it
 

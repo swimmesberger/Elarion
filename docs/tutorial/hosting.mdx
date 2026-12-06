@@ -147,8 +147,9 @@ builder.Services.AddAuthentication("Bearer")
     });
 builder.Services.AddAuthorization();
 
-// Handler authorization: the IAuthorizer that the generated decorator consults for [RequirePermission].
-builder.Services.AddElarionAuthorization();
+// Handler authorization: every handler requires a signed-in caller holding the permission named like its
+// operation (clients.create, invoices.list, …) unless it declares otherwise. This line says who holds them.
+builder.Services.AddElarionAuthorization(grants => grants.GrantAll("admin"));
 
 // Compose every module's services — handlers, services, validation metadata, scheduled jobs, and event
 // consumers — each gated by Modules:{Name}:Enabled. This also contributes every enabled module's
@@ -313,8 +314,9 @@ your host mapped from `AppError.Conflict`. The MCP server is live at `/mcp` for 
 `clients.create`, `invoices.create`, and the rest as tools.
 
 <Callout type="info">
-  For local runs without a real issuer, stamp a development principal before `UseElarionCurrentUser()`
-  (Development only) so `ICurrentUser` resolves and `RequireAuthorization()` passes — exactly what the
+  For local runs without a real issuer, stamp a development principal in the `admin` role before
+  `UseElarionCurrentUser()` (Development only) so `ICurrentUser` resolves, `RequireAuthorization()` passes and the
+  grant gives it every permission — exactly what the
   runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) app
   does. In production the JWT bearer registration above takes over.
 </Callout>

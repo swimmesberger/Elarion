@@ -143,9 +143,9 @@ public sealed class CreateInvoice(BillingDbContext db, ICurrentUser user, /* …
 }
 ```
 
-The operation is `invoices.create`, so its resource is `invoices`, the prefix of its name as today. It is a
-command, so it requires the permission `invoices.write`, invalidates the cache of `invoices`, runs in a
-transaction, and its audit record names `invoices`. Each of the four can be declared when it differs; none has
+The operation is `invoices.create`, so its resource is `invoices`, the prefix of its name as today. It requires
+the permission `invoices.create`, its own name; it is a command, so it invalidates the cache of `invoices` and runs
+in a transaction; and its audit record names `invoices`. Each of the four can be declared when it differs; none has
 to be. A bare `[Handler]` keeps today's inferred name (`invoicing.createInvoice` in this module), and its
 resource is then `invoicing`.
 
@@ -246,15 +246,18 @@ Each is revisable and becomes an ADR when its slice begins. The slice that carri
 8. **Generation is on when the package is referenced** [C]. `[assembly: UseElarion]` and
    `[assembly: GenerateModuleBootstrapper]` are removed; an application assembly gets the bootstrapper. A build
    property turns generation off for an assembly that references the package for its types only.
-9. **An operation's resource is the default for its permission, its cache and its audit record** [D]. A query
-   requires `{resource}.read` and a command `{resource}.write`; a command invalidates the cache of its
-   resources; `[Cacheable]` and `[Auditable]` take the resource when they name none. The explicit attributes
-   remain for what differs. A guessed permission that nobody holds refuses the call, so the convention fails
-   closed. Rejected: authentication only as the default (it leaves "who may do this" undeclared on most
-   handlers).
+9. **An operation's resource is the default for its permission, its cache and its audit record** [D]. An
+   operation requires the permission named like it (`invoices.create`), and the catalog groups permissions by
+   resource and by query or command, so `{resource}.read` and `{resource}.write` are two groups rather than two
+   permissions; a command invalidates the cache of its resources; `[Cacheable]` and `[Auditable]` take the resource
+   when they name none. The explicit attributes remain for what differs. A permission that nobody holds refuses the
+   call, so the convention fails closed; the host grants in one line and warns at start when it grants nothing.
+   Rejected: authentication only as the default (it leaves "who may do this" undeclared on most handlers). Built:
+   [ADR-0141](decisions/0141-an-operation-requires-its-own-permission-by-default.md).
 10. **A handler requires an authenticated caller unless it says otherwise** [D]. `[AllowAnonymous]` opens it.
     `[ElarionAuthorizationDefaults]` is removed, since its effect is the default. Event consumers stay exempt
-    from the implicit requirement, as today.
+    from the implicit requirement, as today: they act on behalf of the application, and so does every handler an
+    admitted caller's handler calls in process (ADR-0141).
 11. **JSON metadata stays source-generated on every host tier; the hand-written list shrinks in two stages**
     [D]. Stage one: a `JsonSerializerContext` under a module's namespace is discovered, so the
     `GetJsonTypeInfoResolver()` hook goes; a contract type in no context (`ELRPC016`) becomes an error with a
@@ -418,7 +421,7 @@ app.MapGroup("/api/v1").MapElarionOperations("");              // under a group 
 |---|---|---|---|---|
 | A | The module model (**built**: [ADR-0140](decisions/0140-the-module-model.md), [spec 0013](../specs/0013-module-model.md); the pinned modules became the host's `[assembly: SwitchableModules]`) | `ModuleScanner`, `ModuleProviders`, the manifest (membership, derived dependencies), `AppModuleDiscoveryGenerator` (order, start check, pinned modules), `ModuleBoundaryAnalyzer` (cross-assembly export rule), `ModuleServiceRegistrationGenerator` (services of module parts) | a new sample with one module in three assemblies and a second module that depends on it; the generator suite | nothing |
 | B | Pipeline stages and slots | `HandlerRegistrationGenerator` (pipeline resolution and emission), `TransactionDecorator`, the `PipelineSlot` and `[HandlerDecorator]` contracts, the host pipeline contributor | Billing without `Pipelines.cs`; the multi-assembly sample with a host-wide decorator; the handler pipeline tests | A for the host-wide part |
-| D | Handler defaults | resource-derived requirements, cache and audit; authenticated by default; discovery of JSON contexts and `ELRPC016` as an error with a code fix (decision 11, stage one) | Billing's handlers and modules as in section 2 | nothing |
+| D | Handler defaults (**built** without decision 11: [ADR-0141](decisions/0141-an-operation-requires-its-own-permission-by-default.md), [spec 0014](../specs/0014-handler-defaults.md)) | resource-derived requirements, cache and audit; authenticated by default; discovery of JSON contexts and `ELRPC016` as an error with a code fix (decision 11, stage one) | Billing's handlers and modules as in section 2 | nothing |
 | E | The SQL session as the unit of work (**built**: [spec 0015](../specs/0015-sql-session-unit-of-work.md), [ADR-0142](decisions/0142-the-sql-session-is-the-unit-of-work.md)) | `ISqlSession` and `IUnitOfWork`, the EF unit of work replaced by contexts that enlist, the `DbContext` generator (`ConfigureElarion`) | a test host where a handler on a context and a handler on the session commit and roll back together; EdgeTelemetry unchanged | nothing |
 | C | The composition entry | the bootstrapper's emitted surface, a default-registration entry in the manifest, each package's registration, kernel services, the dispatcher's construction (today a delegate per transport, first registration wins), the start checks, the telemetry names | `Program.cs` of Billing and of EdgeTelemetry as in section 2; a test per row of the table in section 2 that the host now refuses to start | A, E |
 | G | Stores written once | one store at a time onto `ISqlSession`, each with its migration steps: the outbox, idempotency and scheduling claims first, then auditing and settings, then the rest; the EF store package removed with each | each battery's existing test suite run against an EF host and an EF-free host; EdgeTelemetry gains the outbox | E |

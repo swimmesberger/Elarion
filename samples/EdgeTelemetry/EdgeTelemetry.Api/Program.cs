@@ -3,6 +3,8 @@ using EdgeTelemetry.Api.Modules.Telemetry;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Abstractions;
 using Elarion.AspNetCore;
+using Elarion.AspNetCore.Identity;
+using Elarion.Authorization;
 using Elarion.Diagnostics;
 using Elarion.Migrations;
 using Elarion.Spreadsheets;
@@ -53,11 +55,22 @@ builder.Services.AddElarionPostgreSql(
     });
 builder.Services.AddSingleton(TimeProvider.System);
 
+// Who may call (ADR-0141): every handler requires a signed-in caller holding the permission named like its
+// operation (telemetry.ingest, telemetry.latest, …) unless it is [AllowAnonymous]. A device signs in with the
+// shared device key (the Telemetry:DeviceKey setting) and gets the device role, and the one grant line gives that
+// role every permission. A request without the key is refused with 401.
+builder.Services.AddAuthentication(DeviceKeyAuthenticationHandler.SchemeName)
+    .AddScheme<DeviceKeyAuthenticationOptions, DeviceKeyAuthenticationHandler>(
+        DeviceKeyAuthenticationHandler.SchemeName,
+        options => options.Key = builder.Configuration["Telemetry:DeviceKey"]);
+builder.Services.AddElarionCurrentUser(options => options.UserIdClaimType = "sub");
+builder.Services.AddElarionAuthorization(grants => grants.GrantAll(DeviceKeyAuthenticationHandler.DeviceRole));
+
 // The generated bootstrapper: registers the Telemetry module's handlers as typed
 // IHandler<TRequest, Result<TResponse>> services and contributes the module's JSON context to the
-// canonical options (ADR-0023). With no functional decorator attributes, only the always-on ObservabilityDecorator
-// wraps them (ADR-0059: merged tracing + user-context enrichment — the Elarion.Handlers spans/metrics
-// below, near-zero cost with no listener); gate decorators (authorization, validation, …) attach per attribute.
+// canonical options (ADR-0023). Every handler gets the authorization decorator and the always-on
+// ObservabilityDecorator (ADR-0059: merged tracing + user-context enrichment — the Elarion.Handlers spans/metrics
+// below, near-zero cost with no listener); other gate decorators (validation, …) attach per attribute.
 builder.Services.AddElarion(builder.Configuration);
 
 // Mirror canonical JSON onto minimal-API binding — one JSON configuration for HTTP contracts, the
@@ -107,6 +120,9 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 var app = builder.Build();
 
 app.MapGet("/healthz", () => Results.Text("ok"));
+
+app.UseAuthentication();
+app.UseElarionCurrentUser(); // snapshot the device principal into the scoped ICurrentUser
 
 // The generated REST tier: GET /devices/{deviceId}/latest comes from GetLatestReading's [HttpEndpoint]
 // through the module bootstrapper — generator-owned binding, AOT-safe RequestDelegate (ADR-0071).

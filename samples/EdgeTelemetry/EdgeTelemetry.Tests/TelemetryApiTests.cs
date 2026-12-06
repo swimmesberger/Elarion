@@ -25,6 +25,8 @@ namespace EdgeTelemetry.Tests;
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class TelemetryApiTests : IAsyncLifetime {
+    private const string DeviceKey = "test-device-key";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private PostgreSqlContainer? _container;
@@ -40,8 +42,9 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
             _container = container;
 
             var connectionString = container.GetConnectionString() + ";Max Auto Prepare=16";
-            _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-                builder.UseSetting("ConnectionStrings:Telemetry", connectionString));
+            _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
+                .UseSetting("ConnectionStrings:Telemetry", connectionString)
+                .UseSetting("Telemetry:DeviceKey", DeviceKey));
         }
         catch (Exception ex) {
             _skipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
@@ -69,7 +72,17 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         };
         ActivitySource.AddActivityListener(listener);
 
+        // Every handler requires its operation's permission (ADR-0141): without the device key the caller is anonymous
+        // and refused, with it the device role holds every permission.
+        using var anonymous = _factory!.CreateClient();
+        using var refused = await anonymous.GetAsync("/devices/edge-1/history?metric=temperature&limit=1", Ct);
+        refused.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var wrongKey = new HttpRequestMessage(HttpMethod.Get, "/devices/edge-1/latest?metric=temperature");
+        wrongKey.Headers.Add("X-Device-Key", "not-the-key");
+        (await anonymous.SendAsync(wrongKey, Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
         using var client = _factory!.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Device-Key", DeviceKey);
 
         // Stream startup errors stay ordinary HTTP problems: SSE headers are not committed until the handler
         // accepts the request, so an invalid limit cannot turn into a half-open stream.

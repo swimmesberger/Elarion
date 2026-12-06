@@ -26,41 +26,43 @@ nothing but the bare who/what/outcome.
 | Axis | Question it answers | Turn on with |
 | --- | --- | --- |
 | **The record** | *who did which action, with what outcome?* | `[Auditable]` on the handler (or assembly-wide `[ElarionAuditDefaults]`) — **always**, nothing on your entities |
-| **The resource** | *which thing was the action about?* (the indexed "browse by resource" view) | `[Auditable(Resource = "properties")]` (type only) and/or `IAuditScope.SetResource("properties", id)` (type + id) |
+| **The resource** | *which thing was the action about?* (the indexed "browse by resource" view) | nothing for the type: the operation's resource (`properties.update` → `properties`); `IAuditScope.SetResourceId(id)` adds the id, `[Auditable(Resource = …)]` or `SetResource(type, id)` name another type |
 | **The changes** | *which fields changed, old → new?* | `[Audited]` on the entity (automatic), or `IAuditScope.AddChange(…)` (manual) |
 
 ### The resource: type vs. id
 
-This is the part that trips people up. The record has **two** resource columns, filled from **two** places —
-and `Resource` on the attribute only fills the first:
+This is the part that trips people up. The record has **two** resource columns, filled from different places:
 
 | Column | Filled by | Example |
 | --- | --- | --- |
-| `ResourceType` | `[Auditable(Resource = "properties")]` **or** `SetResource(type, …)` | `"properties"` |
-| `ResourceId` | **only** `SetResource(type, id)` | `"42"` |
+| `ResourceType` | `SetResource(type, …)`, else `[Auditable(Resource = …)]`, else the operation's resource | `"properties"` |
+| `ResourceId` | **only** `SetResourceId(id)` or `SetResource(type, id)` | `"42"` |
 
-- `[Auditable(Resource = "properties")]` **alone** → *"someone updated **a** property"* — a resource *type* label
-  with zero handler code and no `IAuditScope`, so the log is filterable as "all property actions" but the record
-  isn't tied to a specific row.
-- `audit.SetResource("properties", "42")` → *"…property **#42**"* — type **and** id, so it appears on that one
-  property's history. `SetResource`'s type argument wins, so **don't repeat `Resource` on the attribute when you
-  call `SetResource`** — the attribute's `Resource` is purely the fallback type for handlers that *don't* call it.
+- `[Auditable]` **alone** on `properties.update` → *"someone updated **a** property"*: the type is the operation's
+  resource, the prefix of its name up to the last dot
+  ([ADR-0141](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)),
+  with zero handler code and no `IAuditScope`. The log is filterable as "all property actions", but the record isn't
+  tied to a specific row. An operation whose name has no dot records no type.
+- `audit.SetResourceId("42")` → *"…property **#42**"*: the id, under the same type, so the record appears on that one
+  property's history.
+- `[Auditable(Resource = "x")]` names another type when the operation's resource is not the aggregate the record is
+  about; `audit.SetResource("x", "42")` names both at run time and wins over the attribute.
 
-**What do you put for the type?** Use the **same resource string your handler already declares in
-`[RequirePermission(resource, …)]`** — so *who may act on `properties`* and *who did* speak one vocabulary.
-Elarion permissions follow K8s-RBAC, so it is the plural resource name (`clients`, `invoices`, `properties`),
-and the audit type should match it exactly. Keep it **stable** (it is a search key over historical records)
+**What do you put for the type?** Usually nothing: the operation's resource is the plural resource name
+(`clients`, `invoices`, `properties`) its permission starts with, so *who may act on `properties`* and *who did*
+speak one vocabulary. Keep it **stable** (it is a search key over historical records)
 and **identical across every handler** that touches that resource, and use the **aggregate** the record is
 about — even when the write touched child rows (editing an invoice's line item is `resourceType: "invoices"`,
 with the line item showing up in `Changes`), not the C# class or table name.
 
 ## Usage
 
-The minimum is one attribute — the record writes itself, no `IAuditScope`, nothing on your entities. `Resource`
-tags it with a resource *type*:
+The minimum is one attribute — the record writes itself, no `IAuditScope`, nothing on your entities, and it names
+the operation's resource as its type:
 
 ```csharp
-[Auditable(Resource = "properties")]   // same word as the handler's [RequirePermission("properties", …)]
+[Handler("properties.update")]
+[Auditable]                            // records the resource type "properties"
 public sealed class UpdatePropertyHandler(AppDbContext db)
     : IHandler<UpdatePropertyCommand, Result<PropertyResponse>> {
     public async ValueTask<Result<PropertyResponse>> HandleAsync(UpdatePropertyCommand request, CancellationToken ct) {
@@ -73,18 +75,18 @@ public sealed class UpdatePropertyHandler(AppDbContext db)
 
 That records *"user X performed `properties.update` on a property, succeeded, at T"* — searchable by action and
 by resource type, but not tied to a specific row. To pin **which** property *and* capture the changed fields,
-inject `IAuditScope`, call `SetResource` with the id, and mark the entity `[Audited]` — note the resource type
-is the same `"properties"` the handler already uses for authorization:
+inject `IAuditScope`, call `SetResourceId` with the id, and mark the entity `[Audited]` — the resource type stays
+the `"properties"` the operation's permission (`properties.update`) starts with:
 
 ```csharp
-[RequirePermission("properties", Verbs.Write)]   // who may act on properties
-[Auditable]                                       // no Resource — SetResource below supplies the type (and id)
+[Handler("properties.update")]   // requires the permission properties.update
+[Auditable]                      // the type is "properties"; SetResourceId below adds the id
 public sealed class UpdatePropertyHandler(AppDbContext db, IAuditScope audit)
     : IHandler<UpdatePropertyCommand, Result<PropertyResponse>> {
     public async ValueTask<Result<PropertyResponse>> HandleAsync(UpdatePropertyCommand request, CancellationToken ct) {
         var property = await db.Properties.SingleAsync(p => p.Id == request.Id, ct);
-        property.Street = request.Street;                          // captured old → new automatically ([Audited] on Property)
-        audit.SetResource("properties", property.Id.ToString());   // ResourceType + ResourceId (optionally a parent)
+        property.Street = request.Street;                 // captured old → new automatically ([Audited] on Property)
+        audit.SetResourceId(property.Id.ToString());      // ResourceId under the operation's resource type
         return Result<PropertyResponse>.Success(new() { Id = property.Id });
     }
 }
@@ -92,12 +94,12 @@ public sealed class UpdatePropertyHandler(AppDbContext db, IAuditScope audit)
 
 ## When to use what
 
-- **Just `[Auditable]`** — you need who/action/outcome and nothing more (e.g. *"someone exported the report"*).
-- **`[Auditable(Resource = "x")]`** — add a resource *type* so the log filters as "all x actions", when you
-  don't have (or don't need) a specific id, or don't want to inject `IAuditScope`.
-- **`[Auditable]` + `SetResource("x", id)`** — you want *"everything done to **this** x"* on x's own history
-  screen. Add a parent — `SetResource("equipment", id, parentType: "properties", parentId: propertyId)` — to also
-  surface the record on the parent aggregate's audit tab.
+- **Just `[Auditable]`** — you need who/action/outcome and the operation's resource type, and nothing more (e.g.
+  *"someone exported the report"*).
+- **`[Auditable(Resource = "x")]`** — the record is about another resource than the operation's name says.
+- **`[Auditable]` + `SetResourceId(id)`** — you want *"everything done to **this** x"* on x's own history screen.
+  `SetResource("equipment", id, parentType: "properties", parentId: propertyId)` names the type as well and adds a
+  parent, to also surface the record on the parent aggregate's audit tab.
 - **`[Audited]` on the entity** — you want the before/after field values, and the write goes through the EF
   change tracker. **Independent of the resource axis** — diffs are captured whether or not you named a resource.
 - **`audit.AddChange(…)`** — the write bypasses the change tracker (`ExecuteUpdate`/`ExecuteDelete`/raw SQL), so
@@ -138,7 +140,7 @@ One append-only row per audited invocation, with the searchable facts as structu
 | --- | --- |
 | `Action` / `Module` | The handler's wire name (`properties.update`) — resolved at compile time exactly like the RPC schema name, so audit records and the exported schema agree. |
 | `UserId` | The actor from `ICurrentUser` (`null` for anonymous/system callers). |
-| `ResourceType` / `ResourceId` | What was acted on, from `IAuditScope.SetResource` (falling back to `[Auditable(Resource = …)]`). |
+| `ResourceType` / `ResourceId` | What was acted on, from `IAuditScope.SetResource` or `SetResourceId` (the type falling back to `[Auditable(Resource = …)]`, then to the operation's resource). |
 | `ParentResourceType` / `ParentResourceId` | Optional aggregate reference — "fire extinguisher X **on property Y**" — so the record surfaces on the parent's audit view without joining domain tables. |
 | `Outcome` / `ErrorKind` | `Succeeded`, `Failed`, or `Denied` (unauthorized/forbidden), plus the error kind. |
 | `CorrelationId` | The current trace id, linking the record to its span. |
