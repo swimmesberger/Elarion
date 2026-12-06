@@ -13,14 +13,15 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 [HttpEndpoint("devices")]
 public sealed class RegisterDevice(ISqlSession db, IIntegrationEventBus events)
     : IHandler<RegisterDevice.Command, Result<DeviceRow>> {
-    public sealed record Command(string DeviceId, string Name) : ICommand;
+    public sealed record Command(string DeviceId, string Name, DeviceKind Kind = DeviceKind.Sensor) : ICommand;
 
     public async ValueTask<Result<DeviceRow>> HandleAsync(Command command, CancellationToken ct) {
         if (await db.FindAsync(DeviceRow.ByKey(command.DeviceId), ct) is not null)
             return AppError.Conflict($"Device '{command.DeviceId}' is already registered.");
 
-        var device = await db.InsertAsync(
-            new DeviceRow { DeviceId = command.DeviceId, Name = command.Name, Version = 1 }, ct);
+        var device = await db.InsertAsync(new DeviceRow {
+            DeviceId = command.DeviceId, Name = command.Name, Kind = command.Kind, Version = 1
+        }, ct);
         await events.PublishAsync(new DeviceRegistered(device.DeviceId, device.Name), ct);
         return device;
     }

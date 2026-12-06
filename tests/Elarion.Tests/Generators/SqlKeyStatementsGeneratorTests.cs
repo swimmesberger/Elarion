@@ -104,7 +104,8 @@ public sealed class SqlKeyStatementsGeneratorTests {
         record.Should().Contain("public static global::Sample.Domain.OrderSqlKey ByKey(global::System.Guid id) => new(id);");
         record.Should().Contain(
             "public static global::Elarion.Sql.SqlAssignment<Order> Status(global::Sample.Domain.OrderStatus value) =>");
-        record.Should().Contain("new(0, (int)value);");
+        // An enum is assigned by name, as its column stores it (spec 0017).
+        record.Should().Contain("new(0, global::Elarion.Sql.Generated.SqlKeyStatementsGeneratorTestsSqlValues.ToText(value));");
         record.Should().Contain(
             "public static global::Elarion.Sql.SqlAssignment<Order> ShippedAt(global::System.DateTimeOffset? value) =>");
         record.Should().Contain("public static global::Elarion.Sql.SqlAssignment<Order> Note(string? value) =>");
@@ -205,8 +206,9 @@ public sealed class SqlKeyStatementsGeneratorTests {
         mapper.Should().Contain("public const string Insert = \"INSERT INTO documents (id, title) VALUES (@id, @title)\";");
         mapper.Should().Contain("public const string PartialUpdateByKeySuffix = \" WHERE id = @id\";");
         mapper.Should().Contain("Version = reader.GetFieldValue<uint>(ordinals.Version)");
-        mapper.Should().Contain(
-            "((global::Npgsql.NpgsqlParameter)parameter).NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Xid;");
+        // Applied only to an Npgsql parameter, so the assembly still runs on another provider.
+        mapper.Should().MatchRegex(
+            @"if \(parameter is global::Npgsql\.NpgsqlParameter (npgsql\d+)\) \1\.NpgsqlDbType = global::NpgsqlTypes\.NpgsqlDbType\.Xid;");
 
         GetGenerated(result, "Sample_Domain_Document.SqlRecord.g.cs").Should().Contain(
             "global::Elarion.Sql.ISqlVersionedRecord<Document, global::Sample.Domain.DocumentSqlKey, uint>");

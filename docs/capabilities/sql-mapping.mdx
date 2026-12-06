@@ -22,7 +22,7 @@ included), generated mappers, ~120–160 ms start to first response — is
 
 The core property: **if it builds, it maps**. A `[SqlRecord]` type gets an explicit generated mapper;
 a type without one has no mapper to call. There is no reflection twin to fall back to — an unmapped
-type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL015`), never a
+type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL020`), never a
 runtime surprise.
 
 ## Quick start
@@ -37,7 +37,7 @@ public sealed partial record Order {
     public required Guid Id { get; init; }
     public required string CustomerName { get; init; }
     public string? Note { get; init; }
-    public required OrderStatus Status { get; init; }   // enums map via their underlying type
+    public required OrderStatus Status { get; init; }   // stored by its name: 'Open', 'Closed'
     public DateTimeOffset CreatedAt { get; init; }
 }
 ```
@@ -111,8 +111,129 @@ Conventions and knobs:
   everywhere. Under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]` JSON parameters bind
   as `jsonb`.
 - Supported column types: the numeric/text/boolean primitives, `uint` (PostgreSQL's `xid`, for `xmin`), `Guid`, `DateTime`, `DateTimeOffset`,
-  `DateOnly`, `TimeOnly`, `TimeSpan`, `char`, `byte[]`, enums (underlying type), `Nullable<T>` of all
-  of these, and nullable reference types. Anything else: `[SqlJson]` or `[SqlIgnore]` — or `ELSQL001`.
+  `DateOnly`, `TimeOnly`, `TimeSpan`, `char`, `byte[]`, enums, types with a converter, flattened value objects,
+  and on PostgreSQL arrays, network addresses and ranges; `Nullable<T>` of all of these, and nullable reference
+  types. Anything else: `[SqlJson]` or `[SqlIgnore]` — or `ELSQL001`. See [Mapped types](#mapped-types).
+
+## Mapped types
+
+Every type below maps through code the generator writes, in the mapper, the key statements and `Set` alike, with
+no reflection and nothing to register at startup
+([spec 0017](https://github.com/swimmesberger/Elarion/blob/main/specs/0017-sql-mapped-types.md),
+[ADR-0144](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0144-mapped-types-are-generated-conversions.md)).
+A hand-written statement binds the same values the same way: see
+[Values in hand-written statements](#values-in-hand-written-statements).
+
+### Enums
+
+An enum is stored **by its name** (`text`), the default every surveyed application chose. The first declared name
+of a value is written, every declared name is read, so an alias (`Canceled = Cancelled`) reads either spelling. A
+column holding a name the enum does not declare fails the read with `InvalidOperationException`; a value without a
+name (`(OrderStatus)42`) fails the write with `ArgumentOutOfRangeException`. A `[Flags]` enum is stored as its
+number, since its combinations have no name.
+
+To store a number instead, declare it, from the most specific:
+
+```csharp
+[SqlEnum(SqlEnumStorage.Number)] public Priority Priority { get; init; }   // this one column
+[SqlEnum(SqlEnumStorage.Number)] public enum Priority { Low = 1, High = 2 }   // the type, everywhere
+[assembly: UseElarionSql(EnumStorage = SqlEnumStorage.Number)]               // the assembly's default
+```
+
+A property's `[SqlEnum]` changes its record's generated code only; a hand-written statement binds an enum by its
+type's rule. Asking for the name of a `[Flags]` enum is `ELSQL018`.
+
+### Converters: strongly typed ids and value objects of one value
+
+A converter is a pair of static methods, `ISqlConverter<TValue, TProvider>`, that the generator calls directly. A
+type may convert itself:
+
+```csharp
+public readonly record struct OrderId(Guid Value) : ISqlConverter<OrderId, Guid> {
+    public static Guid ToProvider(OrderId value) => value.Value;
+    public static OrderId FromProvider(Guid value) => new(value);
+}
+```
+
+or a converter is declared once for the assembly, for a type you cannot or do not want to change, or on one
+property for that column only:
+
+```csharp
+[assembly: SqlConverter(typeof(CustomerCodeConverter))]                   // every CustomerCode column
+
+[SqlConverter(typeof(CentsConverter))] public decimal Fee { get; init; }   // this column: decimal ↔ bigint
+```
+
+The property's converter wins, then the assembly's, then the type's own. The provider type must be a built-in
+column type; an assembly converter for a built-in type (`int`, `string`, …) would silently change every such column
+and is refused. Both are `ELSQL016`, as is a property converter for another type and a second assembly converter for
+one type. A converted key works with every key statement: `Order.ByKey(orderId)`.
+
+### Dates, times and instants
+
+`DateOnly`, `TimeOnly`, `TimeSpan`, `DateTime` and `DateTimeOffset` map on PostgreSQL (`date`, `time`, `interval`,
+`timestamp`, `timestamptz`) and SQLite (text). **Every `DateTimeOffset` binds as its UTC instant**, in generated code
+and in hand-written statements: `timestamptz` accepts no other offset, and SQLite compares the text it stores, which
+orders correctly only when every value has the same offset. A value read back has offset zero.
+
+### Flattened value objects
+
+`[SqlEmbedded]` stores a value object of several values in one column per mapped property of its type:
+
+```csharp
+public readonly record struct Money(decimal Amount, string Currency);
+
+[SqlEmbedded] public required Money Total { get; init; }                     // total_amount, total_currency
+[SqlEmbedded(Prefix = "ship_")] public Address? ShipTo { get; init; }        // ship_street, ship_city, …
+```
+
+The prefix defaults to the property's column name and `_`; `Prefix = ""` uses the members' own names, and a
+member's `[SqlColumn]` names its column. The value object is read through its constructor or its initializer, like
+a record. A null value object is stored as null in every column and read as null when every column is null; a row
+where only some are null, and a column the type declares non-null is among them, fails the read. `Order.Set.Total(…)`
+assigns all of its columns in one statement. One level only: a value object holds no key, version, generated, JSON
+or flattened member, and is itself none of those (`ELSQL019`; `ELSQL013` for a key). A collection of value objects
+stays `[SqlJson]`.
+
+### JSON
+
+`[SqlJson]` (above) works on both databases, in the key statements and in `Set`; under the Npgsql provider the
+parameter is `jsonb`. A JSON column cannot be a key (`ELSQL013`).
+
+### Types only PostgreSQL has
+
+Under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; elsewhere each is `ELSQL017`:
+
+| Property | Column |
+| --- | --- |
+| `T[]`, `List<T>`, `IReadOnlyList<T>` of a column type, an enum or a converted type | `T[]` (`text[]`, `uuid[]`, …); enums by name, converted elements by their provider value |
+| `IPAddress`, `NpgsqlInet` / `IPNetwork`, `NpgsqlCidr` / `PhysicalAddress` | `inet` / `cidr` / `macaddr` |
+| `NpgsqlRange<T>` of `int`, `long`, `decimal`, `DateTime`, `DateOnly`, `DateTimeOffset` | the matching range type: `int4range`, `int8range`, `numrange`, `daterange`, `tstzrange`, … |
+| `[SqlColumn(TypeName = "citext")] string`, `[SqlColumn(TypeName = "mood")] Mood` | `citext`, a PostgreSQL enum type: the generated statements send their parameters as that type |
+
+An array element is not nullable, not `byte`, `char`, `uint` or `byte[]`, and not another collection (`ELSQL001`);
+an array is not a key (`ELSQL013`). `AddElarionPostgreSql(connectionString)` enables arrays, ranges and network types
+on its data source; a host that passes its own `NpgsqlSlimDataSourceBuilder`-built source calls `EnableArrays()`,
+`EnableRanges()` and `EnableNetworkTypes()` itself. A data type name applies to the generated statements only: a
+hand-written statement casts, `WHERE email = {email}::citext`. The Npgsql settings of a parameter apply only to an
+Npgsql parameter, so an assembly under that provider still runs its other records on SQLite.
+
+### Values in hand-written statements
+
+Each assembly's generated code registers, when the assembly loads, how its types bind: the converted types its
+records map or its assembly declares, and its enums. A value of such a type binds as its column stores it, alone,
+in an `IN` list and in `SqlArray.Of`:
+
+```csharp
+await db.QueryAsync<Order>($"{Order.Select} WHERE id = {orderId} AND status IN {statuses}", ct);
+// @p0 = the Guid of orderId, @p1… = 'Open', 'Shipped'
+```
+
+An enum that no record and no `[SqlEnum]` of a loaded assembly maps is refused when the statement is built
+(`NotSupportedException`): PostgreSQL binds no CLR enum, and SQLite would compare its number with a column that may
+hold its name. Declare `[SqlEnum]` on an enum that only hand-written statements use. A type that converts itself
+binds converted once its assembly maps it in a record or declares its converter. Two assemblies that register one
+type must agree; the one loaded last wins.
 
 ## Safe SQL interpolation
 
@@ -125,7 +246,8 @@ SqlStatement where = new($"WHERE status = {status} AND id IN {ids}");
 var page = await db.QueryAsync<Order>($"{Order.Select} {where} LIMIT {limit}", ct);
 ```
 
-- A **scalar** hole binds as a `@pN` parameter — there is no string concatenation to get wrong.
+- A **scalar** hole binds as a `@pN` parameter — there is no string concatenation to get wrong. An enum, a
+  converted type and a `DateTimeOffset` bind as their columns store them ([Mapped types](#values-in-hand-written-statements)).
 - A **collection** hole expands to a parenthesized parameter list for `IN`. An **empty** collection
   throws at build time: no SQL spelling keeps both `IN` (match nothing) and `NOT IN` (match
   everything) correct for the empty set, so guard the query instead of shipping silently wrong rows.

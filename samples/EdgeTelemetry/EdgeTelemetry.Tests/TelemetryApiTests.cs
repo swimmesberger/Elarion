@@ -192,10 +192,11 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
     // Part of the one test above: the device registry runs on the generated key statements.
     private async Task DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion(HttpClient client) {
         var register = await client.PostAsJsonAsync(
-            "/devices", new RegisterDevice.Command("edge-7", "Roof sensor"),
+            "/devices", new RegisterDevice.Command("edge-7", "Roof sensor", DeviceKind.Gateway),
             TelemetryJsonContext.Default.RegisterDeviceCommand, Ct);
         register.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await register.Content.ReadFromJsonAsync(TelemetryJsonContext.Default.DeviceRow, Ct))!.Version.Should().Be(1);
+        var registered = await register.Content.ReadAsStringAsync(Ct);
+        registered.Should().Contain("\"kind\":\"Gateway\"").And.Contain("\"version\":1");
         await DeviceRegistered_IsDeliveredThroughTheOutbox("edge-7", "Roof sensor");
 
         var renamed = await client.PostAsJsonAsync(
@@ -203,7 +204,10 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
             TelemetryJsonContext.Default.RenameDeviceCommand, Ct);
         renamed.StatusCode.Should().Be(HttpStatusCode.OK);
         var device = await renamed.Content.ReadFromJsonAsync(TelemetryJsonContext.Default.DeviceRow, Ct);
-        device.Should().Be(new DeviceRow { DeviceId = "edge-7", Name = "Roof sensor (north)", Version = 2 });
+        // The kind went to the database as its name and came back through the generated mapper.
+        device.Should().Be(new DeviceRow {
+            DeviceId = "edge-7", Name = "Roof sensor (north)", Kind = DeviceKind.Gateway, Version = 2
+        });
         (await client.GetFromJsonAsync("/devices/edge-7", TelemetryJsonContext.Default.DeviceRow, Ct))
             .Should().Be(device);
 

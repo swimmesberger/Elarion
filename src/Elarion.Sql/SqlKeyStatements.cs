@@ -407,6 +407,7 @@ public static class SqlKeyStatements {
             throw new ArgumentException("A partial update assigns at least one column.", nameof(assignments));
 
         var builder = new StringBuilder(prefix, prefix.Length + suffix.Length + assignments.Count * 32);
+        var first = true;
         for (var i = 0; i < assignments.Count; i++) {
             var column = assignments[i].Column;
             if (column < 0)
@@ -414,15 +415,23 @@ public static class SqlKeyStatements {
                     "A partial update was given a default SqlAssignment; create assignments with the record's Set class.",
                     nameof(assignments));
 
-            for (var j = 0; j < i; j++)
-                if (assignments[j].Column == column)
+            // A flattened value object assigns a run of columns; two assignments overlap when their runs do.
+            var end = column + assignments[i].Width;
+            for (var j = 0; j < i; j++) {
+                var other = assignments[j];
+                if (other.Column < end && column < other.Column + other.Width) {
+                    var twice = T.AssignableColumn(Math.Max(column, other.Column));
                     throw new ArgumentException(
-                        $"A partial update assigns the column '{T.AssignableColumn(column)}' twice.",
-                        nameof(assignments));
+                        $"A partial update assigns the column '{twice}' twice.", nameof(assignments));
+                }
+            }
 
-            var name = T.AssignableColumn(column);
-            if (i > 0) builder.Append(", ");
-            builder.Append(name).Append(" = @").Append(name);
+            for (var offset = column; offset < end; offset++) {
+                var name = T.AssignableColumn(offset);
+                if (!first) builder.Append(", ");
+                first = false;
+                builder.Append(name).Append(" = @").Append(name);
+            }
         }
 
         return builder.Append(suffix).ToString();
@@ -433,11 +442,23 @@ public static class SqlKeyStatements {
         where TKey : struct {
         for (var i = 0; i < assignments.Count; i++) {
             var assignment = assignments[i];
-            var parameter = command.CreateParameter();
-            parameter.ParameterName = T.AssignableColumn(assignment.Column);
-            parameter.Value = assignment.Value ?? DBNull.Value;
-            assignment.Configure?.Invoke(parameter);
-            command.Parameters.Add(parameter);
+            if (assignment.Values is { } values) {
+                for (var offset = 0; offset < values.Length; offset++) {
+                    var parameter = command.CreateParameter();
+                    parameter.ParameterName = T.AssignableColumn(assignment.Column + offset);
+                    parameter.Value = values[offset] ?? DBNull.Value;
+                    assignment.ConfigureColumn?.Invoke(parameter, offset);
+                    command.Parameters.Add(parameter);
+                }
+
+                continue;
+            }
+
+            var single = command.CreateParameter();
+            single.ParameterName = T.AssignableColumn(assignment.Column);
+            single.Value = assignment.Value ?? DBNull.Value;
+            assignment.Configure?.Invoke(single);
+            command.Parameters.Add(single);
         }
     }
 }

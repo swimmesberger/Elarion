@@ -67,8 +67,11 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         services.TryAddSingleton<NpgsqlDataSource>(sp => {
             var builder = new NpgsqlSlimDataSourceBuilder(resolvedConnectionString);
             builder.UseLoggerFactory(sp.GetService<ILoggerFactory>());
-            // The slim builder leaves array mappings out; SqlArray parameters (= ANY(@p0)) need them.
+            // The slim builder leaves array, range and network mappings out; SqlArray parameters (= ANY(@p0)) and
+            // the array, range and inet columns of a [SqlRecord] need them (spec 0017).
             builder.EnableArrays();
+            builder.EnableRanges();
+            builder.EnableNetworkTypes();
             configure?.Invoke(builder);
             return builder.Build();
         });
@@ -99,7 +102,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     /// dispose an externally-created instance). There is no <c>schema</c> argument here — the data source's own
     /// <c>Search Path</c> is the setting, and migrations read it from there. A source built with
     /// <see cref="NpgsqlSlimDataSourceBuilder"/> needs <c>EnableArrays()</c> for <see cref="SqlArray"/>
-    /// parameters; <see cref="NpgsqlDataSourceBuilder"/> and <c>NpgsqlDataSource.Create</c> include them.
+    /// parameters and array columns, and <c>EnableRanges()</c> and <c>EnableNetworkTypes()</c> for range and network
+    /// columns; <see cref="NpgsqlDataSourceBuilder"/> and <c>NpgsqlDataSource.Create</c> include them.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="dataSource">The data source to use as the shared core.</param>

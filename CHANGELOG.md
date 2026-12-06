@@ -23,6 +23,25 @@ minor releases may include breaking changes.
   `DecisionDialog`, `PreviewDialog`, `ErrorState`. The application sets the token values and keeps its shell
   layout. The Billing sample's web app runs on them and no longer carries copied shadcn/ui components. See
   [UI packages](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages).
+- **Mapped types on the SQL tier** (`Elarion.Sql`, ADR-0144, spec 0017). A `[SqlRecord]` maps strongly typed ids
+  and value objects of one value through a converter, `ISqlConverter<TValue, TProvider>` with static `ToProvider` and
+  `FromProvider`, declared on the property (`[SqlConverter(typeof(…))]`), once for the assembly
+  (`[assembly: SqlConverter(typeof(…))]`) or by the type itself; flattens a value object of several values into one
+  column per member with `[SqlEmbedded]` (`Money` as `total_amount`, `total_currency`; a null value object as nulls);
+  stores enums by name or number (`[SqlEnum]` on an enum or a property, `UseElarionSql.EnumStorage` for the
+  assembly); and, under the Npgsql provider, maps arrays (`T[]`, `List<T>`, `IReadOnlyList<T>` of a column type, an
+  enum or a converted type), `IPAddress`, `IPNetwork`, `PhysicalAddress`, `NpgsqlRange<T>`, and a PostgreSQL data
+  type such as `citext` or an enum type through `[SqlColumn(TypeName = …)]`. Every type works as a key where it is one
+  column, in `Set` and in the whole-row update. A hand-written statement binds enums, converted values and
+  `DateTimeOffset`s as the generated code does, alone, in an `IN` list and in `SqlArray.Of`, through conversions each
+  assembly registers when it loads; an enum nothing registered is refused when the statement is built. All of it is
+  generated code, without reflection. See
+  [Mapped types](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#mapped-types).
+- **`ELSQL016`–`ELSQL020`** (`Elarion.Sql`, Error): an invalid converter, a PostgreSQL-only column without the Npgsql
+  provider, an invalid `[SqlEnum]`, a value object that cannot be flattened, and mapping attributes that exclude
+  each other. `ELSQL013` also refuses an array, JSON or flattened key; `ELSQL001` an unsupported array element.
+- **`AddElarionPostgreSql` enables ranges and network types** (`Elarion.Sql.PostgreSql`) on the data source it
+  builds, next to arrays.
 - **Key statements on the SQL tier: `[SqlKey]`, `[SqlVersion]`, `[SqlGenerated]`** (`Elarion.Sql`, ADR-0137, spec
   0010). A `[SqlRecord]` that marks its key gets `Order.ByKey(id)`, typed `Order.Set.*` assignments and generated
   extension methods on `ISqlSession`: `FindAsync`, `DeleteAsync` and a partial `UpdateAsync` by key; for a record
@@ -163,6 +182,16 @@ minor releases may include breaking changes.
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
 
 ### Changed
+- **BREAKING: an enum column of a `[SqlRecord]` is stored by its name** (`Elarion.Sql`, ADR-0144, spec 0017). The
+  generated mapper writes the enum's first declared name for its value and reads any declared name; a `[Flags]` enum
+  stays a number. An enum in a hand-written statement binds the same way. Migration: an application whose enum
+  columns hold numbers adds `[assembly: UseElarionSql(EnumStorage = SqlEnumStorage.Number)]`, or `[SqlEnum(SqlEnumStorage.Number)]`
+  on the enum, or migrates the columns to text. An enum that only hand-written statements use declares `[SqlEnum]`.
+- **BREAKING: every `DateTimeOffset` binds as its UTC instant** (`Elarion.Sql`, spec 0017), in the generated
+  binders and in hand-written statements; on SQLite the stored text has the offset `+00:00`, so it orders by instant.
+- **Npgsql parameter types are set only on an Npgsql parameter** (`Elarion.Sql`): the code generated under
+  `[UseElarionSql(Provider = SqlProvider.Npgsql)]` (`jsonb`, `xid`, a data type name) no longer casts, so the assembly
+  runs its portable records on SQLite too.
 - **BREAKING: the outbox, idempotency and the scheduling claims are written once against the SQL session; their EF
   Core packages are gone** (ADR-0145, spec 0018). A store no longer lives in the application's `DbContext`: it writes
   on the scope's SQL session, so its rows commit with the handler's writes whether the handler used the session or

@@ -63,7 +63,17 @@ public sealed partial record DeviceRow {
 
     public required string Name { get; init; }
 
+    /// <summary>Stored by its name in a <c>text</c> column; the generated mapper converts it both ways.</summary>
+    public DeviceKind Kind { get; init; }
+
     [SqlVersion] public int Version { get; init; }
+}
+
+/// <summary>What a device is: written to the database and to JSON by its name.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DeviceKind>))]
+public enum DeviceKind {
+    Sensor,
+    Gateway
 }
 
 /// <summary>One ingested sample; the server defaults the timestamp.</summary>

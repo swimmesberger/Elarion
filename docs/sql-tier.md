@@ -196,6 +196,12 @@ declare its own. jOOQ's author gives the reason: a rule in the generator cannot 
 a converter on a property can. With an enum stored as text, the drift check compares the enum's names with the
 column's `CHECK (… IN (…))` or its enum type.
 
+This gap is specified and built: [spec 0017](../specs/0017-sql-mapped-types.md) says what a developer gets, and
+[ADR-0144](decisions/0144-mapped-types-are-generated-conversions.md) (accepted, built) records the decision. An enum is
+stored by its name unless declared otherwise; a converter is a pair of static methods, found on the property, the
+assembly or the type; a hand-written statement binds the same conversions through a registry the generated code
+fills. The drift check against the enum's names stays with 2.3.
+
 ### 2.5 Related rows have no supported way
 
 Relationship mapping stays a non-goal: it is where an ORM starts to hide queries. An application still has to
@@ -423,7 +429,7 @@ they read for soft delete all use a flag.
 | | Step | Why here |
 |---|---|---|
 | 1 | Keys and the key statements (2.1) | Small; ordinary handlers stop writing boilerplate SQL; the stores of decision 14 need it |
-| 2 | The mapped types (2.4) | Without them the first real model does not fit; an enum as text is in every surveyed model |
+| 2 | The mapped types (2.4); built ([spec 0017](../specs/0017-sql-mapped-types.md)) | Without them the first real model does not fit; an enum as text is in every surveyed model |
 | 3 | The snapshot, the drift check, records from the schema, the commands and the baseline script (2.3, 2.6) | The hub the later steps read, the workflow a new developer meets first (write the script, migrate, use the property), and the way an EF application leaves its migrations |
 | 4 | Test support and required data as a plan step (2.6) | Four frameworks ship the fixture; six of the nine surveyed applications wrote their own |
 | 5 | Archive tables (2.9) | Small once keys and the drift check exist; it removes a predicate from every query of an application that deletes softly |

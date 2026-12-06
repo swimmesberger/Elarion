@@ -59,7 +59,8 @@ public struct SqlInterpolatedStringHandler {
 
     /// <summary>
     /// Binds a value as a parameter; collections expand to a parameter list for <c>IN</c>. Wrap a collection in
-    /// <see cref="SqlArray.Of{T}(T[])"/> to bind it as one array value instead.
+    /// <see cref="SqlArray.Of{T}(T[])"/> to bind it as one array value instead. A value whose type has a converter or
+    /// is an enum binds as its column stores it, and a <see cref="DateTimeOffset"/> as its UTC instant (spec 0017).
     /// </summary>
     public void AppendFormatted<T>(T value) {
         switch (value) {
@@ -79,7 +80,8 @@ public struct SqlInterpolatedStringHandler {
                 _segments.Add(SqlSegment.OfExpansion(items));
                 break;
             default:
-                _segments.Add(SqlSegment.OfValue(value));
+                // A typed id, an enum or an instant binds as its column stores it (spec 0017).
+                _segments.Add(SqlSegment.OfValue(SqlValueConversions.ToProvider(value)));
                 break;
         }
     }

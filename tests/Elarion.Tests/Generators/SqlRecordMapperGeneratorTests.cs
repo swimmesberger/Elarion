@@ -60,20 +60,24 @@ public sealed class SqlRecordMapperGeneratorTests {
         source.Should().Contain("Id = reader.GetFieldValue<global::System.Guid>(ordinals.Id),");
         source.Should().Contain(
             "Note = reader.IsDBNull(ordinals.Note) ? null : reader.GetFieldValue<string>(ordinals.Note),");
-        // Enums read through their underlying type; nullable enums null-check first.
-        source.Should()
-            .Contain("Status = (global::Sample.Domain.OrderStatus)reader.GetFieldValue<int>(ordinals.Status),");
+        // Enums are stored by name (spec 0017), read through the assembly's generated text switch; nullable enums
+        // null-check first.
         source.Should().Contain(
-            "PreviousStatus = reader.IsDBNull(ordinals.PreviousStatus) ? default(global::Sample.Domain.OrderStatus?) : (global::Sample.Domain.OrderStatus)reader.GetFieldValue<int>(ordinals.PreviousStatus),");
+            "Status = global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.SampleDomainOrderStatusFromText(reader.GetFieldValue<string>(ordinals.Status)),");
+        source.Should().Contain(
+            "PreviousStatus = reader.IsDBNull(ordinals.PreviousStatus) ? default(global::Sample.Domain.OrderStatus?) : global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.SampleDomainOrderStatusFromText(reader.GetFieldValue<string>(ordinals.PreviousStatus)),");
         // Excluded members appear nowhere.
         source.Should().NotContain("Transient");
         source.Should().NotContain("HasNote");
         // Stateless mapper: static Instance, parameter binding by column name.
         source.Should().Contain("public static OrderSqlMapper Instance { get; } = new OrderSqlMapper();");
         source.Should().Contain("parameter.ParameterName = Columns.Quantity;");
-        source.Should().Contain("parameter.Value = (int)row.Status;");
         source.Should().Contain(
-            "parameter.Value = row.PreviousStatus is null ? (object)global::System.DBNull.Value : (int)row.PreviousStatus.Value;");
+            "parameter.Value = global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.ToText(row.Status);");
+        source.Should().Contain(
+            "parameter.Value = row.PreviousStatus is null ? (object)global::System.DBNull.Value : global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.ToText(row.PreviousStatus.Value);");
+        // Every instant binds as UTC.
+        source.Should().Contain("parameter.Value = row.CreatedAt.ToUniversalTime();");
     }
 
     [Fact]
@@ -231,7 +235,7 @@ public sealed class SqlRecordMapperGeneratorTests {
         var source = GetGenerated(result, "Sample_Domain_Client.SqlMapper.g.cs");
 
         source.Should().Contain(
-            "((global::Npgsql.NpgsqlParameter)parameter).NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Jsonb;");
+            "if (parameter is global::Npgsql.NpgsqlParameter npgsql1) npgsql1.NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Jsonb;");
     }
 
     [Fact]
@@ -277,8 +281,9 @@ public sealed class SqlRecordMapperGeneratorTests {
         var generated = GetGenerated(result, "Sample_Domain_Order.SqlMapper.g.cs");
         var selfMapping = GetGenerated(result, "Sample_Domain_Order.SqlRecord.g.cs");
         var registration = GetGenerated(result, "ElarionSqlMapperRegistration.g.cs");
+        var values = GetGenerated(result, "ElarionSqlValues.g.cs");
 
-        CompileErrors(OrderSource, generated, selfMapping, registration).Should().BeEmpty();
+        CompileErrors(OrderSource, generated, selfMapping, registration, values).Should().BeEmpty();
     }
 
     [Fact]

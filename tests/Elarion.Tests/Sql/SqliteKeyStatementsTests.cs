@@ -20,7 +20,7 @@ public sealed class SqliteKeyStatementsTests : SqlKeyStatementsTests, IDisposabl
             CREATE TABLE key_orders (
                 id TEXT PRIMARY KEY,
                 customer TEXT NOT NULL,
-                status INTEGER NOT NULL,
+                status TEXT NOT NULL,
                 shipped_at TEXT NULL,
                 version INTEGER NOT NULL
             );

@@ -403,6 +403,19 @@ One column and the value a partial update writes to it, made by the record's gen
 (`Order.Set.Status(value)`). It carries a value, never an SQL expression (ADR-0137).
 _Avoid_: setter, patch, column update, set clause
 
+**SQL converter**:
+A pair of static methods, `ISqlConverter<TValue, TProvider>`, that the generated code of the SQL tier calls to store
+a type the application owns (a strongly typed id, a value object of one value) as a column type and to read it back.
+Declared on a property, once for an assembly, or by the type itself; a hand-written statement binds the same
+conversion (ADR-0144).
+_Avoid_: value converter, type handler (EF Core's and Dapper's registered services)
+
+**Flattened value object**:
+A value object of several values that a SQL record stores in one column per member, marked `[SqlEmbedded]`
+(`Money` as `total_amount` and `total_currency`). Null in every column is a null value object; one level only
+(ADR-0144).
+_Avoid_: owned type, complex type, embedded entity, component
+
 **Concurrency failure**:
 An exception that ends a unit of work because another transaction ran at the same time. There are four kinds: a
 stale row, a serialization failure, a deadlock, and a lock that was not available in time. The framework

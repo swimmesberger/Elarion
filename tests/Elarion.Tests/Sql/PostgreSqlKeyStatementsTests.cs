@@ -31,7 +31,7 @@ public sealed class PostgreSqlKeyStatementsFixture : IAsyncLifetime {
                 CREATE TABLE key_orders (
                     id uuid PRIMARY KEY,
                     customer text NOT NULL,
-                    status int NOT NULL,
+                    status text NOT NULL,
                     shipped_at timestamptz NULL,
                     version int NOT NULL
                 );

@@ -184,7 +184,7 @@ public sealed partial class SqlRecordMapperGenerator {
             builder.AppendLine($$"""
 
                                      /// <summary>The value an assignment of <c>{{column.ColumnName}}</c> binds.</summary>
-                                     internal object Serialize{{column.PropertyName}}({{column.PropertyTypeFqn}} value) =>
+                                     internal object Serialize{{column.Name}}({{column.PropertyTypeFqn}} value) =>
                                          {{BindExpression(column, "value")}};
                                  """);
     }
@@ -229,7 +229,7 @@ public sealed partial class SqlRecordMapperGenerator {
         builder.AppendLine();
         builder.AppendLine($"    static string {keyed}.AssignableColumn(int index) => index switch {{");
         for (var i = 0; i < shape.Assignable.Count; i++)
-            builder.AppendLine($"        {i} => {mapperRef}.Columns.{shape.Assignable[i].PropertyName},");
+            builder.AppendLine($"        {i} => {mapperRef}.Columns.{shape.Assignable[i].Name},");
 
         builder.AppendLine("        _ => throw new global::System.ArgumentOutOfRangeException(nameof(index))");
         builder.AppendLine("    };");
@@ -260,22 +260,46 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// </summary>
                                  public static class Set {
                              """);
-        for (var i = 0; i < shape.Assignable.Count; i++) {
-            var column = shape.Assignable[i];
-            var configure = NpgsqlTypeOf(column, provider) is { } npgsqlType
-                ? $", static parameter => ((global::Npgsql.NpgsqlParameter)parameter).NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.{npgsqlType}"
-                : "";
-            var value = column.Kind switch {
-                ColumnKind.Json => $"{mapperRef}.Instance.Serialize{column.PropertyName}(value)",
-                ColumnKind.Enum when column.IsNullable => $"value is null ? null : (object)({column.ReadTypeFqn})value.Value",
-                ColumnKind.Enum => $"({column.ReadTypeFqn})value",
-                _ => "value"
-            };
-            if (i > 0) builder.AppendLine();
-            builder.AppendLine($"        /// <summary>Assigns <c>{column.ColumnName}</c>.</summary>");
-            builder.AppendLine(
-                $"        public static global::Elarion.Sql.SqlAssignment<{self}> {column.PropertyName}({column.PropertyTypeFqn} value) =>");
-            builder.AppendLine($"            new({i}, {value}{configure});");
+        var index = 0;
+        foreach (var group in Groups(shape.Assignable)) {
+            var column = group[0];
+            if (index > 0) builder.AppendLine();
+            if (column.MemberName is null) {
+                var configure = NpgsqlParameterType(column, provider, "npgsql") is { } assignment
+                    ? $", static parameter => {{ if (parameter is global::Npgsql.NpgsqlParameter npgsql) {assignment} }}"
+                    : "";
+                var value = column.Kind == ColumnKind.Json
+                    ? $"{mapperRef}.Instance.Serialize{column.Name}(value)"
+                    : column.Kind == ColumnKind.Scalar && ToProvider(column, "value") == "value"
+                        ? "value"
+                        : BindExpression(column, "value");
+                builder.AppendLine($"        /// <summary>Assigns <c>{column.ColumnName}</c>.</summary>");
+                builder.AppendLine(
+                    $"        public static global::Elarion.Sql.SqlAssignment<{self}> {column.PropertyName}({column.PropertyTypeFqn} value) =>");
+                builder.AppendLine($"            new({index}, {value}{configure});");
+            }
+            else {
+                // A flattened value object assigns all of its columns at once (spec 0017).
+                var cases = group
+                    .Select((member, offset) => NpgsqlParameterType(member, provider, "npgsql") is { } assignment
+                        ? $"case {offset}: {assignment} break;"
+                        : null)
+                    .Where(static text => text is not null)
+                    .ToList();
+                var configure = cases.Count == 0
+                    ? ""
+                    : $", static (parameter, offset) => {{ if (parameter is global::Npgsql.NpgsqlParameter npgsql) switch (offset) {{ {string.Join(" ", cases)} }} }}";
+                var values = string.Join(", ", group.Select(static member => BindMember(member, "value")));
+                var groupType = column.GroupTypeFqn + (column.GroupIsNullable ? "?" : "");
+                builder.AppendLine(
+                    $"        /// <summary>Assigns <c>{string.Join("</c>, <c>", group.Select(static member => member.ColumnName))}</c>.</summary>");
+                builder.AppendLine(
+                    $"        public static global::Elarion.Sql.SqlAssignment<{self}> {column.PropertyName}({groupType} value) =>");
+                builder.AppendLine(
+                    $"            global::Elarion.Sql.SqlAssignment<{self}>.OfColumns({index}, new object?[] {{ {values} }}{configure});");
+            }
+
+            index += group.Count;
         }
 
         builder.AppendLine("    }");

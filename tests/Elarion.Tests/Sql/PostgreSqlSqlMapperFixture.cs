@@ -39,8 +39,8 @@ public sealed class PostgreSqlSqlMapperFixture : IAsyncLifetime {
                     price numeric(18, 2) NOT NULL,
                     active boolean NOT NULL,
                     created_at timestamptz NOT NULL,
-                    status int NOT NULL,
-                    previous_status int NULL,
+                    status text NOT NULL,
+                    previous_status text NULL,
                     payload bytea NULL,
                     due_on date NULL,
                     profile jsonb NULL

@@ -1056,7 +1056,7 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 ### `[SqlRecord]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** class, struct (records included)
-- **Triggers:** marks a row type for SQL mapper generation (ADR-0058). The bundled generator emits a sealed `{Type}SqlMapper : ISqlRowMapper<T>` — column ordinals resolved by name once per result set (`Ordinals` struct), synchronous typed `GetFieldValue<T>` row reads, typed `BindParameters` (parameters named like columns), `TableName`/`Columns.*` constants (including `Columns.All` and `Columns.AllParameters`), a static `Instance`, and a per-assembly `AddElarionSqlMappers()` DI registration. Column names default to the snake_case of the property name; the table name defaults to the snake_case of the type name (no pluralization). Positional records construct through the primary constructor; nominal records with `required`/`init` members through an object initializer. Derived (get-only) members are skipped. There is no reflection fallback: an unmapped type or unsupported shape is a compile error (`ELSQL001`–`ELSQL007`).
+- **Triggers:** marks a row type for SQL mapper generation (ADR-0058). The bundled generator emits a sealed `{Type}SqlMapper : ISqlRowMapper<T>` — column ordinals resolved by name once per result set (`Ordinals` struct), synchronous typed `GetFieldValue<T>` row reads, typed `BindParameters` (parameters named like columns), `TableName`/`Columns.*` constants (including `Columns.All` and `Columns.AllParameters`), a static `Instance`, and a per-assembly `AddElarionSqlMappers()` DI registration. Column names default to the snake_case of the property name; the table name defaults to the snake_case of the type name (no pluralization). Positional records construct through the primary constructor; nominal records with `required`/`init` members through an object initializer. Derived (get-only) members are skipped. Enums, converted types, flattened value objects and PostgreSQL's own types map as [Mapped types](/docs/capabilities/sql-mapping#mapped-types) describes. There is no reflection fallback: an unmapped type or unsupported shape is a compile error (`ELSQL001`–`ELSQL007`, `ELSQL016`–`ELSQL020`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1065,11 +1065,12 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 ### `[SqlColumn]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** property
-- **Triggers:** overrides the column name of a `[SqlRecord]` property (default: snake_case of the property name). On a non-writable property this is an error (`ELSQL007`).
+- **Triggers:** overrides the column name of a `[SqlRecord]` property (default: snake_case of the property name), or of a member of a flattened value object, and names the PostgreSQL data type the generated statements send the column's parameters as. On a non-writable property this is an error (`ELSQL007`); a `TypeName` without the Npgsql provider is `ELSQL017`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) | required | The column name as it appears in SQL. |
+| `name` | `string?` (ctor) | `null` | The column name as it appears in SQL, or `null` (the parameterless constructor) for the snake_case of the property name. |
+| `TypeName` | `string?` (init) | `null` | The PostgreSQL data type of the column's parameters in the generated statements: `citext`, a PostgreSQL enum type. A hand-written statement casts (`{email}::citext`). |
 
 ### `[SqlIgnore]`
 
@@ -1084,7 +1085,7 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 ### `[SqlKey]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** property
-- **Triggers:** marks the key of a `[SqlRecord]` (ADR-0137); several marked properties form one composite key in declaration order. The record gains `ByKey(…)`, the `{Type}SqlKey` struct, `Set.*` assignments and the key statements (`FindAsync`, `UpdateAsync`, `DeleteAsync`, and `OverwriteAsync`/`UpsertAsync` for a record without a version) as extension methods on `ISqlSession`. A key property is not nullable, `[SqlJson]` or `[SqlIgnore]` (`ELSQL013`). See [Rows by key](/docs/capabilities/sql-mapping#rows-by-key).
+- **Triggers:** marks the key of a `[SqlRecord]` (ADR-0137); several marked properties form one composite key in declaration order. The record gains `ByKey(…)`, the `{Type}SqlKey` struct, `Set.*` assignments and the key statements (`FindAsync`, `UpdateAsync`, `DeleteAsync`, and `OverwriteAsync`/`UpsertAsync` for a record without a version) as extension methods on `ISqlSession`. A key property is not nullable, `[SqlJson]`, an array, `[SqlEmbedded]` or `[SqlIgnore]` (`ELSQL013`); an enum or a converted type (a strongly typed id) is a key like any column. See [Rows by key](/docs/capabilities/sql-mapping#rows-by-key).
 
 ### `[SqlVersion]`
 
@@ -1096,14 +1097,42 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 - **Package:** `Elarion.Sql` · **Applies to:** property
 - **Triggers:** marks a `[SqlRecord]` column whose value the database assigns (identity key, default, computed column, `xmin`). Insert, upsert and update never send it; `InsertAsync` and the key statements read it back with `RETURNING` and return the row as stored. A record whose key is generated has no `UpsertAsync`.
 
+### `[SqlEnum]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** enum, property
+- **Triggers:** stores an enum by its name or its number other than the assembly's `EnumStorage` says (spec 0017). On an enum type it applies everywhere, in generated and hand-written statements, and registers the enum for hand-written statements even when no record maps it. On a property it applies to that column of its record only. On a property that is not an enum, or asking for the name of a `[Flags]` enum, it is `ELSQL018`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `storage` | `SqlEnumStorage` (ctor) | required | `Text` (the declared name) or `Number` (the underlying value). |
+
+### `[SqlConverter]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** assembly, property (repeatable)
+- **Triggers:** names a converter, a type implementing `ISqlConverter<TValue, TProvider>` with static `ToProvider` and `FromProvider` (spec 0017). On the assembly it converts every column of `TValue` in the assembly and every `TValue` in its hand-written statements; on a property, that column only. A property's converter wins over the assembly's, which wins over the type's own implementation. A converter that does not convert the property's type, whose `TProvider` is not a column type, that the assembly declares for a built-in column type, or that is the second for one type is `ELSQL016`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `converterType` | `Type` (ctor) | required | The converter. |
+
+### `[SqlEmbedded]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** flattens a value object into one column per mapped property of its type (spec 0017), read back through the type's constructor or initializer. A null value object is stored as null in every column. `Set.{Property}` assigns all of its columns at once. One level; not a key (`ELSQL013`), a version or a generated column, and no key, version, generated, JSON or flattened member (`ELSQL019`); not combined with `[SqlJson]` or `[SqlConverter]` (`ELSQL020`).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Prefix` | `string?` (init) | `null` | The prefix of the member columns, or `null` for the property's column name and `_`. `""` uses the members' own names. |
+
 ### `[UseElarionSql]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** assembly
-- **Triggers:** provider trigger for the SQL mapper generator (precedent: `[UseElarionEntityFrameworkCore]`). `Provider = SqlProvider.Npgsql` emits PostgreSQL-specific parameter typing (`jsonb` for `[SqlJson]` columns, `xid` for `uint` columns such as `xmin`); without it, emission stays provider-neutral.
+- **Triggers:** provider trigger for the SQL mapper generator (precedent: `[UseElarionEntityFrameworkCore]`). `Provider = SqlProvider.Npgsql` emits PostgreSQL-specific parameter typing (`jsonb` for `[SqlJson]` columns, `xid` for `uint` columns such as `xmin`, the `TypeName` of `[SqlColumn]`) and allows the column types only PostgreSQL has (arrays, network addresses, ranges); without it, emission stays provider-neutral. The typing applies only to an Npgsql parameter, so the assembly still runs on another provider.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Provider` | `SqlProvider` (init) | `Portable` | The provider to emit provider-specific code for (`Portable` or `Npgsql`). |
+| `EnumStorage` | `SqlEnumStorage` (init) | `Text` | How the assembly's enums are stored unless the enum or the property declares `[SqlEnum]`: by name (`Text`) or by number (`Number`). A `[Flags]` enum is always a number. |
 
 See [SQL mapping](/docs/capabilities/sql-mapping).
 

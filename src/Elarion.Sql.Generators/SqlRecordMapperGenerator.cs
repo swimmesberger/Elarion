@@ -22,13 +22,18 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
     private const string SqlKeyAttributeName = "Elarion.Sql.SqlKeyAttribute";
     private const string SqlGeneratedAttributeName = "Elarion.Sql.SqlGeneratedAttribute";
     private const string SqlVersionAttributeName = "Elarion.Sql.SqlVersionAttribute";
+    private const string SqlEnumAttributeName = "Elarion.Sql.SqlEnumAttribute";
+    private const string SqlConverterAttributeName = "Elarion.Sql.SqlConverterAttribute";
+    private const string SqlEmbeddedAttributeName = "Elarion.Sql.SqlEmbeddedAttribute";
+    private const string SqlConverterInterfaceName = "Elarion.Sql.ISqlConverter`2";
     private const string ProviderAttributeName = "Elarion.Sql.UseElarionSqlAttribute";
 
     private static readonly DiagnosticDescriptor UnsupportedPropertyType = new(
         "ELSQL001",
         "Unsupported SQL column type",
-        "Property '{0}.{1}' of type '{2}' is not a supported SQL column type; use a supported primitive, "
-        + "serialize it as JSON with [SqlJson], or exclude it with [SqlIgnore]",
+        "Property '{0}.{1}' of type '{2}' is not a supported SQL column type; use a supported primitive, an enum, "
+        + "a type with a converter ([SqlConverter]), serialize it as JSON with [SqlJson], flatten it with [SqlEmbedded], "
+        + "or exclude it with [SqlIgnore]",
         "Elarion.Sql",
         DiagnosticSeverity.Error,
         true);
@@ -106,7 +111,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
     private static readonly DiagnosticDescriptor InvalidKeyProperty = new(
         "ELSQL013",
         "Invalid [SqlKey] property",
-        "[SqlKey] property '{0}.{1}' is {2}; a key column must be mapped, not nullable and not stored as JSON",
+        "[SqlKey] property '{0}.{1}' is {2}; a key is one mapped, non-null column that is not JSON or an array",
         "Elarion.Sql",
         DiagnosticSeverity.Error,
         true);
@@ -124,6 +129,47 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         "Unsupported [SqlVersion] type",
         "[SqlVersion] property '{0}.{1}' of type '{2}' must be an int or a long the key statements increment, "
         + "or be marked [SqlGenerated] so the database maintains it",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor InvalidConverter = new(
+        "ELSQL016",
+        "Invalid SQL converter",
+        "The converter '{0}' cannot be used: {1}",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor PostgreSqlOnly = new(
+        "ELSQL017",
+        "Column needs the PostgreSQL provider",
+        "Property '{0}.{1}' {2}, which only PostgreSQL has; add [assembly: UseElarionSql(Provider = SqlProvider.Npgsql)], "
+        + "or store the value another way on other databases (an array as [SqlJson])",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor InvalidEnumStorage = new(
+        "ELSQL018",
+        "Invalid [SqlEnum]",
+        "[SqlEnum] on '{0}' is not allowed: {1}",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor InvalidEmbedded = new(
+        "ELSQL019",
+        "Invalid flattened value object",
+        "[SqlEmbedded] property '{0}.{1}' cannot be flattened: {2}",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor ConflictingMapping = new(
+        "ELSQL020",
+        "Conflicting mapping attributes",
+        "Property '{0}.{1}' carries {2}, which exclude each other; keep one way to store the value",
         "Elarion.Sql",
         DiagnosticSeverity.Error,
         true);
@@ -158,11 +204,36 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             if (model.EmitSelfMapping) EmitSelfMapping(spc, model, pair.Right);
         });
 
+        // The assembly's own converter declarations: registered for interpolated statements whether or not a record
+        // uses them, and checked once here rather than once per record.
+        var assemblyRules = context.CompilationProvider
+            .Select(static (compilation, _) => ReadAssemblyConverters(compilation))
+            .WithTrackingName("SqlAssemblyConverters");
+
+        var declaredEnums = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                SqlEnumAttributeName,
+                static (node, _) => node is EnumDeclarationSyntax,
+                static (ctx, _) => ReadDeclaredEnum(ctx))
+            .Where(static model => model is not null)
+            .Collect()
+            .WithTrackingName("SqlDeclaredEnums");
+
         var registration = records.Collect().WithTrackingName("SqlMapperRegistration");
         var assemblyName =
             context.CompilationProvider.Select(static (compilation, _) => compilation.AssemblyName ?? "");
-        context.RegisterSourceOutput(registration.Combine(assemblyName), static (spc, pair) =>
-            EmitRegistration(spc, pair.Left, pair.Right));
+        context.RegisterSourceOutput(
+            registration.Combine(assemblyRules).Combine(declaredEnums).Combine(assemblyName), static (spc, pair) => {
+                var ((models, assembly), enums) = pair.Left;
+                foreach (var diagnostic in assembly.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+
+                foreach (var declared in enums)
+                foreach (var diagnostic in declared!.Diagnostics)
+                    spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+
+                EmitRegistration(spc, models, pair.Right);
+                EmitValues(spc, models, assembly, enums, pair.Right);
+            });
     }
 
     private enum SqlProviderKind {
@@ -172,20 +243,37 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
     private enum ColumnKind {
         Scalar,
+        // An enum stored as its number.
         Enum,
-        Json
+        // An enum stored as its name.
+        EnumText,
+        // A type with an ISqlConverter.
+        Converted,
+        Json,
+        // A PostgreSQL array; its elements are one of the kinds above but Json.
+        Array
+    }
+
+    private enum CollectionShape {
+        None,
+        Array,
+        List,
+        ReadOnlyList
     }
 
     private sealed record ColumnModel(
+        // The record's property; for a column of a flattened value object, the flattened property.
         string PropertyName,
+        // The identifier of the column's constant and ordinal: the property, or the property and the member.
+        string Name,
         string ColumnName,
         ColumnKind Kind,
-        // The T of reader.GetFieldValue<T> — the enum's underlying keyword, "string" for JSON columns.
+        // The T of reader.GetFieldValue<T>: what the provider reads. "string" for JSON and text enums, the
+        // provider's array type for an array.
         string ReadTypeFqn,
-        // The enum type to cast a read value to; null for non-enum columns.
-        string? EnumTypeFqn,
-        // The type handed to IElarionJsonSerialization.GetTypeInfo<T> (non-nullable form); null for non-JSON columns.
-        string? JsonTypeFqn,
+        // The value's own type, not nullable: the enum, the converted type, the JSON type, the scalar; for an array
+        // the collection type.
+        string ValueTypeFqn,
         bool IsNullable,
         bool IsValueType,
         // Position of the matching primary-constructor parameter; -1 = set via object initializer.
@@ -194,7 +282,64 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         string PropertyTypeFqn,
         bool IsKey,
         bool IsGenerated,
-        bool IsVersion);
+        bool IsVersion) {
+        // The converter of a Converted column, or of the elements of an array.
+        public string? ConverterFqn { get; init; }
+
+        // The method that reads the text of an EnumText column (or element), and the one that writes it.
+        public string? EnumFromText { get; init; }
+
+        public string? EnumToText { get; init; }
+
+        // An array's elements: their kind (Scalar, Enum, EnumText, Converted), their provider and their own type.
+        public ColumnKind ElementKind { get; init; }
+
+        public string? ElementReadFqn { get; init; }
+
+        public string? ElementValueFqn { get; init; }
+
+        public CollectionShape Shape { get; init; }
+
+        // Provider types of the parameter under Npgsql: an NpgsqlDbType member, or a data type name.
+        public string? NpgsqlDbType { get; init; }
+
+        public string? DataTypeName { get; init; }
+
+        // A column of a flattened value object: the value object's property, its constructor position in the
+        // value object (-1 = object initializer), and the value object's type and nullability.
+        public string? MemberName { get; init; }
+
+        public int MemberCtorPosition { get; init; } = -1;
+
+        public string? GroupTypeFqn { get; init; }
+
+        public bool GroupIsNullable { get; init; }
+
+        public bool GroupIsValueType { get; init; }
+    }
+
+    /// <summary>
+    /// How the assembly stores a type in an interpolated statement: the conversion registered for it when the
+    /// assembly loads. Kind is Converted, Enum or EnumText.
+    /// </summary>
+    private sealed record TypeRuleModel(string TypeFqn, ColumnKind Kind, string ProviderFqn, string? ConverterFqn);
+
+    /// <summary>An enum stored as text somewhere in the assembly: its members, first name of each value first.</summary>
+    private sealed record TextEnumModel(
+        string TypeFqn,
+        string FromTextMethod,
+        EquatableArray<string> Names,
+        EquatableArray<string> WrittenNames);
+
+    /// <summary>An enum type that declares its storage with <c>[SqlEnum]</c>, or the diagnostic that refuses it.</summary>
+    private sealed record DeclaredEnumModel(
+        TypeRuleModel? Rule,
+        TextEnumModel? Text,
+        EquatableArray<DiagnosticInfo> Diagnostics);
+
+    private sealed record AssemblyConvertersModel(
+        EquatableArray<TypeRuleModel> Rules,
+        EquatableArray<DiagnosticInfo> Diagnostics);
 
     private sealed record SqlRecordModel(
         string Namespace,
@@ -214,7 +359,11 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         bool HasKey,
         bool IsValueTypeRecord,
         EquatableArray<ColumnModel> Columns,
-        EquatableArray<DiagnosticInfo> Diagnostics);
+        EquatableArray<DiagnosticInfo> Diagnostics) {
+        public EquatableArray<TypeRuleModel> TypeRules { get; init; } = EquatableArray<TypeRuleModel>.Empty;
+
+        public EquatableArray<TextEnumModel> TextEnums { get; init; } = EquatableArray<TextEnumModel>.Empty;
+    }
 
     private static string TypeKeyword(INamedTypeSymbol type) {
         return (type.IsRecord, type.TypeKind) switch {
@@ -274,15 +423,19 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             return Invalid();
         }
 
+        var rules = TypeRules.Read(ctx.SemanticModel.Compilation);
         var keyDiagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
-        var columns = CollectColumns(type, diagnostics, keyDiagnostics);
+        var columns = CollectColumns(type, rules, diagnostics, keyDiagnostics);
         if (columns.Count == 0 && diagnostics.Count == 0)
             diagnostics.Add(DiagnosticInfo.Create(NoMappedColumns, LocationInfo.From(type), typeFqn));
 
         if (diagnostics.Count > 0) return Invalid();
 
-        var bound = BindConstructor(type, columns, diagnostics);
-        if (bound is null) return Invalid();
+        var bound = BindConstructor(type, columns);
+        if (bound is null) {
+            diagnostics.Add(DiagnosticInfo.Create(NoUsableConstructor, LocationInfo.From(type), typeFqn));
+            return Invalid();
+        }
 
         // Key and version errors fail the build but keep the mapper: the record is emitted without key
         // statements, so the rest of the code that uses it keeps compiling while the author fixes the attribute.
@@ -324,7 +477,10 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             hasKey,
             type.IsValueType,
             bound.ToEquatableArray(),
-            diagnostics.ToImmutable().ToEquatableArray());
+            diagnostics.ToImmutable().ToEquatableArray()) {
+            TypeRules = rules.UsedRules(),
+            TextEnums = rules.UsedTextEnums()
+        };
 
         SqlRecordModel Invalid() {
             return new SqlRecordModel(
@@ -337,66 +493,17 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
     /// <summary>Candidate properties in declaration order, base types first; overrides replace in place.</summary>
     private static List<ColumnModel> CollectColumns(
-        INamedTypeSymbol type, ImmutableArray<DiagnosticInfo>.Builder diagnostics,
+        INamedTypeSymbol type, TypeRules rules, ImmutableArray<DiagnosticInfo>.Builder diagnostics,
         ImmutableArray<DiagnosticInfo>.Builder keyDiagnostics) {
-        var hierarchy = new List<INamedTypeSymbol>();
-        for (var current = type;
-             current is not null && current.SpecialType != SpecialType.System_Object;
-             current = current.BaseType)
-            hierarchy.Insert(0, current);
-
-        var columns = new List<ColumnModel>();
-        var indexByProperty = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Each property maps to one column, or to several when it is flattened; an override replaces them all.
+        var properties = new List<(string Name, List<ColumnModel> Columns)>();
         var typeFqn = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
-        foreach (var declaring in hierarchy)
-        foreach (var member in declaring.GetMembers()) {
-            if (member is not IPropertySymbol property
-                || property.IsStatic
-                || property.IsIndexer
-                || property.ExplicitInterfaceImplementations.Length > 0
-                || property.GetMethod is not { DeclaredAccessibility: Accessibility.Public or Accessibility.Internal })
-                continue;
+        foreach (var property in CandidateProperties(type)) {
+            var attributes = PropertyAttributes.Read(property);
 
-            var isIgnored = false;
-            var isJson = false;
-            var isKey = false;
-            var isGenerated = false;
-            var isVersion = false;
-            string? explicitColumn = null;
-            var hasMappingAttribute = false;
-            foreach (var attribute in property.GetAttributes())
-                switch (attribute.AttributeClass?.ToDisplayString()) {
-                    case SqlIgnoreAttributeName:
-                        isIgnored = true;
-                        break;
-                    case SqlKeyAttributeName:
-                        isKey = true;
-                        hasMappingAttribute = true;
-                        break;
-                    case SqlGeneratedAttributeName:
-                        isGenerated = true;
-                        hasMappingAttribute = true;
-                        break;
-                    case SqlVersionAttributeName:
-                        isVersion = true;
-                        hasMappingAttribute = true;
-                        break;
-                    case SqlJsonAttributeName:
-                        isJson = true;
-                        hasMappingAttribute = true;
-                        break;
-                    case SqlColumnAttributeName:
-                        hasMappingAttribute = true;
-                        if (attribute.ConstructorArguments.Length > 0
-                            && attribute.ConstructorArguments[0].Value is string name)
-                            explicitColumn = name;
-
-                        break;
-                }
-
-            if (isIgnored) {
-                if (isKey)
+            if (attributes.IsIgnored) {
+                if (attributes.IsKey)
                     keyDiagnostics.Add(DiagnosticInfo.Create(
                         InvalidKeyProperty, LocationInfo.From(property), typeFqn, property.Name, "marked [SqlIgnore]"));
 
@@ -413,7 +520,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             if (!isWritable && !HasMatchingConstructorParameter(type, property)) {
                 // Derived members (computed flags per the state-record convention) skip silently —
                 // unless the author explicitly asked for mapping.
-                if (hasMappingAttribute)
+                if (attributes.HasMappingAttribute)
                     diagnostics.Add(DiagnosticInfo.Create(
                         ColumnNotWritable, LocationInfo.From(property), typeFqn, property.Name));
                 else if (property.IsRequired)
@@ -424,41 +531,22 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 continue;
             }
 
-            var column = MapColumn(property, explicitColumn, isJson, typeFqn, diagnostics);
-            if (column is null) {
+            var mapped = attributes.IsEmbedded
+                ? MapEmbedded(property, attributes, typeFqn, rules, diagnostics, keyDiagnostics)
+                : MapColumn(property, attributes, typeFqn, rules, diagnostics, keyDiagnostics);
+            if (mapped is null) {
                 RemoveOverridden(property.Name);
                 continue;
             }
 
-            if (isKey) {
-                // Nullable means declared nullable: an oblivious reference type reads defensively as nullable
-                // but is not refused as a key.
-                var declaredNullable =
-                    property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
-                    || property.Type.NullableAnnotation == NullableAnnotation.Annotated;
-                if (declaredNullable)
-                    keyDiagnostics.Add(DiagnosticInfo.Create(
-                        InvalidKeyProperty, LocationInfo.From(property), typeFqn, property.Name, "nullable"));
-                else if (isJson)
-                    keyDiagnostics.Add(DiagnosticInfo.Create(
-                        InvalidKeyProperty, LocationInfo.From(property), typeFqn, property.Name, "marked [SqlJson]"));
-            }
-
-            column = column with {
-                PropertyTypeFqn = property.Type.ToDisplayString(PropertyTypeFormat),
-                IsKey = isKey,
-                IsGenerated = isGenerated,
-                IsVersion = isVersion
-            };
-
-            if (indexByProperty.TryGetValue(property.Name, out var existing)) {
-                columns[existing] = column;
-            }
-            else {
-                indexByProperty.Add(property.Name, columns.Count);
-                columns.Add(column);
-            }
+            var index = properties.FindIndex(entry => entry.Name == property.Name);
+            if (index >= 0)
+                properties[index] = (property.Name, mapped);
+            else
+                properties.Add((property.Name, mapped));
         }
+
+        var columns = properties.SelectMany(static entry => entry.Columns).ToList();
 
         // Duplicate column names across distinct properties fail loud (silent last-wins would corrupt reads).
         for (var i = 0; i < columns.Count; i++)
@@ -466,21 +554,77 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             if (string.Equals(columns[i].ColumnName, columns[j].ColumnName, StringComparison.Ordinal))
                 diagnostics.Add(DiagnosticInfo.Create(
                     DuplicateColumnName, LocationInfo.From(type),
-                    typeFqn, columns[i].PropertyName, columns[j].PropertyName, columns[i].ColumnName));
+                    typeFqn, Describe(columns[i]), Describe(columns[j]), columns[i].ColumnName));
 
         return columns;
 
         void RemoveOverridden(string propertyName) {
             // An override in a derived type re-evaluates the member; if it is now excluded, drop the
             // base entry so base and derived agree.
-            if (indexByProperty.TryGetValue(propertyName, out var index)) {
-                columns.RemoveAt(index);
-                indexByProperty.Remove(propertyName);
-                foreach (var key in indexByProperty.Keys.ToList())
-                    if (indexByProperty[key] > index)
-                        indexByProperty[key] -= 1;
-            }
+            properties.RemoveAll(entry => entry.Name == propertyName);
         }
+
+        static string Describe(ColumnModel column) {
+            return column.MemberName is null ? column.PropertyName : column.PropertyName + "." + column.MemberName;
+        }
+    }
+
+    /// <summary>The readable instance properties of a type and its bases, base types first.</summary>
+    private static IEnumerable<IPropertySymbol> CandidateProperties(INamedTypeSymbol type) {
+        var hierarchy = new List<INamedTypeSymbol>();
+        for (var current = type;
+             current is not null && current.SpecialType != SpecialType.System_Object
+                                 && current.SpecialType != SpecialType.System_ValueType;
+             current = current.BaseType)
+            hierarchy.Insert(0, current);
+
+        foreach (var declaring in hierarchy)
+        foreach (var member in declaring.GetMembers())
+            if (member is IPropertySymbol {
+                    IsStatic: false, IsIndexer: false, ExplicitInterfaceImplementations.Length: 0,
+                    GetMethod.DeclaredAccessibility: Accessibility.Public or Accessibility.Internal
+                } property)
+                yield return property;
+    }
+
+    /// <summary>One property, one column: its type resolved by the rules of the property and the assembly.</summary>
+    private static List<ColumnModel>? MapColumn(
+        IPropertySymbol property, PropertyAttributes attributes, string typeFqn, TypeRules rules,
+        ImmutableArray<DiagnosticInfo>.Builder diagnostics, ImmutableArray<DiagnosticInfo>.Builder keyDiagnostics) {
+        if (attributes.Conflict() is { } conflict) {
+            diagnostics.Add(DiagnosticInfo.Create(
+                ConflictingMapping, LocationInfo.From(property), typeFqn, property.Name, conflict));
+            return null;
+        }
+
+        var columnName = attributes.ColumnName ?? ToSnakeCase(property.Name);
+        var column = MapValue(property.Type, property.Name, property.Name, columnName, property.Name,
+            LocationInfo.From(property), attributes, typeFqn, rules, diagnostics, allowArray: true, allowJson: true);
+        if (column is null) return null;
+
+        if (attributes.IsKey) {
+            // Nullable means declared nullable: an oblivious reference type reads defensively as nullable
+            // but is not refused as a key.
+            var declaredNullable =
+                property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
+                || property.Type.NullableAnnotation == NullableAnnotation.Annotated;
+            var reason = declaredNullable ? "nullable"
+                : column.Kind == ColumnKind.Json ? "marked [SqlJson]"
+                : column.Kind == ColumnKind.Array ? "an array"
+                : null;
+            if (reason is not null)
+                keyDiagnostics.Add(DiagnosticInfo.Create(
+                    InvalidKeyProperty, LocationInfo.From(property), typeFqn, property.Name, reason));
+        }
+
+        return [
+            column with {
+                PropertyTypeFqn = property.Type.ToDisplayString(PropertyTypeFormat),
+                IsKey = attributes.IsKey,
+                IsGenerated = attributes.IsGenerated,
+                IsVersion = attributes.IsVersion
+            }
+        ];
     }
 
     // The declared type with its nullable annotation, fully qualified: the parameter type of ByKey and Set.
@@ -519,15 +663,15 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 keyDiagnostics.Add(DiagnosticInfo.Create(
                     InvalidVersionType, location, typeFqn, version.PropertyName, version.PropertyTypeFqn));
         }
+    }
 
-        static IPropertySymbol? FindProperty(INamedTypeSymbol type, string name) {
-            for (var current = type; current is not null; current = current.BaseType)
-                foreach (var member in current.GetMembers(name))
-                    if (member is IPropertySymbol property)
-                        return property;
+    private static IPropertySymbol? FindProperty(INamedTypeSymbol type, string name) {
+        for (var current = type; current is not null; current = current.BaseType)
+            foreach (var member in current.GetMembers(name))
+                if (member is IPropertySymbol property)
+                    return property;
 
-            return null;
-        }
+        return null;
     }
 
     private static bool HasMatchingConstructorParameter(INamedTypeSymbol type, IPropertySymbol property) {
@@ -540,107 +684,13 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         return false;
     }
 
-    private static ColumnModel? MapColumn(
-        IPropertySymbol property, string? explicitColumn, bool isJson, string typeFqn,
-        ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
-        var fmt = SymbolDisplayFormat.FullyQualifiedFormat;
-        var propertyType = property.Type;
-        var isNullable = false;
-        var effective = propertyType;
-
-        if (propertyType is INamedTypeSymbol {
-                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
-            } nullable) {
-            effective = nullable.TypeArguments[0];
-            isNullable = true;
-        }
-        else if (!propertyType.IsValueType) {
-            // Unannotated (nullable-oblivious) reference types read defensively as nullable.
-            isNullable = propertyType.NullableAnnotation != NullableAnnotation.NotAnnotated;
-        }
-
-        var columnName = explicitColumn ?? ToSnakeCase(property.Name);
-        var isValueType = effective.IsValueType;
-
-        if (isJson) {
-            var jsonType = effective.ToDisplayString(fmt);
-            return new ColumnModel(
-                property.Name, columnName, ColumnKind.Json,
-                "string", null, jsonType,
-                isNullable, isValueType, -1, "", false, false, false);
-        }
-
-        if (effective.TypeKind == TypeKind.Enum &&
-            effective is INamedTypeSymbol { EnumUnderlyingType: { } underlying }) {
-            var underlyingRead = TryMapScalar(underlying);
-            if (underlyingRead is not null)
-                return new ColumnModel(
-                    property.Name, columnName, ColumnKind.Enum,
-                    underlyingRead, effective.ToDisplayString(fmt), null,
-                    isNullable, isValueType, -1, "", false, false, false);
-        }
-
-        var readType = TryMapScalar(effective);
-        if (readType is null) {
-            diagnostics.Add(DiagnosticInfo.Create(
-                UnsupportedPropertyType, LocationInfo.From(property),
-                typeFqn, property.Name, property.Type.ToDisplayString()));
-            return null;
-        }
-
-        return new ColumnModel(
-            property.Name, columnName, ColumnKind.Scalar,
-            readType, null, null,
-            isNullable, isValueType, -1, "", false, false, false);
-    }
-
-    private static string? TryMapScalar(ITypeSymbol type) {
-        switch (type.SpecialType) {
-            case SpecialType.System_String:
-                return "string";
-            case SpecialType.System_Boolean:
-                return "bool";
-            case SpecialType.System_Byte:
-                return "byte";
-            case SpecialType.System_Int16:
-                return "short";
-            case SpecialType.System_Int32:
-                return "int";
-            case SpecialType.System_Int64:
-                return "long";
-            case SpecialType.System_UInt32:
-                return "uint";
-            case SpecialType.System_Single:
-                return "float";
-            case SpecialType.System_Double:
-                return "double";
-            case SpecialType.System_Decimal:
-                return "decimal";
-            case SpecialType.System_Char:
-                return "char";
-            case SpecialType.System_DateTime:
-                return "global::System.DateTime";
-        }
-
-        if (type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_Byte }) return "byte[]";
-
-        return type.ToDisplayString() switch {
-            "System.Guid" => "global::System.Guid",
-            "System.DateTimeOffset" => "global::System.DateTimeOffset",
-            "System.DateOnly" => "global::System.DateOnly",
-            "System.TimeOnly" => "global::System.TimeOnly",
-            "System.TimeSpan" => "global::System.TimeSpan",
-            _ => null
-        };
-    }
-
     /// <summary>
     /// Chooses the construction strategy: object initializer when a parameterless constructor exists and
-    /// every mapped property is writable, else the constructor whose parameters all match mapped columns
-    /// by name (positional records). Returns null (and a diagnostic) when neither applies.
+    /// every mapped property is writable, else the constructor whose parameters all match mapped properties
+    /// by name (positional records). Returns null when neither applies. The columns of a flattened property share
+    /// its position.
     /// </summary>
-    private static List<ColumnModel>? BindConstructor(
-        INamedTypeSymbol type, List<ColumnModel> columns, ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
+    private static List<ColumnModel>? BindConstructor(INamedTypeSymbol type, List<ColumnModel> columns) {
         var writable = new Dictionary<string, bool>(StringComparer.Ordinal);
         foreach (var column in columns) writable[column.PropertyName] = IsWritable(type, column.PropertyName);
 
@@ -648,11 +698,12 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             .Where(static ctor => ctor.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal)
             .ToList();
 
-        var hasParameterless = accessibleCtors.Any(static ctor => ctor.Parameters.Length == 0);
+        var hasParameterless = accessibleCtors.Any(static ctor => ctor.Parameters.Length == 0)
+                               || (type.IsValueType && accessibleCtors.Count == 0);
         if (hasParameterless && columns.All(column => writable[column.PropertyName])) return columns;
 
-        // Positional path: every constructor parameter must match a mapped column (name,
-        // case-insensitive + assignable type); prefer the widest such constructor.
+        // Positional path: every constructor parameter must match a mapped property (name,
+        // case-insensitive + identical type); prefer the widest such constructor.
         foreach (var ctor in accessibleCtors.OrderByDescending(static ctor => ctor.Parameters.Length)) {
             if (ctor.Parameters.Length == 0) continue;
 
@@ -686,25 +737,11 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             ];
         }
 
-        diagnostics.Add(DiagnosticInfo.Create(
-            NoUsableConstructor, LocationInfo.From(type),
-            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
         return null;
 
         static bool IsWritable(INamedTypeSymbol type, string propertyName) {
             return FindProperty(type, propertyName)?.SetMethod is
                 { DeclaredAccessibility: Accessibility.Public or Accessibility.Internal };
-        }
-
-        static IPropertySymbol? FindProperty(INamedTypeSymbol type, string propertyName) {
-            for (var current = type;
-                 current is not null && current.SpecialType != SpecialType.System_Object;
-                 current = current.BaseType)
-                foreach (var member in current.GetMembers(propertyName))
-                    if (member is IPropertySymbol property)
-                        return property;
-
-            return null;
         }
     }
 

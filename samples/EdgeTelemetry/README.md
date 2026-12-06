@@ -104,9 +104,9 @@ curl -X POST localhost:5217/readings/import -H 'Content-Type: application/json' 
 # → {"written":0} for the file just downloaded; a broken row answers 400 with one located problem per cell
 
 # The device registry: rows by key, with a version
-curl -X POST localhost:5217/devices -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","name":"Roof"}'
+curl -X POST localhost:5217/devices -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","name":"Roof","kind":"Gateway"}'
 curl -X POST localhost:5217/devices/rename -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","name":"Roof north","version":1}'
-# → {"deviceId":"edge-1","name":"Roof north","version":2}; the same request again answers 409 (concurrency.conflict)
+# → {"deviceId":"edge-1","name":"Roof north","kind":"Gateway","version":2}; the same request again answers 409 (concurrency.conflict)
 curl localhost:5217/devices/edge-1
 ```
 
@@ -150,7 +150,9 @@ curl localhost:5217/devices/edge-1
   ProblemDetails, and the jsonb column. `DeviceRow` marks its key `[SqlKey]` and its version
   `[SqlVersion]`, so `RegisterDevice`, `GetDevice` and `RenameDevice` hold no SQL: `db.FindAsync(DeviceRow.ByKey(id))`,
   `db.InsertAsync(row)`, and `db.FindAsync(key, command.Version)` followed by `db.UpdateAsync(device with { Name = … })`,
-  whose stale-version result the handler returns as it is (`409`, ADR-0137).
+  whose stale-version result the handler returns as it is (`409`, ADR-0137). Its `DeviceKind` enum is stored by
+  its name in a `text` column, the generator's default for an enum
+  ([mapped types](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping), spec 0017).
 - **`Program.cs`** — the slim builder plus `AddElarion(configuration)` (the generated bootstrapper:
   module-gated handler registrations + JSON contexts), `AddElarionHttpJson()` (canonical JSON onto
   minimal-API binding, ProblemDetails included), `AddElarionSqlMappers()`, and — after the single

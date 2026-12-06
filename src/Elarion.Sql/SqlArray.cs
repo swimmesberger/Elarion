@@ -47,7 +47,11 @@ public readonly struct SqlArray {
     /// </summary>
     internal Array? Values { get; }
 
-    /// <summary>Wraps <paramref name="values"/> so it binds as one array parameter; the array is not copied.</summary>
+    /// <summary>
+    /// Wraps <paramref name="values"/> so it binds as one array parameter; the array is not copied, unless its elements
+    /// have a converter, are an enum or are <see cref="DateTimeOffset"/>s, which bind as their column stores them
+    /// (spec 0017).
+    /// </summary>
     /// <typeparam name="T">The element type; it determines the database array type.</typeparam>
     /// <param name="values">The array to bind. It is bound by reference, so leave it unmodified until the
     /// statement has executed.</param>
@@ -56,7 +60,7 @@ public readonly struct SqlArray {
     public static SqlArray Of<T>(T[] values) {
         ArgumentNullException.ThrowIfNull(values);
         ThrowIfByteElements<T>(nameof(values));
-        return new SqlArray(values);
+        return new SqlArray(SqlValueConversions.ToProviderArray(values));
     }
 
     /// <summary>Wraps <paramref name="values"/> so it binds as one array parameter.</summary>
@@ -68,7 +72,7 @@ public readonly struct SqlArray {
     public static SqlArray Of<T>(IEnumerable<T> values) {
         ArgumentNullException.ThrowIfNull(values);
         ThrowIfByteElements<T>(nameof(values));
-        return new SqlArray(values as T[] ?? [.. values]);
+        return new SqlArray(SqlValueConversions.ToProviderArray(values as T[] ?? [.. values]));
     }
 
     // ADO.NET providers bind byte[] as a binary scalar (bytea, BLOB), never as an array of integers, so a

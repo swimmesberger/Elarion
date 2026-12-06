@@ -33,11 +33,51 @@ public readonly struct SqlAssignment<TRecord> {
         Configure = configure;
     }
 
+    /// <summary>
+    /// The assignment of a value object flattened into several columns (spec 0017). Called by the generated
+    /// <c>Set</c> class; application code uses that class.
+    /// </summary>
+    /// <param name="column">The index of the first of the value object's columns among the record's assignable
+    /// columns; the others follow it.</param>
+    /// <param name="values">One value per column, already converted to what the provider binds.</param>
+    /// <param name="configure">Sets a provider type on the parameter of the column at the given offset, or
+    /// <see langword="null"/>.</param>
+    /// <remarks>A factory rather than a constructor: an array column's value is an array too, and must not bind as
+    /// several columns.</remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static SqlAssignment<TRecord> OfColumns(
+        int column, object?[] values, Action<DbParameter, int>? configure = null) {
+        ArgumentOutOfRangeException.ThrowIfNegative(column);
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentOutOfRangeException.ThrowIfZero(values.Length);
+        return new SqlAssignment<TRecord>(column, values, configure);
+    }
+
+    private SqlAssignment(int column, object?[] values, Action<DbParameter, int>? configure) {
+        _column = column + 1;
+        Values = values;
+        ConfigureColumn = configure;
+    }
+
     /// <summary>The index of the assigned column among the record's assignable columns, or -1 for a default value.</summary>
     public int Column => _column - 1;
 
-    /// <summary>The value the column gets, as the provider binds it.</summary>
+    /// <summary>The number of columns the assignment writes: one, or the columns of a flattened value object.</summary>
+    public int Width => Values?.Length ?? 1;
+
+    /// <summary>The value the column gets, as the provider binds it; for a flattened value object, see <see cref="Values"/>.</summary>
     public object? Value { get; }
+
+    /// <summary>
+    /// The values of a flattened value object's columns, in the order of its columns, or <see langword="null"/> for
+    /// an assignment of one column.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public object?[]? Values { get; }
+
+    /// <summary>Sets a provider type on the parameter of a flattened value object's column, or <see langword="null"/>.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Action<DbParameter, int>? ConfigureColumn { get; }
 
     /// <summary>Sets a provider type on the parameter, or <see langword="null"/>.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
