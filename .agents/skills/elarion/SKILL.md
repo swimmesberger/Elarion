@@ -232,7 +232,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
   on every instance; installs nothing without a lease, and the prefix list is the future ingress rule), and
   event delivery follows the lease automatically: each generated actor-consumer outbox target group records
-  the `"actors"` target role, so only the holder claims it (plain `AddElarionOutbox<T>()`, no gate to wire).
+  the `"actors"` target role, so only the holder claims it (plain `AddElarionOutbox()`, no gate to wire).
   Keyed actors that need spread instead use `Placement = ActorPlacementMode.VirtualShards` +
   `AddElarionPostgreSqlActorSharding<AppDbContext>()` (fixed `actors:partition-N` role leases, ADR-0061).
   Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
@@ -425,6 +425,11 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
   with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`,
   and a framework feature's tables come from its `[GenerateElarion{Feature}]` attribute on the context.
+- **The stores written on the session are not in your model.** The outbox (`AddElarionOutbox()`), idempotency and
+  the inbox (`AddElarionPostgreSqlIdempotency()`) and the scheduling claims (`AddElarionPostgreSqlSchedulerClaims()`)
+  name no context, work with or without EF Core, and bring their tables as migration streams of their own
+  (ADR-0145): register `AddElarionMigrations()` before them, and map nothing of theirs on the context. They keep
+  their tables on PostgreSQL.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
   `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
   `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a

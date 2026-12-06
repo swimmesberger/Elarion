@@ -5,7 +5,7 @@ namespace Elarion.Settings.EntityFrameworkCore;
 /// source generator emits the <c>DbSet&lt;Setting&gt;</c> property and applies the model configuration (via
 /// <see cref="SettingsModelBuilderExtensions.UseElarionSettings"/>) through the EF generator's
 /// model-configuration seam — so the host writes neither the DbSet nor the table mapping. Requires
-/// <c>[GenerateDbSets]</c> on the same context (mirrors <c>[GenerateElarionIdempotencyKeys]</c>).
+/// <c>[GenerateDbSets]</c> on the same context (mirrors <c>[GenerateElarionAuditing]</c>).
 /// </summary>
 /// <example>
 /// <code>

@@ -59,7 +59,7 @@ provider.
 | --- | --- |
 | `Elarion.EntityFrameworkCore` | EF models need generated `DbSet`s, entity configuration application, key conventions, keyset paging support, ambient tenant scoping (`[GenerateElarionTenantScoping]`, `ITenantScoped<T>`), or the opt-in value-shape conventions (`UseElarionEnumStringConversions`, `HasElarionJsonStringArray`, `ElarionValueComparers`). Depends on `Microsoft.EntityFrameworkCore` (provider-neutral) for those conventions and on `Elarion.Abstractions` for the tenancy contracts. |
 | `Elarion.EntityFrameworkCore.UnitOfWork` | An EF Core context takes part in the unit of work: `AddElarionDbContext<TContext>((options, connection) => …)` registers it on the scope's SQL session, on the session's connection and in its transaction, so it commits and rolls back with the session's statements, the framework stores and every other context. Also the transaction-scoped PostgreSQL row and advisory locks (`LockRowAsync`, `AdvisoryLockAsync`, `TryAdvisoryLockAsync`), and `RunEachInTransactionAsync` for a job that gives each row its own transaction. Its registration also classifies `DbUpdateConcurrencyException` as a stale row, so a command that loses to a concurrent one is answered `concurrency.conflict`. Depends on `Elarion.Sql`; the database comes from a provider package (`Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`). |
-| `Elarion.EntityFrameworkCore.LeasedWork` | An application queue table (outbound deliveries, webhook dispatches, a durable retry table) needs workers on several instances to claim rows one at a time: the lease-guarded claim/finalize of ADR-0073, giving up exhausted rows at claim, eligibility-guarded finalizes, batch release on shutdown, projected claims, the partial claim index, and retry backoff helpers, without holding a row lock across the external call. Provider-neutral; brings `Microsoft.EntityFrameworkCore.Relational`. The outbox is built on it. |
+| `Elarion.EntityFrameworkCore.LeasedWork` | An application queue table (outbound deliveries, webhook dispatches, a durable retry table) needs workers on several instances to claim rows one at a time: the lease-guarded claim/finalize of ADR-0073, giving up exhausted rows at claim, eligibility-guarded finalizes, batch release on shutdown, projected claims, the partial claim index, and retry backoff helpers, without holding a row lock across the external call. Provider-neutral; brings `Microsoft.EntityFrameworkCore.Relational`. |
 | `Elarion.Paging` | EF queries need keyset/offset execution, opaque cursors, or sort maps. (`[ResourceFilter]` and `WhereAuthorized` moved to `Elarion.Abstractions`, so data-level authorization no longer pulls this in.) |
 | `Elarion.EntityFrameworkCore.Design` | An EF application has many migrations, and neither the compiler nor a pull request should carry one copy of the model per migration: on `dotnet ef migrations add` the new Designer file takes its model from the snapshot and the older ones lose their entities where the generated SQL is proven unchanged (ADR-0134). Referenced by the startup project with `PrivateAssets="all"`; design-time only. Brings `Microsoft.EntityFrameworkCore.Design`. |
 | `Elarion.EntityFrameworkCore.BulkOperations` | EF code needs provider-neutral streaming `ExecuteInsertAsync` and the bulk provider seam. |
@@ -71,9 +71,9 @@ provider.
 | `Elarion.Migrations.EntityFrameworkCore` | An EF host should run its EF migrations through the plan instead of `Database.MigrateAsync()`: each EF migration becomes a version-ordered step beside SQL scripts and code steps (expand → C# backfill → contract in one release), via `o.AddEntityFrameworkMigrations<TContext>()`. Brings `Microsoft.EntityFrameworkCore.Relational`; not AOT. |
 | `Elarion.EntityFrameworkCore.Identity` | A persistence layer needs the web-free Identity model on a plain `DbContext`, or the Identity-backed `IPrincipalDirectory` that lets a resource rule list the principals a record is visible to (`AddElarionIdentityPrincipalDirectory`). |
 | `Elarion.Authorization.EntityFrameworkCore` | `[RequireResource]` should check a record through the entity's `IQueryAuthorizer<T>` (`AddElarionResourceFilterCheck`, no grants table needed), or needs the EF-backed resource-grant store and authorizer (`AddElarionResourceAuthorization`). |
-| `Elarion.Idempotency.EntityFrameworkCore` | `[Idempotent]` and event inbox claims need durable PostgreSQL-backed storage in the handler transaction. |
+| `Elarion.Idempotency.PostgreSql` | `[Idempotent]` and event inbox claims need durable PostgreSQL-backed storage in the handler transaction, with or without EF Core: `AddElarionPostgreSqlIdempotency()` writes the keys on the SQL session and brings its table as a migration stream of its own (ADR-0145). NativeAOT-compatible. |
 | `Elarion.Auditing.EntityFrameworkCore` | `[Auditable]` handlers and `[Audited]` entities need a durable audit trail and field-level change capture. |
-| `Elarion.Scheduling.EntityFrameworkCore` | Recurring occurrences must be claimed once across multiple PostgreSQL-backed instances. |
+| `Elarion.Scheduling.PostgreSql` | Recurring occurrences must be claimed once across multiple PostgreSQL-backed instances, with or without EF Core: `AddElarionPostgreSqlSchedulerClaims()` claims on a session of its own and brings its table as a migration stream of its own (ADR-0145). NativeAOT-compatible. |
 | `Elarion.Coordination.PostgreSql` | A coarse named role needs heartbeat leases, holder address advertisement, and fail-closed election. |
 
 ## Events and browser updates
@@ -81,7 +81,7 @@ provider.
 | Package | Add it when |
 | --- | --- |
 | `Elarion.Messaging.InMemory` | Integration events may be best-effort and process-local while still dispatching after the EF transaction commits. |
-| `Elarion.Messaging.Outbox` | Integration events must survive crashes and deliver at least once after the business transaction commits. |
+| `Elarion.Messaging.Outbox` | Integration events must survive crashes and deliver at least once after the business transaction commits. Writes on the SQL session, with or without EF Core, on PostgreSQL; its table is a migration stream of its own, so the host also references `Elarion.Migrations` (ADR-0145). NativeAOT-compatible. |
 | `Elarion.ClientEvents` | Browsers need authorized at-most-once re-query hints, topic registration, subscription lifecycle, and in-process delivery. |
 | `Elarion.ClientEvents.PostgreSql` | Client-event hints must fan out across roughly 1–10 nodes over PostgreSQL `LISTEN/NOTIFY`. |
 | `Elarion.ClientEvents.AspNetCore` | Client events should stream to browsers over authorized Server-Sent Events. |
@@ -172,7 +172,7 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 | Project | Usual starting references |
 | --- | --- |
 | Application/module assembly | `Elarion`; optionally `Elarion.Validation` and provider-neutral capability packages |
-| EF persistence assembly | `Elarion.EntityFrameworkCore` plus the exact EF-backed capability packages it maps |
+| EF persistence assembly | `Elarion.EntityFrameworkCore` plus the exact EF-backed capability packages it maps (the stores on the SQL session — outbox, idempotency, scheduling claims — are referenced by the host, not mapped) |
 | EF host running migrations | `Elarion.Migrations` + `Elarion.Migrations.EntityFrameworkCore` + `Elarion.Sql.PostgreSql` (or `.Sqlite`) for the plan's connection and lock |
 | EF-free NativeAOT host (PostgreSQL) | `Elarion.Sql` + `Elarion.Sql.PostgreSql` + `Elarion.Migrations` |
 | EF-free NativeAOT host (SQLite, single-node / edge) | `Elarion.Sql` + `Elarion.Sql.Sqlite` + `Elarion.Migrations` |

@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.Messaging.Outbox;
 
 /// <summary>The result of attempting one persisted target-group delivery.</summary>
-public enum OutboxDispatchOutcome {
+internal enum OutboxDispatchOutcome {
     /// <summary>Every consumer in the target group ran to completion.</summary>
     Delivered,
 
@@ -33,7 +33,7 @@ public enum OutboxDispatchOutcome {
 /// consumer would otherwise silently discard every in-flight event), so it is logged at <see cref="LogLevel.Error"/>
 /// and parked for inspection by the delivery worker rather than being silently finalized as delivered.
 /// </remarks>
-public sealed class OutboxEventDispatcher {
+internal sealed class OutboxEventDispatcher {
     private readonly ILogger<OutboxEventDispatcher> _logger;
     private readonly JsonSerializerOptions _serializerOptions;
     private readonly OutboxConsumerCatalog _consumerCatalog;
@@ -124,7 +124,7 @@ public sealed class OutboxEventDispatcher {
             eventType = resolvedEventType!;
         }
 
-        var instance = JsonSerializer.Deserialize(message.Payload, eventType, _serializerOptions);
+        var instance = JsonSerializer.Deserialize(message.Payload, _serializerOptions.GetTypeInfo(eventType));
         if (instance is null) {
             _logger.LogError(
                 "Outbox message {MessageId} of type '{EventType}' deserialized to null; parking its target group for inspection.",
@@ -139,7 +139,7 @@ public sealed class OutboxEventDispatcher {
         // simply delivers un-deduped, as before the inbox existed.
         serviceProvider.GetService<IIdempotencyKeySeed>()?.Seed(message.MessageId.ToString("N"));
 
-        var context = OutboxEventContext.Create(instance, eventType, message.CorrelationId, message.MessageId);
+        var context = new OutboxEventContext(instance, message.CorrelationId, message.MessageId);
         foreach (var descriptor in consumers) {
             var startTimestamp = Stopwatch.GetTimestamp();
             try {
@@ -161,32 +161,16 @@ public sealed class OutboxEventDispatcher {
 }
 
 /// <summary>
-/// Constructs the typed <see cref="IEventContext{TEvent}"/> the generated consumer delegates may cast to, for an event
-/// type known only at runtime.
+/// The delivery-tier <see cref="IEventContext"/> of an outbox-delivered integration event. It is untyped: the worker
+/// knows the event type only at runtime, and a consumer that declares an <see cref="IEventContext{TEvent}"/> parameter
+/// receives the typed view the generated registration takes (<see cref="EventContextExtensions.AsTyped{TEvent}"/>).
 /// </summary>
-internal static class OutboxEventContext {
-    public static IEventContext Create(object message, Type eventType, Guid correlationId, Guid messageId) {
-        // The generated subscriber delegate casts the context to IEventContext<TEvent> when the consumer declares a
-        // typed context parameter, so the concrete type argument must match the runtime event type. The type is kept
-        // alive by its descriptor, so this generic construction is safe under trimming.
-        return (IEventContext)Activator.CreateInstance(
-            typeof(OutboxEventContext<>).MakeGenericType(eventType),
-            message,
-            correlationId,
-            messageId)!;
-    }
-}
-
-/// <summary>The delivery-tier <see cref="IEventContext{TEvent}"/> for an outbox-delivered integration event.</summary>
-internal sealed class OutboxEventContext<TEvent>(TEvent message, Guid correlationId, Guid messageId)
-    : IEventContext<TEvent> {
-    public TEvent Message { get; } = message;
+internal sealed class OutboxEventContext(object message, Guid correlationId, Guid messageId) : IEventContext {
+    public object Message { get; } = message;
 
     public Guid CorrelationId { get; } = correlationId;
 
     public Guid? MessageId { get; } = messageId;
 
     public EventPlane Plane => EventPlane.Integration;
-
-    object IEventContext.Message => Message!;
 }

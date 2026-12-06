@@ -408,14 +408,6 @@ Preview-decorator attachment for handlers whose request implements `IPreviewable
 | ELUPL001 | Error | An `[UploadLimits]` on a handler request member is not enforced: the member holds no `UploadedFile` (nor a collection of them), `MaxBytes` is negative, a content type is blank, a file extension is not a dot followed by a name without white space or path separators (`"xlsx"`, `"."`, `".x ls"`), it declares no limit, or the member's getter is not accessible to the generated pipeline. | Declare it on an `UploadedFile`, `UploadedFile?` or collection member with `MaxBytes > 0`, at least one content type or at least one extension such as `".xlsx"`. See [Declaring the limits on the member](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member). |
 | ELUPL002 | Error | An `[UploadLimits]` is on a member of a type that is not the request type of a handler in the assembly (a nested DTO, a method parameter), where no pipeline applies it. | Declare the limits on a member of the handler's request type itself. |
 
-## ELIDEMEF — Idempotency keys (EF Core)
-
-Idempotency-keys generation for `[GenerateElarionIdempotencyKeys]`. See [Idempotency](/docs/concepts/idempotency).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELIDEMEF001 | Error | A context is annotated with `[GenerateElarionIdempotencyKeys]` but not `[GenerateDbSets]`, so the idempotency-keys `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionIdempotencyKeys]`. |
-
 ## ELAUD — Audit trail (EF Core)
 
 Audit-log generation for `[GenerateElarionAuditing]`. See [Audit trail](/docs/concepts/auditing).
@@ -423,24 +415,6 @@ Audit-log generation for `[GenerateElarionAuditing]`. See [Audit trail](/docs/co
 | Id | Severity | Meaning | Fix |
 | --- | --- | --- | --- |
 | ELAUD001 | Error | A context is annotated with `[GenerateElarionAuditing]` but not `[GenerateDbSets]`, so the audit-log `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionAuditing]`. |
-
-## ELOBX — Transactional outbox
-
-Outbox-table generation for `[GenerateElarionOutbox]`. See
-[Event bus backends](/docs/capabilities/events/backends).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELOBX001 | Error | A context is annotated with `[GenerateElarionOutbox]` but not `[GenerateDbSets]`, so the outbox `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionOutbox]`. |
-
-## ELSCH — Scheduler claims (EF Core)
-
-Scheduler-claims generation for `[GenerateElarionSchedulerClaims]`. See
-[Scheduling](/docs/capabilities/scheduling).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELSCH001 | Error | A context is annotated with `[GenerateElarionSchedulerClaims]` but not `[GenerateDbSets]`, so the scheduler-claims `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionSchedulerClaims]`. |
 
 ## ELSET — Settings (EF Core)
 

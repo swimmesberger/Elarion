@@ -23,6 +23,13 @@
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
+  <!-- Integration events on the SQL session (ADR-0145): the transactional outbox, and the PostgreSQL idempotency store
+       as its consumers' inbox. Neither needs EF Core; each ships its table as a migration stream of its own. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
+  </ItemGroup>
+
   <!-- Readings as spreadsheets (ADR-0108): [SpreadsheetRecord] mappers export and import .xlsx without reflection, and
        Elarion.Validation checks each imported row against the record's DataAnnotations through the generated metadata. -->
   <ItemGroup>

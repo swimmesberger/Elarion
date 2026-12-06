@@ -408,7 +408,8 @@ an exception.
 | **Framework command boundary** (`TransactionDecorator` over `IUnitOfWork`) | the SQL session opens the transaction, every context joins it; commits on success, rolls back otherwise | Yes — it *is* your transaction (commands & integration events) |
 | **Settings** (`EfCoreSettingsStore`) | `ExecuteUpdate`/`ExecuteDelete` + raw `INSERT` on the injected context | Yes |
 | **Resource grants** (`EfCoreResourceGrantStore`) | change tracker + `ExecuteDelete` | Yes |
-| **Outbox capture** (`EfCoreOutboxStore.Append`) | change tracker, committed with your data | Yes |
+| **Outbox capture** (`IIntegrationEventBus.PublishAsync`) | an `INSERT` on the session at publish time | Yes |
+| **Idempotency and the inbox** (`Elarion.Idempotency.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |
 | **Blob store** (`PostgreSqlBlobStore`) | metadata via change tracker; `bytea` content via raw Npgsql **explicitly enlisted** in `Database.CurrentTransaction` | Yes — metadata + content together |
 | **Domain events** (`IDomainEventBus`) | dispatched inline in your scope | Yes — runs inside your transaction |
 | **Integration events** (in-memory) | buffered, flushed by EF interceptors **after commit**, discarded on rollback | Commit-gated (see below) |

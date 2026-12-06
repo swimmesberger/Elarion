@@ -561,9 +561,9 @@ See [Feature flags](/docs/capabilities/feature-flags).
 
 <Callout type="info">
   The `[Idempotent]` attribute, seams, decorator, and in-memory default store live in `Elarion.Abstractions`/`Elarion`;
-  the durable PostgreSQL key store ships in `Elarion.Idempotency.EntityFrameworkCore`
-  (`AddElarionIdempotencyEntityFrameworkCore<TDbContext>` + `[GenerateElarionIdempotencyKeys]`, below), atop the EF
-  unit of work in `Elarion.EntityFrameworkCore.UnitOfWork`.
+  the durable PostgreSQL key store ships in `Elarion.Idempotency.PostgreSql`
+  (`AddElarionPostgreSqlIdempotency()`), on the SQL session, with or without EF Core; its table comes from the
+  store's own migration stream.
 </Callout>
 
 See [Idempotency](/docs/concepts/idempotency).
@@ -907,23 +907,10 @@ See [Resource authorization](/docs/concepts/resource-authorization) and [Identit
 
 See [Multi-tenancy](/docs/capabilities/multi-tenancy).
 
-### `[GenerateElarionIdempotencyKeys]`
-
-- **Package:** `Elarion.Idempotency.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<IdempotencyKeyEntity>` and applies the idempotency-keys model configuration through the EF generator's model-config seam — the table backing the durable `[Idempotent]` store. The hand-written equivalent is `modelBuilder.ApplyElarionIdempotencyKeys()`. Mirrors `[GenerateElarionResourceGrants]`. Requires `[GenerateDbSets]` (else `ELIDEMEF001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_idempotency_keys` / `ElarionIdempotencyKeys` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Idempotency](/docs/concepts/idempotency).
-
 ### `[GenerateElarionAuditing]`
 
 - **Package:** `Elarion.Auditing.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<AuditLogEntry>` and applies the audit-log model configuration through the EF generator's model-config seam — the append-only table backing the durable `IAuditTrail`. The hand-written equivalent is `modelBuilder.UseElarionAuditing()`. Mirrors `[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELAUD001`).
+- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<AuditLogEntry>` and applies the audit-log model configuration through the EF generator's model-config seam — the append-only table backing the durable `IAuditTrail`. The hand-written equivalent is `modelBuilder.UseElarionAuditing()`. Mirrors `[GenerateElarionResourceGrants]`. Requires `[GenerateDbSets]` (else `ELAUD001`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -933,36 +920,10 @@ See [Idempotency](/docs/concepts/idempotency).
 
 See [Audit trail](/docs/concepts/auditing).
 
-### `[GenerateElarionOutbox]`
-
-- **Package:** `Elarion.Messaging.Outbox` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits `DbSet<OutboxMessage>` and applies the transactional-outbox model configuration through the EF generator's model-config seam. The hand-written equivalent is `modelBuilder.UseElarionOutbox()`. Requires `[GenerateDbSets]` (else `ELOBX001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_outbox_messages` / `ElarionOutboxMessages` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Event bus backends](/docs/capabilities/events/backends).
-
-### `[GenerateElarionSchedulerClaims]`
-
-- **Package:** `Elarion.Scheduling.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<SchedulerClaimEntity>` and applies the scheduler-claims model configuration through the EF generator's model-config seam — the table that makes each recurring occurrence execute on exactly one node (ADR-0025). The hand-written equivalent is `modelBuilder.UseElarionSchedulerClaims()`. Mirrors `[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELSCH001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_scheduler_claims` / `ElarionSchedulerClaims` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Scheduling](/docs/capabilities/scheduling).
-
 ### `[GenerateElarionSettings]`
 
 - **Package:** `Elarion.Settings.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<Setting>` and applies the settings model configuration through the EF generator's model-config seam — the table backing the EF Core `ISettingsStore`. The hand-written equivalent is `modelBuilder.UseElarionSettings()`. Mirrors `[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELSET001`).
+- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<Setting>` and applies the settings model configuration through the EF generator's model-config seam — the table backing the EF Core `ISettingsStore`. The hand-written equivalent is `modelBuilder.UseElarionSettings()`. Mirrors `[GenerateElarionResourceGrants]`. Requires `[GenerateDbSets]` (else `ELSET001`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -975,7 +936,7 @@ See [Settings](/docs/concepts/settings).
 ### `[GenerateElarionBlobStorage]`
 
 - **Package:** `Elarion.Blobs.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<StoredBlob>` and applies the blob model configuration — both the metadata table and the content table (the content row type is `internal`: mapped, but no `DbSet`) — through the EF generator's model-config seam. The hand-written equivalent is `modelBuilder.UseElarionBlobStorage()`. Mirrors `[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELBLB001`).
+- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<StoredBlob>` and applies the blob model configuration — both the metadata table and the content table (the content row type is `internal`: mapped, but no `DbSet`) — through the EF generator's model-config seam. The hand-written equivalent is `modelBuilder.UseElarionBlobStorage()`. Mirrors `[GenerateElarionResourceGrants]`. Requires `[GenerateDbSets]` (else `ELBLB001`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1002,7 +963,7 @@ See [Blob uploads](/docs/capabilities/blob-uploads).
 ### `[GenerateElarionActorSnapshots]`
 
 - **Package:** `Elarion.Actors.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<ActorSnapshotEntity>` and applies the actor snapshot model configuration through the EF generator's model-config seam — the table backing the `IActorSnapshotStore` behind every `IActorState<TState>` (ADR-0047). The hand-written equivalent is `modelBuilder.UseElarionActorSnapshots()`. Mirrors `[GenerateElarionSettings]`/`[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELASN001`).
+- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<ActorSnapshotEntity>` and applies the actor snapshot model configuration through the EF generator's model-config seam — the table backing the `IActorSnapshotStore` behind every `IActorState<TState>` (ADR-0047). The hand-written equivalent is `modelBuilder.UseElarionActorSnapshots()`. Mirrors `[GenerateElarionSettings]`. Requires `[GenerateDbSets]` (else `ELASN001`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |

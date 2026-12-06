@@ -9,10 +9,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Benchmarks.Messaging;
 
 /// <summary>
-/// Measures the synchronous request-path work of publishing an outbox event before <c>SaveChanges</c>.
+/// Measures the request-path work of publishing an outbox event, up to the store's append on the SQL session.
 /// <c>LegacySingleRow</c> is the previous message-only shape; <c>TargetGrouped</c> is the production
 /// target-group envelope path. PostgreSQL I/O is deliberately excluded: the benchmark isolates the
-/// framework CPU/allocation delta while integration tests cover the relational mappings and claim path.
+/// framework CPU/allocation delta while integration tests cover the table, the append and the claim path.
 ///
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*OutboxPublish*"
 /// </summary>
@@ -47,8 +47,9 @@ public class OutboxPublishBenchmarks {
             TimeProvider.System);
     }
 
+    // The row type is internal to the outbox package, so the arms return it as object.
     [Benchmark(Baseline = true)]
-    public OutboxMessage LegacySingleRow() {
+    public async ValueTask<object> LegacySingleRow() {
         var id = Guid.CreateVersion7();
         var message = new OutboxMessage {
             Id = id,
@@ -59,13 +60,13 @@ public class OutboxPublishBenchmarks {
             CorrelationId = Guid.CreateVersion7(),
             TraceParent = Activity.Current?.Id
         };
-        _legacyStore.Append(message);
+        await _legacyStore.AppendAsync(message, CancellationToken.None);
         return message;
     }
 
     [Benchmark]
-    public OutboxMessage TargetGrouped() {
-        _targetGroupedBus.PublishAsync(_event).GetAwaiter().GetResult();
+    public async ValueTask<object> TargetGrouped() {
+        await _targetGroupedBus.PublishAsync(_event);
         return _targetGroupedStore.Last!;
     }
 
@@ -135,8 +136,9 @@ public sealed record UnrelatedBenchmarkEvent(int Id) : IIntegrationEvent;
 internal sealed class CapturingStore : IOutboxStore {
     public OutboxMessage? Last { get; private set; }
 
-    public void Append(OutboxMessage message) {
+    public ValueTask AppendAsync(OutboxMessage message, CancellationToken ct) {
         Last = message;
+        return ValueTask.CompletedTask;
     }
 
     public ValueTask<IReadOnlyList<OutboxMessage>> ClaimPendingAsync(

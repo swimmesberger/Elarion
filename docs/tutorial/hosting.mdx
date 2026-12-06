@@ -88,6 +88,7 @@ using Elarion.Authorization;
 using Elarion.Caching;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Messaging.Outbox;
+using Elarion.Migrations;
 using Elarion.JsonRpc;
 using Elarion.Resilience;
 using Elarion.Scheduling;
@@ -109,8 +110,13 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("billing")!);
 builder.Services.AddElarionDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection));
 
-// Integration events: durable, after-commit delivery via the EF Core outbox on the billing context.
-builder.Services.AddElarionOutbox<BillingDbContext>();
+// The migration plan: the outbox ships its table as a migration stream of its own, applied at start before the
+// outbox's worker runs (hosted services start in registration order).
+builder.Services.AddElarionMigrations();
+
+// Integration events: durable, after-commit delivery via the transactional outbox. It writes its row on the SQL
+// session, so the row commits with whatever the handler saved through the billing context.
+builder.Services.AddElarionOutbox();
 
 // Framework audit trail (ADR-0045): the durable EF sink over the billing context, so [Auditable] handlers
 // record one compliance AuditRecord per invocation (committed with the transaction; denials included).

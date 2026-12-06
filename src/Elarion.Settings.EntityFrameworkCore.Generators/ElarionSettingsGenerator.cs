@@ -11,7 +11,7 @@ namespace Elarion.Settings.EntityFrameworkCore.Generators;
 /// Fills every partial <c>DbContext</c> annotated with <c>[GenerateElarionSettings]</c> with the
 /// <c>DbSet&lt;Setting&gt;</c> property and an implementation of the EF generator's per-feature
 /// model-configuration seam that calls <c>UseElarionSettings</c>. So the host writes neither the DbSet
-/// nor the table mapping — mirroring <c>[GenerateElarionIdempotencyKeys]</c>.
+/// nor the table mapping — mirroring <c>[GenerateElarionAuditing]</c>.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ElarionSettingsGenerator : IIncrementalGenerator {

@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>EF Core transactional outbox for Elarion integration events: events are recorded in the caller's unit of work and delivered durably after commit through IIntegrationEventBus.</Description>
+    <Description>Transactional outbox for Elarion integration events on the SQL session (ADR-0145): an event is recorded in the caller's unit of work, with or without EF Core, and delivered durably after commit through IIntegrationEventBus. Ships its table as a migration stream of its own. Targets PostgreSQL.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
@@ -9,36 +10,27 @@
     <!-- The inbox (ADR-0022) is default-on for handler-form integration consumers, so the delivery tier wires the
          idempotency building blocks (AddElarionIdempotency lives in the core runtime package). -->
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
-    <!-- The claim/finalize lease and the partial claim index come from the leased-work-row primitive (ADR-0073). -->
-    <ProjectReference Include="..\Elarion.EntityFrameworkCore.LeasedWork\Elarion.EntityFrameworkCore.LeasedWork.csproj"/>
+    <!-- The store is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Its table is a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
+  <!-- The row mapper is generated into this assembly; nothing of the generator ships with the package. -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
-  </ItemGroup>
-
-  <!-- Bundle the Outbox source generator's analyzer into this package. NuGet analyzer assets are not
-       transitive, so the generator lives in the package each annotated assembly references directly.
-       ReferenceOutputAssembly=false keeps it off the runtime surface; PrivateAssets=all keeps it from
-       becoming a downstream package dependency. -->
-  <ItemGroup>
-    <ProjectReference Include="..\Elarion.Messaging.Outbox.Generators\Elarion.Messaging.Outbox.Generators.csproj"
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all"/>
   </ItemGroup>
 
-  <Target Name="_BundleElarionOutboxGenerator" BeforeTargets="_GetPackageFiles">
-    <MSBuild Projects="..\Elarion.Messaging.Outbox.Generators\Elarion.Messaging.Outbox.Generators.csproj"
-             Targets="GetTargetPath">
-      <Output TaskParameter="TargetOutputs" ItemName="_ElarionOutboxGeneratorAnalyzer"/>
-    </MSBuild>
-    <ItemGroup>
-      <None Include="@(_ElarionOutboxGeneratorAnalyzer)"
-            Pack="true"
-            PackagePath="analyzers/dotnet/cs/"
-            Visible="false"/>
-    </ItemGroup>
-  </Target>
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+    <InternalsVisibleTo Include="Elarion.Benchmarks"/>
+  </ItemGroup>
 
 </Project>
-

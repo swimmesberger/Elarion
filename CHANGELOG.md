@@ -132,16 +132,55 @@ minor releases may include breaking changes.
   name it. `MigrationOptions.AddStream` and `MigrationStream` declare a stream by hand. Nothing changes for an
   application until a module declares its schema. See
   [Migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-migration-streams).
+
+- **`Elarion.Idempotency.PostgreSql` and `Elarion.Scheduling.PostgreSql`** (ADR-0145, spec 0018): the durable
+  idempotency store with the event inbox (`AddElarionPostgreSqlIdempotency()`) and the scheduling claims
+  (`AddElarionPostgreSqlSchedulerClaims()`), written once against the SQL session, so they work in an EF Core host and
+  in an EF-free NativeAOT host alike. See [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency) and
+  [Multi-node scheduling](https://elarion.wimmesberger.dev/docs/capabilities/scheduling/multi-node).
+- **The framework's stores bring migration streams of their own** (ADR-0145): `Elarion.Outbox`
+  (`elarion_outbox_schema_history`), `Elarion.Idempotency` (`elarion_idempotency_schema_history`) and
+  `Elarion.Scheduling` (`elarion_scheduler_schema_history`), registered by the store's registration call and applied
+  by the host's migration plan. Version 1 of each creates its tables only where they are missing, and refuses a
+  database other than PostgreSQL with a message that names the store. See
+  [Migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-migration-streams).
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
 
 ### Changed
+- **BREAKING: the outbox, idempotency and the scheduling claims are written once against the SQL session; their EF
+  Core packages are gone** (ADR-0145, spec 0018). A store no longer lives in the application's `DbContext`: it writes
+  on the scope's SQL session, so its rows commit with the handler's writes whether the handler used the session or
+  an EF Core context enlisted in it, and its tables come from a migration stream of its own. Removed, without an
+  alias: the packages `Elarion.Idempotency.EntityFrameworkCore`, `Elarion.Scheduling.EntityFrameworkCore` and
+  the outbox's bundled generator `Elarion.Messaging.Outbox.Generators`, with theirs; `[GenerateElarionOutbox]`,
+  `UseElarionOutbox()`, `AddElarionOutbox<TDbContext>()`, `EfCoreOutboxStore` and `ELOBX001`;
+  `[GenerateElarionIdempotencyKeys]`, `ApplyElarionIdempotencyKeys()`, `AddElarionIdempotencyEntityFrameworkCore<TDbContext>()`
+  and `ELIDEMEF001`; `[GenerateElarionSchedulerClaims]`, `UseElarionSchedulerClaims()`,
+  `AddElarionSchedulerEntityFrameworkCore<TDbContext>()` and `ELSCH001`. `IOutboxStore`, `OutboxMessage`, the
+  outbox's bus, dispatcher and delivery worker are internal now. The outbox keeps its table on PostgreSQL (the EF
+  store's SQLite support never worked: SQLite cannot order or compare its timestamps), and its claim takes
+  `FOR UPDATE SKIP LOCKED`, so concurrent workers take disjoint batches without waiting.
+
+  Migration: replace `AddElarionOutbox<AppDbContext>()` with `AddElarionOutbox()`,
+  `AddElarionIdempotencyEntityFrameworkCore<AppDbContext>()` with `AddElarionPostgreSqlIdempotency()` (package
+  `Elarion.Idempotency.PostgreSql`) and `AddElarionSchedulerEntityFrameworkCore<AppDbContext>()` with
+  `AddElarionPostgreSqlSchedulerClaims()` (package `Elarion.Scheduling.PostgreSql`); register
+  `AddElarionMigrations()` before them (package `Elarion.Migrations`, with `AddElarionPostgreSql` for the
+  database); remove the attributes and the `modelBuilder` calls from your context; and delete the `DropTable` of
+  `elarion_outbox_messages`, `elarion_idempotency_keys` or `elarion_scheduler_claims` from the next migration EF
+  scaffolds. At the next start each stream takes the existing table and its rows over. A table you had renamed,
+  moved to another schema or created with PascalCase names (`snakeCase: false`) is renamed to the defaults first.
+- **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
+  assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
+  internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`
+  call ambiguous.
 - **BREAKING: the SQL session is the unit of work; the unit of work per `DbContext` is gone** (ADR-0142, spec 0015).
   `AddElarionUnitOfWork<TDbContext>()`, `EfUnitOfWork<TDbContext>`, `AddElarionSqlUnitOfWork()`,
   `AddElarionSqlSession()` and `SqlUnitOfWork` are removed, and so is the unreleased package
   `Elarion.EntityFrameworkCore.Sqlite` with `AddElarionSqliteUnitOfWork<TDbContext>()`.
-  `AddElarionIdempotencyEntityFrameworkCore<TDbContext>()` no longer registers a unit of work. Migration: an EF host
+  Migration: an EF host
   replaces `AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString))` and `AddElarionUnitOfWork<AppDbContext>()`
   with `AddElarionPostgreSql(connectionString)` (package `Elarion.Sql.PostgreSql`) and
   `AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection))`; on SQLite, `AddElarionSqlite` and

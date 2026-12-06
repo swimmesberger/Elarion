@@ -118,8 +118,8 @@ fails is logged and counted, and the others still commit.
 ## Running on more than one node
 
 Every node runs the same source-generated job set, so without coordination each recurring job fires
-once **per node**. `Elarion.Scheduling.EntityFrameworkCore` closes that with per-occurrence claim
-rows over PostgreSQL (ADR-0025): right before executing a recurring occurrence, a
+once **per node**. `Elarion.Scheduling.PostgreSql` closes that with per-occurrence claim
+rows over PostgreSQL (ADR-0025), on the SQL session, with or without EF Core: right before executing a recurring occurrence, a
 node claims it in the `elarion_scheduler_claims` table, and exactly one node wins — the others record
 the occurrence as skipped (`claimed-elsewhere`) and continue. See
 [Multi-node coordination](/docs/capabilities/scheduling/multi-node) for the architecture, diagrams,
@@ -128,10 +128,10 @@ and practical trade-offs.
 ```csharp
 // In Program.cs, next to AddElarionScheduler (either order):
 builder.Services.AddElarionScheduler(builder.Configuration);
-builder.Services.AddElarionSchedulerEntityFrameworkCore<AppDbContext>();
+builder.Services.AddElarionPostgreSqlSchedulerClaims();
 
-// In OnModelCreating (or [GenerateElarionSchedulerClaims] on a [GenerateDbSets] context):
-modelBuilder.UseElarionSchedulerClaims();
+// The claims table is a step of its own migration stream, applied by the host's migration plan:
+builder.Services.AddElarionMigrations();
 ```
 
 How the claim dedupes depends on the schedule kind: **cron** occurrences are wall-clock deterministic

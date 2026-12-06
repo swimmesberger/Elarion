@@ -5,7 +5,7 @@ namespace Elarion.Auditing.EntityFrameworkCore;
 /// source generator emits the <c>DbSet&lt;AuditLogEntry&gt;</c> property and applies the model configuration (via
 /// <see cref="AuditingModelBuilderExtensions.UseElarionAuditing"/>) through the EF generator's
 /// model-configuration seam — so the host writes neither the DbSet nor the table mapping. Requires
-/// <c>[GenerateDbSets]</c> on the same context (mirrors <c>[GenerateElarionIdempotencyKeys]</c>).
+/// <c>[GenerateDbSets]</c> on the same context (mirrors <c>[GenerateElarionSettings]</c>).
 /// </summary>
 /// <example>
 /// <code>

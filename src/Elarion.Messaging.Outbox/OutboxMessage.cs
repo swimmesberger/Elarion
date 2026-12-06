@@ -1,9 +1,10 @@
-using Elarion.EntityFrameworkCore.LeasedWork;
+using Elarion.Sql;
 
 namespace Elarion.Messaging.Outbox;
 
 /// <summary>
-/// One persisted integration-event delivery group awaiting after-commit execution.
+/// One persisted integration-event delivery group awaiting after-commit execution: a row of the
+/// <c>elarion_outbox_messages</c> table the package's migration stream creates (ADR-0145).
 /// </summary>
 /// <remarks>
 /// Consumers resolving to the same target role share one row and one retry boundary. The common
@@ -11,8 +12,10 @@ namespace Elarion.Messaging.Outbox;
 /// resolves consumers to several roles writes one envelope per distinct role, all sharing
 /// <see cref="MessageId"/> as their inbox/idempotency identity.
 /// </remarks>
-public sealed class OutboxMessage : ILeasedWorkRow {
+[SqlRecord("elarion_outbox_messages")]
+internal sealed partial record OutboxMessage {
     /// <summary>The unique delivery-group identifier (primary key and lease/finalize identity).</summary>
+    [SqlKey]
     public required Guid Id { get; init; }
 
     /// <summary>
@@ -45,9 +48,8 @@ public sealed class OutboxMessage : ILeasedWorkRow {
     /// Fixed JSON array of stable consumer identities, in invocation order, for role-routed publishes.
     /// <see langword="null"/> means no consumer for <see cref="EventType"/> declares role routing, so this
     /// envelope targets the catalog's complete ordered consumer array without per-consumer metadata.
-    /// Infrastructure-owned;
-    /// applications should not construct or edit this payload.
     /// </summary>
+    [SqlColumn("consumer_ids")]
     public string? ConsumerIdsJson { get; init; }
 
     /// <summary>
@@ -56,17 +58,17 @@ public sealed class OutboxMessage : ILeasedWorkRow {
     public string? TargetRole { get; init; }
 
     /// <summary>The number of failed delivery attempts made so far.</summary>
-    public int Attempts { get; set; }
+    public int Attempts { get; init; }
 
     /// <summary>When this delivery group completed, or <see langword="null"/> while pending.</summary>
-    public DateTimeOffset? ProcessedOnUtc { get; set; }
+    public DateTimeOffset? ProcessedOnUtc { get; init; }
 
     /// <summary>The current worker lease token.</summary>
-    public Guid? LockId { get; set; }
+    public Guid? LockId { get; init; }
 
     /// <summary>Lease expiry or retry visibility deadline.</summary>
-    public DateTimeOffset? LockedUntilUtc { get; set; }
+    public DateTimeOffset? LockedUntilUtc { get; init; }
 
     /// <summary>The latest delivery error, retained for diagnostics.</summary>
-    public string? Error { get; set; }
+    public string? Error { get; init; }
 }

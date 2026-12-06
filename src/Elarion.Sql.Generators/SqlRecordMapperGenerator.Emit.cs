@@ -379,7 +379,11 @@ public sealed partial class SqlRecordMapperGenerator {
             .Select(static model => model!)
             .OrderBy(static model => model.TypeFqn, StringComparer.Ordinal)
             .ToList();
-        if (mappers.Count == 0) return;
+        // An assembly whose records are all internal (a framework store, ADR-0145) gets no registration: no other
+        // assembly can inject a mapper of a type it cannot name, the assembly itself reaches each mapper through
+        // the record's static SqlMapper, and a public AddElarionSqlMappers in every such package would make the
+        // host's own call ambiguous.
+        if (mappers.Count == 0 || !mappers.Any(static model => model.Accessibility == "public")) return;
 
         var sanitized = Sanitize(assemblyName);
         var builder = new StringBuilder();

@@ -13,7 +13,7 @@ namespace Elarion.Settings.EntityFrameworkCore;
 /// model includes <see cref="Setting"/> via <c>UseElarionSettings</c>.
 /// </summary>
 /// <remarks>
-/// Writes are <b>change-tracker-free and immediate</b> — like the EF Core outbox store, they go through
+/// Writes are <b>change-tracker-free and immediate</b> — like the framework stores on the SQL session, they go through
 /// <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> (and a raw <c>INSERT</c> for the create path, since EF has no
 /// bulk insert), so a settings write never flushes the caller's unrelated tracked changes. Optimistic
 /// concurrency is enforced explicitly: an update is guarded on the version observed by a prior read (a lost

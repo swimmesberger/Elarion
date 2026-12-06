@@ -15,7 +15,7 @@ namespace Elarion.Authorization.EntityFrameworkCore;
 /// <remarks>
 /// <para>
 /// A grant is a change-tracker-free <c>INSERT … ON CONFLICT (…) DO NOTHING</c> (modeled on
-/// <c>EfCoreIdempotencyStore</c>), so a concurrent duplicate never raises a <c>23505</c> unique violation. That
+/// the PostgreSQL idempotency store's claim), so a concurrent duplicate never raises a <c>23505</c> unique violation. That
 /// matters because <see cref="GrantAsync"/> runs inside the caller's ambient transaction alongside their business
 /// writes: a raised unique violation would abort (poison) that whole transaction and fail the later commit, and
 /// swallowing it as "success" would also swallow unrelated write errors (e.g. an over-length column). The

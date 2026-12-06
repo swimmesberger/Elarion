@@ -124,15 +124,13 @@
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Design/Elarion.EntityFrameworkCore.Design.csproj"/>
     <ProjectReference Include="../../src/Elarion.Authorization.EntityFrameworkCore/Elarion.Authorization.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Authorization.EntityFrameworkCore.Generators/Elarion.Authorization.EntityFrameworkCore.Generators.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Idempotency.EntityFrameworkCore.Generators/Elarion.Idempotency.EntityFrameworkCore.Generators.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Messaging.Outbox.Generators/Elarion.Messaging.Outbox.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.EntityFrameworkCore.Generators/Elarion.Settings.EntityFrameworkCore.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.Blobs.PostgreSql.Generators/Elarion.Blobs.PostgreSql.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.Generators/Elarion.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore/Elarion.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.UnitOfWork/Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.LeasedWork/Elarion.EntityFrameworkCore.LeasedWork.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Idempotency.EntityFrameworkCore/Elarion.Idempotency.EntityFrameworkCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Auditing.EntityFrameworkCore/Elarion.Auditing.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Auditing.EntityFrameworkCore.Generators/Elarion.Auditing.EntityFrameworkCore.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.FeatureFlags.OpenFeature/Elarion.FeatureFlags.OpenFeature.csproj"/>
@@ -142,8 +140,7 @@
     <ProjectReference Include="../../src/Elarion.Resilience/Elarion.Resilience.csproj"/>
     <ProjectReference Include="../../src/Elarion.Typst/Elarion.Typst.csproj"/>
     <ProjectReference Include="../../src/Elarion.Validation/Elarion.Validation.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Scheduling.EntityFrameworkCore/Elarion.Scheduling.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Scheduling.EntityFrameworkCore.Generators/Elarion.Scheduling.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Scheduling.PostgreSql/Elarion.Scheduling.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.Identity/Elarion.AspNetCore.Identity.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Identity/Elarion.EntityFrameworkCore.Identity.csproj"/>

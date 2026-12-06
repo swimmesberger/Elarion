@@ -11,6 +11,7 @@
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.Mcp\Elarion.AspNetCore.Mcp.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.OpenApi\Elarion.AspNetCore.OpenApi.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.EntityFrameworkCore.UnitOfWork\Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Caching\Elarion.Caching.csproj"/>

@@ -21,6 +21,7 @@ using Elarion.Caching.PostgreSql;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.JsonRpc;
 using Elarion.Messaging.Outbox;
+using Elarion.Migrations;
 using Elarion.Resilience;
 using Elarion.Scheduling;
 using Elarion.Sql.PostgreSql;
@@ -45,14 +46,20 @@ var billingDatabase = builder.Configuration.GetConnectionString("billing")
                           : throw new InvalidOperationException("Missing connection string 'billing'."));
 builder.Services.AddElarionPostgreSql(billingDatabase);
 
+// The migration plan: the framework stores written on the SQL session ship their tables as migration streams of their
+// own (the outbox's, ADR-0145), applied before the host reports ready — and before the outbox worker starts, because
+// hosted services start in registration order. The EF Core model's tables come from EnsureCreated below.
+builder.Services.AddElarionMigrations();
+
 // The context lives in the application's persistence layer (the database is application logic); handlers inject
 // the concrete BillingDbContext directly — there is no IAppDbContext abstraction. AddElarionDbContext creates it on
 // the session's connection and enlists it in the session's transaction, so the context, the session and the
 // framework stores (outbox, audit trail, actor snapshots) commit together.
 builder.Services.AddElarionDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection));
 
-// Integration events: durable, after-commit delivery via the EF Core outbox on the billing context.
-builder.Services.AddElarionOutbox<BillingDbContext>();
+// Integration events: durable, after-commit delivery via the transactional outbox. It writes on the SQL session, so
+// its row commits with whatever the handler wrote through the billing context; its table is a migration step.
+builder.Services.AddElarionOutbox();
 
 // Framework audit trail (ADR-0045): the durable EF sink over the billing context. [Auditable] handlers
 // (CreateClient, CreateInvoice) then record one compliance AuditRecord per invocation — committed atomically
@@ -184,9 +191,10 @@ builder.Services.AddOpenTelemetry()
 
 var app = builder.Build();
 
-// Create the schema from the model on startup. This sample is a demo against a fresh Aspire-provisioned
-// database, so it uses EnsureCreated rather than EF migrations — no migration files to maintain. A real
-// application keeps migrations (db.Database.MigrateAsync()) for versioned, incremental schema changes.
+// Create the model's schema on startup. This sample is a demo against a fresh Aspire-provisioned database, so it
+// uses EnsureCreated rather than EF migrations — no migration files to maintain. A real application keeps EF
+// migrations as a step source of the migration plan (Elarion.Migrations.EntityFrameworkCore). EnsureCreated does
+// nothing once any table exists, so it runs here, before the migration plan creates the outbox table at host start.
 using (var scope = app.Services.CreateScope()) {
     var db = scope.ServiceProvider.GetRequiredService<BillingDbContext>();
     await db.Database.EnsureCreatedAsync();

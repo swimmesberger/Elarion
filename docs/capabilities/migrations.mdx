@@ -373,6 +373,21 @@ A stream can also be declared by hand, for steps that belong to no module:
 `options.AddStream(new MigrationStream { Name = "Audit", Schema = "audit", Scopes = [new(typeof(AuditStep).Assembly, "MyApp.Audit")] })`,
 or `services.AddElarionMigrationStream(…)`, which is what the bootstrapper emits.
 
+**The framework's stores bring streams of their own.** A store written once against the SQL session
+([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md))
+registers its stream and its steps in its registration call, so the host only calls `AddElarionMigrations()`. These
+streams keep their tables in the application's schema and name their history table instead
+(`MigrationStream.HistoryTableName`):
+
+| Registration | Stream | History table | Tables |
+| --- | --- | --- | --- |
+| `AddElarionOutbox()` | `Elarion.Outbox` | `elarion_outbox_schema_history` | `elarion_outbox_messages` |
+| `AddElarionPostgreSqlIdempotency()` | `Elarion.Idempotency` | `elarion_idempotency_schema_history` | `elarion_idempotency_keys` |
+| `AddElarionPostgreSqlSchedulerClaims()` | `Elarion.Scheduling` | `elarion_scheduler_schema_history` | `elarion_scheduler_claims` |
+
+Version 1 of each creates its tables and indexes only where they are missing, so a database whose EF Core migrations
+created them keeps them and their rows. Each refuses, by name, a database other than PostgreSQL.
+
 **Moving an existing module into a stream.** Until a module declares its schema, nothing changes. A module whose
 steps already ran in the application's stream moves in one release: declare the schema, delete its old steps (a
 deployed database keeps their rows, and the plan ignores a recorded step that is no longer planned), and start

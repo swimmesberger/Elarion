@@ -6,7 +6,7 @@ namespace Elarion.Blobs.PostgreSql;
 /// configuration (via <see cref="PostgreSqlBlobStorageModelBuilderExtensions.UseElarionBlobStorage"/>) — both the
 /// metadata and the content table — through the EF generator's model-configuration seam, so the host writes
 /// neither the DbSet nor the table mapping. Requires <c>[GenerateDbSets]</c> on the same context (mirrors
-/// <c>[GenerateElarionIdempotencyKeys]</c>).
+/// <c>[GenerateElarionSettings]</c>).
 /// </summary>
 /// <example>
 /// <code>

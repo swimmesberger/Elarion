@@ -299,12 +299,12 @@ lightweight side effect that does not need it. A consumer never returns a reply.
 _Avoid_: subscriber, listener, event handler (which reads as a handler)
 
 **Outbox**:
-The store in which integration events are written with the caller's unit of work, from which they are
+The framework store in which integration events are written with the caller's unit of work, from which they are
 delivered durably after commit.
-_Avoid_: message queue, event log
+_Avoid_: message queue, event log, EF Core outbox (it is not part of a `DbContext`)
 
 **Inbox**:
-The durable idempotency store that dedupes handler-form integration consumers.
+The durable idempotency store, a framework store, as it dedupes handler-form integration consumers.
 _Avoid_: dedupe table, processed-messages table
 
 **Client event**:
@@ -355,6 +355,12 @@ The scoped `ISqlSession` of a request scope: it owns the scope's one connection 
 tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the database registers it. Statements on it
 join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
+
+**Framework store**:
+A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims), written
+once against the SQL session so it works with or without EF Core, its tables a migration stream of its own and
+nothing of it in the application's `DbContext` (ADR-0145).
+_Avoid_: EF store, framework table, built-in repository
 
 **Enlist**:
 To take part in the SQL session's transaction as an `ISqlSessionParticipant`: join each transaction the session
@@ -555,8 +561,9 @@ _Avoid_: migration set, changelog, schema history (which is one part of it)
 **Migration stream**:
 The steps of the migration plan that share a version sequence and a history. A module that declares its schema
 (`[AppModule("TimeTracking", Schema = "time_tracking")]`) has one, with its history in that schema; every step
-that belongs to no stream is in the application's stream, which runs last. Streams run in module dependency order
-on the application's one connection (ADR-0143).
+that belongs to no stream is in the application's stream, which runs last. A framework store registers one for its
+tables, with a history table of its own name. Streams run in module dependency order on the application's one
+connection (ADR-0143).
 _Avoid_: module migrations (for the stream itself), migration set, sub-plan, schema history (which is one part of it)
 
 **Baseline script**:

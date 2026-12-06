@@ -11,7 +11,7 @@ namespace Elarion.Auditing.EntityFrameworkCore.Generators;
 /// Fills every partial <c>DbContext</c> annotated with <c>[GenerateElarionAuditing]</c> with the
 /// <c>DbSet&lt;AuditLogEntry&gt;</c> property and an implementation of the EF generator's per-feature
 /// model-configuration seam that calls <c>UseElarionAuditing</c>. So the host writes neither the DbSet nor the
-/// table mapping — mirroring <c>[GenerateElarionIdempotencyKeys]</c>.
+/// table mapping — mirroring <c>[GenerateElarionSettings]</c>.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ElarionAuditingGenerator : IIncrementalGenerator {
@@ -132,7 +132,7 @@ public sealed class ElarionAuditingGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureElarion, so it composes with [GenerateElarionIdempotencyKeys]/[GenerateElarionSettings].");
+            "    // end of ConfigureElarion, so it composes with [GenerateElarionSettings].");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine($"        {AuditingNamespace}.AuditingModelBuilderExtensions.UseElarionAuditing(");
         sb.AppendLine(

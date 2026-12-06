@@ -97,7 +97,7 @@ The recommended authoritative shape uses the PostgreSQL-backed `"actors"` role l
 public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options);
 
 services.AddElarionPostgreSqlActorHome<AppDbContext>();
-services.AddElarionOutbox<AppDbContext>();
+services.AddElarionOutbox();
 ```
 
 Facade calls on a non-home instance fail with `ActorNotHomedException`; they are never silently

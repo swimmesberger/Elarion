@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using EdgeTelemetry.Api.Modules.Telemetry.Events;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Sql;
 
@@ -96,4 +97,5 @@ public sealed record IngestResult(int Written);
 [JsonSerializable(typeof(DeviceRow))]
 [JsonSerializable(typeof(RegisterDevice.Command), TypeInfoPropertyName = "RegisterDeviceCommand")]
 [JsonSerializable(typeof(RenameDevice.Command), TypeInfoPropertyName = "RenameDeviceCommand")]
+[JsonSerializable(typeof(DeviceRegistered))]
 public sealed partial class TelemetryJsonContext : JsonSerializerContext;

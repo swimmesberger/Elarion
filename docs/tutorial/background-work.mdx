@@ -220,7 +220,7 @@ public sealed class InvoiceNotifications(
 written in the same transaction as the invoice — commit them both, or neither. The consumer is a
 `[ConsumeEvent]` handler, so it is discovered, registered, and module-gated automatically like every
 other handler; the
-host only chooses *how* delivery happens by wiring the [EF Core outbox](/docs/capabilities/events/backends#ef-core-transactional-outbox)
+host only chooses *how* delivery happens by wiring the [transactional outbox](/docs/capabilities/events/backends#transactional-outbox)
 in [Host the API](/docs/tutorial/hosting), which is what makes the event survive a crash between commit
 and delivery.
 
@@ -497,7 +497,7 @@ public sealed partial class InvoicingJsonContext : JsonSerializerContext;
 - A create flow that returns immediately and delivers email in the background.
 - A retrying, idempotent send job that survives transient SMTP failures via deferred retry.
 - An `InvoiceCreated` integration event, published in the same transaction and delivered durably after
-  commit through the EF Core outbox — the seam for any further after-the-fact reactions.
+  commit through the transactional outbox — the seam for any further after-the-fact reactions.
 - A pollable send status and a nightly cron job that keeps invoice state honest.
 
 All of this still runs nowhere until the host composes the modules and registers the scheduler and

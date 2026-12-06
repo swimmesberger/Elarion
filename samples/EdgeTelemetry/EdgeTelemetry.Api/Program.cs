@@ -6,6 +6,8 @@ using Elarion.AspNetCore;
 using Elarion.AspNetCore.Identity;
 using Elarion.Authorization;
 using Elarion.Diagnostics;
+using Elarion.Idempotency.PostgreSql;
+using Elarion.Messaging.Outbox;
 using Elarion.Migrations;
 using Elarion.Spreadsheets;
 using Elarion.Sql;
@@ -94,6 +96,14 @@ builder.Services.AddElarionSpreadsheets(builder.Configuration.GetSection(Spreads
 // registered, borrowing the central NpgsqlDataSource (so migrations and the access tier share one source).
 builder.Services.AddElarionMigrations(
     options => options.AddScripts(typeof(Program).Assembly, "EdgeTelemetry.Api.Migrations."));
+
+// Integration events without EF Core (ADR-0145): the outbox writes its row on the request's SQL session, so
+// RegisterDevice's DeviceRegistered commits with the device, and its worker delivers it after commit. The inbox of the
+// handler-form consumer (ProvisionDevice) is the PostgreSQL idempotency store on the same session. Both stores ship
+// their tables as migration streams of their own, which the plan above runs before the application's scripts.
+// Registered after the migrations, so the hosted migration service applies them before the outbox worker starts.
+builder.Services.AddElarionOutbox();
+builder.Services.AddElarionPostgreSqlIdempotency();
 
 // Observability is composition too: when an OTLP endpoint is configured (the Aspire launcher injects
 // OTEL_EXPORTER_OTLP_ENDPOINT), export Elarion handler spans/metrics, Npgsql command spans/metrics,

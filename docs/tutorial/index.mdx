@@ -149,7 +149,7 @@ cd ../..
 ```
 
 The application's **persistence layer** owns the concrete `BillingDbContext`, the PostgreSQL provider, the
-EF Core integration-event outbox, and the migrations — because the database is application logic, not an
+handlers that publish to the integration-event outbox, and the migrations — because the database is application logic, not an
 infrastructure detail. The generated class-side `DbSet`s and entity configuration are emitted there beside
 the configurations (so no cross-assembly manifest is involved):
 

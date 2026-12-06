@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Messaging;
-using Elarion.EntityFrameworkCore.LeasedWork;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -20,7 +19,7 @@ namespace Elarion.Messaging.Outbox;
 /// and the conditional claim makes running multiple instances safe.
 /// </para>
 /// </remarks>
-public sealed class OutboxDeliveryService(
+internal sealed class OutboxDeliveryService(
     IServiceScopeFactory scopeFactory,
     OutboxEventDispatcher dispatcher,
     OutboxOptions options,
@@ -181,7 +180,7 @@ public sealed class OutboxDeliveryService(
                 message.CorrelationId,
                 message.Attempts + 1);
             var retryVisibleAfter = timeProvider.GetUtcNow()
-                                    + LeasedWorkBackoff.Exponential(
+                                    + RetryDelay(
                                         message.Attempts + 1,
                                         options.BaseRetryDelay,
                                         options.MaxRetryDelay);
@@ -208,6 +207,21 @@ public sealed class OutboxDeliveryService(
         var store = scope.ServiceProvider.GetRequiredService<IOutboxStore>();
         var purged = await store.PurgeProcessedAsync(timeProvider.GetUtcNow() - retention, ct).ConfigureAwait(false);
         if (purged > 0) logger.LogInformation("Outbox retention purge deleted {Count} processed message(s).", purged);
+    }
+
+    /// <summary>
+    /// Exponential backoff: <c>baseDelay × 2^(attempt-1)</c>, capped at <paramref name="maxDelay"/>, so a failing group
+    /// is not claimed again until it elapses and never blocks the head of the queue.
+    /// </summary>
+    internal static TimeSpan RetryDelay(int attempt, TimeSpan baseDelay, TimeSpan maxDelay) {
+        if (baseDelay <= TimeSpan.Zero) return TimeSpan.Zero;
+
+        // Shift on ticks with a guarded exponent so a large attempt count can never overflow into a negative delay.
+        var exponent = Math.Clamp(attempt - 1, 0, 30);
+        var scaled = baseDelay.Ticks * (1L << exponent);
+        if (scaled <= 0 || scaled > maxDelay.Ticks) return maxDelay;
+
+        return TimeSpan.FromTicks(scaled);
     }
 
     private static string Describe(Exception ex) {

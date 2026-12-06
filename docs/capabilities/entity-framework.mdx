@@ -188,21 +188,30 @@ Handlers inject the concrete `AppDbContext` and query its `DbSet`s.
 
 ### The framework's tables
 
-A framework feature that stores rows in your context (the outbox, auditing, settings, blob storage, identity and the
+A framework feature that still stores rows in your context (auditing, settings, blob storage, identity and the
 others) has a `[GenerateElarion{Feature}]` attribute. Put it on the `[GenerateDbSets]` context, and the generated
 `ConfigureElarion` applies the feature's tables too, after your entity configurations; `OnModelCreating` stays one
 call:
 
 ```csharp
-[GenerateDbSets, GenerateElarionOutbox, GenerateElarionAuditing]
+[GenerateDbSets, GenerateElarionAuditing]
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 ```
 
 Each feature also keeps its `modelBuilder.UseElarion{Feature}()` extension, for a context without `[GenerateDbSets]`.
-Use one or the other for a feature, not both. The attribute is the way forward: the extensions go as each store moves
-onto the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work).
+Use one or the other for a feature, not both.
+
+The stores that moved onto the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work) are not part
+of your model at all: the [outbox](/docs/capabilities/events/backends#transactional-outbox),
+[idempotency and the inbox](/docs/concepts/idempotency) and the
+[scheduling claims](/docs/capabilities/scheduling/multi-node) write on the session your context is enlisted in, and
+their tables come from migration streams of their own
+([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)).
+If your EF migrations created one of those tables, delete its `DropTable` from the next migration EF scaffolds after
+you remove the attribute or the call; the store's stream takes the table and its rows over at the next start. The
+other features follow, one store at a time.
 
 ## Registering the context
 

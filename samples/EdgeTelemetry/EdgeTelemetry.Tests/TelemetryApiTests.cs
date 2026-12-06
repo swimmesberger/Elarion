@@ -8,6 +8,7 @@ using EdgeTelemetry.Api.Modules.Telemetry;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Abstractions;
 using Elarion.Spreadsheets;
+using Elarion.Sql;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -189,12 +190,13 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
     }
 
     // Part of the one test above: the device registry runs on the generated key statements.
-    private static async Task DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion(HttpClient client) {
+    private async Task DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion(HttpClient client) {
         var register = await client.PostAsJsonAsync(
             "/devices", new RegisterDevice.Command("edge-7", "Roof sensor"),
             TelemetryJsonContext.Default.RegisterDeviceCommand, Ct);
         register.StatusCode.Should().Be(HttpStatusCode.OK);
         (await register.Content.ReadFromJsonAsync(TelemetryJsonContext.Default.DeviceRow, Ct))!.Version.Should().Be(1);
+        await DeviceRegistered_IsDeliveredThroughTheOutbox("edge-7", "Roof sensor");
 
         var renamed = await client.PostAsJsonAsync(
             "/devices/rename", new RenameDevice.Command("edge-7", "Roof sensor (north)", 1),
@@ -213,6 +215,29 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         (await stale.Content.ReadAsStringAsync(Ct)).Should().Contain(ErrorCodes.ConcurrencyConflict);
 
         (await client.GetAsync("/devices/edge-unknown", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    // Part of the one test above: the registration published DeviceRegistered to the outbox in its transaction, with no
+    // EF Core in the host; the outbox worker delivers it after commit and the consumer queues the device.
+    private async Task DeviceRegistered_IsDeliveredThroughTheOutbox(string deviceId, string name) {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true) {
+            await using (var scope = _factory!.Services.CreateAsyncScope()) {
+                var db = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+                var queued = await db.ExecuteScalarAsync<string>(
+                    $"SELECT name FROM device_provisioning WHERE device_id = {deviceId}", Ct);
+                if (queued is not null) {
+                    queued.Should().Be(name);
+                    (await db.ExecuteScalarAsync<long>(
+                            $"SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NOT NULL", Ct))
+                        .Should().BeGreaterThanOrEqualTo(1);
+                    return;
+                }
+            }
+
+            DateTime.UtcNow.Should().BeBefore(deadline, "the outbox worker delivers the event within seconds");
+            await Task.Delay(100, Ct);
+        }
     }
 
     // Part of the one test above: the canonical JSON accessor is installed once per process, so the class runs one host.

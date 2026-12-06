@@ -158,7 +158,7 @@ structured record per invocation, committed **atomically** with the handler's tr
 command leaves no misleading "success" row) and capturing denied and failed attempts too.
 
 Turn it on with one host line — the durable EF sink over the same `BillingDbContext` (the `elarion_audit_log`
-table is mapped beside the outbox):
+table is mapped in the billing context):
 
 ```csharp title="src/Billing.Api/Program.cs (excerpt)"
 builder.Services.AddElarionAuditingEntityFrameworkCore<BillingDbContext>();

@@ -95,7 +95,7 @@ public static class EventBusServiceCollectionExtensions {
         options ??= new EventBusOptions();
         services.TryAddSingleton(options);
         // The inbox (ADR-0022) is default-on for handler-form integration consumers; the delivery tier wires the
-        // idempotency building blocks so their pipelines resolve (TryAdd-based — a durable EF store registration
+        // idempotency building blocks so their pipelines resolve (TryAdd-based — a durable store registration
         // wins). On this best-effort tier the inbox only guards in-process multi-delivery.
         services.AddElarionIdempotency();
         services.TryAddSingleton<EventSubscriptionRegistry>();

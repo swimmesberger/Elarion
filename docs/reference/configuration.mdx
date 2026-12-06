@@ -336,7 +336,7 @@ See [Authorization](/docs/concepts/authorization) and
 
 ## Idempotency purge (options, not config)
 
-`AddElarionIdempotencyEntityFrameworkCore<TDbContext>(configure => …)` takes an optional
+`AddElarionPostgreSqlIdempotency(configure => …)` (from `Elarion.Idempotency.PostgreSql`) takes an optional
 `Action<IdempotencyPurgeOptions>` configured in code rather than `appsettings`. It tunes the background
 `IdempotencyKeyPurgeService` that reclaims expired keys:
 
@@ -351,9 +351,9 @@ See [Idempotency](/docs/concepts/idempotency).
 
 ## Outbox (options, not config)
 
-`AddElarionOutbox<TDbContext>(configure => …)` (from `Elarion.Messaging.Outbox`) takes an optional
+`AddElarionOutbox(configure => …)` (from `Elarion.Messaging.Outbox`) takes an optional
 `Action<OutboxOptions>` configured in code rather than `appsettings`. It tunes the durable integration-event
-tier and its background `OutboxDeliveryService`:
+tier and its background delivery worker:
 
 | Option | Default |
 | --- | --- |

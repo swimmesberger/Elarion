@@ -145,7 +145,6 @@ logic, not an infrastructure detail — beside the configurations and migrations
 
 ```csharp title="src/Billing.Application/Persistence/BillingDbContext.cs"
 using Elarion.EntityFrameworkCore;
-using Elarion.Messaging.Outbox;
 using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Persistence;
@@ -156,7 +155,6 @@ public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> 
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
         ConfigureElarion(modelBuilder);   // generated
-        modelBuilder.UseElarionOutbox();   // integration-event outbox table (Elarion.Messaging.Outbox)
     }
 }
 ```

@@ -251,6 +251,25 @@ public sealed class SqlRecordMapperGeneratorTests {
     }
 
     [Fact]
+    public void SqlRecord_OnlyInternalRecords_EmitNoRegistration() {
+        var result = Generate(
+            """
+            namespace Sample.Store {
+                [Elarion.Sql.SqlRecord("store_rows")]
+                internal sealed partial record StoreRow {
+                    [Elarion.Sql.SqlKey] public required System.Guid Id { get; init; }
+                    public required string Name { get; init; }
+                }
+            }
+            """);
+
+        NoErrors(result);
+        result.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith("ElarionSqlMapperRegistration.g.cs"));
+        GetGenerated(result, "Sample_Store_StoreRow.SqlMapper.g.cs")
+            .Should().Contain("internal sealed partial class StoreRowSqlMapper");
+    }
+
+    [Fact]
     public void SqlRecord_GeneratedSource_Compiles() {
         var result = Generate(OrderSource);
 

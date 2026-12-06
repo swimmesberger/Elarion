@@ -12,7 +12,7 @@ namespace Elarion.Blobs.PostgreSql.Generators;
 /// <c>DbSet&lt;StoredBlob&gt;</c> property and an implementation of the EF generator's per-feature
 /// model-configuration seam that calls <c>UseElarionBlobStorage</c> (mapping both the metadata and the
 /// content table; the content row type is internal, so only the metadata DbSet is exposed). So the host
-/// writes neither the DbSet nor the table mapping — mirroring <c>[GenerateElarionIdempotencyKeys]</c>.
+/// writes neither the DbSet nor the table mapping — mirroring <c>[GenerateElarionSettings]</c>.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ElarionBlobStorageGenerator : IIncrementalGenerator {

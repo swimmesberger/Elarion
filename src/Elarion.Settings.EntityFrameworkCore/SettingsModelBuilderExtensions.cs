@@ -6,9 +6,8 @@ namespace Elarion.Settings.EntityFrameworkCore;
 public static class SettingsModelBuilderExtensions {
     /// <summary>
     /// Maps the <see cref="Setting"/> entity to the <c>elarion_settings</c> table (by default) with the composite
-    /// key <c>(kind, owner, key)</c>. Call this from your context's <c>OnModelCreating</c> (alongside, for example,
-    /// <c>UseElarionOutbox()</c>) — or annotate the context with <c>[GenerateElarionSettings]</c> and let the
-    /// bundled generator call this for you.
+    /// key <c>(kind, owner, key)</c>. Call this from your context's <c>OnModelCreating</c> — or annotate the context
+    /// with <c>[GenerateElarionSettings]</c> and let the bundled generator call this for you.
     /// </summary>
     /// <param name="modelBuilder">The model builder to configure.</param>
     /// <param name="tableName">

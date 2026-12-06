@@ -1,26 +1,26 @@
 ---
 title: Event backends
-description: Choose between the best-effort in-memory integration bus and the durable EF Core transactional outbox, and wire the one you pick.
+description: Choose between the best-effort in-memory integration bus and the durable transactional outbox on the SQL session, and wire the one you pick.
 ---
 
 The **domain** plane (`IDomainEventBus`) is always in-memory and inline — there is no backend choice to
 make there. The **integration** plane (`IIntegrationEventBus`) is the only broker-portable plane, and it
-is where you pick a backend. Two ship: a best-effort **in-memory** tier and the durable **EF Core
-transactional outbox**. (For the plane model itself, see the [events overview](/docs/capabilities/events).)
+is where you pick a backend. Two ship: a best-effort **in-memory** tier and the durable **transactional
+outbox**, which writes on the SQL session with or without EF Core. (For the plane model itself, see the [events overview](/docs/capabilities/events).)
 
 ## Choosing a backend
 
 <Callout type="info">
-  **Recommended: the EF Core outbox** for anything that must not be lost. The in-memory tier is a
+  **Recommended: the transactional outbox** for anything that must not be lost. The in-memory tier is a
   best-effort convenience for events you can afford to drop on a crash.
 </Callout>
 
-| | In-memory (`Elarion.Messaging.InMemory`) | EF Core outbox (`Elarion.Messaging.Outbox`) |
+| | In-memory (`Elarion.Messaging.InMemory`) | Transactional outbox (`Elarion.Messaging.Outbox`) |
 | --- | --- | --- |
 | Durability | best-effort; flushed-but-undelivered events are **lost on crash** | **at-least-once**; survives restarts |
 | How it captures | a per-scope buffer flushed after commit | one immutable envelope per distinct target role in the **same transaction** as your data |
 | Delivery | a hosted channel pump (`EventDispatchPump`) | a hosted worker that polls, leases, dispatches, retries (`OutboxDeliveryService`) |
-| EF Core | needs interceptors on your `DbContext` (registered for you) | needs the outbox table on your `DbContext` |
+| Database | needs interceptors on your `DbContext` (registered for you) | PostgreSQL on the SQL session, with or without EF Core; its table comes from the migration plan |
 | Use when | events are advisory and loss is acceptable | events drive real side effects that must happen |
 
 Both deliver **at-least-once and unordered** to consumers. Handler-form consumers are deduped by the
@@ -64,51 +64,39 @@ pump, and the two interceptors, sharing the same `EventSubscriptionRegistry`.
   **lost** — reach for the outbox when that is unacceptable.
 </Callout>
 
-## EF Core transactional outbox
+## Transactional outbox
 
-The outbox makes integration delivery durable by writing each event as a row in **your** `DbContext`,
-committed atomically with the business data. A background worker delivers it after commit. It **replaces**
-the in-memory integration tier; the domain plane and the generated consumer descriptors are registered
-separately.
+The outbox makes integration delivery durable by writing each event as a row in the request's unit of work — the
+[SQL session](/docs/concepts/persistence-and-transactions) — committed atomically with the business data, whether the
+handler wrote that data through the session or through an EF Core context enlisted in it. A background worker
+delivers it after commit. It **replaces** the in-memory integration tier; the domain plane and the generated consumer
+descriptors are registered separately. The outbox keeps its table on **PostgreSQL**.
 
 <Steps>
 
 <Step>
 
-**Add the table** to the context that owns your business entities, in `OnModelCreating`:
+**Register the database and the migration plan.** The outbox's table, `elarion_outbox_messages`, is a step of the
+outbox's own [migration stream](/docs/capabilities/migrations#module-migration-streams), `Elarion.Outbox`, which the host's
+migration plan applies at start. Register the plan before the outbox, so the hosted migration service applies it
+before the delivery worker starts:
 
-```csharp title="BillingDbContext.cs"
-protected override void OnModelCreating(ModelBuilder modelBuilder) {
-    base.OnModelCreating(modelBuilder);
-    modelBuilder.UseElarionOutbox();   // adds the target-group envelope table
-}
+```csharp title="Program.cs"
+builder.Services.AddElarionPostgreSql(connectionString);
+builder.Services.AddElarionDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection)); // EF hosts only
+builder.Services.AddElarionMigrations();
 ```
 
-`UseElarionOutbox` takes optional `tableName` and `schema` parameters plus a `snakeCase` toggle
-(default `true`; `false` switches the table/column/index names to PascalCase — the default becomes
-`ElarionOutboxMessages`), for example `modelBuilder.UseElarionOutbox("app_outbox", "app")`.
-
-On a `[GenerateDbSets]` context you can skip the hand-written call entirely: annotate the context with
-`[GenerateElarionOutbox]` (optionally with `SnakeCase`/`TableName`/`Schema`) and the bundled generator
-emits the DbSet and applies the same model configuration through the EF generator's
-model-config seam (`ELOBX001` if `[GenerateDbSets]` is missing):
-
-```csharp title="BillingDbContext.cs"
-[GenerateDbSets]
-[GenerateElarionOutbox]
-public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
-}
-```
+The `DbContext` maps nothing of the outbox: no attribute, no `OnModelCreating` call.
 
 </Step>
 
 <Step>
 
-**Register the tier** in the host, generic over that context:
+**Register the tier** in the host:
 
 ```csharp title="Program.cs"
-builder.Services.AddElarionOutbox<BillingDbContext>(o => {
+builder.Services.AddElarionOutbox(o => {
     // Event payloads use the canonical IElarionJsonSerialization by default (contributed by AddElarion) —
     // register your event DTOs in a module JSON context. Set o.SerializerOptions only to override.
     // o.PollingInterval    = TimeSpan.FromSeconds(1);  // idle poll interval
@@ -122,11 +110,10 @@ builder.Services.AddElarionOutbox<BillingDbContext>(o => {
 });
 ```
 
-This registers the durable `IIntegrationEventBus` (`OutboxIntegrationEventBus`), the storage
-(`IOutboxStore` / `EfCoreOutboxStore<TDbContext>`), the dispatcher (`OutboxEventDispatcher`), and the
-hosted `OutboxDeliveryService` (skipped when `RunDeliveryWorker` is `false` — see
-[Where the worker runs](#where-the-worker-runs)). The bus is registered last-wins, so the outbox is
-authoritative even if an in-memory integration bus was registered for the domain plane's sake.
+This registers the durable `IIntegrationEventBus`, the hosted delivery worker (skipped when `RunDeliveryWorker` is
+`false` — see [Where the worker runs](#where-the-worker-runs)) and the outbox's migration stream. The bus is
+registered last-wins, so the outbox is authoritative even if an in-memory integration bus was registered for the
+domain plane's sake.
 
 </Step>
 
@@ -136,8 +123,8 @@ authoritative even if an in-memory integration bus was registered for the domain
 on its own so only the outbox delivers Plane B:
 
 ```csharp title="Program.cs"
-builder.Services.AddElarionDomainEventBus();          // domain plane + registry
-builder.Services.AddElarionOutbox<BillingDbContext>(); // integration plane (durable)
+builder.Services.AddElarionDomainEventBus(); // domain plane + registry
+builder.Services.AddElarionOutbox();         // integration plane (durable)
 ```
 
 Consumer **descriptors** are registered separately — automatically and feature-gated when you use
@@ -150,27 +137,36 @@ requires the descriptors because it resolves consumers into target groups before
 
 </Steps>
 
-<Callout type="warn">
-  **Publish before you save.** `PublishAsync` only *tracks* the outbox row — it does not call
-  `SaveChanges`. Your unit of work must persist it **within the same transaction** as the business data, so
-  publish before the `SaveChanges` that commits the command:
+<Callout type="info">
+  **Publishing writes the row.** `PublishAsync` inserts the outbox row on the scope's session at once, inside the
+  unit of work's transaction when one is open — there is no `SaveChanges` to remember:
 
   ```csharp
   db.Invoices.Add(invoice);
+  await db.SaveChangesAsync(ct);
   await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);
-  await db.SaveChangesAsync(ct);   // persists the invoice and the outbox row atomically
+  // the transaction decorator commits the invoice and the outbox row together
   ```
 
   If the transaction rolls back, both the invoice and the event vanish together — no half-published
-  notifications. The database transaction provides the commit-gating directly, so the outbox needs no
-  per-scope flush/discard buffer.
+  notifications. Published outside a transaction, the row is written immediately.
+</Callout>
+
+<Callout type="warn">
+  **Moving from the EF Core outbox.** `UseElarionOutbox()`, `[GenerateElarionOutbox]` and
+  `AddElarionOutbox<TDbContext>()` are gone. Remove the attribute or the call from your context, call
+  `AddElarionOutbox()` and `AddElarionMigrations()`, and, if you keep EF migrations, delete the `DropTable` of
+  `elarion_outbox_messages` (and its index drops) from the next migration EF scaffolds. At the next start the
+  outbox's stream takes the existing table and its rows over (`CREATE TABLE IF NOT EXISTS`). A table you had renamed,
+  moved to another schema or created with PascalCase names (`snakeCase: false`) must be renamed to
+  `elarion_outbox_messages` with the default column names first.
 </Callout>
 
 ### How delivery stays safe
 
-The `OutboxDeliveryService` claims pending **target-group envelopes** with a provider-neutral conditional
-`ExecuteUpdate` lease and a short `LeaseDuration`, dispatches each on an isolated scope, then finalizes
-and purges. A crashed worker's in-flight group is retried once its lease expires. A group that
+The delivery worker claims pending **target-group envelopes** in one statement — `FOR UPDATE SKIP LOCKED` inside an
+`UPDATE … RETURNING` that stamps a lease id and a short `LeaseDuration` — so concurrent workers take disjoint batches
+without waiting on each other. It dispatches each group on an isolated scope, then finalizes and purges. A crashed worker's in-flight group is retried once its lease expires. A group that
 fails past `MaxDeliveryAttempts` is left for inspection and no longer retried. Defaults are tuned for
 low/single-instance deployments — in multi-instance deployments keep `LeaseDuration` comfortably above the
 time to deliver a full `BatchSize` batch.
@@ -181,7 +177,7 @@ worker's connection. A crash between a consumer's commit and group finalize can 
 that group. The **built-in inbox** absorbs the
 remaining at-least-once window for handler-form consumers by default — each consumer claims
 the message id inside its own transaction, so a redelivery is acknowledged instead of re-run (pair with
-`AddElarionIdempotencyEntityFrameworkCore` so claims survive restarts) — see
+`AddElarionPostgreSqlIdempotency` so claims survive restarts) — see
 [Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates).
 
 **The common path stays one row.** When an event has no role-routed consumer, publish does not enumerate
@@ -194,9 +190,9 @@ multiple execution targets.
 the finalizing worker still owning the lease it claimed under. If a worker stalls past its lease and another
 worker legitimately reclaims and delivers the message, the stalled worker's late finalize matches zero rows,
 is skipped, and is logged at `Warning` — it can never wipe the new owner's active lease and trigger
-overlapping redelivery. The claim and the guarded finalize are the
+overlapping redelivery. The claim and the guarded finalize follow the rules of the
 [leased work rows](/docs/capabilities/coordination#leased-work-rows) primitive, which an application can
-reuse for its own queue tables.
+use for its own queue tables.
 
 **Failures back off.** A failed delivery is made invisible for `BaseRetryDelay × 2^(attempts-1)` (capped at
 `MaxRetryDelay`) via a visibility timeout, so a poison consumer no longer re-enters the front of every claim
@@ -205,7 +201,7 @@ to `TimeSpan.Zero` to retry on the next poll instead.
 
 **Unresolvable groups are parked, not dropped.** A missing `ConsumerId`, incompatible event-type
 rename, or null payload parks only that target group. New publishes fail immediately when no consumer is
-registered, so malformed fan-out is caught before `SaveChanges`.
+registered, so malformed fan-out is caught before the row is written.
 
 ### Where the worker runs
 
@@ -214,7 +210,7 @@ stores target roles and, for role-routed events, stable consumer ids. `RunDelive
 available for a fixed publish-only process, but it disables claiming only; it does not remove the catalog requirement:
 
 ```csharp title="Program.cs (web node)"
-builder.Services.AddElarionOutbox<BillingDbContext>(o =>
+builder.Services.AddElarionOutbox(o =>
     o.RunDeliveryWorker = builder.Configuration.GetValue("Outbox:RunDeliveryWorker", true));
 ```
 
@@ -229,12 +225,9 @@ HTTP forwarding or a global delivery gate. The worker rechecks the live lease im
 dispatch; if ownership changed after the batch claim, it releases that group without incrementing its
 attempt count or applying backoff so the new holder can claim it immediately.
 
-The envelope table has a **partial (filtered) claim index** over `(target_role, occurred_on_utc, id)` where
-`processed_on_utc IS NULL` (PascalCase
-equivalents with `snakeCase: false`). The worker's "oldest eligible delivery first" scan therefore stays
-on one table; completed rows awaiting retention purge are absent from the index. Filtered indexes are
-supported on PostgreSQL, SQL Server, and SQLite; on
-MySQL, supply an unfiltered index in your own model.
+The envelope table has a **partial claim index** over `(target_role, occurred_on_utc, id)` where
+`processed_on_utc IS NULL`. The worker's "oldest eligible delivery first" scan therefore stays on one table;
+completed rows awaiting retention purge are absent from the index.
 
 Retention purge starts from the processed-envelope index and deletes eligible groups in bounded batches.
 

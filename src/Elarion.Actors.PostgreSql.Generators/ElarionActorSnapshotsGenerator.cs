@@ -11,7 +11,7 @@ namespace Elarion.Actors.PostgreSql.Generators;
 /// Fills every partial <c>DbContext</c> annotated with <c>[GenerateElarionActorSnapshots]</c> with the
 /// <c>DbSet&lt;ActorSnapshotEntity&gt;</c> property and an implementation of the EF generator's per-feature
 /// model-configuration seam that calls <c>UseElarionActorSnapshots</c>. So the host writes neither the DbSet
-/// nor the table mapping — mirroring <c>[GenerateElarionSettings]</c>/<c>[GenerateElarionIdempotencyKeys]</c>.
+/// nor the table mapping — mirroring <c>[GenerateElarionSettings]</c>.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ElarionActorSnapshotsGenerator : IIncrementalGenerator {
@@ -130,7 +130,7 @@ public sealed class ElarionActorSnapshotsGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "    // Implements the per-feature model-configuration seam the EF DbContext generator calls at the");
         sb.AppendLine(
-            "    // end of ConfigureElarion, so it composes with [GenerateElarionSettings]/[GenerateElarionIdempotencyKeys].");
+            "    // end of ConfigureElarion, so it composes with [GenerateElarionSettings].");
         sb.AppendLine($"    partial void {SeamMethodName}(ModelBuilder modelBuilder) =>");
         sb.AppendLine(
             $"        {ActorsPostgreSqlNamespace}.ActorSnapshotModelBuilderExtensions.UseElarionActorSnapshots(");

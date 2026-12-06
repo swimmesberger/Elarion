@@ -6,7 +6,9 @@ using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Serialization;
 using Elarion.Idempotency;
 using Elarion.Messaging.Outbox;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Messaging.Outbox.Migrations;
+using Elarion.Migrations;
+using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -192,8 +194,12 @@ public sealed class OutboxEventDispatcherTests {
         received.Should().Be(new OutboxTestEvent(7, "alice"));
         receivedContext!.CorrelationId.Should().Be(correlationId);
         receivedContext.Plane.Should().Be(EventPlane.Integration);
-        // The generated subscriber delegate may cast the context to the strongly typed form.
-        receivedContext.Should().BeAssignableTo<IEventContext<OutboxTestEvent>>();
+        // The worker knows the event type only at runtime, so the context is untyped; the generated subscriber
+        // delegate takes the typed view of it for a consumer that declares IEventContext<TEvent>.
+        var typed = receivedContext.AsTyped<OutboxTestEvent>();
+        typed.Message.Should().Be(new OutboxTestEvent(7, "alice"));
+        typed.CorrelationId.Should().Be(correlationId);
+        typed.MessageId.Should().Be(receivedContext.MessageId);
     }
 
     [Fact]
@@ -412,7 +418,7 @@ public sealed class OutboxDeliveryServiceTests {
     public async Task FailedConsumer_MarksFailedWithBackoffVisibilityTimeout() {
         var store = new FakeOutboxStore();
         var delivery = Message(new OutboxTestEvent(1, "a"), out var id);
-        delivery.Attempts = 0;
+        delivery = delivery with { Attempts = 0 };
         store.Pending.Enqueue([delivery]);
         var now = DateTimeOffset.Parse("2026-01-02T03:04:05Z");
         var options = new OutboxOptions {
@@ -695,43 +701,58 @@ public sealed class OutboxDeliveryServiceTests {
 
 public sealed class OutboxServiceCollectionExtensionsTests {
     [Fact]
-    public void AddElarionOutbox_RegistersOutboxTier() {
+    public async Task AddElarionOutbox_RegistersOutboxTier_OnTheSqlSession() {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddScoped(_ => new OutboxTestDbContext(new DbContextOptionsBuilder<OutboxTestDbContext>().Options));
+        services.AddElarionPostgreSql("Host=localhost;Database=elarion");
 
-        services.AddElarionOutbox<OutboxTestDbContext>(options => options.BatchSize = 5);
+        services.AddElarionOutbox(options => options.BatchSize = 5);
 
-        using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
 
         scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>().Should().BeOfType<OutboxIntegrationEventBus>();
-        scope.ServiceProvider.GetRequiredService<IOutboxStore>().Should()
-            .BeOfType<EfCoreOutboxStore<OutboxTestDbContext>>();
+        scope.ServiceProvider.GetRequiredService<IOutboxStore>().Should().BeOfType<OutboxStore>();
         provider.GetRequiredService<OutboxOptions>().BatchSize.Should().Be(5);
         provider.GetServices<IHostedService>().Should().ContainSingle(service => service is OutboxDeliveryService);
     }
 
     [Fact]
-    public void AddElarionOutbox_RunDeliveryWorkerDisabled_RegistersPublisherWithoutTheWorker() {
+    public async Task AddElarionOutbox_RunDeliveryWorkerDisabled_RegistersPublisherWithoutTheWorker() {
         // The publisher-only shape for heterogeneous topologies: a node with a feature module disabled still
         // publishes to the outbox, but must not claim messages whose consumers only exist on the worker node.
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddScoped(_ => new OutboxTestDbContext(new DbContextOptionsBuilder<OutboxTestDbContext>().Options));
+        services.AddElarionPostgreSql("Host=localhost;Database=elarion");
 
-        services.AddElarionOutbox<OutboxTestDbContext>(options => options.RunDeliveryWorker = false);
+        services.AddElarionOutbox(options => options.RunDeliveryWorker = false);
 
-        using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
 
         scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>().Should().BeOfType<OutboxIntegrationEventBus>();
-        scope.ServiceProvider.GetRequiredService<IOutboxStore>().Should()
-            .BeOfType<EfCoreOutboxStore<OutboxTestDbContext>>();
+        scope.ServiceProvider.GetRequiredService<IOutboxStore>().Should().BeOfType<OutboxStore>();
         provider.GetServices<IHostedService>().Should().NotContain(service => service is OutboxDeliveryService);
     }
 
-    private sealed class OutboxTestDbContext(DbContextOptions<OutboxTestDbContext> options) : DbContext(options);
+    [Fact]
+    public void AddElarionOutbox_RegistersItsMigrationStreamAndTableStep_Once() {
+        var services = new ServiceCollection();
+
+        services.AddElarionOutbox();
+        services.AddElarionOutbox();
+
+        using var provider = services.BuildServiceProvider();
+        var stream = provider.GetServices<MigrationStream>().Should().ContainSingle().Subject;
+        stream.Name.Should().Be("Elarion.Outbox");
+        stream.Schema.Should().BeNull();
+        stream.HistoryTableName.Should().Be("elarion_outbox_schema_history");
+        provider.GetServices<ICodeMigration>().Should().ContainSingle()
+            .Which.Should().BeOfType<OutboxTableMigration>()
+            .Which.Version.Should().Be("1");
+        stream.Scopes.Should().ContainSingle()
+            .Which.Should().Be(new MigrationStreamScope(typeof(OutboxTableMigration).Assembly, typeof(OutboxTableMigration).Namespace));
+    }
 }
 
 internal sealed class FakeOutboxStore : IOutboxStore {
@@ -758,8 +779,9 @@ internal sealed class FakeOutboxStore : IOutboxStore {
     /// <summary>How many retention purges the delivery worker has run.</summary>
     public int PurgeCalls => Volatile.Read(ref _purgeCalls);
 
-    public void Append(OutboxMessage message) {
+    public ValueTask AppendAsync(OutboxMessage message, CancellationToken ct) {
         Appended.Add(message);
+        return ValueTask.CompletedTask;
     }
 
     public ValueTask<IReadOnlyList<OutboxMessage>> ClaimPendingAsync(

@@ -2,7 +2,6 @@ using System.Text;
 using Elarion.Actors.PostgreSql;
 using Elarion.Auditing.EntityFrameworkCore;
 using Elarion.EntityFrameworkCore;
-using Elarion.Messaging.Outbox;
 using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Persistence;
@@ -12,11 +11,11 @@ namespace Billing.Application.Persistence;
 /// `IAppDbContext` interface in front of it. It lives in the shared <c>Persistence</c> layer beside the
 /// <c>[EntityConfiguration]</c> classes. <c>[GenerateDbSets]</c> fills this partial class with a
 /// <c>DbSet&lt;T&gt;</c> per configured entity and <c>ConfigureElarion</c>, which applies the entity configurations
-/// and the framework tables the <c>[GenerateElarion*]</c> attributes name (the outbox, the audit log and the actor
-/// snapshots). The host registers it on the SQL session with <c>AddElarionDbContext</c>, so it shares the session's
-/// connection and transaction.</summary>
+/// and the framework tables the <c>[GenerateElarion*]</c> attributes name (the audit log and the actor snapshots).
+/// The outbox is not among them: it is written on the SQL session and its table comes from its own migration stream
+/// (ADR-0145). The host registers the context on the SQL session with <c>AddElarionDbContext</c>, so it shares the
+/// session's connection and transaction.</summary>
 [GenerateDbSets]
-[GenerateElarionOutbox]
 [GenerateElarionAuditing]
 [GenerateElarionActorSnapshots]
 public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> options)
