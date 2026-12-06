@@ -252,7 +252,7 @@ public sealed class EventConsumerRegistrationGeneratorTests {
         var generated = AllGenerated(result);
 
         generated.Should().Contain(
-            "service.OnTick((global::Sample.Events.Tick)@event, (global::Elarion.Abstractions.Messaging.IEventContext<global::Sample.Events.Tick>)context)");
+            "service.OnTick((global::Sample.Events.Tick)@event, global::Elarion.Abstractions.Messaging.EventContextExtensions.AsTyped<global::Sample.Events.Tick>(context))");
     }
 
     [Fact]

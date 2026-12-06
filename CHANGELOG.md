@@ -132,6 +132,9 @@ minor releases may include breaking changes.
   name it. `MigrationOptions.AddStream` and `MigrationStream` declare a stream by hand. Nothing changes for an
   application until a module declares its schema. See
   [Migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-migration-streams).
+- **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
+  context itself when it is already typed. The generated event consumer registration uses it for an
+  `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
 
 ### Changed
 - **BREAKING: the SQL session is the unit of work; the unit of work per `DbContext` is gone** (ADR-0142, spec 0015).

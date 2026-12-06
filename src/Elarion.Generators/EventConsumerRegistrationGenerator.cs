@@ -754,8 +754,10 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         return string.Join(", ", consumer.Parameters.Select(parameter => parameter switch {
             ParameterKind.Message => $"({consumer.EventTypeFqn}){messageVariable}",
             ParameterKind.Context => "context",
+            // The typed view, not a cast: a bus that knows the event type only at runtime (the outbox) passes an
+            // untyped context, and building a typed one there would need reflection.
             ParameterKind.ContextGeneric =>
-                $"(global::Elarion.Abstractions.Messaging.IEventContext<{consumer.EventTypeFqn}>)context",
+                $"global::Elarion.Abstractions.Messaging.EventContextExtensions.AsTyped<{consumer.EventTypeFqn}>(context)",
             _ => "ct"
         }));
     }
