@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>TimeTracking sample — the contract assembly of the TimeTracking module: every public type here is what other modules and the host may depend on.</Description>
+  </PropertyGroup>
+
+  <!-- A contract assembly references Elarion.Abstractions and nothing else: no generator runs here, so the host's
+       generators read [assembly: ModuleContracts] from this assembly's metadata (ADR-0140). -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+  </ItemGroup>
+
+</Project>

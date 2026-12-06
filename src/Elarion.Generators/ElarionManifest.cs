@@ -21,7 +21,9 @@ internal static class ElarionManifest {
         DiagnosticSeverity.Warning,
         true);
 
-    public const string ModuleKey = "Elarion.Manifest.Module.v1";
+    // v2 replaces the declared DependsOn and the module kind with the derived dependencies (ADR-0140).
+    public const string ModuleKey = "Elarion.Manifest.Module.v2";
+    public const string ModulePartKey = "Elarion.Manifest.ModulePart.v1";
     public const string ModuleEndpointsKey = "Elarion.Manifest.ModuleEndpoints.v1";
     // v2 appends the compile-time binding-member classification (ADR-0071); v1 entries predate generator-owned
     // binding and cannot be mapped safely, so they are not decoded — rebuild the module assembly to re-publish.
@@ -92,16 +94,26 @@ internal static class ElarionManifest {
         string? RegistrarFqn = null
     );
 
+    // An [AppModule] of the assembly. DependsOn holds the modules its types inject a type of (ADR-0140), derived by
+    // ModuleDependencyDiscovery, sorted; the host bootstrapper orders the modules by it and checks it at start.
     public sealed record Module(
         string ModuleName,
         string Namespace,
         string TypeFqn,
-        string? DependsOn,
-        bool IsCore,
+        EquatableArray<string> DependsOn,
         bool HasConfigureServices,
         bool HasMapEndpoints,
         bool HasGetJsonTypeInfoResolver,
         bool HasConfigureEndpointGroup
+    );
+
+    // The assembly is a part of a module ([assembly: ModulePart], ADR-0140): every entry of its manifest belongs to
+    // ModuleName. RegistrarFqn is the generated sibling whose ConfigureDefaultServices(IServiceCollection) the host
+    // bootstrapper calls inside the module's switch; DependsOn holds the modules the part's types inject.
+    public sealed record ModulePart(
+        string ModuleName,
+        string RegistrarFqn,
+        EquatableArray<string> DependsOn
     );
 
     // A [ModuleEndpoints("Name")] static class contributing endpoint hooks to a module from another assembly
@@ -124,17 +136,37 @@ internal static class ElarionManifest {
         IReadOnlyList<Role> Roles,
         IReadOnlyList<Variant> Variants,
         IReadOnlyList<SettingContainer> SettingContainers,
-        IReadOnlyList<FeatureFlag> FeatureFlags
+        IReadOnlyList<FeatureFlag> FeatureFlags,
+        IReadOnlyList<ModulePart> ModuleParts
     ) {
-        public static readonly Data Empty = new([], [], [], [], [], [], [], [], [], []);
+        public static readonly Data Empty = new([], [], [], [], [], [], [], [], [], [], []);
 
         public bool HasEntries =>
             Modules.Count > 0 || ModuleEndpointHooks.Count > 0 || HttpEndpoints.Count > 0 || RpcMethods.Count > 0
             || ResourceFilters.Count > 0 || Permissions.Count > 0 || Roles.Count > 0 || Variants.Count > 0
             || SettingContainers.Count > 0
-            || FeatureFlags.Count > 0;
+            || FeatureFlags.Count > 0 || ModuleParts.Count > 0;
+
+        /// <summary>
+        /// The module an entry of this one assembly's manifest belongs to (ADR-0140): the module the assembly is a part
+        /// of, or the module of this manifest whose namespace contains <paramref name="ns"/>. Namespaces never match
+        /// across assemblies, so call this on one reference's data, before <see cref="Combine"/>.
+        /// </summary>
+        public string? OwnerOf(string ns) {
+            if (ModuleParts.Count > 0)
+                return ModuleParts[0].ModuleName;
+
+            Module? best = null;
+            foreach (var module in Modules)
+                if (ModuleScanner.IsInScope(ns, module.Namespace) &&
+                    (best is null || module.Namespace.Length > best.Namespace.Length))
+                    best = module;
+
+            return best?.ModuleName;
+        }
 
         public static Data Combine(IEnumerable<Data> manifests) {
+            var moduleParts = new List<ModulePart>();
             var modules = new List<Module>();
             var moduleEndpointHooks = new List<ModuleEndpoints>();
             var httpEndpoints = new List<HttpEndpointEmission.Model>();
@@ -147,6 +179,7 @@ internal static class ElarionManifest {
             var featureFlags = new List<FeatureFlag>();
 
             foreach (var manifest in manifests) {
+                moduleParts.AddRange(manifest.ModuleParts);
                 modules.AddRange(manifest.Modules);
                 moduleEndpointHooks.AddRange(manifest.ModuleEndpointHooks);
                 httpEndpoints.AddRange(manifest.HttpEndpoints);
@@ -225,9 +258,14 @@ internal static class ElarionManifest {
                 return byName != 0 ? byName : string.Compare(a.Namespace, b.Namespace, StringComparison.Ordinal);
             });
 
+            moduleParts.Sort(static (a, b) => {
+                var byName = string.Compare(a.ModuleName, b.ModuleName, StringComparison.Ordinal);
+                return byName != 0 ? byName : string.Compare(a.RegistrarFqn, b.RegistrarFqn, StringComparison.Ordinal);
+            });
+
             return new Data(
                 modules, moduleEndpointHooks, httpEndpoints, rpcMethods, resourceFilters, permissions, roles,
-                variants, settingContainers, featureFlags);
+                variants, settingContainers, featureFlags, moduleParts);
         }
     }
 
@@ -236,8 +274,7 @@ internal static class ElarionManifest {
             module.ModuleName,
             module.Namespace,
             module.TypeFqn,
-            module.DependsOn,
-            EncodeBool(module.IsCore),
+            EncodeNames(module.DependsOn),
             EncodeBool(module.HasConfigureServices),
             EncodeBool(module.HasMapEndpoints),
             EncodeBool(module.HasGetJsonTypeInfoResolver),
@@ -436,27 +473,63 @@ internal static class ElarionManifest {
 
     public static bool TryDecodeModule(string value, out Module? module) {
         module = null;
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count != 9)
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count != 8)
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null)
             return false;
-        if (!TryDecodeBool(fields[4], out var isCore) ||
-            !TryDecodeBool(fields[5], out var hasConfigureServices) ||
-            !TryDecodeBool(fields[6], out var hasMapEndpoints) ||
-            !TryDecodeBool(fields[7], out var hasGetJsonTypeInfoResolver) ||
-            !TryDecodeBool(fields[8], out var hasConfigureEndpointGroup))
+        if (!TryDecodeNames(fields[3], out var dependsOn) ||
+            !TryDecodeBool(fields[4], out var hasConfigureServices) ||
+            !TryDecodeBool(fields[5], out var hasMapEndpoints) ||
+            !TryDecodeBool(fields[6], out var hasGetJsonTypeInfoResolver) ||
+            !TryDecodeBool(fields[7], out var hasConfigureEndpointGroup))
             return false;
 
         module = new Module(
             fields[0]!,
             fields[1]!,
             fields[2]!,
-            fields[3],
-            isCore,
+            dependsOn,
             hasConfigureServices,
             hasMapEndpoints,
             hasGetJsonTypeInfoResolver,
             hasConfigureEndpointGroup);
+        return true;
+    }
+
+    public static string EncodeModulePart(ModulePart part) {
+        return ElarionManifestCodec.EncodeFields(part.ModuleName, part.RegistrarFqn, EncodeNames(part.DependsOn));
+    }
+
+    public static bool TryDecodeModulePart(string value, out ModulePart? part) {
+        part = null;
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count != 3)
+            return false;
+        if (fields[0] is null || fields[1] is null || !TryDecodeNames(fields[2], out var dependsOn))
+            return false;
+
+        part = new ModulePart(fields[0]!, fields[1]!, dependsOn);
+        return true;
+    }
+
+    // A list of module names, as one nested field list.
+    private static string EncodeNames(EquatableArray<string> names) {
+        return ElarionManifestCodec.EncodeFields(names.ToArray<string?>());
+    }
+
+    private static bool TryDecodeNames(string? value, out EquatableArray<string> names) {
+        names = EquatableArray<string>.Empty;
+        if (value is null || !ElarionManifestCodec.TryDecodeFields(value, out var fields))
+            return false;
+
+        var result = new List<string>(fields.Count);
+        foreach (var field in fields) {
+            if (field is null)
+                return false;
+
+            result.Add(field);
+        }
+
+        names = result.ToEquatableArray();
         return true;
     }
 
@@ -909,6 +982,7 @@ internal static class ElarionManifestReader {
         var variants = new List<ElarionManifest.Variant>();
         var settingContainers = new List<ElarionManifest.SettingContainer>();
         var featureFlags = new List<ElarionManifest.FeatureFlag>();
+        var moduleParts = new List<ElarionManifest.ModulePart>();
 
         var entries = AssemblyMetadataReader.ReadRawEntries(reference, ct);
 
@@ -941,17 +1015,18 @@ internal static class ElarionManifestReader {
         foreach (var (key, value) in entries)
             AddEntry(
                 key, value, modules, moduleEndpointHooks, httpEndpoints, rpcMethods, resourceFilters, permissions,
-                roles, variants, settingContainers, featureFlags);
+                roles, variants, settingContainers, featureFlags, moduleParts);
 
         return new ManifestReadResult(
             CreateData(
                 modules, moduleEndpointHooks, httpEndpoints, rpcMethods, resourceFilters, permissions, roles,
-                variants, settingContainers, featureFlags),
+                variants, settingContainers, featureFlags, moduleParts),
             null);
     }
 
     private static bool IsElarionManifestKey(string key) {
         return key is ElarionManifest.ModuleKey
+            or ElarionManifest.ModulePartKey
             or ElarionManifest.ModuleEndpointsKey
             or ElarionManifest.HttpEndpointKey
             or ElarionManifest.RpcMethodKey
@@ -980,12 +1055,13 @@ internal static class ElarionManifestReader {
         List<ElarionManifest.Role> roles,
         List<ElarionManifest.Variant> variants,
         List<ElarionManifest.SettingContainer> settingContainers,
-        List<ElarionManifest.FeatureFlag> featureFlags) {
+        List<ElarionManifest.FeatureFlag> featureFlags,
+        List<ElarionManifest.ModulePart> moduleParts) {
         return ElarionManifest.Data.Combine(
         [
             new ElarionManifest.Data(
                 modules, moduleEndpointHooks, httpEndpoints, rpcMethods, resourceFilters, permissions, roles,
-                variants, settingContainers, featureFlags)
+                variants, settingContainers, featureFlags, moduleParts)
         ]);
     }
 
@@ -1001,9 +1077,14 @@ internal static class ElarionManifestReader {
         List<ElarionManifest.Role> roles,
         List<ElarionManifest.Variant> variants,
         List<ElarionManifest.SettingContainer> settingContainers,
-        List<ElarionManifest.FeatureFlag> featureFlags) {
+        List<ElarionManifest.FeatureFlag> featureFlags,
+        List<ElarionManifest.ModulePart> moduleParts) {
         switch (key) {
             case ElarionManifest.SchemaKey:
+                break;
+            case ElarionManifest.ModulePartKey:
+                if (ElarionManifest.TryDecodeModulePart(value, out var part) && part is not null)
+                    moduleParts.Add(part);
                 break;
             case ElarionManifest.ModuleKey:
                 if (ElarionManifest.TryDecodeModule(value, out var moduleEntry) && moduleEntry is not null)

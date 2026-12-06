@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>TimeTracking sample — the Payroll module, in one assembly, which depends on TimeTracking only through its contract assembly.</Description>
+  </PropertyGroup>
+
+  <!-- Payroll references TimeTracking's contract and nothing else of it: the dependency is derived from the injected
+       ITimesheet, so the host orders TimeTracking first and refuses to start Payroll without it. -->
+  <ItemGroup>
+    <ProjectReference Include="..\TimeTracking.Contract\TimeTracking.Contract.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+</Project>

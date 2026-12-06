@@ -256,7 +256,7 @@ public sealed class MemberPermissionGeneratorTests {
         [assembly: GeneratePermissionCatalog]
 
         namespace Host.App {
-            [AppModule("App", Kind = AppModuleKind.Core)]
+            [AppModule("App")]
             public static class AppModule { }
 
             public enum RecordKind {

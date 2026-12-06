@@ -48,7 +48,7 @@ public sealed partial class HandlerRegistrationGenerator {
         EquatableArray<ModuleScanner.Module> modules) {
         ModuleScanner.Module? bestMatch = null;
         foreach (var module in modules) {
-            if (!ModuleScanner.IsInScope(handler.Namespace, module.Namespace))
+            if (!ModuleScanner.Contains(module, handler.Namespace))
                 continue;
 
             if (bestMatch is null || module.Namespace.Length > bestMatch.Namespace.Length)

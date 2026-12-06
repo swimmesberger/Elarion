@@ -17,6 +17,11 @@ internal static class ModuleProviders {
     /// every module-name-keyed emission (hint names, per-module extension methods) stays compilable; the
     /// duplicate itself is reported once, as ELMOD006, by the manifest generator that always runs alongside.
     /// </summary>
+    /// <remarks>
+    /// In a module part (<c>[assembly: ModulePart("Name")]</c>, ADR-0140) the result is the one module the assembly
+    /// belongs to, scoped to the whole compilation, so every category generator registers the part's content as the
+    /// module's; an <c>[AppModule]</c> declared beside it is reported (ELMOD015) and ignored.
+    /// </remarks>
     public static IncrementalValueProvider<EquatableArray<ModuleScanner.Module>> CollectModules(
         IncrementalGeneratorInitializationContext context) {
         return context.SyntaxProvider
@@ -27,12 +32,46 @@ internal static class ModuleProviders {
             .Where(static module => module is not null)
             .Select(static (module, _) => module!)
             .Collect()
-            .Select(static (modules, _) => ModuleScanner
-                .DeduplicateByName(
-                    modules.OrderBy(static m => m.Name, StringComparer.Ordinal),
-                    static m => m.Name,
-                    static m => m.MetadataName)
-                .ToEquatableArray());
+            .Combine(ModulePart(context))
+            .Select(static (source, _) => {
+                var (modules, part) = source;
+                if (part is not null)
+                    return new[] { part }.ToEquatableArray();
+
+                return ModuleScanner
+                    .DeduplicateByName(
+                        modules.OrderBy(static m => m.Name, StringComparer.Ordinal),
+                        static m => m.Name,
+                        static m => m.MetadataName)
+                    .ToEquatableArray();
+            });
+    }
+
+    /// <summary>
+    /// The module this assembly is a part of (<c>[assembly: ModulePart("Name")]</c>), as the synthetic module every
+    /// generator registers the part's content under, or <see langword="null"/> when the assembly is no part. A cheap,
+    /// compilation-fresh probe of the assembly attributes, projected to an equatable value.
+    /// </summary>
+    public static IncrementalValueProvider<ModuleScanner.Module?> ModulePart(
+        IncrementalGeneratorInitializationContext context) {
+        return context.CompilationProvider
+            .Select(static (compilation, _) =>
+                ModuleMembership.ReadAssemblyModule(compilation.Assembly) is { IsContracts: false } part
+                    ? part.Name
+                    : null)
+            .Combine(RootNamespace(context))
+            .Select(static (pair, _) =>
+                pair.Left is { } name ? ModuleScanner.CreatePart(name, pair.Right) : null);
+    }
+
+    /// <summary>
+    /// The module this assembly names with <c>[assembly: ModulePart]</c> or <c>[assembly: ModuleContracts]</c>, or
+    /// <see langword="null"/>.
+    /// </summary>
+    public static IncrementalValueProvider<ModuleMembership.AssemblyModule?> AssemblyModule(
+        IncrementalGeneratorInitializationContext context) {
+        return context.CompilationProvider
+            .Select(static (compilation, _) => ModuleMembership.ReadAssemblyModule(compilation.Assembly));
     }
 
     /// <summary>

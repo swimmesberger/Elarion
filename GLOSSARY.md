@@ -38,18 +38,34 @@ _Avoid_: middleware, filter chain, behaviors
 
 **Module**:
 An application boundary: an `[AppModule]` class at the root of a namespace that owns the handlers, services,
-jobs, consumers, actors and client-event topics declared under it. Everything in it is module-internal.
+jobs, consumers, actors and client-event topics under it in its assembly, together with its module parts and its
+module contract assembly. Everything in it is module-internal except its contracts.
 _Avoid_: bounded context, area, slice, plugin (as a name for the code unit)
 
-**Core module**:
-A module that is always enabled and initializes before feature modules; it holds a foundation capability
-other modules assume is present.
-_Avoid_: base module, system module, kernel module
+**Module part**:
+An assembly marked `[assembly: ModulePart("Name")]`: more of a module, in an assembly that does not declare it,
+whatever its namespace. Its registrations go with the module and behind the module's switch.
+_Avoid_: module extension, plugin, satellite assembly
 
-**Feature module**:
-A module that configuration can switch off; when it is off it disappears from registration, validation and
-every transport together.
-_Avoid_: optional module, plugin module
+**Module contract assembly**:
+An assembly marked `[assembly: ModuleContracts("Name")]` that references only `Elarion.Abstractions`: every type in
+it belongs to the module and is its export across assemblies, which other modules may inject.
+_Avoid_: contract package (which names its NuGet package), API assembly, abstractions assembly
+
+**Module dependency**:
+That one module needs another, derived from the types its types (and its parts' types) inject through constructors;
+it orders the modules and is never declared.
+_Avoid_: DependsOn, module reference
+
+**Switchable module**:
+A module the host names in `[assembly: SwitchableModules]`, which configuration can switch off with
+`Modules:{Name}:Enabled`; when it is off it disappears from registration, validation and every transport together.
+_Avoid_: feature module, optional module, plugin module
+
+**Foundation module**:
+A module the host keeps always on, holding a foundation capability other modules assume is present. Every module
+the host does not name switchable is always on.
+_Avoid_: core module, base module, system module, kernel module
 
 **Module contract**:
 The published `[ModuleContract]` interface through which one module calls another synchronously; the
@@ -72,8 +88,8 @@ _Avoid_: shared service, global service, module-less service
 
 **Platform capability**:
 A domain-blind mechanism the host offers to all modules through a port declared outside every module.
-Domain-aware behavior that is always on is a core module instead.
-_Avoid_: foundation capability (which is a core module), infrastructure service, cross-cutting service
+Domain-aware behavior that is always on is a foundation module instead.
+_Avoid_: foundation capability (which is a foundation module), infrastructure service, cross-cutting service
 
 **Host**:
 The executable that composes modules and packages, authenticates the caller and binds transports to a wire.

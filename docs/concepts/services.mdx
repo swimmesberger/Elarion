@@ -182,7 +182,7 @@ contract itself — only as the lifecycle forwarder.
 ## Module services vs. contract sets
 
 `[Service]` is deliberately **module-shaped**: registrations are aggregated per `[AppModule]` and
-invoked gated on `Modules:{Name}:Enabled`, so a feature module's services disappear with the module.
+invoked with the module, behind its switch, so a disabled module's services disappear with it.
 Both properties are wrong for a class of registrations module-less host assemblies have:
 **infrastructure seams** — N implementations of one contract composed into a routing or dispatch
 table at boot (protocol packet bindings, codec catalogs, pipeline stages). There is no module to own

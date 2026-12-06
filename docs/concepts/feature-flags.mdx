@@ -17,7 +17,8 @@ there is no provider precedence to reason about. See
 
 ## Handler gates vs. module flags
 
-- **Module flags** (`Modules:{Name}:Enabled`) are **compose-time**: a disabled feature module disappears
+- **Module flags** (`Modules:{Name}:Enabled`, for the modules the host names switchable) are **compose-time**: a
+  disabled module disappears
   entirely — its services, endpoints, operations, jobs, consumers, **and declared feature flags** are never
   registered. See [modules](/docs/concepts/modules).
 - **Feature gates** (`[FeatureGate]`) are **runtime**: the handler is always registered, but each call is

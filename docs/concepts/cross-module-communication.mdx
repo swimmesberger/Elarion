@@ -62,9 +62,14 @@ The recommended layout keeps each entity's `[EntityConfiguration]` in the shared
 no `[AppModule]`), so it is shareable too; an `[EntityConfiguration]` is flagged only when deliberately
 placed *inside* a module.
 
-Foundation (`Core`) modules are **no exception** — the analyzer reads only the module name, never its
-`Kind`, so a core module exports through a `[ModuleContract]` (or a platform port outside the modules) just
-like any other. Making "what a module exports to the outside world" explicit is the point, core included.
+Foundation modules are **no exception** — whether the host keeps a module always on does not change its boundary,
+so a foundation module exports through a `[ModuleContract]` (or a platform port outside the modules) just like any
+other. Making "what a module exports to the outside world" explicit is the point, foundation included.
+
+Across assemblies the export is the module's contract assembly: other modules may inject any type of an
+`[assembly: ModuleContracts("Name")]` assembly, and `ELMOD002` reports a type of the module's implementation
+assembly or of one of its parts. Once a module has a contract assembly, a public type in its implementation assembly
+or a part is reported too (`ELMOD011`); see [A module in several assemblies](/docs/concepts/modules#a-module-in-several-assemblies).
 
 ## Mental model: module-private namespaces
 
@@ -130,12 +135,12 @@ whole module, so the forwarder never builds a handler's pipeline until you invok
 
 ### What a contract's consumer must know
 
-- **Declare the dependency.** The implementation is registered with the module that owns the contract, so it is
-  gone when that feature module is disabled, and a consumer that injects it fails when it is resolved. Name the
-  owner in the consumer's `[AppModule(..., DependsOn = "Owner")]`; the analyzer reports an undeclared one as
-  `ELMOD008` (a Core module's contract needs none, Core modules are never disabled). `DependsOn` orders the modules
-  and documents the dependency; it does not switch the consumer off with its owner. Two modules that inject each
-  other's contracts name each other, a cycle the generator accepts and reports as `ELMOD009` (Info); see
+- **Injecting it is the dependency.** The implementation is registered with the module that owns the contract, so
+  it is gone when that module is switched off. A consumer that injects it through a constructor depends on the owner:
+  the generator derives that, initializes the owner first, and the host refuses to start when the consumer is on and
+  the owner off — it does not switch the consumer off with its owner. A dependency on a module the application does
+  not compose is a build error (`ELMOD012`). Two modules that inject each other's contracts form a cycle the
+  generator accepts and reports as `ELMOD009` (Info); see
   [Modules that depend on each other](/docs/concepts/modules#modules-that-depend-on-each-other).
 - **A contract that returns `IQueryable<T>` shares the caller's `DbContext`.** The query is composed by the caller
   and runs when the caller enumerates it, on the scoped `DbContext` the implementation was resolved with — the

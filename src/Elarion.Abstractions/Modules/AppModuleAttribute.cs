@@ -5,13 +5,18 @@ namespace Elarion.Abstractions.Modules;
 /// Source generators use this attribute to group handlers and validators, resolve module
 /// pipeline defaults, and emit host bootstrapping calls.
 /// <para>
+/// A type belongs to the module whose namespace contains it, inside the module's own assembly; a type of another
+/// assembly belongs to the module its assembly names with <see cref="ModulePartAttribute"/> or
+/// <see cref="ModuleContractsAttribute"/>. A module depends on every module whose types one of its types injects:
+/// the generators derive the dependencies, the bootstrapper orders the modules by them, and the host refuses to
+/// start when an enabled module depends on a disabled or missing one.
+/// </para>
+/// <para>
 /// A generated <c>{ModuleType}ElarionModuleServices.ConfigureDefaultServices(IServiceCollection)</c>
 /// sibling registers the module's discovered handlers, services, validators, scheduled jobs, and event
-/// consumers automatically. When the host opts into <c>[GenerateModuleBootstrapper]</c>, the bootstrapper
-/// calls it gated by <c>Modules:{Name}:Enabled</c>, so a disabled module registers none of them — there is
-/// no need to wire these by hand. <c>ConfigureServices</c> below is therefore reserved for additional,
-/// non-generated registrations (options binding, third-party libraries, manual decorators) and runs after
-/// the generated defaults.
+/// consumers automatically. <c>ConfigureServices</c> below is therefore reserved for registrations no attribute
+/// expresses (one instance under several service types, several implementations of one interface, a keyed
+/// service, a registration computed from configuration) and runs after the generated defaults.
 /// </para>
 /// <para>
 /// The annotated class may implement any of these static methods. All methods are optional
@@ -32,19 +37,14 @@ namespace Elarion.Abstractions.Modules;
 /// </list>
 /// </para>
 /// <para>
-/// Feature modules are enabled by default. Disable via configuration:
-/// <c>Modules:{Name}:Enabled = false</c>
-/// Core modules are always enabled and ignore feature flags.
+/// A module is always on unless the host names it in <see cref="SwitchableModulesAttribute"/>; only then does
+/// <c>Modules:{Name}:Enabled</c> switch it off.
 /// </para>
 /// </summary>
 /// <example>
 /// <code>
 /// [AppModule("Chat")]
 /// public static class ChatModule {
-///     public static void ConfigureServices(IServiceCollection services, IConfiguration config) {
-///         services.AddScoped&lt;IConversationService, ConversationService&gt;();
-///     }
-///
 ///     public static void MapEndpoints(IEndpointRouteBuilder endpoints) {
 ///         endpoints.MapPost("/chat/stream", HandleStreamAsync).RequireAuthorization();
 ///     }
@@ -54,21 +54,8 @@ namespace Elarion.Abstractions.Modules;
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class AppModuleAttribute(string name) : Attribute {
     /// <summary>
-    /// The unique module name. Used for feature-flag keys (<c>Modules:{Name}:Enabled</c>)
-    /// and logging.
+    /// The unique module name. Used for the switch key (<c>Modules:{Name}:Enabled</c>) of a switchable module, by
+    /// <see cref="ModulePartAttribute"/> and <see cref="ModuleContractsAttribute"/>, and for logging.
     /// </summary>
     public string Name { get; } = name;
-
-    /// <summary>
-    /// Determines whether the module is an optional feature or an always-enabled foundation module.
-    /// </summary>
-    public AppModuleKind Kind { get; init; } = AppModuleKind.Feature;
-
-    /// <summary>
-    /// Optional comma-separated list of module names this module depends on.
-    /// The generator topologically sorts modules so dependencies are initialized first; ties go to Core modules, then
-    /// to module names in ordinal order. Modules that depend on each other are placed together and ordered by that
-    /// tie-break (reported as ELMOD009); a name no module carries is ignored (ELMOD010).
-    /// </summary>
-    public string? DependsOn { get; init; }
 }

@@ -60,9 +60,12 @@
  ELMOD005   | Elarion.Modules                    | Warning  | [ModuleEndpoints] class declares no endpoint hook
  ELMOD006   | Elarion.Modules                    | Error    | Duplicate [AppModule] name
  ELMOD007   | Elarion.Modules                    | Warning  | Entity has more than one registered [ResourceFilter]
- ELMOD008   | Elarion.Modules                    | Warning  | A module injects another module's contract without declaring the dependency
- ELMOD009   | Elarion.Modules                    | Info     | Modules depend on each other through DependsOn
- ELMOD010   | Elarion.Modules                    | Warning  | DependsOn names an unknown module
+ ELMOD009   | Elarion.Modules                    | Info     | Modules depend on each other
+ ELMOD011   | Elarion.Modules                    | Warning  | A module's implementation assembly exports a type
+ ELMOD012   | Elarion.Modules                    | Error    | A module depends on a module the application does not compose
+ ELMOD013   | Elarion.Modules                    | Error    | A module part names a module the application does not compose
+ ELMOD014   | Elarion.Modules                    | Warning  | [SwitchableModules] names a module the application does not compose
+ ELMOD015   | Elarion.Modules                    | Error    | An assembly belongs to a module in more than one role
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module

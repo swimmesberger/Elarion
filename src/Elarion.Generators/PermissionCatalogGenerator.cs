@@ -248,25 +248,20 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
 
         var manifest = ElarionManifest.Data.Combine(manifests.Select(static r => r.Data));
 
-        // Modules to resolve against: this assembly's plus every referenced assembly's (from the manifest).
-        var moduleScopes = new List<(string Name, string Namespace)>();
-        foreach (var module in currentModules)
-            moduleScopes.Add((module.Name, module.Namespace));
-        foreach (var module in manifest.Modules)
-            moduleScopes.Add((module.ModuleName, module.Namespace));
-
-        // Every requirement (this assembly via syntax, referenced assemblies via manifest), resolved to its module.
+        // Every requirement (this assembly via syntax, referenced assemblies via manifest), resolved to its module
+        // inside the assembly that declares it (ADR-0140): namespaces never match across assemblies.
         var resolved = new List<ResolvedPermission>();
         foreach (var guard in permissions)
         foreach (var value in guard.Values)
             resolved.Add(new ResolvedPermission(
-                value.Resource, value.Verb, value.Permission, FindBestModule(guard.Namespace, moduleScopes)));
-        foreach (var permission in manifest.Permissions)
+                value.Resource, value.Verb, value.Permission, FindBestModule(guard.Namespace, currentModules)?.Name));
+        foreach (var result in manifests)
+        foreach (var permission in result.Data.Permissions)
             resolved.Add(new ResolvedPermission(
                 permission.Resource,
                 permission.Verb,
                 permission.Resource + PermissionDiscovery.Separator + permission.Verb,
-                FindBestModule(permission.Namespace, moduleScopes)));
+                result.Data.OwnerOf(permission.Namespace)));
 
         var roleSet = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var guard in roles)
@@ -420,23 +415,11 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         EquatableArray<ModuleScanner.Module> modules) {
         ModuleScanner.Module? best = null;
         foreach (var module in modules)
-            if (ModuleScanner.IsInScope(handlerNamespace, module.Namespace) &&
+            if (ModuleScanner.Contains(module, handlerNamespace) &&
                 (best is null || module.Namespace.Length > best.Namespace.Length))
                 best = module;
 
         return best;
-    }
-
-    private static string? FindBestModule(string handlerNamespace, List<(string Name, string Namespace)> modules) {
-        string? bestName = null;
-        var bestLength = -1;
-        foreach (var (name, ns) in modules)
-            if (ModuleScanner.IsInScope(handlerNamespace, ns) && ns.Length > bestLength) {
-                bestName = name;
-                bestLength = ns.Length;
-            }
-
-        return bestName;
     }
 
     private static string StringArrayLiteral(IEnumerable<string> values) {

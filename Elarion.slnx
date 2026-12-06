@@ -129,6 +129,12 @@
     <Project Path="samples/EdgeTelemetry/EdgeTelemetry.Tests/EdgeTelemetry.Tests.csproj"/>
     <Project Path="samples/LiveQuotes/LiveQuotes.Api/LiveQuotes.Api.csproj"/>
     <Project Path="samples/LiveQuotes/LiveQuotes.Tests/LiveQuotes.Tests.csproj"/>
+    <Project Path="samples/TimeTracking/TimeTracking.Contract/TimeTracking.Contract.csproj"/>
+    <Project Path="samples/TimeTracking/TimeTracking/TimeTracking.csproj"/>
+    <Project Path="samples/TimeTracking/TimeTracking.Csv/TimeTracking.Csv.csproj"/>
+    <Project Path="samples/TimeTracking/Payroll/Payroll.csproj"/>
+    <Project Path="samples/TimeTracking/TimeTracking.Api/TimeTracking.Api.csproj"/>
+    <Project Path="samples/TimeTracking/TimeTracking.Tests/TimeTracking.Tests.csproj"/>
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Elarion.Benchmarks/Elarion.Benchmarks.csproj"/>

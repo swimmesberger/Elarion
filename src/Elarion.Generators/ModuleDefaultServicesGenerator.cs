@@ -36,6 +36,7 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
 
     private static class TrackingNames {
         public const string Modules = "ModuleDefaultsModules";
+        public const string Part = "ModuleDefaultsPart";
     }
 
     /// <param name="Namespace">The module type's namespace, or empty for the global namespace.</param>
@@ -60,6 +61,19 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Modules);
 
         context.RegisterSourceOutput(modules, static (spc, module) => Emit(spc, module));
+
+        // A module part (ADR-0140) has no module type: its registrations hang off a generated type named after the
+        // module, in the assembly's root namespace, which the part's manifest entry names for the host bootstrapper.
+        var part = ModuleProviders.ModulePart(context)
+            .Select(static (module, _) => module is null
+                ? null
+                : new ModuleTarget(module.Namespace, module.TypeName, string.Empty, false))
+            .WithTrackingName(TrackingNames.Part);
+
+        context.RegisterSourceOutput(part, static (spc, module) => {
+            if (module is not null)
+                EmitSkeleton(spc, module);
+        });
     }
 
     private static ModuleTarget? CreateTarget(GeneratorAttributeSyntaxContext ctx) {

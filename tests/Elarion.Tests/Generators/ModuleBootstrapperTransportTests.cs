@@ -11,7 +11,7 @@ namespace Elarion.Tests.Generators;
 /// Tests the module-aware, feature-flag-gated transport mapping emitted by <see cref="AppModuleDiscoveryGenerator"/>:
 /// per-module <c>Map{Module}Http</c> / <c>Add{Module}Handlers</c> / <c>Get{Module}McpMetadata</c> methods, gated
 /// aggregates (<c>MapElarionEndpoints</c> / <c>RegisterHandlers</c> / <c>GetMcpMetadata</c>), per-handler transport
-/// flags on the single shared registry, and core modules always mapped. Handlers and modules live in referenced
+/// flags on the single shared registry, and modules the host does not name switchable always mapped. Handlers and modules live in referenced
 /// images and are consumed from generated Elarion manifest metadata.
 /// </summary>
 public sealed class ModuleBootstrapperTransportTests {
@@ -23,7 +23,7 @@ public sealed class ModuleBootstrapperTransportTests {
         using Elarion.Abstractions.Modules;
 
         namespace Sample.Billing {
-            [AppModule("Billing", Kind = AppModuleKind.Core)]
+            [AppModule("Billing")]
             public static class BillingModule { }
 
             [HttpEndpoint("invoices/{id}")]
@@ -174,7 +174,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Modules;
 
             namespace Sample.Payments {
-                [AppModule("Payments", Kind = AppModuleKind.Core)]
+                [AppModule("Payments")]
                 public static class PaymentsModule { }
 
                 [HttpEndpoint("payments")]
@@ -223,7 +223,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Modules;
 
             namespace Sample.Portal {
-                [AppModule("Portal", Kind = AppModuleKind.Core)]
+                [AppModule("Portal")]
                 public static class PortalModule { }
 
                 [HttpEndpoint("public/status")]
@@ -286,7 +286,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Modules;
 
             namespace Sample.Ledger {
-                [AppModule("Ledger", Kind = AppModuleKind.Core)]
+                [AppModule("Ledger")]
                 [ElarionAuthorizationDefaults]
                 public static class LedgerModule { }
 
@@ -325,7 +325,7 @@ public sealed class ModuleBootstrapperTransportTests {
             }
 
             namespace Sample.Open {
-                [AppModule("Open", Kind = AppModuleKind.Core)]
+                [AppModule("Open")]
                 public static class OpenModule { }
 
                 [Handler("open.ping")]
@@ -378,7 +378,7 @@ public sealed class ModuleBootstrapperTransportTests {
             [assembly: ElarionAuthorizationDefaults]
 
             namespace Host.App {
-                [AppModule("App", Kind = AppModuleKind.Core)]
+                [AppModule("App")]
                 public static class AppModule { }
 
                 [Handler("things.list")]
@@ -449,7 +449,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Modules;
 
             namespace Sample.Catalog {
-                [AppModule("Catalog", Kind = AppModuleKind.Core)]
+                [AppModule("Catalog")]
                 public static class CatalogModule { }
 
                 [HttpEndpoint("products")]
@@ -479,15 +479,15 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     [Fact]
-    public void Bootstrapper_GatesFeatureModulesButNotCore() {
+    public void Bootstrapper_GatesSwitchableModulesOnly() {
         var generated = RunGenerator(out _);
 
-        // Core module (Billing) is mapped unconditionally on every transport — never wrapped in IsModuleEnabled.
+        // An always-on module (Billing) is mapped unconditionally on every transport — never wrapped in IsModuleEnabled.
         generated.Should().Contain("        MapBillingHttp(__elarionEndpoints);");
         generated.Should().Contain("        AddBillingHandlers(dispatcher);");
         generated.Should().NotContain("if (IsModuleEnabled(configuration, \"Billing\"))");
 
-        // Feature module (Shipping) is gated by its feature flag on every transport.
+        // The switchable module (Shipping) is gated by its switch on every transport.
         generated.Should().Contain("if (IsModuleEnabled(configuration, \"Shipping\"))");
         generated.Should().Contain("MapShippingHttp(__elarionEndpoints);");
         generated.Should().Contain("AddShippingHandlers(dispatcher);");
@@ -587,7 +587,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Modules;
 
             namespace Sample.Files {
-                [AppModule("Files", Kind = AppModuleKind.Core)]
+                [AppModule("Files")]
                 public static class FilesModule { }
 
                 [HttpEndpoint("files/{id}")]
@@ -627,7 +627,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Modules;
 
             namespace Sample.Files {
-                [AppModule("Files", Kind = AppModuleKind.Core)]
+                [AppModule("Files")]
                 public static class FilesModule { }
 
                 [HttpEndpoint("files/{id}/content")]
@@ -665,7 +665,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Modules;
 
             namespace Sample.Clients {
-                [AppModule("Clients", Kind = AppModuleKind.Core)]
+                [AppModule("Clients")]
                 public static class ClientsModule { }
 
                 [HttpEndpoint("clients")]
@@ -707,7 +707,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Microsoft.AspNetCore.Builder;
 
             namespace Sample.Exports {
-                [AppModule("Exports", Kind = AppModuleKind.Core)]
+                [AppModule("Exports")]
                 public static class ExportsModule { }
 
                 [HttpEndpoint("exports/{id}")]
@@ -756,6 +756,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Microsoft.AspNetCore.Routing;
 
             [assembly: GenerateModuleBootstrapper]
+            [assembly: Elarion.Abstractions.Modules.SwitchableModules("Shipping")]
 
             namespace Host.Web {
                 [ModuleEndpoints("Shipping")]
@@ -793,7 +794,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Microsoft.AspNetCore.Routing;
 
             namespace Sample.Billing {
-                [AppModule("Billing", Kind = AppModuleKind.Core)]
+                [AppModule("Billing")]
                 public static class BillingModule {
                     public static IEndpointRouteBuilder ConfigureEndpointGroup(IEndpointRouteBuilder root) => root;
                 }
@@ -843,12 +844,12 @@ public sealed class ModuleBootstrapperTransportTests {
         // A web companion assembly publishes its [ModuleEndpoints] contributor through the manifest; the host
         // bootstrapper calls it without the companion being part of the host compilation.
         var module = EncodeFields(
-            "Manifest", "ManifestOnly", "global::ManifestOnly.ManifestModule", null, "0", "0", "0", "0", "0");
+            "Manifest", "ManifestOnly", "global::ManifestOnly.ManifestModule", "", "0", "0", "0", "0");
         var hooks = EncodeFields("Manifest", "global::ManifestOnly.ManifestWebEndpoints", "1", "0");
 
         var librarySource = $$"""
                               [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Schema", "2")]
-                              [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v1", "{{module}}")]
+                              [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v2", "{{module}}")]
                               [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.ModuleEndpoints.v1", "{{hooks}}")]
 
                               namespace ManifestOnly;
@@ -861,7 +862,7 @@ public sealed class ModuleBootstrapperTransportTests {
                               """;
 
         var libraryReference = CompileToImage(librarySource, "Sample.ManifestOnly");
-        var generated = RunGenerator([libraryReference], out var compilationWithGenerated);
+        var generated = RunGenerator(Host("Manifest"), [libraryReference], out var compilationWithGenerated);
 
         generated.Should().Contain("if (IsModuleEnabled(configuration, \"Manifest\"))");
         generated.Should().Contain("global::ManifestOnly.ManifestWebEndpoints.MapEndpoints(__elarionEndpoints);");
@@ -910,7 +911,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Microsoft.AspNetCore.Routing;
 
             namespace Sample.Billing {
-                [AppModule("Billing", Kind = AppModuleKind.Core)]
+                [AppModule("Billing")]
                 public static class BillingModule {
                     public static IEndpointRouteBuilder ConfigureEndpointGroup(IEndpointRouteBuilder root) => root;
                 }
@@ -940,9 +941,10 @@ public sealed class ModuleBootstrapperTransportTests {
             }
             """;
 
-        var generated = RunGenerator(modulesSource, out var compilationWithGenerated);
+        var generated = RunGenerator(
+            Host("Shipping"), [CompileToImage(modulesSource, "Sample.Modules")], out var compilationWithGenerated);
 
-        // The core module's generated routes are mapped onto the builder its hook returns, not the root.
+        // The always-on module's generated routes are mapped onto the builder its hook returns, not the root.
         generated.Should().Contain(
             "var BillingEndpoints = global::Sample.Billing.BillingModule.ConfigureEndpointGroup(__elarionEndpoints);");
         generated.Should().Contain("MapBillingHttp(BillingEndpoints);");
@@ -979,73 +981,6 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     [Fact]
-    public void Bootstrapper_PlacesADependsOnCycleAsOneUnitAndReportsIt() {
-        const string modulesSource =
-            """
-            using Elarion.Abstractions.Modules;
-
-            namespace Sample.Users { [AppModule("Users")] public static class UsersModule { } }
-            namespace Sample.Documents { [AppModule("Documents", DependsOn = "Emails, Users")] public static class DocumentsModule { } }
-            namespace Sample.Emails { [AppModule("Emails", DependsOn = "Documents")] public static class EmailsModule { } }
-            namespace Sample.Archive { [AppModule("Archive", DependsOn = "Emails")] public static class ArchiveModule { } }
-            namespace Sample.Zeta { [AppModule("Zeta")] public static class ZetaModule { } }
-            namespace Sample.Solo { [AppModule("Solo", DependsOn = "Solo")] public static class SoloModule { } }
-            """;
-
-        var run = RunGeneratorRun(HostSource, modulesSource);
-        var generated = run.GeneratedTrees.Single(tree => tree.FilePath.EndsWith("ElarionBootstrapper.g.cs",
-            StringComparison.Ordinal)).GetText(TestContext.Current.CancellationToken).ToString();
-
-        // The cycle comes after what it depends on (Users) and before what depends on it (Archive); its members are
-        // ordered by name. Before, the cycle and everything after it were appended by name: Archive first.
-        generated.Should().Contain(
-            "return new string[] { \"Solo\", \"Users\", \"Documents\", \"Emails\", \"Archive\", \"Zeta\" };");
-        var cycles = run.Diagnostics.Where(d => d.Id == "ELMOD009").ToArray();
-        cycles.Should().HaveCount(2).And.OnlyContain(d => d.Severity == DiagnosticSeverity.Info);
-        cycles.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).Should().Contain(m =>
-                m.Contains("'Documents', 'Emails'", StringComparison.Ordinal)
-                && m.Contains("Documents, Emails.", StringComparison.Ordinal))
-            .And.Contain(m => m.Contains("The modules 'Solo' ", StringComparison.Ordinal));
-        run.Diagnostics.Should().NotContain(d => d.Id == "ELMOD010");
-    }
-
-    [Fact]
-    public void Bootstrapper_IgnoresAndReportsAnUnknownDependsOnName() {
-        const string modulesSource =
-            """
-            using Elarion.Abstractions.Modules;
-
-            namespace Sample.Accounts { [AppModule("Accounts", DependsOn = "Billing")] public static class AccountsModule { } }
-            namespace Sample.Billing { [AppModule("Billing", DependsOn = "Ledgr")] public static class BillingModule { } }
-            namespace Sample.Zeta { [AppModule("Zeta")] public static class ZetaModule { } }
-            """;
-
-        var run = RunGeneratorRun(HostSource, modulesSource);
-        var generated = run.GeneratedTrees.Single(tree => tree.FilePath.EndsWith("ElarionBootstrapper.g.cs",
-            StringComparison.Ordinal)).GetText(TestContext.Current.CancellationToken).ToString();
-
-        // The typo orders nothing, so Billing still precedes its dependent; before, both were appended by name.
-        generated.Should().Contain("return new string[] { \"Billing\", \"Accounts\", \"Zeta\" };");
-        var unknown = run.Diagnostics.Should().ContainSingle(d => d.Id == "ELMOD010").Subject;
-        unknown.Severity.Should().Be(DiagnosticSeverity.Warning);
-        unknown.GetMessage(CultureInfo.InvariantCulture).Should().Contain("'Billing'").And.Contain("'Ledgr'");
-        run.Diagnostics.Should().NotContain(d => d.Id == "ELMOD009");
-    }
-
-    [Fact]
-    public void Bootstrapper_AcyclicDependsOn_ReportsNothing() {
-        var diagnostics = RunGeneratorDiagnostics(
-            """
-            using Elarion.Abstractions.Modules;
-
-            namespace Sample.Catalog { [AppModule("Catalog")] public static class CatalogModule { } }
-            namespace Sample.Billing { [AppModule("Billing", DependsOn = "Catalog,Catalog")] public static class BillingModule { } }
-            """);
-
-        diagnostics.Should().NotContain(d => d.Id == "ELMOD009" || d.Id == "ELMOD010");
-    }
-
-    [Fact]
     public void Bootstrapper_ConsumesReferencedAssemblyManifest() {
         var manifestReference = CompileToImage(ManifestOnlySource(), "Sample.ManifestOnly");
 
@@ -1068,9 +1003,9 @@ public sealed class ModuleBootstrapperTransportTests {
     public void Bootstrapper_RegistersResourceFiltersFromReferencedManifest_Gated() {
         var filterReference = CompileToImage(ResourceFilterLibSource(), "Sample.FilterLib");
 
-        var generated = RunGenerator([filterReference], out var compilationWithGenerated);
+        var generated = RunGenerator(Host("FilterLib"), [filterReference], out var compilationWithGenerated);
 
-        // The feature module's filters are registered through AddElarion, gated by the module flag.
+        // The switchable module's filters are registered through AddElarion, gated by the module flag.
         Slice(generated, "public static void AddElarion(")
             .Should().Contain("if (IsModuleEnabled(configuration, \"FilterLib\"))")
             .And.Contain("AddFilterLibResourceFilters(services);");
@@ -1092,7 +1027,7 @@ public sealed class ModuleBootstrapperTransportTests {
     [Fact]
     public void Bootstrapper_RegistersANonPublicReferencedResourceFilter_ThroughItsRegistrar() {
         var module = EncodeFields(
-            "FilterLib", "FilterLib", "global::FilterLib.FilterModule", null, "0", "0", "0", "0", "0");
+            "FilterLib", "FilterLib", "global::FilterLib.FilterModule", "", "0", "0", "0", "0");
         var owner = EncodeFields("global::FilterLib.ContactAccess", "global::FilterLib.Contact", "FilterLib", "0",
             "global::FilterLib.ContactAccessElarionRegistration");
         var library = $$"""
@@ -1102,7 +1037,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Identity;
 
             [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Schema", "2")]
-            [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v1", "{{module}}")]
+            [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v2", "{{module}}")]
             [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.ResourceFilter.v1", "{{owner}}")]
 
             namespace FilterLib;
@@ -1146,9 +1081,10 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.AspNetCore;
 
             [assembly: GenerateModuleBootstrapper]
+            [assembly: Elarion.Abstractions.Modules.SwitchableModules("Shipping")]
 
             namespace Host.App {
-                [AppModule("App", Kind = AppModuleKind.Core)]
+                [AppModule("App")]
                 public static class AppModule { }
 
                 [HttpEndpoint("things/{id}")]
@@ -1235,7 +1171,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
                 public sealed class AppPipelineAttribute : Attribute;
 
-                [AppModule("App", Kind = AppModuleKind.Core)]
+                [AppModule("App")]
                 [ProducesError(ErrorKind.BusinessRule)]
                 public static class AppModule { }
 
@@ -1316,8 +1252,10 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     [Fact]
-    public void Bootstrapper_MergesHostCompilationHandlersWithReferencedManifests() {
-        // Two-project layout with extra handlers in the host itself: both sources contribute to the maps.
+    public void Bootstrapper_DoesNotMatchAHostHandlerToAReferencedModuleByNamespace() {
+        // Two-project layout with an extra handler in the host itself, under the namespace of a module of a referenced
+        // assembly. Namespaces never match across assemblies (ADR-0140): the handler belongs to no module, so it is
+        // reported and registered ungated rather than joining Billing.
         const string hostSource =
             """
             using System.Threading;
@@ -1326,6 +1264,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.AspNetCore;
 
             [assembly: GenerateModuleBootstrapper]
+            [assembly: Elarion.Abstractions.Modules.SwitchableModules("Shipping")]
 
             namespace Sample.Billing.Extras {
                 [Handler("invoices.export")]
@@ -1341,10 +1280,13 @@ public sealed class ModuleBootstrapperTransportTests {
         var modulesReference = CompileToImage(ModulesSource, "Sample.Modules");
         var generated = RunGenerator(hostSource, [modulesReference], out var compilationWithGenerated);
 
-        // The host-declared handler lands in the referenced [AppModule]'s bucket by namespace prefix.
         var handlers = Slice(generated, "HandlerDispatcher AddBillingHandlers(");
-        handlers.Should().Contain("\"invoices.export\"");
+        handlers.Should().NotContain("\"invoices.export\"");
         handlers.Should().Contain("\"invoices.get\"");
+        Slice(generated, "public static global::Elarion.Abstractions.Dispatch.HandlerDispatcher RegisterHandlers(")
+            .Should().Contain("Unmatched_");
+        RunGeneratorRunWithReferences(hostSource, [modulesReference]).Diagnostics
+            .Should().Contain(d => d.Id == "ELRPC001" && d.GetMessage(CultureInfo.InvariantCulture).Contains("invoices.export"));
 
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -1387,7 +1329,7 @@ public sealed class ModuleBootstrapperTransportTests {
             [assembly: GenerateModuleBootstrapper]
 
             namespace Host.App {
-                [AppModule("App", Kind = AppModuleKind.Core)]
+                [AppModule("App")]
                 public static class AppModule { }
 
                 [Handler("things.get")]
@@ -1489,6 +1431,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.AspNetCore;
 
             [assembly: GenerateModuleBootstrapper]
+            [assembly: Elarion.Abstractions.Modules.SwitchableModules("Contacts")]
 
             namespace Host.Contacts {
                 [AppModule("Contacts")]
@@ -1544,7 +1487,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Billing")]
                 public static class BillingModule { }
 
-                [AppModule("Core", Kind = AppModuleKind.Core)]
+                [AppModule("Core")]
                 public static class CoreModule { }
             }
             """,
@@ -1617,7 +1560,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Modules;
 
             namespace Sample.Dup {
-                [AppModule("Dup", Kind = AppModuleKind.Core)]
+                [AppModule("Dup")]
                 public static class DupModule { }
 
                 [Handler("dup.op")]
@@ -1651,7 +1594,7 @@ public sealed class ModuleBootstrapperTransportTests {
         using Elarion.Abstractions.Modules;
 
         namespace Sample.Inv {
-            [AppModule("Invoices", Kind = AppModuleKind.Core)]
+            [AppModule("Invoices")]
             public static class InvoicesModule { }
 
             public sealed record R(string V);
@@ -1701,7 +1644,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Modules;
 
             namespace Sample.Catalog {
-                [AppModule("Catalog", Kind = AppModuleKind.Core)]
+                [AppModule("Catalog")]
                 public static class CatalogModule { }
 
                 [Handler]
@@ -1805,8 +1748,17 @@ public sealed class ModuleBootstrapperTransportTests {
         return source[braceStart..];
     }
 
+    // The shared modules (Billing and Shipping) composed by a host that names Shipping switchable: Billing is always
+    // on, Shipping is gated by Modules:Shipping:Enabled.
     private static string RunGenerator(out Compilation compilationWithGenerated) {
-        return RunGenerator(ModulesSource, out compilationWithGenerated);
+        return RunGenerator(
+            Host("Shipping"), [CompileToImage(ModulesSource, "Sample.Modules")], out compilationWithGenerated);
+    }
+
+    // The default host, naming the given modules in [assembly: SwitchableModules].
+    private static string Host(params string[] switchable) {
+        return HostSource + "\n[assembly: Elarion.Abstractions.Modules.SwitchableModules("
+               + string.Join(", ", switchable.Select(static name => "\"" + name + "\"")) + ")]\n";
     }
 
     private static string RunGenerator(string modulesSource, out Compilation compilationWithGenerated) {
@@ -1859,8 +1811,7 @@ public sealed class ModuleBootstrapperTransportTests {
             "Manifest",
             "ManifestOnly",
             "global::ManifestOnly.ManifestModule",
-            null,
-            "0",
+            "",
             "0",
             "0",
             "0",
@@ -1925,7 +1876,7 @@ public sealed class ModuleBootstrapperTransportTests {
                  using Elarion.Abstractions;
 
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Schema", "2")]
-                 [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v1", "{{module}}")]
+                 [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v2", "{{module}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.HttpEndpoint.v2", "{{http}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.RpcMethod.v2", "{{rpc}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.RpcMethod.v2", "{{errorsRpc}}")]
@@ -1951,9 +1902,8 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     private static string ResourceFilterLibSource() {
-        // A feature module (IsCore = 0) so its filter registration is gated by the module flag.
         var module = EncodeFields(
-            "FilterLib", "FilterLib", "global::FilterLib.FilterModule", null, "0", "0", "0", "0", "0");
+            "FilterLib", "FilterLib", "global::FilterLib.FilterModule", "", "0", "0", "0", "0");
         var owner = EncodeFields(
             "global::FilterLib.ContactAccess", "global::FilterLib.Contact", "FilterLib", "0");
         var shared = EncodeFields(
@@ -1967,7 +1917,7 @@ public sealed class ModuleBootstrapperTransportTests {
                  using Elarion.Authorization.EntityFrameworkCore;
 
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Schema", "2")]
-                 [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v1", "{{module}}")]
+                 [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v2", "{{module}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.ResourceFilter.v1", "{{owner}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.ResourceFilter.v1", "{{shared}}")]
 

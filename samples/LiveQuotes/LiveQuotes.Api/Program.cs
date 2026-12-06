@@ -30,7 +30,7 @@ builder.Services.AddElarionCurrentUser(options => options.UserIdClaimType = "sub
 builder.Services.AddElarionInstanceAddress();
 
 // Compose the Market module: its actors, the generated market.quoteChanged topic, the feed hosted
-// service, and the /quotes handlers — all gated by Modules:Market:Enabled. On a multi-node deployment
+// service, and the /quotes handlers — all gated by Modules:Market:Enabled (the host names Market switchable in ElarionAssembly.cs). On a multi-node deployment
 // this switch IS the placement: enable the module on the worker, disable it on web nodes, and route
 // /quotes/* + /events to the worker at the ingress.
 builder.Services.AddElarion(builder.Configuration);

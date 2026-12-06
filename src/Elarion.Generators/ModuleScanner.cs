@@ -69,15 +69,58 @@ internal static class ModuleScanner {
     }
 
     /// <param name="Name">The module name from the <c>[AppModule]</c> attribute.</param>
-    /// <param name="Namespace">The module type's containing namespace (empty for the global namespace).</param>
-    /// <param name="TypeName">The module type's simple name.</param>
+    /// <param name="Namespace">
+    /// The module type's containing namespace (empty for the global namespace). For a module part, the assembly's root
+    /// namespace, which only places the generated registrations; the part's scope is the whole assembly.
+    /// </param>
+    /// <param name="TypeName">
+    /// The module type's simple name. For a module part, a generated name (<see cref="PartTypeName"/>) whose
+    /// <c>ElarionModuleServices</c> sibling the host bootstrapper calls.
+    /// </param>
     /// <param name="MetadataName">
     /// The CLR metadata name (namespace-qualified, nested types joined with <c>+</c>, arity suffixes kept), so a
     /// later pipeline stage can re-resolve the module type from the current compilation via
     /// <c>IAssemblySymbol.GetTypeByMetadataName</c> without carrying the symbol through the (value-equatable)
-    /// incremental model.
+    /// incremental model. Empty for a module part, which has no module type.
     /// </param>
-    public sealed record Module(string Name, string Namespace, string TypeName, string MetadataName);
+    /// <param name="IsPart">
+    /// The assembly is a part of the named module (<c>[assembly: ModulePart]</c>, ADR-0140): every type of the
+    /// compilation belongs to it, whatever its namespace.
+    /// </param>
+    public sealed record Module(string Name, string Namespace, string TypeName, string MetadataName, bool IsPart = false);
+
+    /// <summary>
+    /// The generated type name of a module part (<c>[assembly: ModulePart("Name")]</c>): the sanitized module name plus
+    /// <c>ModulePart</c>, so its registration sibling is <c>{Root}.{Name}ModulePartElarionModuleServices</c>.
+    /// </summary>
+    public static string PartTypeName(string moduleName) {
+        var sb = new System.Text.StringBuilder(moduleName.Length + 10);
+        foreach (var ch in moduleName)
+            sb.Append(char.IsLetterOrDigit(ch) || ch == '_' ? ch : '_');
+        if (sb.Length == 0 || char.IsDigit(sb[0]))
+            sb.Insert(0, '_');
+        return sb + "ModulePart";
+    }
+
+    /// <summary>Creates the module a part assembly belongs to, scoped to the whole compilation.</summary>
+    public static Module CreatePart(string moduleName, string rootNamespace) {
+        return new Module(moduleName, rootNamespace, PartTypeName(moduleName), string.Empty, true);
+    }
+
+    /// <summary>
+    /// Re-resolves the module type from the current compilation, to read the attributes declared on it. A module part
+    /// has no module type, so it resolves to <see langword="null"/>.
+    /// </summary>
+    public static INamedTypeSymbol? ResolveType(Compilation compilation, Module module) {
+        return module.IsPart || module.MetadataName.Length == 0
+            ? null
+            : compilation.Assembly.GetTypeByMetadataName(module.MetadataName);
+    }
+
+    /// <summary>Whether <paramref name="module"/> contains a type of <paramref name="candidateNamespace"/>.</summary>
+    public static bool Contains(Module module, string candidateNamespace) {
+        return module.IsPart || IsInScope(candidateNamespace, module.Namespace);
+    }
 
     /// <summary>
     /// Builds the <c>GetTypeByMetadataName</c>-compatible name for a source-declared type: namespace-qualified,
@@ -97,7 +140,7 @@ internal static class ModuleScanner {
     public static Module? FindBest(string handlerNamespace, IReadOnlyList<Module> modules) {
         Module? best = null;
         foreach (var module in modules) {
-            if (!IsInScope(handlerNamespace, module.Namespace))
+            if (!Contains(module, handlerNamespace))
                 continue;
             if (best is null || module.Namespace.Length > best.Namespace.Length)
                 best = module;

@@ -8,10 +8,11 @@ namespace Elarion.Tests.Generators;
 
 public sealed class AppModuleDiscoveryGeneratorTests {
     [Fact]
-    public void GenerateBootstrapper_CoreModule_IsAlwaysEnabledAndOrderedBeforeFeatures() {
+    public void GenerateBootstrapper_GatesOnlySwitchableModules_AndOrdersByDerivedDependencies() {
         const string source =
             """
             [assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
+            [assembly: Elarion.Abstractions.Modules.SwitchableModules("AiAgent")]
 
             namespace Elarion.AspNetCore {
                 [System.AttributeUsage(System.AttributeTargets.Assembly)]
@@ -19,28 +20,10 @@ public sealed class AppModuleDiscoveryGeneratorTests {
             }
 
             namespace Elarion.Abstractions.Modules {
-                public enum AppModuleKind {
-                    Feature = 0,
-                    Core = 1,
-                }
-
                 [System.AttributeUsage(System.AttributeTargets.Class)]
                 public sealed class AppModuleAttribute(string name) : System.Attribute {
                     public string Name { get; } = name;
-                    public AppModuleKind Kind { get; init; } = AppModuleKind.Feature;
-                    public string? DependsOn { get; init; }
                 }
-
-            }
-
-            namespace Microsoft.Extensions.Configuration {
-                public interface IConfiguration {
-                    string? this[string key] { get; set; }
-                }
-            }
-
-            namespace Microsoft.Extensions.DependencyInjection {
-                public interface IServiceCollection;
             }
 
             namespace Elarion {
@@ -76,11 +59,13 @@ public sealed class AppModuleDiscoveryGeneratorTests {
             }
 
             namespace Sample.Modules.Core {
-                [Elarion.Abstractions.Modules.AppModule("Core", Kind = Elarion.Abstractions.Modules.AppModuleKind.Core)]
+                [Elarion.Abstractions.Modules.AppModule("Core")]
                 public static class CoreModule {
                     public static void ConfigureServices(object services, object configuration) {
                     }
                 }
+
+                public interface IClock;
             }
 
             namespace Sample.Modules.AiAgent {
@@ -91,6 +76,12 @@ public sealed class AppModuleDiscoveryGeneratorTests {
 
                     public static void MapEndpoints(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints) {
                     }
+                }
+
+                // Injecting Core's type makes AiAgent depend on Core, so Core initializes first although "AiAgent"
+                // sorts before it.
+                public sealed class Agent(Sample.Modules.Core.IClock clock) {
+                    public Sample.Modules.Core.IClock Clock { get; } = clock;
                 }
             }
             """;
@@ -114,10 +105,20 @@ public sealed class AppModuleDiscoveryGeneratorTests {
         generated.Should()
             .Contain("global::Sample.Modules.Core.CoreModule.ConfigureServices(services, configuration);");
         generated.Should().Contain("if (IsModuleEnabled(configuration, \"AiAgent\"))");
+        generated.Should().NotContain("if (IsModuleEnabled(configuration, \"Core\"))");
         generated.Should().Contain("global::Sample.Modules.AiAgent.AiAgentModule.MapEndpoints(__elarionEndpoints);");
         generated.Should().Contain("\"Core\" => true,");
-        generated.Should().NotContain("Modules:Core:Enabled");
+        generated.Should().Contain(
+            "\"AiAgent\" => global::Elarion.Modules.ModuleSwitches.IsEnabled(configuration, \"AiAgent\"),");
+        generated.Should().Contain("_ => false,");
         generated.Should().Contain("return new string[] { \"Core\", \"AiAgent\" };");
+
+        // The start check runs first, against the composition: which module is switchable and what each depends on.
+        generated.Should().Contain(
+            "global::Elarion.Modules.ModuleSwitches.EnsureStartable(configuration, __elarionModuleSwitches);");
+        generated.Should().Contain("new global::Elarion.Modules.ModuleSwitch { Name = \"Core\" },");
+        generated.Should().Contain(
+            "new global::Elarion.Modules.ModuleSwitch { Name = \"AiAgent\", IsSwitchable = true, DependsOn = new string[] { \"Core\" } },");
 
         generated.IndexOf(
                 "global::Sample.Modules.Core.CoreModule.ConfigureServices",
@@ -127,7 +128,7 @@ public sealed class AppModuleDiscoveryGeneratorTests {
                 "global::Sample.Modules.AiAgent.AiAgentModule.ConfigureServices",
                 StringComparison.Ordinal));
 
-        // Generated defaults are wired unconditionally for core modules and gated for feature modules,
+        // Generated defaults are wired unconditionally for always-on modules and gated for switchable ones,
         // and always before the module's optional hand-written ConfigureServices.
         generated.Should().Contain(
             "global::Sample.Modules.Core.CoreModuleElarionModuleServices.ConfigureDefaultServices(services);");

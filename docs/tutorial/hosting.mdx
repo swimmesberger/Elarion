@@ -16,15 +16,19 @@ endpoints, and telemetry. None of this leaks back into the modules.
 One partial class tells the generator to emit the cross-module wiring **in the host assembly**.
 
 ```csharp title="src/Billing.Api/ElarionAssembly.cs"
+using Elarion.Abstractions.Modules;
 using Elarion.AspNetCore;
 
 [assembly: GenerateModuleBootstrapper]
+[assembly: SwitchableModules("Clients", "Invoicing")]
 ```
 
 `ElarionBootstrapper` gains `AddElarion`, `MapElarionEndpoints`, `RegisterHandlers` (the single
 transport-neutral registry feeding both JSON-RPC and MCP), `GetMcpMetadata` (MCP), and
-`GetAllJsonTypeInfoResolvers`. Every transport is **feature-flag-gated per module**, so a disabled
-module disappears from all of them at once.
+`GetAllJsonTypeInfoResolvers`. `SwitchableModules` names the modules configuration may switch off; Core stays
+always on. Every transport is **gated per switchable module**, so a disabled module disappears from all of them at
+once, and `AddElarion` refuses to start when configuration switches off Core, or a module another enabled module
+depends on.
 
 The project layout is your choice: the bootstrapper discovers handlers both from referenced module
 assemblies and from the host compilation itself, so a single-project app wires identically. This

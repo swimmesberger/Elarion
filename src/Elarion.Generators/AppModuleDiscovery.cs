@@ -20,20 +20,12 @@ internal static class AppModuleDiscovery {
             if (attr.ConstructorArguments.Length == 0 || attr.ConstructorArguments[0].Value is not string moduleName)
                 continue;
 
-            string? dependsOn = null;
-            var isCore = false;
-            foreach (var named in attr.NamedArguments)
-                if (named.Key == "DependsOn" && named.Value.Value is string deps)
-                    dependsOn = deps;
-                else if (named.Key == "Kind")
-                    isCore = IsCoreModuleKind(named.Value);
-
+            // The dependencies are derived from the types the module's types inject (ADR-0140), in a later stage.
             return new ElarionManifest.Module(
                 moduleName,
                 type.ContainingNamespace?.ToDisplayString() ?? string.Empty,
                 type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                dependsOn,
-                isCore,
+                EquatableArray<string>.Empty,
                 HasStaticMethod(type, "ConfigureServices", 2),
                 HasStaticMethod(type, "MapEndpoints", 1),
                 HasStaticMethod(type, "GetJsonTypeInfoResolver", 0),
@@ -76,17 +68,6 @@ internal static class AppModuleDiscovery {
     public static bool HasStaticMethod(INamedTypeSymbol type, string name, int paramCount) {
         foreach (var member in type.GetMembers(name))
             if (member is IMethodSymbol { IsStatic: true } method && method.Parameters.Length == paramCount)
-                return true;
-
-        return false;
-    }
-
-    private static bool IsCoreModuleKind(TypedConstant value) {
-        if (value.Type is not INamedTypeSymbol enumType)
-            return false;
-
-        foreach (var member in enumType.GetMembers("Core"))
-            if (member is IFieldSymbol { HasConstantValue: true } field && Equals(field.ConstantValue, value.Value))
                 return true;
 
         return false;

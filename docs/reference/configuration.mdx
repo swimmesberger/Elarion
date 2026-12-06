@@ -8,7 +8,7 @@ optional with sensible defaults.
 
 ## Modules
 
-Feature modules are enabled by default. Disable one by name:
+A module the host names in `[assembly: SwitchableModules]` is enabled by default. Disable one by name:
 
 ```json
 {
@@ -20,7 +20,7 @@ Feature modules are enabled by default. Disable one by name:
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `Modules:{Name}:Enabled` | `true` | Disables a feature module's handlers, endpoints, JSON metadata, and scheduled jobs. Ignored for core modules. |
+| `Modules:{Name}:Enabled` | `true` | Disables a module the host names in `[assembly: SwitchableModules]`: its services, its parts' registrations, handlers, endpoints, JSON metadata, and scheduled jobs; its migrations still run. `false` for any other module refuses start, and so does disabling a module an enabled module depends on. |
 
 See [Modules](/docs/concepts/modules).
 

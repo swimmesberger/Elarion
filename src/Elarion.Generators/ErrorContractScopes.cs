@@ -48,7 +48,7 @@ internal sealed class ErrorContractScopes {
             StringComparer.Ordinal);
         foreach (var module in modules) {
             ct.ThrowIfCancellationRequested();
-            if (compilation.Assembly.GetTypeByMetadataName(module.MetadataName) is not { } moduleSymbol)
+            if (ModuleScanner.ResolveType(compilation, module) is not { } moduleSymbol)
                 continue;
 
             var location = moduleSymbol.Locations.FirstOrDefault();

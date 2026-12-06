@@ -146,9 +146,9 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         AttributeData? selected = null;
         var best = -1;
         foreach (var module in modules) {
-            if (!ModuleScanner.IsInScope(type.ContainingNamespace.ToDisplayString(), module.Namespace) ||
+            if (!ModuleScanner.Contains(module, type.ContainingNamespace.ToDisplayString()) ||
                 module.Namespace.Length <= best) continue;
-            if (compilation.Assembly.GetTypeByMetadataName(module.MetadataName) is { } symbol) {
+            if (ModuleScanner.ResolveType(compilation, module) is { } symbol) {
                 var found = symbol.GetAttributes()
                     .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, attribute));
                 if (found is not null) {
@@ -198,9 +198,9 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         int? selected = null;
         var best = -1;
         foreach (var module in modules) {
-            if (!ModuleScanner.IsInScope(type.ContainingNamespace.ToDisplayString(), module.Namespace) ||
+            if (!ModuleScanner.Contains(module, type.ContainingNamespace.ToDisplayString()) ||
                 module.Namespace.Length <= best) continue;
-            if (compilation.Assembly.GetTypeByMetadataName(module.MetadataName) is { } symbol &&
+            if (ModuleScanner.ResolveType(compilation, module) is { } symbol &&
                 ReadTelemetryMode(symbol.GetAttributes(), attribute) is { } moduleMode) {
                 selected = moduleMode;
                 best = module.Namespace.Length;
@@ -253,7 +253,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         if (decoratorList is null) return result;
         foreach (var module in modules) {
             ct.ThrowIfCancellationRequested();
-            if (compilation.Assembly.GetTypeByMetadataName(module.MetadataName) is not { } type) continue;
+            if (ModuleScanner.ResolveType(compilation, module) is not { } type) continue;
             var attr = FindPipelineDecoratorList(type.GetAttributes(), decoratorList);
             if (attr is not null) result.Add((module.Namespace, attr));
         }

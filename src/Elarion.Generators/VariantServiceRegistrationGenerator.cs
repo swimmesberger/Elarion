@@ -374,7 +374,7 @@ public sealed class VariantServiceRegistrationGenerator : IIncrementalGenerator 
         foreach (var group in groups) {
             ModuleScanner.Module? best = null;
             foreach (var module in modules) {
-                if (!ModuleScanner.IsInScope(group.Namespace, module.Namespace) ||
+                if (!ModuleScanner.Contains(module, group.Namespace) ||
                     (best is not null && module.Namespace.Length <= best.Namespace.Length))
                     continue;
 

@@ -89,9 +89,10 @@ manifest metadata for those generated types. Hosts still read `[AppModule]` decl
 directly because source generators cannot consume another generator's same-compilation output.
 
 A host wires every transport through `[GenerateModuleBootstrapper]`, which emits **module-scoped,
-feature-flag-gated** mapping: `MapElarionEndpoints` and `RegisterHandlers` map each enabled module's
+gated** mapping: `MapElarionEndpoints` and `RegisterHandlers` map each enabled module's
 generated `[HttpEndpoint]` routes and its `[Handler]` operations into the dispatcher bus respectively
-(core modules always; feature modules gated by `Modules:{Name}:Enabled`). `RegisterHandlers` builds the
+(always-on modules always; the modules the host names in `[assembly: SwitchableModules]` gated by
+`Modules:{Name}:Enabled`). `RegisterHandlers` builds the
 one operation registry that both the JSON-RPC and MCP adapters resolve, each serving only the operations
 flagged for its surface. A handler picks its dispatcher surfaces with `[Handler(Transports = ...)]`. Modules
 are the only path — a host with no modules declares a single core `[AppModule]` (which maps unconditionally). See

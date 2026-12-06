@@ -65,11 +65,11 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
 
     private static readonly string[] ReservedRootNames = ["All", "Names", "ElarionFeatureFlags"];
 
-    private sealed record ModuleScope(string Name, string Namespace);
+    /// <summary>A flag of a referenced assembly and the module it belongs to there (empty for none), resolved inside
+    /// that assembly (ADR-0140): namespaces never match across assemblies.</summary>
+    private sealed record ReferencedFlag(ElarionManifest.FeatureFlag Flag, string Module);
 
-    private sealed record ReferenceData(
-        EquatableArray<ElarionManifest.FeatureFlag> Flags,
-        EquatableArray<ModuleScope> Modules);
+    private sealed record ReferenceData(EquatableArray<ReferencedFlag> Flags);
 
     private static class TrackingNames {
         public const string Code = "FeatureFlagCodeDeclarations";
@@ -121,13 +121,12 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
         var references = context.MetadataReferencesProvider
             .Select(static (reference, ct) => ElarionManifestReader.Read(reference, ct))
             .Collect()
-            .Select(static (results, _) => {
-                var manifest = ElarionManifest.Data.Combine(results.Select(static r => r.Data));
-                return new ReferenceData(
-                    manifest.FeatureFlags.ToEquatableArray(),
-                    manifest.Modules.Select(static m => new ModuleScope(m.ModuleName, m.Namespace))
-                        .ToEquatableArray());
-            })
+            .Select(static (results, _) => new ReferenceData(results
+                .SelectMany(static r => r.Data.FeatureFlags.Select(flag =>
+                    new ReferencedFlag(flag, r.Data.OwnerOf(flag.Namespace) ?? string.Empty)))
+                .OrderBy(static f => f.Flag.Name, StringComparer.Ordinal)
+                .ThenBy(static f => f.Flag.Namespace, StringComparer.Ordinal)
+                .ToEquatableArray()))
             .WithTrackingName(TrackingNames.References);
 
         var modules = ModuleProviders.CollectModules(context);
@@ -182,12 +181,13 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
         foreach (var declaration in local.Where(static d => d.HasValidName))
             candidates.Add(new FlagEntry(
                 declaration.Name, declaration.Namespace, declaration.Description, declaration.ExposeToClient,
-                declaration.IsCode, Display(declaration.TypeFqn), declaration));
+                declaration.IsCode, Display(declaration.TypeFqn), declaration,
+                ModuleScanner.FindBest(declaration.Namespace, localModules)?.Name));
 
-        foreach (var flag in references.Flags)
+        foreach (var (flag, module) in references.Flags)
             candidates.Add(new FlagEntry(
                 flag.Name, flag.Namespace, flag.Description, flag.ExposeToClient, flag.IsCode,
-                $"namespace '{flag.Namespace}' of a referenced assembly", null));
+                $"namespace '{flag.Namespace}' of a referenced assembly", null, module.Length == 0 ? null : module));
 
         var duplicateNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var group in candidates.GroupBy(static c => c.Name, StringComparer.Ordinal)) {
@@ -209,11 +209,6 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
                     DuplicateFlag, entry.Local!.Location, group.Key, entry.Source, other.Source).ToDiagnostic());
             }
         }
-
-        var moduleScopes = new List<ModuleScope>();
-        foreach (var module in localModules) moduleScopes.Add(new ModuleScope(module.Name, module.Namespace));
-        var localModuleCount = moduleScopes.Count;
-        foreach (var module in references.Modules) moduleScopes.Add(module);
 
         // ELFLAG004: only a module of this assembly can register the flag (the registration is a hook on that
         // module's generated services class), so the flag's namespace must fall under one of them.
@@ -253,7 +248,7 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
             .ToList();
         if (unique.Count == 0) return;
 
-        EmitRegistry(spc, unique, moduleScopes, rootNamespace);
+        EmitRegistry(spc, unique, rootNamespace);
     }
 
     private sealed record FlagEntry(
@@ -263,7 +258,8 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
         bool ExposeToClient,
         bool IsCode,
         string Source,
-        FeatureFlagDiscovery.Declaration? Local);
+        FeatureFlagDiscovery.Declaration? Local,
+        string? Module);
 
     private static void EmitModuleRegistration(
         SourceProductionContext spc, ModuleScanner.Module module, List<FlagEntry> entries) {
@@ -284,7 +280,7 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
     }
 
     private static void EmitRegistry(
-        SourceProductionContext spc, List<FlagEntry> flags, List<ModuleScope> moduleScopes, string rootNamespace) {
+        SourceProductionContext spc, List<FlagEntry> flags, string rootNamespace) {
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
         sb.AppendLine("// Source: Elarion.Generators.FeatureFlagGenerator");
@@ -340,13 +336,10 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
         sb.AppendLine($"    public static global::System.Collections.Generic.IReadOnlyList<{DescriptorFqn}> All {{ get; }} = new {DescriptorFqn}[]");
         sb.AppendLine("    {");
         foreach (var flag in flags) {
-            var module = ModuleScanner.FindBest(flag.Namespace,
-                moduleScopes.Select(static m => new ModuleScanner.Module(m.Name, m.Namespace, string.Empty, string.Empty))
-                    .ToList());
             sb.AppendLine($"        new {DescriptorFqn}");
             sb.AppendLine("        {");
             sb.AppendLine($"            Name = {Literal(flag.Name)},");
-            sb.AppendLine($"            Module = {Literal(module?.Name ?? string.Empty)},");
+            sb.AppendLine($"            Module = {Literal(flag.Module ?? string.Empty)},");
             sb.AppendLine($"            Description = {(flag.Description is null ? "null" : Literal(flag.Description))},");
             sb.AppendLine($"            ExposeToClient = {(flag.ExposeToClient ? "true" : "false")},");
             sb.AppendLine($"            Owner = {OwnerFqn}.{(flag.IsCode ? "Code" : "Backend")},");

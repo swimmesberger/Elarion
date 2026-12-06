@@ -117,7 +117,7 @@ public sealed class AuthorizationPolicyRegistrationGenerator : IIncrementalGener
 
             ModuleScanner.Module? bestMatch = null;
             foreach (var module in modules)
-                if (ModuleScanner.IsInScope(policy.Namespace, module.Namespace) &&
+                if (ModuleScanner.Contains(module, policy.Namespace) &&
                     (bestMatch is null || module.Namespace.Length > bestMatch.Namespace.Length))
                     bestMatch = module;
 

@@ -48,7 +48,7 @@ public sealed partial class HandlerRegistrationGenerator {
         foreach (var module in modules.OrderBy(static m => m.Namespace, StringComparer.Ordinal)
                      .ThenBy(static m => m.Name, StringComparer.Ordinal)) {
             ct.ThrowIfCancellationRequested();
-            if (compilation.Assembly.GetTypeByMetadataName(module.MetadataName) is not { } moduleSymbol)
+            if (ModuleScanner.ResolveType(compilation, module) is not { } moduleSymbol)
                 continue;
 
             var attributes = moduleSymbol.GetAttributes();

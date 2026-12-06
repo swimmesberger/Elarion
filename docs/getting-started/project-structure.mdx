@@ -86,21 +86,19 @@ or a missing generated method** — not a silent runtime failure. See
 [Conventions](/docs/reference/conventions) for the full convention tables and diagnostic ids, and
 [Troubleshooting](/docs/reference/troubleshooting) for the common cases.
 
-## Core vs. feature modules
+## Always-on and switchable modules
 
-- **Feature modules** are enabled by default and can be switched off with
-  `Modules:{Name}:Enabled=false` in configuration.
-- **Core modules** declare `Kind = AppModuleKind.Core`, are always enabled, ignore the `Enabled`
-  flag, and initialize before feature modules.
+- A module is **always on** unless the host names it switchable.
+- The host names the modules configuration may switch off, on its bootstrapper assembly:
 
-```csharp
-[AppModule("Core", Kind = AppModuleKind.Core)]
-public static partial class CoreModule { /* ... */ }
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: GenerateModuleBootstrapper]
+[assembly: SwitchableModules("Clients", "Invoicing")]
 ```
 
-Do not add `DependsOn = "Core"` just to see core services — core availability is implicit. Use
-`DependsOn` only for explicit ordering between feature modules. See [Modules](/docs/concepts/modules)
-for the full lifecycle.
+`Modules:{Name}:Enabled=false` then switches a named module off. A module that injects another module's contract
+depends on it and initializes after it; nothing declares the dependency, and the host refuses to start when an
+enabled module depends on one that is off. See [Modules](/docs/concepts/modules) for the full lifecycle.
 
 ## Dependency rules
 
@@ -109,7 +107,7 @@ Use this table when deciding where code belongs:
 | Code | Location |
 | --- | --- |
 | Generic handler / result / module / pipeline / RPC primitives | `Elarion` (the framework) |
-| Feature module composition and business handlers | Application project |
+| Module composition and business handlers | Application project |
 | Concrete database / blob / mail / external service implementations | Infrastructure, registered by the host as a platform capability |
 | Middleware, authentication, telemetry exporters, app lifetime | API host |
 | Application-specific domain types | Domain / application projects |

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <Description>TimeTracking sample — the host: it references the module assemblies and composes them through the generated bootstrapper, with no module code of its own.</Description>
+  </PropertyGroup>
+
+  <!-- The host adds a reference per assembly and nothing else: the TimeTracking module (contract, implementation and
+       CSV part) and the Payroll module that depends on it. -->
+  <ItemGroup>
+    <ProjectReference Include="..\TimeTracking.Contract\TimeTracking.Contract.csproj"/>
+    <ProjectReference Include="..\TimeTracking\TimeTracking.csproj"/>
+    <ProjectReference Include="..\TimeTracking.Csv\TimeTracking.Csv.csproj"/>
+    <ProjectReference Include="..\Payroll\Payroll.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+</Project>

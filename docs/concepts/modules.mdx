@@ -1,16 +1,28 @@
 ---
 title: Modules
-description: A module is an application boundary marked with [AppModule]. Its handlers, services, validation metadata, scheduled jobs, and event consumers are discovered and registered automatically, and feature-gated as one unit.
+description: A module is an application boundary marked with [AppModule], in one assembly or spread over a contract assembly, an implementation and parts. Its handlers, services, validation metadata, scheduled jobs, and event consumers are registered automatically, its dependencies are derived from what it injects, and the host decides whether configuration may switch it off.
 ---
 
 A module is an application boundary: a static partial class marked with `[AppModule]`, sitting at the
 root of a namespace that contains the module's handlers, services, scheduled jobs, and
 event consumers. The module decides what it exposes; the host only composes modules.
 
-You do **not** wire a module's own building blocks by hand. Everything a module declares is discovered
-by namespace and registered for you, gated as a single unit by the module's feature flag. A module's
-optional `ConfigureServices` is reserved for the few registrations that source generation can't see —
-options binding, third-party libraries, manual decorators.
+You do **not** wire a module's own building blocks by hand. Everything that belongs to a module is discovered and
+registered for you, as one unit. A module's optional `ConfigureServices` is reserved for the few registrations that
+source generation can't see — options binding, third-party libraries, manual decorators.
+
+## Which module a type belongs to
+
+One rule decides it, in every layout:
+
+- a type belongs to the module whose `[AppModule]` namespace contains it, **inside the assembly that declares the
+  module**;
+- or to the module its assembly names with `[assembly: ModulePart("Name")]` or
+  `[assembly: ModuleContracts("Name")]`, whatever its namespace.
+
+Namespaces never match across assemblies: a handler in the host under a referenced module's namespace belongs to no
+module. One project with namespace modules is this rule with no assembly attribute; a module that grows into
+assemblies of its own keeps the same rule.
 
 ```csharp title="ClientsModule.cs"
 using System.Text.Json.Serialization.Metadata;
@@ -97,15 +109,59 @@ skeleton is emitted unconditionally for every module, so the host call always co
 
 ### How the host invokes it
 
-When the host opts into `[GenerateModuleBootstrapper]`, the generated bootstrapper's
-`AddElarion` calls each module's `ConfigureDefaultServices(services)` — gated by the
-module's feature flag — and then, only if the module declares one, its hand-written
-`ConfigureServices(services, configuration)`. The generated defaults always run **before** your custom
-registrations. See [Hosting](/docs/capabilities/hosting) for the host-side wiring.
+When the host opts into `[GenerateModuleBootstrapper]`, the generated bootstrapper's `AddElarion` calls, per
+module and in [dependency order](#dependencies-and-order), the module's `ConfigureDefaultServices(services)`, then
+the registrars of its [parts](#a-module-in-several-assemblies), then, only if the module declares one, its
+hand-written `ConfigureServices(services, configuration)`. The generated defaults always run **before** your custom
+registrations. For a [switchable](#switching-a-module-off) module all three sit behind its switch. See
+[Hosting](/docs/capabilities/hosting) for the host-side wiring.
 
-## Feature gating
+## A module in several assemblies
 
-Feature modules are **enabled by default** and disabled with configuration:
+A module that grows, or ships as a package, splits into assemblies:
+
+```csharp
+// Acme.TimeTracking.Contract — references Elarion.Abstractions only
+[assembly: ModuleContracts("TimeTracking")]   // every public type here is the module's contract
+
+// Acme.TimeTracking — the implementation
+[AppModule("TimeTracking")]
+public static partial class TimeTrackingModule;
+
+// Acme.TimeTracking.Csv — a provider
+[assembly: ModulePart("TimeTracking")]        // its services register and are switched with the module
+```
+
+- The **contract assembly** holds the interfaces other modules inject and the request and response types of the
+  module's operations, which the host names when it maps them. No generator runs there; the host's generators read
+  the attribute from its metadata.
+- The **implementation assembly** declares the module and holds its handlers, services and JSON context.
+- A **module part** holds more of the module under a namespace of its own. Its generators register everything in it
+  through a generated `{RootNamespace}.{Module}ModulePartElarionModuleServices`, which the host calls inside the
+  module's switch, after the module's own registrations.
+
+The host adds a reference per assembly and nothing else. An assembly has one of the three roles (`ELMOD015`), and a
+part of a module the host does not compose fails the build (`ELMOD013`). The
+[TimeTracking sample](https://github.com/swimmesberger/Elarion/tree/main/samples/TimeTracking) shows the shape end
+to end.
+
+<Callout type="info">
+  Once a module has a contract assembly, that assembly is its one export: a public type in the implementation
+  assembly or in a part, other than the module class and `[ModuleEndpoints]` classes, is reported (`ELMOD011`).
+  Keep handlers, services and the JSON context `internal`. A module in one assembly keeps the in-assembly rule
+  (`[ModuleContract]` and `ELMOD002`), so its handlers and request types stay public for the host.
+</Callout>
+
+## Switching a module off
+
+A module is **always on** unless the host names it as switchable, on the assembly that holds the bootstrapper:
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: GenerateModuleBootstrapper]
+[assembly: SwitchableModules("Clients", "Invoicing")]
+```
+
+Configuration then switches a named module off:
 
 ```json title="appsettings.json"
 {
@@ -117,9 +173,13 @@ Feature modules are **enabled by default** and disabled with configuration:
 }
 ```
 
-The generated bootstrapper resolves this through a single `IsModuleEnabled(configuration, name)`
-predicate that reads `Modules:{Name}:Enabled`, defaulting to `true`. Every surface is gated by that one
-predicate, so a disabled feature module disappears completely and consistently:
+Whether an application can run without a module is the application's decision, so it is the host that names the
+switchable modules, not the module's author. A name no composed module carries is a warning (`ELMOD014`).
+
+The generated bootstrapper resolves this through a single `IsModuleEnabled(configuration, name)` predicate: a
+switchable module reads `Modules:{Name}:Enabled`, defaulting to `true`; every other composed module is `true`; a
+name no composed module carries is `false`. Every surface is gated by that one predicate, so a disabled module
+disappears completely and consistently:
 
 - its generated default services (handlers, `[Service]` registrations, validation metadata, scheduled
   jobs, event consumers, module API, actors, client-event topics) are never registered;
@@ -127,94 +187,80 @@ predicate, so a disabled feature module disappears completely and consistently:
 - its `MapEndpoints` routes and its generated `[HttpEndpoint]` routes are never mapped;
 - its `[Handler]` JSON-RPC operations are never registered;
 - its `[Handler]` MCP tools (and their metadata) are never registered;
-- its `GetJsonTypeInfoResolver()` contribution is left out.
+- its `GetJsonTypeInfoResolver()` contribution is left out;
+- its parts' registrations go with it.
+
+Its migration steps still run and its tables stay: a module switched off today may be switched on tomorrow.
 
 This is the canonical statement of the gating contract: a module is enabled or disabled **as one
-unit**, across services, endpoints, and every transport. Handlers whose namespace falls under no module
+unit**, across services, endpoints, and every transport. Handlers that belong to no module
 are reported with a diagnostic and mapped ungated so they are never silently dropped — see
 [Module-aware transport gating](/docs/reference/conventions) for the per-surface diagnostic ids.
 
-## Core modules
+### The start check
 
-A core module is an ordinary module in every way **except two**: it is always enabled (it ignores
-`Modules:{Name}:Enabled`) and it initializes before feature modules. Declare it with
-`Kind = AppModuleKind.Core`:
+Before it registers anything, `AddElarion` checks the composition against configuration and refuses to start,
+naming every problem at once, when:
 
-```csharp title="CoreModule.cs"
-[AppModule("Core", Kind = AppModuleKind.Core)]
-public static partial class CoreModule {
-}
-```
+- configuration switches off a module the host does not name as switchable — the setting would be silently
+  ignored otherwise;
+- an enabled module depends on a module that is switched off — it would fail at its first resolution otherwise.
 
-A host that conceptually has "no modules" still declares one core `[AppModule]`, since
-`[GenerateModuleBootstrapper]` is the single transport-wiring path and core modules map unconditionally.
+Switching off a module together with every module that depends on it starts.
 
-### What belongs in a core module
+## Always-on modules
 
-A core module is for a **foundation capability with behavior that other modules assume is present** — an
-always-on domain service such as audit recording or current-user context enrichment. Its only reason to
-exist is that *can't-be-disabled + initializes-first* guarantee; otherwise it is the same kind of thing as a
-feature module. It is **not** "where shared code lives."
+A module the host does not name is always on: none of its registrations is behind a switch. A foundation
+capability with behavior other modules assume is present — audit recording, current-user context enrichment — is
+such a module. It is not "where shared code lives."
 
 <Callout type="warn">
-  A core module is not a junk drawer for everything cross-cutting. Apply the [active-vs-passive
+  A foundation module is not a junk drawer for everything cross-cutting. Apply the [active-vs-passive
   test](/docs/concepts/solution-structure#active-modules-vs-passive-building-blocks): cross-cutting **data**
   belongs in the shared kernel, a cross-cutting **mechanism** belongs in a port, and only cross-cutting
-  **behavior that must always be present** belongs in a core module — kept as small as possible.
+  **behavior that must always be present** belongs in a module the host keeps on — kept as small as possible.
 </Callout>
 
-### Core module vs. the platform
+### Foundation module vs. the platform
 
-Both a core module and the *platform* (the host/runtime) are "always there," so they are easy to conflate.
+Both a foundation module and the *platform* (the host/runtime) are "always there," so they are easy to conflate.
 The difference is **domain-awareness**:
 
 - The **platform** provides domain-**blind** *mechanisms* — the DI container, the transports, the database
   *connection*, and the adapters behind intent-only ports (SMTP for `IEmailSender`). It never knows your
   domain, and the same platform serves any application. It is the ground your application stands on.
-- A **core module** is domain-**aware** application *behavior* you wrote — your application's load-bearing
-  foundation. A core module *consumes* platform capabilities (audit injects `ICurrentUser`); application
-  always builds on the platform, never the reverse.
+- A **foundation module** is domain-**aware** application *behavior* you wrote — your application's load-bearing
+  foundation. It *consumes* platform capabilities (audit injects `ICurrentUser`); application always builds on the
+  platform, never the reverse.
 
 So a domain-blind mechanism is a *platform capability* (a port); domain-aware always-on behavior is a
-*foundation capability* (a core module) — never call the latter a "platform capability."
+*foundation capability* (a module the host keeps on) — never call the latter a "platform capability."
 
-## Ordering with DependsOn
+## Dependencies and order
 
-`[AppModule]` accepts an optional comma-separated `DependsOn` list of module names. The generated bootstrapper
-calls the modules' `ConfigureServices` and maps their endpoints in one order: a module comes after every module it
-depends on, and among modules that are free to go next, Core modules come first, then the module names in ordinal
-order. Name a module's dependency when it injects that module's [contract](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know)
-(`ELMOD008` asks for it) or relies on that module's registrations.
+A module depends on another module when one of its types — or a type of one of its parts — injects a type of the
+other through a constructor parameter, generic arguments included: a [contract](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know)
+of the same assembly, or any type of the other module's contract assembly. Nothing declares it; the constructor that
+needs the other module is the declaration.
 
-```csharp
-[AppModule("Billing", DependsOn = "Catalog,Pricing")]
-public static partial class BillingModule {
-}
-```
-
-<Callout type="warn">
-  Do not add `DependsOn = "Core"` just to make a feature module see core services — core availability
-  is implicit from the module kind. Use `DependsOn` only for explicit ordering between feature modules
-  or between multiple core modules.
-</Callout>
+The generated bootstrapper calls the modules' registrations and maps their endpoints in one order: a module comes
+after every module it depends on, and among modules that are free to go next, by ordinal name. A dependency on a
+module the application does not compose fails the build (`ELMOD012`), naming both modules.
 
 ### Modules that depend on each other
 
-Two modules may each need the other, for example when each injects a contract of the other: then each names the
-other in `DependsOn`, and that is the honest declaration, which `ELMOD008` accepts. No dependency can order such a
-cycle, so the bootstrapper places its modules as one unit, after everything any of them depends on and before
-everything that depends on any of them, and orders them among themselves by the same rule (Core first, then by
-name). It reports the cycle as `ELMOD009` (Info), naming the modules and the order it chose.
+Two modules may each need the other, for example when each injects a contract of the other. No dependency can order
+such a cycle, so the bootstrapper places its modules as one unit, after everything any of them depends on and before
+everything that depends on any of them, and orders them among themselves by name. It reports the cycle as `ELMOD009`
+(Info), naming the modules and the order it chose.
 
 - **Allowed** when each module really needs the other. Neither module may rely on the other having initialized
   first: contracts resolve lazily from the container, so injecting each other works, but a `ConfigureServices` that
   reads or replaces the other module's registrations does not have a defined order.
 - **Better broken** when one direction only reacts to what the other did (publish an event instead of calling a
-  contract), or when both use one piece that can move into a third module, or into a Core module, that both name.
+  contract), or when both use one piece that can move into a third module that both inject.
 - To keep cycles out of an application, raise the diagnostic in `.editorconfig`:
   `dotnet_diagnostic.ELMOD009.severity = warning`.
-
-A `DependsOn` name that no module of the application carries orders nothing and is reported as `ELMOD010`.
 
 ## Endpoints in modules
 
@@ -222,8 +268,8 @@ A module's handlers expose themselves over a transport with `[Handler]`
 ([JSON-RPC](/docs/capabilities/transports/json-rpc) and [MCP](/docs/capabilities/transports/mcp)) or
 `[HttpEndpoint]` ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Handler]` covers
 every name-routed transport; choose which ones with `[Handler(Transports = ...)]` (default:
-`HandlerTransports.All` — JSON-RPC, MCP, and [bidirectional connections](/docs/capabilities/connections)). The generated bootstrapper associates each handler with a module by namespace and
-maps its operation/tool only when the module is enabled — the same feature gate that governs the
+`HandlerTransports.All` — JSON-RPC, MCP, and [bidirectional connections](/docs/capabilities/connections)). The generated bootstrapper associates each handler with the module it [belongs to](#which-module-a-type-belongs-to) and
+maps its operation/tool only when the module is enabled — the same switch that governs the
 module's services.
 
 ### Hand-written endpoints
@@ -317,7 +363,7 @@ module assemblies that stay web-free.
 
 ## What stays in the host
 
-Concrete infrastructure is a **platform capability**, not a second module system. Feature flags decide
+Concrete infrastructure is a **platform capability**, not a second module system. Module switches decide
 which module handlers, endpoints, JSON metadata, scheduled jobs, and event consumers are exposed; the
 platform registers capability providers up front, and unused providers stay dormant until a feature
 resolves the corresponding application port.

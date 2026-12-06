@@ -38,10 +38,13 @@ and per-module transport extension methods (`Map{Module}Http`, `Add{Module}Handl
 and the parameterless `Get{Module}McpMetadata` for every module that owns `[HttpEndpoint]` / `[Handler]`
 handlers.
 
-All transports are **module-scoped and feature-flag-gated** through the bootstrapper: a module disabled
-with `Modules:{Name}:Enabled = false` has its services, validation metadata, `MapEndpoints`, `[HttpEndpoint]` routes,
-`[Handler]` JSON-RPC methods, **and** MCP tools all left unmapped, so a disabled module disappears across
-every surface. Core modules are always mapped.
+All transports are **module-scoped and gated** through the bootstrapper: a module the host names in
+`[assembly: SwitchableModules]` and configuration disables with `Modules:{Name}:Enabled = false` has its services,
+its parts' registrations, validation metadata, `MapEndpoints`, `[HttpEndpoint]` routes, `[Handler]` JSON-RPC
+methods, **and** MCP tools all left unmapped, so a disabled module disappears across every surface. Every other
+module is always mapped. `AddElarion` first checks the composition and refuses to start when configuration switches
+off a module the host did not name, or a module an enabled module depends on; see
+[Modules](/docs/concepts/modules#the-start-check).
 
 ## Composing the host
 
@@ -93,7 +96,7 @@ handler bus, equally gated), pair `builder.Configuration.GetMcpMetadata()` with 
   deterministic method set. A missing, unfrozen, or empty dispatcher is treated as an error rather
   than producing a stale schema.
 
-  The exporter reads the dispatcher as configured at build time. Because feature modules are
+  The exporter reads the dispatcher as configured at build time. Because switchable modules are
   **enabled by default**, the schema stays the complete contract unless a module is explicitly disabled
   in the configuration the schema build sees — make sure every module is enabled for the schema build if
   you need the full contract regardless of runtime gating.
@@ -102,11 +105,11 @@ handler bus, equally gated), pair `builder.Configuration.GetMcpMetadata()` with 
 ## Modules are the only hosting path
 
 Every transport — services, HTTP, JSON-RPC, and MCP — is wired through
-`[GenerateModuleBootstrapper]`, so it all stays feature-flag-gated together. There is no flat,
-ungated map: a host that conceptually has "no modules" simply declares a single **core** `[AppModule]`
-(core modules map unconditionally), which gives the same always-on behavior while keeping one consistent
-path. Handlers whose namespace falls under no module are reported (`ELHTTP003`/`ELRPC001`) so they are
-never silently dropped.
+`[GenerateModuleBootstrapper]`, so it all stays gated together. There is no flat, ungated map: a host that
+conceptually has "no modules" simply declares a single `[AppModule]` and names nothing switchable (an always-on
+module maps unconditionally), which gives the same always-on behavior while keeping one consistent path. Handlers
+that belong to no module are reported (`ELHTTP003`/`ELRPC001`) so they are never silently dropped; a host handler
+under a referenced module's namespace belongs to no module, since namespaces never match across assemblies.
 
 The bootstrapper discovers modules and handlers both from **referenced module assemblies** (through
 their per-assembly Elarion manifests) and from the **host compilation itself**, so the project layout is

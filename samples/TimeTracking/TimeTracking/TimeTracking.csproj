@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>TimeTracking sample — the implementation assembly of the TimeTracking module: the module class, its handlers and the timesheet store, all internal except the module class.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TimeTracking.Contract\TimeTracking.Contract.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+  </ItemGroup>
+
+  <!-- Building from source, the generator is referenced as an analyzer; from NuGet it ships inside Elarion. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+</Project>

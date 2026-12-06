@@ -70,6 +70,24 @@ minor releases may include breaking changes.
 - **A `[DecoratorList]` decorator may take an optional service**: a reference-type constructor parameter with a
   `null` default is resolved with `GetService`, so the decorator works when nothing registers it.
 
+- **A module can span assemblies** (`Elarion.Abstractions`, ADR-0140, spec 0013). `[assembly: ModuleContracts("Name")]`
+  makes an assembly that references only `Elarion.Abstractions` the module's contract assembly: its types belong to
+  the module and are what other modules inject. `[assembly: ModulePart("Name")]` makes an assembly more of the
+  module whatever its namespace: its services, handlers and jobs register through a generated
+  `{RootNamespace}.{Module}ModulePartElarionModuleServices`, which the host calls inside the module's switch, after
+  the module's own registrations and before its `ConfigureServices`. The host adds references and nothing else.
+  `ELMOD011` reports a public type in an implementation assembly or a part once the module has a contract assembly;
+  `ELMOD013` a part of a module the host does not compose; `ELMOD015` an assembly with more than one module role.
+  The `samples/TimeTracking` sample shows one module in three assemblies and a module that depends on it. See
+  [Modules](https://elarion.wimmesberger.dev/docs/concepts/modules#a-module-in-several-assemblies).
+- **Module dependencies are derived from injected types** (ADR-0140). A module depends on every module a type of it,
+  or of one of its parts, injects a type of through a constructor; the manifest records it, the bootstrapper orders
+  the modules by it (ties by name; cycles together, `ELMOD009`), and a dependency on a module the application does
+  not compose fails the build (`ELMOD012`).
+- **The host refuses to start an inconsistent module composition** (`Elarion`, `ModuleSwitches.EnsureStartable`).
+  `AddElarion` first fails, naming every module involved, when configuration switches off a module the host did not
+  name switchable, or a module an enabled module depends on.
+
 ### Changed
 - **BREAKING: a concurrency failure is no longer an unexpected error** (ADR-0138). A stale row, a serialization
   failure, a deadlock or a lock timeout in a command was an exception answered `internal` (HTTP 500, JSON-RPC
@@ -100,6 +118,25 @@ minor releases may include breaking changes.
   that declares no `[GenerateKernelServiceRegistration]` method. Such a service was silently left out of DI before;
   with warnings as errors the build now fails until the method is declared (or the warning suppressed where the
   class is registered by hand). `ELSG022` and `ELSG023` reject a wrongly shaped or a second method.
+- **BREAKING: the module model** (ADR-0140, spec 0013). Membership, dependencies and switching follow one rule
+  in every layout, and the module's author no longer decides what only the application knows.
+  - A type belongs to the module whose `[AppModule]` namespace contains it **inside the assembly that declares the
+    module**, or to the module its assembly names with `[assembly: ModulePart]`/`[assembly: ModuleContracts]`.
+    Namespaces no longer match across assemblies: a host handler under a referenced module's namespace now belongs
+    to no module, is reported (`ELHTTP003`/`ELRPC001`) and mapped ungated. Move it into the module's assembly.
+  - `AppModuleKind` and `[AppModule(Kind = …)]` are removed. A module is always on unless the host names it in
+    `[assembly: SwitchableModules("A", "B")]`; only then does `Modules:{Name}:Enabled` switch it. Configuration that
+    switches off any other module refuses start. `IsModuleEnabled` answers `false` for a name no composed module
+    carries. A name in `SwitchableModules` that no module carries is `ELMOD014`.
+  - `[AppModule(DependsOn = …)]`, `ELMOD008` and `ELMOD010` are removed; the dependencies are derived. Module order
+    can change for an application that relied on a Core module initializing first without injecting its types.
+  - The manifest's module entry is `Elarion.Manifest.Module.v2`; an assembly built with an older generator publishes
+    no module a current host reads, and is rebuilt.
+
+  Migration: delete `Kind = AppModuleKind.Core` and `DependsOn = "…"` from every `[AppModule]`; add
+  `[assembly: SwitchableModules(…)]` to the host's bootstrapper assembly, naming every module your configuration
+  switches off (or may switch off); move host handlers that sat under a referenced module's namespace into that
+  module's assembly; rebuild every assembly that declares modules.
 
 ## [0.5.1] - 2026-12-03
 

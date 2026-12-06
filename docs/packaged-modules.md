@@ -82,8 +82,8 @@ application is downstream of every packaged module it composes.
   out. Anything smaller is a folder inside a module, or a component.
 - It owns, under one name: its contract, its handlers, its domain model, its schema and migrations, its jobs
   and consumers, its permissions, flags and settings, its user interface with its labels, and its tests.
-- It holds one or more `[AppModule]`s, all feature modules, each gated by `Modules:{Name}:Enabled` as today. It
-  never declares a core module: which modules are always on is the application's decision.
+- It holds one or more `[AppModule]`s. Which of them configuration may switch off is the application's decision:
+  the host names them in `[assembly: SwitchableModules]` ([ADR-0140](decisions/0140-the-module-model.md)).
 - It knows no application. It names nothing but the framework, the suite's foundation and the contracts of its
   upstream modules.
 - It owns its data (section 5).
@@ -243,7 +243,7 @@ Dependencies between modules come in two kinds:
 
 | Dependency | Onto | How | When the other is absent |
 |---|---|---|---|
-| Required | an upstream packaged module | a package reference to its contract, and its name in `DependsOn` | the host's build fails and names both modules (proposed) |
+| Required | an upstream packaged module | a package reference to its contract; injecting a contract type is the dependency ([ADR-0140](decisions/0140-the-module-model.md)) | the host's build fails and names both modules (`ELMOD012`) |
 | Optional | anything downstream: the application, a leaf | only through an extension point or a required port the module owns | the function is not offered, or the host refuses to start for a required port |
 
 ## 7. Composing the backend
@@ -479,12 +479,13 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 |---|---|
 | Modules discovered in referenced assemblies through the Elarion manifest | shipped |
 | A module enabled or disabled as one unit, across services and transports | shipped |
-| `[ModuleContract]`; `ELMOD002` inside an assembly; `internal` across assemblies | shipped |
+| `[ModuleContract]`; `ELMOD002` inside an assembly; a contract assembly (`[assembly: ModuleContracts]`) across assemblies, `ELMOD011` for a public type beside it | shipped ([ADR-0140](decisions/0140-the-module-model.md)) |
+| A module in several assemblies: a contract assembly, the implementation, parts (`[assembly: ModulePart]`) | shipped ([ADR-0140](decisions/0140-the-module-model.md)) |
 | A module owning entities by placing them in its namespace; a scoped `DbContext` per module | shipped |
 | A schema per module with its own migration history, on the application's connection | not built: a schema is the connection's search path today, so a second schema means a second connection with its own history and no shared transaction |
 | Required ports checked at start | not built |
 | Extension points on the backend, declared and checked | partial: a module can consume `IEnumerable<T>` of a contract, and contract-set registration ([ADR-0070](decisions/0070-contract-set-registration.md)) composes a set for host assemblies; nothing declares or checks a point |
-| A build error for a `DependsOn` module the host does not compose | to be checked |
+| A build error for a required module the host does not compose | shipped: dependencies are derived from injected types, `ELMOD012` ([ADR-0140](decisions/0140-the-module-model.md)) |
 | Permissions, flags, settings, constants and presets declared per module | shipped |
 | Contribution kit, typed vocabulary, `when` clauses, static capabilities | shipped (ADR-0032) |
 | A schema and a client of one module's operations | partial: one schema per host; a host that composes one module comes close, but the export has no module filter |
@@ -508,7 +509,8 @@ short stack.
 3. **Elarion: a migration stream per module:** the schema in the module's model, the history in the module's
    schema, on the application's connection, ordered within the one migration plan.
 4. **Elarion: `[RequiredPort]` and `[ExtensionPoint]`** in Abstractions, the start check that names the module
-   and the port, and a host build error for a `DependsOn` module that is not composed.
+   and the port. (The host build error for a required module that is not composed shipped with
+   [ADR-0140](decisions/0140-the-module-model.md).)
 5. **Elarion: a schema export filtered to one module**, the client generator's output per module (operations and
    vocabulary), and operation names prefixed by module, with a diagnostic when two modules collide.
 6. **Elarion npm: the UI packages** ([ADR-0112](decisions/0112-elarion-ships-ui-components.md)), sample-first:

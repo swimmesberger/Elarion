@@ -17,19 +17,42 @@ behavior behind each attribute see the linked capability or concept page.
 ### `[AppModule]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** groups handlers/services/jobs/consumers under a module boundary and emits the `{ModuleType}ElarionModuleServices.ConfigureDefaultServices` sibling plus host bootstrapping; feature modules are gated by `Modules:{Name}:Enabled`.
+- **Triggers:** groups handlers/services/jobs/consumers under a module boundary and emits the `{ModuleType}ElarionModuleServices.ConfigureDefaultServices` sibling plus host bootstrapping. Dependencies on other modules are derived from injected types; only modules the host names in `[assembly: SwitchableModules]` are gated by `Modules:{Name}:Enabled`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) | required | Unique module name; used for the feature-flag key `Modules:{Name}:Enabled` and logging. |
-| `Kind` | `AppModuleKind` (init) | `Feature` | `Feature` (optional, can be disabled) or `Core` (always enabled, ignores feature flags). |
-| `DependsOn` | `string?` (init) | `null` | Comma-separated module names this module depends on; the generator orders modules so dependencies initialize first. Modules that depend on each other initialize together (`ELMOD009`), an unknown name is `ELMOD010`. See [Ordering with DependsOn](/docs/concepts/modules#ordering-with-dependson). |
+| `name` | `string` (ctor) | required | Unique module name; used for the switch key `Modules:{Name}:Enabled`, the assembly attributes below, and logging. |
 
 The class may optionally implement convention-based statics: `ConfigureServices(IServiceCollection, IConfiguration)`, `MapEndpoints(IEndpointRouteBuilder)`, `GetJsonTypeInfoResolver()`, and `ConfigureEndpointGroup(IEndpointRouteBuilder)`.
 
-**`AppModuleKind`:** `Feature` (= 0), `Core` (= 1).
-
 See [Modules](/docs/concepts/modules).
+
+### `[assembly: ModuleContracts]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** assembly
+- **Triggers:** makes the assembly the contract assembly of the named module: every type in it belongs to that module, and other modules may inject its public types (their module then depends on it). The assembly references `Elarion.Abstractions` only; the generators of the consuming assemblies read the attribute from metadata.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `module` | `string` (ctor) | required | The name of the module, as its `[AppModule]` names it. |
+
+### `[assembly: ModulePart]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** assembly
+- **Triggers:** makes the assembly a part of the named module: everything in it belongs to the module whatever its namespace, its generated registrations go into `{RootNamespace}.{Module}ModulePartElarionModuleServices`, and the host calls that registrar inside the module's switch, after the module's own registrations. An assembly has one module role (`ELMOD015`); a part of a module the host does not compose is `ELMOD013`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `module` | `string` (ctor) | required | The name of the module, as its `[AppModule]` names it. |
+
+### `[assembly: SwitchableModules]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** assembly (the host's bootstrapper assembly)
+- **Triggers:** names the modules configuration may switch off with `Modules:{Name}:Enabled`. Every other module is always on, and the host refuses to start when configuration switches it off. A name no composed module carries is `ELMOD014`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `modules` | `params string[]` (ctor) | required | The names of the switchable modules. |
 
 ### `[Service]`
 

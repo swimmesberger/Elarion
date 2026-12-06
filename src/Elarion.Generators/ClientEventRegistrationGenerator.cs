@@ -215,7 +215,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         foreach (var clientEvent in distinctEvents) {
             ModuleScanner.Module? bestMatch = null;
             foreach (var module in modules)
-                if (ModuleScanner.IsInScope(clientEvent.Namespace, module.Namespace) &&
+                if (ModuleScanner.Contains(module, clientEvent.Namespace) &&
                     (bestMatch is null || module.Namespace.Length > bestMatch.Namespace.Length))
                     bestMatch = module;
 

@@ -107,7 +107,7 @@ builder.Services.AddCors(o => o.AddPolicy(DevCorsPolicy, p =>
     p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 
 // Compose every module's services — handlers, services, validators, scheduled jobs, and event
-// consumers — each gated by Modules:{Name}:Enabled. This also contributes every enabled module's
+// consumers — a module the host names switchable gated by Modules:{Name}:Enabled. This also contributes every enabled module's
 // source-generated JSON context to the canonical serializer options every subsystem reads.
 builder.Services.AddElarion(builder.Configuration);
 
