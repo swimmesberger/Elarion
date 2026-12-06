@@ -419,6 +419,13 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `concurrency.conflict` (reload first), `concurrency.contended` or `concurrency.locked` (send again), already in
   the command's declared errors. On EF Core with SQLite register `AddElarionSqliteUnitOfWork<TDbContext>()`
   (`Elarion.EntityFrameworkCore.Sqlite`) in place of `AddElarionUnitOfWork<TDbContext>()`.
+- **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
+  `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
+  `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a
+  `concurrency.conflict` or not-found as it is) and `db.UpdateAsync(Order.ByKey(id), Order.Set.Status(s))` replace
+  the statements. Carry the version a screen showed in the command and pass it to `FindAsync(key, version, ct)`. A
+  record without a version has `OverwriteAsync`/`UpsertAsync`, not `UpdateAsync(row)`. Other predicates, joins and
+  set-based updates stay interpolated SQL.
 - **References between records stay in the database.** Modules share one schema, so data owned by one module (notes,
   files) keeps a real foreign key to another module's record and is removed by `ON DELETE CASCADE`. For data attached to
   several kinds of records, use an exclusive arc (one nullable FK per kind plus `CHECK (num_nonnulls(...) = 1)`) or a
@@ -468,6 +475,7 @@ High-value pages (paths under `/docs/`, same layout in the repo's `docs/`):
 | REST / JSON-RPC / MCP / OpenAPI | `capabilities/transports/` |
 | Validation / authorization | `concepts/validation`, `concepts/authorization`, `concepts/resource-authorization` |
 | EF, transactions, pagination, rules in queries | `capabilities/entity-framework`, `concepts/persistence-and-transactions`, `capabilities/pagination`, `concepts/rules` |
+| SQL tier (AOT row mapping, rows by key) | `capabilities/sql-mapping` |
 | Bulk insert (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |
 | Events, outbox, idempotency | `capabilities/events/`, `concepts/idempotency` |

@@ -11,7 +11,9 @@ status: stable
 - Related: [ADR-0057](0057-postgresql-sql-migration-runner.md) (the EF-free/AOT tier this completes),
   [ADR-0006](0006-incremental-source-generator-conventions.md) (generator conventions),
   [ADR-0023](0023-canonical-json-serialization.md) (JSON columns ride the canonical accessor),
-  [ADR-0051](0051-postgresql-bulk-insert.md) (precedent: raw-parity benchmark gate).
+  [ADR-0051](0051-postgresql-bulk-insert.md) (precedent: raw-parity benchmark gate),
+  [ADR-0137](0137-the-sql-tier-generates-the-statements-by-key.md) (amends this ADR: the generator now writes one
+  predicate, a record's key with its version).
 
 ## Context
 

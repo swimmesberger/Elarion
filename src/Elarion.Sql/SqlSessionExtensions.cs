@@ -146,9 +146,11 @@ public static class SqlSessionExtensions {
 
     /// <summary>
     /// Inserts one row via the generated full-row INSERT, enlisting the session's transaction when one is
-    /// active; returns the affected row count.
+    /// active, and returns the row as stored. A column marked <see cref="SqlGeneratedAttribute">[SqlGenerated]</see>
+    /// is not sent and is read back with <c>RETURNING</c>, so the returned row carries the value the database
+    /// assigned (a generated key, a default); a record without one gets the row it passed.
     /// </summary>
-    public static async Task<int> InsertAsync<T>(
+    public static async Task<T> InsertAsync<T>(
         this ISqlSession session, T row, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
@@ -161,7 +163,8 @@ public static class SqlSessionExtensions {
     /// auto-prepared statement. With a session
     /// transaction active the batch enlists it; without one the batch runs in its own transaction (a batch is
     /// atomic on its own). <paramref name="sqlSuffix"/> is appended verbatim to the INSERT
-    /// (e.g. <c>" ON CONFLICT DO NOTHING"</c>). Returns the total affected row count. A convenience batch,
+    /// (e.g. <c>" ON CONFLICT DO NOTHING"</c>). A <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> column is
+    /// not sent, and nothing is read back. Returns the total affected row count. A convenience batch,
     /// not bulk COPY — for high-throughput bulk load use the binary-COPY path
     /// (<c>Elarion.BulkOperations.PostgreSql</c>, ADR-0051).
     /// </summary>

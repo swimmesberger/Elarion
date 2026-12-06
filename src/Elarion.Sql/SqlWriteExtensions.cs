@@ -5,7 +5,7 @@ namespace Elarion.Sql;
 
 /// <summary>
 /// Internal write plumbing (ADR-0058): full-row inserts from the generated <c>InsertCommandText</c> + typed
-/// <c>BindParameters</c>, behind the single public surface (<see cref="SqlSessionExtensions"/>), which passes
+/// <c>BindInsertParameters</c>, behind the single public surface (<see cref="SqlSessionExtensions"/>), which passes
 /// the session's ambient transaction through. <c>InsertManyAsync</c> is a batched convenience (one command
 /// per row inside one transaction, all running the provider's auto-prepared statement), not bulk COPY — for
 /// high-throughput bulk load use the binary-COPY path (<c>Elarion.BulkOperations.PostgreSql</c>, ADR-0051). Not public: the per-call
@@ -13,8 +13,12 @@ namespace Elarion.Sql;
 /// exists to remove.
 /// </summary>
 internal static class SqlWriteExtensions {
-    /// <summary>Inserts one row via the generated full-row INSERT; returns the affected row count.</summary>
-    public static async Task<int> InsertAsync<T>(
+    /// <summary>
+    /// Inserts one row via the generated full-row INSERT and returns the row as stored: read back with
+    /// <c>RETURNING</c> when the record has a <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> column, else
+    /// the row that was given.
+    /// </summary>
+    public static async Task<T> InsertAsync<T>(
         this DbConnection connection, T row, DbTransaction? transaction = null,
         CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
@@ -26,9 +30,22 @@ internal static class SqlWriteExtensions {
             await using (command.ConfigureAwait(false)) {
                 if (transaction is not null) command.Transaction = transaction;
 
-                command.CommandText = T.InsertCommandText;
-                T.SqlMapper.BindParameters(command, row);
-                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                T.BindInsertParameters(command, row);
+                if (T.InsertReturningCommandText is not { } returning) {
+                    command.CommandText = T.InsertCommandText;
+                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    return row;
+                }
+
+                command.CommandText = returning;
+                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                    .ConfigureAwait(false);
+                await using (reader.ConfigureAwait(false)) {
+                    if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                        throw new InvalidOperationException("The insert returned no row.");
+
+                    return T.SqlMapper.Read(reader);
+                }
             }
         }
         finally {
@@ -46,7 +63,6 @@ internal static class SqlWriteExtensions {
         DbTransaction? transaction = null, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(rows);
-        var mapper = T.SqlMapper;
         var commandText = sqlSuffix is null ? T.InsertCommandText : T.InsertCommandText + sqlSuffix;
 
         var wasClosed = connection.State == ConnectionState.Closed;
@@ -67,7 +83,7 @@ internal static class SqlWriteExtensions {
                 await using (command.ConfigureAwait(false)) {
                     command.Transaction = tx;
                     command.CommandText = commandText;
-                    mapper.BindParameters(command, row);
+                    T.BindInsertParameters(command, row);
                     written += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
             }

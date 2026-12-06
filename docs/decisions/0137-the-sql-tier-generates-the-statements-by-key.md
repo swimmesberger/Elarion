@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0137: The SQL tier generates the statements by key"
 description: "A SQL record may declare its key; the generator then writes find, update, delete, upsert and a partial update whose only predicate is that key, with the record's version when it has one, and reports a lost update as a value. A whole-row update without a version is called an overwrite. Every other statement stays hand-written."
-status: draft
+status: stable
 ---
 # ADR-0137: The SQL tier generates the statements by key
 
-- Status: Proposed
+- Status: Accepted (implemented 2026-12-06)
 - Date: 2026-12-05
 - Amends: [ADR-0058](0058-aot-sql-row-mapping.md) (its sentence "nothing generated ever contains a predicate", and
   its deferral of a statement generator and of versioned concurrency)
@@ -98,6 +98,23 @@ sentence of this decision, so that the next generated statement is measured agai
   stale; the form that takes the row compares its version.
 - The line is now a sentence that needs judgement where the old one needed none. "By key" is easy to check;
   the pressure will be for "by key and one more condition". That is a hand-written statement.
+
+## Decided while building
+
+Recorded in full in the [plan](../../specs/0010-sql-key-statements.plan.md#decisions-taken-while-building); these
+are the ones that are hard to reverse.
+
+- The key statements are generated extension methods on `ISqlSession`, one class per record
+  (`OrderSqlKeyStatements`), each a one-line call of a shared generic helper over static abstract members the record
+  implements explicitly. A method a record may not have does not exist, so its misuse is a compile error without an
+  analyzer, and a key is never boxed.
+- A form that checks nothing answers a missing row as a value of its own (`T?`, `bool`); the forms that compare a
+  version, and the overwrite, answer with `Result`.
+- An assignment names its column by an index the generated `Set` method fixes; no caller string reaches a
+  statement.
+- `ByKey` and `Set` are reserved on every record, keyed or not.
+- A `uint` column binds as PostgreSQL's `xid` under the Npgsql provider attribute, which an `xmin` version therefore
+  needs.
 
 ## Rejected alternatives
 

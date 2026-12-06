@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0010: key statements on the SQL tier"
 description: "What a developer on the SQL tier gets once a SQL record can declare its key: find, update, delete, upsert and a partial update by key without writing SQL, values the database assigns read back, a lost update reported as a conflict, and no whole-row update that overwrites unseen changes without saying so."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-05T23:50:00Z }
-status: draft
+status: stable
 ---
 # Spec 0010: key statements on the SQL tier
 

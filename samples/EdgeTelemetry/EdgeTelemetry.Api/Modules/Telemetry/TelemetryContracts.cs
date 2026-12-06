@@ -51,6 +51,20 @@ public sealed partial record MetricBucket {
     public required double MaxValue { get; init; }
 }
 
+/// <summary>
+/// A registered device — a row with a key and a version (ADR-0137). The generator adds <c>DeviceRow.ByKey(id)</c>
+/// and the key statements, so the handlers load, change and save a device without writing a statement, and a save
+/// from a stale read answers <c>409</c> with the code <c>concurrency.conflict</c> instead of overwriting.
+/// </summary>
+[SqlRecord("devices")]
+public sealed partial record DeviceRow {
+    [SqlKey] public required string DeviceId { get; init; }
+
+    public required string Name { get; init; }
+
+    [SqlVersion] public int Version { get; init; }
+}
+
 /// <summary>One ingested sample; the server defaults the timestamp.</summary>
 public sealed record ReadingInput {
     public required string DeviceId { get; init; }
@@ -79,4 +93,7 @@ public sealed record IngestResult(int Written);
 [JsonSerializable(typeof(List<MetricBucket>))]
 [JsonSerializable(typeof(IngestResult))]
 [JsonSerializable(typeof(ImportReadingsSpreadsheet.Command), TypeInfoPropertyName = "ImportReadingsSpreadsheetCommand")]
+[JsonSerializable(typeof(DeviceRow))]
+[JsonSerializable(typeof(RegisterDevice.Command), TypeInfoPropertyName = "RegisterDeviceCommand")]
+[JsonSerializable(typeof(RenameDevice.Command), TypeInfoPropertyName = "RenameDeviceCommand")]
 public sealed partial class TelemetryJsonContext : JsonSerializerContext;

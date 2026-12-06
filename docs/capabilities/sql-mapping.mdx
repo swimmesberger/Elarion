@@ -22,7 +22,7 @@ included), generated mappers, ~120–160 ms start to first response — is
 
 The core property: **if it builds, it maps**. A `[SqlRecord]` type gets an explicit generated mapper;
 a type without one has no mapper to call. There is no reflection twin to fall back to — an unmapped
-type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL011`), never a
+type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL015`), never a
 runtime surprise.
 
 ## Quick start
@@ -69,10 +69,13 @@ Write with the same self-mapping on the same injected session — no
 command/transaction/`BindParameters` ceremony:
 
 ```csharp
-await db.InsertAsync(order, ct);                                   // one row
+Order stored = await db.InsertAsync(order, ct);                    // one row, returned as stored
 await db.InsertManyAsync(orders, " ON CONFLICT DO NOTHING", ct);   // batch, one transaction
 long open = await db.ExecuteScalarAsync<long>($"SELECT count(*) FROM {Order.Table} WHERE status = {OrderStatus.Open}", ct);
 ```
+
+Mark the key with `[SqlKey]` and a row is loaded, saved and deleted without a statement — see
+[Rows by key](#rows-by-key).
 
 ## What the generator emits
 
@@ -87,6 +90,9 @@ Per `[SqlRecord]` type, a sealed `partial` `{Type}SqlMapper` **and** a self-mapp
 | `Instance` | mapper | The cached singleton. |
 | `Order.SqlMapper`, `Order.InsertCommandText` | **row** | The self-mapping contract (`ISqlRecord<Order>`) the query extensions resolve `T.SqlMapper` through. |
 | `Order.Table`, `Order.Select` | **row** | Typed trusted `SqlStatement` fragments (`Verbatim`) — splice them into interpolations with no `:raw`; forgetting the marker is impossible. |
+| `Order.ByKey(…)`, `Order.Set.*`, `OrderSqlKey` | **row** (with `[SqlKey]`) | The key factory, one typed assignment per assignable column, and the key struct the key statements take — see [Rows by key](#rows-by-key). |
+| `FindByKey`, `DeleteByKey`, `UpdateByKeyAndVersion`, `OverwriteByKey`, `Upsert`, … | mapper (with `[SqlKey]`) | The key statements' text: the only generated statements with a predicate, and that predicate is the key, with the version. |
+| `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | `{Type}SqlKeyStatements` (with `[SqlKey]`) | Typed extension methods on `ISqlSession`; which exist depends on the record, so a call the record cannot make does not build. |
 
 One generated `AddElarionSqlMappers()` per assembly registers every mapper as an `ISqlRowMapper<T>`
 singleton — a mapper is still a *value you pass around* (the explicit-mapper overloads remain for
@@ -104,7 +110,7 @@ Conventions and knobs:
   ([serialization](/docs/capabilities/serialization), ADR-0023) — AOT-strict, one JSON config
   everywhere. Under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]` JSON parameters bind
   as `jsonb`.
-- Supported column types: the numeric/text/boolean primitives, `Guid`, `DateTime`, `DateTimeOffset`,
+- Supported column types: the numeric/text/boolean primitives, `uint` (PostgreSQL's `xid`, for `xmin`), `Guid`, `DateTime`, `DateTimeOffset`,
   `DateOnly`, `TimeOnly`, `TimeSpan`, `char`, `byte[]`, enums (underlying type), `Nullable<T>` of all
   of these, and nullable reference types. Anything else: `[SqlJson]` or `[SqlIgnore]` — or `ELSQL001`.
 
@@ -259,8 +265,9 @@ decorator.
 | `QuerySingleOrDefaultAsync<T>($"…")` | single row or `default`; **throws** on more than one |
 | `QueryUnbufferedAsync<T>($"…")` | `IAsyncEnumerable<T>` — unbuffered streaming for large exports |
 | `ExecuteAsync($"…")` / `ExecuteScalarAsync<T>($"…")` | affected rows / first scalar |
-| `InsertAsync(row)` | one full-row insert |
-| `InsertManyAsync(rows, sqlSuffix?)` | batch insert in one transaction (one command per row on the auto-prepared statement; `sqlSuffix` appends `ON CONFLICT …`) |
+| `InsertAsync(row)` | one full-row insert → the row as stored (`[SqlGenerated]` columns read back with `RETURNING`) |
+| `InsertManyAsync(rows, sqlSuffix?)` | batch insert in one transaction (one command per row on the auto-prepared statement; `sqlSuffix` appends `ON CONFLICT …`) → affected rows |
+| `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | the key statements of a record with `[SqlKey]` — [Rows by key](#rows-by-key) |
 
 `InsertManyAsync` is a *convenience* batch (Npgsql auto-prepare), not bulk COPY — for high-throughput
 bulk load on the **EF tier**, use the binary-COPY path ([bulk operations](/docs/capabilities/bulk-operations),
@@ -282,6 +289,106 @@ The explicit-mapper overloads (`db.QueryAsync(mapper, $"…")`, `db.QueryFirstOr
 remain the escape hatch for hand-written mappers of non-`[SqlRecord]` shapes. Under the hood a closed
 connection is opened for the call and closed afterwards (Dapper semantics); an already-open connection —
 the scoped session's, or one you wrapped — is left open.
+
+## Rows by key
+
+A record that marks its key gets the **key statements**
+([ADR-0137](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0137-the-sql-tier-generates-the-statements-by-key.md)):
+it loads, updates and deletes one row, inserts or replaces it, and changes single columns of it, with no statement
+text in the handler. The only predicate the generator writes is that key, with the record's version; every other
+statement stays the SQL you write.
+
+```csharp
+[SqlRecord("orders")]
+public sealed partial record Order {
+    [SqlKey] public required Guid Id { get; init; }
+    public required OrderStatus Status { get; init; }
+    public DateTimeOffset? ShippedAt { get; init; }
+    [SqlVersion] public int Version { get; init; }
+}
+```
+
+Three attributes, all on properties:
+
+| Attribute | Means |
+| --- | --- |
+| `[SqlKey]` | The key. Several marked properties form one composite key, in declaration order. Not nullable, not `[SqlJson]`, not `[SqlIgnore]` (`ELSQL013`). |
+| `[SqlVersion]` | The version that makes a lost update visible: an `int` or `long` the statements increment, or a value the database maintains (with `[SqlGenerated]`). One per record, on a record with a key, not on a key property (`ELSQL014`, `ELSQL015`). |
+| `[SqlGenerated]` | The database assigns the value: an identity key, a default, a computed column, `xmin`. Insert, upsert and update never send it; insert and update read it back with `RETURNING`. |
+
+The key is named by the record: `Order.ByKey(id)` (or `OrderLine.ByKey(orderId, line)` for a composite key)
+returns the generated `OrderSqlKey` struct, and the statements take it. They are extension methods on
+`ISqlSession`, so they run on the session's connection and join its transaction like every other call.
+
+```csharp
+// Load, change, save: no SQL. The update compares the version the row was read at.
+Order? order = await db.FindAsync(Order.ByKey(id), ct);
+if (order is null) return AppError.NotFound("No such order.");
+Result<Order> saved = await db.UpdateAsync(order with { Status = OrderStatus.Shipped }, ct);
+return saved;   // the row as stored (version + 1), or Conflict "concurrency.conflict", or NotFound
+
+// Change single columns without loading the row: true when the row existed.
+bool existed = await db.UpdateAsync(Order.ByKey(id), Order.Set.Status(OrderStatus.Shipped), Order.Set.ShippedAt(now));
+
+// Delete by key: true when a row was deleted; a missing row is not an error, and no version is compared.
+bool deleted = await db.DeleteAsync(Order.ByKey(id), ct);
+```
+
+| Call | For | Answers |
+| --- | --- | --- |
+| `FindAsync(Order.ByKey(id))` | every keyed record | the row, or `null` |
+| `FindAsync(Order.ByKey(id), expectedVersion)` | a record with a version | the row; `Conflict` (`concurrency.conflict`) when its version differs; `NotFound` |
+| `DeleteAsync(Order.ByKey(id))` | every keyed record | whether a row was deleted; compares no version |
+| `UpdateAsync(Order.ByKey(id), Order.Set.X(v), …)` | every keyed record with an assignable column | whether the row existed; increments a numeric version, compares nothing |
+| `UpdateAsync(order)` | a record with a version | the row as stored; `Conflict` when the stored row has another version; `NotFound` when it is gone |
+| `UpdateAsync(order, Order.Set.X(v), …)` | a record with a version | as above, writing only the named columns |
+| `DeleteAsync(order)` | a record with a version | success; `Conflict`; `NotFound` |
+| `OverwriteAsync(country)` | a keyed record **without** a version | the row as stored, whatever was written since it was read; `NotFound` |
+| `UpsertAsync(country)` | a keyed record without a version whose key is not `[SqlGenerated]` | the row as stored (`INSERT … ON CONFLICT (key) DO UPDATE`) |
+
+**A lost update is a value.** A statement by row of a versioned record that affects no row runs one more
+statement on the same connection and transaction to tell the two failures apart: a row with the key means
+`AppError.Conflict` with the code `concurrency.conflict` (`ErrorCodes.ConcurrencyConflict`, `409` over HTTP), none
+means `AppError.NotFound` (`404`). A handler returns that result as it is. The extra statement runs on the failure
+path only; the success path is one round trip.
+
+**A whole-row update needs a version.** The tier has no change tracker, so a whole-row update writes every column,
+also the ones the handler never meant to touch, with the values of its earlier read. `UpdateAsync(row)` therefore
+exists for a record with `[SqlVersion]` only. A record without one has the partial update and `OverwriteAsync`,
+whose name says that whatever was written in between is lost. Which methods exist follows from the record, so the
+wrong call does not build: an `UpsertAsync` of a versioned record, an `UpdateAsync(row)` of an unversioned one, a
+`FindAsync` of a record without a key, an `Order.Set.Id(…)` for a key column.
+
+**An edit a person made** spans two requests: the response that showed the order carried its version, and the
+command that saves the edit carries it back. `FindAsync(Order.ByKey(command.Id), command.Version, ct)` returns the
+row only when it is still at that version, and the `UpdateAsync` that follows compares the version again:
+
+```csharp
+public async ValueTask<Result<Order>> HandleAsync(RenameOrder command, CancellationToken ct) {
+    var order = await db.FindAsync(Order.ByKey(command.Id), command.Version, ct);
+    if (!order.IsSuccess) return order;
+
+    return await db.UpdateAsync(order.Value with { Name = command.Name }, ct);
+}
+```
+
+**Values the database assigns** come back with the row. `InsertAsync` of a record with `[SqlKey, SqlGenerated]
+long Id` sends no `id` and returns the row with the key the database assigned; a column default or a computed
+column is read back the same way. On PostgreSQL the system column `xmin` serves as a version no migration has to
+add — under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`, which binds its `uint` as `xid`:
+
+```csharp
+[SqlColumn("xmin"), SqlVersion, SqlGenerated] public uint Version { get; init; }
+```
+
+A numeric version runs on both PostgreSQL and SQLite; `xmin` exists on PostgreSQL only.
+
+**Assignments carry values, never SQL.** `Order.Set` has one method per column that is neither key, nor
+`[SqlGenerated]`, nor the version. A partial update fails before anything is sent when it names no column or one
+column twice. An expression such as `count = count + 1` stays a hand-written statement. To pass a cancellation token,
+give the assignments as a collection: `db.UpdateAsync(Order.ByKey(id), [Order.Set.Status(s)], ct)`.
+
+The generated members reserve two more names on every record, `ByKey` and `Set` (`ELSQL011`).
 
 ## Transactions (unit of work)
 
@@ -409,6 +516,18 @@ Representative numbers (Apple M4 Pro, .NET 10, PostgreSQL 17 in a container; 202
 | Dapper.AOT | 719 μs (1.02×) | 51.9 ms (1.00×) | 200.0 μs (1.02×) | 217.4 KB (1.00×) / 2.60 KB |
 | EF Core (no-tracking) | 820 μs (1.17×) | 58.9 ms (1.13×) | 250.6 μs (1.27×) | 409.7 KB (1.89×) / 10.05 KB (3.78×) |
 
+The key statements have their own gate (`--filter "*SqlKeyStatement*"`): each against the interpolated statement a
+handler would write in its place, on the same session. They bind the key through the generated binder instead of
+building a statement per call, so they allocate less and run within noise (Apple M4 Pro, .NET 11, PostgreSQL 17;
+2026-12):
+
+| Call | Hand-written | Key statement | Allocated (hand-written → key statement) |
+| --- | --- | --- | --- |
+| `FindAsync(Order.ByKey(id))` | 171.8 μs | 170.0 μs (0.99×) | 2.41 KB → 1.69 KB (0.70×) |
+| `UpdateAsync(row)` (version compared, row read back) | 195.1 μs | 192.2 μs (0.99×) | 3.47 KB → 2.52 KB (0.73×) |
+| `UpdateAsync(Order.ByKey(id), Order.Set.X(v))` | 177.0 μs | 184.4 μs (1.04×, within noise) | 2.28 KB → 2.06 KB (0.90×) |
+| `DeleteAsync(Order.ByKey(id))` | 170.1 μs | 166.7 μs (0.98×) | 1.77 KB → 1.26 KB (0.71×) |
+
 ## Observability
 
 `Elarion.Sql` deliberately ships **no telemetry of its own**: a mapper at hand-written parity has
@@ -433,8 +552,9 @@ host wires all of it (OTLP-gated) and its e2e test asserts the span nesting.
 
 No change tracking, no LINQ or query translation, no relationship/graph mapping, no query
 generation — SQL stays hand-written; the generated constants (columns and the clause-free
-`Insert`/`Select` statements) remove the boilerplate, not the SQL: nothing generated ever contains a
-predicate. No
+`Insert`/`Select` statements) remove the boilerplate, not the SQL. The one predicate the generator writes is a
+record's key, with its version ([Rows by key](#rows-by-key)); a statement with any other predicate, a join, an
+ordering, a set-based update or a load of several rows by their keys stays hand-written. No
 query-builder DSL (rejected as LINQ-to-SQL-by-another-name, ADR-0058). The planned follow-up is the
 **schema-derived metamodel and drift verification**: a design-time tool introspects a real PostgreSQL
 brought to schema by any means and writes a committed `elarion-sql-schema.json`; the generator then

@@ -300,8 +300,9 @@ public sealed class SqlMapperIntegrationTests(PostgreSqlSqlMapperFixture fixture
 
         // Single-row insert via the generated full-row INSERT — no command/parameter ceremony.
         var first = new SqlPositionalRow(Guid.CreateVersion7(), "a", 1);
+        // A record without [SqlGenerated] columns gets back the row it inserted.
         var inserted = await db.InsertAsync(first, cancellationToken: Ct);
-        inserted.Should().Be(1);
+        inserted.Should().Be(first);
 
         // Batch insert owns the transaction + reused command; the suffix composes ON CONFLICT.
         var batch = new[] {

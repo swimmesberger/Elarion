@@ -172,6 +172,34 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         spans.Should().Contain(s => s.Source == "Npgsql", "the SQL command spans nest under the handler spans");
 
         await SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow(client);
+        await DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion(client);
+    }
+
+    // Part of the one test above: the device registry runs on the generated key statements.
+    private static async Task DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion(HttpClient client) {
+        var register = await client.PostAsJsonAsync(
+            "/devices", new RegisterDevice.Command("edge-7", "Roof sensor"),
+            TelemetryJsonContext.Default.RegisterDeviceCommand, Ct);
+        register.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await register.Content.ReadFromJsonAsync(TelemetryJsonContext.Default.DeviceRow, Ct))!.Version.Should().Be(1);
+
+        var renamed = await client.PostAsJsonAsync(
+            "/devices/rename", new RenameDevice.Command("edge-7", "Roof sensor (north)", 1),
+            TelemetryJsonContext.Default.RenameDeviceCommand, Ct);
+        renamed.StatusCode.Should().Be(HttpStatusCode.OK);
+        var device = await renamed.Content.ReadFromJsonAsync(TelemetryJsonContext.Default.DeviceRow, Ct);
+        device.Should().Be(new DeviceRow { DeviceId = "edge-7", Name = "Roof sensor (north)", Version = 2 });
+        (await client.GetFromJsonAsync("/devices/edge-7", TelemetryJsonContext.Default.DeviceRow, Ct))
+            .Should().Be(device);
+
+        // A rename from a screen that still shows version 1 is refused, not applied over the first one.
+        var stale = await client.PostAsJsonAsync(
+            "/devices/rename", new RenameDevice.Command("edge-7", "Stale", 1),
+            TelemetryJsonContext.Default.RenameDeviceCommand, Ct);
+        stale.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await stale.Content.ReadAsStringAsync(Ct)).Should().Contain(ErrorCodes.ConcurrencyConflict);
+
+        (await client.GetAsync("/devices/edge-unknown", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     // Part of the one test above: the canonical JSON accessor is installed once per process, so the class runs one host.

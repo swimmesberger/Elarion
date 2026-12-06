@@ -19,6 +19,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
     private const string SqlColumnAttributeName = "Elarion.Sql.SqlColumnAttribute";
     private const string SqlIgnoreAttributeName = "Elarion.Sql.SqlIgnoreAttribute";
     private const string SqlJsonAttributeName = "Elarion.Sql.SqlJsonAttribute";
+    private const string SqlKeyAttributeName = "Elarion.Sql.SqlKeyAttribute";
+    private const string SqlGeneratedAttributeName = "Elarion.Sql.SqlGeneratedAttribute";
+    private const string SqlVersionAttributeName = "Elarion.Sql.SqlVersionAttribute";
     private const string ProviderAttributeName = "Elarion.Sql.UseElarionSqlAttribute";
 
     private static readonly DiagnosticDescriptor UnsupportedPropertyType = new(
@@ -100,8 +103,35 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    // The static members the generated ISqlRecord<T> partial adds to the row type.
-    private static readonly string[] ReservedMemberNames = ["SqlMapper", "Table", "Select"];
+    private static readonly DiagnosticDescriptor InvalidKeyProperty = new(
+        "ELSQL013",
+        "Invalid [SqlKey] property",
+        "[SqlKey] property '{0}.{1}' is {2}; a key column must be mapped, not nullable and not stored as JSON",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor InvalidVersionPlacement = new(
+        "ELSQL014",
+        "Invalid [SqlVersion] placement",
+        "[SqlVersion] on '{0}.{1}' is not allowed: {2}",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor InvalidVersionType = new(
+        "ELSQL015",
+        "Unsupported [SqlVersion] type",
+        "[SqlVersion] property '{0}.{1}' of type '{2}' must be an int or a long the key statements increment, "
+        + "or be marked [SqlGenerated] so the database maintains it",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    // The static members the generated ISqlRecord<T> partial adds to the row type. ByKey and Set are added to
+    // a record with a key only, but are reserved on every record, so that adding a key never turns a member
+    // of the record into an error (ADR-0137).
+    private static readonly string[] ReservedMemberNames = ["SqlMapper", "Table", "Select", "ByKey", "Set"];
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -125,7 +155,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
             if (model.Emit) EmitMapper(spc, model, pair.Right);
 
-            if (model.EmitSelfMapping) EmitSelfMapping(spc, model);
+            if (model.EmitSelfMapping) EmitSelfMapping(spc, model, pair.Right);
         });
 
         var registration = records.Collect().WithTrackingName("SqlMapperRegistration");
@@ -159,7 +189,12 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         bool IsNullable,
         bool IsValueType,
         // Position of the matching primary-constructor parameter; -1 = set via object initializer.
-        int CtorPosition);
+        int CtorPosition,
+        // The property's declared type, fully qualified with its nullability (the parameter type of ByKey and Set).
+        string PropertyTypeFqn,
+        bool IsKey,
+        bool IsGenerated,
+        bool IsVersion);
 
     private sealed record SqlRecordModel(
         string Namespace,
@@ -175,6 +210,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         bool Emit,
         bool EmitSelfMapping,
         bool RequiresJson,
+        // Whether the record has a valid key and so gets the key statements (ADR-0137).
+        bool HasKey,
+        bool IsValueTypeRecord,
         EquatableArray<ColumnModel> Columns,
         EquatableArray<DiagnosticInfo> Diagnostics);
 
@@ -236,7 +274,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             return Invalid();
         }
 
-        var columns = CollectColumns(type, diagnostics);
+        var keyDiagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
+        var columns = CollectColumns(type, diagnostics, keyDiagnostics);
         if (columns.Count == 0 && diagnostics.Count == 0)
             diagnostics.Add(DiagnosticInfo.Create(NoMappedColumns, LocationInfo.From(type), typeFqn));
 
@@ -244,6 +283,12 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         var bound = BindConstructor(type, columns, diagnostics);
         if (bound is null) return Invalid();
+
+        // Key and version errors fail the build but keep the mapper: the record is emitted without key
+        // statements, so the rest of the code that uses it keeps compiling while the author fixes the attribute.
+        CheckVersion(type, bound, keyDiagnostics);
+        diagnostics.AddRange(keyDiagnostics);
+        var hasKey = keyDiagnostics.Count == 0 && bound.Any(static column => column.IsKey);
 
         var resolvedTable = tableName ?? ToSnakeCase(typeName);
         var selectSql = "SELECT " + string.Join(", ", bound.Select(static c => c.ColumnName)) + " FROM " +
@@ -276,6 +321,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             true,
             isPartial && !hasReservedCollision,
             bound.Any(static column => column.Kind == ColumnKind.Json),
+            hasKey,
+            type.IsValueType,
             bound.ToEquatableArray(),
             diagnostics.ToImmutable().ToEquatableArray());
 
@@ -283,14 +330,15 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             return new SqlRecordModel(
                 ns, typeName, typeFqn, mapperName, hintName, accessibility, TypeKeyword(type), IsDeclaredPartial(type),
                 tableName ?? ToSnakeCase(typeName), "",
-                false, false, false, EquatableArray<ColumnModel>.Empty,
+                false, false, false, false, type.IsValueType, EquatableArray<ColumnModel>.Empty,
                 diagnostics.ToImmutable().ToEquatableArray());
         }
     }
 
     /// <summary>Candidate properties in declaration order, base types first; overrides replace in place.</summary>
     private static List<ColumnModel> CollectColumns(
-        INamedTypeSymbol type, ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
+        INamedTypeSymbol type, ImmutableArray<DiagnosticInfo>.Builder diagnostics,
+        ImmutableArray<DiagnosticInfo>.Builder keyDiagnostics) {
         var hierarchy = new List<INamedTypeSymbol>();
         for (var current = type;
              current is not null && current.SpecialType != SpecialType.System_Object;
@@ -312,12 +360,27 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
             var isIgnored = false;
             var isJson = false;
+            var isKey = false;
+            var isGenerated = false;
+            var isVersion = false;
             string? explicitColumn = null;
             var hasMappingAttribute = false;
             foreach (var attribute in property.GetAttributes())
                 switch (attribute.AttributeClass?.ToDisplayString()) {
                     case SqlIgnoreAttributeName:
                         isIgnored = true;
+                        break;
+                    case SqlKeyAttributeName:
+                        isKey = true;
+                        hasMappingAttribute = true;
+                        break;
+                    case SqlGeneratedAttributeName:
+                        isGenerated = true;
+                        hasMappingAttribute = true;
+                        break;
+                    case SqlVersionAttributeName:
+                        isVersion = true;
+                        hasMappingAttribute = true;
                         break;
                     case SqlJsonAttributeName:
                         isJson = true;
@@ -333,6 +396,10 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 }
 
             if (isIgnored) {
+                if (isKey)
+                    keyDiagnostics.Add(DiagnosticInfo.Create(
+                        InvalidKeyProperty, LocationInfo.From(property), typeFqn, property.Name, "marked [SqlIgnore]"));
+
                 if (property.IsRequired)
                     diagnostics.Add(DiagnosticInfo.Create(
                         RequiredPropertyNotMapped, LocationInfo.From(property), typeFqn, property.Name));
@@ -363,6 +430,27 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 continue;
             }
 
+            if (isKey) {
+                // Nullable means declared nullable: an oblivious reference type reads defensively as nullable
+                // but is not refused as a key.
+                var declaredNullable =
+                    property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
+                    || property.Type.NullableAnnotation == NullableAnnotation.Annotated;
+                if (declaredNullable)
+                    keyDiagnostics.Add(DiagnosticInfo.Create(
+                        InvalidKeyProperty, LocationInfo.From(property), typeFqn, property.Name, "nullable"));
+                else if (isJson)
+                    keyDiagnostics.Add(DiagnosticInfo.Create(
+                        InvalidKeyProperty, LocationInfo.From(property), typeFqn, property.Name, "marked [SqlJson]"));
+            }
+
+            column = column with {
+                PropertyTypeFqn = property.Type.ToDisplayString(PropertyTypeFormat),
+                IsKey = isKey,
+                IsGenerated = isGenerated,
+                IsVersion = isVersion
+            };
+
             if (indexByProperty.TryGetValue(property.Name, out var existing)) {
                 columns[existing] = column;
             }
@@ -392,6 +480,53 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                     if (indexByProperty[key] > index)
                         indexByProperty[key] -= 1;
             }
+        }
+    }
+
+    // The declared type with its nullable annotation, fully qualified: the parameter type of ByKey and Set.
+    private static readonly SymbolDisplayFormat PropertyTypeFormat =
+        SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(
+            SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    /// <summary>
+    /// The rules of a version (ADR-0137): one per record, on a record with a key, not on a key property (ELSQL014);
+    /// an int or a long unless the database maintains it (ELSQL015).
+    /// </summary>
+    private static void CheckVersion(
+        INamedTypeSymbol type, List<ColumnModel> columns, ImmutableArray<DiagnosticInfo>.Builder keyDiagnostics) {
+        var typeFqn = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var hasKey = columns.Any(static column => column.IsKey);
+        var versions = columns.Where(static column => column.IsVersion).ToList();
+        if (versions.Count == 0) return;
+
+        foreach (var version in versions) {
+            var location = LocationInfo.From((ISymbol?)FindProperty(type, version.PropertyName) ?? type);
+            if (!hasKey)
+                keyDiagnostics.Add(DiagnosticInfo.Create(
+                    InvalidVersionPlacement, location, typeFqn, version.PropertyName,
+                    "the record has no [SqlKey]"));
+            else if (version.IsKey)
+                keyDiagnostics.Add(DiagnosticInfo.Create(
+                    InvalidVersionPlacement, location, typeFqn, version.PropertyName,
+                    "a key property cannot be the version"));
+            else if (versions.Count > 1)
+                keyDiagnostics.Add(DiagnosticInfo.Create(
+                    InvalidVersionPlacement, location, typeFqn, version.PropertyName,
+                    "a record has at most one [SqlVersion] property"));
+
+            var isCounter = version is { Kind: ColumnKind.Scalar, IsNullable: false, ReadTypeFqn: "int" or "long" };
+            if (!isCounter && !version.IsGenerated)
+                keyDiagnostics.Add(DiagnosticInfo.Create(
+                    InvalidVersionType, location, typeFqn, version.PropertyName, version.PropertyTypeFqn));
+        }
+
+        static IPropertySymbol? FindProperty(INamedTypeSymbol type, string name) {
+            for (var current = type; current is not null; current = current.BaseType)
+                foreach (var member in current.GetMembers(name))
+                    if (member is IPropertySymbol property)
+                        return property;
+
+            return null;
         }
     }
 
@@ -432,7 +567,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             return new ColumnModel(
                 property.Name, columnName, ColumnKind.Json,
                 "string", null, jsonType,
-                isNullable, isValueType, -1);
+                isNullable, isValueType, -1, "", false, false, false);
         }
 
         if (effective.TypeKind == TypeKind.Enum &&
@@ -442,7 +577,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 return new ColumnModel(
                     property.Name, columnName, ColumnKind.Enum,
                     underlyingRead, effective.ToDisplayString(fmt), null,
-                    isNullable, isValueType, -1);
+                    isNullable, isValueType, -1, "", false, false, false);
         }
 
         var readType = TryMapScalar(effective);
@@ -456,7 +591,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         return new ColumnModel(
             property.Name, columnName, ColumnKind.Scalar,
             readType, null, null,
-            isNullable, isValueType, -1);
+            isNullable, isValueType, -1, "", false, false, false);
     }
 
     private static string? TryMapScalar(ITypeSymbol type) {
@@ -473,6 +608,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 return "int";
             case SpecialType.System_Int64:
                 return "long";
+            case SpecialType.System_UInt32:
+                return "uint";
             case SpecialType.System_Single:
                 return "float";
             case SpecialType.System_Double:

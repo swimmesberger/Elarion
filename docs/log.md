@@ -3,6 +3,7 @@
 ## 2026-12-06
 
 * **Update**: spec 0011 is built: [plan 0011](../specs/0011-concurrency-failure-answers.plan.md) gains its as-built notes (the SQLSTATE classifier asked first and not registered, AddElarionSqliteUnitOfWork, the preview decorator as a third owner), and [Concurrency control](concurrency.md) section 4.1 says so
+* **Update**: accepted [ADR-0137](decisions/0137-the-sql-tier-generates-the-statements-by-key.md) and marked [spec 0010](../specs/0010-sql-key-statements.md) stable: the key statements are built, and the ADR records the decisions taken while building them
 * **Update**: [Migrations](capabilities/migrations.mdx) documents baseline scripts and leaving EF Core migrations ([ADR-0139](decisions/0139-a-new-database-starts-from-a-baseline-script.md), [spec 0012](../specs/0012-baseline-scripts.md), now built); GLOSSARY.md's *Baseline script* is current
 * **Update**: [plan 0012](../specs/0012-baseline-scripts.plan.md) records the spike on the dump tools: the documented `pg_dump` and SQLite commands, and the three things the runner handles in `pg_dump`'s output (`\restrict` lines, `CREATE SCHEMA`, the session's settings)
 * **Decision**: the author accepted [ADR-0139](decisions/0139-a-new-database-starts-from-a-baseline-script.md) and approved [spec 0012](../specs/0012-baseline-scripts.md); step 1 of its plan, the spike on the dump tools' output, comes next

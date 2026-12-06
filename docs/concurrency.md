@@ -341,7 +341,7 @@ Each step changes a framework invariant or the public surface and gets its ADR a
 - [Concurrency control in other frameworks](research/2026-12-05-concurrency-control-in-other-frameworks.md)
 - [The SQL tier as the main path](sql-tier.md), [Next generation](next-gen.md)
 - [ADR-0123](decisions/0123-after-commit-work.md),
-  [ADR-0137](decisions/0137-the-sql-tier-generates-the-statements-by-key.md) (proposed),
+  [ADR-0137](decisions/0137-the-sql-tier-generates-the-statements-by-key.md) (accepted, built),
   [ADR-0138](decisions/0138-a-concurrency-failure-has-a-default-answer.md),
   [spec 0010](../specs/0010-sql-key-statements.md), [spec 0011](../specs/0011-concurrency-failure-answers.md)
 - `docs/concepts/persistence-and-transactions.mdx`, `docs/capabilities/coordination.mdx`,

@@ -327,9 +327,27 @@ _Avoid_: reschedule, trigger now, wake, kick, poke
 
 **Key statement**:
 A statement the SQL tier generates for a SQL record whose only predicate is the record's key, with its version
-when it has one: find, update, delete, upsert and the partial update. Every other statement is hand-written SQL
-(proposed, ADR-0137).
+when it has one: find, update, delete, overwrite, upsert and the partial update. They run on the SQL session as
+typed extension methods, one set per record with a `[SqlKey]`. Every other statement is hand-written SQL
+(ADR-0137).
 _Avoid_: CRUD method, repository method, generated query
+
+**Row version**:
+The column of a SQL record, marked `[SqlVersion]`, that makes a lost update visible: a number the key statements
+increment, or a value the database maintains (`xmin` on PostgreSQL). Update and delete of a row compare it and
+answer a conflict with the code `concurrency.conflict` when the stored row has another one (ADR-0137).
+_Avoid_: concurrency token, rowversion, timestamp, ETag (the HTTP header that may carry it)
+
+**Overwrite**:
+The whole-row update by key of a SQL record without a row version (`OverwriteAsync`). It writes every column with
+the values the handler holds, so whatever was written since the row was read is lost; the name says so. A record
+with a row version is updated instead (ADR-0137).
+_Avoid_: save, force update, update (for a record without a version)
+
+**Assignment**:
+One column and the value a partial update writes to it, made by the record's generated `Set` class
+(`Order.Set.Status(value)`). It carries a value, never an SQL expression (ADR-0137).
+_Avoid_: setter, patch, column update, set clause
 
 **Concurrency failure**:
 An exception that ends a unit of work because another transaction ran at the same time. There are four kinds: a

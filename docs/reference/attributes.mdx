@@ -1100,10 +1100,25 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 - **Package:** `Elarion.Sql` · **Applies to:** property
 - **Triggers:** maps a `[SqlRecord]` property as a JSON column, (de)serialized through the canonical JSON accessor's `JsonTypeInfo<T>` (`IElarionJsonSerialization`, ADR-0023) — the property type must be in a registered `JsonSerializerContext`. A mapper with JSON columns takes the accessor as a constructor parameter instead of exposing `Instance`; the generated DI registration wires it. Under `[UseElarionSql(Provider = SqlProvider.Npgsql)]`, parameters bind as `NpgsqlDbType.Jsonb`.
 
+### `[SqlKey]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** marks the key of a `[SqlRecord]` (ADR-0137); several marked properties form one composite key in declaration order. The record gains `ByKey(…)`, the `{Type}SqlKey` struct, `Set.*` assignments and the key statements (`FindAsync`, `UpdateAsync`, `DeleteAsync`, and `OverwriteAsync`/`UpsertAsync` for a record without a version) as extension methods on `ISqlSession`. A key property is not nullable, `[SqlJson]` or `[SqlIgnore]` (`ELSQL013`). See [Rows by key](/docs/capabilities/sql-mapping#rows-by-key).
+
+### `[SqlVersion]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** marks the version of a keyed `[SqlRecord]`: update and delete of a row compare it and answer a conflict (`concurrency.conflict`) when the stored row has another one. An `int` or `long` version is incremented by the statements; a version with `[SqlGenerated]` is maintained by the database (on PostgreSQL `[SqlColumn("xmin")] uint`, under `[UseElarionSql(Provider = SqlProvider.Npgsql)]`). At most one per record, only on a record with a key, never on a key property (`ELSQL014`); any other type without `[SqlGenerated]` is `ELSQL015`.
+
+### `[SqlGenerated]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** marks a `[SqlRecord]` column whose value the database assigns (identity key, default, computed column, `xmin`). Insert, upsert and update never send it; `InsertAsync` and the key statements read it back with `RETURNING` and return the row as stored. A record whose key is generated has no `UpsertAsync`.
+
 ### `[UseElarionSql]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** assembly
-- **Triggers:** provider trigger for the SQL mapper generator (precedent: `[UseElarionEntityFrameworkCore]`). `Provider = SqlProvider.Npgsql` emits PostgreSQL-specific parameter typing (`jsonb` for `[SqlJson]` columns); without it, emission stays provider-neutral.
+- **Triggers:** provider trigger for the SQL mapper generator (precedent: `[UseElarionEntityFrameworkCore]`). `Provider = SqlProvider.Npgsql` emits PostgreSQL-specific parameter typing (`jsonb` for `[SqlJson]` columns, `xid` for `uint` columns such as `xmin`); without it, emission stays provider-neutral.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |

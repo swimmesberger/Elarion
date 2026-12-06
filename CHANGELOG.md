@@ -9,6 +9,19 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Key statements on the SQL tier: `[SqlKey]`, `[SqlVersion]`, `[SqlGenerated]`** (`Elarion.Sql`, ADR-0137, spec
+  0010). A `[SqlRecord]` that marks its key gets `Order.ByKey(id)`, typed `Order.Set.*` assignments and generated
+  extension methods on `ISqlSession`: `FindAsync`, `DeleteAsync` and a partial `UpdateAsync` by key; for a record
+  with a `[SqlVersion]`, `UpdateAsync(row)`, `DeleteAsync(row)` and `FindAsync(key, expectedVersion)`, which compare
+  the version and answer a stale row as `AppError.Conflict` with the new code `concurrency.conflict`
+  (`ErrorCodes.ConcurrencyConflict`) and a missing one as not found; for a record without one, `OverwriteAsync` and
+  `UpsertAsync`. A call the record cannot make does not build. `[SqlGenerated]` columns (identity keys, defaults,
+  computed columns, PostgreSQL's `xmin`) are never sent and are read back with `RETURNING`. The statement texts are
+  constants on the mapper, so the calls allocate less than the interpolated statements they replace. See
+  [Rows by key](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#rows-by-key).
+- **`ELSQL013`–`ELSQL015`** (`Elarion.Sql`, Error): an invalid key property, a misplaced `[SqlVersion]`, and a
+  version type that can neither be incremented nor is generated. `ELSQL011` also reserves `ByKey` and `Set`.
+- **`uint` columns** (`Elarion.Sql`): mapped, and bound as `xid` under `[UseElarionSql(Provider = SqlProvider.Npgsql)]`.
 - **Baseline scripts: `B{version}__{description}.sql`** (`Elarion.Migrations`, ADR-0139, spec 0012). A migration
   script that holds the schema after the step of its version runs only on a database whose history is empty, and
   every versioned step at or below its version is then skipped; a database with history never runs it. A new
@@ -73,6 +86,10 @@ minor releases may include breaking changes.
   stored as the key's outcome: the key is given up, and the same key runs the command again.
 - **The generated TypeScript client retries `concurrency.contended` and `concurrency.locked`**: `isRetryable` is true
   for them and false for `concurrency.conflict`.
+- **BREAKING: `InsertAsync` returns the row as stored** (`Elarion.Sql`, ADR-0137). It returned the number of
+  affected rows; it now returns `Task<T>`, with every `[SqlGenerated]` column read back. A caller that used the count
+  drops it (an insert that does not throw inserted one row). `ISqlRecord<T>` gains `InsertReturningCommandText` and
+  `BindInsertParameters`, both generated; the `Insert` constant leaves generated columns out.
 - **BREAKING: the packages target `net11.0` only** (ADR-0136). The `net10.0` assets are gone, so an application
   moves to .NET 11 before it takes this version; .NET 10 and .NET 11 end support on the same day (2028-11-14).
   One framework means one behaviour: validation, the OpenAPI document (3.2 by default) and the async model no

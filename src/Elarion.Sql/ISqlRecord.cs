@@ -1,3 +1,5 @@
+using System.Data.Common;
+
 namespace Elarion.Sql;
 
 /// <summary>
@@ -19,9 +21,23 @@ public interface ISqlRecord<TSelf> where TSelf : ISqlRecord<TSelf> {
     static abstract ISqlRowMapper<TSelf> SqlMapper { get; }
 
     /// <summary>
-    /// The full-row <c>INSERT</c> command text, parameters matching
-    /// <see cref="ISqlRowMapper{T}.BindParameters"/> — backs the insert helpers. For a projection row
-    /// with no physical table this points at a non-existent table and inserting fails loud.
+    /// The full-row <c>INSERT</c> command text over every column that is not
+    /// <see cref="SqlGeneratedAttribute">[SqlGenerated]</see>, parameters matching
+    /// <see cref="BindInsertParameters"/> — backs the insert helpers. For a projection row with no physical
+    /// table this points at a non-existent table and inserting fails loud.
     /// </summary>
     static abstract string InsertCommandText { get; }
+
+    /// <summary>
+    /// <see cref="InsertCommandText"/> followed by <c>RETURNING</c> every column, or <see langword="null"/> when
+    /// the record has no <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> column: then the row that was
+    /// inserted is the row as stored, and the insert reads nothing back.
+    /// </summary>
+    static abstract string? InsertReturningCommandText { get; }
+
+    /// <summary>
+    /// Adds one typed parameter per column that is not <see cref="SqlGeneratedAttribute">[SqlGenerated]</see>,
+    /// named like the column, so a value the database assigns is never sent.
+    /// </summary>
+    static abstract void BindInsertParameters(DbCommand command, TSelf row);
 }

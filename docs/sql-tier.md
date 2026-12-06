@@ -81,7 +81,7 @@ for one row: a loop of them over a set is the row-by-row style jOOQ's manual tel
 change to many rows is one hand-written statement.
 
 This gap is specified: [spec 0010](../specs/0010-sql-key-statements.md) says what a developer gets, and
-[ADR-0137](decisions/0137-the-sql-tier-generates-the-statements-by-key.md) (proposed) records the decision.
+[ADR-0137](decisions/0137-the-sql-tier-generates-the-statements-by-key.md) (accepted, built) records the decision.
 
 **The invariant to reword.** ADR-0058 says "nothing generated ever contains a predicate". The proposal is: the
 only predicate the generator writes is the key, with the version when there is one. That keeps what the rule

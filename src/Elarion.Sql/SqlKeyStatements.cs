@@ -1,0 +1,443 @@
+using System.ComponentModel;
+using System.Data;
+using System.Data.Common;
+using System.Runtime.CompilerServices;
+using System.Text;
+using Elarion.Abstractions;
+
+namespace Elarion.Sql;
+
+/// <summary>
+/// The shared implementation of the key statements (ADR-0137). The generator emits, per keyed record, typed
+/// extension methods on <see cref="ISqlSession"/> (<c>FindAsync(Order.ByKey(id))</c>, <c>UpdateAsync(order)</c>,
+/// …) that call these methods with the record's statement text constants; application code calls those, never
+/// these. Every statement runs on the session's connection and joins its transaction.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Generic over the record and its key struct, resolved through the static abstract members of
+/// <see cref="ISqlKeyedRecord{TSelf, TKey}"/>: no reflection, no boxing of the key, one statement text per record
+/// and shape.
+/// </para>
+/// <para>
+/// A statement by row of a versioned record that affects no row tells a changed row from a missing one with a
+/// second statement on the same connection and transaction: a row with the key means
+/// <see cref="ErrorCodes.ConcurrencyConflict"/>, none means not found. The second round trip is on the failure path
+/// only.
+/// </para>
+/// </remarks>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class SqlKeyStatements {
+    /// <summary>The message of the not-found error a statement by row returns.</summary>
+    public const string NotFoundMessage = "The record does not exist.";
+
+    /// <summary>The message of the conflict error a statement by row returns for a row that changed.</summary>
+    public const string ConflictMessage = "The record was changed by someone else. Reload it and try again.";
+
+    /// <summary>Loads the row with <paramref name="key"/>, or <see langword="null"/> when no row has it.</summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<T?> FindAsync<T, TKey>(
+        ISqlSession session, TKey key, string commandText, CancellationToken cancellationToken)
+        where T : class, ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        var (found, row) = await FindCoreAsync<T, TKey>(session, key, commandText, cancellationToken)
+            .ConfigureAwait(false);
+        return found ? row : null;
+    }
+
+    /// <summary>The <see cref="FindAsync{T, TKey}"/> of a record that is a struct.</summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<T?> FindValueAsync<T, TKey>(
+        ISqlSession session, TKey key, string commandText, CancellationToken cancellationToken)
+        where T : struct, ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        var (found, row) = await FindCoreAsync<T, TKey>(session, key, commandText, cancellationToken)
+            .ConfigureAwait(false);
+        return found ? row : null;
+    }
+
+    /// <summary>
+    /// Loads the row with <paramref name="key"/> when it is at <paramref name="expectedVersion"/>: the row, a
+    /// conflict error when its version differs, a not-found error when no row has the key. One round trip; the
+    /// version is compared in code.
+    /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<Result<T>> FindAsync<T, TKey, TVersion>(
+        ISqlSession session, TKey key, TVersion expectedVersion, string commandText,
+        CancellationToken cancellationToken)
+        where T : ISqlVersionedRecord<T, TKey, TVersion>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        var (found, row) = await FindCoreAsync<T, TKey>(session, key, commandText, cancellationToken)
+            .ConfigureAwait(false);
+        if (!found) return NotFound();
+
+        return T.HasVersion(row!, expectedVersion) ? Result<T>.Success(row!) : Conflict();
+    }
+
+    /// <summary>
+    /// Deletes the row with <paramref name="key"/> whatever its version; answers whether a row was deleted. A
+    /// missing row is not an error.
+    /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<bool> DeleteAsync<T, TKey>(
+        ISqlSession session, TKey key, string commandText, CancellationToken cancellationToken)
+        where T : ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            var command = CreateCommand(connection, session, commandText);
+            await using (command.ConfigureAwait(false)) {
+                T.BindKey(command, in key);
+                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+            }
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Deletes the stored row when it is at the version of <paramref name="row"/>: success, a conflict error when
+    /// the stored row has another version, a not-found error when no row has the key.
+    /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<Result> DeleteAsync<T, TKey, TVersion>(
+        ISqlSession session, T row, string commandText, string existsCommandText,
+        CancellationToken cancellationToken)
+        where T : ISqlVersionedRecord<T, TKey, TVersion>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(row);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            int affected;
+            var command = CreateCommand(connection, session, commandText);
+            await using (command.ConfigureAwait(false)) {
+                T.BindKeyAndVersion(command, row);
+                affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (affected > 0) return Result.Success();
+
+            return await ExistsAsync<T, TKey>(connection, session, T.KeyOf(row), existsCommandText, cancellationToken)
+                .ConfigureAwait(false)
+                ? AppError.Conflict(ConflictMessage, ErrorCodes.ConcurrencyConflict)
+                : AppError.NotFound(NotFoundMessage);
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Writes every column of <paramref name="row"/> that is neither part of the key nor generated to the stored row
+    /// when it is at the row's version, increments a numeric version, and returns the row as stored: a conflict error
+    /// when the stored row has another version, a not-found error when no row has the key.
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="row">The row as the handler read and changed it.</param>
+    /// <param name="commandText">The update, with the version predicate and <c>RETURNING</c> every column.</param>
+    /// <param name="existsCommandText">The statement that tells a changed row from a missing one.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<Result<T>> UpdateAsync<T, TKey, TVersion>(
+        ISqlSession session, T row, string commandText, string existsCommandText,
+        CancellationToken cancellationToken)
+        where T : ISqlVersionedRecord<T, TKey, TVersion>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(row);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            var command = CreateCommand(connection, session, commandText);
+            await using (command.ConfigureAwait(false)) {
+                T.BindUpdateParameters(command, row);
+                var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                if (found) return stored!;
+            }
+
+            return await ExistsAsync<T, TKey>(connection, session, T.KeyOf(row), existsCommandText, cancellationToken)
+                .ConfigureAwait(false)
+                ? Conflict()
+                : NotFound();
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Writes every column of <paramref name="row"/> that is neither part of the key nor generated to the row with
+    /// its key, whatever was written since the row was read, and returns the row as stored; a not-found error when
+    /// no row has the key.
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="row">The row to write.</param>
+    /// <param name="commandText">The update by key.</param>
+    /// <param name="returnsRow">Whether <paramref name="commandText"/> ends in <c>RETURNING</c> every column; when it
+    /// does not, the row as stored is <paramref name="row"/>.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<Result<T>> OverwriteAsync<T, TKey>(
+        ISqlSession session, T row, string commandText, bool returnsRow, CancellationToken cancellationToken)
+        where T : ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(row);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            var command = CreateCommand(connection, session, commandText);
+            await using (command.ConfigureAwait(false)) {
+                T.BindUpdateParameters(command, row);
+                if (returnsRow) {
+                    var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                    return found ? Result<T>.Success(stored!) : NotFound();
+                }
+
+                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0
+                    ? Result<T>.Success(row)
+                    : NotFound();
+            }
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Inserts <paramref name="row"/>, or, when a row with its key exists, writes every column that is not part of the
+    /// key to it; returns the row as stored.
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="row">The row to store.</param>
+    /// <param name="commandText">The insert with <c>ON CONFLICT (key) DO UPDATE</c>.</param>
+    /// <param name="returnsRow">Whether <paramref name="commandText"/> ends in <c>RETURNING</c> every column.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<T> UpsertAsync<T, TKey>(
+        ISqlSession session, T row, string commandText, bool returnsRow, CancellationToken cancellationToken)
+        where T : ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(row);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            var command = CreateCommand(connection, session, commandText);
+            await using (command.ConfigureAwait(false)) {
+                T.BindInsertParameters(command, row);
+                if (!returnsRow) {
+                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    return row;
+                }
+
+                // A record whose columns are all key columns upserts with DO NOTHING, which returns no row on
+                // conflict: the stored row then equals the given one.
+                var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                return found ? stored! : row;
+            }
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Assigns the values of <paramref name="assignments"/> to the row with <paramref name="key"/>, increments a
+    /// numeric version, and answers whether the row existed. Nothing is compared: the key alone was given.
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="key">The key of the row.</param>
+    /// <param name="assignments">The columns and their values; at least one, each column once.</param>
+    /// <param name="prefix">The statement up to its assignments (<c>UPDATE orders SET </c>).</param>
+    /// <param name="suffix">The statement after its assignments: a version increment and the key predicate.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="ArgumentException">No assignment is given, one is a default value, or a column is assigned
+    /// twice; raised before any statement is sent.</exception>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<bool> UpdateAsync<T, TKey>(
+        ISqlSession session, TKey key, IReadOnlyList<SqlAssignment<T>> assignments, string prefix, string suffix,
+        CancellationToken cancellationToken)
+        where T : ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        var commandText = ComposeAssignments<T, TKey>(assignments, prefix, suffix);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            var command = CreateCommand(connection, session, commandText);
+            await using (command.ConfigureAwait(false)) {
+                BindAssignments<T, TKey>(command, assignments);
+                T.BindKey(command, in key);
+                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+            }
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Assigns the values of <paramref name="assignments"/> to the stored row when it is at the version of
+    /// <paramref name="row"/>, increments a numeric version, and returns the row as stored: a conflict error when the
+    /// stored row has another version, a not-found error when no row has the key.
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="row">The row as the handler read it; its key and version are used, nothing else.</param>
+    /// <param name="assignments">The columns and their values; at least one, each column once.</param>
+    /// <param name="prefix">The statement up to its assignments (<c>UPDATE orders SET </c>).</param>
+    /// <param name="suffix">The statement after its assignments: a version increment, the key and version predicate,
+    /// and <c>RETURNING</c> every column.</param>
+    /// <param name="existsCommandText">The statement that tells a changed row from a missing one.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="ArgumentException">No assignment is given, one is a default value, or a column is assigned
+    /// twice; raised before any statement is sent.</exception>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<Result<T>> UpdateAsync<T, TKey, TVersion>(
+        ISqlSession session, T row, IReadOnlyList<SqlAssignment<T>> assignments, string prefix, string suffix,
+        string existsCommandText, CancellationToken cancellationToken)
+        where T : ISqlVersionedRecord<T, TKey, TVersion>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(row);
+        var commandText = ComposeAssignments<T, TKey>(assignments, prefix, suffix);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            var command = CreateCommand(connection, session, commandText);
+            await using (command.ConfigureAwait(false)) {
+                BindAssignments<T, TKey>(command, assignments);
+                T.BindKeyAndVersion(command, row);
+                var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                if (found) return stored!;
+            }
+
+            return await ExistsAsync<T, TKey>(connection, session, T.KeyOf(row), existsCommandText, cancellationToken)
+                .ConfigureAwait(false)
+                ? Conflict()
+                : NotFound();
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static AppError NotFound() {
+        return AppError.NotFound(NotFoundMessage);
+    }
+
+    private static AppError Conflict() {
+        return AppError.Conflict(ConflictMessage, ErrorCodes.ConcurrencyConflict);
+    }
+
+    private static async ValueTask<(bool Found, T? Row)> FindCoreAsync<T, TKey>(
+        ISqlSession session, TKey key, string commandText, CancellationToken cancellationToken)
+        where T : ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            var command = CreateCommand(connection, session, commandText);
+            await using (command.ConfigureAwait(false)) {
+                T.BindKey(command, in key);
+                return await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async ValueTask<(bool Found, T? Row)> ReadSingleAsync<T>(
+        DbCommand command, CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+            .ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false)) {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return (false, default);
+
+            return (true, T.SqlMapper.Read(reader));
+        }
+    }
+
+    private static async ValueTask<bool> ExistsAsync<T, TKey>(
+        DbConnection connection, ISqlSession session, TKey key, string commandText,
+        CancellationToken cancellationToken)
+        where T : ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        var command = CreateCommand(connection, session, commandText);
+        await using (command.ConfigureAwait(false)) {
+            T.BindKey(command, in key);
+            var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return value is not null and not DBNull;
+        }
+    }
+
+    private static async ValueTask<bool> OpenAsync(DbConnection connection, CancellationToken cancellationToken) {
+        // A caller-owned connection bridged with AsSqlSession may be closed: open it for the call and close it
+        // afterwards, as the rest of the session surface does. The scoped session's connection is already open.
+        if (connection.State != ConnectionState.Closed) return false;
+
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    private static DbCommand CreateCommand(DbConnection connection, ISqlSession session, string commandText) {
+        var command = connection.CreateCommand();
+        command.CommandText = commandText;
+        if (session.CurrentTransaction is { } transaction) command.Transaction = transaction;
+
+        return command;
+    }
+
+    private static string ComposeAssignments<T, TKey>(
+        IReadOnlyList<SqlAssignment<T>> assignments, string prefix, string suffix)
+        where T : ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(assignments);
+        if (assignments.Count == 0)
+            throw new ArgumentException("A partial update assigns at least one column.", nameof(assignments));
+
+        var builder = new StringBuilder(prefix, prefix.Length + suffix.Length + assignments.Count * 32);
+        for (var i = 0; i < assignments.Count; i++) {
+            var column = assignments[i].Column;
+            if (column < 0)
+                throw new ArgumentException(
+                    "A partial update was given a default SqlAssignment; create assignments with the record's Set class.",
+                    nameof(assignments));
+
+            for (var j = 0; j < i; j++)
+                if (assignments[j].Column == column)
+                    throw new ArgumentException(
+                        $"A partial update assigns the column '{T.AssignableColumn(column)}' twice.",
+                        nameof(assignments));
+
+            var name = T.AssignableColumn(column);
+            if (i > 0) builder.Append(", ");
+            builder.Append(name).Append(" = @").Append(name);
+        }
+
+        return builder.Append(suffix).ToString();
+    }
+
+    private static void BindAssignments<T, TKey>(DbCommand command, IReadOnlyList<SqlAssignment<T>> assignments)
+        where T : ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        for (var i = 0; i < assignments.Count; i++) {
+            var assignment = assignments[i];
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = T.AssignableColumn(assignment.Column);
+            parameter.Value = assignment.Value ?? DBNull.Value;
+            assignment.Configure?.Invoke(parameter);
+            command.Parameters.Add(parameter);
+        }
+    }
+}
