@@ -546,7 +546,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
     // True when the request implements the named event marker (IDomainEvent/IIntegrationEvent) — i.e. the handler
     // is an event-consumer handler. Used to keep pipeline pieces that assume a command/query off consumers.
-    private static bool RequestImplementsMarker(ITypeSymbol requestType, Compilation compilation,
+    internal static bool RequestImplementsMarker(ITypeSymbol requestType, Compilation compilation,
         string markerMetadataName) {
         var markerSymbol = compilation.GetTypeByMetadataName(markerMetadataName);
         if (markerSymbol is null)

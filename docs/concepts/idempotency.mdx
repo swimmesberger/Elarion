@@ -150,6 +150,14 @@ Powertools). Set `StoreFailures = Definitive` to also store and replay *definiti
 `BusinessRule`, `NotFound`, `Forbidden`) via a savepoint that discards the business writes while keeping the key
 row — one transaction, no atomicity loss; transient failures stay retryable.
 
+**A command that loses to a concurrent one** — a stale row, a serialization failure, a deadlock, a lock it cannot
+get, at the claim's transaction begin, in the handler, or at the commit — gets the same answer a command without
+`[Idempotent]` gets: a conflict with `concurrency.conflict`, `concurrency.contended` or `concurrency.locked` (see
+[Concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures)), and the codes are part of
+every `[Idempotent]` operation's error contract. The answer is **never stored**: the key is given up with the rollback,
+so the same key runs the command again. Registered `IUnitOfWorkFailureTranslator`s are asked first, as for any other
+command. The inbox of an integration-event consumer keeps the exception, so the message is delivered again.
+
 ## Transport-neutral — one layer, every transport
 
 Idempotency is a pipeline decorator over `IHandler<,>`, the one code path every transport dispatches into, so

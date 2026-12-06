@@ -1,0 +1,250 @@
+using System.Data;
+using AwesomeAssertions;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
+using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Pipeline;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace Elarion.Tests.Pipeline;
+
+/// <summary>
+/// The acceptance scenarios of spec 0011 against PostgreSQL: a command that loses to a concurrent one answers its
+/// caller with a conflict and the kind's code, and nothing it wrote is stored. Each failure is produced for real, with
+/// a second transaction held at the point where it makes the command lose.
+/// </summary>
+[Trait("Category", "Integration")]
+public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixture fixture)
+    : IClassFixture<PostgreSqlUnitOfWorkFixture> {
+    private const string CreateTables =
+        "CREATE TABLE IF NOT EXISTS concurrency_rows (id text PRIMARY KEY, owner text NOT NULL); " +
+        "CREATE TABLE IF NOT EXISTS concurrency_items (grp text NOT NULL, n int NOT NULL)";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task AStaleRowOnTheEfTier_IsAConflict_AndNothingTheCommandWroteIsStored() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var id = NewId();
+        await using (var seed = fixture.CreateContext()) {
+            seed.VersionedWidgets.Add(new VersionedWidgetRow { Id = id, Name = "original", Version = 1 });
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        await using var context = fixture.CreateContext();
+        var result = await Decorate(context, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+            db.Widgets.Add(new WidgetRow { Id = id, Name = "side effect" });
+            await db.SaveChangesAsync(ct);
+            var row = await db.VersionedWidgets.SingleAsync(r => r.Id == id, ct);
+            await ChangeElsewhereAsync(id, "theirs", ct);
+            row.Name = "mine";
+            row.Version++;
+            await db.SaveChangesAsync(ct);
+        })).HandleAsync(new Command(), Ct);
+
+        result.Error.Kind.Should().Be(ErrorKind.Conflict);
+        result.Error.Code.Should().Be(ErrorCodes.ConcurrencyConflict);
+        await using var verify = fixture.CreateContext();
+        (await verify.Widgets.AnyAsync(w => w.Id == id, Ct)).Should().BeFalse();
+        (await verify.VersionedWidgets.SingleAsync(r => r.Id == id, Ct)).Name.Should().Be("theirs");
+    }
+
+    [Fact]
+    public async Task ASerializationFailureInASave_IsContended_AndNotAStaleRow() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var id = NewId();
+        await using (var seed = fixture.CreateContext()) {
+            seed.VersionedWidgets.Add(new VersionedWidgetRow { Id = id, Name = "original", Version = 1 });
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        // At Serializable the snapshot is taken by the first read; a row another command changed after it cannot be
+        // updated ("could not serialize access due to concurrent update"), and EF reports it from SaveChanges.
+        await using var context = fixture.CreateContext();
+        var result = await Decorate(context, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+            var row = await db.VersionedWidgets.SingleAsync(r => r.Id == id, ct);
+            await ChangeElsewhereAsync(id, "theirs", ct);
+            row.Name = "mine";
+            await db.SaveChangesAsync(ct);
+        }), Serializable).HandleAsync(new Command(), Ct);
+
+        result.Error.Kind.Should().Be(ErrorKind.Conflict);
+        result.Error.Code.Should().Be(ErrorCodes.ConcurrencyContended);
+    }
+
+    [Fact]
+    public async Task ASerializationFailureAtTheCommit_IsContended_AndNothingTheCommandWroteIsStored() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var group = NewId();
+        await using var setup = fixture.CreateContext();
+        await setup.Database.ExecuteSqlRawAsync(CreateTables, Ct);
+
+        // Write skew: both transactions count the group and add a row; the other one commits first, so this command's
+        // commit is the one PostgreSQL refuses.
+        await using var other = fixture.CreateContext();
+        await using var otherTransaction = await other.Database.BeginTransactionAsync(IsolationLevel.Serializable, Ct);
+        await CountAsync(other, group, Ct);
+
+        await using var context = fixture.CreateContext();
+        var result = await Decorate(context, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+            await CountAsync(db, group, ct);
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO concurrency_items (grp, n) VALUES ({0}, 1)", [group], ct);
+            await other.Database.ExecuteSqlRawAsync(
+                "INSERT INTO concurrency_items (grp, n) VALUES ({0}, 2)", [group], ct);
+            await otherTransaction.CommitAsync(ct);
+        }), Serializable).HandleAsync(new Command(), Ct);
+
+        result.Error.Code.Should().Be(ErrorCodes.ConcurrencyContended);
+        await using var verify = fixture.CreateContext();
+        (await verify.Database.SqlQueryRaw<int>(
+                "SELECT n AS \"Value\" FROM concurrency_items WHERE grp = {0}", group).ToListAsync(Ct))
+            .Should().Equal(2);
+    }
+
+    [Fact]
+    public async Task TheVictimOfADeadlock_IsContended_AndTheOtherCommandCompletes() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var (first, second) = (NewId(), NewId());
+        await using (var setup = fixture.CreateContext()) {
+            await setup.Database.ExecuteSqlRawAsync(CreateTables, Ct);
+            await setup.Database.ExecuteSqlRawAsync(
+                "INSERT INTO concurrency_rows (id, owner) VALUES ({0}, 'nobody'), ({1}, 'nobody')", [first, second], Ct);
+        }
+
+        // Each command locks its first row, waits until the other holds its own, then asks for the other's row.
+        var aLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var contextA = fixture.CreateContext();
+        await using var contextB = fixture.CreateContext();
+        var commandA = Decorate(contextA, LockInOrder(contextA, "a", first, second, aLocked, bLocked.Task));
+        var commandB = Decorate(contextB, LockInOrder(contextB, "b", second, first, bLocked, aLocked.Task));
+
+        var results = await Task.WhenAll(
+            commandA.HandleAsync(new Command(), Ct).AsTask(), commandB.HandleAsync(new Command(), Ct).AsTask());
+
+        results.Should().ContainSingle(r => r.IsSuccess);
+        var victim = results.Single(r => !r.IsSuccess);
+        victim.Error.Code.Should().Be(ErrorCodes.ConcurrencyContended);
+        var winner = results[0].IsSuccess ? "a" : "b";
+        await using var verify = fixture.CreateContext();
+        (await verify.Database.SqlQueryRaw<string>(
+                "SELECT owner AS \"Value\" FROM concurrency_rows WHERE id IN ({0}, {1})", first, second).ToListAsync(Ct))
+            .Should().AllBe(winner);
+    }
+
+    [Fact]
+    public async Task ALockThatIsNotAvailableInTime_IsLocked() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var id = NewId();
+        await using (var setup = fixture.CreateContext()) {
+            await setup.Database.ExecuteSqlRawAsync(CreateTables, Ct);
+            await setup.Database.ExecuteSqlRawAsync(
+                "INSERT INTO concurrency_rows (id, owner) VALUES ({0}, 'nobody')", [id], Ct);
+        }
+
+        await using var holder = fixture.CreateContext();
+        await using var held = await holder.Database.BeginTransactionAsync(Ct);
+        await holder.Database.ExecuteSqlRawAsync("SELECT 1 FROM concurrency_rows WHERE id = {0} FOR UPDATE", [id], Ct);
+
+        await using var context = fixture.CreateContext();
+        var result = await Decorate(context, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+            await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = 50", ct);
+            await db.Database.ExecuteSqlRawAsync(
+                "UPDATE concurrency_rows SET owner = 'command' WHERE id = {0}", [id], ct);
+        })).HandleAsync(new Command(), Ct);
+
+        result.Error.Kind.Should().Be(ErrorKind.Conflict);
+        result.Error.Code.Should().Be(ErrorCodes.ConcurrencyLocked);
+        await held.RollbackAsync(Ct);
+    }
+
+    [Fact]
+    public async Task AnApplicationsTranslator_AnswersALockThatIsNotAvailableItsOwnWay() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var id = NewId();
+        await using (var setup = fixture.CreateContext()) {
+            await setup.Database.ExecuteSqlRawAsync(CreateTables, Ct);
+            await setup.Database.ExecuteSqlRawAsync(
+                "INSERT INTO concurrency_rows (id, owner) VALUES ({0}, 'nobody')", [id], Ct);
+        }
+
+        await using var holder = fixture.CreateContext();
+        await using var held = await holder.Database.BeginTransactionAsync(Ct);
+        await holder.Database.ExecuteSqlRawAsync("SELECT 1 FROM concurrency_rows WHERE id = {0} FOR UPDATE", [id], Ct);
+
+        await using var context = fixture.CreateContext();
+        var decorator = new TransactionDecorator<Command, Result<string>>(
+            new Handler<UnitOfWorkDbContext>(context, async (db, ct) =>
+                await db.Database.ExecuteSqlRawAsync(
+                    "SELECT 1 FROM concurrency_rows WHERE id = {0} FOR UPDATE NOWAIT", [id], ct)),
+            new EfUnitOfWork<UnitOfWorkDbContext>(context),
+            [new KindTranslator(ConcurrencyFailureKind.LockNotAvailable, AppError.Conflict("In use.", "rows.in_use"))],
+            [new StaleRowConcurrencyFailureClassifier()]);
+
+        var result = await decorator.HandleAsync(new Command(), Ct);
+
+        result.Error.Code.Should().Be("rows.in_use");
+        await held.RollbackAsync(Ct);
+    }
+
+    private static readonly HandlerMetadata Serializable =
+        new(typeof(SerializableHandler), typeof(Command), typeof(Result<string>));
+
+    private static TransactionDecorator<Command, Result<string>> Decorate(
+        UnitOfWorkDbContext context, IHandler<Command, Result<string>> handler, HandlerMetadata? metadata = null) {
+        // The classifiers an application on EF Core gets from AddElarionUnitOfWork; core reads the SQLSTATE itself.
+        return new TransactionDecorator<Command, Result<string>>(
+            handler, new EfUnitOfWork<UnitOfWorkDbContext>(context), [],
+            [new StaleRowConcurrencyFailureClassifier()], metadata);
+    }
+
+    private static Handler<UnitOfWorkDbContext> LockInOrder(
+        UnitOfWorkDbContext context, string owner, string firstId, string secondId,
+        TaskCompletionSource locked, Task otherLocked) {
+        return new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+            await db.Database.ExecuteSqlRawAsync(
+                "UPDATE concurrency_rows SET owner = {0} WHERE id = {1}", [owner, firstId], ct);
+            locked.SetResult();
+            await otherLocked.WaitAsync(ct);
+            await db.Database.ExecuteSqlRawAsync(
+                "UPDATE concurrency_rows SET owner = {0} WHERE id = {1}", [owner, secondId], ct);
+        });
+    }
+
+    private async Task ChangeElsewhereAsync(string id, string name, CancellationToken ct) {
+        await using var other = fixture.CreateContext();
+        var row = await other.VersionedWidgets.SingleAsync(r => r.Id == id, ct);
+        row.Name = name;
+        row.Version++;
+        await other.SaveChangesAsync(ct);
+    }
+
+    private static Task<int> CountAsync(UnitOfWorkDbContext context, string group, CancellationToken ct) {
+        return context.Database.SqlQueryRaw<int>(
+            "SELECT count(*)::int AS \"Value\" FROM concurrency_items WHERE grp = {0}", group).SingleAsync(ct);
+    }
+
+    private static string NewId() {
+        return Guid.CreateVersion7().ToString("N");
+    }
+
+    private sealed record Command : ICommand;
+
+    [TransactionIsolation(IsolationLevel.Serializable)]
+    private sealed class SerializableHandler;
+
+    private sealed class Handler<TContext>(TContext context, Func<TContext, CancellationToken, Task> work)
+        : IHandler<Command, Result<string>> {
+        public async ValueTask<Result<string>> HandleAsync(Command request, CancellationToken ct) {
+            await work(context, ct);
+            return Result<string>.Success("done");
+        }
+    }
+
+    private sealed class KindTranslator(ConcurrencyFailureKind kind, AppError error) : IUnitOfWorkFailureTranslator {
+        public AppError? Translate(UnitOfWorkFailureContext context) =>
+            context.ConcurrencyFailure == kind ? error : null;
+    }
+}

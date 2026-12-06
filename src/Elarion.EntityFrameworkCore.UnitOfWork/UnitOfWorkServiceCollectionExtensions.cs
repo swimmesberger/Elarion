@@ -11,13 +11,20 @@ namespace Elarion.EntityFrameworkCore.UnitOfWork;
 /// database transaction.
 /// </summary>
 public static class UnitOfWorkServiceCollectionExtensions {
-    /// <summary>Registers <see cref="EfUnitOfWork{TDbContext}"/> as the scoped <see cref="IUnitOfWork"/>.</summary>
+    /// <summary>
+    /// Registers <see cref="EfUnitOfWork{TDbContext}"/> as the scoped <see cref="IUnitOfWork"/>, and the classifier
+    /// that answers EF Core's <c>DbUpdateConcurrencyException</c> as a stale row (<c>concurrency.conflict</c>,
+    /// ADR-0138). On SQLite, call <c>AddElarionSqliteUnitOfWork</c> of <c>Elarion.EntityFrameworkCore.Sqlite</c>
+    /// instead, which also recognises a busy database.
+    /// </summary>
     public static IServiceCollection AddElarionUnitOfWork<TDbContext>(this IServiceCollection services)
         where TDbContext : DbContext {
         ArgumentNullException.ThrowIfNull(services);
 
         services.RemoveAll<IUnitOfWork>();
         services.AddScoped<IUnitOfWork, EfUnitOfWork<TDbContext>>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IConcurrencyFailureClassifier, StaleRowConcurrencyFailureClassifier>());
 
         return services;
     }

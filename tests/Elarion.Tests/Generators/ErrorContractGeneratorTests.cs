@@ -81,6 +81,70 @@ public sealed class ErrorContractGeneratorTests {
     }
 
     [Fact]
+    public void ACommandInAUnitOfWork_DeclaresTheConcurrencyErrors_AndAQueryOrANoTransactionCommandDoesNot() {
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Idempotency;
+            using Elarion.Abstractions.Modules;
+            using Elarion.Abstractions.Pipeline;
+
+            [assembly: Sample.Orders.AppPipeline]
+
+            namespace Sample.Orders;
+
+            [AppModule("Orders")]
+            public static class OrdersModule { }
+
+            [DecoratorList(typeof(Elarion.Pipeline.TransactionDecorator<,>))]
+            [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class)]
+            public sealed class AppPipelineAttribute : System.Attribute;
+
+            [Handler("orders.place")]
+            public sealed class Place : IHandler<Place.Command, Result<string>> {
+                public sealed record Command(string Id) : ICommand;
+                public ValueTask<Result<string>> HandleAsync(Command request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<string>>(request.Id);
+            }
+
+            [Handler("orders.get")]
+            public sealed class Get : IHandler<Get.Query, Result<string>> {
+                public sealed record Query(string Id) : IQuery;
+                public ValueTask<Result<string>> HandleAsync(Query request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<string>>(request.Id);
+            }
+
+            [NoTransaction]
+            [Handler("orders.notify")]
+            public sealed class Notify : IHandler<Notify.Command, Result<string>> {
+                public sealed record Command(string Id) : ICommand;
+                public ValueTask<Result<string>> HandleAsync(Command request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<string>>(request.Id);
+            }
+
+            [Idempotent]
+            [Handler("orders.pay")]
+            public sealed class Pay : IHandler<Pay.Command, Result<string>> {
+                public sealed record Command(string Id) : ICommand;
+                public ValueTask<Result<string>> HandleAsync(Command request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<string>>(request.Id);
+            }
+            """;
+
+        var generated = Run(source, out var diagnostics);
+
+        diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        string[] concurrency =
+            ["concurrency.conflict:Conflict:", "concurrency.contended:Conflict:", "concurrency.locked:Conflict:"];
+        ContractOf(generated, "orders.place").Should().Equal(concurrency);
+        ContractOf(generated, "orders.pay").Should().Contain(concurrency);
+        ContractOf(generated, "orders.get").Should().BeEmpty();
+        ContractOf(generated, "orders.notify").Should().BeEmpty();
+    }
+
+    [Fact]
     public void PreviewableCommand_ImpliesThePreviewErrors_WithTheOutcomeAsTheChangedPayload() {
         const string source =
             """
@@ -118,7 +182,10 @@ public sealed class ErrorContractGeneratorTests {
         var generated = Run(source, out var diagnostics);
 
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        // The preview decorator owns the unit of work of a preview and of a checked commit, so it also answers their
+        // concurrency failures (spec 0011, FR-016).
         ContractOf(generated, "imports.commit").Should().Equal(
+            "concurrency.conflict:Conflict:", "concurrency.contended:Conflict:", "concurrency.locked:Conflict:",
             "preview.changed:Conflict:global::Sample.Errors.Import.Outcome", "preview.unsupported:Internal:");
         ContractOf(generated, "imports.plain").Should().BeEmpty();
     }

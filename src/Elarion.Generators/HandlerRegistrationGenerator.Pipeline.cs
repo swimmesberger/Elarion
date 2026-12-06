@@ -256,7 +256,13 @@ public sealed partial class HandlerRegistrationGenerator {
             // An optional `HandlerMetadata? handler = null` (a decorator that is also constructed by hand) counts too.
             var isHandlerMetadata = param.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString()
                                     == HandlerMetadataTypeName;
-            extraDeps.Add(new DecoratorDependency(param.Type.ToDisplayString(fmt), isHandlerMetadata));
+            // An optional reference-type service (`ILoggerFactory? loggerFactory = null`) is resolved with GetService:
+            // the decorator declared that it works without it.
+            var isOptional = param is { HasExplicitDefaultValue: true, ExplicitDefaultValue: null }
+                             && param.Type.IsReferenceType;
+            extraDeps.Add(new DecoratorDependency(
+                param.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(fmt),
+                isHandlerMetadata, isOptional));
         }
 
         return extraDeps.ToImmutable();

@@ -7,6 +7,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Diagnostics;
+using Microsoft.Extensions.Logging;
 
 namespace Elarion.Pipeline;
 
@@ -27,6 +28,14 @@ namespace Elarion.Pipeline;
 /// <paramref name="currentUser"/> is nullable because a delivery scope has no caller — it is only consulted for
 /// <see cref="IdempotencyScope.CurrentUser"/>-scoped keys.
 /// </para>
+/// <para>
+/// An exception anywhere from the claim to the commit — in the handler, completing the key, or the commit itself —
+/// gives up the key and rolls back. It is then answered as <see cref="TransactionDecorator{TRequest,TResponse}"/>
+/// answers it (ADR-0138): the registered <see cref="IUnitOfWorkFailureTranslator"/>s first, then the framework's
+/// conflict for a concurrency failure; otherwise it propagates. Such an answer is never stored as the key's outcome, so
+/// the same key sent again runs the command again. The inbox keeps the exception of a consumer, and with it the
+/// redelivery, unless a translator answers it.
+/// </para>
 /// </remarks>
 public sealed class IdempotencyDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
@@ -35,9 +44,20 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
     IIdempotencyKeyAccessor keyAccessor,
     IIdempotencyPayloadPolicy<TRequest, TResponse> policy,
     ICurrentUser? currentUser,
-    JsonSerializerOptions jsonOptions
+    JsonSerializerOptions jsonOptions,
+    IEnumerable<IUnitOfWorkFailureTranslator>? failureTranslators = null,
+    IEnumerable<IConcurrencyFailureClassifier>? concurrencyFailureClassifiers = null,
+    HandlerMetadata? handler = null,
+    ILoggerFactory? loggerFactory = null
 ) : IHandler<TRequest, TResponse>
     where TResponse : IResultFailureFactory<TResponse> {
+    // The container resolves IEnumerable<T> as an array, so the common case copies nothing.
+    private readonly IUnitOfWorkFailureTranslator[] _failureTranslators =
+        failureTranslators as IUnitOfWorkFailureTranslator[] ?? [.. failureTranslators ?? []];
+
+    private readonly IConcurrencyFailureClassifier[] _classifiers =
+        concurrencyFailureClassifiers as IConcurrencyFailureClassifier[] ?? [.. concurrencyFailureClassifiers ?? []];
+
     // A short lock wait so a concurrent in-flight duplicate fast-fails to a 409 instead of blocking for the
     // whole handler; tolerant of momentary contention. Used in Conflict mode.
     private static readonly TimeSpan ConflictLockTimeout = TimeSpan.FromMilliseconds(250);
@@ -89,73 +109,102 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
                 : WaitLockTimeout
         };
 
-        await using var scope = await unitOfWork.BeginAsync(options, ct).ConfigureAwait(false);
-
-        var begin = await store.TryBeginAsync(storeKey, fingerprint, policy.ConflictBehavior, ct).ConfigureAwait(false);
-        switch (begin.Status) {
-            case IdempotencyBeginStatus.Replay:
-                RecordOutcome("replayed");
-                await scope.RollbackAsync(ct).ConfigureAwait(false);
-                return policy.Deserialize(begin.Payload!, jsonOptions);
-            case IdempotencyBeginStatus.InProgress:
-                RecordOutcome("conflict");
-                await scope.RollbackAsync(ct).ConfigureAwait(false);
-                return TResponse.Failure(
-                    AppError.Conflict("A request with this idempotency key is already being processed.",
-                        ErrorCodes.IdempotencyInProgress));
-            case IdempotencyBeginStatus.FingerprintMismatch:
-                RecordOutcome("fingerprint_mismatch");
-                await scope.RollbackAsync(ct).ConfigureAwait(false);
-                return TResponse.Failure(
-                    AppError.BusinessRule("This idempotency key was already used with a different request.",
-                        ErrorCodes.IdempotencyKeyReused));
-        }
-
-        // Began — run the handler inside the claimed transaction.
-        var storeFailures = policy.StoreFailures == IdempotencyFailureStorage.Definitive;
-        if (storeFailures) await scope.CreateSavepointAsync(SavepointName, ct).ConfigureAwait(false);
-
-        TResponse response;
+        UnitOfWorkFailureAnswer<TResponse> answer;
+        // Where the run got to when an exception ended it: a claim to give up, or one the handler path gave up.
+        var claimed = false;
+        var abandoned = false;
         try {
-            response = await inner.HandleAsync(request, ct).ConfigureAwait(false);
-        }
-        catch {
+            // The begin is inside: SQLite reports a busy database when EF Core begins its write transaction.
+            await using var scope = await unitOfWork.BeginAsync(options, ct).ConfigureAwait(false);
+            var begin = await store.TryBeginAsync(storeKey, fingerprint, policy.ConflictBehavior, ct)
+                .ConfigureAwait(false);
+            switch (begin.Status) {
+                case IdempotencyBeginStatus.Replay:
+                    RecordOutcome("replayed");
+                    await scope.RollbackAsync(ct).ConfigureAwait(false);
+                    return policy.Deserialize(begin.Payload!, jsonOptions);
+                case IdempotencyBeginStatus.InProgress:
+                    RecordOutcome("conflict");
+                    await scope.RollbackAsync(ct).ConfigureAwait(false);
+                    return TResponse.Failure(
+                        AppError.Conflict("A request with this idempotency key is already being processed.",
+                            ErrorCodes.IdempotencyInProgress));
+                case IdempotencyBeginStatus.FingerprintMismatch:
+                    RecordOutcome("fingerprint_mismatch");
+                    await scope.RollbackAsync(ct).ConfigureAwait(false);
+                    return TResponse.Failure(
+                        AppError.BusinessRule("This idempotency key was already used with a different request.",
+                            ErrorCodes.IdempotencyKeyReused));
+            }
+
+            // Began — run the handler inside the claimed transaction.
+            claimed = true;
+            var storeFailures = policy.StoreFailures == IdempotencyFailureStorage.Definitive;
+            if (storeFailures) await scope.CreateSavepointAsync(SavepointName, ct).ConfigureAwait(false);
+
+            TResponse response;
+            try {
+                response = await inner.HandleAsync(request, ct).ConfigureAwait(false);
+            }
+            catch {
+                abandoned = true;
+                RecordOutcome("abandoned");
+                await store.AbandonAsync(storeKey, ct).ConfigureAwait(false);
+                await scope.RollbackAsync(ct).ConfigureAwait(false);
+                throw;
+            }
+
+            if (ResultInspection.IsSuccess(response)) {
+                RecordOutcome("completed");
+                // The handler succeeded: finalize the key and commit uncancellably. A cancellation arriving now
+                // must not roll back completed work and leave the key claimable again — that would re-run a done
+                // command.
+                await store.CompleteAsync(storeKey, policy.Serialize(response, jsonOptions), false,
+                        policy.Retention, CancellationToken.None)
+                    .ConfigureAwait(false);
+                await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                return response;
+            }
+
+            if (storeFailures && IsDefinitiveFailure(response)) {
+                // Discard the handler's business writes but keep the key row (claimed before the savepoint),
+                // then record the definitive failure so a retry replays it — all in the one transaction. The
+                // outcome is decided, so finalize uncancellably (see the success path above).
+                RecordOutcome("completed");
+                await scope.RollbackToSavepointAsync(SavepointName, CancellationToken.None).ConfigureAwait(false);
+                await store.CompleteAsync(storeKey, policy.Serialize(response, jsonOptions), true,
+                        policy.Retention, CancellationToken.None)
+                    .ConfigureAwait(false);
+                await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                return response;
+            }
+
+            // Transient / non-stored failure — discard the key so the same key stays retryable.
+            abandoned = true;
             RecordOutcome("abandoned");
             await store.AbandonAsync(storeKey, ct).ConfigureAwait(false);
             await scope.RollbackAsync(ct).ConfigureAwait(false);
-            throw;
-        }
-
-        if (ResultInspection.IsSuccess(response)) {
-            RecordOutcome("completed");
-            // The handler succeeded: finalize the key and commit uncancellably. A cancellation arriving now must
-            // not roll back completed work and leave the key claimable again — that would re-run a done command.
-            await store.CompleteAsync(storeKey, policy.Serialize(response, jsonOptions), false, policy.Retention,
-                    CancellationToken.None)
-                .ConfigureAwait(false);
-            await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             return response;
         }
-
-        if (storeFailures && IsDefinitiveFailure(response)) {
-            // Discard the handler's business writes but keep the key row (claimed before the savepoint), then
-            // record the definitive failure so a retry replays it — all in the one transaction. The outcome is
-            // decided, so finalize uncancellably (see the success path above).
-            RecordOutcome("completed");
-            await scope.RollbackToSavepointAsync(SavepointName, CancellationToken.None).ConfigureAwait(false);
-            await store.CompleteAsync(storeKey, policy.Serialize(response, jsonOptions), true, policy.Retention,
-                    CancellationToken.None)
-                .ConfigureAwait(false);
-            await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-            return response;
+        // A concurrency failure can end the run at the begin, the claim, in the handler, while completing the key or at
+        // the commit. The filter does no I/O: on the handler path the rollback already ran, and on the others the failed
+        // transaction may still hold its locks until the scope is disposed, which happens before the catch body runs.
+        catch (Exception ex) when (UnitOfWorkFailureAnswers.TryAnswer(
+                                       ex, Handler, _failureTranslators, _classifiers, out answer)) {
+            if (claimed && !abandoned) {
+                // The answer is never the key's outcome: give the claim up (on a transactional store it already went with
+                // the rollback), so the same key runs the command again.
+                RecordOutcome("abandoned");
+                await store.AbandonAsync(storeKey, CancellationToken.None).ConfigureAwait(false);
+            }
         }
 
-        // Transient / non-stored failure — discard the key so the same key stays retryable.
-        RecordOutcome("abandoned");
-        await store.AbandonAsync(storeKey, ct).ConfigureAwait(false);
-        await scope.RollbackAsync(ct).ConfigureAwait(false);
-        return response;
+        UnitOfWorkFailureAnswers.Report(answer, loggerFactory);
+        return answer.Failure;
     }
+
+    // The generated pipeline passes the metadata; a hand-composed decorator falls back to the inner handler's type.
+    private HandlerMetadata Handler => handler ?? new HandlerMetadata(inner.GetType(), typeof(TRequest), typeof(TResponse));
 
     /// <summary>
     /// Surfaces the key resolution on the handler span and the idempotency counter — replays and conflicts are

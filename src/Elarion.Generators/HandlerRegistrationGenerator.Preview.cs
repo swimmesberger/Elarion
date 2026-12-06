@@ -108,12 +108,20 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine(
                 "                    sp.GetRequiredService<global::Elarion.Abstractions.Serialization.IElarionJsonSerialization>(),");
             sb.AppendLine($"                    sp.GetService<{VisibilityPermissionCheckerFqn}>(),");
-            sb.AppendLine("                    __Hide0);");
+            sb.AppendLine("                    __Hide0,");
         }
         else {
             sb.AppendLine(
-                "                    sp.GetRequiredService<global::Elarion.Abstractions.Serialization.IElarionJsonSerialization>());");
+                "                    sp.GetRequiredService<global::Elarion.Abstractions.Serialization.IElarionJsonSerialization>(),");
         }
+        // A concurrency failure of the preview's own unit of work is answered as in the other owners (ADR-0138).
+        sb.AppendLine(
+            "                    failureTranslators: sp.GetServices<global::Elarion.Abstractions.Pipeline.IUnitOfWorkFailureTranslator>(),");
+        sb.AppendLine(
+            "                    concurrencyFailureClassifiers: sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),");
+        sb.AppendLine("                    handler: __handlerMetadata,");
+        sb.AppendLine(
+            "                    loggerFactory: sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.PreviewDecorator<,>", false);
     }
 }

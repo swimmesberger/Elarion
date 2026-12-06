@@ -31,7 +31,7 @@ public sealed class TransactionDecoratorCommitFailureIntegrationTests(PostgreSql
         await context.Database.ExecuteSqlRawAsync(CreateTable, Ct);
         var decorator = new TransactionDecorator<InsertTwice, Result<string>>(
             new InsertTwiceHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context),
-            [new NotATranslator(), new DuplicateCodeTranslator()]);
+            [new NotATranslator(), new DuplicateCodeTranslator()], []);
 
         var result = await decorator.HandleAsync(new InsertTwice(code), Ct);
 
@@ -50,7 +50,7 @@ public sealed class TransactionDecoratorCommitFailureIntegrationTests(PostgreSql
         await using var context = fixture.CreateContext();
         await context.Database.ExecuteSqlRawAsync(CreateTable, Ct);
         var decorator = new TransactionDecorator<InsertTwice, Result<string>>(
-            new InsertTwiceHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), []);
+            new InsertTwiceHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [], []);
 
         var act = async () => await decorator.HandleAsync(new InsertTwice(Guid.CreateVersion7().ToString("N")), Ct);
 

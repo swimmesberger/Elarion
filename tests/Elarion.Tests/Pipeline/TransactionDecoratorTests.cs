@@ -14,7 +14,7 @@ public sealed class TransactionDecoratorTests {
     public async Task SuccessfulResult_Commits() {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
-            new StubHandler(Result<string>.Success("ok")), uow, []);
+            new StubHandler(Result<string>.Success("ok")), uow, [], []);
 
         var result = await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -27,7 +27,7 @@ public sealed class TransactionDecoratorTests {
     public async Task FailedResult_RollsBack() {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
-            new StubHandler(Result<string>.Failure(AppError.BusinessRule("no"))), uow, []);
+            new StubHandler(Result<string>.Failure(AppError.BusinessRule("no"))), uow, [], []);
 
         await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -40,7 +40,7 @@ public sealed class TransactionDecoratorTests {
         var uow = new RecordingUnitOfWork();
         using var cts = new CancellationTokenSource();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
-            new CancelAfterSuccessHandler(cts, Result<string>.Success("ok")), uow, []);
+            new CancelAfterSuccessHandler(cts, Result<string>.Success("ok")), uow, [], []);
 
         // A cancellation arriving after the handler succeeds must not roll back a completed command — the commit
         // runs uncancellably (M8). The recording scope throws if a cancelled token reaches commit.
@@ -87,7 +87,7 @@ public sealed class TransactionDecoratorTests {
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new StubHandler(Result<string>.Success("ok")), uow,
             [new Translator(_ => null), new Translator(_ => AppError.Conflict("overlap", "periods.overlap")),
-                new Translator(_ => AppError.Internal("never asked"))]);
+                new Translator(_ => AppError.Internal("never asked"))], []);
 
         var result = await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -101,7 +101,7 @@ public sealed class TransactionDecoratorTests {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new ThrowingHandler(new InvalidOperationException("unique")), uow,
-            [new Translator(_ => AppError.Conflict("taken"))]);
+            [new Translator(_ => AppError.Conflict("taken"))], []);
 
         var result = await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -114,7 +114,7 @@ public sealed class TransactionDecoratorTests {
     public async Task CommitFailure_NoTranslatorAnswers_Propagates() {
         var uow = new RecordingUnitOfWork { CommitFailure = new InvalidOperationException("boom") };
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
-            new StubHandler(Result<string>.Success("ok")), uow, [new Translator(_ => null)]);
+            new StubHandler(Result<string>.Success("ok")), uow, [new Translator(_ => null)], []);
 
         var act = async () => await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -125,7 +125,7 @@ public sealed class TransactionDecoratorTests {
     public async Task Failure_ForAResponseThatIsNotAResult_Propagates() {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<PlainCommand, string>(
-            new PlainHandler(), uow, [new Translator(_ => AppError.Conflict("taken"))]);
+            new PlainHandler(), uow, [new Translator(_ => AppError.Conflict("taken"))], []);
 
         var act = async () => await decorator.HandleAsync(new PlainCommand(), Ct);
 
@@ -137,7 +137,7 @@ public sealed class TransactionDecoratorTests {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new ThrowingHandler(new OperationCanceledException()), uow,
-            [new Translator(_ => AppError.Conflict("taken"))]);
+            [new Translator(_ => AppError.Conflict("taken"))], []);
 
         var act = async () => await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -153,7 +153,7 @@ public sealed class TransactionDecoratorTests {
             new ThrowingHandler(new InvalidOperationException("serialization failure")), uow,
             [new Translator(c => c.Handler.GetAttribute<SettlementCommandAttribute>() is not null
                 ? AppError.Conflict("changed concurrently")
-                : null)],
+                : null)], [],
             new HandlerMetadata(handlerType, typeof(TestCommand), typeof(Result<string>)));
 
         var act = async () => await decorator.HandleAsync(new TestCommand(), Ct);
@@ -171,7 +171,7 @@ public sealed class TransactionDecoratorTests {
         UnitOfWorkFailureContext? seen = null;
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new StubHandler(Result<string>.Success("ok")), uow,
-            [new Translator(c => { seen = c; return AppError.Conflict("taken"); })], metadata);
+            [new Translator(c => { seen = c; return AppError.Conflict("taken"); })], [], metadata);
 
         await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -185,7 +185,7 @@ public sealed class TransactionDecoratorTests {
         UnitOfWorkFailureContext? seen = null;
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new ThrowingHandler(new InvalidOperationException("unique")), uow,
-            [new Translator(c => { seen = c; return null; })]);
+            [new Translator(c => { seen = c; return null; })], []);
 
         await FluentActions.Awaiting(async () => await decorator.HandleAsync(new TestCommand(), Ct))
             .Should().ThrowAsync<InvalidOperationException>();

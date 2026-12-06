@@ -83,7 +83,10 @@ try {
 A call with neither member is an ordinary command: the decorator passes it straight through (no extra unit of work,
 no hashing), so existing callers and in-process senders are unaffected. A call with `preview: true` is a preview even
 when it also carries a fingerprint. Both `preview.changed` (with the outcome as payload) and `preview.unsupported`
-are declared on the operation's error contract, so the schema export and the generated client type them.
+are declared on the operation's error contract, so the schema export and the generated client type them. A preview or
+a checked commit that loses to a concurrent command — a serialization failure at the commit, a lock it cannot get —
+is answered with one of the `concurrency.*` codes, also declared, as any command is (see
+[Concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures)).
 
 ## The outcome must be deterministic
 

@@ -134,7 +134,29 @@ internal sealed class ErrorContractScopes {
                 continue;
 
             inherited.AddRange(DecoratorDeclarations(definition));
+            if (definition.ToDisplayString() == TransactionDecoratorDisplayName
+                && OwnsCommandUnitOfWork(handler, requestType))
+                inherited.AddRange(ErrorContractDiscovery.ConcurrencyErrors);
         }
+    }
+
+    private const string TransactionDecoratorDisplayName = "Elarion.Pipeline.TransactionDecorator<TRequest, TResponse>";
+    private const string NoTransactionAttributeDisplayName = "Elarion.Abstractions.Pipeline.NoTransactionAttribute";
+
+    // Mirrors TransactionDecorator.AppliesTo for the operations a schema describes: a command without [NoTransaction]
+    // gets a unit of work, and so the answers to its concurrency failures (ADR-0138). An [Idempotent] command owns its
+    // unit of work in the idempotency decorator, whose codes ErrorContractDiscovery implies; a query owns none.
+    private bool OwnsCommandUnitOfWork(INamedTypeSymbol handler, ITypeSymbol requestType) {
+        if (!HandlerRegistrationGenerator.RequestImplementsMarker(
+                requestType, _compilation, HandlerRegistrationGenerator.CommandMarkerMetadataName))
+            return false;
+
+        for (var current = handler; current is not null; current = current.BaseType)
+            foreach (var attribute in current.GetAttributes())
+                if (attribute.AttributeClass?.ToDisplayString() == NoTransactionAttributeDisplayName)
+                    return false;
+
+        return true;
     }
 
     private List<ErrorContractDiscovery.ErrorDeclaration> DecoratorDeclarations(INamedTypeSymbol definition) {

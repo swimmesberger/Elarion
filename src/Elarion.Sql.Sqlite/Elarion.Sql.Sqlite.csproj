@@ -19,6 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The busy-database classifier (ADR-0138), shared with Elarion.EntityFrameworkCore.Sqlite. -->
+    <Compile Include="..\Shared\Sqlite\**\*.cs" LinkBase="Sqlite"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 

@@ -39,8 +39,40 @@ minor releases may include breaking changes.
   generator registers every kernel service of the assembly with its scope, contracts and hosted-service forwarder,
   never gated on a module. A service shared by two modules no longer needs a hand-written registration. See
   [Services](https://elarion.wimmesberger.dev/docs/concepts/services#kernel-services).
+- **Concurrency failures have a default answer** (`Elarion.Abstractions`, `Elarion`, ADR-0138, spec 0011). A command
+  that loses to a concurrent one gets a `Conflict` with a fixed message and the code `concurrency.conflict` (a stale
+  row: reload first), `concurrency.contended` (a serialization failure or a deadlock: send it again) or
+  `concurrency.locked` (a lock not available: send it again a little later), from `TransactionDecorator`, the
+  `[Idempotent]` decorator and the preview decorator alike, at the begin, in the handler or at the commit. The constants are
+  `ErrorCodes.ConcurrencyConflict`, `ConcurrencyContended` and `ConcurrencyLocked`, and the generator adds the three
+  codes to the declared errors of every command in a framework-owned unit of work. The database's code wins over the
+  exception's type. `IConcurrencyFailureClassifier` and `ConcurrencyFailureKind` let a provider name its own codes;
+  `UnitOfWorkFailureContext.ConcurrencyFailure` tells a translator the kind, and a translator still answers first.
+  Each failure counts on `elarion.handler.concurrency_failures` (tagged `elarion.concurrency.kind`), and a default
+  answer is logged as a warning. See
+  [Concurrency failures](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#concurrency-failures).
+- **`Elarion.EntityFrameworkCore.Sqlite`**: `AddElarionSqliteUnitOfWork<TDbContext>()` registers the EF Core unit of
+  work and answers a busy or locked SQLite database as `concurrency.locked`. `AddElarionSqlite` does the same on the
+  SQL tier, and `AddElarionUnitOfWork<TDbContext>()` classifies `DbUpdateConcurrencyException` as a stale row.
+- **A `[DecoratorList]` decorator may take an optional service**: a reference-type constructor parameter with a
+  `null` default is resolved with `GetService`, so the decorator works when nothing registers it.
 
 ### Changed
+- **BREAKING: a concurrency failure is no longer an unexpected error** (ADR-0138). A stale row, a serialization
+  failure, a deadlock or a lock timeout in a command was an exception answered `internal` (HTTP 500, JSON-RPC
+  `-32603`); it is now a `Conflict` (HTTP 409, JSON-RPC `-32002`) with one of the `concurrency.*` codes. A client that
+  branched on `internal` branches on the code; a translator that answered `40001`, `40P01` or
+  `DbUpdateConcurrencyException` can be deleted (or keep answering: translators are asked first). `[Resilient]` no
+  longer runs such a command again, because the answer is a result; the caller sends it again. A query, a handler
+  whose response is not a `Result`, and an integration-event consumer keep the exception.
+- **BREAKING: `TransactionDecorator` takes the registered `IConcurrencyFailureClassifier`s** as its fourth
+  constructor parameter, and the handler's metadata and a logger factory as optional ones. Generated code passes
+  them; a test that constructs the decorator passes `[]`.
+- **The `[Idempotent]` decorator asks the registered `IUnitOfWorkFailureTranslator`s**, as `TransactionDecorator`
+  does, for an exception from the begin through the commit. A translator's or the framework's answer is never
+  stored as the key's outcome: the key is given up, and the same key runs the command again.
+- **The generated TypeScript client retries `concurrency.contended` and `concurrency.locked`**: `isRetryable` is true
+  for them and false for `concurrency.conflict`.
 - **BREAKING: the packages target `net11.0` only** (ADR-0136). The `net10.0` assets are gone, so an application
   moves to .NET 11 before it takes this version; .NET 10 and .NET 11 end support on the same day (2028-11-14).
   One framework means one behaviour: validation, the OpenAPI document (3.2 by default) and the async model no

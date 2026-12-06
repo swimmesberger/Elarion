@@ -104,6 +104,66 @@ services.AddElarionUnitOfWork<AppDbContext>();
 run the command and roll it back; it relies on the rollback, so it checks `IUnitOfWork.SupportsRollback` (true for
 the EF Core and SQL-tier units of work, false for the in-memory default) and refuses to preview without it.
 
+### Concurrency failures
+
+A command that loses to a concurrent one ends its unit of work with an exception: the row it updates was changed
+since it was read, the database cancelled its transaction to keep two transactions serializable or to break a
+deadlock, or a lock it needs is held for longer than it may wait. The framework answers each of these with a
+conflict, so the caller gets a code it can act on instead of the unexpected-error answer, and no handler and no
+translator has to catch it:
+
+| Concurrency failure | Code | Message | What the caller does |
+|---|---|---|---|
+| Stale row: `DbUpdateConcurrencyException` (a concurrency token, or a row that is gone) | `concurrency.conflict` | "The record was changed by someone else. Reload it and try again." | Reload, then decide |
+| Serialization failure (SQLSTATE `40001`) or deadlock (`40P01`) | `concurrency.contended` | "The request could not be completed because of concurrent activity. Try again." | Send it again |
+| Lock not available (`55P03`, a `lock_timeout` or `NOWAIT`; a busy SQLite database) | `concurrency.locked` | "The record is in use. Try again in a moment." | Send it again a little later |
+
+All three are `ErrorKind.Conflict` (HTTP 409, JSON-RPC `-32002`) with the fixed message above. The command committed
+nothing, and the framework does not run it again: `[Resilient]` retries exceptions, and this is a result. The
+[TypeScript client](/docs/capabilities/transports/typescript-client)'s `isRetryable` treats `concurrency.contended`
+and `concurrency.locked` as retryable and `concurrency.conflict` as final.
+
+Every owner of a command's unit of work gives the answer: `TransactionDecorator`, the
+[`[Idempotent]`](/docs/concepts/idempotency) decorator, and the [preview](/docs/concepts/previewable-commands)
+decorator for a preview or a checked commit. They classify an exception from the begin, from the handler and
+from the commit. The database's code wins over the exception's type: EF Core may wrap a deadlock in a
+`DbUpdateConcurrencyException`, and that is still a deadlock. A failure counts once on
+`elarion.handler.concurrency_failures` and is logged as a warning after the rollback. The codes are part of every
+such command's [declared errors](/docs/reference/result-and-errors#produceserror--the-declared-error-contract), so the generated clients know
+them. A query, a handler whose response is not a `Result`, and an integration-event consumer keep the exception: a
+consumer's message is delivered again.
+
+What classifies a failure depends on the provider, and the registration that brings the provider brings its
+classifier:
+
+- **PostgreSQL**, on EF Core or on the SQL tier: the SQLSTATE of the `DbException` anywhere in the exception's chain,
+  read by core. Nothing to register.
+- **EF Core**: `AddElarionUnitOfWork<TDbContext>()` classifies `DbUpdateConcurrencyException` as a stale row.
+- **EF Core on SQLite**: `AddElarionSqliteUnitOfWork<TDbContext>()` from `Elarion.EntityFrameworkCore.Sqlite` in place
+  of `AddElarionUnitOfWork<TDbContext>()`; it also classifies a busy or locked database. Microsoft.Data.Sqlite waits
+  up to its command timeout (`Default Timeout`, thirty seconds) before it reports one.
+- **The SQL tier on SQLite**: `AddElarionSqlite` classifies a busy or locked database.
+- **Another database**: register an `IConcurrencyFailureClassifier` that maps its codes to a
+  `ConcurrencyFailureKind`. It is asked after the built-in SQLSTATE classifier, in registration order, and the first
+  kind wins.
+
+```csharp
+public sealed class SqlServerConcurrencyFailureClassifier : IConcurrencyFailureClassifier {
+    public ConcurrencyFailureKind? Classify(Exception exception) =>
+        exception.GetBaseException() is SqlException { Number: var number } ? number switch {
+            1205 => ConcurrencyFailureKind.Deadlock,
+            1222 => ConcurrencyFailureKind.LockNotAvailable,
+            _ => null
+        } : null;
+}
+
+builder.Services.AddSingleton<IConcurrencyFailureClassifier, SqlServerConcurrencyFailureClassifier>();
+```
+
+A classifier only names the kind; it does no I/O and is never handed a cancellation. To answer a kind differently —
+the domain's own code, a translated message — write a [translator](#constraint-violations-as-results): translators are
+asked first, and `UnitOfWorkFailureContext.ConcurrencyFailure` tells them the kind.
+
 ### Constraint violations as results
 
 A violated constraint is an exception, so by default the caller gets the framework's
@@ -126,17 +186,20 @@ public sealed class ConstraintTranslator : IUnitOfWorkFailureTranslator {
 builder.Services.AddSingleton<IUnitOfWorkFailureTranslator, ConstraintTranslator>();
 ```
 
-`TransactionDecorator` offers every exception that ends its unit of work to the translators, in registration order:
-one from the handler (a `SaveChanges` that hit a unique index, wrapped in a `DbUpdateException`) and one from the
-commit itself. The commit matters for a `DEFERRABLE INITIALLY DEFERRED` constraint — an exclusion constraint over
+`TransactionDecorator` and the `[Idempotent]` decorator offer every exception that ends their unit of work to the
+translators, in registration order: one from the handler (a `SaveChanges` that hit a unique index, wrapped in a
+`DbUpdateException`) and one from the commit itself. The commit matters for a `DEFERRABLE INITIALLY DEFERRED` constraint — an exclusion constraint over
 rows that one `SaveChanges` writes in an order EF Core does not promise — which PostgreSQL checks only at `COMMIT`,
 outside every `SaveChangesInterceptor`. The first error a translator returns becomes the command's failed `Result`,
-and the unit of work rolls back; a cancellation is never translated, and an exception no translator answers
-propagates unchanged. Put no exception text in the message: it names tables, columns and values. Declare the codes on
+and the unit of work rolls back; a cancellation is never translated. An exception no translator answers gets the
+[default answer](#concurrency-failures) when it is a concurrency failure, and propagates unchanged otherwise. Put no
+exception text in the message: it names tables, columns and values. Declare the codes on
 the handlers that can return them with `[ProducesError]`.
 
-The context also carries `Handler`, the `HandlerMetadata` of the handler whose unit of work failed. A translator meant
-for one module's handlers checks it and returns `null` for every other handler, which keeps the default answer:
+The context also carries `Handler`, the `HandlerMetadata` of the handler whose unit of work failed, and
+`ConcurrencyFailure`, the kind of a [concurrency failure](#concurrency-failures) (null for any other exception). A
+translator meant for one module's handlers checks the handler and returns `null` for every other handler, which keeps
+the default answer:
 
 ```csharp
 [AttributeUsage(AttributeTargets.Class)]
@@ -146,14 +209,9 @@ public sealed class SettlementConflictTranslator : IUnitOfWorkFailureTranslator 
     public AppError? Translate(UnitOfWorkFailureContext context) {
         if (context.Handler.GetAttribute<SettlementCommandAttribute>() is null) return null;
 
-        return context.Exception switch {
-            DbUpdateConcurrencyException => Changed(),
-            { InnerException: PostgresException { SqlState: PostgresErrorCodes.SerializationFailure
-                or PostgresErrorCodes.DeadlockDetected } } => Changed(),
-            _ => null
-        };
-
-        static AppError Changed() => AppError.Conflict("The settlement changed concurrently; reload and try again.");
+        return context.ConcurrencyFailure == ConcurrencyFailureKind.StaleRow
+            ? AppError.Conflict("The settlement was closed by someone else; reload it.", "settlements.changed")
+            : null;   // everything else keeps the framework's answer
     }
 }
 ```
@@ -311,9 +369,10 @@ public sealed class CloseSettlement(AppDbContext db) : IHandler<CloseSettlement.
 The EF Core and SQL-tier units of work open the transaction at that level; the in-memory unit of work ignores it. A
 nested handler joins the outer transaction with a savepoint and cannot change its level, so a nested unit of work that
 asks for a different level throws instead of running weaker than declared — declare the level on the outermost handler.
-Answer the serialization failure (SQLSTATE `40001`) with an `IUnitOfWorkFailureTranslator` (see
-[constraint violations as results](#constraint-violations-as-results)), or retry the whole unit of work with
-[`[Resilient]`](/docs/capabilities/resilience), which sits outside the transaction decorator.
+A serialization failure (SQLSTATE `40001`) is answered as `concurrency.contended` (see
+[concurrency failures](#concurrency-failures)); the caller sends the command again. The framework does not run it
+again itself, and [`[Resilient]`](/docs/capabilities/resilience) does not either, because the answer is a result, not
+an exception.
 
 ## What enlists, and how
 

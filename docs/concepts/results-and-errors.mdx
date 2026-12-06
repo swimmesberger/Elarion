@@ -199,6 +199,9 @@ and resends; the dialog stays the application's.
 ## Unexpected errors
 
 An exception is not a `Result`: it is a bug or an outage, and the caller gets one framework-owned answer for it.
+A command that lost to a concurrent one is neither, and is not answered here: its unit of work answers it as a
+conflict with `concurrency.conflict` (reload first), `concurrency.contended` or `concurrency.locked` (send it again),
+see [Concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures).
 Every transport — JSON-RPC, MCP, and generated `[HttpEndpoint]` routes — catches an exception that escaped the
 handler pipeline **outside every decorator**, so a throw from the authorization, validation, audit or observability
 decorator is answered exactly like a throw from the handler. The answer carries the stable code `internal`, a
@@ -234,7 +237,7 @@ an `IExceptionHandler` that maps an exception type to its own status:
 
 ```csharp
 builder.Services.ConfigureElarionUnexpectedErrors(o =>
-    o.LeaveToHost = context => builder.Environment.IsDevelopment() || context.Exception is DbUpdateConcurrencyException);
+    o.LeaveToHost = context => builder.Environment.IsDevelopment() || context.Exception is PaymentGatewayException);
 ```
 
 JSON-RPC and MCP always answer: a batch entry or a tool call has no host handler to fall back to.

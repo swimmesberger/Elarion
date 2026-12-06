@@ -88,7 +88,7 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         await using var context = fixture.CreateContext();
         var decorator = new TransactionDecorator<ReadIsolation, Result<string>>(
-            new ReadIsolationHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [],
+            new ReadIsolationHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [], [],
             new HandlerMetadata(typeof(SerializableHandler), typeof(ReadIsolation), typeof(Result<string>)));
 
         var result = await decorator.HandleAsync(new ReadIsolation(), Ct);
@@ -101,7 +101,7 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         await using var context = fixture.CreateContext();
         var decorator = new TransactionDecorator<ReadIsolation, Result<string>>(
-            new ReadIsolationHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [],
+            new ReadIsolationHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [], [],
             new HandlerMetadata(typeof(ReadIsolationHandler), typeof(ReadIsolation), typeof(Result<string>)));
 
         var result = await decorator.HandleAsync(new ReadIsolation(), Ct);
@@ -130,7 +130,7 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     private static IHandler<Insert, Result<string>> Pipeline(UnitOfWorkDbContext context, AfterCommitWork work,
         IHandler<Insert, Result<string>> inner) {
         return new AfterCommitDecorator<Insert, Result<string>>(
-            new TransactionDecorator<Insert, Result<string>>(inner, new EfUnitOfWork<UnitOfWorkDbContext>(context), []),
+            new TransactionDecorator<Insert, Result<string>>(inner, new EfUnitOfWork<UnitOfWorkDbContext>(context), [], []),
             work,
             new HandlerMetadata(typeof(InsertWidget), typeof(Insert), typeof(Result<string>)));
     }

@@ -172,6 +172,41 @@ public sealed class PreviewDecoratorTests {
         unitOfWork.Log.Should().Equal("begin:1", "begin:2", "dispose-rollback:2", "dispose-rollback:1");
     }
 
+    [Fact]
+    public async Task AConcurrencyFailureOfTheCheckedCommit_IsAnsweredAsAConflict_AndNothingIsCommitted() {
+        // Spec 0011, FR-008: the preview decorator owns the unit of work of a checked commit, so a serialization failure
+        // at its commit gets the answer the transaction decorator gives, not the unexpected error.
+        var unitOfWork = new RecordingUnitOfWork {
+            FailingCommitScope = 1,
+            CommitFailure = ConcurrencyFailureClassifierTests.Postgres(Npgsql.PostgresErrorCodes.SerializationFailure)
+        };
+
+        var result = await new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
+                new DecidingHandler(AsPreviewed), unitOfWork, Json, failureTranslators: [],
+                concurrencyFailureClassifiers: [])
+            .HandleAsync(new PreviewImportCommand("s1", PreviewFingerprint: PreviewTestJson.FingerprintOf(AsPreviewed)), Ct);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Kind.Should().Be(ErrorKind.Conflict);
+        result.Error.Code.Should().Be(ErrorCodes.ConcurrencyContended);
+        unitOfWork.Log.Should().Equal("begin:1", "begin:2", "commit:2", "dispose-rollback:1");
+    }
+
+    [Fact]
+    public async Task AConcurrencyFailureOfTheCheckedCommit_IsATranslatorsToAnswerFirst() {
+        var unitOfWork = new RecordingUnitOfWork {
+            FailingCommitScope = 1,
+            CommitFailure = ConcurrencyFailureClassifierTests.Postgres(Npgsql.PostgresErrorCodes.DeadlockDetected)
+        };
+
+        var result = await new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
+                new DecidingHandler(AsPreviewed), unitOfWork, Json,
+                failureTranslators: [new KindTranslator()], concurrencyFailureClassifiers: [])
+            .HandleAsync(new PreviewImportCommand("s1", PreviewFingerprint: PreviewTestJson.FingerprintOf(AsPreviewed)), Ct);
+
+        result.Error.Code.Should().Be("import.busy");
+    }
+
     [Theory]
     [InlineData(true, null)]
     [InlineData(false, "fingerprint")]
@@ -209,7 +244,7 @@ public sealed class PreviewDecoratorTests {
         // preview decorator, its scope nests and commits, and the preview still rolls the whole thing back.
         var unitOfWork = new RecordingUnitOfWork();
         var transaction = new TransactionDecorator<PreviewImportCommand, Result<PreviewImportOutcome>>(
-            new DecidingHandler(AsPreviewed), unitOfWork, []);
+            new DecidingHandler(AsPreviewed), unitOfWork, [], []);
 
         var result = await Decorate(transaction, unitOfWork).HandleAsync(new PreviewImportCommand("s1", true), Ct);
 
@@ -262,6 +297,14 @@ public sealed class PreviewDecoratorTests {
         }
     }
 
+    private sealed class KindTranslator : IUnitOfWorkFailureTranslator {
+        public AppError? Translate(UnitOfWorkFailureContext context) {
+            return context.ConcurrencyFailure == ConcurrencyFailureKind.Deadlock
+                ? AppError.Conflict("The import is busy.", "import.busy")
+                : null;
+        }
+    }
+
     private sealed class ThrowingHandler : IHandler<PreviewImportCommand, Result<PreviewImportOutcome>> {
         public ValueTask<Result<PreviewImportOutcome>> HandleAsync(PreviewImportCommand request, CancellationToken ct) {
             throw new InvalidOperationException("boom");
@@ -276,6 +319,11 @@ public sealed class PreviewDecoratorTests {
 
         public bool SupportsRollback => supportsRollback;
 
+        // The scope whose commit throws CommitFailure, 0 for none.
+        public int FailingCommitScope { get; init; }
+
+        public Exception? CommitFailure { get; init; }
+
         public ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) {
             var id = ++_scopes;
             Log.Add($"begin:{id}");
@@ -287,6 +335,8 @@ public sealed class PreviewDecoratorTests {
 
             public ValueTask CommitAsync(CancellationToken ct) {
                 ct.ThrowIfCancellationRequested();
+                if (id == owner.FailingCommitScope && owner.CommitFailure is { } failure) throw failure;
+
                 owner.Log.Add($"commit:{id}");
                 _completed = true;
                 return default;

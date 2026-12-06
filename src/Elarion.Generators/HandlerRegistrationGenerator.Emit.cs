@@ -302,7 +302,9 @@ public sealed partial class HandlerRegistrationGenerator {
             foreach (var dep in dec.ExtraDependencies)
                 sb.Append(dep.IsHandlerMetadata
                     ? ", __handlerMetadata"
-                    : $", sp.GetRequiredService<{dep.Fqn}>()");
+                    : dep.IsOptional
+                        ? $", sp.GetService<{dep.Fqn}>()"
+                        : $", sp.GetRequiredService<{dep.Fqn}>()");
             sb.AppendLine(");");
             // An AppliesTo custom attaches through a runtime gate, so it is a conditional pipeline step.
             AppendPipelineStep(sb, indent, dec.OpenGenericFqn, dec.HasAppliesTo);
@@ -366,7 +368,15 @@ public sealed partial class HandlerRegistrationGenerator {
             ? $"{indent}    sp.GetService<global::Elarion.Abstractions.Identity.ICurrentUser>(),"
             : $"{indent}    sp.GetRequiredService<global::Elarion.Abstractions.Identity.ICurrentUser>(),");
         sb.AppendLine(
-            $"{indent}    sp.GetRequiredService<global::Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options);");
+            $"{indent}    sp.GetRequiredService<global::Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options,");
+        // The owner of the unit of work answers an exception that ended it (ADR-0138): the application's translators,
+        // then the framework's conflict for a concurrency failure the classifiers recognise.
+        sb.AppendLine(
+            $"{indent}    sp.GetServices<global::Elarion.Abstractions.Pipeline.IUnitOfWorkFailureTranslator>(),");
+        sb.AppendLine(
+            $"{indent}    sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),");
+        sb.AppendLine($"{indent}    __handlerMetadata,");
+        sb.AppendLine($"{indent}    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
         // The inbox attaches softly (runtime service check), so it is conditional; explicit [Idempotent] always attaches.
         AppendPipelineStep(sb, indent, "global::Elarion.Pipeline.IdempotencyDecorator<,>", isInbox);
 

@@ -48,6 +48,26 @@ public static class ErrorCodes {
     public const string IdempotencyKeyReused = "idempotency.key_reused";
 
     /// <summary>
+    /// The record a command changes was changed by someone else since it was read; nothing was committed, and the
+    /// caller reloads and decides again (<see cref="ErrorKind.Conflict"/>). The answer to a stale row
+    /// (<see cref="Pipeline.ConcurrencyFailureKind.StaleRow"/>), and to a key statement of the SQL tier whose version no
+    /// longer matches.
+    /// </summary>
+    public const string ConcurrencyConflict = "concurrency.conflict";
+
+    /// <summary>
+    /// The command lost to concurrent activity — a serialization failure or a deadlock; nothing was committed, and the
+    /// caller sends the same request again (<see cref="ErrorKind.Conflict"/>).
+    /// </summary>
+    public const string ConcurrencyContended = "concurrency.contended";
+
+    /// <summary>
+    /// A lock the command needed was not available in time; nothing was committed, and the caller sends the same request
+    /// again a moment later (<see cref="ErrorKind.Conflict"/>).
+    /// </summary>
+    public const string ConcurrencyLocked = "concurrency.locked";
+
+    /// <summary>
     /// A previewable command's outcome no longer matches the preview the caller confirmed; nothing was committed and
     /// the error's data is the new outcome (<see cref="ErrorKind.Conflict"/>).
     /// </summary>

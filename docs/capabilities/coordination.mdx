@@ -495,7 +495,9 @@ if (!await db.LockRowAsync<Tenant>(command.TenantId,
 ### Several rows or keys
 
 A command that changes several records — a bulk edit, a merge — locks all of them. Two transactions that take
-overlapping locks in different orders can each wait for the other, a deadlock PostgreSQL breaks by failing one of them.
+overlapping locks in different orders can each wait for the other, a deadlock PostgreSQL breaks by failing one of them
+(the framework answers the failed command with `concurrency.contended`, see
+[concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures)).
 `LockRowsAsync` and `AdvisoryLockAllAsync` take a set and lock each member once, in one stable order, so every command
 that locks several members of the same set waits instead of deadlocking:
 

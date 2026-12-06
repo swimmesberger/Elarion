@@ -126,7 +126,8 @@ stay available. The application codes are also exported as `ElarionErrorCodes` f
 `timeoutMs` (with `timeoutFor(method)`, a handler's `[ClientTag("timeout", "180s")]` and a per-call `timeoutMs`) aborts
 a request that takes too long with `RpcTimeoutError`; `mapError(error, context)` turns every thrown error into the
 application's own (keep the original as `cause`); `isRetryable(error)` tells a failure a retry can clear (network,
-timeout, `408`/`429`/`5xx`, `internal`, `idempotency.in_progress`) from a decided answer; `isServiceUnavailable(error)`
+timeout, `408`/`429`/`5xx`, `internal`, `idempotency.in_progress`, `concurrency.contended`, `concurrency.locked`) from
+a decided answer; `isServiceUnavailable(error)`
 recognises a `503` (maintenance, a stopped installation).
 
 ## Framework adapters

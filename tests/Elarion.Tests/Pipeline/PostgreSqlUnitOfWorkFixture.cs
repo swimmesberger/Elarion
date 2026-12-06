@@ -55,7 +55,15 @@ public sealed class UnitOfWorkDbContext(DbContextOptions<UnitOfWorkDbContext> op
 
     public DbSet<CodedWidgetRow> CodedWidgets => Set<CodedWidgetRow>();
 
+    public DbSet<VersionedWidgetRow> VersionedWidgets => Set<VersionedWidgetRow>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
+        // A row with a concurrency token, for the stale row of spec 0011.
+        modelBuilder.Entity<VersionedWidgetRow>(builder => {
+            builder.ToTable("versioned_widgets");
+            builder.HasKey(row => row.Id);
+            builder.Property(row => row.Version).IsConcurrencyToken();
+        });
         modelBuilder.Entity<WidgetRow>(builder => {
             builder.ToTable("widgets");
             builder.HasKey(row => row.Id);
@@ -90,6 +98,15 @@ public sealed class ScopedWidgetRow {
     public required string Id { get; init; }
 
     public required string Tenant { get; init; }
+}
+
+/// <summary>A row whose <see cref="Version"/> is a concurrency token: a save of a stale copy affects no row.</summary>
+public sealed class VersionedWidgetRow {
+    public required string Id { get; init; }
+
+    public required string Name { get; set; }
+
+    public int Version { get; set; }
 }
 
 /// <summary>A strongly typed id stored as text.</summary>

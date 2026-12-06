@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
 
 namespace Elarion.Diagnostics;
 
@@ -63,6 +64,16 @@ public static class HandlerTelemetry {
             "handler.idempotency.count",
             description: "Total number of idempotent handler executions by key outcome");
 
+    /// <summary>
+    /// Counts concurrency failures that ended a handler's unit of work (ADR-0138), by handler and kind
+    /// (<c>elarion.concurrency.kind</c>: <c>stale_row</c>, <c>serialization_failure</c>, <c>deadlock</c>,
+    /// <c>lock_not_available</c>), whether the framework's conflict or an application's translator answered.
+    /// </summary>
+    public static readonly Counter<long> ConcurrencyFailureCount =
+        MeterInstance.CreateCounter<long>(
+            "elarion.handler.concurrency_failures",
+            description: "Total number of handler units of work ended by a concurrency failure");
+
     /// <summary>Records a traced handler execution metric tagged with bounded handler name and outcome.</summary>
     public static void RecordExecution(string handler, string outcome, TimeSpan elapsed) {
         var tags = new TagList {
@@ -106,6 +117,24 @@ public static class HandlerTelemetry {
     /// <summary>Records one feature-gate short-circuit tagged with the bounded handler name.</summary>
     public static void RecordFeatureGateClosed(string handler) {
         FeatureGateClosedCount.Add(1, new TagList { { "elarion.handler", handler } });
+    }
+
+    /// <summary>The bounded <c>elarion.concurrency.kind</c> tag value of <paramref name="kind"/>.</summary>
+    public static string ConcurrencyFailureKindTag(ConcurrencyFailureKind kind) {
+        return kind switch {
+            ConcurrencyFailureKind.StaleRow => "stale_row",
+            ConcurrencyFailureKind.SerializationFailure => "serialization_failure",
+            ConcurrencyFailureKind.Deadlock => "deadlock",
+            _ => "lock_not_available"
+        };
+    }
+
+    /// <summary>Records one concurrency failure tagged with the bounded handler name and kind tag.</summary>
+    public static void RecordConcurrencyFailure(string handler, string kind) {
+        ConcurrencyFailureCount.Add(1, new TagList {
+            { "elarion.handler", handler },
+            { "elarion.concurrency.kind", kind }
+        });
     }
 
     /// <summary>Records one idempotency-key resolution tagged with the bounded request type name and outcome.</summary>

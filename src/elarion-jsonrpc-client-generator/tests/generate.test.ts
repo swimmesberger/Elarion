@@ -1538,12 +1538,14 @@ describe('JSON-RPC client generator', () => {
 
     expect(isRetryable(new RpcError(-32603, 'Internal error', {code: 'internal'}))).toBe(true)
     expect(isRetryable(new RpcError(-32002, 'Busy', {code: 'idempotency.in_progress'}))).toBe(true)
+    expect(isRetryable(new RpcError(-32002, 'Lost', {code: 'concurrency.contended'}))).toBe(true)
+    expect(isRetryable(new RpcError(-32002, 'In use', {code: 'concurrency.locked'}))).toBe(true)
     expect(isRetryable(new TypeError('Failed to fetch'))).toBe(true)
     expect(isRetryable(new RpcTransportError(502, 'Bad Gateway', ''))).toBe(true)
     expect(isRetryable(new RpcTransportError(429, 'Too Many Requests', ''))).toBe(true)
 
     for (const [rpcCode, code] of [
-      [-32602, 'validation'], [-32001, 'not_found'], [-32002, 'conflict'], [-32003, 'forbidden'],
+      [-32602, 'validation'], [-32001, 'not_found'], [-32002, 'conflict'], [-32002, 'concurrency.conflict'], [-32003, 'forbidden'],
       [-32004, 'business_rule'], [-32005, 'unauthorized'], [-32006, 'decision_required'], [-32601, 'method_not_found'],
     ] as const) {
       expect(isRetryable(new RpcError(rpcCode, 'final', {code}))).toBe(false)

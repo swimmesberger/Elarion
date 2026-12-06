@@ -221,6 +221,9 @@ internal static class ErrorContractDiscovery {
             yield return new ErrorDeclaration("idempotency.key_required", "Validation", null);
             yield return new ErrorDeclaration("idempotency.in_progress", "Conflict", null);
             yield return new ErrorDeclaration("idempotency.key_reused", "BusinessRule", null);
+            // The idempotency decorator owns the command's unit of work and answers its concurrency failures.
+            foreach (var concurrency in ConcurrencyErrors)
+                yield return concurrency;
         }
 
         // A previewable command (ADR-0104): exactly where the preview decorator attaches, it can refuse a stale
@@ -231,6 +234,10 @@ internal static class ErrorContractDiscovery {
             yield return new ErrorDeclaration(
                 "preview.changed", "Conflict", responseValueType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
             yield return new ErrorDeclaration("preview.unsupported", "Internal", null);
+            // The preview decorator owns the unit of work of a preview and of a checked commit, and answers its
+            // concurrency failures.
+            foreach (var concurrency in ConcurrencyErrors)
+                yield return concurrency;
         }
 
         // Declared upload limits (ADR-0105): exactly where the upload-limits decorator attaches, the handler reads
@@ -247,6 +254,17 @@ internal static class ErrorContractDiscovery {
                 yield return new ErrorDeclaration("upload.file_extension", "Validation", UploadFileExtensionDataFqn);
         }
     }
+
+    /// <summary>
+    /// The answers of the owner of a command's unit of work to a concurrency failure (ADR-0138,
+    /// <c>ErrorCodes.Concurrency*</c>): implied exactly where <c>TransactionDecorator</c>, the idempotency decorator or
+    /// the preview decorator owns the unit of work.
+    /// </summary>
+    public static readonly ErrorDeclaration[] ConcurrencyErrors = [
+        new("concurrency.conflict", "Conflict", null),
+        new("concurrency.contended", "Conflict", null),
+        new("concurrency.locked", "Conflict", null)
+    ];
 
     private const string UploadTooLargeDataFqn = "global::Elarion.Abstractions.UploadTooLargeData";
     private const string UploadContentTypeDataFqn = "global::Elarion.Abstractions.UploadContentTypeData";

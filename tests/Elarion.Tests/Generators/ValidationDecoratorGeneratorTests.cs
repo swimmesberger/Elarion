@@ -116,6 +116,42 @@ public sealed class ValidationDecoratorGeneratorTests {
     }
 
     [Fact]
+    public void AnOptionalDecoratorDependency_IsResolvedSoftly() {
+        // The framework transaction decorator takes `ILoggerFactory? loggerFactory = null`: a container without logging
+        // still builds the pipeline, while the unit of work and the classifiers stay required.
+        const string source = Preamble +
+                              """
+
+                              [assembly: Sample.App.AppPipeline]
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  [Elarion.Abstractions.Pipeline.DecoratorList(typeof(Elarion.Pipeline.TransactionDecorator<,>))]
+                                  [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class)]
+                                  public sealed class AppPipelineAttribute : System.Attribute { }
+
+                                  public sealed record CreateThingCommand(string Name) : ICommand;
+
+                                  public sealed class CreateThingHandler : IHandler<CreateThingCommand, Result<string>> {
+                                      public ValueTask<Result<string>> HandleAsync(CreateThingCommand request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<string>.Success(request.Name));
+                                  }
+                              }
+                              """;
+
+        var (result, _) = Run(source);
+        var generated = GetGenerated(result, "Sample_App_CreateThingHandler.g.cs");
+
+        generated.Should().Contain("sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>()")
+            .And.Contain("sp.GetRequiredService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>()")
+            .And.Contain(
+                "sp.GetRequiredService<global::System.Collections.Generic.IEnumerable<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>>()");
+        AssertCompiles(source, generated);
+    }
+
+    [Fact]
     public void AttachesWhenOnlyNestedTypeIsAnnotated() {
         // The request itself is clean; a transitively reachable property type carries the constraint — the
         // shared graph walk must still mark the request validatable.

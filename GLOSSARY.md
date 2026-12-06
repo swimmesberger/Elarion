@@ -337,6 +337,12 @@ stale row, a serialization failure, a deadlock, and a lock that was not availabl
 classifies it and answers it as a conflict (ADR-0138).
 _Avoid_: transient error, retryable error, race error
 
+**Concurrency failure classifier**:
+An `IConcurrencyFailureClassifier`: it names the kind of a concurrency failure from an exception, or nothing. The
+framework reads the SQLSTATE of PostgreSQL itself; a provider whose failures carry no SQLSTATE (EF Core's stale row,
+a busy SQLite database, another database) registers one (ADR-0138).
+_Avoid_: exception mapper, error detector, failure translator (a translator answers; a classifier only names)
+
 **Staged upload**:
 A blob written in parts through the protocol-neutral staged-upload seam and temporary (pending) until the
 caller's transaction commits it.

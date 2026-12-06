@@ -44,7 +44,7 @@ public sealed partial class HandlerRegistrationGenerator {
         "Elarion.Abstractions.Auditing.ElarionAuditDefaultsAttribute";
 
     private const string AuditTrailMetadataName = "Elarion.Abstractions.Auditing.IAuditTrail";
-    private const string CommandMarkerMetadataName = "Elarion.Abstractions.ICommand";
+    internal const string CommandMarkerMetadataName = "Elarion.Abstractions.ICommand";
 
     private const string AllowDuplicatesAttributeMetadataName =
         "Elarion.Abstractions.Messaging.AllowDuplicatesAttribute";
@@ -162,10 +162,13 @@ public sealed partial class HandlerRegistrationGenerator {
 
     // A constructor dependency of a pipeline decorator (besides the inner handler). A regular service is
     // resolved from DI; HandlerMetadata is supplied by the generator with the concrete handler type, so
-    // attribute-driven decorators see the true handler regardless of their position in the chain.
+    // attribute-driven decorators see the true handler regardless of their position in the chain. An optional
+    // reference-type parameter (`ILoggerFactory? loggerFactory = null`) is resolved softly, so a container without
+    // the service still builds the pipeline.
     internal sealed record DecoratorDependency(
         string Fqn,
-        bool IsHandlerMetadata
+        bool IsHandlerMetadata,
+        bool IsOptional = false
     );
 
     internal sealed record CacheableInfo(

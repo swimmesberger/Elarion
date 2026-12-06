@@ -1,5 +1,7 @@
 using System.Data.Common;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Migrations;
+using Elarion.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -10,7 +12,8 @@ namespace Elarion.Sql.Sqlite;
 /// <b>every</b> subsystem at once, mirroring <c>AddElarionPostgreSql</c>. It registers a
 /// <see cref="DbDataSource"/> over <c>Microsoft.Data.Sqlite</c> plus the <see cref="ISqlDatabase"/>
 /// the <see cref="ISqlSession"/> access tier opens from, and the <see cref="IMigrationDatabaseFactory"/> the neutral
-/// <c>AddElarionMigrations</c> resolves. The neutral <c>AddElarionSqlUnitOfWork</c> and <c>AddElarionMigrations</c>
+/// <c>AddElarionMigrations</c> resolves, and the classifier that answers a busy database as <c>concurrency.locked</c>
+/// (ADR-0138). The neutral <c>AddElarionSqlUnitOfWork</c> and <c>AddElarionMigrations</c>
 /// wire the subsystems without naming a provider.
 /// </summary>
 public static class SqliteServiceCollectionExtensions {
@@ -39,6 +42,9 @@ public static class SqliteServiceCollectionExtensions {
         services.TryAddSingleton<DbDataSource>(_ => new SqliteDataSource(connectionString));
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<DbDataSource>());
         services.TryAddSingleton<IMigrationDatabaseFactory>(new SqliteMigrationDatabaseFactory(connectionString));
+        // A busy or locked database ends a command's unit of work as concurrency.locked, not an unexpected error.
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IConcurrencyFailureClassifier, SqliteConcurrencyFailureClassifier>());
 
         return services;
     }

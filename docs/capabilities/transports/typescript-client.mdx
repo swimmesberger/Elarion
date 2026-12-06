@@ -519,9 +519,12 @@ const queryClient = new QueryClient({
   `isServiceUnavailable` and the decision helpers look through it. The errors inside a batch's item results are not
   mapped.
 - **Retries.** `isRetryable(error)` is true for a network failure, a timeout, a `408`, `429` or `5xx` transport
-  answer, an unexpected server error (`code: "internal"`) and `idempotency.in_progress`, and false for every answer
-  the server decided (validation, not found, conflict, forbidden, unauthorized, business rule, a decision), a params
-  or protocol error and a call the caller aborted.
+  answer, an unexpected server error (`code: "internal"`), `idempotency.in_progress`, and a command that lost to a
+  concurrent one (`concurrency.contended`, `concurrency.locked`, see
+  [concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures)), and false for every
+  answer the server decided (validation, not found, conflict — `concurrency.conflict` among them, which asks the user
+  to reload first — forbidden, unauthorized, business rule, a decision), a params or protocol error and a call the
+  caller aborted.
 
 An unexpected server error (an exception, `code: "internal"`) carries a support reference in `error.reference` —
 the server's configured [unexpected-error](/docs/concepts/results-and-errors#unexpected-errors) answer. Show it next

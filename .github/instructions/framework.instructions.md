@@ -161,6 +161,12 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Bulk inserts, SQL mapping, migrations, settings, blobs, and auditing each have deliberate transaction and
   provider seams. Preserve ambient-transaction behavior and connection ownership; do not add a second
   connection/data source merely for convenience.
+- A concurrency failure (stale row, serialization failure, deadlock, lock not available) is classified and answered by
+  the framework, never by each application (ADR-0138): the database's code before the exception's type, translators
+  first, then a `Conflict` with `concurrency.conflict`, `concurrency.contended` or `concurrency.locked`, never stored
+  and never run again. A new owner of a command's unit of work does the same through the shared helper in
+  `Elarion.Pipeline`; a provider whose failures carry no SQLSTATE brings its `IConcurrencyFailureClassifier` with its
+  registration.
 - Blob contracts remain provider-neutral and streaming-first. Pending blobs are temporary until committed in
   the caller's transaction; owner checks fail closed; staged uploads are protocol-neutral. Listing is a
   browse/operations surface, not a substitute for an application query model.

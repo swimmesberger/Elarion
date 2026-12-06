@@ -8,9 +8,10 @@ status: draft
 # Plan 0011: default answers to concurrency failures
 
 How [spec 0011](0011-concurrency-failure-answers.md) is built. The decision and its rejected alternatives are in
-[ADR-0138](../docs/decisions/0138-a-concurrency-failure-has-a-default-answer.md). Nothing here is built. Step 1,
-the spike, has run (2026-12-06); what it found is the last section of this plan and has been worked into the
-sections above it.
+[ADR-0138](../docs/decisions/0138-a-concurrency-failure-has-a-default-answer.md). Built on 2026-12-06 (steps 2 to
+7, in one change rather than a stack); where the build settles or departs from this plan is in
+[As built](#as-built). Step 1, the spike, ran first; what it found is the last section of this plan and has been
+worked into the sections above it.
 
 ## What changes where
 
@@ -181,6 +182,57 @@ Steps 2 and 3 are one pull request, each later step its own, stacked.
   type, and a new owner of a unit of work does the same.
 - `.agents/skills/elarion/SKILL.md`: a command's caller may receive the three codes; no translator is needed.
 - `CHANGELOG.md`: the change of the answer from `internal` to a conflict, as a breaking change for clients.
+
+## As built
+
+Where the implementation settles or departs from the above:
+
+- **The SQLSTATE classifier is not registered.** `SqlStateConcurrencyFailureClassifier` is internal to core and
+  asked first by the shared helper, `UnitOfWorkFailureAnswers` in `src/Elarion/Pipeline/`; the registered
+  classifiers follow in registration order and the first kind wins. Registering it would have made FR-006 depend
+  on which `AddElarion…` call ran first, and core has no registration every application calls. It walks at most 16
+  inner exceptions.
+- **The EF stale-row classifier also gives way to a database code**: it answers nothing when the exception's chain
+  carries a `DbException`. With the SQLSTATE classifier first this is redundant for PostgreSQL; it keeps a
+  `DbUpdateConcurrencyException` around a SQLite busy error (or another provider's code) from being called a stale
+  row, whatever the order of the registered classifiers.
+- **EF Core on SQLite has its own registration**, `AddElarionSqliteUnitOfWork<TDbContext>()`, which calls
+  `AddElarionUnitOfWork<TDbContext>()` and adds the classifier, in place of a second call beside it. One call cannot
+  be forgotten. The classifier is `src/Shared/Sqlite/SqliteConcurrencyFailureClassifier.cs`, linked into both SQLite
+  packages; it reads the primary code of `SqliteErrorCode` and of `SqliteExtendedErrorCode` (5 or 6).
+- **The begin is inside the classified block** in every owner. SQLite reports a busy database at `BEGIN
+  IMMEDIATE`, which EF Core issues; the spike's table shows it. The `when` filter runs before the `await using`
+  disposes the scope (the rollback); the warning is logged in the code after the `catch`, after the rollback.
+- **The idempotency decorator** asks translators and classifiers from the begin through the commit, gives the claim
+  up (`AbandonAsync`) once, and never stores the answer, whoever gave it. Its new constructor parameters are
+  optional, so a hand-built decorator (the tests) does not change.
+- **Logging without a required registration.** `TransactionDecorator` takes `HandlerMetadata?` and
+  `ILoggerFactory?` as optional parameters. The generator now resolves an optional reference-type parameter of a
+  `[DecoratorList]` decorator (a `null` default) with `GetService` instead of `GetRequiredService`, so an
+  application without logging still runs. The warning is a `LoggerMessage.Define` (event 1,
+  `ConcurrencyFailureAnswered`, category `Elarion.Pipeline.ConcurrencyFailures`), not the logging source generator,
+  which core does not reference.
+- **The counter counts integration consumers too.** A classified failure of a consumer's unit of work is counted
+  and tagged, then rethrown (FR-020); the counter answers "how often does this handler lose", whoever answers.
+- **The declared errors** come from `ErrorContractDiscovery` (for `[Idempotent]`) and from `ErrorContractScopes`
+  (for a resolved `[DecoratorList]` that holds `Elarion.Pipeline.TransactionDecorator<,>`, an `ICommand` request and
+  no `[NoTransaction]` on the handler or a base), which is where the decorator list is resolved. A command whose
+  pipeline does not hold the decorator declares nothing on this ground.
+- **The TypeScript client** treats `concurrency.contended` and `concurrency.locked` as retryable in `isRetryable`
+  and `concurrency.conflict` as final. Before, the three were `internal`, which was retryable, so a stale row now
+  stops a query client's retries.
+- **`[Resilient]` no longer runs such a command again**: the answer is a result, not an exception. FR-021 asks for
+  it; the CHANGELOG names it as part of the breaking change.
+- **A third owner: the preview decorator.** A previewable command's preview and checked commit run in the unit of
+  work of `PreviewDecorator`, which is outside the `[DecoratorList]` (a `TransactionDecorator` there nests in it with
+  a savepoint). Without it, a serialization failure at the real commit of a checked command would have stayed the
+  unexpected error (FR-008). It uses the same helper, takes the same optional parameters, and the generator implies
+  the three codes for a previewable command as it implies the preview codes. An ordinary call passes through as
+  before.
+- **Not covered**: EF Core 11's wrapping (`DbUpdateConcurrencyException` around `40001`) is covered by unit
+  tests with constructed exceptions only, since the repository is on EF Core 10. FR-022 holds by construction (no
+  reflection; core and the providers build `IsAotCompatible` without warnings); no NativeAOT publish was run in
+  this change.
 
 ## What the spike found
 

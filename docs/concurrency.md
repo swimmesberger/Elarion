@@ -156,7 +156,8 @@ decide again" (`concurrency.conflict`) from "send it again" (`concurrency.conten
 
 This step is specified: [spec 0011](../specs/0011-concurrency-failure-answers.md) says what a developer and a
 caller get, and [ADR-0138](decisions/0138-a-concurrency-failure-has-a-default-answer.md) records the
-decision, which the author accepted on 2026-12-06. Both leave the repeated run out: until 4.2 is decided, a serialization failure and a deadlock answer
+decision, which the author accepted on 2026-12-06. It is built (2026-12-06); the published page is
+[Persistence and transactions](concepts/persistence-and-transactions.mdx#concurrency-failures). Both leave the repeated run out: until 4.2 is decided, a serialization failure and a deadlock answer
 `concurrency.contended` at once.
 
 ### 4.2 A transaction the database aborted is run again

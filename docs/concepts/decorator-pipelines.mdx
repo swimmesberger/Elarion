@@ -130,9 +130,11 @@ handlers** (which run inside the publisher's transaction) — a rule no `where` 
 handlers whose pipeline already owns the unit of work — [`[Idempotent]`](/docs/concepts/idempotency) commands and
 integration-event consumers under the default-on inbox (only an `[AllowDuplicates]` opt-out gets the plain
 transaction back) — so a handler is never wrapped in two nested transactions. A command marked `[NoTransaction]` opts
-out too. The shape, simplified (the shipped decorator also hands an exception from the handler or the commit to the
-registered `IUnitOfWorkFailureTranslator`s, see
-[constraint violations as results](/docs/concepts/persistence-and-transactions#constraint-violations-as-results)):
+out too. The shape, simplified (the shipped decorator also hands an exception from the begin, the handler or the commit
+to the registered `IUnitOfWorkFailureTranslator`s, see
+[constraint violations as results](/docs/concepts/persistence-and-transactions#constraint-violations-as-results), and
+answers a [concurrency failure](/docs/concepts/persistence-and-transactions#concurrency-failures) no translator
+answered with a conflict):
 
 ```csharp
 namespace Elarion.Pipeline;

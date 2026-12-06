@@ -414,6 +414,11 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   DbContext. Commands already run in a framework transaction — don't open your own. When a rule needs a lock,
   use `db.LockRowAsync<TEntity>(id, RowLockMode…)` or `db.AdvisoryLockAsync(scope, key)` inside that transaction,
   never hand-written `FOR UPDATE`/`pg_advisory_xact_lock` SQL (one key scheme, `elarion.` scopes reserved).
+  Don't catch `DbUpdateConcurrencyException`, a serialization failure, a deadlock or a lock timeout, and write no
+  translator for them: the framework answers a command that lost to a concurrent one with a `Conflict` coded
+  `concurrency.conflict` (reload first), `concurrency.contended` or `concurrency.locked` (send again), already in
+  the command's declared errors. On EF Core with SQLite register `AddElarionSqliteUnitOfWork<TDbContext>()`
+  (`Elarion.EntityFrameworkCore.Sqlite`) in place of `AddElarionUnitOfWork<TDbContext>()`.
 - **References between records stay in the database.** Modules share one schema, so data owned by one module (notes,
   files) keeps a real foreign key to another module's record and is removed by `ON DELETE CASCADE`. For data attached to
   several kinds of records, use an exclusive arc (one nullable FK per kind plus `CHECK (num_nonnulls(...) = 1)`) or a
