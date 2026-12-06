@@ -41,6 +41,15 @@
         ]
       },
       "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
         "conflict": {
           "kind": "conflict"
         },
@@ -384,6 +393,15 @@
       "errors": {
         "business_rule": {
           "kind": "business_rule"
+        },
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
         },
         "forbidden": {
           "kind": "forbidden"

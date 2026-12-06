@@ -2,6 +2,7 @@
 // Source: Billing sample (rpc-schema.json)
 
 import { z } from 'zod'
+import type { RpcMethods } from './rpc-types.js'
 
 export const rpcParamsSchemas = {
   "clients.create": z.object({
@@ -111,9 +112,10 @@ export const rpcErrorDataSchemas = {
 export type RpcErrorDataSchemas = typeof rpcErrorDataSchemas
 
 /**
- * The limits each method's params declare — the schema's constraint keywords (`maxLength`, `maxItems`, `minimum`, …)
- * and an upload member's `maxBytes`/`contentTypes`/`fileExtensions` — by member path (`items` for the elements of a
- * list), as literal types. Show a limit from here instead of copying it; params validation already enforces each one.
+ * The limits each method's params declare — the schema's constraint keywords (`maxLength`, `maxItems`, `minimum`,
+ * `pattern`, …), `notBlank` for a string the server refuses when blank, and an upload member's
+ * `maxBytes`/`contentTypes`/`fileExtensions` — by member path (`items` for the elements of a list), as literal types.
+ * Show a limit from here instead of copying it; params validation already enforces each one.
  */
 export const rpcLimits = {
   "clients.create": {
@@ -137,3 +139,58 @@ export const rpcLimits = {
 } as const
 
 export type RpcLimits = typeof rpcLimits
+
+/** One params member's declared limits, as `rpcLimitsOf` returns them; a key is present only when declared. */
+export interface RpcMemberLimits {
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly minimum?: number
+  readonly exclusiveMinimum?: number
+  readonly maximum?: number
+  readonly exclusiveMaximum?: number
+  readonly multipleOf?: number
+  readonly minItems?: number
+  readonly maxItems?: number
+  /** The anchored regular expression the whole value must match (ECMAScript syntax, `u` flag). */
+  readonly pattern?: string
+  /** The server refuses an empty or whitespace-only value. */
+  readonly notBlank?: boolean
+  readonly maxBytes?: number
+  readonly contentTypes?: readonly string[]
+  readonly fileExtensions?: readonly string[]
+}
+
+// A key is a member path when its value is a nested limits node (an object); a limit holds a scalar or a list.
+type RpcLimitNode<V> = V extends readonly unknown[] ? never : V extends object ? V : never
+type RpcLimitPaths<T, P extends string = ''> = {
+  [K in keyof T & string]: RpcLimitNode<T[K]> extends never ? never : `${P}${K}` | RpcLimitPaths<RpcLimitNode<T[K]>, `${P}${K}.`>
+}[keyof T & string]
+
+/** The member paths of a method's params that declare a limit (`items` for the elements of a list). */
+export type RpcLimitPath<M extends string> = M extends keyof RpcLimits ? RpcLimitPaths<RpcLimits[M]> : never
+
+const rpcMemberLimitKeys: ReadonlySet<string> = new Set(["minLength","maxLength","minimum","exclusiveMinimum","maximum","exclusiveMaximum","multipleOf","minItems","maxItems","pattern","notBlank","maxBytes","contentTypes","fileExtensions"])
+
+/**
+ * The declared limits of one params member, by method and dotted member path (`items` for the elements of a list):
+ * `rpcLimitsOf('properties.create', 'name').maxLength`. `{}` when the member, the path or the method declares none,
+ * so a generic form field can ask for any member it renders.
+ */
+export function rpcLimitsOf<M extends keyof RpcMethods & string>(
+  method: M,
+  path: RpcLimitPath<M> | (string & {})
+): RpcMemberLimits {
+  let node: unknown = (rpcLimits as Readonly<Record<string, unknown>>)[method]
+  for (const segment of path.split('.')) {
+    if (typeof node !== 'object' || node === null || !Object.prototype.hasOwnProperty.call(node, segment)) {
+      return {}
+    }
+    node = (node as Readonly<Record<string, unknown>>)[segment]
+  }
+  if (typeof node !== 'object' || node === null || Array.isArray(node)) {
+    return {}
+  }
+  // A nested member is an object too: keep only limit values, never a child member that shares a keyword's name.
+  return Object.fromEntries(Object.entries(node).filter(([key, value]) =>
+    rpcMemberLimitKeys.has(key) && (typeof value !== 'object' || Array.isArray(value)))) as RpcMemberLimits
+}

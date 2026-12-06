@@ -12,6 +12,9 @@ export interface RpcMethods {
     number: string
   }
     errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
       "conflict": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
       "not_found": { kind: "not_found"; data: undefined }
@@ -100,6 +103,9 @@ export interface RpcMethods {
   }
     errors: {
       "business_rule": { kind: "business_rule"; data: undefined }
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
       "not_found": { kind: "not_found"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }

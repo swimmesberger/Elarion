@@ -176,15 +176,28 @@ const rpcMethodNames = [
 const rpcIdempotentMethods: ReadonlySet<RpcMethod> = new Set([])
 
 /**
+ * One member-scoped permission ([RequirePermissionFor]): the params member (one wire name per segment) whose value
+ * names the resource, the permission each value requires by its wire form, and the permissions any one of which
+ * satisfies it instead. canCall from @swimmesberger/elarion-contributions decides it from a call's params.
+ */
+export interface RpcMemberPermission {
+  readonly member: readonly string[]
+  readonly permissions: Readonly<Record<string, string>>
+  readonly anyOf: readonly string[]
+}
+
+/**
  * What a caller needs, as far as a client can tell: `anonymous` (any caller), or `authenticated` with every
- * permission and role listed. `serverChecks` marks requirements only the server evaluates (a policy, claim or
- * resource check), so an allowed-looking call may still be refused.
+ * permission and role listed and every member-scoped permission satisfied (present only on a method that declares
+ * one). `serverChecks` marks requirements only the server evaluates (a policy, claim or resource check), so an
+ * allowed-looking call may still be refused.
  */
 export interface RpcMethodRequirements {
   readonly anonymous: boolean
   readonly authenticated: boolean
   readonly permissions: readonly string[]
   readonly roles: readonly string[]
+  readonly memberPermissions?: readonly RpcMemberPermission[]
   readonly serverChecks: boolean
 }
 
@@ -215,7 +228,61 @@ export const rpcMethodInfo: { readonly [M in RpcMethod]: RpcMethodInfo } = {
   "invoices.sendStatus": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.read"],"roles":[],"serverChecks":false},"tags":{}},
 }
 
-const rpcErrorCodes: Partial<Record<RpcMethod, readonly string[]>> = {"clients.create":["conflict","forbidden","not_found","unauthorized","validation"],"clients.get":["forbidden","not_found","unauthorized"],"clients.list":["forbidden","not_found","unauthorized"],"invoices.clientDunning":["forbidden","not_found","unauthorized"],"invoices.create":["business_rule","forbidden","not_found","unauthorized","validation"],"invoices.list":["forbidden","not_found","unauthorized"],"invoices.sendStatus":["forbidden","not_found","unauthorized"]}
+/**
+ * Every resource a method of the schema reads or writes (ADR-0124): a query reads the resources it declares with
+ * [Reads], a command writes the ones it declares with [Writes], and either has its name's prefix up to the last dot
+ * unless it opted out.
+ */
+export type RpcResource = "clients" | "elarion" | "invoices"
+
+/** What each method reads (a query) or writes (any other method). */
+export const rpcMethodResources: { readonly [M in RpcMethod]: readonly RpcResource[] } = {
+  "clients.create": ["clients"],
+  "clients.get": ["clients"],
+  "clients.list": ["clients"],
+  "elarion.session": ["elarion"],
+  "invoices.clientDunning": ["invoices"],
+  "invoices.create": ["invoices"],
+  "invoices.list": ["invoices"],
+  "invoices.sendStatus": ["invoices"],
+}
+
+const rpcInvalidations: Partial<Record<RpcMethod, readonly RpcMethod[]>> = {"clients.create":["clients.get","clients.list"],"invoices.create":["invoices.clientDunning","invoices.list","invoices.sendStatus"]}
+
+/**
+ * The queries a successful call of `method` makes stale: every query that reads a resource the method writes. Empty
+ * for a query.
+ */
+export function queriesInvalidatedBy(method: RpcMethod): readonly RpcMethod[] {
+  return rpcInvalidations[method] ?? []
+}
+
+/** How {@link invalidationKeys} chooses the query keys a successful mutation invalidates. */
+export interface RpcInvalidationOptions {
+  /** `false` invalidates nothing derived from the schema; only {@link RpcInvalidationOptions.also} remains. */
+  readonly invalidate?: boolean
+  /** Further query keys to invalidate, for example a narrower `[method, params]` of a query outside the schema's set. */
+  readonly also?: readonly (readonly unknown[])[]
+}
+
+/**
+ * The query keys to invalidate after `method` succeeded: one `[query]` key per query in
+ * {@link queriesInvalidatedBy}, which matches every cached call of that query when the application keys its
+ * queries `[method, params]` (TanStack Query matches keys by prefix), then `options.also`.
+ *
+ * ```ts
+ * useMutation({
+ *   mutationFn: (params) => rpc(method, params),
+ *   onSuccess: () => Promise.all(invalidationKeys(method).map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+ * })
+ * ```
+ */
+export function invalidationKeys(method: RpcMethod, options: RpcInvalidationOptions = {}): (readonly unknown[])[] {
+  const keys: (readonly unknown[])[] = options.invalidate === false ? [] : queriesInvalidatedBy(method).map((query) => [query])
+  return [...keys, ...(options.also ?? [])]
+}
+
+const rpcErrorCodes: Partial<Record<RpcMethod, readonly string[]>> = {"clients.create":["concurrency.conflict","concurrency.contended","concurrency.locked","conflict","forbidden","not_found","unauthorized","validation"],"clients.get":["forbidden","not_found","unauthorized"],"clients.list":["forbidden","not_found","unauthorized"],"invoices.clientDunning":["forbidden","not_found","unauthorized"],"invoices.create":["business_rule","concurrency.conflict","concurrency.contended","concurrency.locked","forbidden","not_found","unauthorized","validation"],"invoices.list":["forbidden","not_found","unauthorized"],"invoices.sendStatus":["forbidden","not_found","unauthorized"]}
 
 /** True when `error` is an RpcError carrying one of the error codes `method` declares. */
 export function isRpcMethodError<M extends RpcMethod>(method: M, error: unknown): error is RpcMethodError<M> {
@@ -365,15 +432,18 @@ export class RpcTimeoutError extends Error {
   }
 }
 
-// The framework's error codes a retry can clear: the same idempotency key still being processed elsewhere.
-const rpcRetryableCodes: ReadonlySet<string> = new Set(['idempotency.in_progress'])
+// The framework's error codes a retry can clear: the same idempotency key still being processed elsewhere, and a
+// command that lost to a concurrent one and committed nothing (a serialization failure or deadlock, a busy lock).
+const rpcRetryableCodes: ReadonlySet<string> = new Set(['idempotency.in_progress', 'concurrency.contended', 'concurrency.locked'])
 
 /**
  * Whether sending the same call again can succeed — for a query client's retry policy. Retryable: a network
- * failure, a timeout, a 408, 429 or 5xx transport answer, an unexpected server error (code "internal"), and a
- * request whose idempotency key is still in progress. Final: every answer the server decided (validation, not
- * found, conflict, forbidden, unauthorized, business rule, a decision to make), a params or protocol error, and
- * a call the caller aborted. An error mapError wrapped is judged by its `cause`.
+ * failure, a timeout, a 408, 429 or 5xx transport answer, an unexpected server error (code "internal"), a
+ * request whose idempotency key is still in progress, and a command that lost to a concurrent one
+ * ("concurrency.contended", "concurrency.locked"). Final: every answer the server decided (validation, not found,
+ * conflict, among them "concurrency.conflict", which asks to reload first, forbidden, unauthorized, business rule, a
+ * decision to make), a params or protocol error, and a call the caller aborted. An error mapError wrapped is
+ * judged by its `cause`.
  */
 export function isRetryable(error: unknown): boolean {
   for (let current = error, depth = 0; current !== undefined && current !== null && depth < 8; depth++) {
