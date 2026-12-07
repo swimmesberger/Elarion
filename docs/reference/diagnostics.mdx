@@ -340,15 +340,6 @@ Variant-service registration for `[FeatureVariant]` and `[ConfigurationVariant]`
 | ELVAR010 | Warning | Two variant selectors or values map to the same `ElarionVariants` accessor name (PascalCase collision); the second is omitted from the typed accessors, while every entry remains in the data surfaces (`All`/`ByKey`/…). | Rename one of the colliding selector keys or values so the PascalCased accessors differ. |
 | ELVAR011 | Error | A `[FeatureVariant]` or `[ConfigurationVariant]` has an argument the generator cannot read, typically `ElarionFeatureFlags.Names.X` declared in the same assembly (a source generator does not see another generator's output); the variant is not registered. | Write the feature name, configuration key or variant value as a string literal or a constant declared in source. |
 
-## ELRG — Resource grants
-
-Resource-grants generation for `[GenerateElarionResourceGrants]`. See
-[Resource authorization](/docs/concepts/resource-authorization).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELRG001 | Error | A context is annotated with `[GenerateElarionResourceGrants]` but not `[GenerateDbSets]`, so the resource-grants `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionResourceGrants]`. |
-
 ## ELID — Identifier minting
 
 The `Guid.CreateVersion7()` convention (ADR-0038), enforced by an analyzer rather than left to review. Category

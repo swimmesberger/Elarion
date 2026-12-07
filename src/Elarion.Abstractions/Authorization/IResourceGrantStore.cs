@@ -9,9 +9,9 @@ namespace Elarion.Abstractions.Authorization;
 /// <para>
 /// The default backend persists grants in the application's database (the only external system); the contract
 /// is storage-neutral so an alternative backend could implement it. Granting the same
-/// (resource, principal, operation) twice is idempotent — the default EF Core backend claims it with an
-/// <c>INSERT … ON CONFLICT DO NOTHING</c>, so a concurrent duplicate never raises a unique violation that would
-/// poison the caller's ambient transaction.
+/// (resource, principal, operation) twice is idempotent — the default backend
+/// (<c>AddElarionPostgreSqlResourceGrants</c>) claims it with an <c>INSERT … ON CONFLICT DO NOTHING</c>, so a
+/// concurrent duplicate never raises a unique violation that would poison the caller's ambient transaction.
 /// </para>
 /// <para>
 /// <b>Matching is case-sensitive (<see cref="System.StringComparison.Ordinal"/>).</b> The

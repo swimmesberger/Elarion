@@ -119,7 +119,7 @@
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Generators/Elarion.EntityFrameworkCore.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Design/Elarion.EntityFrameworkCore.Design.csproj"/>
     <ProjectReference Include="../../src/Elarion.Authorization.EntityFrameworkCore/Elarion.Authorization.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Authorization.EntityFrameworkCore.Generators/Elarion.Authorization.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Authorization.PostgreSql/Elarion.Authorization.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.EntityFrameworkCore.Generators/Elarion.Settings.EntityFrameworkCore.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.Blobs.PostgreSql.Generators/Elarion.Blobs.PostgreSql.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.Generators/Elarion.Generators.csproj"/>

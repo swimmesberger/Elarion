@@ -80,7 +80,7 @@ public static class AuthorizationServiceCollectionExtensions {
         // ask it, so a host that replaces it (registered before this call) changes all three together.
         services.TryAddScoped<ClaimsPermissionChecker>();
         services.TryAddScoped<IPermissionChecker>(static sp => sp.GetRequiredService<ClaimsPermissionChecker>());
-        // Fail-closed default for a resource type without its own check; AddElarionResourceAuthorization replaces it
+        // Fail-closed default for a resource type without its own check; AddElarionPostgreSqlResourceGrants replaces it
         // with the grants-backed authorizer. Both route to a per-type check (AddElarionResourceFilterCheck) first.
         services.TryAddScoped<IResourceAuthorizer, DenyResourceAuthorizer>();
         // The generated per-module PermissionCatalogModule contributions (registered via ConfigureDefaultServices)

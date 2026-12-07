@@ -187,6 +187,12 @@ minor releases may include breaking changes.
   host and an EF-free host alike. Each call runs on a session of its own, outside the request's unit of work. Their
   tables are version 1 of the stream `Elarion.Devices` (`elarion_devices_schema_history`). See
   [Device identity](https://elarion.wimmesberger.dev/docs/capabilities/devices).
+- **`Elarion.Authorization.PostgreSql`** (ADR-0145, spec 0018): the resource-grants store and the grants-backed
+  `[RequireResource]` point check, `AddElarionPostgreSqlResourceGrants()`, written once against the SQL session, so
+  they work in an EF Core host and an EF-free host alike. A grant joins the unit of work's transaction; the point check
+  is one `EXISTS` on the request's session. The table is version 1 of the stream `Elarion.ResourceGrants`
+  (`elarion_resource_grants_schema_history`). See
+  [Resource authorization](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#sharing-with-users-and-roles).
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
@@ -282,6 +288,22 @@ minor releases may include breaking changes.
   `elarion_device_pairing_codes` from the next migration EF scaffolds. At the next start the stream takes the tables,
   every device key and every outstanding code over; tables with other names, a schema or PascalCase columns are
   renamed to the defaults first.
+- **BREAKING: the resource-grants store and point check move to `Elarion.Authorization.PostgreSql`, written once
+  against the SQL session** (ADR-0145, spec 0018). `Elarion.Authorization.EntityFrameworkCore` keeps the filter check
+  (`AddElarionResourceFilterCheck`) and the read side of the `[ResourceFilter] Shared` rule (`IResourceGrantSource`,
+  `ResourceGrantEntity`). Removed, without an alias: `AddElarionResourceAuthorization<TDbContext>()`,
+  `EfCoreResourceGrantStore<TDbContext>`, `[GenerateElarionResourceGrants]` with its bundled generator
+  `Elarion.Authorization.EntityFrameworkCore.Generators`, `ELRG001`, and the `tableName`, `schema` and `snakeCase`
+  parameters of `ApplyElarionResourceGrants()`, which is now a read mapping of the fixed table
+  `elarion_resource_grants`, excluded from EF Core migrations. The store keeps its table on PostgreSQL.
+
+  Migration: replace `AddElarionResourceAuthorization<AppDbContext>()` with `AddElarionPostgreSqlResourceGrants()`
+  (package `Elarion.Authorization.PostgreSql`), register `AddElarionPostgreSql` and `AddElarionMigrations()`, and, when
+  a `[ResourceFilter(Shared = true)]` rule reads the shares, `AddElarionResourceGrantFilters<AppDbContext>()`. Replace
+  `[GenerateElarionResourceGrants]` with `modelBuilder.ApplyElarionResourceGrants()` in `OnModelCreating` (after
+  `ConfigureElarion(modelBuilder)`), and delete the `DropTable` of `elarion_resource_grants` from the next migration EF
+  scaffolds. At the next start the stream takes the table and its shares over; a table with another name, schema or
+  PascalCase columns is renamed to the defaults first.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`

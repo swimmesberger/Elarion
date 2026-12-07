@@ -887,19 +887,6 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 | `Schema` | `string?` (init) | `null` | The schema for all seven Identity tables, or `null` for the provider's default schema. |
 | `TablePrefix` | `string?` (init) | `null` | Optional prefix prepended verbatim to every Identity table name (e.g. `"auth_"` → `auth_users`). Because Identity spans seven tables, the prefix is the table-name override — there is no per-table name parameter. |
 
-### `[GenerateElarionResourceGrants]`
-
-- **Package:** `Elarion.Authorization.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<ResourceGrantEntity>` and applies the grants model configuration — the table backing `[ResourceFilter(Shared = true)]` and the `[RequireResource]` point check. The hand-written equivalent is `modelBuilder.ApplyElarionResourceGrants()`. Requires `[GenerateDbSets]` (else `ELRG001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_resource_grants` / `ElarionResourceGrants` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Resource authorization](/docs/concepts/resource-authorization) and [Identity](/docs/capabilities/identity).
-
 ### `[GenerateElarionTenantScoping]`
 
 - **Package:** `Elarion.EntityFrameworkCore` · **Applies to:** class
@@ -910,7 +897,7 @@ See [Multi-tenancy](/docs/capabilities/multi-tenancy).
 ### `[GenerateElarionAuditing]`
 
 - **Package:** `Elarion.Auditing.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<AuditLogEntry>` and applies the audit-log model configuration through the EF generator's model-config seam — the append-only table backing the durable `IAuditTrail`. The hand-written equivalent is `modelBuilder.UseElarionAuditing()`. Mirrors `[GenerateElarionResourceGrants]`. Requires `[GenerateDbSets]` (else `ELAUD001`).
+- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<AuditLogEntry>` and applies the audit-log model configuration through the EF generator's model-config seam — the append-only table backing the durable `IAuditTrail`. The hand-written equivalent is `modelBuilder.UseElarionAuditing()`. Requires `[GenerateDbSets]` (else `ELAUD001`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -923,7 +910,7 @@ See [Audit trail](/docs/concepts/auditing).
 ### `[GenerateElarionSettings]`
 
 - **Package:** `Elarion.Settings.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<Setting>` and applies the settings model configuration through the EF generator's model-config seam — the table backing the EF Core `ISettingsStore`. The hand-written equivalent is `modelBuilder.UseElarionSettings()`. Mirrors `[GenerateElarionResourceGrants]`. Requires `[GenerateDbSets]` (else `ELSET001`).
+- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<Setting>` and applies the settings model configuration through the EF generator's model-config seam — the table backing the EF Core `ISettingsStore`. The hand-written equivalent is `modelBuilder.UseElarionSettings()`. Requires `[GenerateDbSets]` (else `ELSET001`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -936,7 +923,7 @@ See [Settings](/docs/concepts/settings).
 ### `[GenerateElarionBlobStorage]`
 
 - **Package:** `Elarion.Blobs.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<StoredBlob>` and applies the blob model configuration — both the metadata table and the content table (the content row type is `internal`: mapped, but no `DbSet`) — through the EF generator's model-config seam. The hand-written equivalent is `modelBuilder.UseElarionBlobStorage()`. Mirrors `[GenerateElarionResourceGrants]`. Requires `[GenerateDbSets]` (else `ELBLB001`).
+- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<StoredBlob>` and applies the blob model configuration — both the metadata table and the content table (the content row type is `internal`: mapped, but no `DbSet`) — through the EF generator's model-config seam. The hand-written equivalent is `modelBuilder.UseElarionBlobStorage()`. Requires `[GenerateDbSets]` (else `ELBLB001`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |

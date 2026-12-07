@@ -314,26 +314,36 @@ predicate that evaluates to SQL `NULL` puts its row in neither.
 
 ## Sharing with users and roles
 
-Shares live in a DB-native grants table. Map it on your context — either with the attribute (emits the `DbSet`
-and the table mapping, like `[GenerateElarionIdentity]`):
+Shares live in a DB-native grants table, `elarion_resource_grants`, which `Elarion.Authorization.PostgreSql` owns. It is
+written once against the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work)
+([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)),
+so an EF Core host and an EF-free host register it the same way, and its table is version 1 of the migration stream
+`Elarion.ResourceGrants` (history `elarion_resource_grants_schema_history`):
 
 ```csharp
-[GenerateDbSets]
-[GenerateElarionResourceGrants]
+services.AddElarionPostgreSql(connectionString);   // the database, for the SQL session
+services.AddElarionMigrations();                    // creates the table
+services.AddElarionPostgreSqlResourceGrants();      // IResourceGrantStore and the grants point check
+```
+
+The `Shared` list rule reads the table through your EF Core context, in the same statement as the list query. Map the
+grants for reading and register the source the generated authorizer injects:
+
+```csharp
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) {
+        ConfigureElarion(modelBuilder);
+        modelBuilder.ApplyElarionResourceGrants();   // read mapping, excluded from your EF migrations
+    }
 }
+
+services.AddElarionResourceGrantFilters<AppDbContext>();   // IResourceGrantSource for [ResourceFilter(Shared = true)]
 ```
 
-…or by hand: `modelBuilder.ApplyElarionResourceGrants()`. Both forms take the same overrides — the attribute
-accepts optional `TableName` and `Schema` properties alongside `SnakeCase`, and
-`ApplyElarionResourceGrants(tableName, schema, snakeCase)` mirrors them (defaults `elarion_resource_grants`,
-or `ElarionResourceGrants` with `snakeCase: false`; the principal index name is derived from the table name —
-`ix_{table}_principal` / `IX_{table}_Principal`). Then register the backend and manage shares:
-
-```csharp
-services.AddElarionResourceAuthorization<AppDbContext>();   // grants source, store, and the point-check authorizer
-```
+`ApplyElarionResourceGrants()` maps the store's fixed table and columns and excludes them from your EF Core
+migrations, which neither create nor drop the table. A database whose EF Core migrations created it keeps it: delete
+its `DropTable` from the next migration EF scaffolds, and the stream takes the table and its shares over at the next
+start.
 
 Shares are managed through the injected `IResourceGrantStore`:
 
@@ -353,8 +363,9 @@ public sealed class ShareContact(IResourceGrantStore grants) {
 The `Shared` filter turns this into an indexed correlated `EXISTS` over the caller's user id **or any of their
 roles** — a small, bounded lookup that scales.
 
-Granting the same `(resource, principal, operation)` twice is **idempotent** — the EF Core backend claims a grant
-with an `INSERT … ON CONFLICT DO NOTHING`, so a concurrent duplicate never raises a unique violation (which would
+A grant or a revocation joins the unit of work's transaction, so a share commits or rolls back with the business
+write that made it. Granting the same `(resource, principal, operation)` twice is **idempotent** — the store claims a
+grant with an `INSERT … ON CONFLICT DO NOTHING`, so a concurrent duplicate never raises a unique violation (which would
 otherwise abort, and poison, the caller's ambient transaction). The resource-type discriminator, resource id,
 user ids, and role names are matched **case-sensitively** (`StringComparison.Ordinal`): a casing mismatch between a
 stored grant and the caller's `ICurrentUser` fails closed (denies) — it never grants access. Store principal ids
@@ -413,7 +424,7 @@ record is denied the update. It needs `Elarion.Authorization.EntityFrameworkCore
 - The check is for an **existing** record. Guard a create with `[RequirePermission]`.
 
 A resource type **without** a filter check is authorized from the grants table (a share with the caller's user or
-roles) once `AddElarionResourceAuthorization` is called; with no backend registered the check **fails closed** (a
+roles) once `AddElarionPostgreSqlResourceGrants` is called; with no backend registered the check **fails closed** (a
 logged 403). The filter check is registered per entity: a `[RequireResource]` on a type that has a filter but no
 check is answered by the grants alone — it denies more, never less.
 

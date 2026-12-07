@@ -80,7 +80,7 @@ internal static class ElarionGeneratorConventions {
     private const string AttributeSuffix = "Attribute";
 
     /// <summary>
-    /// Whether an attribute (by short name, e.g. <c>"GenerateElarionResourceGrantsAttribute"</c>) opts a context
+    /// Whether an attribute (by short name, e.g. <c>"GenerateElarionSettingsAttribute"</c>) opts a context
     /// into a per-feature model-configuration seam. The EF DbContext generator emits one
     /// <c>partial void OnEntitiesConfigured_{Feature}(ModelBuilder)</c> per such attribute; the owning feature
     /// generator implements the seam derived from its own attribute by <see cref="ModelConfigurationSeamName"/>.
@@ -94,7 +94,7 @@ internal static class ElarionGeneratorConventions {
 
     /// <summary>
     /// The model-configuration seam method name for a <c>[GenerateElarion{Feature}]</c> attribute, e.g.
-    /// <c>GenerateElarionResourceGrantsAttribute</c> → <c>OnEntitiesConfigured_GenerateElarionResourceGrants</c>.
+    /// <c>GenerateElarionSettingsAttribute</c> → <c>OnEntitiesConfigured_GenerateElarionSettings</c>.
     /// The DbContext generator (declaring the seam) and the feature generator (implementing it) both call this,
     /// so they cannot drift.
     /// </summary>

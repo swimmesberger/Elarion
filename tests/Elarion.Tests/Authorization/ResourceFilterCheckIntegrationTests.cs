@@ -4,6 +4,8 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Authorization;
 using Elarion.Authorization.EntityFrameworkCore;
+using Elarion.Authorization.PostgreSql;
+using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -219,7 +221,10 @@ public sealed class ResourceFilterCheckIntegrationTests(ResourceFilterCheckFixtu
         var ct = TestContext.Current.CancellationToken;
         // The grants backend replaces the default IResourceAuthorizer; a type with a filter check keeps its check.
         await using var provider = BuildProvider(
-            configure: services => services.AddElarionResourceAuthorization<DossierDbContext>());
+            configure: services => {
+                services.AddElarionPostgreSql(fixture.ConnectionString);
+                services.AddElarionPostgreSqlResourceGrants();
+            });
         await using var scope = provider.CreateAsyncScope();
         var mine = await SeedAsync(scope.ServiceProvider, Alice, restricted: true);
         var granted = Guid.CreateVersion7();
@@ -325,9 +330,12 @@ public sealed class ResourceFilterCheckFixture : IAsyncLifetime {
 
         _container = container;
         ConnectionString = container.GetConnectionString();
-        await using var context = new DossierDbContext(
-            new DbContextOptionsBuilder<DossierDbContext>().UseNpgsql(ConnectionString).Options);
-        await context.Database.EnsureCreatedAsync();
+        await using (var context = new DossierDbContext(
+                         new DbContextOptionsBuilder<DossierDbContext>().UseNpgsql(ConnectionString).Options)) {
+            await context.Database.EnsureCreatedAsync();
+        }
+
+        await ResourceGrantSchema.CreateAsync(ConnectionString);
         IsAvailable = true;
     }
 
