@@ -105,8 +105,10 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     /// <summary>
     /// The <see cref="NpgsqlDataSource"/> overload of
     /// <see cref="AddElarionPostgreSql(IServiceCollection, string, Action{NpgsqlSlimDataSourceBuilder}, string, long)"/>
-    /// for a host that already built its data source; it is registered as the shared core (the container does not
-    /// dispose an externally-created instance). There is no <c>schema</c> argument here — the data source's own
+    /// for a host that already built its data source; it is registered as the shared core. The caller who built it owns
+    /// it: the container never disposes it, under either service type it is resolved as (<see cref="NpgsqlDataSource"/>
+    /// and <see cref="System.Data.Common.DbDataSource"/>), so a data source shared by several service providers, as a
+    /// test run shares one, outlives each of them; dispose it yourself when you are done. There is no <c>schema</c> argument here — the data source's own
     /// <c>Search Path</c> is the setting, and migrations read it from there. A source built with
     /// <see cref="NpgsqlSlimDataSourceBuilder"/> needs <c>EnableArrays()</c> for <see cref="SqlArray"/>
     /// parameters and array columns, and <c>EnableRanges()</c> and <c>EnableNetworkTypes()</c> for range and network
@@ -122,7 +124,10 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(dataSource);
 
+        // Instances, not factories: the container disposes a singleton it created through a factory, even one that only
+        // hands out an instance it was given, and this one belongs to the caller.
         services.TryAddSingleton(dataSource);
+        services.TryAddSingleton<System.Data.Common.DbDataSource>(dataSource);
         // The data source's connection string carries no password unless it persists it: a throwaway database
         // for db snapshot and db dump then needs the server to accept the connection without one.
         services.TryAddSingleton<IMigrationDatabaseTools>(sp => new PostgreSqlMigrationDatabaseTools(
