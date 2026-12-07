@@ -193,6 +193,12 @@ minor releases may include breaking changes.
   is one `EXISTS` on the request's session. The table is version 1 of the stream `Elarion.ResourceGrants`
   (`elarion_resource_grants_schema_history`). See
   [Resource authorization](https://elarion.wimmesberger.dev/docs/concepts/resource-authorization#sharing-with-users-and-roles).
+- **`Elarion.WebDav.PostgreSql`** (ADR-0145, spec 0018): the published-collection store of CalDAV and CardDAV
+  (`AddElarionPostgreSqlWebDav()`), written once against the SQL session, so a publish joins the handler's unit of
+  work in an EF Core host and in an EF-free NativeAOT host alike. Its tables come from the migration stream
+  `Elarion.WebDav` (`elarion_webdav_schema_history`), which creates them only where they are missing and refuses a
+  database other than PostgreSQL. See
+  [CalDAV](https://elarion.wimmesberger.dev/docs/capabilities/caldav#the-published-collection-store).
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
@@ -304,6 +310,22 @@ minor releases may include breaking changes.
   `ConfigureElarion(modelBuilder)`), and delete the `DropTable` of `elarion_resource_grants` from the next migration EF
   scaffolds. At the next start the stream takes the table and its shares over; a table with another name, schema or
   PascalCase columns is renamed to the defaults first.
+- **BREAKING: the WebDAV collection store is written once against the SQL session; its EF Core package is gone**
+  (ADR-0145, spec 0018). The store of published calendars and address books no longer lives in the application's
+  `DbContext`: it writes on the scope's SQL session, so a publish commits and rolls back with the handler's writes
+  whether the handler used the session or an EF Core context enlisted in it, and a publish outside a unit of work
+  commits on its own. Removed, without an alias: the packages `Elarion.WebDav.EntityFrameworkCore` and
+  `Elarion.WebDav.EntityFrameworkCore.Generators`, with `[GenerateElarionDavStore]`, `UseElarionDavStore()`,
+  `DavStoreModelBuilderExtensions`, `AddElarionWebDavEntityFrameworkCore<TDbContext>()`, `EfCoreDavCollectionStore`,
+  the entities `DavCollectionEntity`, `DavObjectEntity` and `DavChangeEntity`, and `ELDAV001`.
+
+  Migration: replace `AddElarionWebDavEntityFrameworkCore<AppDbContext>(…)` with `AddElarionPostgreSqlWebDav(…)`
+  (package `Elarion.WebDav.PostgreSql`; same configuration and options arguments); register `AddElarionMigrations()`
+  (package `Elarion.Migrations`, with `AddElarionPostgreSql` for the database); remove `[GenerateElarionDavStore]` or
+  `UseElarionDavStore()` from your context; and delete the `DropTable` of `elarion_dav_changes`,
+  `elarion_dav_objects` and `elarion_dav_collections` from the next migration EF scaffolds. At the next start the
+  stream takes the existing tables and their rows over. Tables you had moved to another schema or created with
+  PascalCase names (`snakeCase: false`) are renamed to the defaults first.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`

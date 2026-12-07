@@ -81,8 +81,7 @@
     <ProjectReference Include="../../src/Elarion.CardDav/Elarion.CardDav.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebDav/Elarion.WebDav.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebDav.AspNetCore/Elarion.WebDav.AspNetCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.WebDav.EntityFrameworkCore/Elarion.WebDav.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.WebDav.EntityFrameworkCore.Generators/Elarion.WebDav.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.WebDav.PostgreSql/Elarion.WebDav.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebPush/Elarion.WebPush.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebPush.AspNetCore/Elarion.WebPush.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebPush.EntityFrameworkCore/Elarion.WebPush.EntityFrameworkCore.csproj"/>

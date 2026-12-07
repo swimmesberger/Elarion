@@ -206,7 +206,7 @@ Use one or the other for a feature, not both.
 The stores that moved onto the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work) are not part
 of your model at all: the [outbox](/docs/capabilities/events/backends#transactional-outbox),
 [idempotency and the inbox](/docs/concepts/idempotency), the
-[scheduling claims](/docs/capabilities/scheduling/multi-node) and the
+[scheduling claims](/docs/capabilities/scheduling/multi-node), the [WebDAV collection store](/docs/capabilities/caldav#the-published-collection-store) and the
 [resource grants](/docs/concepts/resource-authorization#sharing-with-users-and-roles) write on the session your context
 is enlisted in, the [role leases](/docs/capabilities/coordination), [app passwords](/docs/capabilities/app-passwords), [device identity](/docs/capabilities/devices) and the [actor snapshots](/docs/concepts/actors/state-and-placement#durable-state-with-snapshots) on
 sessions of their own, and their tables come from migration streams of their own

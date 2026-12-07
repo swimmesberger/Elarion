@@ -45,8 +45,8 @@ public sealed class DavContext {
 
     /// <summary>The store, resolved on first use.</summary>
     public IDavCollectionStore Store => _store ??= Services.GetService<IDavCollectionStore>() ?? throw new InvalidOperationException(
-        "No IDavCollectionStore is registered. Call AddElarionWebDavEntityFrameworkCore<TDbContext>() "
-        + "(Elarion.WebDav.EntityFrameworkCore), AddElarionInMemoryDavStore() for tests, or register a store of your own.");
+        "No IDavCollectionStore is registered. Call AddElarionPostgreSqlWebDav() "
+        + "(Elarion.WebDav.PostgreSql), AddElarionInMemoryDavStore() for tests, or register a store of your own.");
 
     /// <summary>The prefix path every <c>href</c> starts with, without a trailing slash, such as <c>/dav</c>.</summary>
     public string HrefBase { get; }

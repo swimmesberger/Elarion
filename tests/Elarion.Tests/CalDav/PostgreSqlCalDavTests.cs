@@ -1,44 +1,46 @@
 using AwesomeAssertions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.CalDav;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
-using Elarion.WebDav.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
+using Elarion.WebDav.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Elarion.Tests.CalDav;
 
-/// <summary>Publishing in the handler's transaction and serving from several nodes, on the EF store over real PostgreSQL.</summary>
+/// <summary>Publishing in the handler's transaction and serving from several nodes, on the PostgreSQL store over the SQL session, in a host with EF Core and in one without.</summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlCalDavTests(PostgreSqlDavStoreFixture fixture) : IClassFixture<PostgreSqlDavStoreFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private CalDavTestHarness Node() => CalDavTestHarness.Create(services => {
-        services.AddDbContext<DavStoreIntegrationDbContext>(o => o.UseNpgsql(fixture.ConnectionString));
-        services.AddElarionWebDavEntityFrameworkCore<DavStoreIntegrationDbContext>();
+    public static TheoryData<StoreHost> Hosts => [StoreHost.EntityFrameworkCore, StoreHost.Sql];
+
+    private static CalDavTestHarness Node(StoreHost kind, string connectionString) => CalDavTestHarness.Create(services => {
+        PostgreSqlDavStoreFixture.AddDatabase(services, kind, connectionString);
+        services.AddElarionPostgreSqlWebDav();
     });
 
-    [Fact]
-    public async Task GivenAShiftPublishedInItsHandler_WhenTheTransactionCommits_ThenTheEventIsInThePublishedCalendar_AndWhenItRollsBackItIsNot() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var harness = Node();
+    [Theory]
+    [MemberData(nameof(Hosts))]
+    public async Task GivenAShiftPublishedInItsHandler_WhenTheTransactionCommits_ThenTheEventIsInThePublishedCalendar_AndWhenItRollsBackItIsNot(StoreHost kind) {
+        var connectionString = await fixture.ConnectionStringAsync(kind);
+        await using var harness = Node(kind, connectionString);
         var user = "pg" + Guid.NewGuid().ToString("N")[..8];
         harness.Directory.ShiftReaders.Add(user);
         var address = new CalDavAddress("shifts", "u-" + user);
         var path = $"/calendars/{user}/shifts.u-{user}/";
 
         await using (var scope = harness.Services.CreateAsyncScope()) {
-            var context = scope.ServiceProvider.GetRequiredService<DavStoreIntegrationDbContext>();
-            await using var transaction = await context.Database.BeginTransactionAsync(Ct);
+            await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
             await scope.ServiceProvider.GetRequiredService<ICalDavPublisher>()
                 .PublishAsync(address, CalDavTestData.Event("rolled-back", new DateTime(2026, 12, 1, 6, 0, 0), TimeSpan.FromHours(8)), Ct);
             await transaction.RollbackAsync(Ct);
         }
 
         await using (var scope = harness.Services.CreateAsyncScope()) {
-            var context = scope.ServiceProvider.GetRequiredService<DavStoreIntegrationDbContext>();
-            await using var transaction = await context.Database.BeginTransactionAsync(Ct);
+            await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
             await scope.ServiceProvider.GetRequiredService<ICalDavPublisher>()
                 .PublishAsync(address, CalDavTestData.Event("committed", new DateTime(2026, 12, 2, 6, 0, 0), TimeSpan.FromHours(8)), Ct);
             (await harness.SendAsync("GET", path + "committed.ics", user: user)).Status.Should().Be(404, "it is not committed yet");
@@ -50,11 +52,12 @@ public sealed class PostgreSqlCalDavTests(PostgreSqlDavStoreFixture fixture) : I
         sync.SyncToken.Should().EndWith(":1");
     }
 
-    [Fact]
-    public async Task GivenTwoNodes_WhenAClientSyncsAlternatelyAgainstBoth_ThenEachAnswerContinuesThePreviousOne() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var nodeA = Node();
-        await using var nodeB = Node();
+    [Theory]
+    [MemberData(nameof(Hosts))]
+    public async Task GivenTwoNodes_WhenAClientSyncsAlternatelyAgainstBoth_ThenEachAnswerContinuesThePreviousOne(StoreHost kind) {
+        var connectionString = await fixture.ConnectionStringAsync(kind);
+        await using var nodeA = Node(kind, connectionString);
+        await using var nodeB = Node(kind, connectionString);
         var user = "two" + Guid.NewGuid().ToString("N")[..8];
         nodeA.Directory.ShiftReaders.Add(user);
         nodeB.Directory.ShiftReaders.Add(user);
@@ -75,10 +78,11 @@ public sealed class PostgreSqlCalDavTests(PostgreSqlDavStoreFixture fixture) : I
         (await nodeA.SendAsync("REPORT", path, DavTestHarness.SyncCollection(third.SyncToken), user: user)).Responses.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task CalendarQuery_SelectsCandidatesByTheStoredSpanAndAnswersTheExactMatches() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var harness = Node();
+    [Theory]
+    [MemberData(nameof(Hosts))]
+    public async Task CalendarQuery_SelectsCandidatesByTheStoredSpanAndAnswersTheExactMatches(StoreHost kind) {
+        var connectionString = await fixture.ConnectionStringAsync(kind);
+        await using var harness = Node(kind, connectionString);
         var user = "q" + Guid.NewGuid().ToString("N")[..8];
         harness.Directory.ShiftReaders.Add(user);
         var weekly = CalDavTestData.Event("weekly", new DateTime(2025, 11, 3, 9, 0, 0), TimeSpan.FromHours(1));

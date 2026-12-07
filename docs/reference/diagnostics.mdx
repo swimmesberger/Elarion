@@ -426,14 +426,6 @@ Blob-table generation for `[GenerateElarionBlobStorage]` and staged-upload-table
 | ELBLB001 | Error | A context is annotated with `[GenerateElarionBlobStorage]` but not `[GenerateDbSets]`, so the blob `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionBlobStorage]`. |
 | ELBLB002 | Error | A context is annotated with `[GenerateElarionStagedUploads]` but not `[GenerateDbSets]`, so the staged-upload `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionStagedUploads]`. |
 
-## ELDAV — DAV store (EF Core)
-
-Store-table generation for `[GenerateElarionDavStore]` (ADR-0111). See [CalDAV](/docs/capabilities/caldav).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELDAV001 | Error | A context is annotated with `[GenerateElarionDavStore]` but not `[GenerateDbSets]`, so the store's `DbSet`s and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionDavStore]`. |
-
 ## ELWP — Web Push (EF Core)
 
 Web Push table generation for `[GenerateElarionWebPush]` (ADR-0076). See [Web Push](/docs/capabilities/web-push).

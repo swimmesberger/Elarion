@@ -322,7 +322,7 @@ once), `ListAsync` and `RevokeAsync`, and `AddAuthentication().AddElarionAppPass
 routes, never as the default. An app with its own credential table keeps it behind `o.Events.OnVerifyCredential`.
 
 Don't hand-roll a CalDAV server, a change log or an ICS feed endpoint — `Elarion.CalDav` publishes calendars
-(ADR-0111): `AddElarionWebDavEntityFrameworkCore<TDbContext>(section)` + `[GenerateElarionDavStore]`,
+(ADR-0111): `AddElarionPostgreSqlWebDav(section)` (the store on the SQL session; its tables come from its own migration stream),
 `AddElarionCalDav(section)`, `app.MapElarionDav()`. Who sees which calendar is a query handler of an
 `ICalDavSource<TSelf>` request (static `SourceName`; `[RequirePermission]`/resource rules apply), registered with
 `AddElarionCalDavSource<TQuery>()` in the module's `ConfigureServices`; the handler that changes the data calls

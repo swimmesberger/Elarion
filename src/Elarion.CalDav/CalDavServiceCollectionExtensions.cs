@@ -17,7 +17,7 @@ public static class CalDavServiceCollectionExtensions {
     /// <see cref="CalDavOptions"/> from <paramref name="configuration"/>, conventionally the
     /// <see cref="CalDavOptions.SectionName"/> section, then applies <paramref name="configure"/>. Binding is
     /// source-generated, so it is trimming- and NativeAOT-safe. Safe to call repeatedly. A store comes from
-    /// <c>AddElarionWebDavEntityFrameworkCore&lt;TDbContext&gt;()</c>; calendars from <see cref="AddElarionCalDavSource{TQuery}"/>.
+    /// <c>AddElarionPostgreSqlWebDav()</c>; calendars from <see cref="AddElarionCalDavSource{TQuery}"/>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">The section holding the <see cref="CalDavOptions"/> keys, or <see langword="null"/>.</param>
@@ -25,7 +25,7 @@ public static class CalDavServiceCollectionExtensions {
     /// <remarks><c>CalendarExpand:FloatingTimeZone</c> is not read: floating times are placed in each calendar's zone.</remarks>
     /// <example>
     /// <code>
-    /// builder.Services.AddElarionWebDavEntityFrameworkCore&lt;AppDbContext&gt;(builder.Configuration.GetSection("WebDav"));
+    /// builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));
     /// builder.Services.AddElarionCalDav(builder.Configuration.GetSection(CalDavOptions.SectionName));
     /// </code>
     /// </example>

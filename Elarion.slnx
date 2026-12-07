@@ -89,9 +89,7 @@
     <Project Path="src/Elarion.CardDav/Elarion.CardDav.csproj"/>
     <Project Path="src/Elarion.WebDav/Elarion.WebDav.csproj"/>
     <Project Path="src/Elarion.WebDav.AspNetCore/Elarion.WebDav.AspNetCore.csproj"/>
-    <Project Path="src/Elarion.WebDav.EntityFrameworkCore/Elarion.WebDav.EntityFrameworkCore.csproj"/>
-    <Project
-      Path="src/Elarion.WebDav.EntityFrameworkCore.Generators/Elarion.WebDav.EntityFrameworkCore.Generators.csproj"/>
+    <Project Path="src/Elarion.WebDav.PostgreSql/Elarion.WebDav.PostgreSql.csproj"/>
     <Project Path="src/Elarion.WebPush/Elarion.WebPush.csproj"/>
     <Project Path="src/Elarion.WebPush.AspNetCore/Elarion.WebPush.AspNetCore.csproj"/>
     <Project Path="src/Elarion.WebPush.EntityFrameworkCore/Elarion.WebPush.EntityFrameworkCore.csproj"/>

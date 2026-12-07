@@ -203,7 +203,7 @@ Write options (`ContactWriteOptions`) are passed per call, not configured. See
 
 ## WebDAV
 
-`AddElarionWebDav(configuration)` (and `AddElarionWebDavEntityFrameworkCore<TDbContext>(configuration)`, and
+`AddElarionWebDav(configuration)` (and `AddElarionPostgreSqlWebDav(configuration)`, and
 `AddElarionCalDav`, which calls it) binds `WebDavOptions` (package `Elarion.WebDav`), conventionally from the `WebDav`
 section (`WebDavOptions.SectionName`), with the configuration-binding source generator. The values are validated when
 the host starts.

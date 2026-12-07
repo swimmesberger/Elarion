@@ -15,7 +15,7 @@ public static class WebDavServiceCollectionExtensions {
     /// </summary>
     /// <remarks>
     /// Registers no store: published collections are durable, so a silent in-memory default would lose them on restart.
-    /// Add <c>AddElarionWebDavEntityFrameworkCore&lt;TDbContext&gt;()</c> (production) or
+    /// Add <c>AddElarionPostgreSqlWebDav()</c> (production) or
     /// <see cref="AddElarionInMemoryDavStore"/> (tests, development). A protocol package (<c>AddElarionCalDav</c>) calls
     /// this method itself.
     /// </remarks>

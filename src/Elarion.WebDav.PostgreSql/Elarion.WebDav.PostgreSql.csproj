@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The PostgreSQL store of Elarion's published DAV collections (ADR-0111, ADR-0145): the elarion_dav_collections, elarion_dav_objects and elarion_dav_changes tables on the PostgreSQL the application already runs, written once against the SQL session, so it works with or without EF Core, and shipped as a migration stream of its own. Publishing joins the request's unit of work, so a published calendar object is visible exactly when the handler commits; one counter per collection under its row lock gives sync tokens that hold on every node, and the change journal prunes itself while a collection changes.</Description>
+    <PackageTags>elarion;webdav;caldav;carddav;sync;postgresql;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.WebDav\Elarion.WebDav.csproj"/>
+    <!-- The store is written once against the SQL session (ADR-0145); its rows are generated [SqlRecord] mappers. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Its tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

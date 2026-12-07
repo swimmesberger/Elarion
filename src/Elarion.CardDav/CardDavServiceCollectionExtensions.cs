@@ -15,7 +15,7 @@ public static class CardDavServiceCollectionExtensions {
     /// <see cref="CardDavOptions"/> from <paramref name="configuration"/>, conventionally the
     /// <see cref="CardDavOptions.SectionName"/> section, then applies <paramref name="configure"/>. Binding is
     /// source-generated, so it is trimming- and NativeAOT-safe. Safe to call repeatedly. A store comes from
-    /// <c>AddElarionWebDavEntityFrameworkCore&lt;TDbContext&gt;()</c>; address books from
+    /// <c>AddElarionPostgreSqlWebDav()</c>; address books from
     /// <see cref="AddElarionCardDavSource{TQuery}"/>. The host's <c>MapElarionDav()</c> serves them beside any calendars.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -23,7 +23,7 @@ public static class CardDavServiceCollectionExtensions {
     /// <param name="configure">Adjusts the options after binding.</param>
     /// <example>
     /// <code>
-    /// builder.Services.AddElarionWebDavEntityFrameworkCore&lt;AppDbContext&gt;(builder.Configuration.GetSection("WebDav"));
+    /// builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));
     /// builder.Services.AddElarionCardDav(builder.Configuration.GetSection(CardDavOptions.SectionName));
     /// </code>
     /// </example>
