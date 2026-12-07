@@ -23,7 +23,6 @@ public sealed class ValidationDecoratorGeneratorTests {
         using Elarion.Abstractions.Features;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]

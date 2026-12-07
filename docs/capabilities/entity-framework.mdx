@@ -229,11 +229,12 @@ public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options)
 
 A context is registered on the scope's SQL session, which owns the connection and the transaction and is the unit of
 work ([Persistence and transactions](/docs/concepts/persistence-and-transactions#registering-the-session)). Reference
-`Elarion.EntityFrameworkCore.UnitOfWork` and the provider's SQL package, register the database, then each context:
+`Elarion.EntityFrameworkCore.UnitOfWork` and the provider's SQL package, name the database, then each context:
 
 ```csharp
-builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("app")!);
-builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
+    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
 ```
 
 The delegate receives the session's connection and chooses the provider over it; everything else EF Core accepts
@@ -404,7 +405,7 @@ configurations apply in **registration order** — so the order of the `Add…` 
 | `AddElarionAuditChangeCapture<T>()` | `SavingChanges` — captures the field-level changes | after tenant scoping, so it records the final values |
 | The integration event bus / outbox | after the save or commit | anywhere — it reacts to the commit, not the change set |
 
-Interceptors added in `AddElarionDbContext`'s delegate run at that call's registration position, which is usually
+Interceptors added in `UseDbContext`'s delegate run at that call's registration position, which is usually
 first. That is the right place for an application soft-delete interceptor: it turns a deletion into an update
 before auditing records it. An interceptor your persistence assembly adds in `OnConfiguring` runs after all of these.
 

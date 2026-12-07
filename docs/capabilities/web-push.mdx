@@ -22,7 +22,7 @@ store, the send loop with cleanup, the subscribe endpoints, and the browser and 
 ## Wiring
 
 ```csharp
-builder.Services.AddElarionPostgreSql(connectionString);   // or AddElarionSqlite(connectionString)
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // or UseSqlite(connectionString)
 builder.Services.AddElarionMigrations();                   // creates the two tables
 builder.Services.AddElarionSettingsDataProtection();   // protects the VAPID private key at rest (any ISettingValueProtector)
 builder.Services.AddElarionSqlWebPush(options =>

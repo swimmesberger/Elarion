@@ -21,7 +21,6 @@ public sealed class CacheDefaultsGeneratorTests {
         using Elarion.Abstractions.Caching;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
 
         namespace Sample.App {
             [AppModule("App")]

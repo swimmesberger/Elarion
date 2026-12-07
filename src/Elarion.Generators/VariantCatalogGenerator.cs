@@ -8,8 +8,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Generates the assembly's <c>ElarionVariants</c> registry (triggered by <c>[UseElarion]</c> /
-/// <c>[GenerateVariantCatalog]</c>): the compile-time catalog of every
+/// Generates the assembly's <c>ElarionVariants</c> registry: the compile-time catalog of every
 /// <c>[FeatureVariant]</c>/<c>[ConfigurationVariant]</c> switch, aggregated across referenced assemblies from
 /// the Elarion manifest — the variant analog of <c>ElarionPermissions</c>. Per switch it emits an accessor
 /// class (the selector <c>Key</c> plus one <c>const string</c> per value, usable in attributes like
@@ -20,7 +19,6 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class VariantCatalogGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateVariantCatalogAttribute";
     private const string DescriptorFqn = "global::Elarion.Abstractions.Features.VariantDescriptor";
     private const string AxisFqn = "global::Elarion.Abstractions.Features.VariantAxis";
     private const string ListFqn = "global::System.Collections.Generic.IReadOnlyList<" + DescriptorFqn + ">";
@@ -61,7 +59,7 @@ public sealed class VariantCatalogGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Configuration);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var rootNamespace = context.CompilationProvider
             .Select(static (compilation, _) => compilation.AssemblyName ?? string.Empty)

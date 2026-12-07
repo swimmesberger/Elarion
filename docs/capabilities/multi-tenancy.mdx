@@ -49,14 +49,15 @@ public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbCo
 ```
 
 ```csharp
-builder.Services.AddElarionPostgreSql(connectionString);
-builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
 builder.Services.AddElarionTenantScoping();                                   // ITenantContext + claim resolver
 builder.Services.AddElarionTenantScopingEntityFrameworkCore<AppDbContext>();  // filter value + write stamp
 ```
 
 <Callout type="warn">
-  Use `AddElarionDbContext` (or `AddDbContext`), **not** `AddDbContextPool`. A pooled context builds its options once, so every
+  Use `UseDbContext` (or `AddDbContext`), **not** `AddDbContextPool`. A pooled context builds its options once, so every
   scope would serve the *first* scope's tenant — a silent cross-tenant leak. The registration fails
   fast rather than degrading quietly.
 </Callout>

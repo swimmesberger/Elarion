@@ -13,7 +13,6 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateActorsAttribute";
     private const string ActorAttributeMetadataName = "Elarion.Actors.ActorAttribute";
     private const string ReentrantAttributeDisplayName = "Elarion.Actors.ReentrantAttribute";
     private const string ConsumeEventAttributeDisplayName = "Elarion.Abstractions.Messaging.ConsumeEventAttribute";
@@ -219,7 +218,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Actors);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var combined = results.Combine(modules).Combine(trigger).WithTrackingName(TrackingNames.Combined);
 

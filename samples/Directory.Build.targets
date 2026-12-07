@@ -1,0 +1,7 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))"/>
+
+  <!-- The samples reference the generator as a project, not through the Elarion package, so the package's build file
+       that makes the generation properties visible to the compiler is imported here. -->
+  <Import Project="$(MSBuildThisFileDirectory)../src/Elarion/buildTransitive/Elarion.targets"/>
+</Project>

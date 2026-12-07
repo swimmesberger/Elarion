@@ -13,15 +13,13 @@ namespace Elarion.Generators;
 /// namespace match, and emits <c>Add{Module}AuthorizationPolicies(this IServiceCollection)</c> registering each
 /// policy by name — wired into the module's <c>ConfigureDefaultServices</c> like the other categories, so a policy
 /// is auto-registered just by being declared (no manual <c>AddElarionAuthorizationPolicy</c> call).
-/// <para>Trigger: <c>[assembly: UseElarion]</c> or <c>[assembly: GenerateModuleAuthorizationPolicies]</c>.</para>
+/// <para>Runs wherever generation is on (ADR-0152).</para>
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class AuthorizationPolicyRegistrationGenerator : IIncrementalGenerator {
     private const string AttributeMetadataName = "Elarion.Abstractions.Authorization.AuthorizationPolicyAttribute";
     private const string PolicyInterfaceMetadataName = "Elarion.Abstractions.Authorization.IAuthorizationPolicy";
 
-    private const string TriggerAttributeMetadataName =
-        "Elarion.Abstractions.GenerateModuleAuthorizationPoliciesAttribute";
 
     private static readonly DiagnosticDescriptor NotAnAuthorizationPolicy = new(
         "ELPOL001",
@@ -65,7 +63,7 @@ public sealed class AuthorizationPolicyRegistrationGenerator : IIncrementalGener
             .WithTrackingName(TrackingNames.Policies);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var combined = policies.Combine(modules).Combine(trigger).WithTrackingName(TrackingNames.Combined);
 

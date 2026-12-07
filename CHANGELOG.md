@@ -141,6 +141,10 @@ minor releases may include breaking changes.
   properties that does not match it, a JSON, array or unmapped property, an invalid name), and, with a current schema
   snapshot, a foreign-key column whose type differs from the parent's key column. `ByKeys` and `ForeignKeys` are
   reserved member names of every `[SqlRecord]` (`ELSQL011`).
+- **Build properties `ElarionGeneration` and `ElarionBootstrapper`** (`Elarion`, ADR-0152, spec 0025):
+  `ElarionGeneration=false` turns generation off for an assembly that references the package for its types only;
+  `ElarionBootstrapper=true|false` overrides which assembly gets the bootstrapper. See
+  [Configuration › Build properties](https://elarion.wimmesberger.dev/docs/reference/configuration#build-properties).
 - **UI packages: `@swimmesberger/elarion-ui-headless` and `@swimmesberger/elarion-ui`** (npm, ADR-0112, ADR-0148,
   spec 0021). The headless package binds a generated client once (`defineElarionClient`) and holds the state of
   lists (offset, keyset or no paging; the method's sort keys, levels, presets and size limits), commands (decisions,
@@ -450,6 +454,57 @@ minor releases may include breaking changes.
   transaction on SQLite they hold through the transaction's write lock: `LockRowAsync` still answers whether a visible
   row has the key, the advisory locks return and `TryAdvisoryLockAsync` answers `true`. Outside a transaction they are
   refused, and every provider other than PostgreSQL and SQLite still is.
+- **BREAKING: a host composes Elarion with one call, `builder.AddElarion(elarion => …)`** (ADR-0152, spec 0025,
+  supersedes ADR-0135). The generated entry, on `IHostApplicationBuilder`, composes the modules, builds the one handler
+  dispatcher that JSON-RPC, MCP and the session operation share, registers the kernel services of the host and of every
+  referenced Elarion assembly, and calls the default of every package the host references: a package that registers
+  something publishes an `IElarionPackageDefaults`, so referencing `Elarion.Validation`, `Elarion.Caching`
+  (`.PostgreSql`), `Elarion.Resilience`, `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`,
+  `Elarion.Auditing.PostgreSql`, `Elarion.Actors.PostgreSql`, `Elarion.AspNetCore`, `Elarion.AspNetCore.Mcp` or
+  `Elarion.AspNetCore.OpenApi` is the registration, where it matters only when a composed module uses the capability
+  or the host names PostgreSQL. The host names its database (`UsePostgreSql`, `UseSqlite`, or `UseInMemory()` for the
+  in-memory stand-ins, which nothing registers as a side effect any more) and, where it wants, the claims of the
+  current user (`UseCurrentUser`), the permission grants (`UseAuthorization`), MCP (`UseMcp`) and the OpenAPI document
+  (`UseOpenApi`). On the application, `app.UseElarion()` adds the current-user middleware and `app.MapElarion()` maps
+  every Elarion route into one route group: the module routes, `/rpc`, `/session`, MCP and `/openapi/v1.json`.
+  The host refuses to build or start, one line per gap after `The host cannot start:`, when it names no database, when
+  a composed module uses a capability whose provider is missing (`[Idempotent]`, `[Auditable]`, `[Cacheable]`,
+  `[Resilient]`, a feature gate, an inbox consumer, a transaction), when a SQL database has no connection string, or
+  when a web host never called `app.MapElarion()`. Without `UseAuthorization` the host grants nothing and warns at
+  start. `Elarion.AspNetCore.Mcp` references `Elarion.AspNetCore`. See
+  [Hosting](https://elarion.wimmesberger.dev/docs/capabilities/hosting).
+
+  Migration, old → new:
+
+  | Before | Now |
+  | --- | --- |
+  | `builder.Services.AddElarion(builder.Configuration)` | `builder.AddElarion(elarion => …)` |
+  | `AddElarionPostgreSql(cs)`, `AddElarionSqlite(cs)` | `elarion.UsePostgreSql(cs)`, `elarion.UseSqlite(cs)` |
+  | `AddElarionDbContext<T>((o, c) => …)` | `elarion.UseDbContext<T>((o, c) => …)`, after the database |
+  | `AddElarionCurrentUser(o => …)` | `elarion.UseCurrentUser(o => …)`; the claims-based current user is registered without it |
+  | `AddElarionAuthorization(grants => …)` | `elarion.UseAuthorization(grants => …)` |
+  | `AddElarionMcp(metadata, RegisterHandlers, o => …)` | `elarion.UseMcp(o => …)`, or nothing with the package referenced |
+  | `AddElarionOpenApi()` and `app.MapOpenApi()` | nothing with the package referenced; `elarion.UseOpenApi(…)` to configure |
+  | `AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers)`, `AddElarionHandlerDispatcher(…)` | nothing |
+  | `AddElarionValidation()`, `AddElarionHandlerCaching()`, `AddElarionPostgreSqlHandlerCaching(cs)`, `AddElarionResilience()` with `Add{Assembly}ResiliencePolicies()`, `AddElarionOutbox()`, `AddElarionPostgreSqlIdempotency()`, `AddElarionPostgreSqlAuditing()`, `AddElarionPostgreSqlActorSnapshots()`, `AddElarionScheduler(…)`, `AddElarionSession(…)`, `AddElarionHttpJson()` | nothing: delete the call; to set options of the outbox, the idempotency purge or audit retention, keep the call with its options *before* `AddElarion` |
+  | the in-memory stores and unit of work registered as a side effect | `elarion.UseInMemory()` |
+  | `app.UseElarionCurrentUser()` | `app.UseElarion()`, after `UseAuthentication()` |
+  | `app.MapElarionEndpoints(…)`, `MapElarionJsonRpc()`, `MapElarionMcp()`, `MapElarionSession()` | `app.MapElarion()`, once; it returns the route group |
+  | `[GenerateKernelServiceRegistration]` and the call of that method | delete both |
+  | `[assembly: UseElarion]`, every `[assembly: Generate…]` trigger, `[assembly: GenerateModuleBootstrapper]` | delete them (see the next entry) |
+
+  `AddElarionMigrations(…)` stays a call of its own, before `AddElarion`.
+- **BREAKING: generation is on when the `Elarion` package is referenced** (ADR-0152, spec 0025). Every generator runs
+  in every assembly that references the package, without an attribute; an executable that is no test project gets
+  the bootstrapper and the composition entry. A test project gets none, and a tool executable gets one unless it
+  sets `ElarionBootstrapper=false`. Inside this repository, a project that references the generator as a project
+  imports `buildTransitive/Elarion.targets`. Migration: delete `[assembly: UseElarion]`, the `[assembly: Generate…]`
+  triggers and `[assembly: GenerateModuleBootstrapper]`; a library that should not generate sets
+  `<ElarionGeneration>false</ElarionGeneration>`.
+- **BREAKING: `ELVAL002` is an error** (`Elarion.Validation`, ADR-0152). A request or `[ValidationRoot]` type with
+  validation attributes in an assembly that does not reference `Elarion.Validation` no longer builds. Migration:
+  reference the package, or remove the attributes. `ELPIPE007` now reports a host-wide decorator in an assembly that
+  gets no bootstrapper.
 - **BREAKING: the JSON-RPC and MCP telemetry is named `Elarion.JsonRpc`** (`Elarion.JsonRpc`), not `JsonRpc`, so
   `Elarion.*` covers every source and meter of the framework. Migration: a host that names the source or meter as a
   string replaces `"JsonRpc"` with `"Elarion.JsonRpc"`; `JsonRpcTelemetry.ActivitySourceName` and `MeterName` follow
@@ -835,6 +890,16 @@ minor releases may include breaking changes.
   constraints. A command that must not run in a transaction is `[NoTransaction]`.
 
 ### Removed
+- **BREAKING: `[assembly: UseElarion]`, the `[Generate…]` triggers it covered (`GenerateActors`,
+  `GenerateClientEventTopics`, `GenerateEventConsumers`, `GenerateFeatureFlags`, `GenerateModuleAuthorizationPolicies`,
+  `GenerateModuleHandlers`, `GenerateModuleServices`, `GeneratePermissionCatalog`, `GenerateResiliencePolicies`,
+  `GenerateScheduledJobs`, `GenerateVariantCatalog`, `GenerateSettingDefinitionCatalog`),
+  `[assembly: GenerateModuleBootstrapper]` and `[GenerateKernelServiceRegistration]`** (ADR-0152), with `ELSG021`,
+  `ELSG022` and `ELSG023`. Also removed: `AddElarionCurrentUser`, `UseElarionCurrentUser`, `AddElarionHandlerDispatcher`,
+  `AddElarionJsonRpc(registerHandlers)`, `AddElarionJsonRpcDispatcher(delegate)`, `AddElarionMcp(metadata,
+  registerHandlers, …)` and the generated `Add{Assembly}ResiliencePolicies`; `RegisterHandlers`, `GetMcpMetadata`,
+  `GetClientCapabilityManifest` and `MapElarionEndpoints` are internal to the bootstrapper. See the composition-entry
+  entry under Changed.
 - **BREAKING: `[ElarionAuthorizationDefaults]`** (ADR-0141). Its effect, an authenticated caller by default, is part
   of the new default; delete the attribute.
 - **BREAKING: `[DecoratorList]` (`DecoratorListAttribute`) and `TransactionDecorator.AppliesTo`** (ADR-0146). The pipeline is

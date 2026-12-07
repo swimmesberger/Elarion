@@ -24,7 +24,6 @@ public sealed class VariantServiceRegistrationGenerator : IIncrementalGenerator 
     private const string ConfigurationVariantAttributeMetadataName =
         "Elarion.Abstractions.Features.ConfigurationVariantAttribute";
 
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateModuleServicesAttribute";
     private const string DefaultKeySentinelExpr = "global::Elarion.Abstractions.Features.VariantServiceKeys.Default";
 
     private static readonly DiagnosticDescriptor DuplicateVariantKey = new(
@@ -127,7 +126,7 @@ public sealed class VariantServiceRegistrationGenerator : IIncrementalGenerator 
             .WithTrackingName(TrackingNames.ConfigurationVariants);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var combined = featureVariants.Combine(configurationVariants).Combine(modules).Combine(trigger)
             .WithTrackingName(TrackingNames.Combined);

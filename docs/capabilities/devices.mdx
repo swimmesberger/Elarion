@@ -17,7 +17,7 @@ stay app concerns.
 ## Wiring
 
 ```csharp
-builder.Services.AddElarionPostgreSql(connectionString);     // the database, for the SQL session
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the database, for the SQL session
 builder.Services.AddElarionMigrations();                      // creates the tables (stream Elarion.Devices)
 // One call registers the whole chain: pairing service, HMAC verifier, durable stores.
 builder.Services.AddElarionPostgreSqlDeviceIdentity();

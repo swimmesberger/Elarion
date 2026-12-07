@@ -257,7 +257,8 @@ The application's host adds the package:
 <PackageReference Include="Acme.TimeTracking" />
 ```
 
-- **Discovery works today.** A `[GenerateModuleBootstrapper]` host reads the `[AppModule]`s of referenced
+- **Discovery works today.** A host (an executable that gets the bootstrapper,
+  [ADR-0152](decisions/0152-one-composition-entry-and-generation-on-reference.md)) reads the `[AppModule]`s of referenced
   assemblies from their Elarion manifest, so the module's handlers, services, jobs, consumers, permissions, flags
   and settings are registered, mapped on every transport and gated as one unit, with no line per module. The
   JSON contexts under its namespace come with its registration

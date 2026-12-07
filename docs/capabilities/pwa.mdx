@@ -395,7 +395,7 @@ var staticFiles = new StaticFileOptions {
 app.UseDefaultFiles();
 app.UseStaticFiles(staticFiles);
 
-app.MapElarionJsonRpc();
+app.MapElarion();
 // The SPA fallback is an endpoint, so the static-file middleware is skipped for it: pass the same options so
 // index.html gets its no-cache header from there too.
 app.MapFallbackToFile("index.html", staticFiles);

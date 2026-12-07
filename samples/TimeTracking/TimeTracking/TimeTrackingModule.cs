@@ -3,8 +3,6 @@ using Elarion.Abstractions.Modules;
 using Elarion.Sql;
 using TimeTracking.Contract;
 
-[assembly: UseElarion]
-
 namespace TimeTracking;
 
 /// <summary>

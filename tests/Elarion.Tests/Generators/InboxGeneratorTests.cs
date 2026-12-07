@@ -21,7 +21,6 @@ public sealed class InboxGeneratorTests {
         using Elarion.Abstractions.Messaging;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]

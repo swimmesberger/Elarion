@@ -8,7 +8,6 @@ using TimeTracking.Contract;
 // register through the generated TimeTracking.Csv.TimeTrackingModulePartElarionModuleServices, which the host calls
 // inside the module's switch (ADR-0140).
 [assembly: ModulePart("TimeTracking")]
-[assembly: UseElarion]
 
 namespace TimeTracking.Csv;
 

@@ -16,7 +16,6 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
     private const string StreamInterface = "Elarion.Abstractions.IStreamHandler<TRequest, TItem>";
     private const string StreamInterfaceMetadata = "Elarion.Abstractions.IStreamHandler`2";
     private const string StreamMetadata = "Elarion.Abstractions.Pipeline.StreamHandlerMetadata";
-    private const string Trigger = "Elarion.Abstractions.GenerateModuleHandlersAttribute";
     private const string ValidationExtensions = "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
 
     /// <inheritdoc />
@@ -49,7 +48,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             }
         });
 
-        var aggregation = models.Combine(modules).Combine(ModuleProviders.HasTrigger(context, Trigger))
+        var aggregation = models.Combine(modules).Combine(ModuleProviders.GenerationEnabled(context))
             .WithTrackingName("StreamHandlerModuleAggregation");
         context.RegisterSourceOutput(aggregation, static (spc, source) => {
             var ((handlers, allModules), enabled) = source;

@@ -122,12 +122,11 @@ public sealed class ElarionMcpEndToEndTests {
         // The plain test DTOs are not in a source-gen context, so opt the canonical serializer into reflection.
         builder.Services.ConfigureElarionJson(o => o.EnableReflectionFallback = true);
 
-        // Both transports must share ONE registration delegate — the bus is a single shared singleton.
-        static HandlerDispatcher RegisterHandlers(HandlerDispatcher dispatcher) {
-            return dispatcher.Map<EchoCommand, EchoResponse>("echo");
-        }
-
-        builder.Services.AddElarionJsonRpc(RegisterHandlers);
+        // Both transports adapt ONE dispatcher — the bus is a single shared singleton, which the composition entry
+        // builds once in an application; a hand-composed host registers it itself.
+        builder.Services.AddSingleton(new HandlerDispatcher().Map<EchoCommand, EchoResponse>("echo").Freeze());
+        builder.Services.AddElarionJsonRpcDispatcher();
+        builder.Services.AddElarionJsonRpc();
         builder.Services.AddElarionMcp(
             new RpcMcpMetadataSource([
                 new RpcMcpMethodMetadata {
@@ -136,7 +135,6 @@ public sealed class ElarionMcpEndToEndTests {
                     Description = "Echoes a greeting."
                 }
             ]),
-            RegisterHandlers,
             o => o.ServerName = "Test");
 
         var app = builder.Build();

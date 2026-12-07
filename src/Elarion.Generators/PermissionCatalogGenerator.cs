@@ -20,11 +20,10 @@ namespace Elarion.Generators;
 /// <c>Commands</c>), emitted into the assembly's root namespace and aggregated cross-assembly from the Elarion manifest,
 /// so static role policy can grant by resource, verb or kind (the Kubernetes-RBAC axes).</item>
 /// </list>
-/// <para>Trigger: <c>[assembly: UseElarion]</c> or <c>[assembly: GeneratePermissionCatalog]</c>.</para>
+/// <para>Runs wherever generation is on (ADR-0152).</para>
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GeneratePermissionCatalogAttribute";
 
     private const string PermissionCatalogModuleFqn =
         "global::Elarion.Abstractions.Authorization.PermissionCatalogModule";
@@ -112,7 +111,7 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
             .Collect()
             .WithTrackingName(TrackingNames.Roles);
 
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         // Runtime catalog: per-module DI registrations wired into ConfigureDefaultServices (current assembly only;
         // referenced assemblies register their own).

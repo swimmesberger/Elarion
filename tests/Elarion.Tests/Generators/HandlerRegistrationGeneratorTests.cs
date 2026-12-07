@@ -171,7 +171,6 @@ public sealed class HandlerRegistrationGeneratorTests {
         using Elarion.Abstractions;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
 
         namespace Sample.App {
             [AppModule("App")]
@@ -297,11 +296,9 @@ public sealed class HandlerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void GenerateRegistration_UseElarion_EmitsModuleAggregator() {
+    public void GenerateRegistration_OnWhenReferenced_EmitsModuleAggregator() {
         var source = CreateSource(
-            """
-            [assembly: Elarion.Abstractions.UseElarion]
-            """ + DefaultDecorators,
+            DefaultDecorators,
             "",
             "");
 
@@ -435,7 +432,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -487,7 +483,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -569,7 +564,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -624,7 +618,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -691,7 +684,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -744,7 +736,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -856,7 +847,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions;
             using Elarion.Abstractions.Modules;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -935,7 +925,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -1006,7 +995,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions;
             using Elarion.Abstractions.Modules;
 
-            [assembly: UseElarion]
 
             namespace MyApp.Decorators.Pricing {
                 [AppModule("Pricing")]
@@ -1044,7 +1032,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions;
             using Elarion.Abstractions.Modules;
 
-            [assembly: UseElarion]
 
             namespace Alpha {
                 [AppModule("Sales")]
@@ -1223,11 +1210,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                  {{assemblyLevel}}
 
                  namespace Elarion.Abstractions {
-                     [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                     public sealed class UseElarionAttribute : System.Attribute;
 
-                     [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                     public sealed class GenerateModuleHandlersAttribute : System.Attribute;
 
                      public interface IHandler<TRequest, TResponse> {
                          System.Threading.Tasks.ValueTask<TResponse> HandleAsync(

@@ -135,7 +135,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         return services.AddProviderOverDataSource(advisoryLockKey);
     }
 
-    private static IServiceCollection AddProviderOverDataSource(this IServiceCollection services, long advisoryLockKey) {
+    internal static IServiceCollection AddProviderOverDataSource(this IServiceCollection services, long advisoryLockKey) {
         // The access tier's provider wraps the same NpgsqlDataSource (an upcast to DbDataSource); the migration
         // factory captures it and the advisory-lock key. Both draw from the one core source.
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());

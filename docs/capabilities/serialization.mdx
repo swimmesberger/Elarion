@@ -116,9 +116,9 @@ registers **no bare `JsonSerializerOptions`** in DI, so it never collides with a
 
 The options are **composed** from contributions, in order (first-match-wins):
 
-1. **Transport envelope contexts** — `AddElarionJsonRpc` / `AddElarionMcp` insert their envelope context first.
+1. **Transport envelope contexts** — the JSON-RPC and MCP registrations, which `builder.AddElarion(…)` makes, insert their envelope context first.
 2. **Module metadata** — each module's generated `ConfigureDefaultServices` contributes the contexts that belong
-   to it, then its generated `{ModuleClass}ElarionJsonMetadata`; the generated `AddElarion(configuration)` calls it
+   to it, then its generated `{ModuleClass}ElarionJsonMetadata`; the generated `builder.AddElarion(…)` calls it
    for every module that is on. The same resolver instance composes into the chain **once**.
 3. **Host extras** — anything you add via `ConfigureElarionJson`.
 4. **The framework context** — `ElarionFrameworkJsonContext`, seeded automatically (see below). It is
@@ -192,13 +192,11 @@ your module/host context.
 So a typical host composes nothing by hand:
 
 ```csharp
-builder.Services.AddElarion(builder.Configuration);   // registers the accessor; each module contributes its metadata
-
-builder.Services.AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers);
-builder.Services.AddElarionMcp(
-    builder.Configuration.GetMcpMetadata(),
-    ElarionBootstrapper.RegisterHandlers,
-    o => o.ServerName = "MyApp");
+// Contributes each enabled module's metadata, registers the accessor, and the JSON-RPC and MCP envelopes of the
+// packages the host references.
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseMcp(o => o.ServerName = "MyApp"));
 ```
 
 ### Customizing the options

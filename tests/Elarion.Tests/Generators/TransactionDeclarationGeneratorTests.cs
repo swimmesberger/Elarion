@@ -23,7 +23,6 @@ public sealed class TransactionDeclarationGeneratorTests {
         using Elarion.Abstractions.Modules;
         using Elarion.Abstractions.Pipeline;
 
-        [assembly: UseElarion]
         namespace Sample.App {
             [AppModule("App")]
             public static class AppModule { }

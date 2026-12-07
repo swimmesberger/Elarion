@@ -218,8 +218,8 @@ Under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; elsewhere each
 | `[SqlColumn(TypeName = "citext")] string`, `[SqlColumn(TypeName = "mood")] Mood` | `citext`, a PostgreSQL enum type: the generated statements send their parameters as that type |
 
 An array element is not nullable, not `byte`, `char`, `uint` or `byte[]`, and not another collection (`ELSQL001`);
-an array is not a key (`ELSQL013`). `AddElarionPostgreSql(connectionString)` enables arrays, ranges and network types
-on its data source; a host that passes its own `NpgsqlSlimDataSourceBuilder`-built source calls `EnableArrays()`,
+an array is not a key (`ELSQL013`). `UsePostgreSql(connectionString)` enables arrays, ranges and network types
+on its data source; a host that builds its own `NpgsqlSlimDataSourceBuilder`-built source calls `EnableArrays()`,
 `EnableRanges()` and `EnableNetworkTypes()` itself. A data type name applies to the generated statements only: a
 hand-written statement casts, `WHERE email = {email}::citext`. The Npgsql settings of a parameter apply only to an
 Npgsql parameter, so an assembly under that provider still runs its other records on SQLite.
@@ -295,8 +295,8 @@ scalar binary value.
 </Callout>
 
 Array parameters need a provider with array types. PostgreSQL binds the matching array type
-(`long[]` → `bigint[]`, `Guid[]` → `uuid[]`, …); `AddElarionPostgreSql(connectionString)` enables the
-array mappings its slim data-source builder leaves out, and a host that passes its own
+(`long[]` → `bigint[]`, `Guid[]` → `uuid[]`, …); `UsePostgreSql(connectionString)` enables the
+array mappings its slim data-source builder leaves out, and a host that builds its own
 `NpgsqlSlimDataSourceBuilder`-built source calls `EnableArrays()` itself. Every other provider (SQLite
 included) fails with `NotSupportedException` when the statement is bound, before anything executes —
 use `IN {collection}` there.
@@ -947,33 +947,35 @@ statements can run in one transaction. That is what makes a command that writes 
 The session **is** the scope's `IUnitOfWork`, on this tier and on the EF tier alike, so the pipeline's
 [transaction stage](/docs/concepts/persistence-and-transactions#let-the-framework-own-the-boundary) wraps a
 command handler in one commit/rollback with no per-handler transaction code, and an EF Core context registered with
-`AddElarionDbContext` joins the same transaction. On PostgreSQL, `Elarion.Sql.PostgreSql` registers
+`UseDbContext` joins the same transaction. On PostgreSQL, `Elarion.Sql.PostgreSql` registers
 one **central data source** — the shared core, EF Core's `DbContext` analogue — that the access tier and
 [migrations](/docs/capabilities/migrations) both draw from, so the database is configured once:
 
 ```csharp
+// The neutral registrations name no provider:
+builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
 // Pick the provider once — one NpgsqlDataSource shared by every subsystem (command logging auto-wired),
 // and the scoped session that is the unit of work:
-builder.Services.AddElarionPostgreSql(connectionString);
-// ...then the neutral registrations name no provider:
-builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
 Every registration of the database below also registers the scoped session, as `ISqlSession`, as the `IUnitOfWork`
-(replacing the default no-op) and as `ISqlSessionEnlistment`, all one instance per scope; there is no second call.
+and as `ISqlSessionEnlistment`, all one instance per scope; there is no second call. In a composed host, `UsePostgreSql`
+and `UseSqlite` make the first two of these calls for you.
 The handler calls the convenience surface on the session; every read and write runs on that connection and enlists
 the open transaction automatically. Outside a transaction a statement runs on its own (auto-commit).
 
 **`ISqlDatabase` is the application's database handle — the tier's `DbContext`/`IDbContextFactory`
 counterpart, and the only thing the session resolves, so there is no ambient `DbDataSource` the tier
 assumes.** `Elarion.Sql` itself stays Npgsql-free; the Npgsql binding lives in `Elarion.Sql.PostgreSql`.
-Register it with one of:
+A composed host names it in `builder.AddElarion(…)`; the `Add…` methods underneath remain for a host that builds the
+source itself. Register it with one of:
 
 | Registration | Package | Use it when |
 | --- | --- | --- |
-| `AddElarionPostgreSql(connectionString)` | `Elarion.Sql.PostgreSql` | the common PostgreSQL host — one central `NpgsqlDataSource` shared by the access tier and migrations |
-| `AddElarionSqlite(connectionString)` | `Elarion.Sql.Sqlite` | a single-node / edge SQLite host — a `DbDataSource` over `Microsoft.Data.Sqlite` plus migrations, the same shape as PostgreSQL |
-| `AddElarionSqlDatabase(sp => …)` | `Elarion.Sql` | build and own a `DbDataSource` yourself (any provider) |
+| `UsePostgreSql(connectionString)` (over `AddElarionPostgreSql`) | `Elarion.Sql.PostgreSql` | the common PostgreSQL host — one central `NpgsqlDataSource` shared by the access tier and migrations; its optional `configure` delegate adjusts the `NpgsqlSlimDataSourceBuilder` |
+| `UseSqlite(connectionString)` (over `AddElarionSqlite`) | `Elarion.Sql.Sqlite` | a single-node / edge SQLite host — a `DbDataSource` over `Microsoft.Data.Sqlite` plus migrations, the same shape as PostgreSQL |
+| `AddElarionSqlDatabase(sp => …)` | `Elarion.Sql` | build and own a `DbDataSource` yourself (any provider); name its kind with `elarion.UseDatabase(new ElarionDatabase { Kind = …, ConnectionString = … })`, since a composed host that names no database refuses to start |
 | `AddElarionSqlDatabase()` | `Elarion.Sql` | a `DbDataSource` is already in the container (`AddNpgsqlDataSource`) |
 | `AddElarionPostgreSqlTenantStores(connectionString)`, `AddElarionSqliteTenantStores(connectionString, directory)` | `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite` | [a store per tenant](/docs/capabilities/tenant-stores): the connection string is the tenant catalog, and the session routes to the scope's tenant's database or file |
 | `AddElarionSqlDatabase<T>()` | `Elarion.Sql` | route per scope yourself — a read replica: `T.GetDataSource()` decides per scope |
@@ -1025,7 +1027,7 @@ public sealed class PlaceOrder(ISqlSession db) {
   an EF Core context saves its tracked changes.
 - **Enlistment.** `ISqlSessionEnlistment.Enlist(ISqlSessionParticipant)` adds a participant that joins every
   transaction the session begins, is flushed before each commit, is told when the transaction ended and about every
-  savepoint. `AddElarionDbContext` enlists each EF Core context this way; a participant of your own (a second
+  savepoint. `UseDbContext` enlists each EF Core context this way; a participant of your own (a second
   library's change buffer) uses the same seam. `ISqlSessionEnlistment.FlushAsync()` flushes every participant at
   once, without a commit: code that must see the handler's pending writes before it writes its own row (the audit
   trail, whose change capture runs when a context saves) calls it.

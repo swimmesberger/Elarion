@@ -29,9 +29,6 @@
  ELSG018    | Elarion.Generators                 | Warning  | Contract-set implementation also registers the contract through [Service]
  ELSG019    | Elarion.Generators                 | Error    | Invalid contract-set method
  ELSG020    | Elarion.Generators                 | Warning  | Injected [Service] class is not registered as itself
- ELSG021    | Elarion.Generators                 | Warning  | Kernel service is not registered
- ELSG022    | Elarion.Generators                 | Error    | Invalid kernel-service registration method
- ELSG023    | Elarion.Generators                 | Error    | Duplicate kernel-service registration method
  ELACT001   | Elarion.Generators                 | Error    | Invalid [Actor] type
  ELACT002   | Elarion.Generators                 | Error    | Invalid actor method
  ELACT003   | Elarion.Generators                 | Warning  | Actor is not in any module
@@ -69,7 +66,7 @@
  ELMOD013   | Elarion.Modules                    | Error    | A module part names a module the application does not compose
  ELMOD014   | Elarion.Modules                    | Warning  | [SwitchableModules] names a module the application does not compose
  ELMOD015   | Elarion.Modules                    | Error    | An assembly belongs to a module in more than one role
- ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
+   ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module
  ELAPI004   | Elarion.Modules                    | Error    | Duplicate module API method
@@ -132,7 +129,7 @@
  ELVAR010   | Elarion.Abstractions.Features      | Warning  | Variant registry accessor collision
  ELVAR011   | Elarion.Abstractions.Features      | Error    | Variant attribute argument cannot be read
  ELVAL001   | Elarion.Abstractions.Validation    | Error    | Validated handler response cannot represent failure
- ELVAL002   | Elarion.Abstractions.Validation    | Warning  | Validation attributes are not enforced without Elarion.Validation
+ ELVAL002   | Elarion.Abstractions.Validation    | Error    | Validation attributes are not enforced without Elarion.Validation
  ELVAL003   | Elarion.Abstractions.Validation    | Warning  | Asynchronous request validation runs before the transaction
  ELVAL004   | Elarion.Abstractions.Validation    | Error    | Validation root is not in any module
  ELIDEM001  | Elarion.Abstractions.Idempotency   | Error    | Idempotent handler response cannot represent failure

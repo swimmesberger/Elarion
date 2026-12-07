@@ -39,8 +39,8 @@ first lease registration adds the stream `Elarion.Coordination`, which creates `
 `elarion_coordination_schema_history`) before any instance competes for a role:
 
 ```csharp
-builder.Services.AddElarionPostgreSql(connectionString);
 builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
 The table is not part of an EF Core model. A database whose EF migrations created it (from

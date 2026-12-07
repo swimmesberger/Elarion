@@ -6,7 +6,6 @@ namespace Elarion.Generators;
 public sealed partial class HandlerRegistrationGenerator {
     private const string HandlerInterfaceMetadataName = "Elarion.Abstractions.IHandler`2";
     private const string AppModuleAttributeMetadataName = "Elarion.Abstractions.Modules.AppModuleAttribute";
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateModuleHandlersAttribute";
     private const string CacheableAttributeMetadataName = "Elarion.Abstractions.Caching.CacheableAttribute";
     private const string CacheInvalidateAttributeMetadataName = "Elarion.Abstractions.Caching.CacheInvalidateAttribute";
     private const string ResilientAttributeMetadataName = "Elarion.Abstractions.Resilience.ResilientAttribute";

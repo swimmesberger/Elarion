@@ -92,10 +92,9 @@ build error `ELRPC016` names such a type and why, and its code fix adds the line
 client that wants the module's wire format uses `{ModuleClass}ElarionJsonMetadata.Default` as its resolver.
 
 A `[Service]` that two modules share lives under no module (inside one it is module-internal,
-`ELMOD002`): it is a kernel service. Do not hand-register it; declare once per assembly
-`[GenerateKernelServiceRegistration] public static partial IServiceCollection AddKernelServices(this IServiceCollection services);`
-and call it from the host. It registers every `[Service]` of the assembly under no module, never gated;
-without it the build warns `ELSG021` for each such service.
+`ELMOD002`): it is a kernel service. Do not hand-register it, and declare nothing: the host's
+`builder.AddElarion(…)` registers every `[Service]` under no module, of the host and of every referenced Elarion
+assembly, never gated.
 
 For module-less infrastructure seams (N implementations of one contract composed into a dispatch
 table at boot — packet bindings, codec catalogs, pipeline stages), don't wrap them in a fake module:
@@ -106,24 +105,35 @@ composition root, exactly once. It is unconditional (never config-gated) and
 `TryAddEnumerable`-idempotent. See the services concept ("module services vs. contract sets") for
 when to use which.
 
-Host wiring is a few generated calls (copy the current form from the quickstart doc — these names
-have evolved before). Project layout is your choice: the bootstrapper discovers handlers from
-referenced module assemblies **and from the host compilation itself**, so a tiny app can be one
-project (`Program.cs` + modules + the trigger — `samples/LiveQuotes` is that shape); prefer the
+Host wiring is one composition entry (ADR-0152; copy the current form from the quickstart doc — these
+names have evolved before). Referencing `Elarion` turns generation on, with no attribute; an executable
+that is no test project gets the bootstrapper (`ElarionBootstrapper=true|false` overrides,
+`ElarionGeneration=false` turns generation off). Project layout is your choice: the bootstrapper
+discovers handlers from referenced module assemblies **and from the host compilation itself**, so a tiny
+app can be one project (`Program.cs` + modules — `samples/LiveQuotes` is that shape); prefer the
 host + application split (`samples/Billing`) as the app grows:
 
 ```csharp
-[assembly: GenerateModuleBootstrapper]                              // once, in the host
+builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))   // or UseSqlite / UseInMemory()
+    .UseAuthorization(grants => grants.GrantAll("admin")));
 
-builder.Services.AddElarion(builder.Configuration);                 // modules + canonical JSON
-builder.Services.AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers);
-app.MapElarionEndpoints(app.Configuration);                         // all [HttpEndpoint] routes, gated
-app.MapElarionJsonRpc();
+var app = builder.Build();
+app.UseAuthentication();
+app.UseElarion();                                   // the current user, after authentication
+app.UseAuthorization();
+app.MapElarion().RequireAuthorization();            // every Elarion route: [HttpEndpoint], /rpc, /session, MCP, OpenAPI
 ```
 
-`MapElarionEndpoints` returns the route group it mapped into, so `.RequireAuthorization()` on it guards every
-Elarion route at once; routes of `[AllowAnonymous]` handlers carry `.AllowAnonymous()` and stay open — no
-path-prefix exception lists.
+Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionOutbox`, the
+PostgreSQL idempotency/auditing/actor-snapshot stores, JSON-RPC or MCP registrations: referencing the package is
+the registration, and a composed module that uses a capability whose package is missing refuses the host at start
+with one line per gap (`The host cannot start:` …). Options with a first-registration-wins shape (the outbox, the
+idempotency purge, audit retention) are set by calling that method *before* `AddElarion`. `MapElarion()` returns
+the route group, so `.RequireAuthorization()` on it guards every Elarion route at once; routes of
+`[AllowAnonymous]` handlers carry `.AllowAnonymous()` and stay open — no path-prefix exception lists.
+
 
 ## Custom endpoints — the escape hatch
 
@@ -167,7 +177,7 @@ column, use the table. When one of those shapes fits, don't hand-roll a `Channel
 lock-guarded singleton — that's `Elarion.Actors`:
 
 ```csharp
-[Actor]                              // requires [assembly: GenerateActors] (or [UseElarion])
+[Actor]                              // generated in every assembly that references Elarion
 public sealed class OrderFulfillmentActor(IActorContext<Guid> context, IEmailSender email) {
     private FulfillmentState _state;                        // plain fields, never locked
 
@@ -199,8 +209,8 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   snapshot change the stale activation passivates and the turn transparently re-runs once on the
   reloaded snapshot (so write turns as reapplyable mutations; side effects before the write are
   at-least-once); only sustained conflicts surface as `ActorSnapshotConcurrencyException`. Backend: reference
-  `Elarion.Actors.PostgreSql` and call `services.AddElarionPostgreSqlActorSnapshots()` after
-  `AddElarionMigrations()` (written on the SQL session, its table in the migration stream `Elarion.Actors`, with or
+  `Elarion.Actors.PostgreSql` (the host's `builder.AddElarion(…)` registers the store when it names PostgreSQL) and
+  register `AddElarionMigrations()` (written on the SQL session, its table in the migration stream `Elarion.Actors`, with or
   without EF Core); register `TState` in the
   module's `JsonSerializerContext`. Manual load/flush via `IActorLifecycle.OnActivateAsync/OnDeactivateAsync`
   remains the escape hatch for storage the seam doesn't fit.
@@ -241,7 +251,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
   on every instance; installs nothing without a lease, and the prefix list is the future ingress rule), and
   event delivery follows the lease automatically: each generated actor-consumer outbox target group records
-  the `"actors"` target role, so only the holder claims it (plain `AddElarionOutbox()`, no gate to wire).
+  the `"actors"` target role, so only the holder claims it (the plain outbox the host gets with its database, no gate to wire).
   Keyed actors that need spread instead use `Placement = ActorPlacementMode.VirtualShards` +
   `AddElarionPostgreSqlActorSharding()` (fixed `actors:partition-N` role leases, ADR-0061).
   Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
@@ -444,16 +454,16 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   integration event, or declare `[Transaction(Retries = 0)]`. Isolation level, lock timeout (five seconds by default)
   and runs are declared with `[Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]` on the
   outermost command; `[TransactionIsolation]` no longer exists.
-- **One unit of work per request: the SQL session.** Register the database once (`AddElarionPostgreSql`,
-  `AddElarionSqlite`), and each context on it with
-  `AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with
+- **One unit of work per request: the SQL session.** Name the database once in the composition entry
+  (`UsePostgreSql`, `UseSqlite`), and each context on it with
+  `UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with
   `AddDbContext` or a pool. A handler may inject the context, `ISqlSession` or both: everything commits together.
   When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
   with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`;
   Identity's tables come from `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
-- **The framework's stores are written on the SQL session and are not in your model.** The outbox
-  (`AddElarionOutbox()`), idempotency and the inbox (`AddElarionPostgreSqlIdempotency()`), the scheduling claims
-  (`AddElarionPostgreSqlSchedulerClaims()`), the audit trail (`AddElarionPostgreSqlAuditing()`), the resource grants
+- **The framework's stores are written on the SQL session and are not in your model.** The outbox, idempotency and
+  the inbox, the audit trail and the actor snapshots (registered by the composition entry when their package is
+  referenced), the scheduling claims (`AddElarionPostgreSqlSchedulerClaims()`), the resource grants
   (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
   WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
   `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and device identity name

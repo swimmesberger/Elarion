@@ -37,7 +37,6 @@ public sealed class ValidationEndToEndTests {
         using Elarion.Abstractions.Results;
         using Elarion.Abstractions.Validation;
 
-        [assembly: GenerateModuleHandlers]
 
         namespace Sample.App {
             [AppModule("App")]

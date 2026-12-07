@@ -18,19 +18,21 @@ side connection that escapes your transaction.
 
 ## Registering the session
 
-Register the database once, and every context on it:
+Name the database once in the composition entry, and every context on it:
 
 ```csharp
-builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("app")!);   // or AddElarionSqlite
-builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
-builder.Services.AddElarionDbContext<ReportingDbContext>((options, connection) => options.UseNpgsql(connection));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))   // or UseSqlite
+    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))
+    .UseDbContext<ReportingDbContext>((options, connection) => options.UseNpgsql(connection)));
 ```
 
-`AddElarionPostgreSql` (`Elarion.Sql.PostgreSql`), `AddElarionSqlite` (`Elarion.Sql.Sqlite`) and
-`AddElarionSqlDatabase` (`Elarion.Sql`) register the session. It is resolved as `ISqlSession` (for SQL-tier
-statements), as `IUnitOfWork` (for the framework decorators) and as `ISqlSessionEnlistment` (for what joins it), and
-it replaces the in-memory unit of work. `AddElarionDbContext<TContext>` (`Elarion.EntityFrameworkCore.UnitOfWork`)
-registers a scoped context on it: the delegate chooses the EF Core provider over the session's connection, and every
+`UsePostgreSql` (`Elarion.Sql.PostgreSql`) and `UseSqlite` (`Elarion.Sql.Sqlite`) register the session, through
+`AddElarionPostgreSql`, `AddElarionSqlite` or `AddElarionSqlDatabase` (`Elarion.Sql`). It is resolved as `ISqlSession`
+(for SQL-tier statements), as `IUnitOfWork` (for the framework decorators) and as `ISqlSessionEnlistment` (for what
+joins it). Nothing registers an in-memory unit of work in its place: a host without a database names `UseInMemory()`,
+or it does not start. `UseDbContext<TContext>` (`Elarion.EntityFrameworkCore.UnitOfWork`, through
+`AddElarionDbContext<TContext>`) registers a scoped context on it, and needs the database named before it: the delegate chooses the EF Core provider over the session's connection, and every
 instance joins the transaction the session has open, also when it is resolved after the transaction began. Several
 context types share the one connection and the one transaction. Register a context type only this way, not also with
 `AddDbContext` (the call refuses), and not pooled; resolving the context without a registered session fails with the
@@ -202,7 +204,7 @@ classifier:
 
 - **PostgreSQL**, on EF Core or on the SQL tier: the SQLSTATE of the `DbException` anywhere in the exception's chain,
   read by core. Nothing to register.
-- **EF Core**: `AddElarionDbContext<TContext>()` classifies `DbUpdateConcurrencyException` as a stale row.
+- **EF Core**: a context registered with `UseDbContext<TContext>()` classifies `DbUpdateConcurrencyException` as a stale row.
 - **SQLite**, on EF Core or on the SQL tier: `AddElarionSqlite` classifies a busy or locked database.
   Microsoft.Data.Sqlite waits up to its command timeout (`Default Timeout`, thirty seconds; EF Core's
   `CommandTimeout` for a context's commands) before it reports one.
@@ -386,7 +388,7 @@ decorator attaches to every scoped handler once it is registered. Singleton hand
 
 A [scheduled job](/docs/capabilities/scheduling) has no pipeline transaction, and a job that walks a list of rows
 usually wants each row to stand alone: one that fails must not undo or stop the others. `RunEachInTransactionAsync`
-(`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop. On a context registered with `AddElarionDbContext`, each
+(`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop. On a context registered with `UseDbContext`, each
 item's transaction is a unit of work on the session, so the item's statements on the session and on every other
 context commit with it:
 
@@ -522,9 +524,10 @@ Two things intentionally run **after** your transaction commits rather than insi
   session is all you write. The interceptors observe the session's commit through the context:
 
   ```csharp
-  services.AddElarionInMemoryEventBus<AppDbContext>();
-  services.AddElarionPostgreSql(connectionString);
-  services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
+  builder.Services.AddElarionInMemoryEventBus<AppDbContext>();
+  builder.AddElarion(elarion => elarion
+      .UsePostgreSql(connectionString)
+      .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
   ```
 
   The durable [outbox](/docs/capabilities/events/backends) tier commit-gates

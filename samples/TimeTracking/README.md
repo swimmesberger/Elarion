@@ -32,7 +32,7 @@ TimeTracking.Api        [assembly: SwitchableModules("Payroll", "TimeTracking")]
 - **Who may call.** Every handler requires its operation's permission (`timeTracking.record`, `payroll.payslip`, …;
   [ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)). The host signs every
   request in as a demo administrator and grants that role everything in one line:
-  `AddElarionAuthorization(grants => grants.GrantAll("admin"))`.
+  `UseAuthorization(grants => grants.GrantAll("admin"))` inside `AddElarion`.
 
 ## Run it
 

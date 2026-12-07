@@ -14,7 +14,6 @@ public sealed class SettingDefinitionGeneratorTests {
         """
         using Elarion.Abstractions.Settings;
 
-        [assembly: GenerateSettingDefinitionCatalog]
 
         namespace Sample.App;
 
@@ -124,7 +123,7 @@ public sealed class SettingDefinitionGeneratorTests {
     }
 
     [Fact]
-    public void WithoutTheCatalogTrigger_NoAggregateIsEmitted() {
+    public void TheAggregate_IsEmittedWithoutATrigger() {
         var result = Run(
             """
             using Elarion.Abstractions.Settings;
@@ -134,8 +133,9 @@ public sealed class SettingDefinitionGeneratorTests {
             }
             """);
 
+        // Generation is on wherever the generator runs (ADR-0152).
         result.GeneratedTrees.Select(t => Path.GetFileName(t.FilePath)).Should()
-            .NotContain(f => f.StartsWith("ElarionSettingDefinitions"));
+            .Contain(f => f.StartsWith("ElarionSettingDefinitions"));
     }
 
     [Fact]

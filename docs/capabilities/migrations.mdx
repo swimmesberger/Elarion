@@ -62,19 +62,20 @@ apart from the registration method:
 </ItemGroup>
 ```
 
-Registration is two steps and identical across providers: pick the database with the provider call, then
-register migrations with the neutral `AddElarionMigrations` — the only line that differs is the provider.
+Registration is two steps and identical across providers: register migrations with the neutral
+`AddElarionMigrations`, then name the database in the composition entry — the only line that differs is the
+provider.
 
 ```csharp
-// PostgreSQL — the same call also wires the SQL access tier, on one shared NpgsqlDataSource:
-builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("Default")!);
-
-// ...or SQLite (single-node / edge):
-builder.Services.AddElarionSqlite(builder.Configuration.GetConnectionString("Default")!);  // "Data Source=app.db"
-
-// Neutral — names no provider:
+// Neutral — names no provider. Before AddElarion, so the plan runs before the framework's workers start:
 builder.Services.AddElarionMigrations(
     o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
+
+// PostgreSQL — the same call also wires the SQL access tier, on one shared NpgsqlDataSource:
+builder.AddElarion(elarion => elarion.UsePostgreSql(builder.Configuration.GetConnectionString("Default")));
+
+// ...or SQLite (single-node / edge):
+builder.AddElarion(elarion => elarion.UseSqlite(builder.Configuration.GetConnectionString("Default")));  // "Data Source=app.db"
 ```
 
 `AddElarionMigrations` registers `IMigrationRunner` plus a hosted service that applies pending migrations
@@ -223,10 +224,11 @@ The EF tier keeps its **EF migrations** — `dotnet ef migrations add` and the m
 but runs them through the plan instead of `Database.MigrateAsync()`:
 
 ```csharp
-builder.Services.AddElarionPostgreSql(cs);                       // the session, the plan's connection and lock
-builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
 builder.Services.AddCodeMigration<BackfillOrderTotals>();
 builder.Services.AddElarionMigrations(o => o.AddEntityFrameworkMigrations<AppDbContext>());
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(cs)                                                  // the session, the plan's connection and lock
+    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
 ```
 
 Each EF migration becomes one step versioned by the timestamp in its id (`20260901110000_OrdersAddTotal`
@@ -355,8 +357,8 @@ keep the application's objects in a schema of their own — **without putting a 
 name it on the provider registration:
 
 ```csharp
-builder.Services.AddElarionPostgreSql(
-    builder.Configuration.GetConnectionString("Default")!, schema: "app");
+builder.AddElarion(elarion => elarion.UsePostgreSql(
+    builder.Configuration.GetConnectionString("Default"), schema: "app"));
 ```
 
 There is no migration option for this, deliberately. The schema is the connection's `Search Path`, so **one
@@ -441,6 +443,9 @@ or `services.AddElarionMigrationStream(…)`, which is what the bootstrapper emi
 registers its stream and its steps in its registration call, so the host only calls `AddElarionMigrations()`. These
 streams keep their tables in the application's schema and name their history table instead
 (`MigrationStream.HistoryTableName`):
+
+The outbox, idempotency, actor-snapshot and audit-trail registrations are made by `builder.AddElarion(…)` when their
+packages are referenced and the host names PostgreSQL; the others are host calls.
 
 | Registration | Stream | History table | Tables |
 | --- | --- | --- | --- |

@@ -61,9 +61,14 @@ Authentication belongs at the adapter boundary. Once it has validated the caller
 the core claims implementation maps that principal to `ICurrentUser`:
 
 ```csharp
-services.AddElarionClaimsCurrentUser(o => o.UserIdClaimType = "sub");
-services.AddElarionAuthorization();
+builder.AddElarion(elarion => elarion
+    .UseInMemory()
+    .UseCurrentUser(user => user.UserIdClaimType = "sub")
+    .UseAuthorization(grants => grants.GrantAll("admin")));
 ```
+
+`builder.AddElarion(…)` registers the claims-based current user and the authorizer in every host; `UseCurrentUser`
+and `UseAuthorization` only say which claims and which grants.
 
 Putting `ClaimsPrincipal` in `DispatchScopeContext` then gives the handler the same authorization behavior
 as an HTTP request. Without an authenticated principal, every handler that is not `[AllowAnonymous]` fails as
@@ -178,19 +183,20 @@ when hosting in ASP.NET Core. Core must never reference the new adapter.
 
 ## Complete console example
 
+A console tool is an executable, so it gets the bootstrapper and the `builder.AddElarion(…)` entry like a web host:
+
 ```csharp
 using System.Security.Claims;
 using Elarion;
 using Elarion.Abstractions.Dispatch;
-using Elarion.Authorization;
-using Elarion.Identity;
-using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
-var services = new ServiceCollection();
-services.AddElarion(configuration);
-services.AddElarionClaimsCurrentUser();
-services.AddElarionAuthorization();
-await using var provider = services.BuildServiceProvider();
+var builder = Host.CreateApplicationBuilder(args);
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
+    .UseCurrentUser(user => user.UserIdClaimType = "sub"));
+using var host = builder.Build();
+var provider = host.Services;
 
 var principal = new ClaimsPrincipal(new ClaimsIdentity(
     [new Claim("sub", userArg)], authenticationType: "cli"));

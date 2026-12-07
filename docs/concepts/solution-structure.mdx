@@ -118,7 +118,7 @@ src/
         InvoicingModule.cs     [AppModule("Invoicing")]
         Handlers/ …
   MyApp.Infrastructure/      ← intent-only mechanism adapters: IEmailSender (SMTP), external clients
-  MyApp.Api/                 ← host: [GenerateModuleBootstrapper], middleware, transport, UseNpgsql + connection
+  MyApp.Api/                 ← host: builder.AddElarion(…), middleware, transport, UsePostgreSql + connection
 ```
 
 ## The persistence layer is application logic

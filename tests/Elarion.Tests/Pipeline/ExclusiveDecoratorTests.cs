@@ -130,7 +130,7 @@ public sealed class ExclusiveDecoratorTests {
 
     private static ServiceProvider InMemoryHost() {
         var services = new ServiceCollection();
-        services.AddElarionIdempotency();
+        services.AddElarionInMemoryStores();
         services.AddSingleton<IConcurrencyFailureClassifier>(SqlStateConcurrencyFailureClassifier.Instance);
         return services.BuildServiceProvider();
     }

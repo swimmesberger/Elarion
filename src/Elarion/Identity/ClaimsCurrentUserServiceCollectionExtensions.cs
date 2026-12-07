@@ -10,8 +10,8 @@ namespace Elarion.Identity;
 /// Registers the transport-neutral, claims-based <see cref="ICurrentUser"/> implementation
 /// (<see cref="ClaimsPrincipalCurrentUser"/>) and its dispatch-scope initializer. No ASP.NET dependency, so a
 /// gRPC, console, or any custom transport gets <c>ICurrentUser</c> + authorization by referencing only
-/// <c>Elarion</c>. An HTTP host typically calls <c>AddElarionCurrentUser</c> (which delegates here) plus
-/// <c>UseElarionCurrentUser</c>.
+/// <c>Elarion</c>. The composition entry registers it (ADR-0152); an HTTP host adds <c>app.UseElarion()</c>, which copies the
+/// request's principal into it.
 /// </summary>
 public static class ClaimsCurrentUserServiceCollectionExtensions {
     /// <summary>

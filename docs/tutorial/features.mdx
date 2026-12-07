@@ -56,13 +56,7 @@ commits its claim with the writes). Validation runs before the transaction, so a
 opening one. Once the handler has succeeded the commit ignores cancellation, so a late cancel can never roll back
 completed work.
 
-Opt the assembly into generation:
-
-```csharp title="src/Billing.Application/ElarionAssembly.cs"
-using Elarion.Abstractions;
-
-[assembly: UseElarion]
-```
+The assembly needs no opt-in: it references Elarion, so the decorator is found and placed at build time.
 
 </Step>
 
@@ -138,12 +132,13 @@ it — tag a handler `[Auditable]` and the framework [audit trail](/docs/concept
 structured record per invocation, committed **atomically** with the handler's transaction (a rolled-back
 command leaves no misleading "success" row) and capturing denied and failed attempts too.
 
-Turn it on with two host lines — the durable trail, which writes on the SQL session the billing context is enlisted
-in, and change capture over `BillingDbContext`. The `elarion_audit_log` table is not in the billing model: the
-migration plan creates it, as it does the outbox's table.
+The durable trail comes with the `Elarion.Auditing.PostgreSql` package: because a handler is `[Auditable]` and the
+host names PostgreSQL, `builder.AddElarion(…)` registers it, writing on the SQL session the billing context is
+enlisted in. A host without it refuses to start rather than run the handler unaudited. Change capture over
+`BillingDbContext` is one host line. The `elarion_audit_log` table is not in the billing model: the migration plan
+creates it, as it does the outbox's table.
 
 ```csharp title="src/Billing.Api/Program.cs (excerpt)"
-builder.Services.AddElarionPostgreSqlAuditing();
 builder.Services.AddElarionAuditChangeCapture<BillingDbContext>();
 ```
 
@@ -300,12 +295,9 @@ input schemas, and the generated Zod client (which pre-validates the form input 
 rules, in [Build the frontend](/docs/tutorial/frontend)).
 
 Enforcement comes from the `Elarion.Validation` package added during
-[scaffolding](/docs/tutorial#scaffold-the-solution); the host registers it with one line in
-[Host the API](/docs/tutorial/hosting):
-
-```csharp title="src/Billing.Api/Program.cs (excerpt)"
-builder.Services.AddElarionValidation();
-```
+[scaffolding](/docs/tutorial#scaffold-the-solution): the host registers it without a line of its own in
+[Host the API](/docs/tutorial/hosting), because the package is referenced. Without it, an annotated request is a
+build error (`ELVAL002`), not a silently unchecked one.
 
 Business rules stay in the handler: the duplicate-email check above is a database question, so it runs
 **inside the transaction** and returns `AppError.Conflict` — see

@@ -1,3 +1,4 @@
+using Elarion.Identity;
 using System.Security.Claims;
 using Elarion.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -36,7 +37,7 @@ public static class ElarionIdentityServiceCollectionExtensions {
         if (options.AddDefaultTokenProviders) identityBuilder.AddDefaultTokenProviders();
 
         // Identity issues the standard ClaimTypes; map the current-user snapshot to them (overridable).
-        services.AddElarionCurrentUser(currentUser => {
+        services.AddElarionClaimsCurrentUser(currentUser => {
             currentUser.UserIdClaimType = ClaimTypes.NameIdentifier;
             currentUser.EmailClaimType = ClaimTypes.Email;
             currentUser.RoleClaimType = ClaimTypes.Role;

@@ -95,7 +95,7 @@ means every user *of the tenant in scope*.
 
 A command clears the cached entries of its resources after it succeeds, with no attribute: `clients.update`
 evicts the tag `clients` (and every resource its `[Writes]` names), in the `Global` scope described below.
-The invalidation is attached only when the host registers a handler cache (`AddElarionHandlerCaching`), so an
+The invalidation is attached only when the host has a handler cache (`Elarion.Caching` referenced), so an
 application without one pays nothing. A query, a `[Cacheable]` handler, a singleton and an event consumer get
 none, and a command whose writes must not evict anything declares `[Writes(IncludeNameResource = false)]`.
 
@@ -184,15 +184,16 @@ so their invalidations reach every tenant.
 
 ## Registering the cache runtime
 
-The attributes and generated policies are runtime-neutral. The host chooses the implementation. The
-default is backed by [`HybridCache`](https://learn.microsoft.com/aspnet/core/performance/caching/hybrid):
+The attributes and generated policies are runtime-neutral. The host chooses the implementation by the package it
+references. The default is backed by [`HybridCache`](https://learn.microsoft.com/aspnet/core/performance/caching/hybrid):
 
 ```csharp
 // dotnet add package Elarion.Caching
-builder.Services.AddElarionHandlerCaching();
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // registers the handler cache
 ```
 
-`Elarion.Caching` is an opt-in sibling package — referencing it is what pulls
+With the package referenced, `builder.AddElarion(…)` calls `AddElarionHandlerCaching()` when a composed module has a
+`[Cacheable]` handler; without it, such a module refuses the host at start. `Elarion.Caching` is an opt-in sibling package — referencing it is what pulls
 `Microsoft.Extensions.Caching.Hybrid`, so the core stays dependency-light
 ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)).
 This registers `HybridCache` and the default `IHandlerCache` (`HybridHandlerCache`). There are three
@@ -203,7 +204,7 @@ ways to change the backing store, from least to most invasive:
   most applications is a PostgreSQL `UNLOGGED` table; Redis, SQL Server, and others work too.
 - **Swap the `HybridCache` implementation itself.** `HybridCache` is the abstraction, and
   `HybridHandlerCache` simply resolves whatever `HybridCache` is in the container. Register your own
-  `HybridCache` *before* `AddElarionHandlerCaching()` — its `AddHybridCache()` call uses
+  `HybridCache` *before* `builder.AddElarion(…)` — the cache's `AddHybridCache()` call uses
   `TryAddSingleton`, so it adds the default only when one is not already registered, and your
   implementation wins.
 - **Replace `IHandlerCache` entirely** when you want to bypass `HybridCache` and own the whole caching
@@ -219,29 +220,25 @@ registered, caching is L1-only — fine for a single instance, but each instance
 restart starts cold.
 
 For most applications the recommended L2 is **a PostgreSQL `UNLOGGED` table** — reuse the database you
-already run instead of standing up a separate Redis tier. `Elarion.Caching.PostgreSql` wires it in one
-call:
+already run instead of standing up a separate Redis tier. Referencing `Elarion.Caching.PostgreSql` is enough:
 
 ```csharp
 // dotnet add package Elarion.Caching.PostgreSql
-using Elarion.Caching.PostgreSql;
-
-builder.Services.AddElarionPostgreSqlHandlerCaching(
-    builder.Configuration.GetConnectionString("CacheDb")!);
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
-That registers the official `Microsoft.Extensions.Caching.Postgres` distributed cache as the L2 — an
-auto-created `UNLOGGED` table named `elarion_cache` in the `public` schema — and calls
-`AddElarionHandlerCaching()` for you, so `HybridCache` picks the table up automatically. The optional
-`configure` delegate overrides any default (it runs last, so it always wins):
+When a composed module caches a handler's results and the host names PostgreSQL with a connection string,
+`builder.AddElarion(…)` calls `AddElarionPostgreSqlHandlerCaching(connectionString)`. That registers the official
+`Microsoft.Extensions.Caching.Postgres` distributed cache as the L2 on the host's database — an auto-created
+`UNLOGGED` table named `elarion_cache` in the `public` schema — and the handler cache, so `HybridCache` picks the
+table up automatically. To change the table, configure the cache's options after `builder.AddElarion(…)`, so your
+values are applied last:
 
 ```csharp
-builder.Services.AddElarionPostgreSqlHandlerCaching(
-    builder.Configuration.GetConnectionString("CacheDb")!,
-    options => {
-        options.SchemaName = "cache";
-        options.TableName = "handler_cache";
-    });
+builder.Services.Configure<PostgresCacheOptions>(options => {
+    options.SchemaName = "cache";
+    options.TableName = "handler_cache";
+});
 ```
 
 <Callout type="info">
@@ -257,8 +254,8 @@ handles cross-instance coherence and warm restarts — a load Postgres serves co
 dedicated tier such as Redis when the cache itself must be a very high-throughput, independently scaled,
 or multi-region store, where routing all cache traffic through your primary Postgres (and the
 "not on replicas" limitation of `UNLOGGED`) would make the database the bottleneck. Any `IDistributedCache`
-works as the L2: register Redis (`AddStackExchangeRedisCache`), SQL Server, or another provider before
-`AddElarionHandlerCaching()` and `HybridCache` uses it just the same.
+works as the L2: register Redis (`AddStackExchangeRedisCache`), SQL Server, or another provider beside
+`builder.AddElarion(…)`, without `Elarion.Caching.PostgreSql`, and `HybridCache` uses it just the same.
 
 ## How it composes
 

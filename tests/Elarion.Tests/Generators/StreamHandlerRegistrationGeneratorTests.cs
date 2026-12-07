@@ -151,7 +151,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                               using Elarion.Abstractions;
                               using Elarion.Abstractions.Authorization;
                               using Elarion.Abstractions.Modules;
-                              [assembly: GenerateModuleHandlers]
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   public sealed class Resource;
@@ -194,7 +193,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                               using Elarion.Abstractions;
                               using Elarion.Abstractions.Authorization;
                               using Elarion.Abstractions.Modules;
-                              [assembly: GenerateModuleHandlers]
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   public sealed class Resource;
@@ -259,7 +257,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                               using Elarion.Abstractions.Authorization;
                               using Elarion.Abstractions.Features;
                               using Elarion.Abstractions.Modules;
-                              [assembly: GenerateModuleHandlers]
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   [RequirePermission("reports", "read")] public abstract class SecuredBase { }
@@ -285,7 +282,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
         const string source = """
                               using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;
                               using Elarion.Abstractions; using Elarion.Abstractions.Authorization; using Elarion.Abstractions.Modules;
-                              [assembly: GenerateModuleHandlers]
                               namespace Sample.App {
                                   [AppModule("Reports")] public static class ReportsModule { }
                                   public sealed record Request;
@@ -310,7 +306,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
         const string source = """
                               using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;
                               using Elarion.Abstractions; using Elarion.Abstractions.Features; using Elarion.Abstractions.Modules;
-                              [assembly: GenerateModuleHandlers]
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   public sealed record Request;
@@ -461,7 +456,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                  using Elarion.Abstractions.Modules;
                  using Elarion.Abstractions.Pipeline;
 
-                 [assembly: GenerateModuleHandlers]
 
                  namespace Sample {
                      [AppModule("Sales")]
@@ -526,7 +520,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                             using Elarion.Abstractions.Modules;
                                             using Elarion.Abstractions.Pipeline;
 
-                                            [assembly: GenerateModuleHandlers]
 
                                             namespace Sample {
                                                 [AppModule("Constraints")]
@@ -575,7 +568,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                            using Elarion.Abstractions.Authorization;
                                            using Elarion.Abstractions.Modules;
 
-                                           [assembly: GenerateModuleHandlers]
 
                                            namespace Sample.App {
                                                [AppModule("App")]
@@ -603,7 +595,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                                       using Elarion.Abstractions.Authorization;
                                                       using Elarion.Abstractions.Modules;
                                                       using Elarion.Abstractions.Pipeline;
-                                                      [assembly: GenerateModuleHandlers]
                                                       namespace Sample {
                                                           [AppModule("App")] public static class AppModule { }
                                                       }
@@ -631,7 +622,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                                   using Elarion.Abstractions;
                                                   using Elarion.Abstractions.Modules;
                                                   using Elarion.Abstractions.Pipeline;
-                                                  [assembly: GenerateModuleHandlers]
                                                   namespace Sample { [AppModule("App")] public static class AppModule { } }
                                                   namespace Sample.Handlers {
                                                       public sealed class Request;

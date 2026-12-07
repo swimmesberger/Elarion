@@ -22,57 +22,51 @@ An application project references the runtime package — the source generator s
 `OutputItemType="Analyzer" ReferenceOutputAssembly="false"` instead — a `ProjectReference` to the
 runtime project does not pull in the bundled analyzer.)
 
-Then add the full framework opt-in once in the assembly:
+That is all: generation runs in every assembly that references the `Elarion` package, with no assembly attribute.
+An application assembly, an executable that is no test project, also gets the bootstrapper: the fixed-name
+`ElarionBootstrapper` and the host's `builder.AddElarion(…)` entry
+([ADR-0152](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0152-one-composition-entry-and-generation-on-reference.md)).
+Two build properties change the rule:
 
-```csharp
-using Elarion.Abstractions;
+```xml
+<PropertyGroup>
+  <!-- The assembly references Elarion for its types only: nothing is generated in it. -->
+  <ElarionGeneration>false</ElarionGeneration>
 
-[assembly: UseElarion]
+  <!-- true: a test project or a tool that composes a host of its own gets the bootstrapper.
+       false: an executable that is no Elarion host does not. -->
+  <ElarionBootstrapper>true</ElarionBootstrapper>
+</PropertyGroup>
 ```
 
-`[assembly: UseElarion]` enables the framework-owned assembly-level generators for module handlers,
-services, scheduled jobs, event consumers, resilience policies, actor facades, authorization
-policies, client-event topics, permissions, and variants. It
-intentionally does **not** replace the dedicated triggers `[assembly: GenerateModuleBootstrapper]` (the host) or `[GenerateDbSets]` (the
-application's `DbContext`).
+The `Elarion` package makes them, and the test SDKs' `IsTestProject`, visible to the generator through its
+`buildTransitive/Elarion.targets`. A generator test that compiles in memory sets
+`build_property.ElarionBootstrapper=true` in its analyzer options. See
+[Configuration › Build properties](/docs/reference/configuration#build-properties).
 
-## Narrow triggers
-
-Use the narrower triggers when an assembly intentionally wants only a subset of the generators:
-
-```csharp
-[assembly: GenerateModuleHandlers]
-[assembly: GenerateModuleServices]
-[assembly: GenerateScheduledJobs]
-[assembly: GenerateEventConsumers]
-[assembly: GenerateResiliencePolicies]
-[assembly: GenerateActors]
-[assembly: GenerateModuleAuthorizationPolicies]
-[assembly: GenerateClientEventTopics]
-[assembly: GeneratePermissionCatalog]
-[assembly: GenerateVariantCatalog]
-```
+The dedicated attributes that remain, `[GenerateDbSets]` (the application's `DbContext`) and
+`[GenerateContractSetRegistration]` (a contract set), say *what* to generate, not *whether*.
 
 ## Generator reference
 
 | Generator | Trigger | Generated API |
 | --- | --- | --- |
-| `HandlerRegistrationGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateModuleHandlers]` | `Add{HandlerName}()` and `Add{ModuleName}Handlers()` extension methods. |
-| `ModuleServiceRegistrationGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateModuleServices]`; and `[GenerateKernelServiceRegistration]` on a host-authored `static partial IServiceCollection` extension method | `Add{ServiceName}Service()` and `Add{ModuleName}Services()` extension methods, and the implementation of the kernel-service method, which registers every `[Service]` under no module. See [Services](/docs/concepts/services#kernel-services). |
-| `ContractSetRegistrationGenerator` | `[GenerateContractSetRegistration(typeof(TContract))]` on a host-authored `static partial IServiceCollection` extension method (each declaration is its own opt-in; not subsumed by `[UseElarion]`) | The method's implementation, composing every implementation of the contract in the declaring assembly via `TryAddEnumerable` — pulled unconditionally by the host, never module-gated. See [Services](/docs/concepts/services#module-services-vs-contract-sets). |
-| `ValidationResolverGenerator` | Handler discovery (`[assembly: UseElarion]` or `[assembly: GenerateModuleHandlers]`) when the compilation references `Elarion.Validation` | A per-module `IValidatableInfoResolver` for the module handlers' annotated request types (constant-constructed attribute arrays — no runtime attribute reflection), registered through the module's gated `ConfigureDefaultServices`. See [Validation](/docs/concepts/validation). |
-| `SchedulerRegistrationGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateScheduledJobs]` | Per-module `Add{Module}ScheduledJobs()` registering descriptors and job types. |
-| `EventConsumerRegistrationGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateEventConsumers]` | Per-module `Add{Module}EventConsumers()` registering each `[ConsumeEvent]` consumer (handler or `[Service]` method) plus its `EventSubscriptionDescriptor`. See [Events](/docs/capabilities/events). |
-| `ResiliencePolicyRegistrationGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateResiliencePolicies]` | Policy name, typed `Reference`, per-policy and aggregate registration methods. |
-| `ActorRegistrationGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateActors]` | Typed actor facades and each module's `Add{Module}Actors()` registration hook. See [Actors](/docs/concepts/actors). |
-| `AuthorizationPolicyRegistrationGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateModuleAuthorizationPolicies]` | Per-module registration for named `[AuthorizationPolicy]` implementations. See [Authorization](/docs/concepts/authorization). |
-| `ClientEventRegistrationGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateClientEventTopics]` | Per-module topic catalog/registration from `IClientEvent` contracts and their subscribe-time requirements. See [Client events](/docs/capabilities/events/client-events). |
-| `PermissionCatalogGenerator` | `[assembly: UseElarion]` or `[assembly: GeneratePermissionCatalog]` | The typed `ElarionPermissions` catalog harvested from handler permission and role requirements. |
-| `VariantCatalogGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateVariantCatalog]` | The typed `ElarionVariants` catalog, grouped by module and switch. See [Feature flags](/docs/concepts/feature-flags). |
-| `FeatureFlagGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateFeatureFlags]` | The typed `ElarionFeatureFlags` registry and per-module flag registration. See [Feature flags](/docs/concepts/feature-flags). |
-| `SettingDefinitionGenerator` | `[assembly: UseElarion]` or `[assembly: GenerateSettingDefinitionCatalog]` | The `[SettingDefinitions]` property implementations and the aggregated `ElarionSettingDefinitions.All`. See [Settings](/docs/concepts/settings). |
+| `HandlerRegistrationGenerator` | Every assembly that references Elarion | `Add{HandlerName}()` and `Add{ModuleName}Handlers()` extension methods. |
+| `ModuleServiceRegistrationGenerator` | Every assembly that references Elarion | `Add{ServiceName}Service()` and `Add{ModuleName}Services()` extension methods, and the assembly's `ElarionAssemblyServices.Register`, which registers every `[Service]` under no module and the assembly's resilience policies, and which the host's composition calls for every referenced assembly. See [Services](/docs/concepts/services#kernel-services). |
+| `ContractSetRegistrationGenerator` | `[GenerateContractSetRegistration(typeof(TContract))]` on a host-authored `static partial IServiceCollection` extension method (each declaration is its own opt-in) | The method's implementation, composing every implementation of the contract in the declaring assembly via `TryAddEnumerable` — pulled unconditionally by the host, never module-gated. See [Services](/docs/concepts/services#module-services-vs-contract-sets). |
+| `ValidationResolverGenerator` | Every assembly that references Elarion and `Elarion.Validation` | A per-module `IValidatableInfoResolver` for the module handlers' annotated request types (constant-constructed attribute arrays — no runtime attribute reflection), registered through the module's gated `ConfigureDefaultServices`. See [Validation](/docs/concepts/validation). |
+| `SchedulerRegistrationGenerator` | Every assembly that references Elarion | Per-module `Add{Module}ScheduledJobs()` registering descriptors and job types. |
+| `EventConsumerRegistrationGenerator` | Every assembly that references Elarion | Per-module `Add{Module}EventConsumers()` registering each `[ConsumeEvent]` consumer (handler or `[Service]` method) plus its `EventSubscriptionDescriptor`. See [Events](/docs/capabilities/events). |
+| `ResiliencePolicyRegistrationGenerator` | Every assembly that references Elarion | Policy name, typed `Reference`, and the registration of every policy, filled into the assembly's `ElarionAssemblyServices` (the partial `AddResiliencePolicies`), so the host registers them without a call. |
+| `ActorRegistrationGenerator` | Every assembly that references Elarion | Typed actor facades and each module's `Add{Module}Actors()` registration hook. See [Actors](/docs/concepts/actors). |
+| `AuthorizationPolicyRegistrationGenerator` | Every assembly that references Elarion | Per-module registration for named `[AuthorizationPolicy]` implementations. See [Authorization](/docs/concepts/authorization). |
+| `ClientEventRegistrationGenerator` | Every assembly that references Elarion | Per-module topic catalog/registration from `IClientEvent` contracts and their subscribe-time requirements. See [Client events](/docs/capabilities/events/client-events). |
+| `PermissionCatalogGenerator` | Every assembly that references Elarion | The typed `ElarionPermissions` catalog harvested from handler permission and role requirements. |
+| `VariantCatalogGenerator` | Every assembly that references Elarion | The typed `ElarionVariants` catalog, grouped by module and switch. See [Feature flags](/docs/concepts/feature-flags). |
+| `FeatureFlagGenerator` | Every assembly that references Elarion | The typed `ElarionFeatureFlags` registry and per-module flag registration. See [Feature flags](/docs/concepts/feature-flags). |
+| `SettingDefinitionGenerator` | Every assembly that references Elarion | The `[SettingDefinitions]` property implementations and the aggregated `ElarionSettingDefinitions.All`. See [Settings](/docs/concepts/settings). |
 | `ElarionManifestGenerator` | Any project containing `[AppModule]`, `[ModuleEndpoints]`, `[HttpEndpoint]`, `[Handler]`, `[ResourceFilter]`, `[RequirePermission]`, `[RequireRole]`, `[FeatureVariant]`, `[ConfigurationVariant]`, `[FeatureFlag]`, `[BackendFeatureFlag]`, or `[SettingDefinitions]` | Internal assembly metadata manifests consumed by host-side generators for referenced modules and transport handlers. |
-| `AppModuleDiscoveryGenerator` | `[assembly: GenerateModuleBootstrapper]` on the host → the fixed-name `ElarionBootstrapper` static | Extension methods on their natural receivers — `services.AddElarion(configuration)`, `endpoints.MapElarionEndpoints(configuration)`, `dispatcher.RegisterHandlers(configuration)`, `configuration.GetMcpMetadata()`, `configuration.IsModuleEnabled(name)` — plus the parameterless `GetAllModuleNames`, the per-module transport extension methods `Map{Module}Http` / `Add{Module}Handlers`, and the parameterless `Get{Module}McpMetadata`. The single transport-wiring path for `[HttpEndpoint]`, JSON-RPC, and MCP. See [Hosting](/docs/capabilities/hosting) and [HTTP endpoints](/docs/capabilities/transports/http-endpoints). |
+| `AppModuleDiscoveryGenerator` | The application assembly (an executable that is no test project, or `ElarionBootstrapper=true`) → the fixed-name `ElarionBootstrapper` static | The host's `builder.AddElarion(…)` entry (internal, in `Microsoft.Extensions.Hosting`) and the composition it calls: every module, the assembly services and package defaults of every reference, the ports, the dispatcher and the routes `app.MapElarion()` maps. Public on the bootstrapper: `IsModuleEnabled(configuration, name)` and `GetAllModuleNames()`. The single transport-wiring path for `[HttpEndpoint]`, JSON-RPC, and MCP. See [Hosting](/docs/capabilities/hosting) and [HTTP endpoints](/docs/capabilities/transports/http-endpoints). |
 | EF Core `DbSet` generator | `[GenerateDbSets]` on the concrete partial `DbContext` class (entities supplied by `[EntityConfiguration]` classes) | `DbSet<T>` members and entity configuration application via direct `ApplyConfiguration<T>` calls. See [Entity Framework Core](/docs/capabilities/entity-framework). |
 
 Generated code intentionally uses explicit type names and DI factory registrations. Startup behavior
@@ -85,12 +79,11 @@ generators that create `[AppModule]`, `[HttpEndpoint]`, or `[Handler]` types mus
 manifest metadata for those generated types. Hosts still read `[AppModule]` declarations in their own compilation
 directly because source generators cannot consume another generator's same-compilation output.
 
-A host wires every transport through `[GenerateModuleBootstrapper]`, which emits **module-scoped,
-gated** mapping: `MapElarionEndpoints` and `RegisterHandlers` map each enabled module's
-generated `[HttpEndpoint]` routes and its `[Handler]` operations into the dispatcher bus respectively
-(always-on modules always; the modules the host names in `[assembly: SwitchableModules]` gated by
-`Modules:{Name}:Enabled`). `RegisterHandlers` builds the
-one operation registry that both the JSON-RPC and MCP adapters resolve, each serving only the operations
+A host wires every transport through its bootstrapper, which emits **module-scoped, gated** mapping: the routes
+`app.MapElarion()` maps and the dispatcher `builder.AddElarion(…)` builds hold each enabled module's generated
+`[HttpEndpoint]` routes and its `[Handler]` operations respectively (always-on modules always; the modules the host
+names in `[assembly: SwitchableModules]` gated by `Modules:{Name}:Enabled`). The dispatcher is the one operation
+registry that both the JSON-RPC and MCP adapters resolve, each serving only the operations
 flagged for its surface. A handler picks its dispatcher surfaces with `[Handler(Transports = ...)]`. Modules
 are the only path — a host with no modules declares a single core `[AppModule]` (which maps unconditionally). See
 [Hosting](/docs/capabilities/hosting), [MCP server](/docs/capabilities/transports/mcp), and
@@ -99,7 +92,7 @@ are the only path — a host with no modules declares a single core `[AppModule]
 ## Diagnostics over surprises
 
 Because discovery is compile-time, mistakes surface as build diagnostics rather than runtime
-failures: a missing trigger attribute, an invalid service contract, a scoped hosted service, an
+failures: an invalid service contract, a scoped hosted service, an
 unsupported generic service, or a handler outside its module namespace each produce an actionable
 message. The common cases and their fixes are listed in
 [Troubleshooting](/docs/reference/troubleshooting).

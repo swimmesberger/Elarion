@@ -68,7 +68,7 @@ roles — the module system makes it configuration, not code:
 
 1. **Homogeneous fleet, no ingress config (the getting-started shape)**: add
    `Elarion.Coordination.PostgreSql` + `AddElarionPostgreSqlActorHome()` (on the PostgreSQL database the host
-   registers with `AddElarionPostgreSql`, its table created by `AddElarionMigrations()`) and scale
+   names with `UsePostgreSql` in place of `UseInMemory()`, its table created by `AddElarionMigrations()`) and scale
    identical instances. The role lease elects one home; the `UseElarionRoleHolderProxy("actors",
    "/quotes", "/events")` line already in `Program.cs` (inactive today — no lease registered) then
    makes every instance serve those prefixes by forwarding to the home (ADR-0050). One hop slower

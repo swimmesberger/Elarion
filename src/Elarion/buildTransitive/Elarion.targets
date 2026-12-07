@@ -1,0 +1,14 @@
+<Project>
+  <!-- Elarion generates in every assembly that references this package (ADR-0152); an application assembly (an
+       executable that is no test project) also gets the bootstrapper. Two properties change that, and the generator
+       reads them together with the test SDKs' IsTestProject:
+
+         <ElarionGeneration>false</ElarionGeneration>      the assembly references Elarion for its types only
+         <ElarionBootstrapper>true</ElarionBootstrapper>   a test project or a tool that composes a host of its own
+         <ElarionBootstrapper>false</ElarionBootstrapper>  an executable that is no Elarion host -->
+  <ItemGroup>
+    <CompilerVisibleProperty Include="ElarionGeneration"/>
+    <CompilerVisibleProperty Include="ElarionBootstrapper"/>
+    <CompilerVisibleProperty Include="IsTestProject"/>
+  </ItemGroup>
+</Project>

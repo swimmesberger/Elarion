@@ -102,7 +102,7 @@ skeleton is emitted unconditionally for every module, so the host call always co
 
 ### How the host invokes it
 
-When the host opts into `[GenerateModuleBootstrapper]`, the generated bootstrapper's `AddElarion` calls, per
+The host's `builder.AddElarion(…)` calls, per
 module and in [dependency order](#dependencies-and-order), the module's `ConfigureDefaultServices(services)`, then
 the registrars of its [parts](#a-module-in-several-assemblies), then, only if the module declares one, its
 hand-written `ConfigureServices(services, configuration)`. The generated defaults always run **before** your custom
@@ -148,10 +148,10 @@ to end.
 
 ## Switching a module off
 
-A module is **always on** unless the host names it as switchable, on the assembly that holds the bootstrapper:
+A module is **always on** unless the host names it as switchable, on the host's assembly (the one that gets the
+bootstrapper):
 
 ```csharp title="ElarionAssembly.cs (host)"
-[assembly: GenerateModuleBootstrapper]
 [assembly: SwitchableModules("Clients", "Invoicing")]
 ```
 
@@ -287,7 +287,7 @@ public static partial class ChatModule {
 
 Use real endpoint conventions, filters, typed results, and route handler source generation — Elarion
 does not introduce a reduced endpoint facade. Keep host lifecycle concerns out of modules: a module
-should never call `builder.Build()`, `app.UseAuthentication()`, `app.MapElarionJsonRpc()`, or configure
+should never call `builder.Build()`, `app.UseAuthentication()`, `app.MapElarion()`, or configure
 concrete infrastructure providers. Those belong to the host.
 
 ### Owning the route group

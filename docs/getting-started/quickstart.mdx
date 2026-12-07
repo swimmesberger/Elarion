@@ -22,16 +22,11 @@ dotnet add MyApp.Api package Microsoft.EntityFrameworkCore.InMemory --version 10
 
 <Step>
 
-### Turn on the generators
+### Generation is on
 
-In the application project, opt in once. This enables the framework-owned application generators
-across the assembly; the narrower trigger list is in [Source generation](/docs/concepts/source-generation).
-
-```csharp title="MyApp.Application/ElarionAssembly.cs"
-using Elarion.Abstractions;
-
-[assembly: UseElarion]
-```
+There is nothing to opt in: referencing the `Elarion` package turns the framework-owned generators on in every
+assembly, and the host, an executable, also gets the bootstrapper. See
+[Source generation](/docs/concepts/source-generation).
 
 </Step>
 
@@ -52,8 +47,7 @@ public static partial class ClientsModule;
 ```
 
 That is the whole module declaration. You don't register its handlers, services or JSON metadata by hand —
-under `[GenerateModuleBootstrapper]` (added below) the generators emit a `ConfigureDefaultServices` that
-the host bootstrapper calls for you, gated by `Modules:Clients:Enabled`. The optional `ConfigureServices`
+the generators emit a `ConfigureDefaultServices` that the host's `builder.AddElarion(…)` calls for you, gated by `Modules:Clients:Enabled`. The optional `ConfigureServices`
 hook is reserved for additional, non-generated wiring (options binding, third-party libraries):
 
 ```csharp
@@ -138,12 +132,14 @@ Handlers are the unit of work. This one is exposed over JSON-RPC with `[Handler]
 
 ```csharp title="MyApp.Application/Modules/Clients/Handlers/GetClient.cs"
 using Elarion.Abstractions;
+using Elarion.Abstractions.Authorization;
 using Microsoft.EntityFrameworkCore;
 using MyApp.Application;
 
 namespace MyApp.Application.Modules.Clients.Handlers;
 
 [Handler("clients.get")]
+[AllowAnonymous]   // the quickstart has no sign-in; a handler otherwise requires the permission "clients.get"
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id);
@@ -171,31 +167,15 @@ they could equally be top-level; nesting carries no semantic weight. The handler
 
 <Step>
 
-### Add the host bootstrapper
-
-In the host, one small partial class tells the generator to emit the cross-module wiring — including the
-gated handler registration, so disabling a module also removes its `[Handler]` operations.
-
-```csharp title="MyApp.Api/ElarionAssembly.cs"
-using Elarion.AspNetCore;
-
-[assembly: GenerateModuleBootstrapper]
-```
-
-</Step>
-
-<Step>
-
 ### Wire the host
 
-The host composes modules, configures serialization, and publishes the JSON-RPC endpoint. The host
-owns infrastructure (here, the database provider); modules own application logic. The concrete
-`AppDbContext` is registered once and injected into handlers directly.
+The host composes modules, configures serialization, and publishes the JSON-RPC endpoint, with one call on the
+builder and two on the application. The host owns infrastructure (here, the choice of no database); modules own
+application logic. The concrete `AppDbContext` is registered once and injected into handlers directly. The generator
+emitted the bootstrapper into the host because it is an executable that references Elarion.
 
 ```csharp title="MyApp.Api/Program.cs"
-using Elarion.AspNetCore;
 using Microsoft.EntityFrameworkCore;
-using MyApp.Api;                 // the generated ElarionBootstrapper lives in the host's root namespace
 using MyApp.Application;
 using MyApp.Application.Data;
 
@@ -203,12 +183,10 @@ var builder = WebApplication.CreateSlimBuilder(args);
 
 builder.Services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase("quickstart"));
 
-// Registers modules and contributes every enabled module's source-generated JSON metadata to the
-// canonical serializer every subsystem reads — no hand-built JsonSerializerOptions needed.
-builder.Services.AddElarion(builder.Configuration);
-
-// Gated dispatcher: only enabled modules' [Handler] operations are registered.
-builder.Services.AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers);
+// Composes every module (gated by Modules:{Name}:Enabled), contributes every enabled module's source-generated
+// JSON metadata to the canonical serializer, and builds the one handler dispatcher JSON-RPC serves. UseInMemory()
+// names no database: the unit of work commits nothing, which is what a demo without one needs.
+builder.AddElarion(elarion => elarion.UseInMemory());
 
 var app = builder.Build();
 
@@ -222,8 +200,8 @@ using (var scope = app.Services.CreateScope()) {
     db.SaveChanges();
 }
 
-app.MapElarionEndpoints(app.Configuration);
-app.MapElarionJsonRpc();
+app.UseElarion();   // the current user, for every request
+app.MapElarion();   // POST /rpc, GET /session and any [HttpEndpoint] routes
 
 app.Run();
 ```

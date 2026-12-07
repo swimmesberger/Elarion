@@ -18,7 +18,6 @@ public sealed class FeatureFlagGeneratorTests {
 
         """;
 
-    private const string UseElarion = "[assembly: UseElarion]\n";
 
     private const string BillingModule =
         """
@@ -175,7 +174,8 @@ public sealed class FeatureFlagGeneratorTests {
         diagnostics.Should().HaveCount(2);
         diagnostics.Select(d => d.GetMessage()).Should()
             .Contain(m => m.Contains("'orphan'") || m.Contains("(\"orphan\")"));
-        run.Result.GeneratedTrees.Should().NotContain(t => t.FilePath.Contains("FeatureFlags.g.cs"));
+        run.Result.GeneratedTrees.Should().NotContain(t =>
+            t.FilePath.Contains("FeatureFlags.g.cs") && !t.FilePath.EndsWith("ElarionFeatureFlags.g.cs"));
     }
 
     [Fact]
@@ -234,7 +234,7 @@ public sealed class FeatureFlagGeneratorTests {
         var reference = CompileToImage(Preamble + BillingModule, "Sample.Billing.Lib");
 
         var run = Run(
-            Preamble + UseElarion +
+            Preamble +
             """
             namespace Sample.Host {
                 [AppModule("Host")]
@@ -264,7 +264,7 @@ public sealed class FeatureFlagGeneratorTests {
     public void Registry_IsByteIdenticalRegardlessOfDeclarationOrder() {
         const string flagsA = "[BackendFeatureFlag(\"alpha\")] [BackendFeatureFlag(\"beta\")] public static class A { }";
         const string flagsB = "[BackendFeatureFlag(\"beta\")] [BackendFeatureFlag(\"alpha\")] public static class A { }";
-        string Source(string flags) => Preamble + UseElarion +
+        string Source(string flags) => Preamble +
                                        "namespace Sample.Billing { [AppModule(\"Billing\")] public static class BillingModule { } " +
                                        flags + " }";
 
@@ -278,7 +278,7 @@ public sealed class FeatureFlagGeneratorTests {
 
     [Fact]
     public void Registry_ReportsAccessorCollisionsAsWarningsAndKeepsEveryFlagInAll() {
-        var run = Run(Preamble + UseElarion +
+        var run = Run(Preamble +
                       """
                       namespace Sample.Billing {
                           [AppModule("Billing")]
@@ -296,16 +296,18 @@ public sealed class FeatureFlagGeneratorTests {
     }
 
     [Fact]
-    public void WithoutTheTrigger_NoRegistryIsEmittedButDeclarationsStillRegister() {
+    public void WithoutATrigger_TheRegistryAndTheDeclarationsAreEmitted() {
         var run = Run(Preamble + BillingModule);
 
-        run.Result.GeneratedTrees.Should().NotContain(t => t.FilePath.EndsWith("ElarionFeatureFlags.g.cs"));
-        run.Result.GeneratedTrees.Should().Contain(t => t.FilePath.Contains("FeatureFlags.g.cs"));
+        // Generation is on wherever the generator runs (ADR-0152).
+        run.Result.GeneratedTrees.Should().Contain(t => t.FilePath.EndsWith("ElarionFeatureFlags.g.cs"));
+        run.Result.GeneratedTrees.Should().Contain(t =>
+            t.FilePath.Contains("FeatureFlags.g.cs") && !t.FilePath.EndsWith("ElarionFeatureFlags.g.cs"));
     }
 
     [Fact]
     public void GeneratedRegistryAndRegistrationsCompile() {
-        var run = Run(Preamble + UseElarion + BillingModule);
+        var run = Run(Preamble + BillingModule);
 
         run.Errors.Should().BeEmpty();
     }
@@ -313,7 +315,7 @@ public sealed class FeatureFlagGeneratorTests {
     [Fact]
     public void IrrelevantEditReusesPipeline() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
-            new FeatureFlagGenerator(), Preamble + UseElarion + BillingModule,
+            new FeatureFlagGenerator(), Preamble + BillingModule,
             "FeatureFlagCodeDeclarations", "FeatureFlagBackendDeclarations", "FeatureFlagGateUsages",
             "FeatureFlagVariantUsages", "FeatureFlagReferences", "FeatureFlagsCombined");
     }
@@ -321,7 +323,7 @@ public sealed class FeatureFlagGeneratorTests {
     [Fact]
     public void UnrelatedFileEditDoesNotRerunDiscovery() {
         GeneratorCacheAssert.ReusesDiscoveryAfterUnrelatedFileEdit(
-            new FeatureFlagGenerator(), Preamble + UseElarion + BillingModule,
+            new FeatureFlagGenerator(), Preamble + BillingModule,
             "FeatureFlagCodeDeclarations", "FeatureFlagBackendDeclarations");
     }
 

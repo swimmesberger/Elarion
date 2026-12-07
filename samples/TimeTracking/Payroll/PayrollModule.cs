@@ -2,8 +2,6 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Modules;
 using TimeTracking.Contract;
 
-[assembly: UseElarion]
-
 namespace Payroll;
 
 /// <summary>

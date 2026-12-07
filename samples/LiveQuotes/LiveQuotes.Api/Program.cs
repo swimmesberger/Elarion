@@ -1,8 +1,6 @@
 using System.Security.Claims;
 using Elarion.Actors;
 using Elarion.AspNetCore;
-using Elarion.AspNetCore.Identity;
-using Elarion.Authorization;
 using Elarion.AspNetCore.Streams;
 using Elarion.ClientEvents.AspNetCore;
 using LiveQuotes.Api;
@@ -16,16 +14,21 @@ using LiveQuotes.Api.Modules.Market.Actors;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
-builder.Services.AddSingleton(TimeProvider.System);
-
-// Transport-neutral current user, filled from the authenticated principal. Client-event subscriptions
-// are fail-closed and require an authenticated user, so even this open demo carries a principal.
-builder.Services.AddElarionCurrentUser(options => options.UserIdClaimType = "sub");
-
-// Every handler requires a signed-in caller holding the permission named like its operation (ADR-0141):
-// market.quotes, market.quote. This open demo grants every permission to every signed-in caller in one line;
-// a real host grants them per role, for example grants.GrantAll("admin").
-builder.Services.AddElarionAuthorization(grants => grants.GrantAllToAuthenticated());
+// The composition entry (ADR-0152). The hot path touches no database, and the host says so: UseInMemory() registers the
+// in-memory stand-ins of the framework stores, which nothing registers as a side effect. It composes the Market module:
+// its actors, the generated market.quoteChanged topic, the feed hosted service, and the /quotes handlers — all gated by
+// Modules:Market:Enabled (the host names Market switchable in ElarionAssembly.cs). On a multi-node deployment this switch
+// IS the placement: enable the module on the worker, disable it on web nodes, and route /quotes/* + /events to the
+// worker at the ingress.
+builder.AddElarion(elarion => elarion
+    .UseInMemory()
+    // Client-event subscriptions are fail-closed and require an authenticated user, so even this open demo carries a
+    // principal, read from its "sub" claim.
+    .UseCurrentUser(user => user.UserIdClaimType = "sub")
+    // Every handler requires a signed-in caller holding the permission named like its operation (ADR-0141):
+    // market.quotes, market.quote. This open demo grants every permission to every signed-in caller in one line; a
+    // real host grants them per role, for example grants.GrantAll("admin").
+    .UseAuthorization(grants => grants.GrantAllToAuthenticated()));
 
 // Resource-scoped subscriptions ({topic, resource: symbol}) are fail-closed by default, but the
 // QuoteChanged contract declares [AllowAnyResource] — a symbol is a routing key, not an entitlement —
@@ -35,15 +38,6 @@ builder.Services.AddElarionAuthorization(grants => grants.GrantAllToAuthenticate
 // it. Costs nothing here — nothing consumes it until a lease is registered.
 builder.Services.AddElarionInstanceAddress();
 
-// Compose the Market module: its actors, the generated market.quoteChanged topic, the feed hosted
-// service, and the /quotes handlers — all gated by Modules:Market:Enabled (the host names Market switchable in ElarionAssembly.cs). On a multi-node deployment
-// this switch IS the placement: enable the module on the worker, disable it on web nodes, and route
-// /quotes/* + /events to the worker at the ingress.
-builder.Services.AddElarion(builder.Configuration);
-
-// Mirror canonical JSON onto minimal-API binding (reflection-free route/body binding for [HttpEndpoint]).
-builder.Services.AddElarionHttpJson();
-
 var app = builder.Build();
 
 // Demo principal: every request runs as a fixed authenticated user so the sample needs no issuer.
@@ -52,11 +46,11 @@ app.Use(async (context, next) => {
     context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "demo-user")], "Demo"));
     await next();
 });
-app.UseElarionCurrentUser(); // snapshot claims into the scoped ICurrentUser
+app.UseElarion(); // snapshot claims into the scoped ICurrentUser
 
 // The role-holder proxy (ADR-0050): in this single-process sample it installs NOTHING (no role
 // lease is registered), so the pipeline is untouched. The moment you scale to a homogeneous fleet —
-// add Elarion.Coordination.PostgreSql + AddElarionPostgreSql/AddElarionMigrations/AddElarionPostgreSqlActorHome() — every
+// add Elarion.Coordination.PostgreSql + UsePostgreSql/AddElarionMigrations/AddElarionPostgreSqlActorHome() — every
 // instance serves these prefixes by transparently forwarding to the actor home. Inefficient by one
 // hop and deliberately so: the prefix list below IS the ingress rule you'll eventually write; move
 // it to your load balancer and delete this line.
@@ -65,7 +59,7 @@ app.UseElarionRoleHolderProxy("actors", "/quotes", "/events");
 app.UseDefaultFiles();
 app.UseStaticFiles(); // the demo dashboard (wwwroot/index.html)
 
-app.MapElarionEndpoints(app.Configuration); // generated [HttpEndpoint] routes: GET /quotes, GET /quotes/{symbol}
+app.MapElarion(); // generated [HttpEndpoint] routes: GET /quotes, GET /quotes/{symbol}; /rpc and the session
 app.MapElarionClientEvents("/events"); // the SSE stream: ?subscriptions=[{"topic":"market.quoteChanged","resource":"ELN"}]
 
 // The ordered tier (ADR-0052) next to the conflated hints above: every accepted tick for one symbol,

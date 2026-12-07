@@ -105,7 +105,7 @@ public sealed class Dashboard(IFeatureFlagService flags) {
 }
 ```
 
-`[assembly: GenerateFeatureFlags]` (included in `[assembly: UseElarion]`) emits the **`ElarionFeatureFlags`**
+The generator emits, in every assembly that references Elarion, the **`ElarionFeatureFlags`**
 registry: a typed `FeatureFlagKey` per declared flag (so a misspelled or removed flag fails the build), a
 `Names` class of `const string`s for attribute arguments, and the descriptors aggregated across referenced
 assemblies. A raw string still works; a name the catalog does not contain — undeclared, or declared by a
@@ -293,8 +293,7 @@ implementation classes' attributes (handler consumers are untouched; consumers o
 ## The variant registry
 
 The generator already knows every switch you ship — its key, its value vocabulary, its default, its owning
-module — so it also emits that knowledge as the **`ElarionVariants` registry** (triggered by
-`[assembly: UseElarion]` or `[assembly: GenerateVariantCatalog]`), the variant analog of `ElarionPermissions`:
+module — so it also emits that knowledge as the **`ElarionVariants` registry**, the variant analog of `ElarionPermissions`:
 one accessor class per switch with `const string` values, plus `VariantDescriptor` data, **aggregated across
 referenced assemblies** from the Elarion manifest — so the host's registry is the complete menu:
 

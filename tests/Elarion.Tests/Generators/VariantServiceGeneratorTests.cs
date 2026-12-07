@@ -16,7 +16,6 @@ public sealed class VariantServiceGeneratorTests {
         using Elarion.Abstractions.Features;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     private const string AlgorithmDefs =

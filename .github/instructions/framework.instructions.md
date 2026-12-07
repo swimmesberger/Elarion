@@ -46,7 +46,10 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - A handler is the framework's use-case boundary. JSON-RPC, MCP, and HTTP are parallel optional projections
   of one handler definition; HTTP is explicit because routing and binding are transport-specific. Keep
   handler behavior transport-neutral.
-- `[GenerateModuleBootstrapper]` and the generated module registration/mapping path are canonical. Modules
+- The composition entry (`builder.AddElarion(…)`, `app.UseElarion()`, `app.MapElarion()`, ADR-0152) and the generated
+  bootstrapper underneath it are the canonical registration/mapping path; a package that registers something
+  publishes an `IElarionPackageDefaults` rather than asking the host for a call, and a capability a composed module
+  uses without a provider refuses the host, never falls back silently. Modules
   own handlers, services, validators, jobs, consumers, actors, and client-event topics by namespace. Do not
   add flat, ungated handler maps or manually duplicate generated default registrations.
 - Core modules map unconditionally; feature modules are enabled through configuration and must disappear

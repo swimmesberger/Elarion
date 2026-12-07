@@ -79,7 +79,7 @@ internal static class HandlerDecoratorDiscovery {
     internal static readonly DiagnosticDescriptor HostWideOutsideHost = new(
         "ELPIPE007",
         "Host-wide decorator outside the host",
-        "'{0}' is host-wide, but this assembly has no generated bootstrapper ([assembly: GenerateModuleBootstrapper]); "
+        "'{0}' is host-wide, but this assembly gets no bootstrapper, because it is no application assembly; "
         + "declare it in the host's assembly, or drop HostWide to wrap the handlers of this assembly",
         "Elarion.Generators",
         DiagnosticSeverity.Error,

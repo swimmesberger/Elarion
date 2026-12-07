@@ -164,9 +164,9 @@ cd ../..
 ```
 
 The **host** project references the JSON-RPC transport, the ASP.NET Core integration, and the MCP
-server. It also references `Elarion` directly so the bundled generator runs in the host (it emits the
-RPC map and module bootstrapper), and registers the scheduler, the opt-in resilience and handler-caching runtimes, and
-EF Core design-time tooling.
+server. It also references `Elarion` directly so the bundled generator runs in the host (it emits the module
+bootstrapper and the `AddElarion` entry), the opt-in resilience and handler-caching runtimes, which the host registers
+because the modules use them, and EF Core design-time tooling.
 
 ```bash
 cd src/Billing.Api
@@ -186,19 +186,11 @@ cd ../..
 
 <Step>
 
-### Turn on the generators
+### Generation is on
 
-Opt the application assembly into Elarion generation once. We will add the pipeline attribute to this
-file in [Write the features](/docs/tutorial/features).
-
-```csharp title="src/Billing.Application/ElarionAssembly.cs"
-using Elarion.Abstractions;
-
-[assembly: UseElarion]
-```
-
-`[assembly: UseElarion]` enables generation for module handlers, services, scheduled
-jobs, and resilience policies across the assembly.
+There is nothing to opt in: referencing the `Elarion` package turns generation on for module handlers, services,
+scheduled jobs and resilience policies in every assembly, and the host, an executable, also gets the bootstrapper.
+We will add an application decorator in [Write the features](/docs/tutorial/features).
 
 </Step>
 

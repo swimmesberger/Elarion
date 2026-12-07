@@ -17,7 +17,6 @@ public sealed class ValidationResolverGeneratorTests {
         using Elarion.Abstractions.Modules;
         using Elarion.Abstractions.Results;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]
@@ -501,9 +500,9 @@ public sealed class ValidationResolverGeneratorTests {
         var result = Run(source, true);
 
         // The attributes would flow into every exported schema but nothing would enforce them — that must be
-        // a visible choice (ELVAL002), never a silent one.
+        // an error (ELVAL002), never a silent choice.
         result.Diagnostics
-            .Any(d => d.Id == "ELVAL002" && d.Severity == DiagnosticSeverity.Warning)
+            .Any(d => d.Id == "ELVAL002" && d.Severity == DiagnosticSeverity.Error)
             .Should().BeTrue();
         result.GeneratedTrees.Should().BeEmpty();
     }
@@ -592,7 +591,7 @@ public sealed class ValidationResolverGeneratorTests {
 
         result.Diagnostics.Should().ContainSingle().Which.Should().Match<Diagnostic>(diagnostic =>
             diagnostic.Id == "ELVAL002"
-            && diagnostic.Severity == DiagnosticSeverity.Warning
+            && diagnostic.Severity == DiagnosticSeverity.Error
             && diagnostic.GetMessage(null).Contains("global::Sample.App.ImportRow"));
         result.GeneratedTrees.Should().BeEmpty();
     }

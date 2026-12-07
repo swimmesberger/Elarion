@@ -11,6 +11,7 @@
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.Mcp\Elarion.AspNetCore.Mcp.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.OpenApi\Elarion.AspNetCore.OpenApi.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.EntityFrameworkCore.UnitOfWork\Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
@@ -22,8 +23,8 @@
     <ProjectReference Include="..\Billing.Infrastructure\Billing.Infrastructure.csproj"/>
   </ItemGroup>
 
-  <!-- The host runs the Elarion generator to emit the module bootstrapper (RPC/HTTP/MCP maps,
-       ConfigureAllServices). Building from source we reference the generator project as an analyzer. -->
+  <!-- The host runs the Elarion generator, which emits the bootstrapper and builder.AddElarion(…) in an application
+       assembly. Building from source we reference the generator project as an analyzer. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
                       OutputItemType="Analyzer"

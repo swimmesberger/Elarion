@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Shared incremental providers for module discovery and assembly-trigger gating, so each generator
+/// Shared incremental providers for module discovery and generation gating, so each generator
 /// stops re-scanning the whole compilation on every edit.
 /// </summary>
 internal static class ModuleProviders {
@@ -88,23 +88,25 @@ internal static class ModuleProviders {
     }
 
     /// <summary>
-    /// Whether the assembly is the host: it declares <c>[assembly: GenerateModuleBootstrapper]</c> itself (the
-    /// full-framework opt-in does not make an assembly a host), projected to a <see cref="bool"/>.
+    /// Whether the assembly is the host, the application assembly that gets the bootstrapper (ADR-0152): generation is on
+    /// and it is an executable that is no test project, unless the <c>ElarionBootstrapper</c> build property says
+    /// otherwise. Projected to a <see cref="bool"/>.
     /// </summary>
     public static IncrementalValueProvider<bool> IsHost(IncrementalGeneratorInitializationContext context) {
-        return context.CompilationProvider.Select(static (compilation, _) =>
-            AppModuleDiscoveryGenerator.HasBootstrapperTrigger(compilation));
+        return context.CompilationProvider
+            .Select(static (compilation, _) => compilation.Options.OutputKind)
+            .Combine(context.AnalyzerConfigOptionsProvider)
+            .Select(static (pair, _) => ElarionBuildProperties.IsBootstrapperHost(pair.Right.GlobalOptions, pair.Left));
     }
 
     /// <summary>
-    /// Whether the assembly opts into the given generator, projected to a <see cref="bool"/> so
-    /// downstream nodes only re-run when the trigger attribute appears or disappears (not on every edit).
+    /// Whether Elarion generates in this assembly (ADR-0152): wherever the generator runs, unless the
+    /// <c>ElarionGeneration</c> build property is <c>false</c>. Projected to a <see cref="bool"/>, so downstream nodes
+    /// only re-run when the property changes.
     /// </summary>
-    public static IncrementalValueProvider<bool> HasTrigger(
-        IncrementalGeneratorInitializationContext context,
-        string triggerAttributeMetadataName) {
-        return context.CompilationProvider.Select((compilation, _) =>
-            FrameworkFeatureTriggers.HasAssemblyTrigger(compilation, triggerAttributeMetadataName));
+    public static IncrementalValueProvider<bool> GenerationEnabled(IncrementalGeneratorInitializationContext context) {
+        return context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>
+            ElarionBuildProperties.IsGenerationEnabled(options.GlobalOptions));
     }
 
     private static ModuleScanner.Module? CreateModule(GeneratorAttributeSyntaxContext ctx) {

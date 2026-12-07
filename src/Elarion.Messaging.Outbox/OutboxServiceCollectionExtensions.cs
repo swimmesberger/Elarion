@@ -45,9 +45,9 @@ public static class OutboxServiceCollectionExtensions {
 
         services.AddElarionJson();
         // The inbox (ADR-0022) is default-on for handler-form integration consumers, and the outbox is the tier
-        // where it matters (at-least-once). TryAdd-based, so a host that already wired the durable store via
-        // AddElarionPostgreSqlIdempotency keeps it; without one, the in-memory store gives process-local
-        // dedup (pair it with the durable store for an inbox that survives restarts).
+        // where it matters (at-least-once). Its store is the database's (Elarion.Idempotency.PostgreSql): nothing
+        // registers an in-memory one here, and a host whose consumers use the inbox without a store refuses to start
+        // (ADR-0152).
         services.AddElarionIdempotency();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(options);

@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
 using Elarion.Idempotency;
 using Elarion.Messaging;
@@ -94,10 +95,11 @@ public static class EventBusServiceCollectionExtensions {
         EventBusOptions? options = null) {
         options ??= new EventBusOptions();
         services.TryAddSingleton(options);
-        // The inbox (ADR-0022) is default-on for handler-form integration consumers; the delivery tier wires the
-        // idempotency building blocks so their pipelines resolve (TryAdd-based — a durable store registration
-        // wins). On this best-effort tier the inbox only guards in-process multi-delivery.
+        // The inbox (ADR-0022) is default-on for handler-form integration consumers. This tier is in process memory by
+        // the host's explicit choice, so its inbox store is too (TryAdd: a durable store registration wins); it only
+        // guards in-process multi-delivery. The unit of work stays the database's: nothing here stands in for it.
         services.AddElarionIdempotency();
+        services.TryAddSingleton<IIdempotencyStore, InMemoryIdempotencyStore>();
         services.TryAddSingleton<EventSubscriptionRegistry>();
         services.TryAddSingleton<EventDispatchPump>();
         // TryAddEnumerable keyed on the concrete factory-target keeps a second registration call from adding a

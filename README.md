@@ -108,9 +108,15 @@ convention (here `clients.get`), while an explicit name is recommended for stabl
 </ItemGroup>
 ```
 
+Referencing the package turns the generators on; there is no attribute to add. The host composes everything in one
+call:
+
 ```csharp
-// Turn the generators on, once per assembly
-[assembly: UseElarion]
+builder.AddElarion(elarion => elarion.UsePostgreSql(builder.Configuration.GetConnectionString("app")));
+
+var app = builder.Build();
+app.UseElarion();     // the current user, after authentication
+app.MapElarion();     // every Elarion route
 ```
 
 The [Quickstart](https://elarion.wimmesberger.dev/docs/getting-started/quickstart/) builds a module, a handler, and a

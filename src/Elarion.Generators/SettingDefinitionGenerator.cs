@@ -10,14 +10,13 @@ namespace Elarion.Generators;
 /// <summary>
 /// Implements <c>[SettingDefinitions]</c> containers (ADR-0078): each <c>[Setting]</c> partial property becomes a
 /// <c>SettingDefinition&lt;T&gt;</c> built from the attribute's key and metadata, and the container gains an
-/// <c>All</c> list. When the assembly opts in (<c>[UseElarion]</c> / <c>[GenerateSettingDefinitionCatalog]</c>) it
+/// <c>All</c> list. It
 /// also emits <c>ElarionSettingDefinitions.All</c>, aggregating this assembly's containers and the public ones
 /// published through the Elarion manifest of referenced assemblies. Duplicate keys (case-insensitive, because keys
 /// double as <c>IConfiguration</c> keys) are an error in the declaring assembly.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.Settings.GenerateSettingDefinitionCatalogAttribute";
     private const string DefinitionFqn = "global::Elarion.Abstractions.Settings.SettingDefinition";
     private const string OptionsFqn = "global::Elarion.Abstractions.Settings.SettingDefinitionOptions";
     private const string ListFqn = "global::System.Collections.Generic.IReadOnlyList<" + DefinitionFqn + ">";
@@ -46,7 +45,7 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
                 .ToEquatableArray())
             .WithTrackingName(TrackingNames.CollectedContainers);
 
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
         var rootNamespace = context.CompilationProvider
             .Select(static (compilation, _) => compilation.AssemblyName ?? string.Empty)
             .Combine(context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>

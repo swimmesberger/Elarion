@@ -40,15 +40,12 @@ namespace Elarion.Generators;
 /// <c>[ValidationRoot]</c> type.
 /// </para>
 /// <para>
-/// Trigger: annotate the Application assembly with <c>[assembly: UseElarion]</c> or
-/// <c>[assembly: GenerateModuleHandlers]</c> (validation registration is a handler concern and follows the
-/// handler trigger).
+/// Runs wherever generation is on: every assembly that references the Elarion package, unless its
+/// <c>ElarionGeneration</c> build property is <c>false</c> (ADR-0152).
 /// </para>
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ValidationResolverGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName =
-        "Elarion.Abstractions.GenerateModuleHandlersAttribute";
 
     /// <summary>The reference probe: present only when the compilation references <c>Elarion.Validation</c>.</summary>
     private const string ElarionValidationExtensionsMetadataName =
@@ -79,9 +76,9 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
         "Validation attributes are not enforced without Elarion.Validation",
         "Handler '{0}' has request type '{1}' carrying validation attributes, but the compilation does not "
         + "reference Elarion.Validation, so the constraints appear in exported schemas but are not enforced at "
-        + "run time; reference Elarion.Validation and call AddElarionValidation()",
+        + "run time; reference Elarion.Validation",
         "Elarion.Abstractions.Validation",
-        DiagnosticSeverity.Warning,
+        DiagnosticSeverity.Error,
         true);
 
     // Same id and title as ValidationNotEnforcedDescriptor: one rule, worded for a root that has no handler.
@@ -89,10 +86,9 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
         "ELVAL002",
         "Validation attributes are not enforced without Elarion.Validation",
         "Validation root '{0}' carries validation attributes, but the compilation does not reference "
-        + "Elarion.Validation, so no validation metadata is generated for it; reference Elarion.Validation and call "
-        + "AddElarionValidation()",
+        + "Elarion.Validation, so no validation metadata is generated for it; reference Elarion.Validation",
         "Elarion.Abstractions.Validation",
-        DiagnosticSeverity.Warning,
+        DiagnosticSeverity.Error,
         true);
 
     private static readonly DiagnosticDescriptor RootOutsideModulesDescriptor = new(
@@ -183,7 +179,7 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Roots);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         // Stage two combines the compilation deliberately: a request type's validatable graph spans files
         // (property types and their attributes live anywhere), so the walk must re-derive on compilation

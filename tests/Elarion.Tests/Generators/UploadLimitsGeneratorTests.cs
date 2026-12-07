@@ -22,7 +22,6 @@ public sealed class UploadLimitsGeneratorTests {
         using Elarion.Abstractions;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     private const string HandlerFile = "Sample_App_ImportStatement.g.cs";

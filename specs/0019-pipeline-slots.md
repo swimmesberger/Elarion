@@ -79,8 +79,8 @@ decorator.
 
 ### Mistakes are reported at build time (P2)
 
-- Given a host-wide decorator in an assembly without `[assembly: GenerateModuleBootstrapper]`, when it is built, then
-  `ELPIPE007` is reported.
+- Given a host-wide decorator in an assembly that gets no bootstrapper (no executable, a test project, or
+  `ElarionBootstrapper=false`; spec 0025), when it is built, then `ELPIPE007` is reported.
 - Given a host-wide decorator with a generic constraint, when it is built, then `ELPIPE006` is reported and the
   decorator wraps nothing.
 - Given a `[HandlerDecorator]` class that is abstract, has other than two type parameters, does not implement

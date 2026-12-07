@@ -1,0 +1,52 @@
+namespace Elarion.Abstractions.Hosting;
+
+/// <summary>
+/// A capability a handler declares or the framework attaches to it, and that a provider must register (ADR-0152). The
+/// generated registration of a module records each capability its handlers use; the composition entry calls the
+/// default registration of the packages the host references, and the host refuses to start when a used capability
+/// has no provider.
+/// </summary>
+public enum ElarionCapability {
+    /// <summary>A request carries validation attributes: an <c>IRequestValidator</c> (Elarion.Validation).</summary>
+    Validation,
+
+    /// <summary>A handler is <c>[Cacheable]</c> or invalidates a cache: an <c>IHandlerCache</c> (Elarion.Caching).</summary>
+    Caching,
+
+    /// <summary>A handler is <c>[Resilient]</c>: an <c>IResiliencePipelineRunner</c> (Elarion.Resilience).</summary>
+    Resilience,
+
+    /// <summary>A handler is <c>[Idempotent]</c> or an inbox consumer: an <c>IIdempotencyStore</c>.</summary>
+    Idempotency,
+
+    /// <summary>A handler is <c>[Auditable]</c>: an <c>IAuditTrail</c> (Elarion.Auditing.PostgreSql).</summary>
+    Auditing,
+
+    /// <summary>A handler is behind a <c>[FeatureGate]</c>: an <c>IFeatureFlagService</c>.</summary>
+    FeatureFlags,
+
+    /// <summary>A command runs in a transaction: an <c>IUnitOfWork</c>, which the named database provides.</summary>
+    Transactions,
+
+    /// <summary>A module declares a scheduled job: the scheduler.</summary>
+    Scheduling,
+
+    /// <summary>A module has an operation on the JSON-RPC transport: the <c>/rpc</c> endpoint of a web host.</summary>
+    JsonRpc
+}
+
+/// <summary>
+/// One use of a capability, recorded by the generated registration of a module while it composes: the capability,
+/// the module and the handler that uses it. The composition entry reads them to call the package defaults and to say,
+/// at start, which handler has no provider.
+/// </summary>
+public sealed record ElarionCapabilityUse {
+    /// <summary>The capability used.</summary>
+    public required ElarionCapability Capability { get; init; }
+
+    /// <summary>The module the handler belongs to.</summary>
+    public required string Module { get; init; }
+
+    /// <summary>The handler's class name.</summary>
+    public required string Handler { get; init; }
+}

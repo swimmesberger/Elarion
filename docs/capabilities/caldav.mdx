@@ -280,7 +280,7 @@ objects as written, a counter, and a journal of changes:
 Register the store on the host's PostgreSQL database; the host runs the migration plan:
 
 ```csharp
-builder.Services.AddElarionPostgreSql(connectionString);   // the SQL session, with or without EF Core contexts on it
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the SQL session, with or without EF Core contexts on it
 builder.Services.AddElarionMigrations();
 builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));
 ```

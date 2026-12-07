@@ -4,7 +4,7 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// The one shape of a host-authored registration method whose body a generator fills in
-/// (<c>[GenerateContractSetRegistration]</c>, <c>[GenerateKernelServiceRegistration]</c>):
+/// (<c>[GenerateContractSetRegistration]</c>):
 /// <c>static partial IServiceCollection Name(this IServiceCollection services)</c> on a non-generic static partial
 /// class, without a hand-written implementation part.
 /// </summary>

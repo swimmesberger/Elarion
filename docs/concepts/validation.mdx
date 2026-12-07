@@ -208,10 +208,11 @@ Keywords stay last-wins: a later attribute without a message for the same keywor
 
 ## Enforcement
 
-Reference the opt-in **`Elarion.Validation`** package and register it once in the host:
+Reference the opt-in **`Elarion.Validation`** package; the host's `builder.AddElarion(…)` registers it, with no call
+of its own. A host that sets an option calls the registration once more, and the extra configuration applies:
 
 ```csharp title="src/Billing.Api/Program.cs"
-builder.Services.AddElarionValidation();
+builder.Services.AddElarionValidation(o => o.MaxDepth = 16);
 ```
 
 `AddElarionValidation([configure])` wires the `Microsoft.Extensions.Validation`-backed default behind
@@ -396,7 +397,7 @@ Nothing pretends a uniqueness check can run in a browser; the contract simply gu
 | Id | Severity | Meaning |
 | --- | --- | --- |
 | `ELVAL001` | Error | A handler's request carries validation attributes but the response type cannot represent failure (no `IResultFailureFactory<T>`, i.e. not `Result<T>`/`Result`) — the decorator could not short-circuit and would be silently skipped. Mirrors `ELAUTH001`. |
-| `ELVAL002` | Warning | A request or a `[ValidationRoot]` type carries validation attributes but the compilation does not reference `Elarion.Validation` — the constraints are documented in every schema but **unenforced** at runtime. Reference the package and call `AddElarionValidation()`, or remove the attributes; the gap must be a visible choice, never a silent one. |
+| `ELVAL002` | Error | A request or a `[ValidationRoot]` type carries validation attributes but the compilation does not reference `Elarion.Validation` — the constraints would be documented in every schema but **unenforced** at runtime. Reference the package, or remove the attributes; a declared capability is never skipped silently. |
 | `ELVAL003` | Warning | (.NET 11) The request graph has an `AsyncValidationAttribute` or an `IAsyncValidatableObject`. It is enforced, but it runs in the validation decorator **before the transaction**, so a database or service lookup there is a time-of-check/time-of-use race. Move the check into the handler and return `AppError.Validation`/`AppError.Conflict`, or suppress the warning when the check reads no shared state. |
 | `ELVAL004` | Error | A `[ValidationRoot]` type carries validation attributes but lies outside the namespace of every module, so no module registers its metadata. Move it into the namespace of the module that validates it. |
 

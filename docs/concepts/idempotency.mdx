@@ -228,18 +228,17 @@ Core ships an in-memory store for dev/test; the durable, atomic guarantee comes 
 so it works the same in a host with an EF Core context and in a host without one:
 
 ```csharp
-// The database registers the SQL session, the unit of work; an EF Core context is optional and enlists in it.
-builder.Services.AddElarionPostgreSql(connectionString);
-builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
-
 // The migration plan creates the keys table, before the purge worker starts.
 builder.Services.AddElarionMigrations();
 
-// Register the durable store and the retention purge worker.
-builder.Services.AddElarionPostgreSqlIdempotency();
-
-// Or tune the purge worker's cadence:
+// Optional: tune the purge worker's cadence. Before AddElarion, because the first registration's options hold.
 builder.Services.AddElarionPostgreSqlIdempotency(o => o.PollingInterval = TimeSpan.FromMinutes(30));
+
+// The database registers the SQL session, the unit of work; an EF Core context is optional and enlists in it. With
+// Elarion.Idempotency.PostgreSql referenced, this also registers the durable store and the retention purge worker.
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
 
 // Capture the HTTP header into the request scope (after authentication).
 app.UseElarionIdempotencyKey();
@@ -252,8 +251,8 @@ The `elarion_idempotency_keys` table is version 1 of the store's own
 writes, whether the handler wrote through the session or through the context.
 
 <Callout type="warn">
-  **Moving from `Elarion.Idempotency.EntityFrameworkCore`.** Replace
-  `AddElarionIdempotencyEntityFrameworkCore<TDbContext>()` with `AddElarionPostgreSqlIdempotency()`, remove
+  **Moving from `Elarion.Idempotency.EntityFrameworkCore`.** Remove
+  `AddElarionIdempotencyEntityFrameworkCore<TDbContext>()` and reference `Elarion.Idempotency.PostgreSql`, remove
   `[GenerateElarionIdempotencyKeys]` or `modelBuilder.ApplyElarionIdempotencyKeys()` from your context, add
   `AddElarionMigrations()`, and delete the `DropTable` of `elarion_idempotency_keys` from the next EF migration. The
   stream takes the existing table and its keys over at the next start. A table with another name, schema or
@@ -284,11 +283,11 @@ Three properties of that shared unit of work, the scope's SQL session, are worth
   completed command (or leave its idempotency key claimable again).
 
 <Callout type="warn">
-The core in-memory `IIdempotencyStore` and the no-op `IUnitOfWork` (registered by `AddElarionIdempotency` alone)
-are for single-process dev/test only — they are non-durable, non-cross-node, and non-transactional, and each logs
-a one-time warning on first use. Register
-`AddElarionPostgreSql` (the SQL session, the unit of work) and `AddElarionPostgreSqlIdempotency` (the durable store)
-for the production guarantees.
+The core in-memory `IIdempotencyStore` and the no-op `IUnitOfWork` are for single-process dev/test only — they are
+non-durable, non-cross-node, and non-transactional, and each logs a one-time warning on first use. Only
+`UseInMemory()` registers them; nothing registers them as a side effect, and a host with an `[Idempotent]` handler
+and no store refuses to start. Name PostgreSQL with `UsePostgreSql` (the SQL session, the unit of work) and reference
+`Elarion.Idempotency.PostgreSql` (the durable store) for the production guarantees.
 </Callout>
 
 ## The inbox: the same mechanism for event consumers

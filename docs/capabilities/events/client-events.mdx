@@ -65,8 +65,7 @@ renames cannot break deployed frontends.
 
 ## 2. Register the topic
 
-Under `[assembly: UseElarion]` (or the standalone `[assembly: GenerateClientEventTopics]`), registration is
-**generated**: every `IClientEvent` contract under an `[AppModule]` becomes a topic named `{module}.{name}`
+Registration is **generated**, in every assembly that references Elarion: every `IClientEvent` contract under an `[AppModule]` becomes a topic named `{module}.{name}`
 — both parts camel-cased, a trailing `Event` suffix stripped, so `InvoiceChanged` in the Invoicing module is
 `"invoicing.invoiceChanged"`. Attributes on the contract become subscribe-time requirements, and
 `[ClientEvent("…")]` pins the full wire name across a type rename:

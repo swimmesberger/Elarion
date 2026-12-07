@@ -95,7 +95,7 @@ public static partial class ReportsModule {
 }
 ```
 
-The host still maps all module-owned routes through `MapElarionEndpoints`, and it calls
+The host still maps all module-owned routes through `app.MapElarion()`, and its `builder.AddElarion(…)` calls
 `AddElarionHttpJson()` so minimal APIs use the same canonical, source-generated JSON resolver chain as
 the rest of Elarion. The module's generated JSON metadata covers the item type, as it covers a handler's
 response.

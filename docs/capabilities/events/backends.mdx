@@ -59,7 +59,7 @@ pump, and the two interceptors, sharing the same `EventSubscriptionRegistry`.
 
 <Callout type="warn">
   The interceptors are resolved per scope by the context's options, so the in-memory integration tier needs an EF
-  Core context registered with `AddElarionDbContext` (or `AddDbContext`); on the session they observe the session's
+  Core context registered with `UseDbContext` (or `AddDbContext`); on the session they observe the session's
   commit through the context. Events flushed but not yet delivered when the process exits are
   **lost** — reach for the outbox when that is unacceptable.
 </Callout>
@@ -76,24 +76,29 @@ descriptors are registered separately. The outbox keeps its table on **PostgreSQ
 
 <Step>
 
-**Register the database and the migration plan.** The outbox's table, `elarion_outbox_messages`, is a step of the
-outbox's own [migration stream](/docs/capabilities/migrations#module-migration-streams), `Elarion.Outbox`, which the host's
-migration plan applies at start. Register the plan before the outbox, so the hosted migration service applies it
-before the delivery worker starts:
+**Reference the package, name the database, and register the migration plan.** With `Elarion.Messaging.Outbox`
+referenced and a SQL database named, `builder.AddElarion(…)` registers the outbox. Its table, `elarion_outbox_messages`,
+is a step of the outbox's own [migration stream](/docs/capabilities/migrations#module-migration-streams),
+`Elarion.Outbox`, which the host's migration plan applies at start. Register the plan before `AddElarion`, so the
+hosted migration service applies it before the delivery worker starts:
 
 ```csharp title="Program.cs"
-builder.Services.AddElarionPostgreSql(connectionString);
-builder.Services.AddElarionDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection)); // EF hosts only
 builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection))); // EF hosts only
 ```
 
-The `DbContext` maps nothing of the outbox: no attribute, no `OnModelCreating` call.
+The `DbContext` maps nothing of the outbox: no attribute, no `OnModelCreating` call. Integration-event consumers use
+the [inbox](/docs/capabilities/events/consuming-events#handling-duplicates) by default, whose keys live in the
+idempotency store: reference `Elarion.Idempotency.PostgreSql` too, or the host refuses to start and says so.
 
 </Step>
 
 <Step>
 
-**Register the tier** in the host:
+**Set its options**, when the defaults do not fit, by calling the package's own registration **before**
+`builder.AddElarion(…)`; the first registration's options are the ones that hold:
 
 ```csharp title="Program.cs"
 builder.Services.AddElarionOutbox(o => {
@@ -119,17 +124,15 @@ domain plane's sake.
 
 <Step>
 
-**Register the domain plane and the consumers.** The domain plane is always in-memory and inline — wire it
-on its own so only the outbox delivers Plane B:
+**The domain plane and the consumers.** The domain plane is always in-memory and inline, wired on its own so only
+the outbox delivers Plane B:
 
 ```csharp title="Program.cs"
-builder.Services.AddElarionDomainEventBus(); // domain plane + registry
-builder.Services.AddElarionOutbox();         // integration plane (durable)
+builder.Services.AddElarionDomainEventBus(); // domain plane + registry; the outbox is the integration plane
 ```
 
-Consumer **descriptors** are registered separately — automatically and feature-gated when you use
-`[GenerateModuleBootstrapper]` (see [Module gating](/docs/capabilities/events#module-gating)), or
-explicitly via each module's generated `Add{Module}EventConsumers()`. If you only publish integration events you
+Consumer **descriptors** are registered by `builder.AddElarion(…)`, per module and feature-gated (see
+[Module gating](/docs/capabilities/events#module-gating)). If you only publish integration events you
 don't need the in-memory tier at all — the outbox and the consumer descriptors are enough. Publishing
 requires the descriptors because it resolves consumers into target groups before persistence.
 
@@ -154,8 +157,9 @@ requires the descriptors because it resolves consumers into target groups before
 
 <Callout type="warn">
   **Moving from the EF Core outbox.** `UseElarionOutbox()`, `[GenerateElarionOutbox]` and
-  `AddElarionOutbox<TDbContext>()` are gone. Remove the attribute or the call from your context, call
-  `AddElarionOutbox()` and `AddElarionMigrations()`, and, if you keep EF migrations, delete the `DropTable` of
+  `AddElarionOutbox<TDbContext>()` are gone. Remove the attribute or the call from your context, reference the
+  outbox package, name the database in `builder.AddElarion(…)`, call `AddElarionMigrations()`, and, if you keep EF
+  migrations, delete the `DropTable` of
   `elarion_outbox_messages` (and its index drops) from the next migration EF scaffolds. At the next start the
   outbox's stream takes the existing table and its rows over (`CREATE TABLE IF NOT EXISTS`). A table you had renamed,
   moved to another schema or created with PascalCase names (`snakeCase: false`) must be renamed to
@@ -176,8 +180,8 @@ transaction; the worker then finalizes the target group — a separate lease-gua
 worker's connection. A crash between a consumer's commit and group finalize can redeliver consumers in
 that group. The **built-in inbox** absorbs the
 remaining at-least-once window for handler-form consumers by default — each consumer claims
-the message id inside its own transaction, so a redelivery is acknowledged instead of re-run (pair with
-`AddElarionPostgreSqlIdempotency` so claims survive restarts) — see
+the message id inside its own transaction, so a redelivery is acknowledged instead of re-run (its claims live in
+the store of `Elarion.Idempotency.PostgreSql`, so they survive restarts) — see
 [Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates).
 
 **The common path stays one row.** When an event has no role-routed consumer, publish does not enumerate
@@ -210,7 +214,7 @@ stores target roles and, for role-routed events, stable consumer ids. `RunDelive
 available for a fixed publish-only process, but it disables claiming only; it does not remove the catalog requirement:
 
 ```csharp title="Program.cs (web node)"
-builder.Services.AddElarionOutbox(o =>
+builder.Services.AddElarionOutbox(o =>   // before builder.AddElarion(…)
     o.RunDeliveryWorker = builder.Configuration.GetValue("Outbox:RunDeliveryWorker", true));
 ```
 

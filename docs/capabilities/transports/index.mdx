@@ -80,7 +80,7 @@ They are not exclusive. A handler can be a REST endpoint, a JSON-RPC method, and
 
 ## Wiring
 
-HTTP, JSON-RPC, and MCP are **module-scoped and feature-flag-gated** when a host opts into
-`[GenerateModuleBootstrapper]`: a disabled module disappears from every transport at once. See
+HTTP, JSON-RPC, and MCP are **module-scoped and gated by the module switch** in every composed host: a disabled
+module disappears from every transport at once. `app.MapElarion()` maps all three. See
 [Hosting & composition](/docs/capabilities/hosting) for how the generated bootstrapper maps each
 transport into the host.

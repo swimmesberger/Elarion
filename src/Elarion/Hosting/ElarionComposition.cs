@@ -1,0 +1,130 @@
+using Elarion.Abstractions.Auditing;
+using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Caching;
+using Elarion.Abstractions.Features;
+using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Idempotency;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Resilience;
+using Elarion.Abstractions.Validation;
+using Elarion.Authorization;
+using Elarion.Diagnostics;
+using Elarion.Identity;
+using Elarion.Idempotency;
+using Elarion.Pipeline;
+using Elarion.Scheduling;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Elarion.Hosting;
+
+/// <summary>
+/// The composition entry (ADR-0152). The host's generated <c>AddElarion</c> calls <see cref="Compose"/>: the host's
+/// choices first, then the generated composition of every module, kernel service and package default, then the
+/// framework's own defaults, and last the start check, which refuses to start a host with a gap before any other
+/// hosted service touches infrastructure.
+/// </summary>
+/// <remarks>Called by generated code; an application calls <c>builder.AddElarion(…)</c>.</remarks>
+public static class ElarionComposition {
+    /// <summary>
+    /// Composes the host: runs <paramref name="configure"/> (the host's <c>Use…</c> calls), then
+    /// <paramref name="compose"/> (the generated composition), then the framework defaults, and registers the start
+    /// check. A host composes once; a second call throws.
+    /// </summary>
+    /// <param name="builder">The host's application builder.</param>
+    /// <param name="configure">The host's choices: its database, and the options of the packages it uses.</param>
+    /// <param name="compose">The generated composition of the host's bootstrapper.</param>
+    /// <param name="buildProvider">
+    /// Builds the host's default service provider, validating it when the flag is set: the generated entry passes the
+    /// container's own, which the host references and Elarion core does not.
+    /// </param>
+    /// <returns>The composition's builder.</returns>
+    public static IElarionBuilder Compose(
+        IHostApplicationBuilder builder,
+        Action<IElarionBuilder>? configure,
+        Action<IElarionBuilder> compose,
+        Func<IServiceCollection, bool, IServiceProvider> buildProvider) {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(compose);
+        ArgumentNullException.ThrowIfNull(buildProvider);
+
+        if (builder.Services.Any(static descriptor => descriptor.ServiceType == typeof(ElarionStartCheck)))
+            throw new InvalidOperationException("AddElarion composes the host once; it was called twice.");
+
+        var elarion = new ElarionBuilder(builder.Services, builder.Configuration, builder.Environment);
+        configure?.Invoke(elarion);
+        compose(elarion);
+        AddFrameworkDefaults(elarion);
+        AddChecks(builder, elarion, buildProvider);
+        return elarion;
+    }
+
+    // The framework's own defaults, after the modules and packages: every TryAdd defers to what the host or a package
+    // registered first.
+    private static void AddFrameworkDefaults(ElarionBuilder elarion) {
+        var services = elarion.Services;
+        services.AddElarionHandlerSender();
+        services.AddElarionAfterCommit();
+        services.AddElarionErrorContractMonitor();
+        services.AddElarionClaimsCurrentUser();
+        services.AddElarionAuthorization();
+        services.AddElarionIdempotency();
+        services.TryAddTimeProvider();
+        if (elarion.Uses(ElarionCapability.Scheduling))
+            services.AddElarionScheduler(elarion.Configuration);
+    }
+
+    private static void TryAddTimeProvider(this IServiceCollection services) {
+        if (services.All(static descriptor => descriptor.ServiceType != typeof(TimeProvider)))
+            services.AddSingleton(TimeProvider.System);
+    }
+
+    // The checks every composition runs (ADR-0152): the provider factory refuses to build a provider for a composition
+    // with a gap (no database, a capability without its provider), and the start check, the first hosted service, refuses to start without the database's connection string or with
+    // a gap a package's check finds in the built provider.
+    private static void AddChecks(
+        IHostApplicationBuilder builder,
+        ElarionBuilder elarion,
+        Func<IServiceCollection, bool, IServiceProvider> buildProvider) {
+        var services = elarion.Services;
+        var database = elarion.Database;
+        var checks = elarion.StartChecks.ToArray();
+        builder.ConfigureContainer(
+            new ElarionServiceProviderFactory(database, elarion.Environment.IsDevelopment(), buildProvider));
+        // First, so it runs before every hosted service the host or a package registered, migrations included.
+        services.Insert(0, ServiceDescriptor.Singleton<IHostedService, ElarionStartCheck>(
+            sp => new ElarionStartCheck(sp, services, database, checks)));
+        services.AddSingleton<ElarionStartCheck>(static sp =>
+            sp.GetServices<IHostedService>().OfType<ElarionStartCheck>().First());
+    }
+
+    /// <summary>The service each capability needs, and what the host does when it is missing.</summary>
+    internal static (Type Service, string Remedy)? ProviderOf(ElarionCapability capability) {
+        return capability switch {
+            ElarionCapability.Validation => (typeof(IRequestValidator), "reference Elarion.Validation"),
+            ElarionCapability.Caching => (typeof(IHandlerCache),
+                "reference Elarion.Caching, or Elarion.Caching.PostgreSql"),
+            ElarionCapability.Resilience => (typeof(IResiliencePipelineRunner), "reference Elarion.Resilience"),
+            ElarionCapability.Idempotency => (typeof(IIdempotencyStore),
+                "reference Elarion.Idempotency.PostgreSql, or call UseInMemory()"),
+            ElarionCapability.Auditing => (typeof(IAuditTrail), "reference Elarion.Auditing.PostgreSql"),
+            ElarionCapability.FeatureFlags => (typeof(IFeatureFlagService), "declare the flag in a composed module"),
+            ElarionCapability.Transactions => (typeof(IUnitOfWork),
+                "name the database with UsePostgreSql, UseSqlite or UseInMemory"),
+            _ => null
+        };
+    }
+
+    internal static string Describe(ElarionCapability capability) {
+        return capability switch {
+            ElarionCapability.Validation => "validates its request",
+            ElarionCapability.Caching => "caches its results",
+            ElarionCapability.Resilience => "is [Resilient]",
+            ElarionCapability.Idempotency => "is idempotent",
+            ElarionCapability.Auditing => "is [Auditable]",
+            ElarionCapability.FeatureFlags => "is behind a feature gate",
+            ElarionCapability.Transactions => "runs in a transaction",
+            _ => "uses " + capability
+        };
+    }
+}

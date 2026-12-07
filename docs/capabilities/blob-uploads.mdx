@@ -60,9 +60,9 @@ after its TTL (see [temp-file flows](#streaming-downloads-and-temp-file-flows)).
 Register the PostgreSQL lifecycle and its background collector:
 
 ```csharp
-services.AddElarionPostgreSql(connectionString);    // the SQL session, the unit of work
-services.AddElarionMigrations();                    // creates the blob tables
-services.AddElarionPostgreSqlBlobLifecycle();       // store + lifecycle + GC sweeper
+builder.Services.AddElarionMigrations();                    // creates the blob tables
+builder.Services.AddElarionPostgreSqlBlobLifecycle();       // store + lifecycle + GC sweeper
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the SQL session, the unit of work
 ```
 
 The `state` and `expires_at` columns and the partial index over pending rows are part of the tables the store's
@@ -209,8 +209,8 @@ configured values — the route prefix, the container — reads `IOptions<BlobUp
 cancel and download endpoints carries `X-Content-Type-Options: nosniff`.
 
 <Callout type="warn">
-Both transports bake the current user's id into the upload, so the host must register an `ICurrentUser`
-(via `AddElarionCurrentUser` or the optional Identity integration) and opt the route group into
+Both transports bake the current user's id into the upload, so the host needs an authenticated `ICurrentUser`
+(the claims-based one `builder.AddElarion(…)` registers, or the optional Identity integration) and opts the route group into
 `.RequireAuthorization(...)`. Per-endpoint authorization is the host's job, as for all generated routes.
 </Callout>
 

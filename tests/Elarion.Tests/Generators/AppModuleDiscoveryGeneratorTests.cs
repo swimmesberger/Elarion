@@ -11,13 +11,7 @@ public sealed class AppModuleDiscoveryGeneratorTests {
     public void GenerateBootstrapper_GatesOnlySwitchableModules_AndOrdersByDerivedDependencies() {
         const string source =
             """
-            [assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
             [assembly: Elarion.Abstractions.Modules.SwitchableModules("AiAgent")]
-
-            namespace Elarion.AspNetCore {
-                [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                public sealed class GenerateModuleBootstrapperAttribute : System.Attribute;
-            }
 
             namespace Elarion.Abstractions.Modules {
                 [System.AttributeUsage(System.AttributeTargets.Class)]
@@ -92,15 +86,11 @@ public sealed class AppModuleDiscoveryGeneratorTests {
         var generated = GenerateModuleBootstrapperSource(source);
 
         generated.Should().Contain("global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints");
-        generated.Should().Contain("public static void AddElarion(");
         generated.Should().Contain("public static bool IsModuleEnabled(");
-        generated.Should().NotContain("public static partial void AddElarion(");
 
-        // The aggregate entry points are emitted as extension methods on their receiver (idiomatic host wiring:
-        // services.AddElarion(configuration), endpoints.MapElarionEndpoints(configuration),
-        // configuration.IsModuleEnabled(name)).
-        generated.Should().Contain(
-            "        this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services,");
+        // The generated half of the composition entry (ADR-0152): the host calls it through builder.AddElarion(…),
+        // so it is internal; IsModuleEnabled stays an extension method on the configuration.
+        generated.Should().Contain("    internal static void Compose(global::Elarion.Abstractions.Hosting.IElarionBuilder elarion)");
         generated.Should().Contain(
             "        this global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints,");
         generated.Should().Contain(
@@ -152,6 +142,89 @@ public sealed class AppModuleDiscoveryGeneratorTests {
         generated.Should().NotContain("GetAllJsonTypeInfoResolvers").And.NotContain("GetJsonTypeInfoResolver");
     }
 
+    private const string HostSource =
+        """
+        namespace Sample.Modules.Core {
+            [Elarion.Abstractions.Modules.AppModule("Core")]
+            public static partial class CoreModule;
+        }
+        """;
+
+    // Generation follows the reference (ADR-0152): an application assembly gets the bootstrapper and the composition
+    // entry; a library, a test project, ElarionBootstrapper=false and ElarionGeneration=false do not.
+    [Theory]
+    [InlineData(OutputKind.ConsoleApplication, null, null, null, true)]
+    [InlineData(OutputKind.WindowsApplication, null, null, null, true)]
+    [InlineData(OutputKind.DynamicallyLinkedLibrary, null, null, null, false)]
+    [InlineData(OutputKind.ConsoleApplication, "true", null, null, false)]
+    [InlineData(OutputKind.ConsoleApplication, null, "false", null, false)]
+    [InlineData(OutputKind.DynamicallyLinkedLibrary, null, "true", null, true)]
+    [InlineData(OutputKind.ConsoleApplication, "true", "true", null, true)]
+    [InlineData(OutputKind.ConsoleApplication, null, "true", "false", false)]
+    public void TheBootstrapper_IsEmittedInAnApplicationAssembly(
+        OutputKind outputKind, string? isTestProject, string? bootstrapper, string? generation, bool expected) {
+        var properties = new Dictionary<string, string>();
+        if (isTestProject is not null) properties["IsTestProject"] = isTestProject;
+        if (bootstrapper is not null) properties["ElarionBootstrapper"] = bootstrapper;
+        if (generation is not null) properties["ElarionGeneration"] = generation;
+
+        var files = GeneratedFiles(HostSource, outputKind, new RootNamespaceOptions("Sample", properties: properties));
+
+        files.Contains("ElarionBootstrapper.g.cs").Should().Be(expected);
+        files.Contains("ElarionEntry.g.cs").Should().Be(expected);
+    }
+
+    [Fact]
+    public void TheEntry_ComposesThroughTheBootstrapper_OnTheHostApplicationBuilder() {
+        var entry = GeneratedSource(HostSource, "ElarionEntry.g.cs");
+
+        entry.Should().Contain("namespace Microsoft.Extensions.Hosting;");
+        entry.Should().Contain("public static TBuilder AddElarion<TBuilder>(");
+        entry.Should().Contain("global::System.Action<global::Elarion.Abstractions.Hosting.IElarionBuilder>? configure = null)");
+        entry.Should().Contain("where TBuilder : global::Microsoft.Extensions.Hosting.IHostApplicationBuilder");
+        entry.Should().Contain("global::Elarion.Hosting.ElarionComposition.Compose(builder, configure, global::Sample.ElarionBootstrapper.Compose,");
+    }
+
+    [Fact]
+    public void TheComposition_CallsTheAssemblysServices_TheDispatcherOnce_AndThePackageDefaultsLast() {
+        var bootstrapper = GeneratedSource(HostSource, "ElarionBootstrapper.g.cs");
+
+        var services = bootstrapper.IndexOf("global::Sample.ElarionAssemblyServices.Register(services);", StringComparison.Ordinal);
+        var dispatcher = bootstrapper.IndexOf("AddSingleton<global::Elarion.Abstractions.Dispatch.HandlerDispatcher>(services, _ =>", StringComparison.Ordinal);
+        var defaults = bootstrapper.IndexOf("global::Elarion.Validation.ValidationPackageDefaults.Register(elarion);", StringComparison.Ordinal);
+        services.Should().BePositive();
+        dispatcher.Should().BeGreaterThan(services);
+        defaults.Should().BeGreaterThan(dispatcher, "a package default reads what the modules use, so it runs after them");
+    }
+
+    private static string GeneratedSource(string source, string fileName) {
+        var result = Run(source, OutputKind.DynamicallyLinkedLibrary, new RootNamespaceOptions("Sample", bootstrapperHost: true));
+        return result.GeneratedTrees
+            .Single(tree => string.Equals(Path.GetFileName(tree.FilePath), fileName, StringComparison.Ordinal))
+            .GetText()
+            .ToString();
+    }
+
+    private static HashSet<string> GeneratedFiles(string source, OutputKind outputKind, RootNamespaceOptions options) {
+        return Run(source, outputKind, options).GeneratedTrees
+            .Select(static tree => Path.GetFileName(tree.FilePath))
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    private static GeneratorDriverRunResult Run(string source, OutputKind outputKind, RootNamespaceOptions options) {
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var compilation = CSharpCompilation.Create(
+            "Sample",
+            [CSharpSyntaxTree.ParseText(source, parseOptions)],
+            CreateMetadataReferences(),
+            new CSharpCompilationOptions(outputKind));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new AppModuleDiscoveryGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator(), new ModuleServiceRegistrationGenerator().AsSourceGenerator()],
+            parseOptions: parseOptions,
+            optionsProvider: options);
+        return driver.RunGenerators(compilation, TestContext.Current.CancellationToken).GetRunResult();
+    }
+
     private static string GenerateModuleBootstrapperSource(string source) {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions);
@@ -167,9 +240,9 @@ public sealed class AppModuleDiscoveryGeneratorTests {
 
         // The skeleton generator ships in the same assembly and emits each module's ConfigureDefaultServices
         // sibling that the bootstrapper invokes, so it runs alongside the host generator here.
-        var driver = CSharpGeneratorDriver
-            .Create(new AppModuleDiscoveryGenerator(), new ModuleDefaultServicesGenerator())
-            .WithUpdatedParseOptions(parseOptions);
+        GeneratorDriver driver = CSharpGeneratorDriver
+            .Create([new AppModuleDiscoveryGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator(), new ModuleServiceRegistrationGenerator().AsSourceGenerator()],
+                parseOptions: parseOptions, optionsProvider: RootNamespaceOptions.Host);
         driver = driver.RunGeneratorsAndUpdateCompilation(
             compilation,
             out var outputCompilation,

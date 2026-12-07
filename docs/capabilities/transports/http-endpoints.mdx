@@ -105,7 +105,7 @@ endpoints.MapGet("reports/{reportId}/export", static (Guid reportId) =>
     }));
 ```
 
-The request stream still uses canonical source-generated JSON after `AddElarionHttpJson()`, but it is not an
+The request stream still uses canonical source-generated JSON, but it is not an
 OpenAPI/JSON-RPC/MCP operation. Read [request-driven server streaming](/docs/capabilities/transports/server-streaming)
 for the choice between this cold per-request shape, client events, and actor-owned ordered streams, plus its
 scope and failure semantics.
@@ -114,29 +114,31 @@ scope and failure semantics.
 
 `[HttpEndpoint]` handlers are mapped through the generated module bootstrapper, so they are
 **feature-flag-gated** like everything else a module owns ([modules are the single hosting path](/docs/capabilities/hosting)).
-`MapElarionEndpoints` calls each enabled module's `MapEndpoints` hook and its generated `Map{Module}Http`
+`app.MapElarion()` calls each enabled module's `MapEndpoints` hook and its generated `Map{Module}Http`
 method; a module disabled with `Modules:{Name}:Enabled = false` drops its routes:
 
 ```csharp
-[assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
-
 // Program.cs
-builder.Services.AddElarionHttpJson();   // canonical JSON + RFC 7807 responses (see below)
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // also aligns the HTTP JSON (see below)
 var app = builder.Build();
 
-app.MapElarionEndpoints(app.Configuration);   // module routes, gated per module
+app.UseAuthentication();
+app.UseElarion();
+app.UseAuthorization();
+app.MapElarion();   // module routes, gated per module, and the other Elarion routes
 ```
 
-`MapElarionEndpoints` maps everything inside one prefix-less route group and returns it, so a host attaches a
+`MapElarion` maps everything inside one prefix-less route group and returns it, so a host attaches a
 convention to every Elarion endpoint at once:
 
 ```csharp
 // Deny by default: every route this maps requires a signed-in user unless its handler is [AllowAnonymous].
-app.MapElarionEndpoints(app.Configuration).RequireAuthorization();
+app.MapElarion().RequireAuthorization();
 ```
 
-The group holds module `MapEndpoints` hooks and generated `[HttpEndpoint]` routes. `MapElarionJsonRpc` and
-`MapElarionMcp` map their own endpoints; give them the same convention where the host wants it.
+The group holds module `MapEndpoints` hooks and generated `[HttpEndpoint]` routes, and also `/rpc`, `/mcp` and the
+OpenAPI document when the host serves them, and `/session`; the session and the OpenAPI document stay anonymous.
+See [Hosting](/docs/capabilities/hosting#the-request-pipeline).
 
 The generated registration is a concrete, per-handler `RequestDelegate` whose binding code the generator
 emits at compile time (ADR-0071): no open generics, no reflection, and no dependency on ASP.NET Core's
@@ -158,12 +160,8 @@ The `[HttpEndpoint]` transport serializes **both directions** — request-body b
 and the success value (`ElarionHttpResults` uses `TypedResults.Ok`) — through ASP.NET's global
 `Microsoft.AspNetCore.Http.Json` options, which Elarion otherwise leaves at their defaults. With
 `JsonSerializerIsReflectionEnabledByDefault=false` (the AOT-friendly default) those options have no resolver for
-your DTOs, so (de)serialization fails. Call `AddElarionHttpJson()` once to fix it:
-
-```csharp
-builder.Services.AddElarion(builder.Configuration);   // contributes the modules' JSON metadata
-builder.Services.AddElarionHttpJson();                // aligns ASP.NET's HTTP JSON options with the canonical config
-```
+your DTOs, so (de)serialization fails. `AddElarionHttpJson()` fixes it, and `builder.AddElarion(…)` calls it in every
+host that references `Elarion.AspNetCore`, after contributing the modules' JSON metadata.
 
 It mirrors the canonical naming knobs and source-generated resolver chain onto the HTTP JSON options, so requests,
 responses (and your host's own minimal-API endpoints) resolve through the same contexts every transport uses — and
@@ -177,14 +175,10 @@ It also calls ASP.NET's `AddProblemDetails()` for you: the RFC 7807 **error** le
 reflection off while the success legs work. A host that wants `CustomizeProblemDetails` just calls
 `AddProblemDetails(configure)` itself; the two registrations compose in either order.
 
-<Callout type="info">
-`AddElarionOpenApi()` already calls `AddElarionHttpJson()`, so a host that adds
-[OpenAPI](/docs/capabilities/transports/openapi) does not need a separate call.
-</Callout>
 
 ### Per-module authorization and route conventions
 
-`MapElarionEndpoints` maps every enabled module's routes into the same route group, leaving authentication
+`MapElarion` maps every enabled module's routes into the same route group, leaving authentication
 and authorization to the host's middleware, global policies, and the conventions it adds to the returned group.
 There are no per-module URL prefixes by
 default — each `[HttpEndpoint("...")]` carries its own complete route template, so modules share a flat
@@ -193,7 +187,7 @@ URL space and any module can declare a route under any path (the generator only 
 
 When a module needs its own authorization policy or route conventions, that is a **module concern**: the
 module declares an optional `ConfigureEndpointGroup` hook that returns the builder its generated routes
-(and its `MapEndpoints` hook) are mapped onto. The host keeps calling `MapElarionEndpoints` once; the module
+(and its `MapEndpoints` hook) are mapped onto. The host keeps calling `MapElarion` once; the module
 owns its group:
 
 ```csharp
@@ -280,7 +274,7 @@ A request that fails to bind never reaches the handler: malformed or missing val
 and a body with the wrong content type is rejected with `415`. The request DTO needs source-generated
 JSON metadata, as under JSON-RPC, since reflection-based JSON is off by default: the module's generated
 metadata covers it, or a module context for a shape the generator does not describe. Body binding reads
-the minimal-API `Http.Json` options, so `AddElarionHttpJson()` puts it on the canonical resolver chain.
+the minimal-API `Http.Json` options, which `builder.AddElarion(…)` puts on the canonical resolver chain.
 
 ### Customizing binding
 

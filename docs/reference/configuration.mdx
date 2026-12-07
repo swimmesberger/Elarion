@@ -24,9 +24,24 @@ A module the host names in `[assembly: SwitchableModules]` is enabled by default
 
 See [Modules](/docs/concepts/modules).
 
+## Build properties
+
+MSBuild properties the `Elarion` package makes visible to its generator (`buildTransitive/Elarion.targets`), set in a
+project's `.csproj`:
+
+| Property | Default | Effect |
+| --- | --- | --- |
+| `ElarionGeneration` | on | `false`: the assembly references Elarion for its types only, and nothing is generated in it. |
+| `ElarionBootstrapper` | unset: an executable (output type `Exe` or `WinExe`) that is not a test project (`IsTestProject`) gets it | `true`: the assembly gets the bootstrapper and the `AddElarion` entry, for example a test project or a tool that composes a host of its own. `false`: an executable that is no Elarion host does not. |
+
+Generation needs no assembly attribute: it runs in every assembly that references the `Elarion` package
+([ADR-0152](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0152-one-composition-entry-and-generation-on-reference.md)).
+A repository that references the generator as a project, not through the package, imports
+`src/Elarion/buildTransitive/Elarion.targets` itself. See [Source generation](/docs/concepts/source-generation).
+
 ## Scheduler
 
-Read by `AddElarionScheduler(IConfiguration)`:
+Read by the scheduler, which `builder.AddElarion(…)` registers when a composed module has a scheduled job:
 
 ```json
 {
@@ -318,7 +333,7 @@ See [Proxy identity](/docs/capabilities/proxy-identity).
 
 ## Current user (options, not config)
 
-`AddElarionCurrentUser(options => …)` configures claim mapping in code rather than `appsettings`:
+`UseCurrentUser(options => …)` in `builder.AddElarion(…)` configures claim mapping in code rather than `appsettings`:
 
 | Option | Default |
 | --- | --- |
@@ -331,10 +346,13 @@ See [Current user](/docs/capabilities/current-user).
 
 ## Authorization messages (options, not config)
 
-`AddElarionAuthorization(o => …)` registers `AuthorizationOptions` as a plain singleton; configure it in code:
+`UseAuthorization(o => …)` in `builder.AddElarion(…)` registers `AuthorizationOptions`, the grants included, as a
+plain singleton; configure it in code:
 
 ```csharp
-builder.Services.AddElarionAuthorization(o => o.ResourceNotFoundMessage = "Not found.");
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseAuthorization(o => o.ResourceNotFoundMessage = "Not found."));
 ```
 
 
@@ -351,7 +369,8 @@ See [Authorization](/docs/concepts/authorization) and
 ## Idempotency purge (options, not config)
 
 `AddElarionPostgreSqlIdempotency(configure => …)` (from `Elarion.Idempotency.PostgreSql`) takes an optional
-`Action<IdempotencyPurgeOptions>` configured in code rather than `appsettings`. It tunes the background
+`Action<IdempotencyPurgeOptions>` configured in code rather than `appsettings`. `builder.AddElarion(…)` registers the
+store without options; to set them, call this **before** `AddElarion`, because the first registration's options hold. It tunes the background
 `IdempotencyKeyPurgeService` that reclaims expired keys:
 
 | Option | Default |
@@ -366,7 +385,8 @@ See [Idempotency](/docs/concepts/idempotency).
 ## Outbox (options, not config)
 
 `AddElarionOutbox(configure => …)` (from `Elarion.Messaging.Outbox`) takes an optional
-`Action<OutboxOptions>` configured in code rather than `appsettings`. It tunes the durable integration-event
+`Action<OutboxOptions>` configured in code rather than `appsettings`. `builder.AddElarion(…)` registers the outbox
+without options; to set them, call this **before** `AddElarion`, because the first registration's options hold. It tunes the durable integration-event
 tier and its background delivery worker:
 
 | Option | Default |
@@ -435,10 +455,11 @@ See [Unexpected errors](/docs/concepts/results-and-errors#unexpected-errors).
 `IRequestValidator` over `Microsoft.Extensions.Validation` and takes an optional
 `Action<ValidationOptions>` configured in code rather than `appsettings`. It also calls
 `AddElarionJson()`; the generated per-module validation resolvers register themselves through each
-module's `ConfigureDefaultServices`, so most hosts pass nothing:
+module's `ConfigureDefaultServices`. `builder.AddElarion(…)` calls it whenever the package is referenced, so most
+hosts never do; a host that sets an option calls it once more, and the extra configuration applies:
 
 ```csharp
-builder.Services.AddElarionValidation();
+builder.Services.AddElarionValidation(o => o.MaxDepth = 16);
 ```
 
 | Option | Default |

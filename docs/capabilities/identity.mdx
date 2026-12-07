@@ -27,10 +27,11 @@ web-framework dependency. In a single-project host, reference both.
 ## Wiring
 
 ```csharp
-// Program.cs
+// Program.cs — before AddElarion, so its claim mapping and authorization options are the ones that hold.
 builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, AppDbContext>();
-builder.Services.AddElarionPostgreSql(connectionString);
-builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
 ```
 
 `AddElarionIdentity<TUser, TRole, TDbContext>`:
@@ -40,7 +41,7 @@ builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsq
 - registers the transport-neutral authorizer via `AddElarionAuthorization`, so handler `[Require*]` attributes are enforced.
 
 Cookie/authentication policy (`ConfigureApplicationCookie`, login endpoints, `UseAuthentication`,
-`UseElarionCurrentUser`) stays the host's job — the package wires Identity and authorization, not your sign-in UX.
+`UseElarion`) stays the host's job — the package wires Identity and authorization, not your sign-in UX.
 
 ## The context composes Identity
 

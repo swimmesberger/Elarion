@@ -14,7 +14,6 @@ public sealed class PermissionCatalogGeneratorTests {
         using Elarion.Abstractions.Authorization;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     private const string AppSource = Preamble +
@@ -123,7 +122,7 @@ public sealed class PermissionCatalogGeneratorTests {
     }
 
     [Fact]
-    public void EmitsNothingWithoutTrigger() {
+    public void EmitsTheCatalogWithoutATrigger() {
         const string source =
             """
             using Elarion.Abstractions.Authorization;
@@ -140,9 +139,8 @@ public sealed class PermissionCatalogGeneratorTests {
 
         var trees = RunForTrees(source);
 
-        trees.Should().NotContain(tree =>
-            tree.FilePath.EndsWith("PermissionCatalogExtensions.g.cs", StringComparison.Ordinal));
-        trees.Should().NotContain(tree => tree.FilePath.EndsWith("ElarionPermissions.g.cs", StringComparison.Ordinal));
+        // Generation is on wherever the generator runs (ADR-0152).
+        trees.Should().Contain(tree => tree.FilePath.EndsWith("ElarionPermissions.g.cs", StringComparison.Ordinal));
     }
 
     [Fact]

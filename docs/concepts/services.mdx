@@ -29,12 +29,11 @@ module can inject `IClientNumberGenerator`.
 
 ## How registration is wired
 
-`ModuleServiceRegistrationGenerator` runs when `[assembly: UseElarion]` or
-`[assembly: GenerateModuleServices]` is present. It emits a per-service registration helper and an
+`ModuleServiceRegistrationGenerator` runs in every assembly that references Elarion. It emits a per-service registration helper and an
 aggregating `Add{Module}Services()` per module (longest-prefix namespace match places each service in
 its module). You never call these directly: the generator also contributes the `AddServices` filler
-to the module's generated `ConfigureDefaultServices(IServiceCollection)`, which the host bootstrapper
-invokes — gated by `IsModuleEnabled` — for every `[AppModule]`. So a `[Service]` in a disabled feature
+to the module's generated `ConfigureDefaultServices(IServiceCollection)`, which the host's
+`builder.AddElarion(…)` invokes — gated by `IsModuleEnabled` — for every `[AppModule]`. So a `[Service]` in a disabled feature
 module disappears alongside its handlers, jobs, and consumers.
 
 `ConfigureDefaultServices` aggregates all of a module's discovered registrations (handlers, services,
@@ -43,49 +42,35 @@ is reserved for the non-generated registrations only. See
 [Modules](/docs/concepts/modules) and [Source generation](/docs/concepts/source-generation).
 
 A service whose namespace falls under no `[AppModule]` is a **kernel service**: no module registers it.
-The host registers all of them with one generated method, described next.
+The host's composition registers all of them, described next.
 
 ## Kernel services
 
 A service two modules share cannot live in either of them: everything inside a module is module-internal
 ([`ELMOD002`](/docs/concepts/cross-module-communication)), so it lives under no module, in the shared kernel
-or next to a platform-capability port. Declare one `static partial` extension method in the assembly, and
-the generator fills in its body with every `[Service]` of the assembly that lies under no `[AppModule]`:
+or next to a platform-capability port. Mark it `[Service]` like any other; nothing else is needed:
 
-```csharp title="KernelServices.cs"
-using Elarion.Abstractions;
-using Microsoft.Extensions.DependencyInjection;
+```csharp title="MyApp.Infrastructure/Clock/SystemClock.cs"
+namespace MyApp.Infrastructure.Clock;   // under no [AppModule]
 
-namespace MyApp.Infrastructure;
-
-public static partial class KernelServices {
-    [GenerateKernelServiceRegistration]
-    public static partial IServiceCollection AddKernelServices(this IServiceCollection services);
-}
+[Service(Scope = ServiceScope.Singleton)]
+internal sealed class SystemClock(TimeProvider time) : IClock { /* … */ }
 ```
 
-```csharp title="Program.cs"
-builder.Services.AddKernelServices();
-```
+The generator emits one `public static partial class ElarionAssemblyServices` in the assembly's root namespace, whose
+`Register(IServiceCollection)` registers every kernel service of the assembly (and its
+[resilience policies](/docs/capabilities/resilience)), and announces it in the assembly's Elarion manifest. The host's
+`builder.AddElarion(…)` calls it for every referenced assembly and for its own
+([ADR-0152](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0152-one-composition-entry-and-generation-on-reference.md)).
 
 Each service is registered exactly as a module would register it: its scope, its contracts (explicit,
-inferred or `AsSelf`) and the hosted-service forwarder. A service inside a module is never part of this
-method, so nothing is registered twice. The method is **pulled** by the host, once, from its composition
-root: no bootstrapper calls it and no `Modules:{Name}:Enabled` switch gates it, because a kernel service
-belongs to no module that could be switched off.
+inferred or `AsSelf`) and the hosted-service forwarder. A service inside a module is never part of it, so nothing
+is registered twice. No `Modules:{Name}:Enabled` switch gates it, because a kernel service belongs to no module that
+could be switched off.
 
-- **Compilation-local.** The method registers the kernel services of its own assembly. Each assembly with
-  kernel services declares its own method, and the host calls each.
-- **One per assembly.** A second method is an error ([`ELSG023`](/docs/reference/diagnostics)) and is
-  implemented empty; a method of the wrong shape is [`ELSG022`](/docs/reference/diagnostics).
+- **Compilation-local.** Each assembly registers its own kernel services; the host reaches every referenced one.
 - **Only the registration.** A `[ConsumeEvent]` method, a scheduled job or an actor still needs a module;
   their own `… is not in any module` warnings stay.
-
-An assembly that has kernel services and no such method gets a warning for each of them
-([`ELSG021`](/docs/reference/diagnostics)): nothing would register them, and the first sign would be a
-failed resolution at run time. The generated per-service `Add{ServiceName}Service()` helpers are not a
-registration API of their own; when you register a kernel service by hand on purpose, suppress `ELSG021`
-for it.
 
 ## Contract resolution
 
@@ -211,7 +196,7 @@ When do you use which?
 - **`[Service]` inside a module** — feature-gated module services, *pushed* by the gated module
   bootstrapper. The registration lives and dies with the module.
 - **`[Service]` under no module** — [kernel services](#kernel-services), one service per contract shared by
-  modules, *pulled* by the host's `[GenerateKernelServiceRegistration]` method, never gated.
+  modules, registered by the host's composition from each assembly's `ElarionAssemblyServices`, never gated.
 - **Contract sets** — unconditional infrastructure seams, *pulled* by the host from its composition
   root, exactly once. Nothing gates the composition; the registry consuming
   `IEnumerable<TContract>` validates the set at startup and is free to fail loudly on an invalid

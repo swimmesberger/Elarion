@@ -15,7 +15,6 @@ public sealed class HandlerRegistrationGeneratorCacheTests {
         using Elarion.Abstractions;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
 
         namespace Sample.App {
             [AppModule("App")]

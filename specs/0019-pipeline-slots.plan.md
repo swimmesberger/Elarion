@@ -32,8 +32,8 @@ How [spec 0019](0019-pipeline-slots.md) is built. The decision and its rejected 
   their slot. `CompareWithinSlot` orders by host-wide first, `Order`, then full name.
 - Diagnostics of a declaration are reported once, by the unary generator. The bootstrapper and the stream generator
   skip an invalid declaration.
-- `isHost` is `[assembly: GenerateModuleBootstrapper]`, read by `AppModuleDiscoveryGenerator.HasBootstrapperTrigger`.
-  `[assembly: UseElarion]` alone does not make an assembly a host.
+- `isHost` is whether the assembly gets the bootstrapper: an executable that is no test project, with
+  `ElarionBootstrapper` overriding it (spec 0025, which replaced `[assembly: GenerateModuleBootstrapper]`).
 
 ## The generated pipeline
 

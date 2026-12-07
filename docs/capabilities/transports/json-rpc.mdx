@@ -78,9 +78,10 @@ choose surfaces via the `Transports` flag*, never registered separately per tran
 
 1. Application handlers declare `[Handler("module.action")]` (the operation name is optional — see
    [name inference](#marking-a-handler)).
-2. `AppModuleDiscoveryGenerator` (via `[GenerateModuleBootstrapper]`) emits the gated handler
-   registration map (`RegisterHandlers`).
-3. `AddElarionJsonRpc` registers the `JsonRpcDispatcher`, which reads the canonical
+2. `AppModuleDiscoveryGenerator` emits, in the host's bootstrapper, the gated handler registration map
+   (`RegisterHandlers`).
+3. `builder.AddElarion(…)` builds the one `HandlerDispatcher` from that map and, with `Elarion.AspNetCore` referenced,
+   registers the `JsonRpcDispatcher`, which reads the canonical
    [`IElarionJsonSerialization`](/docs/capabilities/serialization) options (the same serializer the whole
    app uses) and adapts the shared `HandlerDispatcher` registry to the JSON-RPC wire format.
 4. `JsonRpcSchemaExporter` (or the [build-time package](/docs/capabilities/transports/schema-generation)) exports

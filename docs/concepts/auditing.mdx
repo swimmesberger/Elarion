@@ -105,15 +105,17 @@ public sealed class UpdatePropertyHandler(AppDbContext db, IAuditScope audit)
 - **`audit.AddChange(…)`** — the write bypasses the change tracker (`ExecuteUpdate`/`ExecuteDelete`/raw SQL), so
   auto-capture can't see it; the handler records the change explicitly.
 
-Register the durable trail (`Elarion.Auditing.PostgreSql`) and, for `[Audited]` entities, change capture over your
-`DbContext` (`Elarion.Auditing.EntityFrameworkCore`):
+Reference the durable trail (`Elarion.Auditing.PostgreSql`) and, for `[Audited]` entities, register change capture
+over your `DbContext` (`Elarion.Auditing.EntityFrameworkCore`). When a composed module has an `[Auditable]` handler and
+the host names PostgreSQL, `builder.AddElarion(…)` registers the trail; a host with such a handler and no trail refuses
+to start:
 
 ```csharp
-builder.Services.AddElarionPostgreSql(connectionString);   // the SQL session the trail writes on
 builder.Services.AddElarionMigrations();                    // creates elarion_audit_log
-builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)                         // the SQL session the trail writes on, and the trail
+    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
 
-builder.Services.AddElarionPostgreSqlAuditing();
 builder.Services.AddElarionAuditChangeCapture<AppDbContext>();   // only with [Audited] EF Core entities
 ```
 
@@ -226,10 +228,11 @@ The transaction makes the outcome paths physically asymmetric, so two thin decor
 
 ## Retention
 
-**Off by default** — an audit trail that silently deletes itself is a compliance bug. Opt in deliberately:
+**Off by default** — an audit trail that silently deletes itself is a compliance bug. Opt in deliberately, before
+`builder.AddElarion(…)`, because the first registration's options hold:
 
 ```csharp
-services.AddElarionPostgreSqlAuditing(o => {
+builder.Services.AddElarionPostgreSqlAuditing(o => {
     o.RetainFor = TimeSpan.FromDays(365 * 2);
 });
 ```

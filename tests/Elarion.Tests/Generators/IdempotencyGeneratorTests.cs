@@ -18,7 +18,6 @@ public sealed class IdempotencyGeneratorTests {
         using Elarion.Abstractions.Idempotency;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]

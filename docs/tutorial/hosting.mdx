@@ -3,30 +3,29 @@ title: Host the API
 description: Compose the modules in an ASP.NET Core host, publish a JSON-RPC endpoint, expose the same handlers as MCP tools, and wire OpenTelemetry.
 ---
 
-The application project declared *what* the app does. The host wires *how* it runs: the database
-provider, the scheduler and resilience runtimes, caching, authentication, the JSON-RPC and MCP
-endpoints, and telemetry. None of this leaks back into the modules.
+The application project declared *what* the app does. The host says *how* it runs: the database, who may call,
+authentication, and telemetry. Everything the modules use (validation, the scheduler, resilience, caching, the
+outbox, the audit trail, JSON-RPC and MCP) is registered by one call, because a module uses it and its package is
+referenced. None of this leaks back into the modules.
 
 <Steps>
 
 <Step>
 
-### Add the generated host partial
+### Name the switchable modules
 
-One partial class tells the generator to emit the cross-module wiring **in the host assembly**.
+The host gets its bootstrapper without asking: it is an executable that references Elarion, so the generator emits
+the cross-module wiring **in the host assembly**, the fixed-name `ElarionBootstrapper` and the `builder.AddElarion(…)`
+entry. What the host still says in an assembly attribute is which modules configuration may switch off:
 
 ```csharp title="src/Billing.Api/ElarionAssembly.cs"
 using Elarion.Abstractions.Modules;
-using Elarion.AspNetCore;
 
-[assembly: GenerateModuleBootstrapper]
 [assembly: SwitchableModules("Clients", "Invoicing")]
 ```
 
-`ElarionBootstrapper` gains `AddElarion`, `MapElarionEndpoints`, `RegisterHandlers` (the single
-transport-neutral registry feeding both JSON-RPC and MCP) and `GetMcpMetadata` (MCP). `SwitchableModules` names the modules configuration may switch off; Core stays
-always on. Every transport is **gated per switchable module**, so a disabled module disappears from all of them at
-once, and `AddElarion` refuses to start when configuration switches off Core, or a module another enabled module
+Core stays always on. Every transport is **gated per switchable module**, so a disabled module disappears from all of
+them at once, and the host refuses to start when configuration switches off Core, or a module another enabled module
 depends on.
 
 The project layout is your choice: the bootstrapper discovers handlers both from referenced module
@@ -39,11 +38,14 @@ tutorial uses the multi-project split because it is the shape that grows well.
 
 ### Install the remaining host packages
 
-The host adds authentication and OpenTelemetry on top of the Elarion packages from
-[the overview](/docs/tutorial#scaffold-the-solution):
+The host adds the durable idempotency store, authentication and OpenTelemetry on top of the Elarion packages from
+[the overview](/docs/tutorial#scaffold-the-solution). The invoicing module consumes integration events, and their
+[inbox](/docs/capabilities/events/consuming-events) keeps its keys in the idempotency store; without one the host
+refuses to start and says so.
 
 ```bash
 cd src/Billing.Api
+dotnet add package Elarion.Idempotency.PostgreSql
 dotnet add package Microsoft.AspNetCore.Authentication.JwtBearer
 dotnet add package OpenTelemetry.Extensions.Hosting
 dotnet add package OpenTelemetry.Instrumentation.AspNetCore
@@ -55,97 +57,57 @@ cd ../..
   Handler caching and resilience are opt-in packages — `Elarion.Caching` (`[Cacheable]`/`[CacheInvalidate]`)
   and `Elarion.Resilience` (`[Resilient]` and deferred scheduler retries). Since ADR-0017 the Elarion core
   no longer ships these runtimes, so reference each package only when you use it; the
-  [installation page](/docs/getting-started/installation) lists them.
+  [installation page](/docs/getting-started/installation) lists them. Referencing one is enough: the host registers
+  it when a module uses it, and refuses to start when a module uses one that is not referenced.
 </Callout>
 
 </Step>
 
 <Step>
 
-### Register the services
+### Compose the host
 
-Compose the host. Each block is a platform capability the modules consume through an abstraction.
+The host names its database and the options only it can give. One call composes the rest.
 
 ```csharp title="src/Billing.Api/Program.cs"
-using System.Text.Json;
-using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
-using Billing.Api;               // the generated ElarionBootstrapper lives in the host's root namespace
-using Billing.Application;
 using Billing.Application.Modules.Invoicing.Services;
 using Billing.Application.Persistence;
 using Billing.Infrastructure.Email;
-using Elarion.Abstractions.Diagnostics;
-using Elarion.Abstractions.Messaging;
-using Elarion.Diagnostics;
-using Elarion.Abstractions.Scheduling;
-using Elarion.AspNetCore;
-using Elarion.AspNetCore.Identity;
-using Elarion.AspNetCore.Mcp;
 using Elarion.Auditing.EntityFrameworkCore;
-using Elarion.Auditing.PostgreSql;
-using Elarion.Authorization;
-using Elarion.Caching;
-using Elarion.EntityFrameworkCore.UnitOfWork;
-using Elarion.Messaging.Outbox;
 using Elarion.Migrations;
-using Elarion.JsonRpc;
-using Elarion.Resilience;
-using Elarion.Scheduling;
-using Elarion.Sql.PostgreSql;
-using Elarion.Validation;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
-// Clock — used by handlers, jobs, and the current-user snapshot.
-builder.Services.AddSingleton(TimeProvider.System);
-
-// Database: the scoped SQL session owns the connection and the transaction of a request and is the unit of
-// work behind every command's transaction stage (and the inbox/idempotency decorators). The context lives in
-// the application's persistence layer (the database is application logic); it is created on the session's
-// connection and enlists in its transaction. Handlers inject the concrete BillingDbContext.
-builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("billing")!);
-builder.Services.AddElarionDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection));
-
 // The migration plan: the outbox and the audit trail ship their tables as migration streams of their own, applied at
-// start before the outbox's worker runs (hosted services start in registration order).
+// start. Registered before AddElarion, so it runs before the outbox's worker (hosted services start in registration
+// order).
 builder.Services.AddElarionMigrations();
 
-// Integration events: durable, after-commit delivery via the transactional outbox. It writes its row on the SQL
-// session, so the row commits with whatever the handler saved through the billing context.
-builder.Services.AddElarionOutbox();
+// The composition entry. The database is named once: PostgreSQL, whose scoped SQL session owns the connection and the
+// transaction of a request and is the unit of work behind every command's transaction stage. The context lives in the
+// application's persistence layer (the database is application logic); it is created on the session's connection and
+// enlists in its transaction, so handlers inject the concrete BillingDbContext. Because the modules use them and their
+// packages are referenced, this call also registers the outbox, the audit trail, the idempotency store, the scheduler,
+// the resilience runtime with the generated policies, the handler cache, the validator, JSON-RPC and MCP.
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
+    .UseDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection))
+    .UseMcp(mcp => mcp.ServerName = "Billing")
+    // Transport-neutral current user, filled from the authenticated principal's claims.
+    .UseCurrentUser(user => user.UserIdClaimType = "sub")
+    // Handler authorization: every handler requires a signed-in caller holding the permission named like its
+    // operation (clients.create, invoices.list, …) unless it declares otherwise. This line says who holds them.
+    .UseAuthorization(grants => grants.GrantAll("admin")));
 
-// Framework audit trail (ADR-0045): [Auditable] handlers record one compliance AuditRecord per invocation, written
-// on the SQL session (committed with the transaction; denials included). Change capture adds the field-level changes
-// of the billing context's [Audited] entities.
-builder.Services.AddElarionPostgreSqlAuditing();
+// Change capture adds the field-level changes of the billing context's [Audited] entities to the audit trail.
 builder.Services.AddElarionAuditChangeCapture<BillingDbContext>();
 
 // Infrastructure capability: the concrete email sender behind the module's port. (The account-standing
 // policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it self-registers.)
 builder.Services.AddScoped<IInvoiceEmailSender, SmtpInvoiceEmailSender>();
-
-// Scheduler runtime. Job descriptors and event consumers are composed per module by the
-// services.AddElarion(...) call below — there is no explicit Add…ScheduledJobs call.
-builder.Services.AddElarionScheduler(builder.Configuration);
-
-// Resilience: generated policy metadata + the Microsoft/Polly-backed runtime. The generated method
-// name is Add{AssemblyName}ResiliencePolicies with dots replaced by underscores.
-builder.Services.AddBilling_ApplicationResiliencePolicies();
-builder.Services.AddElarionResilience();
-
-// Per-user handler caching, backed by HybridCache.
-builder.Services.AddElarionHandlerCaching();
-
-// Request validation: enforces the DataAnnotations on request DTOs through the generated
-// per-module resolvers (the same constraints the schemas and the Zod client export).
-builder.Services.AddElarionValidation();
-
-// Transport-neutral current user, filled from the authenticated principal.
-builder.Services.AddElarionCurrentUser(options => options.UserIdClaimType = "sub");
 
 // Authentication: a JWT bearer issuer of your choice (Entra, Auth0, Keycloak, …).
 builder.Services.AddAuthentication("Bearer")
@@ -155,48 +117,21 @@ builder.Services.AddAuthentication("Bearer")
     });
 builder.Services.AddAuthorization();
 
-// Handler authorization: every handler requires a signed-in caller holding the permission named like its
-// operation (clients.create, invoices.list, …) unless it declares otherwise. This line says who holds them.
-builder.Services.AddElarionAuthorization(grants => grants.GrantAll("admin"));
-
-// Compose every module's services — handlers, services, validation metadata, scheduled jobs, and event
-// consumers — each gated by Modules:{Name}:Enabled. This also contributes every enabled module's
-// source-generated JSON metadata to the canonical serializer every subsystem reads.
-builder.Services.AddElarion(builder.Configuration);
-
-// JSON-RPC: methods gated per module. Serialization comes from the canonical IElarionJsonSerialization
-// (customize it via ConfigureElarionJson) — no hand-built JsonSerializerOptions is threaded in.
-builder.Services.AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers);
-
-// MCP: a thin adapter over the same handler bus, equally gated; both surfaces share one registry.
-builder.Services.AddElarionMcp(
-    builder.Configuration.GetMcpMetadata(),
-    ElarionBootstrapper.RegisterHandlers,
-    o => o.ServerName = "Billing");
-
-// Telemetry: register the Elarion sources/meters; the host owns the exporters.
+// Telemetry: every Elarion source and meter is named "Elarion.*"; the host owns the exporters.
 builder.Services.AddOpenTelemetry()
     .WithTracing(t => t
-        .AddSource(
-            JsonRpcTelemetry.ActivitySourceName,
-            SchedulerTelemetry.ActivitySourceName,
-            HandlerCacheTelemetry.ActivitySourceName,
-            ResilienceTelemetry.ActivitySourceName,
-            HandlerTelemetry.ActivitySourceName,
-            EventTelemetry.ActivitySourceName)
+        .AddSource("Elarion.*")
         .AddAspNetCoreInstrumentation()
         .AddOtlpExporter())
     .WithMetrics(m => m
-        .AddMeter(
-            JsonRpcTelemetry.MeterName,
-            SchedulerTelemetry.MeterName,
-            HandlerCacheTelemetry.MeterName,
-            ResilienceTelemetry.MeterName,
-            HandlerTelemetry.MeterName,
-            EventTelemetry.MeterName)
+        .AddMeter("Elarion.*")
         .AddAspNetCoreInstrumentation()
         .AddOtlpExporter());
 ```
+
+A host that lacks something does not start half-composed. Without `UsePostgreSql`, or with an `[Auditable]` handler
+and no audit trail, `builder.Build()` refuses with one sentence per gap that names the handler and what supplies it;
+see [Hosting › What the host refuses to start without](/docs/capabilities/hosting#what-the-host-refuses-to-start-without).
 
 </Step>
 
@@ -204,8 +139,8 @@ builder.Services.AddOpenTelemetry()
 
 ### Build, order the middleware, and map endpoints
 
-`UseElarionCurrentUser()` must run **after** authentication so the principal exists, and before the
-endpoints so handlers can read it.
+`UseElarion()` must run **after** authentication so the principal exists, and before the endpoints so handlers can
+read it. `MapElarion()` maps every Elarion route at once.
 
 ```csharp title="src/Billing.Api/Program.cs (continued)"
 var app = builder.Build();
@@ -217,12 +152,11 @@ using (var scope = app.Services.CreateScope()) {
 }
 
 app.UseAuthentication();
-app.UseElarionCurrentUser();   // snapshot claims into the scoped ICurrentUser
+app.UseElarion();   // snapshot claims into the scoped ICurrentUser
 app.UseAuthorization();
 
-app.MapElarionEndpoints(app.Configuration);
-app.MapElarionJsonRpc().RequireAuthorization();        // POST /rpc
-app.MapElarionMcp().RequireAuthorization();     // /mcp — independent of /rpc
+// The [HttpEndpoint] routes, POST /rpc, /mcp, and GET /session, which stays anonymous.
+app.MapElarion().RequireAuthorization();
 
 app.Run();
 ```
@@ -234,7 +168,7 @@ app.Run();
   `MigrateAsync()` call.
 </Callout>
 
-`MapElarionEndpoints` publishes every handler that carries `[HttpEndpoint]` as a minimal-API REST
+`MapElarion` publishes every handler that carries `[HttpEndpoint]` as a minimal-API REST
 route — the same handler, pipeline, and `Result` mapping as JSON-RPC, just a different projection.
 None of the Billing handlers opt in so far; making one RESTful is a single attribute:
 
@@ -250,10 +184,9 @@ See [HTTP endpoints](/docs/capabilities/transports/http-endpoints) for routing, 
 <Callout type="info">
   The JSON-RPC dispatcher, the MCP server, and schema export all read the **one** canonical
   `IElarionJsonSerialization` — so the generated TypeScript types match exactly what the server serializes.
-  `AddElarion(builder.Configuration)` contributes every module's source-generated context automatically; use
+  `builder.AddElarion(…)` contributes every module's source-generated context automatically; use
   [`ConfigureElarionJson`](/docs/capabilities/serialization) only to change naming or add an extra resolver.
-  JSON-RPC and MCP are thin adapters over one handler bus, so you could expose MCP without ever calling
-  `MapElarionJsonRpc()`.
+  JSON-RPC and MCP are thin adapters over one handler bus, built once.
 </Callout>
 
 Add the scheduler section to configuration so the in-memory runtime is enabled:
@@ -288,7 +221,9 @@ to the repo root whenever the host compiles. The frontend client is generated fr
 ```
 
 The target launches the host up to `builder.Build()`, reads the frozen dispatcher, and writes the
-schema. Code after `builder.Build()` does not run during generation, so there is nothing to guard here.
+schema. Code after `builder.Build()` does not run during generation, so there is nothing to guard here: the connection
+string Aspire injects is absent at build time, and `UsePostgreSql` accepts that, because nothing connects before the
+host starts.
 
 </Step>
 
@@ -323,7 +258,7 @@ your host mapped from `AppError.Conflict`. The MCP server is live at `/mcp` for 
 
 <Callout type="info">
   For local runs without a real issuer, stamp a development principal in the `admin` role before
-  `UseElarionCurrentUser()` (Development only) so `ICurrentUser` resolves, `RequireAuthorization()` passes and the
+  `UseElarion()` (Development only) so `ICurrentUser` resolves, `RequireAuthorization()` passes and the
   grant gives it every permission — exactly what the
   runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) app
   does. In production the JWT bearer registration above takes over.
@@ -335,8 +270,8 @@ your host mapped from `AppError.Conflict`. The MCP server is live at `/mcp` for 
 
 ## What the host owns — and what it doesn't
 
-The host owns the database provider, authentication, middleware order, the scheduler/resilience/cache
-runtimes, telemetry exporters, and endpoint publication. It owns **nothing** about clients or invoices
+The host owns the choice of database, authentication, who holds which permission, middleware order, telemetry
+exporters, and the conventions on its routes. It owns **nothing** about clients or invoices
 beyond registering one email capability. Swap PostgreSQL for SQL Server, or the OTLP exporter for
 Prometheus, without touching a single module.
 

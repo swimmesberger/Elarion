@@ -17,14 +17,13 @@ namespace Elarion.Generators;
 /// (ELFLAG005);</item>
 /// <item>emits, per module, the registration of its flags into the module's default services — so a flag exists
 /// exactly when its module is enabled, with no runtime scanning;</item>
-/// <item>with <c>[assembly: GenerateFeatureFlags]</c> (or <c>[UseElarion]</c>), emits the <c>ElarionFeatureFlags</c>
+/// <item>emits the <c>ElarionFeatureFlags</c>
 /// registry: typed keys, name constants, and descriptors aggregated across referenced assemblies.</item>
 /// </list>
 /// Declarations of referenced assemblies are read from the Elarion manifest, never by scanning their symbols.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class FeatureFlagGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateFeatureFlagsAttribute";
     private const string FlagKeyFqn = "global::Elarion.Abstractions.Features.FeatureFlagKey";
     private const string DescriptorFqn = "global::Elarion.Abstractions.Features.FeatureFlagDescriptor";
     private const string OwnerFqn = "global::Elarion.Abstractions.Features.FeatureFlagOwner";
@@ -130,7 +129,7 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.References);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
         var rootNamespace = context.CompilationProvider
             .Select(static (compilation, _) => compilation.AssemblyName ?? string.Empty)
             .Combine(context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>

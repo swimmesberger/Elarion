@@ -37,9 +37,11 @@ The provider registers on the context options — the same composition point as 
 service-collection call:
 
 ```csharp
-services.AddElarionDbContext<AppDbContext>((options, connection) => options
-    .UseNpgsql(connection)
-    .UseElarionPostgreSqlBulkOperations());
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((options, connection) => options
+        .UseNpgsql(connection)
+        .UseElarionPostgreSqlBulkOperations()));
 ```
 
 Calling `ExecuteInsertAsync` without a registered provider fails with the registration hint.

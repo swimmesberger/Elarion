@@ -81,10 +81,10 @@ public enum ContactKind {
 ### Register the reader
 
 Writing needs no registration. Reading does, because the reader validates each row through the scoped request
-validator:
+validator, which the host's `builder.AddElarion(…)` registers when `Elarion.Validation` is referenced (a record that
+carries validation attributes needs it):
 
 ```csharp
-builder.Services.AddElarionValidation();   // when a record carries validation attributes
 builder.Services.AddElarionSpreadsheets(builder.Configuration.GetSection(SpreadsheetOptions.SectionName));
 ```
 
@@ -466,7 +466,7 @@ namespace of a module (`ELVAL004` otherwise). Its metadata is registered while t
 
 An import is never silently unchecked. Reading a record that carries validation attributes throws an
 `InvalidOperationException` that names the cause when no validator holds its metadata, either because
-`AddElarionValidation()` is missing or because the record's module is disabled.
+`Elarion.Validation` is not referenced or because the record's module is disabled.
 
 ### Update only what the file states
 

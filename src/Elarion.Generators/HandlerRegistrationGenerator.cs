@@ -146,7 +146,7 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
 
         var moduleAggregationProvider = handlerProvider
             .Combine(modules)
-            .Combine(ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName))
+            .Combine(ModuleProviders.GenerationEnabled(context))
             .WithTrackingName("HandlerModuleAggregation");
 
         context.RegisterSourceOutput(

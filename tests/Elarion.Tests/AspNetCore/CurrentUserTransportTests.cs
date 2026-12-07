@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Builder;
+using Elarion.Identity;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -126,7 +128,7 @@ public sealed class CurrentUserTransportTests {
         services.AddLogging(builder => builder.ClearProviders());
         services.AddElarionJsonRpc();
         services.AddSingleton(dispatcher);
-        services.AddElarionCurrentUser();
+        services.AddElarionClaimsCurrentUser();
         services.AddScoped<IHandler<WhoAmIQuery, Result<WhoAmIResponse>>, WhoAmIHandler>();
         return services.BuildServiceProvider();
     }
@@ -146,7 +148,7 @@ public sealed class CurrentUserTransportTests {
         return context;
     }
 
-    // Simulates app.UseElarionCurrentUser(): the middleware seeds the current-user snapshot into the request
+    // Simulates app.UseElarion(): the middleware seeds the current-user snapshot into the request
     // scope (context.RequestServices), where the HTTP handler resolves it.
     private static Task SeedRequestScopeAsync(HttpContext context) {
         return new CurrentUserMiddleware(_ => Task.CompletedTask).InvokeAsync(context);

@@ -17,7 +17,6 @@ public sealed class FeatureGateGeneratorTests {
         using Elarion.Abstractions.Features;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]

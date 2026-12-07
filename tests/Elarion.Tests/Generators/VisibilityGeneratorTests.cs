@@ -30,7 +30,6 @@ public sealed class VisibilityGeneratorTests {
         using Elarion.Abstractions.Paging;
         using Microsoft.Extensions.DependencyInjection;
 
-        [assembly: UseElarion]
         """;
 
     private const string PreviewSample = Preamble +

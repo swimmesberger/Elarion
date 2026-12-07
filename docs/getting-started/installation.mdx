@@ -24,9 +24,9 @@ client generation and frontend contributions. You only install the pieces you us
 | --- | --- | --- |
 | `Elarion.Abstractions` | Contract-only assemblies (comes transitively with `Elarion`) | Attributes and contracts: `[AppModule]`, `[Service]`, `[ScheduledJob]`, `IHandler<,>`, `Result<T>`, `AppError`. |
 | `Elarion` | Application / host | Runtime primitives: decorators, the in-memory scheduler, current-user abstraction, and the default authorizer. Depends only on `Microsoft.Extensions.*` abstractions (ADR-0017). **Bundles the Elarion source generator** (handlers, services, modules, RPC/HTTP/MCP maps, validation resolvers, resilience policies, scheduled jobs, event consumers). |
-| `Elarion.Caching` | Application / host | `HybridCache`-backed default `IHandlerCache` for handler result caching — `services.AddElarionHandlerCaching()`. **Required by `[Cacheable]`/`[CacheInvalidate]`** (extracted from core, ADR-0017). |
-| `Elarion.Resilience` | Application / host | Microsoft/Polly-backed default `IResiliencePipelineRunner` — `services.AddElarionResilience()`. **Required by `[Resilient]` handlers and deferred scheduler retries** (extracted from core, ADR-0017). |
-| `Elarion.Validation` | Application (+ `services.AddElarionValidation()` in the host) | `Microsoft.Extensions.Validation`-backed default `IRequestValidator` — **required to enforce the DataAnnotations validation attributes on request DTOs** (otherwise they are schema-documented but unenforced, `ELVAL002`). See [Validation](/docs/concepts/validation). |
+| `Elarion.Caching` | Application / host | `HybridCache`-backed default `IHandlerCache` for handler result caching, registered by the host's `builder.AddElarion(…)` when a handler caches. **Required by `[Cacheable]`/`[CacheInvalidate]`** (extracted from core, ADR-0017). |
+| `Elarion.Resilience` | Application / host | Microsoft/Polly-backed default `IResiliencePipelineRunner`, registered by `builder.AddElarion(…)` with the generated policies when a handler is `[Resilient]`. **Required by `[Resilient]` handlers and deferred scheduler retries** (extracted from core, ADR-0017). |
+| `Elarion.Validation` | Application | `Microsoft.Extensions.Validation`-backed default `IRequestValidator`, registered by `builder.AddElarion(…)` — **required to enforce the DataAnnotations validation attributes on request DTOs** (without it an annotated request is the build error `ELVAL002`). See [Validation](/docs/concepts/validation). |
 | `Elarion.FeatureFlags.OpenFeature` | Application / host | The `IBackendFeatureFlagEvaluator` over OpenFeature for `[BackendFeatureFlag]`s — `services.AddElarionOpenFeature()`. Bring your own OpenFeature provider. |
 | `Elarion.FeatureFlags.FeatureManagement` | Application / host | Batteries-included config-driven flags via the Microsoft.FeatureManagement OpenFeature provider — `services.AddElarionFeatureManagement(configuration)`. |
 | `Elarion.Blobs` | Application | Provider-neutral blob storage contracts and DTOs. |
@@ -35,7 +35,7 @@ client generation and frontend contributions. You only install the pieces you us
 | `Elarion.JsonRpc` | Host | Transport-neutral JSON-RPC dispatcher, envelopes, telemetry, and schema export. |
 | `Elarion.Grpc` | Custom gRPC host | Host-neutral unary and request-driven server-streaming invocation, configurable principal capture, and stable startup `AppError` → `RpcException` translation. Bring your own host and generated protobuf contracts. |
 | `Elarion.Grpc.AspNetCore` | ASP.NET Core gRPC host | Recommended grpc-dotnet conventions: `AddGrpc().AddElarion()`, automatic `HttpContext.User`/`RequestServices` adoption, and delegate-free `ServerCallContext.InvokeElarionAsync<TRequest,TResponse>(request)`/`InvokeElarionStreamAsync<TRequest,TItem>(request)` dispatch. |
-| `Elarion.AspNetCore` | Host | ASP.NET Core JSON-RPC endpoint mapping, batch execution, and current-user middleware. |
+| `Elarion.AspNetCore` | Host | `app.UseElarion()` and `app.MapElarion()`: the current-user middleware and every Elarion route, the JSON-RPC endpoint and batch execution among them. |
 | `Elarion.AspNetCore.SchemaGeneration` | Host (build tooling) | MSBuild target that exports `rpc-schema.json` during `dotnet build`. |
 | `Elarion.EntityFrameworkCore` | Application | Marker attributes for generated `DbSet`s and entity inclusion. **Bundles the EF Core source generator** (`DbSet` properties, entity configuration, keyset pagination). |
 | `@swimmesberger/elarion-jsonrpc-client-generator` | Frontend (npm) | Generates TypeScript method contracts, constraint-aware Zod params/result schemas, and a params-pre-validating fetch client from a schema export. |
@@ -52,13 +52,11 @@ client generation and frontend contributions. You only install the pieces you us
 </Callout>
 
 <Callout type="warn">
-  **Caching and resilience are now opt-in packages (ADR-0017, breaking).** The `HybridCache`-backed
-  handler cache moved to `Elarion.Caching` and the Polly-backed resilience runner to
-  `Elarion.Resilience` — neither ships in `Elarion` core anymore. If you use `[Cacheable]`/`[CacheInvalidate]`,
-  add `Elarion.Caching` and call `services.AddElarionHandlerCaching()`. If you use `[Resilient]` handlers
-  **or deferred scheduler retries**, add `Elarion.Resilience` and call `services.AddElarionResilience()` —
-  `AddElarionScheduler` no longer auto-wires the resilience runner, so a copy-paste upgrade that drops these
-  references silently loses caching and resilience.
+  **Caching and resilience are opt-in packages (ADR-0017).** The `HybridCache`-backed handler cache lives in
+  `Elarion.Caching` and the Polly-backed resilience runner in `Elarion.Resilience` — neither ships in `Elarion`
+  core. If you use `[Cacheable]`/`[CacheInvalidate]`, reference `Elarion.Caching`; if you use `[Resilient]`
+  handlers **or deferred scheduler retries**, reference `Elarion.Resilience`. The host registers each one because a
+  module uses it, and refuses to start, naming the handler, when a module uses one whose package is missing.
 </Callout>
 
 ## Application project
@@ -72,32 +70,25 @@ runtime package — the source generator ships inside it:
 </ItemGroup>
 ```
 
-Then enable the framework generators once, anywhere in the assembly (commonly in a `Usings.cs` or
-`AssemblyInfo.cs`):
-
-```csharp
-using Elarion.Abstractions;
-
-[assembly: UseElarion]
-```
-
-`[assembly: UseElarion]` turns on the framework-owned application generators, including handlers,
-services, jobs, event consumers, actor facades, policy registration, and typed catalogs. If you want
-only a subset, use the narrower triggers instead — see
+That is all: referencing the package turns on the framework-owned generators, including handlers, services, jobs,
+event consumers, actor facades, policy registration, and typed catalogs. No assembly attribute opts in; an assembly
+that references Elarion for its types only sets `<ElarionGeneration>false</ElarionGeneration>`. See
 [Source generation](/docs/concepts/source-generation).
 
 ## Host project
 
-The ASP.NET Core host references your application and the JSON-RPC packages. It also needs the
-Elarion generator (for the RPC map and module bootstrapper it emits in the host assembly), which
-lives in the `Elarion` package — and since analyzer assets are not transitive, the host references
-`Elarion` **directly** (it already depends on it transitively via `Elarion.AspNetCore`):
+The ASP.NET Core host references your application, the JSON-RPC packages and the provider of its database. It also
+needs the Elarion generator (for the module bootstrapper and the `builder.AddElarion(…)` entry it emits in the host
+assembly, because the host is an executable), which lives in the `Elarion` package — and since analyzer assets are
+not transitive, the host references `Elarion` **directly** (it already depends on it transitively via
+`Elarion.AspNetCore`):
 
 ```xml
 <ItemGroup>
   <PackageReference Include="Elarion" Version="0.5.1" />
   <PackageReference Include="Elarion.JsonRpc" Version="0.5.1" />
   <PackageReference Include="Elarion.AspNetCore" Version="0.5.1" />
+  <PackageReference Include="Elarion.Sql.PostgreSql" Version="0.5.1" />
   <ProjectReference Include="..\MyApp.Application\MyApp.Application.csproj" />
 </ItemGroup>
 ```

@@ -14,7 +14,7 @@ namespace Elarion.AspNetCore.Idempotency;
 /// <remarks>
 /// Because seeding runs every <see cref="IDispatchScopeInitializer"/>, the captured context also carries the
 /// authenticated principal so the current-user snapshot is preserved across the re-seed. Register
-/// <c>UseElarionIdempotencyKey()</c> after authentication (and after <c>UseElarionCurrentUser()</c>).
+/// <c>UseElarionIdempotencyKey()</c> after authentication (and after <c>UseElarion()</c>).
 /// </remarks>
 public sealed class IdempotencyKeyMiddleware(RequestDelegate next) {
     /// <summary>Seeds the idempotency key for the active request scope, when one is present.</summary>

@@ -25,7 +25,6 @@ public sealed class ModuleModelGeneratorTests {
 
     private const string PricingModule =
         """
-        [assembly: Elarion.Abstractions.UseElarion]
 
         namespace Acme.Pricing {
             [Elarion.Abstractions.Modules.AppModule("Pricing")]
@@ -45,7 +44,6 @@ public sealed class ModuleModelGeneratorTests {
     // A module whose name sorts before Pricing but which injects Pricing's contract, so it must start after Pricing.
     private const string InvoicingModule =
         """
-        [assembly: Elarion.Abstractions.UseElarion]
 
         namespace Acme.Invoicing {
             [Elarion.Abstractions.Modules.AppModule("Invoicing")]
@@ -65,7 +63,6 @@ public sealed class ModuleModelGeneratorTests {
         using Elarion.Abstractions;
 
         [assembly: Elarion.Abstractions.Modules.ModulePart("Pricing")]
-        [assembly: Elarion.Abstractions.UseElarion]
 
         namespace Acme.Pricing.Excel {
             [Service]
@@ -108,7 +105,6 @@ public sealed class ModuleModelGeneratorTests {
         return $$"""
                  using Elarion.AspNetCore;
 
-                 [assembly: GenerateModuleBootstrapper]
                  {{attribute}}
                  """;
     }
@@ -154,7 +150,7 @@ public sealed class ModuleModelGeneratorTests {
         var run = RunBootstrapper(Host("Invoicing", "Pricing"), contract, taxContract, tax, pricing, excel, invoicing);
 
         run.Diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
-        var addElarion = Slice(run.Source, "public static void AddElarion(");
+        var addElarion = Slice(run.Source, "internal static void Compose(");
         addElarion.Should().Contain(
             """
                     global::Elarion.Migrations.MigrationServiceCollectionExtensions.AddElarionMigrationStream(services, new global::Elarion.Migrations.MigrationStream
@@ -324,7 +320,7 @@ public sealed class ModuleModelGeneratorTests {
         var run = RunBootstrapper(Host("Pricing"), taxContract, tax, contract, pricing, part);
 
         run.Diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
-        var addElarion = Slice(run.Source, "public static void AddElarion(");
+        var addElarion = Slice(run.Source, "internal static void Compose(");
         const string partCall =
             "global::Acme.Pricing.Excel.PricingModulePartElarionModuleServices.ConfigureDefaultServices(services);";
         addElarion.Should().Contain(
@@ -419,7 +415,6 @@ public sealed class ModuleModelGeneratorTests {
     public void TheModuleModelPipelines_AreCachedAcrossAnIrrelevantEdit() {
         const string source =
             """
-            [assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
             [assembly: Elarion.Abstractions.Modules.SwitchableModules("Orders")]
 
             namespace Sample.Billing {
@@ -522,9 +517,11 @@ public sealed class ModuleModelGeneratorTests {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [
                 new AppModuleDiscoveryGenerator().AsSourceGenerator(),
+                new ModuleServiceRegistrationGenerator().AsSourceGenerator(),
                 new ModuleDefaultServicesGenerator().AsSourceGenerator()
             ],
-            parseOptions: ParseOptions);
+            parseOptions: ParseOptions,
+            optionsProvider: RootNamespaceOptions.Host);
         driver = driver.RunGeneratorsAndUpdateCompilation(
             hostCompilation, out var output, out _, TestContext.Current.CancellationToken);
 

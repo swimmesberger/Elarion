@@ -39,30 +39,15 @@ public sealed class ResiliencePolicyRegistrationGeneratorTests {
         generated.Should().Contain($"MaxDelay = global::System.TimeSpan.FromTicks({TimeSpan.FromMinutes(5).Ticks}L)");
         generated.Should().Contain("UseJitter = true");
         generated.Should().Contain($"Timeout = global::System.TimeSpan.FromTicks({TimeSpan.FromSeconds(30).Ticks}L)");
-        generated.Should().Contain("AddResiliencePolicyRegistrationGeneratorTestsResiliencePolicies");
+        // The policies register through the assembly's services (ADR-0152), in the assembly's root namespace.
+        generated.Should().Contain("public static partial class ElarionAssemblyServices");
+        generated.Should().Contain("static partial void AddResiliencePolicies(global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
         generated.Should().NotContain("AddElarionResilience");
         generated.Should().NotContain("AddResiliencePipeline");
         generated.Should().NotContain("global::Polly");
         generated.Should().NotContain("});\r\n            });");
         generated.Should().NotContain("});\n            });");
         generated.Should().NotContain("System.Reflection");
-    }
-
-    [Fact]
-    public void GenerateResiliencePolicies_UseElarion_EnablesGenerator() {
-        var source = CreateSource(
-            """
-            namespace Sample.Policies {
-                [Elarion.Abstractions.Resilience.ResiliencePolicy("sample", Timeout = "1s")]
-                public static partial class SamplePolicy;
-            }
-            """,
-            "[assembly: Elarion.Abstractions.UseElarion]");
-
-        var result = Generate(source);
-        var generated = GetGeneratedSource(result, "ResiliencePolicyRegistration.g.cs");
-
-        generated.Should().Contain("public const string Name = \"sample\";");
     }
 
     [Fact]
@@ -159,20 +144,8 @@ public sealed class ResiliencePolicyRegistrationGeneratorTests {
             .ToArray();
     }
 
-    private static string CreateSource(
-        string testSource,
-        string assemblyTrigger = "[assembly: Elarion.Abstractions.GenerateResiliencePolicies]") {
+    private static string CreateSource(string testSource) {
         return $$"""
-                 {{assemblyTrigger}}
-
-                 namespace Elarion.Abstractions {
-                     [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                     public sealed class GenerateResiliencePoliciesAttribute : System.Attribute;
-
-                     [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                     public sealed class UseElarionAttribute : System.Attribute;
-                 }
-
                  namespace Elarion.Abstractions.Resilience {
                      public enum ResilienceBackoffType {
                          Constant,

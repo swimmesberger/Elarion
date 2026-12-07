@@ -1,10 +1,11 @@
 ---
 title: Hosting
-description: Wire the module bootstrapper, handler registry, and JSON-RPC endpoint into an ASP.NET Core host.
+description: Compose an Elarion host with builder.AddElarion, app.UseElarion and app.MapElarion, and what the host refuses to start without.
 ---
 
-The host turns generated registration code into a running JSON-RPC endpoint. It owns composition and
-transport; modules own application logic.
+The host composes the modules it references and serves their operations. It names its choices, its database and the
+options only it can give, in one call; every capability a composed module uses is registered because a module uses it
+and its package is referenced. Modules own application logic.
 
 ## Host project references
 
@@ -13,82 +14,94 @@ transport; modules own application logic.
   <!-- Elarion bundles the source generator; reference it directly so the generator runs in the host
        (analyzer assets are not transitive). -->
   <PackageReference Include="Elarion" Version="0.5.1" />
-  <PackageReference Include="Elarion.JsonRpc" Version="0.5.1" />
   <PackageReference Include="Elarion.AspNetCore" Version="0.5.1" />
+  <PackageReference Include="Elarion.JsonRpc" Version="0.5.1" />
+  <PackageReference Include="Elarion.Sql.PostgreSql" Version="0.5.1" />
   <ProjectReference Include="..\MyApp.Application\MyApp.Application.csproj" />
 </ItemGroup>
 ```
 
-## Generated host partial
-
-A single assembly attribute tells the generator to emit the cross-module wiring in the host assembly:
-
-```csharp
-using Elarion.AspNetCore;
-
-[assembly: GenerateModuleBootstrapper]
-```
-
-`ElarionBootstrapper` gains **extension methods on their natural receivers** so the host wires modules
-fluently: `services.AddElarion(configuration)`, `endpoints.MapElarionEndpoints(configuration)`,
-`registry.RegisterHandlers(configuration)`, `configuration.GetMcpMetadata()`, and
-`configuration.IsModuleEnabled(name)` — plus the parameterless `ElarionBootstrapper.GetAllModuleNames()`
-and per-module transport extension methods (`Map{Module}Http`, `Add{Module}Handlers`)
-and the parameterless `Get{Module}McpMetadata` for every module that owns `[HttpEndpoint]` / `[Handler]`
-handlers.
-
-All transports are **module-scoped and gated** through the bootstrapper: a module the host names in
-`[assembly: SwitchableModules]` and configuration disables with `Modules:{Name}:Enabled = false` has its services,
-its parts' registrations, validation metadata, `MapEndpoints`, `[HttpEndpoint]` routes, `[Handler]` JSON-RPC
-methods, **and** MCP tools all left unmapped, so a disabled module disappears across every surface. Every other
-module is always mapped. `AddElarion` first checks the composition and refuses to start when configuration switches
-off a module the host did not name, or a module an enabled module depends on; see
-[Modules](/docs/concepts/modules#the-start-check).
+Referencing the `Elarion` package turns generation on: no assembly attribute opts an assembly in. The host, an
+executable that is no test project, also gets the bootstrapper, `ElarionBootstrapper`, and the `AddElarion` entry. Two
+build properties change that; see [Configuration › Build properties](/docs/reference/configuration#build-properties).
 
 ## Composing the host
 
 ```csharp
 var builder = WebApplication.CreateSlimBuilder(args);
 
-builder.Services.AddElarionPostgreSql(connectionString);   // the SQL session: the unit of work
-builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
-builder.Services.AddScoped<DbContext>(sp => sp.GetRequiredService<AppDbContext>());
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))   // the database, named once
+    .UseCurrentUser(user => user.UserIdClaimType = "sub")
+    .UseAuthorization(grants => grants.GrantAll("admin")));
 
-// Scheduled-job descriptors are registered per module by AddElarion below; the host picks the runtime.
-builder.Services.AddElarionScheduler(builder.Configuration);
-builder.Services.AddMyApp_ApplicationResiliencePolicies();
-builder.AddMyAppPlatformCapabilities();
-// Also contributes every enabled module's source-generated JSON metadata to the canonical serializer.
-builder.Services.AddElarion(builder.Configuration);
-
-// Registers JSON-RPC options and the frozen JsonRpcDispatcher singleton, gated per module. Serialization
-// comes from the canonical IElarionJsonSerialization — no hand-built JsonSerializerOptions is threaded in.
-builder.Services.AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers);
+builder.Services.AddAuthentication("Bearer").AddJwtBearer(/* the application's issuer */);
+builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
-app.MapElarionEndpoints(app.Configuration);
-app.MapElarionJsonRpc();
+app.UseAuthentication();
+app.UseElarion();        // the current user, read from the authenticated principal
+app.UseAuthorization();
+app.MapElarion().RequireAuthorization();
 
 app.Run();
 ```
 
+`builder.AddElarion(…)` is generated into the host, `internal`, in the namespace `Microsoft.Extensions.Hosting`, so it
+needs no `using`. It composes in this order, once (a second call throws):
+
+1. The host's choices, the `Use…` calls inside the lambda.
+2. Every module the host references, and every module of its own: handlers, services, validators, scheduled jobs,
+   event consumers, the parts of each module, and every module's generated JSON metadata. A module the host
+   names in `[assembly: SwitchableModules]` is gated by `Modules:{Name}:Enabled`; see
+   [Modules](/docs/concepts/modules#the-start-check).
+3. The kernel services and resilience policies of every referenced assembly, never gated (see
+   [Services](/docs/concepts/services#kernel-services)).
+4. The handler dispatcher, built once and shared by every transport, with the session operation.
+5. The default of every referenced package, which reads what the modules use and what the host chose: the validator,
+   the handler cache, the resilience runtime, the outbox, the idempotency store, the audit trail, actor snapshots,
+   JSON-RPC, MCP, OpenAPI.
+6. The framework's own defaults: the claims current user, authorization, after-commit work, `TimeProvider`, and the
+   scheduler when a module has a scheduled job.
+
+### The options
+
+| Option | Package | What it says |
+| --- | --- | --- |
+| `UsePostgreSql(connectionString, configure, schema, advisoryLockKey)` | `Elarion.Sql.PostgreSql` | The database: a data source and the scoped [SQL session](/docs/capabilities/sql-mapping) that is the unit of work of every request. The stores of referenced packages live in it. |
+| `UseSqlite(connectionString)` | `Elarion.Sql.Sqlite` | The same, on SQLite. |
+| `UseInMemory()` | `Elarion` | No database: a unit of work that commits nothing and an idempotency store in process memory. |
+| `UseDbContext<T>((options, connection) => …)` | `Elarion.EntityFrameworkCore.UnitOfWork` | An EF Core context created on the session's connection and enlisted in its transaction. Name the database first. |
+| `UseCurrentUser(user => …)` | `Elarion` | How the current user is read from the caller's claims. |
+| `UseAuthorization(grants => …)` | `Elarion` | Who holds which permission ([Authorization](/docs/concepts/authorization)). Without it the host grants nothing and warns at start. |
+| `UseMcp(mcp => …)` | `Elarion.AspNetCore.Mcp` | The MCP server's options; its name defaults to the application's. |
+| `UseOpenApi(configure, documentName)` | `Elarion.AspNetCore.OpenApi` | The OpenAPI document's name and configuration. |
+
+A host names one database. A second, different one throws, because two answers to one question are a mistake.
+
+### The request pipeline
+
+`app.UseElarion()` adds Elarion's middleware, which copies the authenticated principal into the scoped
+`ICurrentUser`. Call it after `UseAuthentication()` and before `UseAuthorization()`.
+
+`app.MapElarion()` maps every Elarion route into one prefix-less route group and returns it:
+
+- the modules' `MapEndpoints` hooks and generated `[HttpEndpoint]` routes, gated per module, including hooks the host
+  declares for a web-free module assembly with
+  [`[ModuleEndpoints]`](/docs/concepts/modules#declaring-the-hooks-outside-the-module-moduleendpoints);
+- `POST /rpc`, when a composed module has a JSON-RPC operation;
+- `GET /session`, the [client-capability snapshot](/docs/concepts/client-capabilities), anonymous;
+- the routes referenced packages contribute: `/mcp` ([MCP server](/docs/capabilities/transports/mcp)) and the
+  OpenAPI document ([OpenAPI](/docs/capabilities/transports/openapi)), the latter anonymous.
+
+Conventions on the group apply to all of them, so `app.MapElarion().RequireAuthorization()` guards every route while
+`[AllowAnonymous]` handlers, the session and the OpenAPI document stay open (see
+[HTTP endpoints › Public handlers stay public](/docs/capabilities/transports/http-endpoints#public-handlers-stay-public)).
+`MapElarion` throws without `UseElarion`, and when it is called twice.
+
 See [Serialization](/docs/capabilities/serialization) for the canonical `IElarionJsonSerialization` and
 `ConfigureElarionJson`.
-
-`AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers)` is the **config-aware** overload: it
-resolves `IConfiguration` when the dispatcher singleton is built and registers only the enabled modules'
-handlers. The JSON-RPC adapter then serves only the operations flagged `HandlerTransports.JsonRpc`.
-`MapElarionEndpoints` does the same gating for module `MapEndpoints`
-and generated `[HttpEndpoint]` routes — including hooks the host declares on behalf of a web-free module
-assembly with [`[ModuleEndpoints]`](/docs/concepts/modules#declaring-the-hooks-outside-the-module-moduleendpoints).
-It maps them all into one prefix-less route group and returns it, so `app.MapElarionEndpoints(cfg).RequireAuthorization()`
-guards those endpoints at once while `[AllowAnonymous]` handlers stay open — the JSON-RPC and MCP endpoints are
-mapped separately and take their own conventions (see
-[HTTP endpoints › Public handlers stay public](/docs/capabilities/transports/http-endpoints#public-handlers-stay-public)).
-To expose the same handlers over MCP (a thin adapter over the same
-handler bus, equally gated), pair `builder.Configuration.GetMcpMetadata()` with the same
-`ElarionBootstrapper.RegisterHandlers` registry via `AddElarionMcp` — see [MCP server](/docs/capabilities/transports/mcp).
 
 <Callout type="info">
   The dispatcher is **frozen** after registration. Freezing produces an immutable, thread-safe map
@@ -102,20 +115,67 @@ handler bus, equally gated), pair `builder.Configuration.GetMcpMetadata()` with 
   you need the full contract regardless of runtime gating.
 </Callout>
 
+## What the host refuses to start without
+
+A host with a gap does not run half-composed. It refuses, once, with every gap in one message, each one sentence that
+names what needs it and how to supply it:
+
+```text
+The host cannot start:
+- Handler invoicing.createInvoice of module Invoicing (and 1 more) is [Auditable], and no IAuditTrail is registered: reference Elarion.Auditing.PostgreSql.
+```
+
+When the service provider is built, before the container's own validation, the composition refuses:
+
+- a host that names no database (`UsePostgreSql`, `UseSqlite` or `UseInMemory`);
+- a capability a composed module uses without its provider: a handler that validates its request, caches its
+  results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction;
+
+When the host starts, as its first hosted service and before any other touches infrastructure, it refuses:
+
+- a SQL database without a connection string;
+- a web host that serves HTTP and never called `app.MapElarion()`;
+- any other gap a package's start check finds.
+
+Three rules hold for every default, and the checks enforce them:
+
+- **No in-memory stand-in as a side effect.** Only `UseInMemory()` registers the in-memory unit of work and
+  idempotency store; a host that names no database does not start.
+- **A declared capability is never skipped silently.** A handler that declares one has its provider, or the host does
+  not start.
+- **Nothing touches infrastructure before the first request.** `UsePostgreSql(null)` builds, so the
+  [schema export](/docs/capabilities/transports/schema-generation) builds the host without the connection string and
+  never connects; such a host refuses to start.
+
+A host that sets another container factory replaces the one that checks at build; the start check then says the
+same at start.
+
+## Migrations and other host calls
+
+Migrations stay a host call. Register `AddElarionMigrations()` before `AddElarion`, so the migration plan starts before
+the outbox worker; hosted services start in registration order. See [Migrations](/docs/capabilities/migrations).
+
+Everything that is a choice beyond the options above stays a plain registration on `builder.Services`: change
+capture for the audit trail, an alternative store, options such as
+`builder.Services.Configure<JsonRpcOptions>(…)`.
+
 ## Modules are the only hosting path
 
-Every transport — services, HTTP, JSON-RPC, and MCP — is wired through
-`[GenerateModuleBootstrapper]`, so it all stays gated together. There is no flat, ungated map: a host that
-conceptually has "no modules" simply declares a single `[AppModule]` and names nothing switchable (an always-on
-module maps unconditionally), which gives the same always-on behavior while keeping one consistent path. Handlers
-that belong to no module are reported (`ELHTTP003`/`ELRPC001`) so they are never silently dropped; a host handler
-under a referenced module's namespace belongs to no module, since namespaces never match across assemblies.
+Every transport (services, HTTP, JSON-RPC and MCP) is wired through the bootstrapper, so it all stays gated together.
+There is no flat, ungated map: a host that conceptually has "no modules" declares a single `[AppModule]` and names
+nothing switchable (an always-on module maps unconditionally), which gives the same always-on behavior while keeping
+one consistent path. Handlers that belong to no module are reported (`ELHTTP003`/`ELRPC001`) so they are never
+silently dropped; a host handler under a referenced module's namespace belongs to no module, since namespaces never
+match across assemblies.
 
-The bootstrapper discovers modules and handlers both from **referenced module assemblies** (through
-their per-assembly Elarion manifests) and from the **host compilation itself**, so the project layout is
-your choice: the multi-project layout shown above, or a single project where `Program`, the
-`[AppModule]` declarations, and every handler live in one csproj with
-`[assembly: GenerateModuleBootstrapper]`. Both wire identically.
+The bootstrapper discovers modules and handlers both from **referenced module assemblies** (through their
+per-assembly Elarion manifests) and from the **host compilation itself**, so the project layout is your choice: the
+multi-project layout shown above, or a single project where `Program`, the `[AppModule]` declarations, and every
+handler live in one csproj. Both wire identically.
+
+`ElarionBootstrapper` keeps two public members for the host and its tests: `IsModuleEnabled(configuration, name)` and
+`GetAllModuleNames()`. Everything else it emits is internal and
+reached through `AddElarion` and `MapElarion`.
 
 ## What the host still owns
 
@@ -124,11 +184,11 @@ for:
 
 - authentication and authorization policy setup,
 - cross-origin request protection when browsers authenticate with a cookie (see below),
-- database provider configuration and migrations,
-- concrete platform capability providers,
+- naming the database, and migrations,
+- concrete platform capability providers where it chooses another than the package default,
 - middleware order,
 - health checks, telemetry exporters, and deployment integration,
-- JSON-RPC endpoint publication and transport-specific error mapping,
+- conventions on the routes `MapElarion()` returns, and transport-specific error mapping,
 - the wording of the answer to unexpected exceptions, through
   [`ConfigureElarionUnexpectedErrors`](/docs/concepts/results-and-errors#unexpected-errors) (every transport
   already catches them and answers with a support reference).
@@ -148,8 +208,8 @@ CORS policy allows that origin. What that means for each surface:
 
 | Surface | Without further setup |
 | --- | --- |
-| `MapElarionJsonRpc()` (`/rpc`) | Protected: a request whose `Content-Type` is not JSON (or missing) is refused with `415` before the body is read. |
-| `MapElarionMcp()` (`/mcp`) | Protected: the MCP transport refuses a non-JSON body with `415`. |
+| `/rpc` (JSON-RPC) | Protected: a request whose `Content-Type` is not JSON (or missing) is refused with `415` before the body is read. |
+| `/mcp` (MCP) | Protected: the MCP transport refuses a non-JSON body with `415`. |
 | `[HttpEndpoint]` with a JSON body (the `POST`/`PUT`/`PATCH` default) | Protected: a non-JSON body is a `415`. |
 | `[HttpEndpoint]` form and file routes, `MapElarionBlobUploads()`, a `POST` that binds only from the route or query, hand-written routes | **Not protected**: these accept simple requests, and generated form routes are `.DisableAntiforgery()`. |
 | WebSocket endpoints: `MapElarionConnectionSocket<THandler>()` ([WebSocket endpoint](/docs/capabilities/connections/websocket)), a hand-written `UseWebSockets` route, a SignalR hub | **Not protected**: the handshake is a `GET` that the browser sends cross-site with its cookies and without CORS, and the open socket can then send and read anything (Cross-Site WebSocket Hijacking). The cross-origin protection covers it. |
@@ -165,7 +225,7 @@ JSON-RPC `invalid_request` envelope. Turn the requirement off only for a host wh
 **and** whose browsers never carry an ambient credential:
 
 ```csharp
-builder.Services.AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers,
+builder.Services.Configure<JsonRpcOptions>(
     o => o.RequireJsonContentType = false);   // only without cookie authentication
 ```
 
@@ -183,10 +243,10 @@ app.UseElarionCrossOriginProtection(o => {
     o.ExemptPathPrefixes.Add("/signin-oidc");          // the identity provider's form_post callback
 });
 app.UseAuthentication();
+app.UseElarion();
 app.UseAuthorization();
 
-app.MapElarionEndpoints(app.Configuration);
-app.MapElarionJsonRpc();
+app.MapElarion();
 ```
 
 For every method except `GET`, `HEAD`, `OPTIONS`, and `TRACE`, and for every WebSocket handshake, it reads the

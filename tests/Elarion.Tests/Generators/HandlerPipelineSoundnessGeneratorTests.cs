@@ -24,7 +24,6 @@ public sealed class HandlerPipelineSoundnessGeneratorTests {
         using Elarion.Abstractions.Modules;
         using Elarion.Abstractions.Resilience;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]

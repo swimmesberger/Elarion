@@ -18,7 +18,6 @@ public sealed class PreviewGeneratorTests {
         using Elarion.Abstractions.Pipeline;
         using Elarion.Abstractions.Previews;
 
-        [assembly: UseElarion]
         """;
 
     private const string Outcome =

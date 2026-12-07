@@ -13,7 +13,7 @@ real PostgreSQL database.
 | --- | --- |
 | `Billing.Application` | The shared-kernel `Billing.Application.Domain` namespace (the `Client`/`Invoice` entities + enums, under no `[AppModule]`); the shared `Billing.Application.Persistence` layer — the database is application logic, so it holds each entity's `[EntityConfiguration]`, the concrete `BillingDbContext` (the framework stores — outbox, audit trail, actor snapshots — write on the SQL session and their tables come from the migration plan), whose schema is created from the model at startup with `EnsureCreated` — a sample simplification, so there are no migration files (a production app keeps EF migrations; the [tutorial](../../docs/tutorial) shows that setup); the `Core`, `Clients`, and `Invoicing` modules with their handlers, services, jobs, events, and resilience policy — including the Core module's `IAccountStanding` `[ModuleContract]` (a cross-module credit policy `Invoicing` consults before raising an invoice) and the framework **audit trail** (`[Auditable]` handlers, `Elarion.Auditing.PostgreSql`, and change capture for `[Audited]` entities from `Elarion.Auditing.EntityFrameworkCore`); the application's logging decorator; and the `[GenerateDbSets]`-annotated `BillingDbContext` (handlers inject it directly — no context interface). |
 | `Billing.Infrastructure` | Intent-only mechanism adapters only: the SMTP email sender behind the module's port. The database is **not** here — it is application logic and lives in `Billing.Application.Persistence`. |
-| `Billing.Api` | The ASP.NET Core host: `[GenerateModuleBootstrapper]`, JSON-RPC + MCP transports, the scheduler/resilience/cache runtimes, current-user, and OpenTelemetry. |
+| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and the EF Core context and registers what the modules use (JSON-RPC + MCP transports, the scheduler/resilience/cache runtimes, the outbox, the audit trail), `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
 | `Billing.AppHost` | The .NET Aspire app host: provisions PostgreSQL, runs the API and the web frontend, and wires them together. |
 | `Billing.Web` | A Vite + React 19 + Tailwind v4 + shadcn/ui + TanStack Query/Router frontend that calls the API through the **generated** JSON-RPC client (`rpc-schema.json` → `src/generated/`), structured as **frontend modules** with the ADR-0032 contribution model (see below). |
 
@@ -48,7 +48,7 @@ for when each would graduate to its own assembly.
 - **Defaults from the operation's name** (ADR-0141) — `invoices.create` requires the permission
   `invoices.create`, invalidates the cache of `invoices` and names `invoices` in its audit record without an
   attribute saying so; a query's `[Cacheable]` caches under its resource. The host grants every permission
-  to the `admin` role in one line, `AddElarionAuthorization(grants => grants.GrantAll("admin"))`.
+  to the `admin` role in one line inside `AddElarion`, `UseAuthorization(grants => grants.GrantAll("admin"))`.
 - **Every transport from one definition** — `[Handler]` handlers map onto one shared `HandlerDispatcher`,
   with JSON-RPC **and** MCP as thin adapters over it (each surface chosen via the handler's `Transports` flag).
 - **Real persistence** — PostgreSQL via EF Core (snake_case tables), schema created on startup with `EnsureCreated`, all provisioned by Aspire.

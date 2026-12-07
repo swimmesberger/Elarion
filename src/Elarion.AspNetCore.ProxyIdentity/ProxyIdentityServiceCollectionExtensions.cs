@@ -1,3 +1,4 @@
+using Elarion.Identity;
 using System.Security.Claims;
 using Elarion.AspNetCore.Identity;
 using Microsoft.AspNetCore.Authentication;
@@ -41,12 +42,12 @@ public static class ProxyIdentityServiceCollectionExtensions {
     /// identity.
     /// </exception>
     /// <remarks>
-    /// <c>ICurrentUser</c> registration is first-wins: call this before any other <c>AddElarionCurrentUser</c> so the
+    /// <c>ICurrentUser</c> registration is first-wins: call this before any other <c>AddElarionClaimsCurrentUser</c> so the
     /// proxy's claim names apply. An application that replaces the principal after authentication (a local account's
     /// principal, a hand-built one) builds it under the claim types of the <c>ClaimsCurrentUserOptions</c> in effect
     /// rather than registering a second mapping; <see cref="ExternalIdentity.TryRead(HttpContext, ProxyIdentityOptions)"/>
     /// still returns the proxy's identity after such a swap. Pair it with <c>app.UseAuthentication()</c> and
-    /// <c>app.UseElarionCurrentUser()</c>. The scheme's <c>JwtBearerEvents</c> restrict where the token is read from and
+    /// <c>app.UseElarion()</c>. The scheme's <c>JwtBearerEvents</c> restrict where the token is read from and
     /// capture the identity (<see cref="IExternalIdentityFeature"/>): a host that customizes them wraps the existing
     /// handlers rather than replacing the events instance.
     /// </remarks>
@@ -57,7 +58,7 @@ public static class ProxyIdentityServiceCollectionExtensions {
     ///
     /// var app = builder.Build();
     /// app.UseAuthentication();
-    /// app.UseElarionCurrentUser();
+    /// app.UseElarion();
     /// app.UseAuthorization();
     /// </code>
     /// </example>
@@ -80,7 +81,7 @@ public static class ProxyIdentityServiceCollectionExtensions {
         // The validated instance is the one every part reads; later IConfiguration changes do not re-open validation.
         services.TryAddSingleton(Options.Create(options));
         services.AddHostedService<ProxyIdentityStartupLog>();
-        services.AddElarionCurrentUser(currentUser => {
+        services.AddElarionClaimsCurrentUser(currentUser => {
             currentUser.UserIdClaimType = options.Claims.Subject;
             if (!string.IsNullOrEmpty(options.Claims.Email)) {
                 currentUser.EmailClaimType = options.Claims.Email;

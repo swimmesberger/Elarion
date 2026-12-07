@@ -58,8 +58,8 @@ invalid member, `ELSDEF003` invalid key, `ELSDEF004` duplicate key, `ELSDEF005` 
 `ELSDEF006` pinnable without the global scope, `ELSDEF007` invalid default, `ELSDEF008` blank or malformed
 `FallbackConfigurationKey`, or one on a setting without the global scope.
 
-Register the definitions on the host. `[assembly: UseElarion]` (or `[assembly: GenerateSettingDefinitionCatalog]`)
-emits `ElarionSettingDefinitions.All`, aggregating this assembly and the public containers of referenced module
+Register the definitions on the host. The generator emits `ElarionSettingDefinitions.All` in every assembly that
+references Elarion, aggregating this assembly and the public containers of referenced module
 assemblies:
 
 ```csharp
@@ -303,8 +303,8 @@ ChangeToken.OnChange(
 ([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)):
 
 ```csharp
-// In Program.cs (replaces the in-process store):
-builder.Services.AddElarionPostgreSql(connectionString);   // or AddElarionSqlite(connectionString)
+// In Program.cs (replaces the in-process store), beside
+// builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString)), or UseSqlite:
 builder.Services.AddElarionMigrations();
 builder.Services.AddElarionSqlSettings();
 ```

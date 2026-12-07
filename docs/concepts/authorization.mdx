@@ -25,7 +25,7 @@ authentication middleware  →  ICurrentUser snapshot  →  handler pipeline
                                                           └─ AuthorizationDecorator → IAuthorizer → handler
 ```
 
-`UseElarionCurrentUser()` snapshots the authenticated principal's claims into the scoped
+`app.UseElarion()` snapshots the authenticated principal's claims into the scoped
 [`ICurrentUser`](/docs/concepts/handlers); the generated authorization decorator reads the handler's
 requirements and asks an `IAuthorizer` to evaluate them against that snapshot.
 
@@ -47,7 +47,9 @@ refuses every caller. So a handler you forgot to annotate is closed, not open.
 The host says in one line who holds permissions ([granting permissions](#granting-permissions)):
 
 ```csharp
-builder.Services.AddElarionAuthorization(grants => grants.GrantAll("admin"));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseAuthorization(grants => grants.GrantAll("admin")));
 ```
 
 A handler does not take the implicit requirement when
@@ -129,13 +131,13 @@ step to order.
 
 ## Granting permissions
 
-`AddElarionAuthorization` takes the host's grants. One line covers most applications:
+`UseAuthorization` in `builder.AddElarion(…)` takes the host's grants. One line covers most applications:
 
 ```csharp
-builder.Services.AddElarionAuthorization(grants => grants
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
     .GrantAll("admin")                                       // every permission, catalogued or not
     .Grant("viewer", ElarionPermissions.Queries)             // every query
-    .Grant("clerk", ElarionPermissions.Invoices.Commands));  // every command on invoices
+    .Grant("clerk", ElarionPermissions.Invoices.Commands))); // every command on invoices
 ```
 
 | Grant | Gives |
@@ -181,7 +183,7 @@ await sender.SendAsync(new PurgeExpired.Command(), ct);
 ## The authorizer seam
 
 `IAuthorizer` is the single decision point. The default `ClaimsAuthorizer` (registered by
-`AddElarionAuthorization()`) evaluates every requirement against `ICurrentUser` and the registered
+`builder.AddElarion(…)`, with or without `UseAuthorization`) evaluates every requirement against `ICurrentUser` and the registered
 policies — no `HttpContext`, no ASP.NET dependency:
 
 ```csharp
@@ -220,7 +222,6 @@ reports `ELPOL001` if `[AuthorizationPolicy]` is on a type that isn't an `IAutho
 policy isn't under any module. For policies you'd rather wire by hand (or inline), register manually:
 
 ```csharp
-services.AddElarionAuthorization();
 services.AddElarionAuthorizationPolicy<AtLeast21Policy>();            // reads the [AuthorizationPolicy] name
 services.AddElarionAuthorizationPolicy("AtLeast21", (ctx, ct) => ...); // inline delegate
 ```
@@ -336,10 +337,10 @@ must come after the declared requirements, include anonymous handlers or see the
 
 ### Replacing or decorating the authorizer
 
-Every registration in `AddElarionAuthorization()` uses `TryAdd`, and the concrete `ClaimsAuthorizer` is registered
-as its own service with the `IAuthorizer` registration resolving it. That pins two seams:
+Every authorization registration of `builder.AddElarion(…)` uses `TryAdd`, and the concrete `ClaimsAuthorizer` is
+registered as its own service with the `IAuthorizer` registration resolving it. That pins two seams:
 
-- **Replace** — register your own `IAuthorizer` **before** calling `AddElarionAuthorization()`; the framework then
+- **Replace** — register your own `IAuthorizer` **before** calling `builder.AddElarion(…)`; the framework then
   adds nothing for that service.
 - **Decorate** — do the same, and inject the concrete `ClaimsAuthorizer` as your inner authorizer. Both resolve to
   the same scoped instance, so there is no second authorizer and no `RemoveAll` gymnastics:
@@ -359,7 +360,7 @@ public sealed class AuditingAuthorizer(ClaimsAuthorizer inner, IAuditSink sink) 
 }
 
 builder.Services.AddScoped<IAuthorizer, AuditingAuthorizer>();   // registered first — TryAdd defers to it
-builder.Services.AddElarionAuthorization();                      // still registers ClaimsAuthorizer itself
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // still registers ClaimsAuthorizer itself
 ```
 
 Reach for a global rule when the condition is a *decision*; reach for decoration when you need to observe or
@@ -392,9 +393,10 @@ public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options)
 
 // Program.cs
 builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, AppDbContext>();
-builder.Services.AddElarionPostgreSql(connectionString);
-builder.Services.AddElarionDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection));
-// cookie policy, AddAuthorization policies, UseAuthentication/UseElarionCurrentUser stay host-owned
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
+// cookie policy, AddAuthorization policies, UseAuthentication/UseElarion stay host-owned
 ```
 
 The generator emits the Identity `DbSet`s (`db.Users`, `db.Roles`, …) and the snake_case model, so the
@@ -406,11 +408,13 @@ Swap the authentication provider; the authorization is unchanged — and no Iden
 
 ```csharp
 builder.Services.AddAuthentication().AddMicrosoftIdentityWebApi(builder.Configuration); // or .AddJwtBearer
-builder.Services.AddElarionCurrentUser(o => {
-    o.UserIdClaimType = "oid";    // Entra object id
-    o.RoleClaimType   = "roles";  // Entra app roles
-});
-builder.Services.AddElarionAuthorization(grants => grants.GrantAll("Admin"));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseCurrentUser(o => {
+        o.UserIdClaimType = "oid";    // Entra object id
+        o.RoleClaimType   = "roles";  // Entra app roles
+    })
+    .UseAuthorization(grants => grants.GrantAll("Admin")));
 ```
 
 The very same `[RequireRole("Admin")]` / `[RequirePolicy("AtLeast21")]` handlers are now enforced against
@@ -478,10 +482,9 @@ public sealed class IdentitySeeder(IPermissionCatalog catalog, RoleManager<AppRo
 It exposes the same `Permissions`/`Roles`/`Queries`/`Commands`/`ByResource`/`ByVerb`, plus a per-module `Modules` breakdown, populated
 the same way services and event consumers are — each module contributes through its generated `ConfigureDefaultServices`,
 **gated by module enablement**, so a disabled module's permissions never appear and a referenced module library's
-are included automatically. `AddElarionAuthorization` registers it.
+are included automatically. `builder.AddElarion(…)` registers it.
 
-Generation is on under `[assembly: UseElarion]` (or the narrower `[assembly: GeneratePermissionCatalog]`); a
-handler that declares a requirement under no module is reported (`ELPERM001`). The attributes are read off any `class` or `record`
+It is generated in every assembly that references Elarion; a handler that declares a requirement under no module is reported (`ELPERM001`). The attributes are read off any `class` or `record`
 (for example a client-event contract), not only handlers.
 
 ### Permissions no handler requires
@@ -577,7 +580,7 @@ public sealed class PreviewImport(IPermissionChecker permissions, AppDbContext d
 ```
 
 Pass the generated `ElarionPermissions` accessors, not string literals: a renamed permission then fails the build
-instead of denying silently. `AddElarionAuthorization()` registers the default, `ClaimsPermissionChecker`: an
+instead of denying silently. `builder.AddElarion(…)` registers the default, `ClaimsPermissionChecker`: an
 authenticated caller holds a permission when a [grant](#granting-permissions) gives it or it carries a claim of the
 configured `PermissionClaimType` with that value, exactly what the gate checks; an unauthenticated caller holds
 nothing. Do not read the claim yourself
@@ -591,7 +594,7 @@ nothing. Do not read the claim yourself
 once, with `GrantAll("admin")`, instead of adding `IsInRole("admin")` next to each check.
 
 A decision the grants cannot express (a permission held during a support session, a licence that switches a module
-off) goes into a checker registered before `AddElarionAuthorization()` (which uses `TryAdd`). Take the default as
+off) goes into a checker registered before `builder.AddElarion(…)` (which uses `TryAdd`). Take the default as
 the inner check, so the grants and claims still count; a host with its own checker gets no start warning:
 
 ```csharp
@@ -600,7 +603,9 @@ public sealed class SupportSessionChecker(ClaimsPermissionChecker inner, ISuppor
 }
 
 builder.Services.AddScoped<IPermissionChecker, SupportSessionChecker>();
-builder.Services.AddElarionAuthorization(grants => grants.GrantAll("admin"));   // still registers ClaimsPermissionChecker
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseAuthorization(grants => grants.GrantAll("admin")));   // still registers ClaimsPermissionChecker
 ```
 
 The session snapshot lists the permission claims plus every catalog permission the checker grants, so the

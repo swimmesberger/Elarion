@@ -176,9 +176,11 @@ public static readonly IQueryAuthorizer<Email> VisibilityByPointer = QueryAuthor
   in its place when the context options call `UseElarionQuerySets()`:
 
   ```csharp
-  builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options
-      .UseNpgsql(connection)
-      .UseElarionQuerySets());
+  builder.AddElarion(elarion => elarion
+      .UsePostgreSql(connectionString)
+      .UseDbContext<AppDbContext>((options, connection) => options
+          .UseNpgsql(connection)
+          .UseElarionQuerySets()));
   ```
 
   The same placeholder works inside any rule expression that reads another set
@@ -321,9 +323,9 @@ so an EF Core host and an EF-free host register it the same way, and its table i
 `Elarion.ResourceGrants` (history `elarion_resource_grants_schema_history`):
 
 ```csharp
-services.AddElarionPostgreSql(connectionString);   // the database, for the SQL session
-services.AddElarionMigrations();                    // creates the table
-services.AddElarionPostgreSqlResourceGrants();      // IResourceGrantStore and the grants point check
+builder.Services.AddElarionMigrations();                    // creates the table
+builder.Services.AddElarionPostgreSqlResourceGrants();      // IResourceGrantStore and the grants point check
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the database, for the SQL session
 ```
 
 The `Shared` list rule reads the table through your EF Core context, in the same statement as the list query. Map the

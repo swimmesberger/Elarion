@@ -17,7 +17,7 @@ public sealed class InMemoryIdempotencyStoreTests {
         var time = new FakeTimeProvider();
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(time);
-        services.AddElarionIdempotency();
+        services.AddElarionInMemoryStores();
         var provider = services.BuildServiceProvider();
         return (provider.GetRequiredService<IIdempotencyStore>(), time);
     }
@@ -29,7 +29,7 @@ public sealed class InMemoryIdempotencyStoreTests {
         var log = new CapturingLoggerProvider();
         var services = new ServiceCollection();
         services.AddLogging(b => b.AddProvider(log));
-        services.AddElarionIdempotency();
+        services.AddElarionInMemoryStores();
         await using var provider = services.BuildServiceProvider();
         var store = provider.GetRequiredService<IIdempotencyStore>();
 
@@ -44,7 +44,7 @@ public sealed class InMemoryIdempotencyStoreTests {
         var log = new CapturingLoggerProvider();
         var services = new ServiceCollection();
         services.AddLogging(b => b.AddProvider(log));
-        services.AddElarionIdempotency();
+        services.AddElarionInMemoryStores();
         await using var provider = services.BuildServiceProvider();
         var uow = provider.GetRequiredService<IUnitOfWork>();
 

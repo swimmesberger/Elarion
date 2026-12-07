@@ -12,8 +12,6 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName =
-        "Elarion.Abstractions.GenerateEventConsumersAttribute";
 
     private const string ConsumeEventAttributeMetadataName =
         "Elarion.Abstractions.Messaging.ConsumeEventAttribute";
@@ -161,7 +159,7 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Consumers);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var combined = results.Combine(modules).Combine(trigger).WithTrackingName(TrackingNames.Combined);
 

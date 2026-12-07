@@ -118,8 +118,9 @@ The types declared under no module, entities above all, which every module may r
 _Avoid_: common, shared library, core (which names the `Elarion` package)
 
 **Kernel service**:
-A `[Service]` class declared under no module. The host registers every kernel service of an assembly through one
-`[GenerateKernelServiceRegistration]` method; no module switch gates it.
+A `[Service]` class declared under no module. The composition entry registers the kernel services of the host and of
+every referenced Elarion assembly, through each assembly's generated service registration; no module switch gates
+them (ADR-0152).
 _Avoid_: shared service, global service, module-less service
 
 **Platform capability**:
@@ -130,6 +131,12 @@ _Avoid_: foundation capability (which is a foundation module), infrastructure se
 **Host**:
 The executable that composes modules and packages, authenticates the caller and binds transports to a wire.
 _Avoid_: app (ambiguous), server, startup project
+
+**Composition entry**:
+The one generated `builder.AddElarion(elarion => …)` call through which a host composes Elarion: its modules, the
+defaults of the packages it references, and the checks that refuse a host that lacks what a composed module uses. On
+the application, `app.UseElarion()` and `app.MapElarion()` complete it (ADR-0152).
+_Avoid_: bootstrapper (the generated code underneath), startup, registration call
 
 **Consuming application**:
 An application built on Elarion. The framework never names one and never optimizes for one.
@@ -160,6 +167,12 @@ _Avoid_: driver, backend (except in "feature-flag backend"), adapter (which name
 **Opt-in sibling**:
 A package next to core that an application adds only when it uses it; core never depends on it.
 _Avoid_: plugin, extension package, add-on
+
+**Package default**:
+The registration a package publishes for the composition entry to call (`IElarionPackageDefaults`): what a host
+gets because it references the package, where it matters only when a composed module uses the capability or the host
+names a database (ADR-0152).
+_Avoid_: auto-registration, convention (which names a generator convention), package module
 
 **Protocol package**:
 A package that defines a wire format and its dispatcher without binding a wire (`Elarion.JsonRpc`,
@@ -194,8 +207,9 @@ emits deterministic, AOT-safe code and compile-time diagnostics.
 _Avoid_: codegen, scaffolder, template
 
 **Bootstrapper**:
-The registration and transport-mapping code a `[GenerateModuleBootstrapper]` host gets generated; the one
-canonical path by which modules reach the container and the transports.
+The registration and transport-mapping code a host gets generated, an executable that is no test project unless
+`ElarionBootstrapper` says otherwise; the one canonical path by which modules reach the container and the transports,
+called through the composition entry.
 _Avoid_: startup code, registration helper, composition root (for the generated part)
 
 **Manifest**:
@@ -233,7 +247,7 @@ event consumer does not take it.
 _Avoid_: default permission, implicit role, derived verb (`invoices.write`)
 
 **Permission grant**:
-The host's statement of who holds permissions, given to `AddElarionAuthorization` (`GrantAll("admin")`,
+The host's statement of who holds permissions, given to `UseAuthorization` (`GrantAll("admin")`,
 `Grant(role, …)`, `GrantAllToAuthenticated()`, `GrantFromClaims()`). The default permission checker combines the
 grants with the caller's permission claims.
 _Avoid_: role mapping, permission seed (seeding writes claims to a store)
@@ -450,7 +464,7 @@ _Avoid_: EF store, framework table, built-in repository
 To take part in the SQL session's transaction as an `ISqlSessionParticipant`: join each transaction the session
 begins, write what it buffered before every commit (or when a store asks the session to flush), and learn of the end
 and of every savepoint. An EF Core context
-registered with `AddElarionDbContext` enlists (ADR-0142).
+registered with `UseDbContext` enlists (ADR-0142).
 _Avoid_: attach, register (a context with the session), subscribe
 
 **After-commit work**:

@@ -16,7 +16,6 @@ public sealed class AuthorizationGeneratorTests {
         using Elarion.Abstractions.Authorization;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]
@@ -333,7 +332,6 @@ public sealed class AuthorizationGeneratorTests {
             using Elarion.Abstractions.Messaging;
             using Elarion.Abstractions.Modules;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -368,7 +366,6 @@ public sealed class AuthorizationGeneratorTests {
             using Elarion.Abstractions.Messaging;
             using Elarion.Abstractions.Modules;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]

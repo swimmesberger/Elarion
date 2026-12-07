@@ -5,7 +5,6 @@ using Elarion.JsonRpc;
 using Elarion.JsonRpc.Mcp;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -25,50 +24,18 @@ namespace Elarion.AspNetCore.Mcp;
 public static class ElarionMcpServiceExtensions {
     /// <summary>
     /// Registers an MCP server (Streamable HTTP) whose tools are the MCP-exposed operations in the generated
-    /// <paramref name="metadata"/> table, backed by an <see cref="McpDispatcher"/> over the shared
-    /// <see cref="HandlerDispatcher"/> built from <paramref name="registerHandlers"/>
-    /// (e.g. <c>ElarionBootstrapper.RegisterHandlers</c>).
+    /// <paramref name="metadata"/> table, backed by an <see cref="McpDispatcher"/> over the host's
+    /// <see cref="HandlerDispatcher"/>. A host gets it from <c>builder.AddElarion()</c> when a composed module has an
+    /// MCP operation, configured with <c>UseMcp</c>; call it directly only in a host composed by hand.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="metadata">The generated MCP metadata table (e.g. <c>configuration.GetMcpMetadata()</c>).</param>
-    /// <param name="registerHandlers">
-    /// The generated registration delegate that maps the operations onto the shared registry and returns it
-    /// (e.g. <c>ElarionBootstrapper.RegisterHandlers</c>). Pass the same delegate to <c>AddElarionJsonRpc</c> to
-    /// share one registry.
-    /// </param>
+    /// <param name="metadata">The generated MCP metadata table.</param>
     /// <param name="configure">Configures the server identity and behavior. <see cref="ElarionMcpOptions.ServerName"/> is required.</param>
     /// <returns>The underlying <see cref="IMcpServerBuilder"/> for further composition (e.g. auth filters).</returns>
     public static IMcpServerBuilder AddElarionMcp(
         this IServiceCollection services,
         IRpcMcpMetadataSource metadata,
-        Func<HandlerDispatcher, HandlerDispatcher> registerHandlers,
         Action<ElarionMcpOptions> configure) {
-        ArgumentNullException.ThrowIfNull(registerHandlers);
-
-        services.AddElarionHandlerDispatcher(registerHandlers);
-        return services.AddElarionMcpCore(metadata, configure);
-    }
-
-    /// <summary>
-    /// Registers an MCP server using a <paramref name="registerHandlers"/> delegate that also receives the
-    /// application <see cref="IConfiguration"/> — the setup for a module-based host, where
-    /// <c>ElarionBootstrapper.RegisterHandlers</c> maps only the operations of enabled modules. Pair it with
-    /// <c>configuration.GetMcpMetadata()</c> for the gated tool table.
-    /// </summary>
-    /// <param name="services">The service collection.</param>
-    /// <param name="metadata">The (already gated) MCP metadata table, e.g. <c>builder.Configuration.GetMcpMetadata()</c>.</param>
-    /// <param name="registerHandlers">The registration delegate (e.g. <c>ElarionBootstrapper.RegisterHandlers</c>).</param>
-    /// <param name="configure">Configures the server identity and behavior. <see cref="ElarionMcpOptions.ServerName"/> is required.</param>
-    /// <returns>The underlying <see cref="IMcpServerBuilder"/> for further composition (e.g. auth filters).</returns>
-    public static IMcpServerBuilder AddElarionMcp(
-        this IServiceCollection services,
-        IRpcMcpMetadataSource metadata,
-        Func<HandlerDispatcher, IConfiguration, HandlerDispatcher> registerHandlers,
-        Action<ElarionMcpOptions> configure) {
-        ArgumentNullException.ThrowIfNull(registerHandlers);
-
-        services.AddElarionHandlerDispatcher((dispatcher, sp) =>
-            registerHandlers(dispatcher, sp.GetRequiredService<IConfiguration>()));
         return services.AddElarionMcpCore(metadata, configure);
     }
 
@@ -124,6 +91,7 @@ public static class ElarionMcpServiceExtensions {
     /// <summary>
     /// Maps the MCP Streamable-HTTP endpoint at <see cref="ElarionMcpOptions.EndpointPath"/>. Returns the
     /// endpoint builder so the consumer can chain conventions (e.g. <c>RequireAuthorization()</c>).
+    /// <c>app.MapElarion()</c> maps it with every other Elarion route; call it directly only to place it yourself.
     /// </summary>
     public static IEndpointConventionBuilder MapElarionMcp(this IEndpointRouteBuilder app) {
         var options = app.ServiceProvider.GetRequiredService<ElarionMcpOptions>();

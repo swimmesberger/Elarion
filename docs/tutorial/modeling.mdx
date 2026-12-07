@@ -236,23 +236,21 @@ The host needs to register `BillingDbContext` before EF tooling can find it. Add
 `Program.cs` for now (the [Host the API](/docs/tutorial/hosting) step fleshes the rest out):
 
 ```csharp title="src/Billing.Api/Program.cs"
-using Billing.Application;
 using Billing.Application.Persistence;
-using Elarion.EntityFrameworkCore.UnitOfWork;
-using Elarion.Sql.PostgreSql;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
-builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("billing")!);
-builder.Services.AddElarionDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
+    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection)));
 
 var app = builder.Build();
 app.Run();
 ```
 
 Handlers inject `BillingDbContext` directly. The transaction boundary does not need the context at all: it
-goes through the `IUnitOfWork` seam, the SQL session that `AddElarionPostgreSql` registers and the context enlists in.
+goes through the `IUnitOfWork` seam, the SQL session that `UsePostgreSql` registers and the context enlists in.
 
 ```bash
 dotnet ef migrations add Initial \

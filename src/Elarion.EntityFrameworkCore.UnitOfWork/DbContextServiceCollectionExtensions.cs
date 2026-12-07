@@ -80,7 +80,7 @@ public static class DbContextServiceCollectionExtensions {
         return services;
     }
 
-    private const DynamicallyAccessedMemberTypes ContextMembers =
+    internal const DynamicallyAccessedMemberTypes ContextMembers =
         DynamicallyAccessedMemberTypes.PublicConstructors
         | DynamicallyAccessedMemberTypes.NonPublicConstructors
         | DynamicallyAccessedMemberTypes.PublicProperties;

@@ -26,7 +26,6 @@ public sealed class ExclusiveGeneratorTests {
         using Elarion.Abstractions.Pipeline;
 
         #nullable enable
-        [assembly: UseElarion]
         namespace Sample.App {
             [AppModule("App")]
             public static class AppModule { }

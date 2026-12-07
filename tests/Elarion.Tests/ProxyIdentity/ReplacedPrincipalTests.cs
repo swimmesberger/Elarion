@@ -22,7 +22,7 @@ public sealed class ReplacedPrincipalTests {
     public void FirstRegisteredMapping_StaysInEffect() {
         var services = new ServiceCollection();
         services.AddElarionProxyIdentity(EmptyConfiguration(), new DevelopmentEnvironment());
-        services.AddElarionCurrentUser(currentUser => currentUser.UserIdClaimType = ClaimTypes.NameIdentifier);
+        services.AddElarionClaimsCurrentUser(currentUser => currentUser.UserIdClaimType = ClaimTypes.NameIdentifier);
         using var provider = services.BuildServiceProvider();
 
         var mapping = provider.GetRequiredService<ClaimsCurrentUserOptions>();

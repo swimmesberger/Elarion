@@ -133,7 +133,7 @@ public sealed class DbConstraintDecorator<TRequest, TResponse>( /* … */ );
 
 ## Host-wide decorators
 
-A decorator declared in the host — the assembly with `[assembly: GenerateModuleBootstrapper]` — with
+A decorator declared in the host — the assembly that gets the bootstrapper — with
 `HostWide = true` wraps every handler the host composes, the handlers of module assemblies the host only references
 included. Those assemblies were compiled without knowing the host, so their generated pipelines ask for its
 decorators: the host's bootstrapper generates one `IHandlerPipelineContributor`, which constructs the host's

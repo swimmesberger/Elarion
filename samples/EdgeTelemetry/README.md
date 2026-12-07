@@ -81,7 +81,7 @@ dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api -c Release -o out
 Every call carries the device key: each handler requires a signed-in caller holding the permission named like its
 operation ([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)), and the
 host signs a device in from the `X-Device-Key` header (`Telemetry:DeviceKey` in `appsettings.json`) with the
-`device` role, which one line grants every permission: `AddElarionAuthorization(grants => grants.GrantAll("device"))`.
+`device` role, which one line in `AddElarion` grants every permission: `UseAuthorization(grants => grants.GrantAll("device"))`.
 
 ```bash
 alias curl='curl -H "X-Device-Key: local-development-key"'
@@ -145,7 +145,7 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   without reflection. `ExportReadingsSpreadsheet` returns `SpreadsheetWorkbook.ToStreamedFile` over the
   unbuffered query: the workbook streams to the response while rows come off the reader.
   `ImportReadingsSpreadsheet` reads an uploaded `.xlsx`, `.xlsb` or `.xls` through `SpreadsheetReader`,
-  which checks the record's DataAnnotations on every row (`AddElarionValidation()`), and answers
+  which checks the record's DataAnnotations on every row (the validator `Elarion.Validation` registers), and answers
   `result.ToAppError("workbook")` (one 400 entry per located problem) or inserts the readings.
 - **`Modules/Telemetry/TelemetryContracts.cs`** — the whole data contract. `ReadingRow` is a
   `[SqlRecord]`: the generated `ReadingRowSqlMapper` carries ordinal-cached typed reads, typed
@@ -170,11 +170,12 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   from it. After a new script, run `db snapshot` against a TimescaleDB server and commit both files;
   `dotnet run -- db status` tells a database's state, and `dotnet run -- migration add <Name>` names the next
   script.
-- **`Program.cs`** — the slim builder plus `AddElarion(configuration)` (the generated bootstrapper:
-  module-gated handler registrations + generated JSON metadata), `AddElarionHttpJson()` (canonical JSON onto
-  minimal-API binding, ProblemDetails included), `AddElarionSqlMappers()`, and — after the single
-  `AddElarionPostgreSql(connectionString)` picks the provider and registers the SQL session, which is the unit of
-  work — the neutral `AddElarionMigrations(…)` for schema-before-traffic. Each unary endpoint is one
+- **`Program.cs`** — the slim builder, the neutral `AddElarionMigrations(…)` for schema-before-traffic, and the
+  composition entry: `builder.AddElarion(elarion => elarion.UsePostgreSql(…))` names the database once (its SQL
+  session is the unit of work) and registers what the composed module uses (module-gated handler registrations,
+  JSON metadata, the validator, the canonical JSON of minimal-API binding with ProblemDetails, the inbox's
+  store), then `AddElarionSqlMappers()`. `app.UseElarion()` and `app.MapElarion()` add the current user and every
+  generated route. Each unary endpoint is one
   line: bind → typed handler call → `ElarionHttpResults.ToResult` (200 / 400 / 404 ProblemDetails).
   The stream endpoint is the same RDG-visible shape: its typed `MapGet` builds the request and returns
   `ElarionHttpResults.ToStreamResult`; that lazy result owns native SSE framing and invocation lifetime,

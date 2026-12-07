@@ -35,12 +35,12 @@ never writes implicitly. `TState` must participate in Elarion's canonical source
 
 The PostgreSQL provider stores canonical JSON in `elarion_actor_snapshots.state` (`jsonb`) and a
 monotonic version as the ETag. It writes on the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work), so it needs the
-database and the migration plan, and no EF Core context:
+database and the migration plan, and no EF Core context. With `Elarion.Actors.PostgreSql` referenced, the host's
+`builder.AddElarion(…)` registers the store when it names PostgreSQL:
 
 ```csharp
-services.AddElarionPostgreSql(connectionString);
-services.AddElarionMigrations();             // creates elarion_actor_snapshots (stream Elarion.Actors)
-services.AddElarionPostgreSqlActorSnapshots();
+builder.Services.AddElarionMigrations();     // creates elarion_actor_snapshots (stream Elarion.Actors)
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // and the snapshot store with it
 ```
 
 The table is version 1 of the `Elarion.Actors` migration stream, recorded in `elarion_actor_schema_history`. A
@@ -95,11 +95,10 @@ key; snapshots prevent lost writes but do not make turns globally sequential. Ch
 The recommended authoritative shape uses the PostgreSQL-backed `"actors"` role lease:
 
 ```csharp
-services.AddElarionPostgreSql(connectionString);
-services.AddElarionMigrations();             // creates elarion_role_leases and elarion_actor_snapshots
-services.AddElarionPostgreSqlActorSnapshots();
-services.AddElarionPostgreSqlActorHome();
-services.AddElarionOutbox();
+builder.Services.AddElarionMigrations();     // creates elarion_role_leases and elarion_actor_snapshots
+builder.Services.AddElarionPostgreSqlActorHome();
+// The snapshot store and, with Elarion.Messaging.Outbox referenced, the outbox come with the database:
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
 Facade calls on a non-home instance fail with `ActorNotHomedException`; they are never silently

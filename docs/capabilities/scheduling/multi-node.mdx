@@ -169,12 +169,11 @@ register the PostgreSQL coordinator.
 ## Wiring
 
 ```csharp
-// Program.cs — the database for the SQL session, the migration plan, and the coordinator next to
-// AddElarionScheduler (either order). An EF Core context on the session is optional.
-builder.Services.AddElarionPostgreSql(connectionString);
+// Program.cs — the migration plan, the coordinator, and the database for the SQL session; builder.AddElarion(…)
+// registers the scheduler runtime when a module has a scheduled job. An EF Core context on the session is optional.
 builder.Services.AddElarionMigrations();
-builder.Services.AddElarionScheduler(builder.Configuration);
 builder.Services.AddElarionPostgreSqlSchedulerClaims();
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
 The coordinator is written once against the SQL session

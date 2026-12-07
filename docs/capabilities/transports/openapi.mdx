@@ -19,31 +19,38 @@ Elarion adds only the wiring Microsoft can't ([ADR-0026](https://github.com/swim
 ```
 
 ```csharp
-builder.Services.AddElarion(builder.Configuration);   // contributes the modules' JSON metadata
-builder.Services.AddElarionOpenApi();                 // wires OpenAPI over the canonical JSON
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseOpenApi());   // optional: names the document (default "v1") and adds your own configuration
 
 var app = builder.Build();
 
-app.MapElarionEndpoints(app.Configuration);           // the generated [HttpEndpoint] routes
-app.MapOpenApi();                                     // GET /openapi/v1.json
+app.UseAuthentication();
+app.UseElarion();
+app.UseAuthorization();
+app.MapElarion();     // the generated [HttpEndpoint] routes, and GET /openapi/v1.json
 ```
 
-That is the whole runtime setup. `AddElarionOpenApi()` registers `AddOpenApi()` plus the Elarion transformers;
-`MapOpenApi()` (from `Microsoft.AspNetCore.OpenApi`) serves the document.
+That is the whole runtime setup. Referencing the package is enough: `builder.AddElarion(…)` calls
+`AddElarionOpenApi()`, which registers `AddOpenApi()` plus the Elarion transformers, and `app.MapElarion()` serves the
+document through `MapOpenApi()` (from `Microsoft.AspNetCore.OpenApi`), anonymous even when the group requires
+authorization. `UseOpenApi(configure, documentName)` changes the document's name (served at
+`/openapi/{documentName}.json`) and adds configuration after Elarion's transformers.
 
 <Callout type="warn">
-Expose `MapOpenApi()` and any UI (Swagger UI, Scalar) in development only — the document describes your whole
-API surface. Gate it with `if (app.Environment.IsDevelopment())` in production hosts.
+The document is served in every environment once the package is referenced, and it describes your whole API
+surface. A host that must not publish it in production leaves the package out of that build. Add any UI (Swagger UI,
+Scalar) in development only.
 </Callout>
 
 ## What Elarion adds
 
 Because the generator already annotates every `[HttpEndpoint]` with `.Produces<T>(...)`, the ProblemDetails
 `.ProducesProblem(...)` set, and a name and description, most of the document is correct out of the box. On top
-of that `AddElarionOpenApi()` contributes the parts that make it *Elarion's* contract:
+of that the package contributes the parts that make it *Elarion's* contract:
 
 - **Canonical JSON, reflection-free.** OpenAPI schema generation (and minimal-API request-body binding) read
-  ASP.NET's `Microsoft.AspNetCore.Http.Json` options. `AddElarionOpenApi()` calls
+  ASP.NET's `Microsoft.AspNetCore.Http.Json` options. The composition calls
   [`AddElarionHttpJson()`](/docs/capabilities/transports/http-endpoints#json-serialization-with-reflection-off),
   which mirrors the canonical [`IElarionJsonSerialization`](/docs/capabilities/serialization) configuration onto
   them — the naming knobs and the **source-generated** `TypeInfoResolverChain` — so body schemas resolve through
@@ -243,7 +250,7 @@ Every Elarion failure over HTTP is an RFC 7807 ProblemDetails that carries the e
 when the error carries a typed payload. Validation failures, binding-tier ones included, use `code: "validation"`
 and keep their field messages in the standard `errors` map. An unexpected exception answers `500` with
 `code: "internal"` and a support `reference` ([Unexpected errors](/docs/concepts/results-and-errors#unexpected-errors)).
-`AddElarionOpenApi()` declares `code`, `data` and `reference` on the document's ProblemDetails schemas, so the
+The package declares `code`, `data` and `reference` on the document's ProblemDetails schemas, so the
 generated `error` type has them and a client branches on the code directly instead of parsing `detail`:
 
 ```ts

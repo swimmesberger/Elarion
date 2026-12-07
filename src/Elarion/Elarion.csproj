@@ -36,6 +36,11 @@
                       PrivateAssets="all"/>
   </ItemGroup>
 
+  <!-- The build file that makes the generation properties visible to the generator (ADR-0152). -->
+  <ItemGroup>
+    <None Include="buildTransitive/Elarion.targets" Pack="true" PackagePath="buildTransitive/"/>
+  </ItemGroup>
+
   <Target Name="_BundleElarionGenerator" BeforeTargets="_GetPackageFiles">
     <MSBuild Projects="..\Elarion.Generators\Elarion.Generators.csproj;..\Elarion.Generators.CodeFixes\Elarion.Generators.CodeFixes.csproj"
              Targets="GetTargetPath">

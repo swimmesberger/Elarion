@@ -12,7 +12,6 @@ public sealed class RequireResourceGeneratorTests {
         using Elarion.Abstractions;
         using Elarion.Abstractions.Authorization;
 
-        [assembly: Elarion.Abstractions.GenerateModuleHandlers]
 
         namespace Sample.App
         {

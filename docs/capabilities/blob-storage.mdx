@@ -174,13 +174,13 @@ migration plan and the store:
 ```csharp
 using Elarion.Blobs.PostgreSql;
 
-var connectionString = builder.Configuration.GetConnectionString("Database")!;
-builder.Services.AddElarionPostgreSql(connectionString);
-// Optional: an EF Core context enlists in the same session.
-builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
-
 builder.Services.AddElarionMigrations();             // creates the blob tables at start
 builder.Services.AddElarionPostgreSqlBlobStore();
+
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("Database"))
+    // Optional: an EF Core context enlists in the same session.
+    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
 ```
 
 That is the only wiring: nothing of the store is in your `DbContext`, and it takes no connection argument. Writes run
@@ -245,7 +245,7 @@ var dataSource = NpgsqlDataSource.Create(connectionString);
 builder.Services.AddSingleton(_ => dataSource);
 
 // The SQL session takes the registered source; the blob stores draw from it.
-builder.Services.AddElarionPostgreSql(connectionString);
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 builder.Services.AddElarionPostgreSqlBlobLifecycle();
 builder.Services.AddElarionPostgreSqlStagedUploads();
 

@@ -146,7 +146,7 @@ internal sealed class ProxyIdentityTestHost(WebApplication app, HttpClient clien
         app.UseAuthentication();
         // Where an application replaces the principal or maps further endpoints.
         afterAuthentication?.Invoke(app);
-        app.UseElarionCurrentUser();
+        app.UseElarion();
         app.MapGet("/whoami", (ICurrentUser user, HttpContext context, IOptions<ProxyIdentityOptions> options) => {
             if (!user.IsAuthenticated || ExternalIdentity.TryRead(context.User, options.Value) is not { } identity) {
                 return Results.StatusCode(StatusCodes.Status401Unauthorized);

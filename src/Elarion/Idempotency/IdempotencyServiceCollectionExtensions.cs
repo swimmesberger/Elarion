@@ -1,6 +1,5 @@
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Idempotency;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -8,13 +7,13 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Elarion.Idempotency;
 
 /// <summary>
-/// Registers the transport-neutral idempotency building blocks with their in-memory defaults: the scoped key
-/// accessor, its dispatch-scope initializer, the in-memory store, and a no-op unit of work. A durable host
-/// swaps the store by calling <c>AddElarionPostgreSqlIdempotency</c>, and the unit of work by
-/// registering its database: the SQL session is the unit of work (ADR-0142).
+/// Registers the transport-neutral idempotency building blocks: the scoped key accessor and its dispatch-scope
+/// initializer. The store comes from the host's database (<c>AddElarionPostgreSqlIdempotency</c>) and the unit of work
+/// from its SQL session (ADR-0142); the in-memory stand-ins of both are registered only when the host says it runs
+/// without a database (<c>UseInMemory()</c>, ADR-0152), never as a side effect.
 /// </summary>
 public static class IdempotencyServiceCollectionExtensions {
-    /// <summary>Adds the idempotency accessor/initializer and the in-memory store + no-op unit of work.</summary>
+    /// <summary>Adds the idempotency key accessor and its initializer.</summary>
     public static IServiceCollection AddElarionIdempotency(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
 
@@ -26,11 +25,6 @@ public static class IdempotencyServiceCollectionExtensions {
         services.TryAddScoped<IIdempotencyKeySeed>(sp => sp.GetRequiredService<ScopedIdempotencyKeyAccessor>());
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IDispatchScopeInitializer, IdempotencyKeyScopeInitializer>());
-
-        services.TryAddSingleton<IIdempotencyStore, InMemoryIdempotencyStore>();
-        // The in-memory unit of work's advisory locks are shared by every scope of the host (ADR-0156).
-        services.TryAddSingleton<InMemoryAdvisoryLocks>();
-        services.TryAddScoped<IUnitOfWork, InMemoryUnitOfWork>();
 
         return services;
     }

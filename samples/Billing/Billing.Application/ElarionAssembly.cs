@@ -1,9 +1,7 @@
 using Elarion.Abstractions;
 
-// Opt the assembly into Elarion generation (handlers, services, validators, scheduled jobs, resilience
-// policies, event consumers). The pipeline's stages are the framework's; the assembly's own decorator
-// (LoggingDecorator) attaches itself with [HandlerDecorator].
-[assembly: UseElarion]
+// Generation is on because the assembly references Elarion (ADR-0152). The pipeline's stages are the framework's; the
+// assembly's own decorator (LoggingDecorator) attaches itself with [HandlerDecorator].
 
 // Error-contract default (ADR-0080): lookups across the modules report a missing client, invoice or send job
 // with the kind-default not_found code, so it is declared once for every operation in this assembly instead of

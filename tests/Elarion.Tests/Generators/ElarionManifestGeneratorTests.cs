@@ -515,12 +515,7 @@ public sealed class ElarionManifestGeneratorTests {
 
         const string consumerSource =
             """
-            [assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
 
-            namespace Elarion.AspNetCore {
-                [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                public sealed class GenerateModuleBootstrapperAttribute : System.Attribute { }
-            }
             """;
         var consumer = CSharpCompilation.Create(
             "ManifestConsumer",
@@ -530,7 +525,8 @@ public sealed class ElarionManifestGeneratorTests {
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new AppModuleDiscoveryGenerator().AsSourceGenerator()],
-            parseOptions: parseOptions);
+            parseOptions: parseOptions,
+            optionsProvider: RootNamespaceOptions.Host);
         driver = driver.RunGenerators(consumer, ct);
 
         var diagnostics = driver.GetRunResult().Diagnostics;

@@ -88,10 +88,9 @@ or a missing generated method** — not a silent runtime failure. See
 ## Always-on and switchable modules
 
 - A module is **always on** unless the host names it switchable.
-- The host names the modules configuration may switch off, on its bootstrapper assembly:
+- The host names the modules configuration may switch off, on its own assembly (the one that gets the bootstrapper):
 
 ```csharp title="ElarionAssembly.cs (host)"
-[assembly: GenerateModuleBootstrapper]
 [assembly: SwitchableModules("Clients", "Invoicing")]
 ```
 

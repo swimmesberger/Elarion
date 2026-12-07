@@ -26,7 +26,7 @@ public static class BlobUploadServiceCollectionExtensions {
     /// <para>
     /// The endpoints additionally require an <see cref="IBlobStore"/> (for example
     /// <c>AddElarionPostgreSqlBlobLifecycle</c>) and an <c>ICurrentUser</c> (for example
-    /// <c>AddElarionCurrentUser</c> or the optional Identity integration) to be registered by the host.
+    /// <c>builder.AddElarion()</c> or the optional Identity integration) to be registered by the host.
     /// </para>
     /// </remarks>
     public static IServiceCollection AddElarionBlobUploads(

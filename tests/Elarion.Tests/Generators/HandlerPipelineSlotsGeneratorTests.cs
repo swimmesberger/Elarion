@@ -72,7 +72,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
 
     [Fact]
     public void TheTransactionStage_WrapsACommand_AndAnInboxFreeConsumer_ButNoOtherHandler() {
-        var result = Run(Preamble + "[assembly: UseElarion]\nnamespace Sample.App {\n" + Handlers + "\n}");
+        var result = Run(Preamble + "namespace Sample.App {\n" + Handlers + "\n}");
 
         Generated(result, "PlaceHandler").Should().Contain(TransactionStage)
             // Soft: a host without a unit of work still runs the command (decision 7 adds the start check).
@@ -90,7 +90,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
 
     [Fact]
     public void TheInnerSlot_IsInsideTheTransaction_AndTheAdmittedSlotOutsideIt() {
-        var result = Run(Preamble + "[assembly: UseElarion]\nnamespace Sample.App {\n" + Handlers + """
+        var result = Run(Preamble + "namespace Sample.App {\n" + Handlers + """
 
                                                                                                  [HandlerDecorator(PipelineSlot.Inner)]
                                                                                                  public sealed class InnerDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner) : IHandler<TRequest, TResponse> {
@@ -115,7 +115,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
 
     [Fact]
     public void AHandlerOutsideTheHost_AsksTheHostsContributor_AtEverySlot() {
-        var result = Run(Preamble + "[assembly: UseElarion]\nnamespace Sample.App {\n" + Handlers + "\n}");
+        var result = Run(Preamble + "namespace Sample.App {\n" + Handlers + "\n}");
         var place = Generated(result, "PlaceHandler");
 
         place.Should().Contain(
@@ -130,7 +130,6 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     [Fact]
     public void InTheHost_AHostWideDecorator_AttachesDirectly_OutsideTheAssemblysOwnInItsSlot() {
         var result = Run(Preamble + """
-                                    [assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
                                     namespace Sample.App {
                                     """ + Handlers + """
 
@@ -146,7 +145,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
                                                              public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct);
                                                          }
                                                      }
-                                                     """);
+                                                     """, host: true);
         var place = Generated(result, "PlaceHandler");
 
         // The host asks no contributor: its own host-wide decorators are among the handler's decorators.
@@ -162,7 +161,6 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     [Fact]
     public void AHostWideDecorator_OutsideTheHost_IsReported() {
         var result = Run(Preamble + """
-                                    [assembly: UseElarion]
                                     namespace Sample.App {
                                         [HandlerDecorator(PipelineSlot.Outer, HostWide = true)]
                                         public sealed class HostDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner) : IHandler<TRequest, TResponse> {
@@ -177,14 +175,13 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     [Fact]
     public void AConstrainedHostWideDecorator_IsReported_AndNeverAttached() {
         var result = Run(Preamble + """
-                                    [assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
                                     namespace Sample.App {
                                         [HandlerDecorator(PipelineSlot.Outer, HostWide = true)]
                                         public sealed class CommandsOnlyDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                                             : IHandler<TRequest, TResponse> where TRequest : ICommand {
                                             public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct);
                                         }
-                                    """ + Handlers + "\n}");
+                                    """ + Handlers + "\n}", host: true);
 
         result.Diagnostics.Should().ContainSingle(d => d.Id == "ELPIPE006" && d.Severity == DiagnosticSeverity.Error);
         Generated(result, "PlaceHandler").Should().NotContain("CommandsOnlyDecorator");
@@ -196,7 +193,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     [InlineData("public sealed class Bad<TRequest, TResponse> { }")]
     [InlineData("public sealed class Bad<TRequest, TResponse> : IHandler<TRequest, Result<TResponse>> { public ValueTask<Result<TResponse>> HandleAsync(TRequest request, CancellationToken ct) => default; }")]
     public void AClassThatIsNoDecorator_IsReported(string declaration) {
-        var result = Run(Preamble + "[assembly: UseElarion]\nnamespace Sample.App {\n[HandlerDecorator(PipelineSlot.Outer)]\n"
+        var result = Run(Preamble + "namespace Sample.App {\n[HandlerDecorator(PipelineSlot.Outer)]\n"
                          + declaration + "\n" + Handlers + "\n}");
 
         result.Diagnostics.Should().ContainSingle(d => d.Id == "ELPIPE005" && d.Severity == DiagnosticSeverity.Error);
@@ -206,14 +203,13 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     [Fact]
     public void AHostWideStreamDecorator_IsReported() {
         var result = Run(Preamble + """
-                                    [assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
                                     namespace Sample.App {
                                         [HandlerDecorator(PipelineSlot.Outer, HostWide = true)]
                                         public sealed class StreamTap<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> {
                                             public ValueTask<Result<System.Collections.Generic.IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) =>
                                                 inner.HandleAsync(request, ct);
                                         }
-                                    """ + Handlers + "\n}");
+                                    """ + Handlers + "\n}", host: true);
 
         result.Diagnostics.Should().ContainSingle(d => d.Id == "ELPIPE005" && d.GetMessage().Contains("not streams"));
     }
@@ -221,7 +217,6 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     [Fact]
     public void ASingletonCommand_WithATransaction_IsReported() {
         var result = Run(Preamble + """
-                                    [assembly: UseElarion]
                                     namespace Sample.App {
                                         [AppModule("App")]
                                         public static class AppModule { }
@@ -242,7 +237,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     public void Decorators_AreCachedAfterAnIrrelevantEdit() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
             new HandlerRegistrationGenerator(),
-            Preamble + "[assembly: UseElarion]\nnamespace Sample.App {\n" + Handlers + """
+            Preamble + "namespace Sample.App {\n" + Handlers + """
 
                                                                                     [HandlerDecorator(PipelineSlot.Admitted)]
                                                                                     public sealed class AdmittedDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner) : IHandler<TRequest, TResponse> {
@@ -255,7 +250,8 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
 
     // Runs the handler generator (with the module skeleton the module services generator adds in a real build) and
     // asserts the source and everything generated compile, unless a test expects a diagnostic.
-    private static GeneratorDriverRunResult Run(string source) {
+    // A host is the application assembly (ADR-0152); the test compilation, a library, is one when the test says so.
+    private static GeneratorDriverRunResult Run(string source, bool host = false) {
         var ct = TestContext.Current.CancellationToken;
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
@@ -268,7 +264,8 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new HandlerRegistrationGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator()],
-            parseOptions: parseOptions);
+            parseOptions: parseOptions,
+            optionsProvider: host ? RootNamespaceOptions.Host : null);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);
         var result = driver.GetRunResult();
         if (!result.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))

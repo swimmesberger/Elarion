@@ -1,9 +1,8 @@
 namespace Elarion.EntityFrameworkCore;
 
 /// <summary>
-/// Configures Elarion's Entity Framework Core source generation for the annotated assembly. The EF
-/// Core analogue of <c>[assembly: UseElarion]</c>: place it once on the application assembly to
-/// declare the target database provider so generators can emit provider-optimized variants.
+/// Configures Elarion's Entity Framework Core source generation for the annotated assembly: place it once on the
+/// application assembly to declare the target database provider so generators can emit provider-optimized variants.
 /// </summary>
 /// <remarks>
 /// When omitted, generators behave as if <see cref="Provider"/> were

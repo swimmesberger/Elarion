@@ -29,7 +29,8 @@ namespace Elarion.Generators;
 /// <see cref="HttpEndpointEmission"/>, <see cref="RpcMethodEmission"/>, and <see cref="McpMetadataEmission"/>.
 /// </para>
 /// <para>
-/// Trigger: <c>[assembly: GenerateModuleBootstrapper]</c> in the host project. The generator emits the
+/// It runs in the application assembly (ADR-0152): an executable that is no test project, unless the
+/// <c>ElarionBootstrapper</c> build property says otherwise. The generator emits the
 /// fixed-name <c>ElarionBootstrapper</c> static into the host's root namespace (ADR-0018), consumes per-assembly
 /// Elarion manifests from references, directly reads modules, transport handlers, and resource filters declared
 /// in the current compilation (so a single-project host — Program and modules in one csproj — wires its
@@ -39,9 +40,6 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName =
-        "Elarion.AspNetCore.GenerateModuleBootstrapperAttribute";
-
     private const string AppModuleAttributeMetadataName = ElarionGeneratorConventions.AppModuleAttribute;
 
     private const string ModuleEndpointsAttributeMetadataName = ElarionGeneratorConventions.ModuleEndpointsAttribute;
@@ -186,7 +184,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// <summary>The fully-built bootstrapper output: the final source text plus its diagnostics, both
     /// value-equatable, so the source-output stage (and the re-parse of the emitted file) is skipped whenever
     /// no input actually changed.</summary>
-    private sealed record BootstrapperOutput(string? Source, EquatableArray<DiagnosticInfo> Diagnostics);
+    private sealed record BootstrapperOutput(
+        string? Source,
+        string? Entry,
+        EquatableArray<DiagnosticInfo> Diagnostics);
 
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -311,8 +312,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // Deliberately compilation-fresh, cheap per-keystroke probes (symbol-table lookups only): the assembly
         // trigger, and which referenced modules' generated ConfigureDefaultServices siblings exist. Both project
         // to small equatable values, so downstream stays cached when they don't change.
-        var trigger = context.CompilationProvider
-            .Select(static (compilation, _) => HasBootstrapperTrigger(compilation));
+        var trigger = ModuleProviders.IsHost(context);
         var referencedSiblings = manifestProvider
             .Combine(context.CompilationProvider)
             .Select(static (source, _) => ProbeReferencedSiblings(source.Left, source.Right))
@@ -330,6 +330,18 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Select(static (source, _) => new CurrentModuleModel(source.Left.Left, source.Left.Right, source.Right))
             .WithTrackingName("BootstrapperModuleModel");
 
+        // The composition entry's inputs (ADR-0152): what the references contribute (assembly services and package
+        // defaults), and which framework types the host can call.
+        var hostReferences = HostReferences.Collect(context);
+        var hostFeatures = context.CompilationProvider
+            .Select(static (compilation, _) => new HostFeatures(
+                compilation.GetTypeByMetadataName(CompositionMetadataName) is not null,
+                compilation.GetTypeByMetadataName(EndpointMapMetadataName) is not null))
+            .WithTrackingName("BootstrapperHostFeatures");
+        var composition = hostReferences
+            .Combine(hostFeatures)
+            .Select(static (source, _) => new CompositionInputs(source.Left, source.Right));
+
         var model = manifestProvider
             .Combine(currentModules)
             .Combine(currentModuleEndpoints)
@@ -342,12 +354,13 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Combine(moduleModel)
             .Combine(hasMigrationStreams)
             .Combine(hostPipeline)
+            .Combine(composition)
             .Select(static (source, ct) => {
-                var (((((((((((manifests, modules), moduleEndpoints), httpEndpoints), rpcMethods), resourceFilters),
-                    siblings), hasTrigger), rootNs), current), migrationStreams), host) = source;
+                var ((((((((((((manifests, modules), moduleEndpoints), httpEndpoints), rpcMethods), resourceFilters),
+                    siblings), hasTrigger), rootNs), current), migrationStreams), host), inputs) = source;
                 return BuildBootstrapperOutput(
                     manifests, modules, moduleEndpoints, httpEndpoints, rpcMethods, resourceFilters,
-                    siblings, hasTrigger, rootNs, current, migrationStreams, host, ct);
+                    siblings, hasTrigger, rootNs, current, migrationStreams, host, inputs, ct);
             })
             .WithTrackingName("Bootstrapper");
 
@@ -357,8 +370,23 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
             if (output.Source is not null)
                 spc.AddSource("ElarionBootstrapper.g.cs", SourceText.From(output.Source, Encoding.UTF8));
+            if (output.Entry is not null)
+                spc.AddSource("ElarionEntry.g.cs", SourceText.From(output.Entry, Encoding.UTF8));
         });
     }
+
+    private const string CompositionMetadataName = "Elarion.Hosting.ElarionComposition";
+    private const string CompositionFqn = "global::Elarion.Hosting.ElarionComposition";
+    private const string EndpointMapMetadataName = "Elarion.AspNetCore.ElarionEndpointMap";
+    private const string ElarionBuilderFqn = "global::Elarion.Abstractions.Hosting.IElarionBuilder";
+
+    /// <summary>The framework types the host can call: the composition entry (core) and the endpoint map (ASP.NET).</summary>
+    private sealed record HostFeatures(bool HasComposition, bool HasEndpointMap);
+
+    /// <summary>The composition entry's inputs: the references' contributions and the host's features.</summary>
+    private sealed record CompositionInputs(
+        HostReferences References,
+        HostFeatures Features);
 
     private static BootstrapperOutput BuildBootstrapperOutput(
         ImmutableArray<ManifestReadResult> manifests,
@@ -373,9 +401,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         CurrentModuleModel current,
         bool hasMigrationStreams,
         HostPipelineEmission.Model hostPipeline,
+        CompositionInputs inputs,
         CancellationToken ct) {
-        if (!hasTrigger)
-            return new BootstrapperOutput(null, EquatableArray<DiagnosticInfo>.Empty);
+        // The composition entry lives in Elarion core: an executable that references only the contracts gets none.
+        if (!hasTrigger || !inputs.Features.HasComposition)
+            return new BootstrapperOutput(null, null, EquatableArray<DiagnosticInfo>.Empty);
 
         var diagnostics = new List<DiagnosticInfo>();
         foreach (var result in manifests)
@@ -414,8 +444,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .ToList();
         var composition = new Composition(composed, switchable, dependencies, parts, hasMigrationStreams);
         var target = new ClassTarget(rootNs.Length == 0 ? null : rootNs, BootstrapperTypeName);
-        var code = BuildSource(target, composition, transport, contributors, hostPipeline);
-        return new BootstrapperOutput(code, diagnostics.ToEquatableArray());
+        var code = BuildSource(target, composition, transport, contributors, hostPipeline, inputs);
+        return new BootstrapperOutput(code, BuildEntry(target), diagnostics.ToEquatableArray());
     }
 
     /// <summary>The module model of the bootstrapper's own compilation (ADR-0140).</summary>
@@ -596,14 +626,6 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Distinct(StringComparer.Ordinal)
             .OrderBy(static fqn => fqn, StringComparer.Ordinal)
             .ToEquatableArray();
-    }
-
-    internal static bool HasBootstrapperTrigger(Compilation compilation) {
-        foreach (var attribute in compilation.Assembly.GetAttributes())
-            if (attribute.AttributeClass?.ToDisplayString() == TriggerAttributeMetadataName)
-                return true;
-
-        return false;
     }
 
     private static TransportMaps CollectTransportMaps(
@@ -1087,8 +1109,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         Composition composition,
         TransportMaps transport,
         Dictionary<string, List<ModuleEndpointsEntry>> contributorsByModule,
-        HostPipelineEmission.Model hostPipeline) {
+        HostPipelineEmission.Model hostPipeline,
+        CompositionInputs inputs) {
         var entries = composition.Modules;
+        var mapsEndpoints = inputs.Features.HasEndpointMap;
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
         sb.AppendLine("// Source: Elarion.Generators.AppModuleDiscoveryGenerator");
@@ -1099,7 +1123,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         // Usings are added only for HTTP mapping, so hosts without [HttpEndpoint] handlers get the exact same
         // output as before. The handler registry and MCP metadata are emitted fully-qualified (no using needed).
-        if (transport.HasHttp) {
+        if (transport.HasHttp && mapsEndpoints) {
             sb.AppendLine("using Elarion.AspNetCore;");
             sb.AppendLine("using Microsoft.AspNetCore.Builder;");
             sb.AppendLine("using Microsoft.AspNetCore.Http;");
@@ -1114,26 +1138,17 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine($"public static partial class {target.ClassName}");
         sb.AppendLine("{");
 
-        // --- AddElarion ---
+        // --- Compose: the generated half of the composition entry (ADR-0152) ---
         sb.AppendLine(
-            "    /// <summary>Registers default services and calls ConfigureServices on all enabled modules.</summary>");
-        sb.AppendLine("    public static void AddElarion(");
-        sb.AppendLine("        this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services,");
-        sb.AppendLine("        global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
+            "    /// <summary>Composes every module, kernel service and package default of the host; the host calls it through <c>builder.AddElarion(…)</c>.</summary>");
+        sb.AppendLine($"    internal static void Compose({ElarionBuilderFqn} elarion)");
         sb.AppendLine("    {");
+        sb.AppendLine("        var services = elarion.Services;");
+        sb.AppendLine("        var configuration = elarion.Configuration;");
         // Refuse a composition configuration cannot start: a module switched off that the host did not name as
         // switchable, or an enabled module that depends on a disabled one (ADR-0140).
         sb.AppendLine($"        {ModuleSwitchesFqn}.EnsureStartable(configuration, {ModuleSwitchTableName});");
         AppendMigrationStreams(sb, composition);
-        // The typed in-process mediator send, available wherever handlers are. Idempotent (TryAddScoped).
-        sb.AppendLine(
-            "        global::Elarion.HandlerSenderServiceCollectionExtensions.AddElarionHandlerSender(services);");
-        // Work a handler enqueues to run after its unit of work committed (ADR-0123). Idempotent (TryAddScoped).
-        sb.AppendLine(
-            "        global::Elarion.Pipeline.AfterCommitServiceCollectionExtensions.AddElarionAfterCommit(services);");
-        // The development-time check that handlers stay inside their declared error contract (ADR-0080).
-        sb.AppendLine(
-            "        global::Elarion.ErrorContractMonitorServiceCollectionExtensions.AddElarionErrorContractMonitor(services);");
         // The canonical JSON accessor every subsystem reads. Each module's generated services class contributes the
         // module's JSON contexts to it (ADR-0149), gated with the module like the rest of its registrations.
         sb.AppendLine(
@@ -1173,6 +1188,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         // The host-wide decorators for the pipelines of handlers in referenced assemblies (ADR-0146).
         HostPipelineEmission.AppendRegistration(sb, hostPipeline, TryAddExtensions);
+        AppendCompositionEntry(sb, target, composition, transport, inputs);
         sb.AppendLine("    }");
         sb.AppendLine();
 
@@ -1180,11 +1196,12 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // Everything maps into one prefix-less route group that is returned, so the host attaches conventions to
         // every Elarion-mapped endpoint at once (e.g. .RequireAuthorization()); module hooks receive the group as
         // their IEndpointRouteBuilder, so they map exactly as onto the root builder.
+        if (mapsEndpoints) {
         sb.AppendLine(
             "    /// <summary>Calls MapEndpoints (module-declared and [ModuleEndpoints] contributors) and maps generated [HttpEndpoint] handlers on all enabled modules, inside one prefix-less route group.</summary>");
         sb.AppendLine(
             "    /// <returns>The route group holding every mapped endpoint, so the host can add conventions to all of them (for example <c>.RequireAuthorization()</c>).</returns>");
-        sb.AppendLine("    public static global::Microsoft.AspNetCore.Routing.RouteGroupBuilder MapElarionEndpoints(");
+        sb.AppendLine("    internal static global::Microsoft.AspNetCore.Routing.RouteGroupBuilder MapElarionEndpoints(");
         sb.AppendLine("        this global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints,");
         sb.AppendLine("        global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
         sb.AppendLine("    {");
@@ -1203,13 +1220,14 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine($"        return {ElarionEndpointGroup};");
         sb.AppendLine("    }");
         sb.AppendLine();
+        }
 
         // --- RegisterHandlers (generated [Handler] registration onto the neutral bus, gated) — only when handlers exist ---
         if (transport.HasHandlers) {
             sb.AppendLine(
                 "    /// <summary>Registers all [Handler] operations for all enabled modules onto the shared handler dispatcher (the named bus).</summary>");
             sb.AppendLine(
-                "    public static global::Elarion.Abstractions.Dispatch.HandlerDispatcher RegisterHandlers(");
+                "    internal static global::Elarion.Abstractions.Dispatch.HandlerDispatcher RegisterHandlers(");
             sb.AppendLine("        this global::Elarion.Abstractions.Dispatch.HandlerDispatcher dispatcher,");
             sb.AppendLine("        global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
             sb.AppendLine("    {");
@@ -1228,7 +1246,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // --- GetMcpMetadata (generated MCP tool table, gated) — only when MCP handlers exist ---
         if (transport.HasMcp) {
             sb.AppendLine("    /// <summary>Collects MCP tool metadata for all enabled modules.</summary>");
-            sb.AppendLine($"    public static {McpMetadataEmission.Ns}.IRpcMcpMetadataSource GetMcpMetadata(");
+            sb.AppendLine($"    internal static {McpMetadataEmission.Ns}.IRpcMcpMetadataSource GetMcpMetadata(");
             sb.AppendLine("        this global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
             sb.AppendLine("    {");
             sb.AppendLine(
@@ -1291,7 +1309,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         AppendClientCapabilityManifest(sb, entries);
 
         // --- Per-module transport methods (group hooks) ---
-        AppendHttpMethods(sb, entries, transport);
+        if (mapsEndpoints)
+            AppendHttpMethods(sb, entries, transport);
         AppendHandlersMethods(sb, entries, transport);
         AppendMcpMetadataMethods(sb, entries, transport);
         AppendResourceFilterMethods(sb, entries, transport);
@@ -1301,6 +1320,103 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         sb.AppendLine("}");
 
+        return sb.ToString();
+    }
+
+    private const string HandlerDispatcherFqn = "global::Elarion.Abstractions.Dispatch.HandlerDispatcher";
+
+    /// <summary>
+    /// The rest of the composition entry (ADR-0152): the kernel services of the host and every referenced assembly,
+    /// never gated; the one handler dispatcher, built once; the session; the MCP metadata and the endpoint map when the
+    /// host has them; and last the default registration of every referenced package, which reads what the modules
+    /// above use.
+    /// </summary>
+    private static void AppendCompositionEntry(
+        StringBuilder sb,
+        ClassTarget target,
+        Composition composition,
+        TransportMaps transport,
+        CompositionInputs inputs) {
+        var ownServices = Generators.AssemblyServices.Fqn(target.Namespace ?? string.Empty);
+        sb.AppendLine("        // The kernel services and resilience policies of every assembly (ADR-0152), never gated.");
+        foreach (var services in inputs.References.AssemblyServices.Where(s => s != ownServices))
+            sb.AppendLine($"        {services}.Register(services);");
+        sb.AppendLine($"        {ownServices}.Register(services);");
+
+        // The one handler dispatcher every transport adapts, with the framework's session operation (ADR-0031).
+        var register = transport.HasHandlers ? $"RegisterHandlers(new {HandlerDispatcherFqn}(), configuration)" : $"new {HandlerDispatcherFqn}()";
+        sb.AppendLine(
+            $"        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<{HandlerDispatcherFqn}>(services, _ =>");
+        sb.AppendLine(
+            $"            global::Elarion.Session.ElarionSessionServiceCollectionExtensions.MapElarionSession({register}).Freeze());");
+        sb.AppendLine(
+            "        global::Elarion.Session.ElarionSessionServiceCollectionExtensions.AddElarionSession(services, GetClientCapabilityManifest(configuration));");
+        if (transport.HasMcp)
+            sb.AppendLine(
+                $"        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<{McpMetadataEmission.Ns}.IRpcMcpMetadataSource>(services, GetMcpMetadata(configuration));");
+        if (inputs.Features.HasEndpointMap)
+            sb.AppendLine(
+                "        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, new global::Elarion.AspNetCore.ElarionEndpointMap(MapElarionEndpoints));");
+
+        // The modules that serve JSON-RPC, so a web host maps /rpc only when an operation is on it.
+        foreach (var module in composition.Modules)
+            if (transport.RpcByModule.TryGetValue(module.ModuleName, out var methods)
+                && methods.FirstOrDefault(static m => m.OnJsonRpc) is { } method)
+                EmitModuleCall(sb, module, CapabilityUse("JsonRpc", module.ModuleName, method.MethodName));
+        if (transport.UnmatchedRpc.FirstOrDefault(static m => m.OnJsonRpc) is { } unmatched)
+            sb.AppendLine($"        {CapabilityUse("JsonRpc", UnmatchedModuleName, unmatched.MethodName)}");
+
+        // The packages' defaults, after everything they read (ADR-0152).
+        foreach (var defaults in inputs.References.PackageDefaults)
+            sb.AppendLine($"        {defaults}.Register(elarion);");
+    }
+
+    private static string CapabilityUse(string capability, string module, string handler) {
+        return "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, "
+               + "new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
+               + $"Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.{capability}, "
+               + $"Module = {SourceString(module)}, Handler = {SourceString(handler)} }});";
+    }
+
+    /// <summary>
+    /// The host's entry point: <c>builder.AddElarion(elarion =&gt; …)</c> on any <c>IHostApplicationBuilder</c>. Emitted
+    /// into <c>Microsoft.Extensions.Hosting</c>, so it is in scope wherever the builder is, and internal, so each host
+    /// sees only its own.
+    /// </summary>
+    private static string BuildEntry(ClassTarget target) {
+        var bootstrapper = target.Namespace is null
+            ? $"global::{target.ClassName}"
+            : $"global::{target.Namespace}.{target.ClassName}";
+        var sb = new StringBuilder();
+        sb.AppendLine("// <auto-generated/>");
+        sb.AppendLine("// Source: Elarion.Generators.AppModuleDiscoveryGenerator (composition entry)");
+        sb.AppendLine("#nullable enable");
+        sb.AppendLine();
+        sb.AppendLine("namespace Microsoft.Extensions.Hosting;");
+        sb.AppendLine();
+        sb.AppendLine("/// <summary>The composition entry of this host (ADR-0152).</summary>");
+        sb.AppendLine("internal static class ElarionHostApplicationBuilderExtensions");
+        sb.AppendLine("{");
+        sb.AppendLine("    /// <summary>");
+        sb.AppendLine("    /// Composes the host: the database and the options <paramref name=\"configure\"/> names, then every module, kernel");
+        sb.AppendLine("    /// service and package default, then the framework's defaults, and a start check that refuses to start a host");
+        sb.AppendLine("    /// with a gap. Call it once.");
+        sb.AppendLine("    /// </summary>");
+        sb.AppendLine("    /// <param name=\"builder\">The host's application builder.</param>");
+        sb.AppendLine("    /// <param name=\"configure\">The host's choices, for example <c>elarion =&gt; elarion.UsePostgreSql(connectionString)</c>.</param>");
+        sb.AppendLine("    /// <returns>The builder, for chaining.</returns>");
+        sb.AppendLine("    public static TBuilder AddElarion<TBuilder>(");
+        sb.AppendLine("        this TBuilder builder,");
+        sb.AppendLine($"        global::System.Action<{ElarionBuilderFqn}>? configure = null)");
+        sb.AppendLine("        where TBuilder : global::Microsoft.Extensions.Hosting.IHostApplicationBuilder");
+        sb.AppendLine("    {");
+        sb.AppendLine($"        {CompositionFqn}.Compose(builder, configure, {bootstrapper}.Compose, static (services, validate) =>");
+        sb.AppendLine("            global::Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(");
+        sb.AppendLine("                services,");
+        sb.AppendLine("                new global::Microsoft.Extensions.DependencyInjection.ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));");
+        sb.AppendLine("        return builder;");
+        sb.AppendLine("    }");
+        sb.AppendLine("}");
         return sb.ToString();
     }
 
@@ -1401,8 +1517,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// <summary>
     /// Emits the deployment-resolved client-capability manifest the session bootstrap handler consumes: every module
     /// with its <c>IsModuleEnabled</c> state. The client-visible flags are not part of it: they come from the runtime
-    /// feature-flag catalog (ADR-0079). Always emitted so <c>AddElarionSession(configuration.GetClientCapabilityManifest())</c>
-    /// compiles for every host.
+    /// feature-flag catalog (ADR-0079). The composition entry registers the session with it.
     /// </summary>
     private static void AppendClientCapabilityManifest(StringBuilder sb, List<ModuleEntry> entries) {
         const string ManifestFqn = "global::Elarion.Abstractions.Modules.ClientCapabilityManifest";
@@ -1411,7 +1526,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine();
         sb.AppendLine(
             "    /// <summary>Builds the deployment-resolved client-capability manifest (the module map) the session bootstrap projects.</summary>");
-        sb.AppendLine($"    public static {ManifestFqn} GetClientCapabilityManifest(");
+        sb.AppendLine($"    internal static {ManifestFqn} GetClientCapabilityManifest(");
         sb.AppendLine("        this global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
         sb.AppendLine("    {");
         sb.AppendLine($"        return new {ManifestFqn}");
