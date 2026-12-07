@@ -940,6 +940,9 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A host without `Elarion.JsonRpc` compiles** (`Elarion`): the bootstrapper writes the MCP tool table only when the
+  host references `Elarion.JsonRpc`, whose types describe it. A host with no transport package, such as a worker or a
+  module's test host, failed to compile with `CS0234` on `Elarion.JsonRpc`.
 - **EF Core migrations on the SQL session are discovered** (`Elarion.Migrations.EntityFrameworkCore`): the plan
   disposes the scope it discovers a context's migrations in asynchronously, so a context registered with
   `AddElarionDbContext`, which lives on the SQL session, no longer fails discovery.

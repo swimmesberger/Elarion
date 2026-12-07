@@ -1324,6 +1324,46 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().NotContain("IHandlerPipelineContributor");
     }
 
+    // A host without a transport package (a worker, a module's test host) references neither Elarion.JsonRpc nor
+    // Elarion.AspNetCore: its handlers are still registered, but it serves no MCP, and the types that would describe an
+    // MCP tool table are not there to compile against.
+    [Fact]
+    public void AHostWithoutElarionJsonRpc_GetsNoMcpTable_AndCompiles() {
+        var modules = CompileToImage(ModulesSource, "Sample.Modules");
+        var references = CreateMetadataReferences()
+            .Where(static reference => reference.Display is not { } path
+                                       || !Path.GetFileName(path).StartsWith("Elarion.JsonRpc", StringComparison.Ordinal)
+                                       && !Path.GetFileName(path).StartsWith("Elarion.AspNetCore", StringComparison.Ordinal))
+            .Append(modules)
+            .ToArray();
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var host = CSharpCompilation.Create(
+            "Host",
+            [CSharpSyntaxTree.ParseText("[assembly: Elarion.Abstractions.Modules.SwitchableModules(\"Shipping\")]", parseOptions,
+                cancellationToken: TestContext.Current.CancellationToken)],
+            references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [
+                new AppModuleDiscoveryGenerator().AsSourceGenerator(),
+                new ModuleServiceRegistrationGenerator().AsSourceGenerator(),
+                new ModuleDefaultServicesGenerator().AsSourceGenerator()
+            ],
+            parseOptions: parseOptions,
+            optionsProvider: RootNamespaceOptions.Host);
+
+        driver.RunGeneratorsAndUpdateCompilation(host, out var output, out _, TestContext.Current.CancellationToken);
+
+        var generated = output.SyntaxTrees
+            .Single(static tree => Path.GetFileName(tree.FilePath) == "ElarionBootstrapper.g.cs")
+            .GetText(TestContext.Current.CancellationToken).ToString();
+        generated.Should().Contain("AddBillingHandlers(dispatcher);");
+        generated.Should().NotContain("Elarion.JsonRpc");
+        output.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().BeEmpty();
+    }
+
     [Fact]
     public void Bootstrapper_DoesNotMatchAHostHandlerToAReferencedModuleByNamespace() {
         // Two-project layout with an extra handler in the host itself, under the namespace of a module of a referenced
