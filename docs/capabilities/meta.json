@@ -27,6 +27,7 @@
     "archive-restore",
     "migrations",
     "sql-mapping",
+    "testing",
     "postgres-extensions",
     "time-series",
     "blob-storage",

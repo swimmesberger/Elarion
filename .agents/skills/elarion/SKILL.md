@@ -486,6 +486,16 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 - **Test what concurrent commands get.** Reference `Elarion.Testing` in the test project and, against a real
   database, `await ConcurrentCalls.SendAsync(host.Services, command, count: 8)`; assert that one result succeeds and
   the others are `concurrency.conflict`. A test that sends one request at a time proves nothing about races.
+- **Test against the application's database, through the fixture.** Reference `Elarion.Testing.Sql` (and
+  `Elarion.Testing.PostgreSql` for PostgreSQL) in the test project, subclass `ElarionTestFixture` once per
+  application, start the real host in `StartHostAsync` with `database.ConnectionString` (or `database.Redirect(services)`
+  for a host built by hand), and share it as a class fixture. Run handlers in `await host.BeginScopeAsync(user)`, which
+  rolls back; a test that sends HTTP requests or waits for a background service calls `await host.ResetAsync()` first.
+  Skip on `host.UnavailableReason`. Never write a container fixture, an in-memory database or a hand-rolled cleanup.
+- **Required data is a plan step, seed data is not.** Rows the application cannot run without (roles, a first admin,
+  reference data) are an `R__` script or an `IRequiredData` (`AddRequiredData<T>()`, bump `Revision` when the rows
+  change), written to run again. Demo data is an `ISeedData` (`AddSeedData<T>()`), loaded by `dotnet run -- db seed`.
+  Never seed in a start hook.
 - **References between records stay in the database.** Modules share one schema, so data owned by one module (notes,
   files) keeps a real foreign key to another module's record and is removed by `ON DELETE CASCADE`. For data attached to
   several kinds of records, use an exclusive arc (one nullable FK per kind plus `CHECK (num_nonnulls(...) = 1)`) or a

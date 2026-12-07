@@ -139,6 +139,7 @@ public package, grouped by capability, with the reason to add each one.
 | Contacts                    | `Elarion.Contacts`                                 | `.vcf` imports of any vCard version with every contact and located error, and vCard 3.0 or 4.0 exports             |
 | Runtime settings            | `Elarion.Settings`                                 | Database persistence on PostgreSQL or SQLite, configuration reload, and PostgreSQL cross-node notifications         |
 | Testing                     | `Elarion.Testing`                                  | The concurrent test call: a command sent many times at once, every result returned in order                         |
+| SQL test fixture            | `Elarion.Testing.Sql`, `.PostgreSql`               | A migrated database per test worker, the host started on it, a rolled-back scope or a reset per test                 |
 | Frontend tooling            | `@swimmesberger/elarion-jsonrpc-client-generator`  | Typed frontend contributions and framework bindings; `@swimmesberger/elarion-pwa` to install as an app, `@swimmesberger/elarion-webpush` for browser push |
 
 Package names follow capability boundaries: neutral contracts and runtimes do not pull provider or host

@@ -9,6 +9,27 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Test support for applications on the SQL session: `Elarion.Testing.Sql` and `Elarion.Testing.PostgreSql`**
+  (ADR-0154, spec 0027). Subclass `ElarionTestFixture` once per application and start the real host in
+  `StartHostAsync` with the database it hands you; it leases a migrated database per parallel test worker from a pool
+  (a PostgreSQL container through `PostgreSqlTestServer`, any image, or a named server; SQLite files through
+  `SqliteTestServer`), and refuses a host that connects elsewhere. `BeginScopeAsync(user)` opens a test scope whose
+  transaction rolls back what the handlers committed, and `scope.SendAsync` runs a command through the full pipeline;
+  `ResetAsync` empties the tables and writes the required data again for a test whose code commits, and the next
+  scope after such a test resets first. `Statements.Repeated()` lists a statement run many times on one session, a
+  query per row. Without a container runtime the fixture records `UnavailableReason` and the tests skip. See
+  [Testing](https://elarion.wimmesberger.dev/docs/capabilities/testing).
+- **Required data as a step of the migration plan, and seed data** (`Elarion.Migrations`, ADR-0154, spec 0027). An
+  `IRequiredData` (`AddRequiredData<T>()`) is a repeatable step of kind `data` that runs under the plan's lock after
+  the versioned steps and again when its `Revision` changes, beside repeatable scripts. An `ISeedData`
+  (`AddSeedData<T>()`) holds development data: `dotnet run -- db seed` loads it into a migrated database, and
+  `db reset --seed` rebuilds the development database with it; both run in Development only unless `--force`.
+  `IMigrationRunner.RunRepeatableStepsAsync` runs every repeatable step again. See
+  [Required data](https://elarion.wimmesberger.dev/docs/capabilities/migrations#required-data).
+- **`IMigrationDatabaseTools.EmptyTablesAsync`** (`Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`): empties every
+  table but the plan's histories and the kept tables, restarting identities; what a test reset uses.
+- **`SqlCommandListeners`** (`Elarion.Sql`): an `ISqlCommandListener` is told about every command the SQL tier
+  creates; one field read while none listens.
 - **Row and advisory locks on the SQL session** (`Elarion.Sql`, ADR-0151, spec 0024). A record with `[SqlKey]` gets a
   find by key with a `RowLockMode`, `sql.FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate, ct)`, which reads the row
   and holds it until the session's transaction ends, and, for a record with a version,
@@ -310,6 +331,14 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: the caller who built a data source owns it** (`Elarion.Sql.PostgreSql`, ADR-0154).
+  `AddElarionPostgreSql(dataSource)` no longer disposes the `NpgsqlDataSource` it was given when the service provider
+  is disposed, so one source can serve several hosts. A host that relied on the container to dispose it disposes it
+  itself after the host stops. The connection-string overload is unchanged: the container disposes the source it
+  built.
+- **A custom `IMigrationDatabaseTools` implements `EmptyTablesAsync`** (`Elarion.Migrations`). A provider outside the
+  repository adds the member; a custom `IMigrationRunner` may implement `RunRepeatableStepsAsync`, whose default
+  throws `NotSupportedException`.
 - **BREAKING: `RowLockMode` moves to `Elarion.Abstractions.Coordination`, and the mode of a row lock is always
   written** (`Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0151, spec 0024). Import
   `Elarion.Abstractions.Coordination` where code names `RowLockMode`. `LockRowAsync<T>(id, ct)` without a mode, a

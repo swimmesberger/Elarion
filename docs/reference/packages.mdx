@@ -119,6 +119,8 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 | Package | Add it when |
 | --- | --- |
 | `Elarion.Testing` | A test project states what concurrent writers get: `ConcurrentCalls.SendAsync` sends a command many times at once, each copy in its own dispatch scope through the full pipeline, released together, and returns every result in order; `RunAsync` does the same for any call ([concurrent commands](/docs/concepts/persistence-and-transactions#concurrent-commands)). Referenced by test projects only. Depends on `Elarion.Abstractions` only; AOT-compatible. |
+| `Elarion.Testing.Sql` | A test project tests an application on the SQL session against its database: `ElarionTestFixture` leases a migrated database per parallel test worker from a pool, starts the host against it and refuses one that connects elsewhere; a test scope rolls back what its handlers committed, `ResetAsync` empties the tables and writes the required data again for code that commits, and `Statements` reports a statement run many times on one session. Also the SQLite test server (database files in a temporary folder). See [Testing](/docs/capabilities/testing). Depends on `Elarion.Testing`, `Elarion.Sql` and `Elarion.Migrations`; no container library; AOT-compatible. |
+| `Elarion.Testing.PostgreSql` | The fixture's databases live on PostgreSQL: `PostgreSqlTestServer` starts one container per test run through Testcontainers (any image, such as one with an extension the plan enables), or uses a server the run names, and creates a database per parallel test worker on it; without a container runtime the fixture skips. The only Elarion package that references Testcontainers. |
 
 ## Blob storage and upload transports
 
@@ -187,6 +189,7 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 | EF-free NativeAOT host (PostgreSQL) | `Elarion.Sql` + `Elarion.Sql.PostgreSql` + `Elarion.Migrations` |
 | EF-free NativeAOT host (SQLite, single-node / edge) | `Elarion.Sql` + `Elarion.Sql.Sqlite` + `Elarion.Migrations` |
 | Test project that states what concurrent commands get | `Elarion.Testing` (`ConcurrentCalls`), against a real database |
+| Test project of an application on the SQL session | `Elarion.Testing.Sql` (`ElarionTestFixture`), plus `Elarion.Testing.PostgreSql` for PostgreSQL |
 | ASP.NET Core host | `Elarion`, `Elarion.JsonRpc`, `Elarion.AspNetCore`; opt in to OpenAPI, MCP, schema generation, Identity, SSE, and blob transports as needed |
 | Assembly that renders PDF documents | `Elarion.Typst`, with `ElarionTypstAssetsDirectory` pointing at its Typst package and fonts; the executables referencing it get the binary |
 | Module assembly that exports or imports spreadsheets | `Elarion.Spreadsheets` (its generator is bundled), plus `Elarion.Validation` when the records carry validation attributes |

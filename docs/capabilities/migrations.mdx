@@ -162,6 +162,61 @@ The semantics mirror a transactional SQL script:
 A recorded step whose class was later deleted is simply ignored — removing a conversion once it rolled out
 everywhere is the intended cleanup.
 
+## Required data
+
+Data the application cannot run without — a first administrator, the roles, reference data such as countries or
+order statuses — is **required data**, and it is a step of the plan
+([ADR-0154](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0154-test-support-and-required-data.md)):
+a repeatable step that runs under the plan's lock after the versioned steps, and again whenever it changes. Not a
+hook at every start, which races once several instances start together.
+
+It takes one of two forms. A repeatable script `R__statuses.sql` is required data written in SQL; it runs again when
+its checksum changes. A C# class implements `IRequiredData`, and runs again when its `Revision` changes:
+
+```csharp
+public sealed class Roles(IPasswordHasher hasher) : IRequiredData {
+    public string Revision => "2";   // change it when the rows below change
+    public string Description => "the roles and the first administrator";
+
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken ct) {
+        await context.ExecuteSqlAsync(
+            "INSERT INTO roles (name) VALUES ('admin'), ('clerk') ON CONFLICT (name) DO NOTHING", ct);
+        // … the first administrator, with context.GetRequiredService<T>() for anything else …
+    }
+}
+
+builder.Services.AddRequiredData<Roles>();   // or o.AddRequiredData(new Roles(…)) in the options
+```
+
+Write it to run again: insert what is missing, update what changed (`ON CONFLICT … DO UPDATE`), never assume an empty
+table. Its step has the kind `data`, its type's name as its name, and its revision as its checksum; two required data
+types of one name are refused. It runs in the application's stream, in a transaction with its history row.
+
+`IMigrationRunner.RunRepeatableStepsAsync` runs every repeatable step again, required data included, on a database
+with nothing pending; the [test fixture](/docs/capabilities/testing) calls it after it empties the tables.
+
+## Seed data
+
+Development and demo data — sample customers, a test login — is **seed data**, kept apart from required data: it is
+no step of the plan, never runs at start, and never reaches production by accident. `db seed` loads it, and
+`db reset --seed` rebuilds the development database with it:
+
+```csharp
+public sealed class DemoCustomers : ISeedData {
+    public string Description => "three demo customers";
+
+    public async Task SeedAsync(IServiceProvider services, CancellationToken ct) {
+        var customers = services.GetRequiredService<ICustomers>();
+        // … through the application's own services, so the rows are what the application would write …
+    }
+}
+
+builder.Services.AddSeedData<DemoCustomers>();
+```
+
+Each seed runs in a scope of its own, in registration order. `db seed` refuses a database with a pending step, and
+runs in the Development environment only unless `--force`. A test loads it with the fixture's `SeedAsync`.
+
 ## EF Core migrations as steps
 
 The EF tier keeps its **EF migrations** — `dotnet ef migrations add` and the model snapshot are unchanged —
@@ -473,7 +528,8 @@ service provider from the builder's registrations and starts no hosted service.
 | `db status` | Lists pending and invalid steps, checks that the [schema snapshot](#the-schema-snapshot) records every step, and compares the database with it; exit code 1 when anything is pending, invalid, stale or drifted |
 | `db snapshot` | Runs the whole plan on a throwaway database and writes `elarion-sql-schema.json` |
 | `db dump` | Runs the whole plan on a throwaway database and writes a [baseline script](#starting-a-new-database-from-a-baseline-script) of one stream |
-| `db reset` | Drops and creates the configured database, then migrates it; Development only unless `--force` |
+| `db reset` | Drops and creates the configured database, then migrates it; with `--seed` also loads the seed data; Development only unless `--force` |
+| `db seed` | Loads the [seed data](#seed-data) into the migrated database; Development only unless `--force` |
 | `migration add <name>` | Writes an empty `Migrations/V{UTC yyyyMMddHHmmss}__{name}.sql` |
 
 Exit codes are 0 for done, 1 for something to act on or a failed step, 2 for a usage error; `db help` lists the
@@ -612,6 +668,7 @@ At least one step source is required. The neutral options apply to every provide
 | --- | --- | --- |
 | `AddScripts(assembly, prefix?)` | — | Assemblies + optional resource-name prefix to scan for SQL scripts |
 | `AddCodeMigrations(...)` / `AddCodeMigration<T>()` | — | Code steps (the options form is for non-DI use) |
+| `AddRequiredData(...)` / `AddRequiredData<T>()` | — | [Required data](#required-data) (the options form is for non-DI use) |
 | `AddStepSource(source)` | — | A further step source, e.g. `AddEntityFrameworkMigrations<TContext>()` |
 | `AddStream(stream)` | — | A [migration stream](#module-migration-streams) declared by hand; a module's is registered by the bootstrapper |
 | `HistoryTableName` | `elarion_schema_history` | The runner-created history table, in every stream's place |
@@ -628,7 +685,7 @@ connection, not to the migration set. SQLite adds neither.
 ## What it deliberately is not
 
 No undo, no repair, no placeholders/variable substitution, no dialect *setting*, no feature tiers, no
-repeatable code steps, no step dependency graph — order is the version within a stream and the module order
+repeatable code steps other than required data, no step dependency graph — order is the version within a stream and the module order
 between streams, and that is the whole model. A new
 database engine is a new **provider package** implementing the `IMigrationDatabase` seam — never a
 `Dialect` flag on one runner; a new kind of step is a new **step source** implementing `IMigrationStepSource`.

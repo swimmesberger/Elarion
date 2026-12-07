@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: The database commands an application runs with dotnet run -- (db migrate, db status, db snapshot, db dump, db reset, migration add), their options and their exit codes.
+description: The database commands an application runs with dotnet run -- (db migrate, db status, db snapshot, db dump, db reset, db seed, migration add), their options and their exit codes.
 ---
 
 The database commands run inside the application
@@ -103,11 +103,30 @@ streams. Embed the file unchanged.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
+| `--seed` | off | Load the seed data after migrating, as `db seed` does |
 | `--force` | off | Reset outside the Development environment |
 
 Drops and creates the configured database (deletes the SQLite file with its `-wal`, `-shm` and `-journal` files),
-then migrates it like `db migrate`. Refused with exit code 1 outside the Development environment unless `--force`
-is given. No data is loaded; a seed command does not exist yet.
+then migrates it like `db migrate`, which writes the [required data](/docs/capabilities/migrations#required-data).
+With `--seed` it then loads the seed data. Refused with exit code 1 outside the Development environment unless
+`--force` is given.
+
+## db seed
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--force` | off | Seed outside the Development environment |
+
+```bash
+dotnet run -- db seed
+# seeded    three demo customers
+# Ran 1 seed(s).
+```
+
+Runs every registered [`ISeedData`](/docs/capabilities/migrations#seed-data) (`AddSeedData<T>()`), each in a scope of
+its own, in registration order, and lists them. Refused with exit code 1 when a step of the plan is pending (run
+`db migrate` first), and outside the Development environment unless `--force` is given. Without seed data it says so
+and exits with 0. A seed runs again on every call, so write it to skip what it finds.
 
 ## migration add
 

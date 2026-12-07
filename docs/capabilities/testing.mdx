@@ -1,0 +1,208 @@
+---
+title: Testing
+description: The test fixture of an application on the SQL session — a migrated PostgreSQL or SQLite database per parallel test worker, the real host started against it, a rolled-back transaction around each test's handlers or emptied tables with the required data written again, and a log that reports a query per row. Plus the concurrent test call.
+---
+
+An application on the SQL session tests its handlers against the database it runs on, not against a fake. The test
+packages give it what Rails, Laravel, Django and Ecto give theirs
+([ADR-0154](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0154-test-support-and-required-data.md)):
+
+- **A migrated database of its own** for each test class, on a PostgreSQL container started once per test run or on
+  a SQLite file. Databases are pooled: the next class of the same application gets one back, emptied, instead of
+  migrating a new one.
+- **The real host**, started against that database: a `WebApplicationFactory`, or services built by hand.
+- **A clean state per test**: a transaction that is rolled back around the handlers a test runs in a scope, or, for
+  a test whose code commits (HTTP requests, background services, the outbox), emptied tables with the required data
+  written again.
+- **A skip, never a failure**, when no container runtime runs.
+- **A statement log** that reports the same statement run many times on one session: a query per row.
+
+| Package | What it holds |
+| --- | --- |
+| `Elarion.Testing` | The concurrent test call, `ConcurrentCalls`. Depends on `Elarion.Abstractions` only. |
+| `Elarion.Testing.Sql` | The fixture (`ElarionTestFixture`), the test scope, the database pool, the SQLite test server and the statement log. Provider-neutral; no container library. |
+| `Elarion.Testing.PostgreSql` | `PostgreSqlTestServer`: a PostgreSQL container through Testcontainers, or a server the run names. |
+
+All three are referenced by test projects only, and none depends on a test framework: the fixture's
+`InitializeAsync` and `DisposeAsync` are the ones xUnit's `IAsyncLifetime` calls.
+
+## The fixture
+
+Subclass `ElarionTestFixture` once per application, give it the server its databases come from, and start the host
+against the database it hands you:
+
+```csharp
+using Elarion.Testing.PostgreSql;
+using Elarion.Testing.Sql;
+
+public sealed class OrdersHost() : ElarionTestFixture(PostgreSqlTestServer.Default), IAsyncLifetime {
+    private WebApplicationFactory<Program>? _factory;
+
+    public HttpClient CreateClient() => _factory!.CreateClient();
+
+    protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
+            host.UseSetting("ConnectionStrings:Orders", database.ConnectionString));
+        return ValueTask.FromResult(_factory.Services);
+    }
+
+    protected override async ValueTask StopHostAsync() {
+        if (_factory is not null) await _factory.DisposeAsync();
+    }
+}
+```
+
+`InitializeAsync` leases a database, calls `StartHostAsync`, migrates the database with the host's own plan (a host
+that migrates at start finds nothing left to do), and empties a database the pool handed back. Before it migrates or
+empties anything it checks that the host's SQL session connects to the test database, and refuses a host that
+connects elsewhere: a test never empties the development database because a connection string was not passed.
+
+A host built by hand registers its provider as it always does and lets the database redirect it:
+
+```csharp
+protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
+    var services = new ServiceCollection();
+    services.AddLogging();
+    services.AddElarionPostgreSql("Host=unused");   // the registration under test
+    services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+    // … the modules …
+    database.Redirect(services);                    // points the provider's registrations at the test database
+    _provider = services.BuildServiceProvider();
+    return ValueTask.FromResult<IServiceProvider>(_provider);
+}
+```
+
+Share one fixture among the tests of a class (`IClassFixture<OrdersHost>`), and skip while it is unavailable:
+
+```csharp
+Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+```
+
+## Running handlers in a test scope
+
+`BeginScopeAsync(user)` opens a scope of the host, seeded with the caller as a transport seeds one, whose SQL session
+began a transaction. The handlers the test sends run their own unit of work inside it, as a savepoint, and see
+each other's writes; disposing the scope rolls everything back. This is the default and the fastest clean state:
+
+```csharp
+public sealed class OrderTests(OrdersHost host) : IClassFixture<OrdersHost> {
+    [Fact]
+    public async Task PlacesAnOrder() {
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+
+        await using var scope = await host.BeginScopeAsync(Users.Admin);
+        var placed = await scope.SendAsync(new PlaceOrder.Command("book"));
+
+        placed.IsSuccess.Should().BeTrue();
+        (await scope.GetRequiredService<IOrders>().CountAsync()).Should().Be(1);
+    }   // rolled back
+}
+```
+
+`scope.SendAsync` goes through `IHandlerSender`, so every decorator runs: authorization against the caller,
+validation, the unit of work. An EF Core context registered on the session (`AddElarionDbContext<T>`) writes in the
+same transaction and is rolled back with it. A host whose unit of work cannot roll back (no SQL session registered)
+is refused.
+
+## Tests whose code commits
+
+A rolled-back transaction cannot cover code that commits on a connection of its own: an HTTP request, a background
+service, the outbox worker, a second scope. Such a test calls `ResetAsync` first:
+
+```csharp
+[Fact]
+public async Task RegisteringADevice_DeliversTheEventThroughTheOutbox() {
+    await host.ResetAsync();
+    using var client = host.CreateClient();
+    // … requests that commit …
+}
+```
+
+`ResetAsync` empties every table of the database except the plan's history tables, restarts their identities, and
+runs every repeatable step of the plan again, so the [required data](/docs/capabilities/migrations#required-data)
+is back. On PostgreSQL it is one `TRUNCATE … RESTART IDENTITY` over all of them; on SQLite a `DELETE` per table with
+the foreign keys deferred. `RunInScopeAsync(work, user)` runs code in a scope whose writes commit, to arrange data for
+such a test or read what it wrote, and `SeedAsync` loads the [seed data](/docs/capabilities/migrations#seed-data).
+
+The fixture remembers that a test committed, and the next test scope starts from a reset, so the two kinds of test
+mix in one class in any order.
+
+Rows a versioned step inserted are emptied too. Data the application cannot run without belongs in required data,
+which a reset writes again. A table the reset must leave alone is named in `ResetOptions`:
+
+```csharp
+protected override TestDatabaseResetOptions ResetOptions { get; } = new() {
+    KeptTables = [new SchemaObjectName("public", "countries")]
+};
+```
+
+A kept table that references an emptied one fails the reset with the database's error, instead of losing its rows.
+
+## Databases, servers and parallel tests
+
+Each fixture leases a database from its server, keyed by a pool name: the fixture type's name by default. xUnit
+runs test classes in parallel, and each class has its own fixture, so each parallel worker has a database of its
+own. When a fixture is disposed, its database goes back to the pool; the next fixture of the same pool gets it back
+migrated and reset, so a run migrates once per worker, not once per class. A database whose host failed to start is
+dropped instead.
+
+- `PostgreSqlTestServer.Default` starts one `postgres:17-alpine` container on first use and creates the databases on
+  it (`elarion_test_…`). A server of its own takes another image, for an extension the plan enables, or a running
+  server instead of a container, for a pipeline with a service container:
+
+  ```csharp
+  public static class TestServers {
+      public static PostgreSqlTestServer Timescale { get; } =
+          new(new PostgreSqlTestServerOptions { Image = "timescale/timescaledb:latest-pg17" });
+
+      public static PostgreSqlTestServer Pipeline { get; } =
+          new(new PostgreSqlTestServerOptions { ConnectionString = Environment.GetEnvironmentVariable("TEST_POSTGRES") });
+  }
+  ```
+
+  The container stops when the process ends; on a named server the databases it created are dropped.
+- `SqliteTestServer.Default` creates database files in a temporary folder and deletes it when the process ends.
+
+A test that needs a host of its own configuration leases a database directly:
+
+```csharp
+await using var lease = await PostgreSqlTestServer.Default.LeaseAsync("orders-switched-off");
+await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
+    .UseSetting("ConnectionStrings:Orders", lease.Database.ConnectionString)
+    .UseSetting("Modules:Orders:Enabled", "false"));
+```
+
+The databases are created and dropped over an unpooled session, which leaves nothing in Npgsql's process-wide pool
+registry (see [One database per test](/docs/concepts/persistence-and-transactions#one-database-per-test-and-npgsqls-pool-registry)).
+
+## Queries per row
+
+`host.Statements` counts the statements the SQL tier sends to the fixture's database, per connection, since the
+current test began. `Repeated(atLeast)` lists every statement text run at least that many times (five by default)
+on one connection, which is a query per row:
+
+```csharp
+await using var scope = await host.BeginScopeAsync(Users.Admin);
+await scope.SendAsync(new ListOrders.Query());
+
+host.Statements.Repeated().Should().BeEmpty("the orders and their lines load in two statements");
+```
+
+The tier's statements are parameterised, so equal text means equal statement. Statements an EF Core context sends
+are not seen. Another tool can listen too: `SqlCommandListeners.Add(listener)` in `Elarion.Sql` tells an
+`ISqlCommandListener` about every command the tier creates, at the cost of one field read while none listens.
+
+## Concurrent commands
+
+`ConcurrentCalls` (`Elarion.Testing`) sends a command many times at once and returns every result, so "one succeeds,
+the others conflict" is one assertion; see
+[Concurrent commands](/docs/concepts/persistence-and-transactions#concurrent-commands). Pass it `host.Services`.
+
+## What it deliberately is not
+
+- **No clone of a template database per test.** A database per parallel worker, reset between classes, gives the
+  same isolation without a `CREATE DATABASE` per test; see the ADR.
+- **No in-memory database.** A test of persistence runs against the database the application runs on.
+- **No data factories.** Arrange data through the application's own handlers, or with `RunInScopeAsync`.
+- **No check of unread result columns yet.** It needs a statement's columns, which the described queries of the
+  [SQL tier](https://github.com/swimmesberger/Elarion/blob/main/docs/sql-tier.md) will know.

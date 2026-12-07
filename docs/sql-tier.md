@@ -35,8 +35,8 @@ are the measure for what a developer gets without writing it.
 | The schema as one committed file | `schema.rb` or `structure.sql` | `schema:dump` | `elarion-sql-schema.json`, written by `db snapshot` (step 3, built) |
 | The record's fields | read from the schema at run time | read from the schema at run time | written by hand and checked against the snapshot at build time, or written from it (`FromSchema`) |
 | A new migration | `rails g migration` | `make:migration` | `migration add` |
-| Reset a development database, seed it | `db:reset`, `db:seed` | `migrate:fresh --seed` | `db reset`; no seed |
-| A fast, isolated database per test | transactional tests, fixtures | `RefreshDatabase`, factories | each test project builds its own fixture |
+| Reset a development database, seed it | `db:reset`, `db:seed` | `migrate:fresh --seed` | `db reset --seed`, `db seed` (step 4, built) |
+| A fast, isolated database per test | transactional tests, fixtures | `RefreshDatabase`, factories | `ElarionTestFixture`: a database per worker, a rolled-back scope or a reset per test (step 4, built) |
 | Related rows without N+1 queries | `includes` | `with` | hand-written |
 | Filter, sort and page from a request | scopes and the relation API | the query builder | `SqlWhere`; sorting and paging by hand |
 | Soft delete, timestamps, a tenant column | concerns and default scopes | traits and global scopes | none |
@@ -257,8 +257,9 @@ The tier is a library. Rails and Laravel are a library and a command line, and t
   can stop on it. `db migrate` is also the step an application runs in its pipeline instead of at start, which is
   what Flyway, Prisma and EF Core advise once review and separate credentials matter.
   Where they live is decided (section 6): in the application, as in Rails, Laravel and Django, so it never has to
-  be found; `dotnet ef` is a tool outside it and documents what that costs. All but `db seed` are built
-  ([spec 0023](../specs/0023-sql-schema-workflow.md)); `db seed` waits for the test support of step 4.
+  be found; `dotnet ef` is a tool outside it and documents what that costs. All are built
+  ([spec 0023](../specs/0023-sql-schema-workflow.md); `db seed` with step 4,
+  [spec 0027](../specs/0027-sql-test-support.md)).
 - **A migration drafted from the command line.** `migration add AddStatusToOrders status:text` writes the
   `ALTER TABLE`, as the Rails generator does: from the name and the arguments, never from a model. A draft
   computed by comparing records with the snapshot is not proposed. It would make the record a second source of
@@ -288,12 +289,19 @@ The tier is a library. Rails and Laravel are a library and a command line, and t
 - **Required data as a step of the plan.** A first administrator, roles and reference data are a repeatable step:
   it runs under the plan's lock and again when it changes. Not a hook at every start, which EF Core warns
   against once several instances start together. Development and test data are separate and loaded by `db seed`.
+  Built ([ADR-0154](decisions/0154-test-support-and-required-data.md),
+  [spec 0027](../specs/0027-sql-test-support.md)): an `R__` script or an `IRequiredData` class with a revision, and
+  `ISeedData` for the rest.
 - **Test support**, shipped as one fixture: a migrated database per parallel worker and a rolled-back transaction
   per test, which is the default of Rails, Laravel, Django and Ecto, and a second mode that empties the tables
   for code that commits. Every application writes this today. The fixture also switches on counters in the
   session: the same statement text run many times in one session is reported as a query per row, and so is a
   result column no mapper read. The tier's statements are parameterised, so equal text means equal statement
-  and no parser is needed. jOOQ ships the same diagnostics.
+  and no parser is needed. jOOQ ships the same diagnostics. Built
+  ([ADR-0154](decisions/0154-test-support-and-required-data.md),
+  [spec 0027](../specs/0027-sql-test-support.md)) as `Elarion.Testing.Sql` and `Elarion.Testing.PostgreSql`, with
+  the repeated-statement counter; the unread-column counter waits for the described queries of step 9, which know a
+  statement's columns.
 - **Migrations of a module**: a module's assembly contributes its steps without the host naming it. This is what
   [Packaged modules](packaged-modules.md) needs, and how Django keeps each application's migrations. Rails
   engines and Laravel packages do it the other way: they copy their migrations into the application, with new
@@ -450,7 +458,7 @@ until the unit of work has a time of its own (2.2).
 | 1 | Keys and the key statements (2.1) | Small; ordinary handlers stop writing boilerplate SQL; the stores of decision 14 need it |
 | 2 | The mapped types (2.4); built ([spec 0017](../specs/0017-sql-mapped-types.md)) | Without them the first real model does not fit; an enum as text is in every surveyed model |
 | 3 | The snapshot, the drift check, records from the schema, the commands and the baseline script (2.3, 2.6); built ([spec 0023](../specs/0023-sql-schema-workflow.md), [spec 0012](../specs/0012-baseline-scripts.md)) | The hub the later steps read, the workflow a new developer meets first (write the script, migrate, use the property), and the way an EF application leaves its migrations |
-| 4 | Test support and required data as a plan step (2.6) | Four frameworks ship the fixture; six of the nine surveyed applications wrote their own |
+| 4 | Test support and required data as a plan step (2.6); built ([spec 0027](../specs/0027-sql-test-support.md)) | Four frameworks ship the fixture; six of the nine surveyed applications wrote their own |
 | 5 | Archive tables (2.9); built ([spec 0028](../specs/0028-sql-archive-tables.md)) | Small once keys and the drift check exist; it removes a predicate from every query of an application that deletes softly |
 | 6 | Related rows, children by keys first (2.5) | The default of Rails and Laravel; five of the eight EF applications load related rows |
 | 7 | A store per tenant (2.8) | The catalog, provisioning and the plan per store; what the author wants the framework to be good at |

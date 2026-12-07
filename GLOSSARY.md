@@ -516,6 +516,34 @@ scope and released together, and returns every result in order, so a test states
 one assertion (ADR-0151).
 _Avoid_: load test, stress test, parallel test helper
 
+**Test fixture**:
+`ElarionTestFixture` in `Elarion.Testing.Sql`: an application's host started against a test database it leased and
+migrated, shared by the tests of a class, with a clean state per test — a test scope, or a reset for a test whose
+code commits (ADR-0154).
+_Avoid_: test host (the application's host inside it), test harness, database fixture, test server (which supplies
+the databases)
+
+**Test database**:
+A database a test fixture leases from a test server (`PostgreSqlTestServer`, `SqliteTestServer`) for as long as it
+lives: one per parallel test worker, kept in a pool per application, migrated once and reset when it is leased
+again (ADR-0154). Not the throwaway database of `db snapshot`.
+_Avoid_: scratch database, throwaway database, template database, per-test database
+
+**Test scope**:
+A scope of the host under test whose SQL session began a transaction that is rolled back when the scope is disposed;
+the handlers a test sends in it run their own units of work as savepoints inside it (ADR-0154).
+_Avoid_: transactional test, rollback scope, test transaction
+
+**Test reset**:
+Emptying every table of a test database but the plan's histories and the kept tables, and running the plan's
+repeatable steps again, so that the required data is back: the clean state of a test whose code commits (ADR-0154).
+_Avoid_: truncate, database cleaner, refresh database, db reset (the command that drops the database)
+
+**Statement log**:
+The test fixture's count of the statements the SQL tier sent to its database, per connection; a statement text run
+many times on one connection is a query per row (ADR-0154).
+_Avoid_: query counter, N+1 detector, SQL log
+
 **Staged upload**:
 A blob written in parts through the protocol-neutral staged-upload seam and temporary (pending) until the
 caller's transaction commits it.
@@ -696,9 +724,20 @@ _Avoid_: generated entity, scaffolded record, schema-first model, reverse-engine
 
 **Database commands**:
 The commands an application answers with `dotnet run --` once its host calls `RunElarionCommandAsync`: `db migrate`,
-`db status`, `db snapshot`, `db dump`, `db reset` and `migration add`. They live in the application, not in a tool
-outside it (ADR-0150).
+`db status`, `db snapshot`, `db dump`, `db reset`, `db seed` and `migration add`. They live in the application, not
+in a tool outside it (ADR-0150).
 _Avoid_: CLI tool, dotnet tool, migration tool, design-time tool
+
+**Required data**:
+The rows an application cannot run without — a first administrator, roles, reference data — written by a repeatable
+step of the migration plan: a repeatable script, or an `IRequiredData` class that runs again when its `Revision`
+changes. It runs under the plan's lock, never as a hook at start, and a test reset writes it again (ADR-0154).
+_Avoid_: seed data (that is development data), reference seed, startup seed, data migration (a versioned step)
+
+**Seed data**:
+Development and demo data, an `ISeedData` that `db seed` and `db reset --seed` load and a test loads with the
+fixture's `SeedAsync`. No step of the migration plan; it never runs at start (ADR-0154).
+_Avoid_: required data, fixtures (Rails' word for test data), sample data, demo seed
 
 **Throwaway database**:
 The database `db snapshot` and `db dump` create beside the configured one, migrate with the whole plan, describe and

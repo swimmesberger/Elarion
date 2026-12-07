@@ -529,50 +529,25 @@ green InMemory test is false confidence. It does **not**:
   `ON CONFLICT`, or unique-index violations;
 - apply your migrations or database constraints.
 
-Use a Docker-gated fixture that **skips** (never fails) when Docker is absent, so the suite still runs on a
-machine without it:
+The test fixture of `Elarion.Testing.Sql` does this for an application: a migrated database of its own on a
+PostgreSQL container (`Elarion.Testing.PostgreSql`) or a SQLite file, the host started against it, a rolled-back
+transaction around each test's handlers, and a skip, never a failure, when no container runtime runs. See
+[Testing](/docs/capabilities/testing):
 
 ```csharp
-public sealed class PostgresFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
-    public bool IsAvailable { get; private set; }
-    public string SkipReason { get; private set; } = "";
-    public string ConnectionString { get; private set; } = "";
-
-    public async ValueTask InitializeAsync() {
-        try {
-            var container = new PostgreSqlBuilder("postgres:17-alpine").Build();
-            await container.StartAsync();               // validates the Docker endpoint
-            _container = container;
-            ConnectionString = container.GetConnectionString();
-            await using var db = CreateContext();
-            await db.Database.EnsureCreatedAsync();      // or MigrateAsync() to exercise migrations
-            IsAvailable = true;
-        }
-        catch (Exception ex) {
-            SkipReason = $"Docker required: {ex.Message}";   // skip, don't fail
-        }
-    }
-
-    public AppDbContext CreateContext() =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(ConnectionString).Options);
-
-    public async ValueTask DisposeAsync() {
-        if (_container is not null) await _container.DisposeAsync();
-    }
-}
-```
-
-```csharp
-public sealed class InvoiceTests(PostgresFixture fixture) : IClassFixture<PostgresFixture> {
+public sealed class InvoiceTests(AppHost host) : IClassFixture<AppHost> {
     [Fact]
     public async Task ReplacingLineItems_Persists() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var db = fixture.CreateContext();   // each test owns its own context
-        // … exercise the handler against real Postgres, then assert on a fresh context …
-    }
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        await using var scope = await host.BeginScopeAsync(Users.Admin);
+        var replaced = await scope.SendAsync(new ReplaceLineItems.Command(invoiceId, lines));
+        replaced.IsSuccess.Should().BeTrue();
+    }   // rolled back
 }
 ```
+
+An EF Core context registered on the session (`AddElarionDbContext<T>`) writes in the scope's transaction and is
+rolled back with it.
 
 <Callout type="info">
   A test that only inspects the **model** (mappings, keys, indexes) needs no container: build the context
@@ -648,10 +623,11 @@ await using (var admin = await UnpooledNpgsqlSession.OpenAsync(adminConnectionSt
 }
 ```
 
-The rest of the test's traffic goes through the data source the host registers (`AddElarionPostgreSql`,
-`AddNpgsqlDataSource`, `UseNpgsql`), and the host disposes it with its service provider. If idle pooled
-connections keep a test database from being dropped, clear **that** data source — `dataSource.Clear()` on the
-instance the host resolved — not a pool looked up by connection string. Opening an unpooled session costs a full
+The rest of the test's traffic goes through the data source the host registers. `AddElarionPostgreSql(connectionString)`
+builds it, and the host disposes it with its service provider. `AddElarionPostgreSql(dataSource)` takes one the caller
+built, and the caller owns it: the container never disposes it, so one source can serve several hosts, and the caller
+disposes it after the last. If idle pooled connections keep a test database from being dropped, clear **that** data
+source — `dataSource.Clear()` on the instance the host resolved — not a pool looked up by connection string. Opening an unpooled session costs a full
 connection handshake each time, so it is the wrong tool for the application's normal queries.
 
 The migration runner's connection-string constructor (`new PostgreSqlMigrationRunner(connectionString, …)`)
