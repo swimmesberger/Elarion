@@ -1,0 +1,103 @@
+using AwesomeAssertions;
+using Elarion.Migrations;
+using Elarion.Sql.Sqlite;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Elarion.Tests.Migrations;
+
+/// <summary>
+/// The database commands on SQLite: the throwaway database is a temporary file, and <c>db dump</c> writes the schema
+/// table's statements.
+/// </summary>
+public sealed class SqliteSchemaCommandTests(SqliteMigrationsFixture fixture)
+    : SchemaCommandScenarios, IClassFixture<SqliteMigrationsFixture> {
+    protected override string ScriptPrefix => "Elarion.Tests.Migrations.SqliteScripts.Streams.";
+
+    protected override string CountTablesSql => "SELECT count(*) FROM sqlite_schema WHERE type = 'table'";
+
+    protected override Task<string> CreateDatabaseAsync() {
+        return Task.FromResult(fixture.CreateConnectionString());
+    }
+
+    protected override void AddProvider(IServiceCollection services, string connectionString) {
+        services.AddElarionSqlite(connectionString);
+    }
+
+    protected override async Task ExecuteAsync(string connectionString, string sql) {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(TestToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync(TestToken);
+    }
+
+    protected override async Task<long> CountAsync(string connectionString, string sql) {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(TestToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return Convert.ToInt64(await command.ExecuteScalarAsync(TestToken), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    protected override string Table(string schema, string table) => $"{schema}_{table}";
+
+    protected override Task<long> CountScratchDatabasesAsync(string connectionString, string output) {
+        var path = System.Text.RegularExpressions.Regex.Match(output, "Migrating (?<path>.+?) with the migration plan").Groups["path"].Value;
+        path.Should().Contain("elarion_scratch_");
+        return Task.FromResult(File.Exists(path) ? 1L : 0L);
+    }
+
+    [Fact]
+    public async Task Describe_ReadsTheRowIdKeysChecksAndComputedColumns() {
+        var connectionString = await CreateDatabaseAsync();
+        await ExecuteAsync(connectionString,
+            """
+            CREATE TABLE things (
+              id INTEGER PRIMARY KEY,
+              code text NOT NULL UNIQUE,
+              kind TEXT NOT NULL DEFAULT 'a' CHECK (kind IN ('a', 'b')),
+              total INTEGER GENERATED ALWAYS AS (id * 2) STORED,
+              a INTEGER, b INTEGER
+            );
+            CREATE UNIQUE INDEX ux_things_ab ON things (b, a);
+            CREATE UNIQUE INDEX ux_things_partial ON things (a) WHERE a > 0;
+            CREATE TABLE pairs (left_id TEXT, right_id TEXT, PRIMARY KEY (left_id, right_id)) WITHOUT ROWID;
+            CREATE VIEW thing_codes AS SELECT id, code FROM things;
+            CREATE TABLE contacts_elarion_schema_history (id INTEGER);
+            CREATE TABLE "__EFMigrationsHistory" (id INTEGER);
+            """);
+        var tools = new SqliteMigrationDatabaseTools(connectionString);
+
+        var schema = await tools.DescribeAsync(new SchemaDescribeOptions {
+            ExcludedHistories = [new MigrationHistoryLocation { Schema = "contacts", TableName = "elarion_schema_history" }]
+        }, TestToken);
+
+        schema.DefaultSchema.Should().BeNull();
+        schema.Tables.Select(t => t.Name).Should().Equal("pairs", "thing_codes", "things");
+        var things = schema.FindTable("things")!;
+        things.FindColumn("id")!.Should().BeEquivalentTo(new { Type = "INTEGER", Identity = true, Nullable = false });
+        things.FindColumn("code")!.Type.Should().Be("TEXT");
+        things.FindColumn("kind")!.Values.Should().Equal("a", "b");
+        things.FindColumn("total")!.Generated.Should().BeTrue();
+        things.UniqueKeys.Select(k => string.Join(",", k)).Should().Equal("b,a", "code");
+        var pairs = schema.FindTable("pairs")!;
+        pairs.PrimaryKey.Should().Equal("left_id", "right_id");
+        pairs.Columns.Should().OnlyContain(c => !c.Identity);
+        schema.FindTable("thing_codes")!.Kind.Should().Be(SchemaTableKind.View);
+    }
+
+    [Fact]
+    public async Task Dump_IsAScriptThatBuildsTheStreamsTables() {
+        var connectionString = await CreateDatabaseAsync();
+        (await RunAsync(Services(connectionString), "db", "dump", "--stream", "Contacts")).ExitCode.Should().Be(0);
+        var script = await File.ReadAllTextAsync(Path.Combine(ContentRoot, "Migrations", "B3__baseline.sql"), TestToken);
+
+        var target = await CreateDatabaseAsync();
+        await ExecuteAsync(target, script);
+
+        (await CountAsync(target, "SELECT count(*) FROM pragma_table_info('contacts_people')")).Should().Be(3);
+        (await CountAsync(target, CountTablesSql)).Should().Be(1);
+    }
+}

@@ -1,0 +1,237 @@
+using System.Data.Common;
+using System.Text;
+using System.Text.RegularExpressions;
+using Elarion.Migrations;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Elarion.Sql.Sqlite;
+
+/// <summary>
+/// The SQLite <see cref="IMigrationDatabaseTools"/> (ADR-0150) that <c>AddElarionSqlite</c> registers. It describes a
+/// database from its schema table and <c>PRAGMA table_xinfo</c>, <c>index_list</c> and <c>index_info</c>; its throwaway
+/// database is a temporary file; it dumps the schema table's statements in the order they build the schema; and it
+/// rebuilds a database by deleting its file.
+/// </summary>
+internal sealed partial class SqliteMigrationDatabaseTools(string configuredConnectionString) : IMigrationDatabaseTools {
+    private static readonly string[] EfTables = ["__EFMigrationsHistory", "__EFMigrationsLock"];
+
+    public string Provider => "sqlite";
+
+    public async Task<SchemaSnapshot> DescribeAsync(SchemaDescribeOptions options, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(options);
+        await using var connection = await OpenAsync(configuredConnectionString, cancellationToken);
+        var excluded = Excluded(options.ExcludedHistories, []);
+
+        var relations = new List<(string Type, string Name, string? Sql)>();
+        await using (var command = connection.CreateCommand()) {
+            command.CommandText =
+                "SELECT type, name, sql FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) {
+                var name = reader.GetString(1);
+                if (excluded.Contains(name)) continue;
+
+                relations.Add((reader.GetString(0), name, reader.IsDBNull(2) ? null : reader.GetString(2)));
+            }
+        }
+
+        var tables = new List<SchemaTable>();
+        foreach (var (type, name, sql) in relations) {
+            var checks = sql is null ? new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase) : CheckValues(sql);
+            var columns = new List<(SchemaColumn Column, int Key)>();
+            await using (var command = connection.CreateCommand()) {
+                command.CommandText = $"PRAGMA table_xinfo({Quote(name)})";
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken)) {
+                    var hidden = reader.GetInt32(6);
+                    if (hidden == 1) continue; // a virtual table's hidden column
+
+                    var column = reader.GetString(1);
+                    columns.Add((new SchemaColumn {
+                        Name = column,
+                        Type = reader.GetString(2).ToUpperInvariant(),
+                        Nullable = reader.GetInt32(3) == 0,
+                        Default = reader.IsDBNull(4) ? null : reader.GetString(4),
+                        Generated = hidden is 2 or 3,
+                        Values = checks.GetValueOrDefault(column)
+                    }, reader.GetInt32(5)));
+                }
+            }
+
+            var primaryKey = columns.Where(c => c.Key > 0).OrderBy(c => c.Key).Select(c => c.Column.Name).ToList();
+            var withoutRowId = sql is not null && WithoutRowId().IsMatch(sql);
+            // A single INTEGER PRIMARY KEY is the rowid: SQLite numbers it, and it never holds NULL.
+            var rowId = !withoutRowId && primaryKey.Count == 1
+                        && columns.First(c => c.Key == 1).Column.Type == "INTEGER" ? primaryKey[0] : null;
+            var kind = type == "view" ? SchemaTableKind.View : SchemaTableKind.Table;
+
+            tables.Add(new SchemaTable {
+                Name = name,
+                Kind = kind,
+                Columns = [
+                    .. columns.Select(c => c.Column.Name == rowId
+                        ? c.Column with { Identity = true, Nullable = false }
+                        : c.Column)
+                ],
+                PrimaryKey = primaryKey,
+                UniqueKeys = kind == SchemaTableKind.View ? [] : await UniqueKeysAsync(connection, name, cancellationToken)
+            });
+        }
+
+        return new SchemaSnapshot { Provider = Provider, Tables = tables };
+    }
+
+    private static async Task<IReadOnlyList<IReadOnlyList<string>>> UniqueKeysAsync(SqliteConnection connection,
+        string table, CancellationToken cancellationToken) {
+        var indexes = new List<string>();
+        await using (var command = connection.CreateCommand()) {
+            command.CommandText = $"PRAGMA index_list({Quote(table)})";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                // unique, not the primary key's, not partial
+                if (reader.GetInt32(2) == 1 && reader.GetString(3) != "pk" && reader.GetInt32(4) == 0)
+                    indexes.Add(reader.GetString(1));
+        }
+
+        var keys = new List<IReadOnlyList<string>>();
+        foreach (var index in indexes) {
+            var columns = new List<string>();
+            var expression = false;
+            await using (var command = connection.CreateCommand()) {
+                command.CommandText = $"PRAGMA index_info({Quote(index)})";
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken)) {
+                    if (reader.IsDBNull(2)) expression = true;
+                    else columns.Add(reader.GetString(2));
+                }
+            }
+
+            if (!expression && columns.Count > 0 && !keys.Any(k => k.SequenceEqual(columns, StringComparer.Ordinal)))
+                keys.Add(columns);
+        }
+
+        return [.. keys.OrderBy(k => string.Join(",", k), StringComparer.Ordinal)];
+    }
+
+    public Task<IMigrationScratchDatabase> CreateScratchDatabaseAsync(string? connectionString,
+        CancellationToken cancellationToken) {
+        if (connectionString is not null) {
+            var given = new SqliteConnectionStringBuilder(connectionString);
+            return Task.FromResult<IMigrationScratchDatabase>(new Scratch(given.ConnectionString, given.DataSource, created: false));
+        }
+
+        var path = Path.Combine(Path.GetTempPath(), "elarion_scratch_" + Guid.NewGuid().ToString("N")[..12] + ".db");
+        var builder = new SqliteConnectionStringBuilder(configuredConnectionString) {
+            DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate
+        };
+        return Task.FromResult<IMigrationScratchDatabase>(new Scratch(builder.ConnectionString, path, created: true));
+    }
+
+    public async Task<string> DumpAsync(SchemaDumpOptions options, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Tool is { Count: > 0 })
+            throw new InvalidOperationException("SQLite's schema is dumped in process; --tool is for PostgreSQL's pg_dump.");
+        if (options.Tables is { Count: 0 })
+            throw new InvalidOperationException("The stream created no table; there is nothing to dump.");
+
+        var excluded = Excluded(options.ExcludedHistories, options.ExcludedTables.Select(t => t.Name));
+        var only = options.Tables?.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        await using var connection = await OpenAsync(configuredConnectionString, cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT tbl_name, sql FROM sqlite_schema
+            WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\_%' ESCAPE '\'
+            ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, rowid
+            """;
+        var script = new StringBuilder();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) {
+            var table = reader.GetString(0);
+            if (excluded.Contains(table) || (only is not null && !only.Contains(table))) continue;
+
+            script.Append(reader.GetString(1).Replace("\r\n", "\n", StringComparison.Ordinal)).Append(";\n\n");
+        }
+
+        return script.ToString();
+    }
+
+    public Task ResetAsync(CancellationToken cancellationToken) {
+        var path = new SqliteConnectionStringBuilder(configuredConnectionString).DataSource;
+        if (string.IsNullOrWhiteSpace(path) || path == ":memory:" || path.StartsWith("file::memory:", StringComparison.Ordinal))
+            throw new InvalidOperationException("The configured SQLite database is in memory; there is no file to reset.");
+
+        DeleteDatabaseFile(path);
+        return Task.CompletedTask;
+    }
+
+    private static void DeleteDatabaseFile(string path) {
+        SqliteConnection.ClearAllPools();
+        foreach (var file in new[] { path, path + "-wal", path + "-shm", path + "-journal" })
+            if (File.Exists(file))
+                File.Delete(file);
+    }
+
+    private static async Task<SqliteConnection> OpenAsync(string connectionString, CancellationToken cancellationToken) {
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        return connection;
+    }
+
+    /// <summary>The tables a description or a dump leaves out: the plan's histories, EF Core's and <paramref name="others"/>.</summary>
+    private static HashSet<string> Excluded(IEnumerable<MigrationHistoryLocation> histories, IEnumerable<string> others) {
+        var excluded = new HashSet<string>(EfTables, StringComparer.OrdinalIgnoreCase);
+        foreach (var history in histories) excluded.Add(SqliteSchemaHistory.TableNameOf(history));
+        foreach (var other in others) excluded.Add(other);
+        return excluded;
+    }
+
+    /// <summary>The values each <c>CHECK (column IN ('a', 'b'))</c> of a table's statement allows.</summary>
+    internal static Dictionary<string, IReadOnlyList<string>> CheckValues(string sql) {
+        var values = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match match in CheckIn().Matches(sql)) {
+            var column = match.Groups["column"].Value;
+            var literals = Literal().Matches(match.Groups["list"].Value)
+                .Select(m => m.Groups["value"].Value.Replace("''", "'", StringComparison.Ordinal)).ToList();
+            if (literals.Count > 0) values.TryAdd(column, literals);
+        }
+
+        return values;
+    }
+
+    [GeneratedRegex(@"CHECK\s*\(\s*[""`\[]?(?<column>[^\s""`\]()]+)[""`\]]?\s+IN\s*\((?<list>(?:\s*'(?:[^']|'')*'\s*,?)+)\)\s*\)", RegexOptions.IgnoreCase)]
+    private static partial Regex CheckIn();
+
+    [GeneratedRegex(@"'(?<value>(?:[^']|'')*)'")]
+    private static partial Regex Literal();
+
+    [GeneratedRegex(@"\)\s*WITHOUT\s+ROWID\s*(?:,|;|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex WithoutRowId();
+
+    private static string Quote(string identifier) {
+        return "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
+
+    /// <summary>A temporary file the commands migrate and describe, deleted when disposed if it was created.</summary>
+    private sealed class Scratch(string connectionString, string name, bool created) : IMigrationScratchDatabase {
+        public string Name => name;
+
+        public void Redirect(IServiceCollection services) {
+            ArgumentNullException.ThrowIfNull(services);
+            services.RemoveAll<DbDataSource>();
+            services.RemoveAll<IMigrationDatabaseFactory>();
+            services.RemoveAll<IMigrationDatabaseTools>();
+            services.AddSingleton<DbDataSource>(_ => new SqliteDataSource(connectionString));
+            services.AddSingleton<IMigrationDatabaseFactory>(new SqliteMigrationDatabaseFactory(connectionString));
+            services.AddSingleton<IMigrationDatabaseTools>(new SqliteMigrationDatabaseTools(connectionString));
+        }
+
+        public ValueTask DisposeAsync() {
+            if (created) DeleteDatabaseFile(name);
+            return ValueTask.CompletedTask;
+        }
+    }
+}
+

@@ -18,6 +18,9 @@ public sealed class PostgreSqlMigrationsFixture : IAsyncLifetime {
 
     public string SkipReason { get; private set; } = "";
 
+    /// <summary>The container's id, for running the server's own client tools in it (<c>docker exec</c>).</summary>
+    public string ContainerId => _container!.Id;
+
     public async ValueTask InitializeAsync() {
         try {
             var container = await TestContainerLifecycle.Shared.StartAsync(() =>

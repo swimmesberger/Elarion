@@ -1,0 +1,185 @@
+using AwesomeAssertions;
+using Elarion.Migrations;
+using Elarion.Sql.PostgreSql;
+using Elarion.Sql.Sqlite;
+using Xunit;
+
+namespace Elarion.Tests.Migrations;
+
+/// <summary>
+/// The schema snapshot (ADR-0150) without a database: its file layout, how a name resolves, the comparison the drift
+/// check runs, and how a snapshot older than the plan is noticed.
+/// </summary>
+public sealed class SchemaSnapshotTests {
+    private static readonly SchemaSnapshot Sample = new() {
+        Provider = "postgresql",
+        DefaultSchema = "public",
+        Streams = [
+            new SchemaSnapshotStream {
+                Name = "Contacts", Schema = "contacts", HistoryTable = "elarion_schema_history",
+                Steps = [new SchemaSnapshotStep("sql", "1", "V1__create_people.sql", "abc")]
+            },
+            new SchemaSnapshotStream {
+                HistoryTable = "elarion_schema_history",
+                Steps = [new SchemaSnapshotStep("code", "2", "Backfill", null), new SchemaSnapshotStep("sql", null, "R__view.sql", "def")]
+            }
+        ],
+        Tables = [
+            new SchemaTable {
+                Schema = "contacts", Name = "people", Stream = "Contacts", Comment = "A person.",
+                Columns = [
+                    new SchemaColumn { Name = "id", Type = "int8", Identity = true },
+                    new SchemaColumn { Name = "name", Type = "text", Comment = "The full name." },
+                    new SchemaColumn { Name = "kind", Type = "text", Default = "'Lead'::text", Values = ["Lead", "Customer"] },
+                    new SchemaColumn { Name = "email", Type = "text", Nullable = true }
+                ],
+                PrimaryKey = ["id"],
+                UniqueKeys = [["email"]]
+            },
+            new SchemaTable {
+                Schema = "public", Name = "people_view", Kind = SchemaTableKind.View,
+                Columns = [new SchemaColumn { Name = "id", Type = "int8", Nullable = true }]
+            }
+        ],
+        Enums = [new SchemaEnum { Schema = "public", Name = "mood", Labels = ["sad", "happy"] }]
+    };
+
+    [Fact]
+    public void ToJson_RoundTrips_AndLeavesDefaultsOut() {
+        var json = Sample.ToJson();
+
+        var read = SchemaSnapshot.Parse(json);
+
+        read.ToJson().Should().Be(json);
+        read.Tables[0].Columns[2].Values.Should().Equal("Lead", "Customer");
+        read.Tables[1].Kind.Should().Be(SchemaTableKind.View);
+        read.Streams[1].Name.Should().BeNull();
+        read.Enums[0].Labels.Should().Equal("sad", "happy");
+        json.Should().StartWith("{\n  \"format\": 1,").And.EndWith("}\n").And.NotContain("\r");
+        json.Should().NotContain("\"identity\": false").And.NotContain("\"generated\"");
+    }
+
+    [Fact]
+    public void Parse_RefusesAnotherFormat() {
+        var act = () => SchemaSnapshot.Parse("""{ "format": 2, "provider": "sqlite" }""");
+
+        act.Should().Throw<FormatException>().WithMessage("*format 2*db snapshot*");
+    }
+
+    [Theory]
+    [InlineData("people_view", "people_view")]
+    [InlineData("contacts.people", "people")]
+    [InlineData("\"contacts\".\"PEOPLE\"", "people")]
+    public void FindTable_ResolvesAnUnqualifiedNameAgainstTheDefaultSchema(string name, string expected) {
+        Sample.FindTable(name)!.Name.Should().Be(expected);
+    }
+
+    [Fact]
+    public void FindTable_DoesNotLookOutsideTheDefaultSchema() {
+        Sample.FindTable("people").Should().BeNull();
+    }
+
+    [Fact]
+    public void Compare_FindsNothingBetweenEqualSchemas() {
+        SchemaDrift.Compare(Sample, SchemaSnapshot.Parse(Sample.ToJson())).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Compare_NamesEveryDifference() {
+        var people = Sample.Tables[0];
+        var actual = Sample with {
+            Tables = [
+                people with {
+                    Columns = [
+                        people.Columns[0] with { Identity = false },
+                        people.Columns[1] with { Type = "varchar" },
+                        people.Columns[2] with { Values = ["Lead"] },
+                        people.Columns[3] with { Nullable = false },
+                        new SchemaColumn { Name = "phone", Type = "text", Nullable = true }
+                    ],
+                    UniqueKeys = [],
+                    // Comments and defaults are not compared.
+                    Comment = "changed"
+                },
+                new SchemaTable { Schema = "public", Name = "extra" }
+            ],
+            Enums = [new SchemaEnum { Schema = "public", Name = "mood", Labels = ["sad"] }]
+        };
+
+        var differences = SchemaDrift.Compare(Sample, actual).Select(d => d.Message).ToList();
+
+        differences.Should().BeEquivalentTo([
+            "column contacts.people.id is not an identity column in the database, in the snapshot.",
+            "column contacts.people.name has the type varchar in the database, text in the snapshot.",
+            "column contacts.people.kind allows (Lead) in the database, (Lead, Customer) in the snapshot.",
+            "column contacts.people.email is NOT NULL in the database, nullable in the snapshot.",
+            "column contacts.people.phone is in the database but not in the snapshot.",
+            "contacts.people lacks the unique key (email) in the database.",
+            "view public.people_view is missing from the database.",
+            "table public.extra is in the database but not in the snapshot.",
+            "enum type public.mood has the labels (sad) in the database, (sad, happy) in the snapshot."
+        ]);
+    }
+
+    [Fact]
+    public void Stale_NamesTheStepsAddedOrChangedSinceTheSnapshot() {
+        var plan = new List<MigrationStreamInfo> {
+            new() {
+                Name = "Contacts", Schema = "contacts", History = new MigrationHistoryLocation { Schema = "contacts", TableName = "elarion_schema_history" },
+                Steps = [Step("sql", "1", "V1__create_people.sql", "abc", "Contacts"), Step("sql", "2", "V2__add_email.sql", "123", "Contacts")]
+            },
+            new() {
+                History = new MigrationHistoryLocation { TableName = "elarion_schema_history" },
+                Steps = [Step("code", "2", "Backfill", null, null), Step("sql", null, "R__view.sql", "changed", null)]
+            }
+        };
+
+        ElarionCommands.Stale(plan, Sample).Should().Equal(
+            "[Contacts] V2__add_email.sql is not in the schema snapshot.",
+            "R__view.sql changed since the schema snapshot was written.");
+    }
+
+    [Theory]
+    [InlineData("AddStatusToOrders", "add_status_to_orders")]
+    [InlineData("add status to orders", "add_status_to_orders")]
+    [InlineData("HTTPRequests v2", "http_requests_v2")]
+    [InlineData("  --  ", "")]
+    public void ScriptDescription_SnakeCasesTheName(string name, string expected) {
+        ElarionCommands.ScriptDescription(name).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("CHECK ((kind = ANY (ARRAY['Sensor'::text, 'Gateway'::text])))", new[] { "Sensor", "Gateway" })]
+    [InlineData("CHECK (((kind)::text = ANY ((ARRAY['a'::character varying, 'it''s'::character varying])::text[])))", new[] { "a", "it's" })]
+    [InlineData("CHECK ((kind = 'Only'::text))", new[] { "Only" })]
+    [InlineData("CHECK ((amount > (0)::numeric))", null)]
+    public void PostgreSqlCheckValues_ReadsTheValuesACheckAllows(string definition, string[]? expected) {
+        var values = PostgreSqlMigrationDatabaseTools.CheckValues(definition);
+
+        if (expected is null) values.Should().BeNull();
+        else values.Should().Equal(expected);
+    }
+
+    [Fact]
+    public void SqliteCheckValues_ReadsEveryColumnCheck() {
+        var values = SqliteMigrationDatabaseTools.CheckValues(
+            """
+            CREATE TABLE devices (
+              id TEXT PRIMARY KEY,
+              kind TEXT NOT NULL CHECK (kind IN ('Sensor', 'Gateway')),
+              "state" TEXT CHECK ("state" in ('on','off')),
+              amount INTEGER CHECK (amount > 0)
+            )
+            """);
+
+        values.Keys.Should().BeEquivalentTo("kind", "state");
+        values["kind"].Should().Equal("Sensor", "Gateway");
+        values["state"].Should().Equal("on", "off");
+    }
+
+    private static MigrationStepInfo Step(string kind, string? version, string name, string? checksum, string? stream) {
+        return new MigrationStepInfo {
+            Kind = kind, Version = version, Name = name, Description = name, Checksum = checksum, Stream = stream
+        };
+    }
+}

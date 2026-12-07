@@ -91,4 +91,34 @@ public interface IMigrationRunner {
     /// <exception cref="MigrationException">The stream is unknown, or no failed migration with that version exists in its history.</exception>
     Task ResolveFailedAsync(string version, ResolveAction action, string? stream = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Describes the plan without reading a database: every stream in the order it runs, the application's last, with
+    /// where its history lives and every step it holds, applied or not, in the order of the plan. The database
+    /// commands read it to name the history tables and to record the steps a schema snapshot was written from
+    /// (ADR-0150).
+    /// </summary>
+    /// <exception cref="MigrationException">A step source reported an invalid step.</exception>
+    /// <exception cref="NotSupportedException">The runner is not the framework's and does not describe its plan.</exception>
+    IReadOnlyList<MigrationStreamInfo> DescribePlan() {
+        throw new NotSupportedException($"{GetType().Name} does not describe its plan.");
+    }
+}
+
+/// <summary>One stream of the plan as <see cref="IMigrationRunner.DescribePlan"/> describes it.</summary>
+public sealed record MigrationStreamInfo {
+    /// <summary>The stream's name; <see langword="null"/> for the application's stream.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The stream's schema; <see langword="null"/> when it has none.</summary>
+    public string? Schema { get; init; }
+
+    /// <summary>Where the stream's history table lives.</summary>
+    public required MigrationHistoryLocation History { get; init; }
+
+    /// <summary>
+    /// Every step of the stream, in the order of the plan: its baseline scripts, its versioned steps by version, then
+    /// its repeatable scripts by name.
+    /// </summary>
+    public IReadOnlyList<MigrationStepInfo> Steps { get; init; } = [];
 }

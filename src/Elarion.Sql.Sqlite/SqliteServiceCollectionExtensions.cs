@@ -41,6 +41,8 @@ public static class SqliteServiceCollectionExtensions {
         services.TryAddSingleton<DbDataSource>(_ => new SqliteDataSource(connectionString));
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<DbDataSource>());
         services.TryAddSingleton<IMigrationDatabaseFactory>(new SqliteMigrationDatabaseFactory(connectionString));
+        // The database commands and the drift check (ADR-0150).
+        services.TryAddSingleton<IMigrationDatabaseTools>(new SqliteMigrationDatabaseTools(connectionString));
         // A busy or locked database ends a command's unit of work as concurrency.locked, not an unexpected error.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IConcurrencyFailureClassifier, SqliteConcurrencyFailureClassifier>());

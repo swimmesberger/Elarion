@@ -64,19 +64,26 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         var resolvedConnectionString = ApplySearchPath(connectionString, schema);
-        services.TryAddSingleton<NpgsqlDataSource>(sp => {
-            var builder = new NpgsqlSlimDataSourceBuilder(resolvedConnectionString);
-            builder.UseLoggerFactory(sp.GetService<ILoggerFactory>());
-            // The slim builder leaves array, range and network mappings out; SqlArray parameters (= ANY(@p0)) and
-            // the array, range and inet columns of a [SqlRecord] need them (spec 0017).
-            builder.EnableArrays();
-            builder.EnableRanges();
-            builder.EnableNetworkTypes();
-            configure?.Invoke(builder);
-            return builder.Build();
-        });
+        services.TryAddSingleton<NpgsqlDataSource>(sp => BuildDataSource(sp, resolvedConnectionString, configure));
+        // The database commands and the drift check (ADR-0150); a throwaway database is built the same way.
+        services.TryAddSingleton<IMigrationDatabaseTools>(sp => new PostgreSqlMigrationDatabaseTools(
+            sp.GetRequiredService<NpgsqlDataSource>(), resolvedConnectionString, configure));
 
         return services.AddProviderOverDataSource(advisoryLockKey);
+    }
+
+    /// <summary>The central data source over <paramref name="connectionString"/>, as the registration builds it.</summary>
+    internal static NpgsqlDataSource BuildDataSource(IServiceProvider services, string connectionString,
+        Action<NpgsqlSlimDataSourceBuilder>? configure) {
+        var builder = new NpgsqlSlimDataSourceBuilder(connectionString);
+        builder.UseLoggerFactory(services.GetService<ILoggerFactory>());
+        // The slim builder leaves array, range and network mappings out; SqlArray parameters (= ANY(@p0)) and
+        // the array, range and inet columns of a [SqlRecord] need them (spec 0017).
+        builder.EnableArrays();
+        builder.EnableRanges();
+        builder.EnableNetworkTypes();
+        configure?.Invoke(builder);
+        return builder.Build();
     }
 
     /// <summary>
@@ -116,6 +123,10 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(dataSource);
 
         services.TryAddSingleton(dataSource);
+        // The data source's connection string carries no password unless it persists it: a throwaway database
+        // for db snapshot and db dump then needs the server to accept the connection without one.
+        services.TryAddSingleton<IMigrationDatabaseTools>(sp => new PostgreSqlMigrationDatabaseTools(
+            sp.GetRequiredService<NpgsqlDataSource>(), dataSource.ConnectionString, null));
         return services.AddProviderOverDataSource(advisoryLockKey);
     }
 

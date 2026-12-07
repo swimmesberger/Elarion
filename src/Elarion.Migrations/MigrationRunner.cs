@@ -107,6 +107,8 @@ public class MigrationRunner : IMigrationRunner {
 
                 applied.Add(await ApplyAsync(session, history, planned, nextRank++, cancellationToken));
             }
+
+            if (StreamCompleted is { } completed) await completed(stream.Definition.Name, cancellationToken);
         }
 
         if (applied.Count == 0)
@@ -238,6 +240,31 @@ public class MigrationRunner : IMigrationRunner {
                 failed.StepName, parsed.Text, definition.DisplayName);
         }
     }
+
+    /// <inheritdoc />
+    public IReadOnlyList<MigrationStreamInfo> DescribePlan() {
+        var catalog = DiscoverOrThrow();
+        return [
+            .. catalog.Streams.Select(stream => new MigrationStreamInfo {
+                Name = stream.Definition.Name,
+                Schema = stream.Definition.Location.Schema,
+                History = stream.Definition.Location,
+                Steps = [
+                    .. stream.Steps.Baselines
+                        .Concat(stream.Steps.Versioned)
+                        .Concat(stream.Steps.Repeatable)
+                        .Select(step => step.ToInfo())
+                ]
+            })
+        ];
+    }
+
+    /// <summary>
+    /// Called after each stream of a <see cref="MigrateAsync"/> run is complete, with the stream's name
+    /// (<see langword="null"/> for the application's), while the run still holds the lock. <c>db snapshot</c> uses it
+    /// to learn which stream created a table.
+    /// </summary>
+    internal Func<string?, CancellationToken, Task>? StreamCompleted { get; set; }
 
     private static async Task<IReadOnlyList<AppliedMigrationRow>> LoadIfExistsAsync(IMigrationHistory history,
         CancellationToken cancellationToken) {

@@ -1,0 +1,112 @@
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Elarion.Migrations;
+
+/// <summary>
+/// The provider half of the database commands and the drift check (ADR-0150): what only the database's own provider
+/// can do. It describes a database's schema from its catalog, creates a throwaway database for <c>db snapshot</c> and
+/// <c>db dump</c>, writes a baseline script with the database's own dump tool, and rebuilds a development database.
+/// <c>AddElarionPostgreSql</c> and <c>AddElarionSqlite</c> register one over the database they configure; the
+/// commands and <see cref="SchemaDrift"/> resolve it.
+/// </summary>
+public interface IMigrationDatabaseTools {
+    /// <summary>The database the provider serves, as a <see cref="SchemaSnapshot.Provider"/> names it.</summary>
+    string Provider { get; }
+
+    /// <summary>
+    /// Describes the configured database's tables, views and enum types from its catalog, without the tables
+    /// <paramref name="options"/> excludes. The result has no <see cref="SchemaSnapshot.Streams"/>.
+    /// </summary>
+    Task<SchemaSnapshot> DescribeAsync(SchemaDescribeOptions options, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Creates an empty throwaway database beside the configured one (PostgreSQL: on the same server; SQLite: a
+    /// temporary file), or takes the database <paramref name="connectionString"/> names. Disposing the result drops a
+    /// database this call created, and leaves a named one as it is.
+    /// </summary>
+    /// <param name="connectionString">The database to use instead of creating one; <see langword="null"/> creates one.</param>
+    /// <param name="cancellationToken">Cancels the creation.</param>
+    Task<IMigrationScratchDatabase> CreateScratchDatabaseAsync(string? connectionString,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes the schema of the configured database as a script that builds it in an empty one, with the database's
+    /// own tool (PostgreSQL: <c>pg_dump --schema-only</c>; SQLite: its schema table): the text of a baseline script
+    /// (ADR-0139).
+    /// </summary>
+    Task<string> DumpAsync(SchemaDumpOptions options, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Drops the configured database and creates it again, empty (PostgreSQL: <c>DROP DATABASE … WITH (FORCE)</c> and
+    /// <c>CREATE DATABASE</c> from the server's maintenance database; SQLite: deletes the file). For development only:
+    /// <c>db reset</c> refuses outside the Development environment.
+    /// </summary>
+    Task ResetAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// A database <see cref="IMigrationDatabaseTools.CreateScratchDatabaseAsync"/> made or took: the commands migrate it
+/// with the application's plan through services redirected to it, then describe or dump it.
+/// </summary>
+public interface IMigrationScratchDatabase : IAsyncDisposable {
+    /// <summary>The database as messages name it (a database name or a file path, never a password).</summary>
+    string Name { get; }
+
+    /// <summary>
+    /// Points the provider's registrations in <paramref name="services"/> (a copy of the application's) at this
+    /// database, so that everything the plan runs, the code steps' and EF Core steps' services included, reaches it and
+    /// not the configured database.
+    /// </summary>
+    void Redirect(IServiceCollection services);
+}
+
+/// <summary>A table or a schema object named by its schema and its name.</summary>
+/// <param name="Schema">The schema; <see langword="null"/> for the default schema, or on a database without schemas.</param>
+/// <param name="Name">The name.</param>
+public sealed record SchemaObjectName(string? Schema, string Name) {
+    /// <inheritdoc />
+    public override string ToString() {
+        return Schema is null ? Name : Schema + "." + Name;
+    }
+}
+
+/// <summary>What <see cref="IMigrationDatabaseTools.DescribeAsync"/> leaves out.</summary>
+public sealed record SchemaDescribeOptions {
+    /// <summary>
+    /// The plan's history tables, one per stream, where the provider keeps them (PostgreSQL: the schema, or the default
+    /// schema; SQLite: the table <c>{schema}_{table}</c>). EF Core's <c>__EFMigrationsHistory</c> is always left out.
+    /// </summary>
+    public IReadOnlyList<MigrationHistoryLocation> ExcludedHistories { get; init; } = [];
+}
+
+/// <summary>What <see cref="IMigrationDatabaseTools.DumpAsync"/> writes.</summary>
+public sealed record SchemaDumpOptions {
+    /// <summary>
+    /// Only this schema: the baseline script of a module's stream. <see langword="null"/> dumps every schema but
+    /// <see cref="ExcludedSchemas"/>.
+    /// </summary>
+    public string? Schema { get; init; }
+
+    /// <summary>
+    /// Only these tables, as the database names them: the baseline script of a stream that keeps its tables in a
+    /// shared schema. <see langword="null"/> dumps every table but the excluded ones.
+    /// </summary>
+    public IReadOnlyList<SchemaObjectName>? Tables { get; init; }
+
+    /// <summary>The schemas other streams own.</summary>
+    public IReadOnlyList<string> ExcludedSchemas { get; init; } = [];
+
+    /// <summary>The tables other streams created, as the database names them.</summary>
+    public IReadOnlyList<SchemaObjectName> ExcludedTables { get; init; } = [];
+
+    /// <summary>The plan's history tables, as <see cref="SchemaDescribeOptions.ExcludedHistories"/> names them.</summary>
+    public IReadOnlyList<MigrationHistoryLocation> ExcludedHistories { get; init; } = [];
+
+    /// <summary>
+    /// The dump tool's command line, program first, when it is not the provider's default (PostgreSQL:
+    /// <c>pg_dump</c> from the path). Useful to run the server's own <c>pg_dump</c> in its container:
+    /// <c>["docker", "exec", "-e", "PGUSER", "-e", "PGPASSWORD", "-e", "PGDATABASE", "db", "pg_dump"]</c>; the connection
+    /// reaches the tool as <c>PGHOST</c>, <c>PGPORT</c>, <c>PGUSER</c>, <c>PGPASSWORD</c> and <c>PGDATABASE</c>.
+    /// </summary>
+    public IReadOnlyList<string>? Tool { get; init; }
+}
