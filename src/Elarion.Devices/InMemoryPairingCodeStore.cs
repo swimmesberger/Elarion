@@ -42,7 +42,7 @@ public sealed class InMemoryPairingCodeStore : IPairingCodeStore {
     public ValueTask<PairingCodeEntry?> ClaimAsync(string codeHash, DateTimeOffset now,
         CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(codeHash);
-        // Expired entries are left for the sweep (matching the EF store's claim, which only
+        // Expired entries are left for the sweep (matching the durable store's claim, which only
         // deletes live rows); the conditional remove keeps concurrent claims single-winner.
         if (!_entries.TryGetValue(codeHash, out var entry) || entry.ExpiresAt <= now)
             return ValueTask.FromResult<PairingCodeEntry?>(null);

@@ -443,15 +443,6 @@ Store-table generation for `[GenerateElarionDavStore]` (ADR-0111). See [CalDAV](
 | --- | --- | --- | --- |
 | ELDAV001 | Error | A context is annotated with `[GenerateElarionDavStore]` but not `[GenerateDbSets]`, so the store's `DbSet`s and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionDavStore]`. |
 
-## ELDEV — Device identity (EF Core)
-
-Device-identity-table generation for `[GenerateElarionDeviceIdentity]` (ADR-0054). See
-[Device identity](/docs/capabilities/devices).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELDEV001 | Error | A context is annotated with `[GenerateElarionDeviceIdentity]` but not `[GenerateDbSets]`, so the device identity `DbSet`s and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionDeviceIdentity]`. |
-
 ## ELWP — Web Push (EF Core)
 
 Web Push table generation for `[GenerateElarionWebPush]` (ADR-0076). See [Web Push](/docs/capabilities/web-push).

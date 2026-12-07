@@ -73,8 +73,7 @@
     <ProjectReference Include="../../src/Elarion.Connections.Tcp/Elarion.Connections.Tcp.csproj"/>
     <ProjectReference Include="../../src/Elarion.Connections.Simulation/Elarion.Connections.Simulation.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices/Elarion.Devices.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Devices.EntityFrameworkCore/Elarion.Devices.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Devices.EntityFrameworkCore.Generators/Elarion.Devices.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Devices.PostgreSql/Elarion.Devices.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords/Elarion.AppPasswords.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.PostgreSql/Elarion.AppPasswords.PostgreSql.csproj"/>

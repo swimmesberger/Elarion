@@ -305,8 +305,8 @@ it if the codec defers work. Hot value-type requests use the explicit-generic `I
 (the marker overload boxes a struct request).
 
 Don't hand-roll device provisioning — `Elarion.Devices` owns the identity chain (ADR-0054):
-`AddElarionDeviceIdentityEntityFrameworkCore<TDbContext>()` + `[GenerateElarionDeviceIdentity]` on the
-context gives you `IDevicePairingService` (issue a single-use CSPRNG pairing code — device id
+`AddElarionPostgreSqlDeviceIdentity()` (`Elarion.Devices.PostgreSql`, on the SQL session; its tables come from its own
+migration stream) gives you `IDevicePairingService` (issue a single-use CSPRNG pairing code — device id
 pre-assigned at issue; redeem atomically mints the per-device key; codes stored hashed) and
 `HmacChallengeVerifier` for the in-socket handshake: `CreateNonce()` → send → device answers
 `HMAC-SHA256(key, nonce)` → `VerifyAsync(deviceId, nonce, mac)` returns the device `ClaimsPrincipal`

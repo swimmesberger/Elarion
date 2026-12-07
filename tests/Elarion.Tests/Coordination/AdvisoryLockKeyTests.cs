@@ -1,6 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Coordination;
-using Elarion.Devices.EntityFrameworkCore;
+using Elarion.Devices.PostgreSql;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Tests.Pipeline;
 using Microsoft.Data.Sqlite;
@@ -36,9 +36,8 @@ public sealed class AdvisoryLockKeyTests {
 
     [Fact]
     public void DevicePairingStore_LocksTheDocumentedFrameworkKey() {
-        // The devices package spells the key out (it does not depend on Elarion.Abstractions); this pins it.
-        EfCoreDevicePairingCodeStore<UnitOfWorkDbContext>.PairingLockKey("device-7")
-            .Should().Be(AdvisoryLockKey.FrameworkText(AdvisoryLockKey.Scopes.DevicePairing, "device-7"));
+        PostgreSqlPairingCodeStore.PairingLockKey("device-7")
+            .Should().Be("elarion.devices.pairing:device-7");
     }
 }
 

@@ -182,6 +182,11 @@ minor releases may include breaking changes.
   EF Core host and an EF-free host alike. Each call runs on a session of its own, outside the request's unit of work.
   Its table is version 1 of the stream `Elarion.AppPasswords` (`elarion_app_passwords_schema_history`). See
   [App passwords](https://elarion.wimmesberger.dev/docs/capabilities/app-passwords).
+- **`Elarion.Devices.PostgreSql`** (ADR-0145, spec 0018): the durable device key and pairing-code stores,
+  `AddElarionPostgreSqlDeviceIdentity(configure)`, written once against the SQL session, so they work in an EF Core
+  host and an EF-free host alike. Each call runs on a session of its own, outside the request's unit of work. Their
+  tables are version 1 of the stream `Elarion.Devices` (`elarion_devices_schema_history`). See
+  [Device identity](https://elarion.wimmesberger.dev/docs/capabilities/devices).
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
@@ -263,6 +268,20 @@ minor releases may include breaking changes.
   `UseElarionAppPasswords()` from your context, and delete the `DropTable` of `elarion_app_passwords` from the next
   migration EF scaffolds. At the next start the stream takes the table and its rows over; a table with another name,
   schema or PascalCase columns is renamed to the defaults first.
+- **BREAKING: the device identity stores are written once against the SQL session;
+  `Elarion.Devices.EntityFrameworkCore` is gone** (ADR-0145, spec 0018). Removed, without an alias: the package and its
+  bundled generator `Elarion.Devices.EntityFrameworkCore.Generators`, `[GenerateElarionDeviceIdentity]`,
+  `UseElarionDeviceIdentity()`, `AddElarionDeviceIdentityEntityFrameworkCore<TDbContext>()`,
+  `EfCoreDeviceKeyStore<TDbContext>`, `EfCoreDevicePairingCodeStore<TDbContext>`, `DeviceKeyEntity`,
+  `DevicePairingCodeEntity`, `DeviceIdentityEntitySql` and `ELDEV001`. The stores keep their tables on PostgreSQL.
+
+  Migration: replace `AddElarionDeviceIdentityEntityFrameworkCore<AppDbContext>(configure)` with
+  `AddElarionPostgreSqlDeviceIdentity(configure)` (package `Elarion.Devices.PostgreSql`), register
+  `AddElarionPostgreSql` and `AddElarionMigrations()`, remove `[GenerateElarionDeviceIdentity]` or
+  `UseElarionDeviceIdentity()` from your context, and delete the `DropTable` of `elarion_device_keys` and
+  `elarion_device_pairing_codes` from the next migration EF scaffolds. At the next start the stream takes the tables,
+  every device key and every outstanding code over; tables with other names, a schema or PascalCase columns are
+  renamed to the defaults first.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`

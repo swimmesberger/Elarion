@@ -108,7 +108,7 @@ bidirectional connection, or device identity chain is actually the consistency b
 | `Elarion.Connections.Simulation` | Connection tests or developer simulators need in-memory sinks, observers, framed clients, or the socket-free full TCP lifecycle. |
 | `Elarion.Connections.AspNetCore.Simulation` | WebSocket adapter tests need a real Kestrel upgrade, handshake, codec, and close path via `WebSocketTestHost`. |
 | `Elarion.Devices` | Device provisioning needs pairing codes, key-store seams, HMAC challenge verification, and the canonical device principal. |
-| `Elarion.Devices.EntityFrameworkCore` | Device keys and single-use pairing codes need durable EF/PostgreSQL stores. |
+| `Elarion.Devices.PostgreSql` | Device keys and single-use pairing codes need durable stores on the application's PostgreSQL database, with or without EF Core: `AddElarionPostgreSqlDeviceIdentity()` writes on a SQL session of its own per call, and its tables are the migration stream `Elarion.Devices`. |
 
 Read the [actor decision guide](/docs/concepts/actors) before adding the actor packages.
 
