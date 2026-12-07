@@ -188,8 +188,7 @@ Handlers inject the concrete `AppDbContext` and query its `DbSet`s.
 
 ### The framework's tables
 
-A framework feature that still stores rows in your context (auditing, settings, blob storage, identity and the
-others) has a `[GenerateElarion{Feature}]` attribute. Put it on the `[GenerateDbSets]` context, and the generated
+A framework feature that still stores rows in your context (auditing, settings, identity and the others) has a `[GenerateElarion{Feature}]` attribute. Put it on the `[GenerateDbSets]` context, and the generated
 `ConfigureElarion` applies the feature's tables too, after your entity configurations; `OnModelCreating` stays one
 call:
 
@@ -206,7 +205,7 @@ Use one or the other for a feature, not both.
 The stores that moved onto the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work) are not part
 of your model at all: the [outbox](/docs/capabilities/events/backends#transactional-outbox),
 [idempotency and the inbox](/docs/concepts/idempotency), the
-[scheduling claims](/docs/capabilities/scheduling/multi-node), the [WebDAV collection store](/docs/capabilities/caldav#the-published-collection-store) and the
+[scheduling claims](/docs/capabilities/scheduling/multi-node), the [WebDAV collection store](/docs/capabilities/caldav#the-published-collection-store), the [PostgreSQL blob store](/docs/capabilities/blob-storage#postgresql-setup), its [resumable-upload staging](/docs/capabilities/blob-uploads) and the
 [resource grants](/docs/concepts/resource-authorization#sharing-with-users-and-roles) write on the session your context
 is enlisted in, the [role leases](/docs/capabilities/coordination), [app passwords](/docs/capabilities/app-passwords), [device identity](/docs/capabilities/devices) and the [actor snapshots](/docs/concepts/actors/state-and-placement#durable-state-with-snapshots) on
 sessions of their own, and their tables come from migration streams of their own
@@ -287,14 +286,6 @@ inspectable and AOT-friendly. The trade-off is explicit participation: each enti
   produce its `DbSet` in Rider/ReSharper until you restart, that is the IDE's source-generator host
   refreshing lazily, not the generator — build the project or **Invalidate Caches / Restart** to refresh
   it. See [Troubleshooting](/docs/reference/troubleshooting).
-</Callout>
-
-<Callout type="info">
-  Blob entities are **not** part of `[EntityConfiguration]` / `[GenerateDbSets]`. A provider such as
-  `Elarion.Blobs.PostgreSql` configures its tables directly in your `OnModelCreating` (via
-  `UseElarionBlobStorage()`, or `[GenerateElarionBlobStorage]` on a `[GenerateDbSets]` context), so they
-  join your context's model without opting into entity generation — see
-  [Blob storage](/docs/capabilities/blob-storage).
 </Callout>
 
 ## Value-shape conventions

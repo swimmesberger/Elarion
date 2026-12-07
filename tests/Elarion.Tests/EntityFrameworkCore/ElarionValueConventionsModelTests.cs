@@ -1,5 +1,5 @@
 using AwesomeAssertions;
-using Elarion.Blobs.PostgreSql;
+using Elarion.Blobs;
 using Elarion.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -12,7 +12,7 @@ namespace Elarion.Tests.EntityFrameworkCore;
 /// real provider's model services (SQLite — no connection is opened, but the conventions and type-mapping
 /// source are the real ones, unlike the banned InMemory provider).
 /// <para>
-/// <see cref="StoredBlob"/> stands in for the hazard the assembly scope exists for: an entity owned by another
+/// <see cref="BlobMetadata"/> stands in for the hazard the assembly scope exists for: an entity owned by another
 /// package, mapped into the same <c>DbContext</c>, whose enum column must not be silently re-typed.
 /// </para>
 /// </summary>
@@ -102,9 +102,9 @@ public sealed class ElarionValueConventionsModelTests {
     }
 
     private static Type? ForeignStateProviderClrType(DbContext context) {
-        var entityType = context.Model.FindEntityType(typeof(StoredBlob));
+        var entityType = context.Model.FindEntityType(typeof(BlobMetadata));
         entityType.Should().NotBeNull("the foreign package's entity should be mapped into this model");
-        return entityType!.FindProperty(nameof(StoredBlob.State))!.GetTypeMapping().Converter?.ProviderClrType;
+        return entityType!.FindProperty(nameof(BlobMetadata.State))!.GetTypeMapping().Converter?.ProviderClrType;
     }
 
     private static IProperty Property(DbContext context, string propertyName) {
@@ -158,7 +158,7 @@ internal static class ConventionModel {
         });
 
         // An entity owned by another Elarion package, mapped into the same context the way a consumer would.
-        modelBuilder.Entity<StoredBlob>(builder => builder.HasKey(blob => blob.Id));
+        modelBuilder.Entity<BlobMetadata>(builder => builder.HasKey(blob => blob.Id));
     }
 }
 

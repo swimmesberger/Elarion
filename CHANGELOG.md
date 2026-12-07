@@ -199,6 +199,12 @@ minor releases may include breaking changes.
   `Elarion.WebDav` (`elarion_webdav_schema_history`), which creates them only where they are missing and refuses a
   database other than PostgreSQL. See
   [CalDAV](https://elarion.wimmesberger.dev/docs/capabilities/caldav#the-published-collection-store).
+- **The PostgreSQL blob store and staged-upload store bring migration streams of their own** (`Elarion.Blobs.PostgreSql`,
+  ADR-0145): `Elarion.Blobs` (`elarion_blobs_schema_history`) creates `stored_blobs` and `blob_contents`,
+  `Elarion.Blobs.StagedUploads` (`elarion_staged_uploads_schema_history`) creates `staged_uploads`, with the names the
+  EF Core mapping produced by default; version 1 of each creates the tables only where they are missing and refuses a
+  database other than PostgreSQL by name. See
+  [Blob storage](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#postgresql-setup).
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
@@ -326,6 +332,29 @@ minor releases may include breaking changes.
   `elarion_dav_objects` and `elarion_dav_collections` from the next migration EF scaffolds. At the next start the
   stream takes the existing tables and their rows over. Tables you had moved to another schema or created with
   PascalCase names (`snakeCase: false`) are renamed to the defaults first.
+- **BREAKING: the PostgreSQL blob store and staged-upload store are written once against the SQL session**
+  (`Elarion.Blobs.PostgreSql`, ADR-0145, spec 0018). The stores no longer live in the application's `DbContext`: they
+  write on the scope's SQL session, so they work in an EF-free host too, a save, commit or delete inside a unit of work
+  commits and rolls back with the handler's writes whether those went through the session or an enlisted context, and
+  their tables come from migration streams of their own. A save, commit or delete outside a unit of work is durable at
+  once (a save opens one of its own, so metadata, content and hash still land together); the EF store deferred a
+  commit to the context's next `SaveChangesAsync`, and its delete saved everything else the context tracked.
+  Streaming reads draw their connection from the SQL session's data source instead of cloning the context's. Removed,
+  without an alias: the bundled generator `Elarion.Blobs.PostgreSql.Generators` with `ELBLB001` and `ELBLB002`;
+  `[GenerateElarionBlobStorage]`, `[GenerateElarionStagedUploads]`, `UseElarionBlobStorage()` and
+  `UseElarionStagedUploads()`, with their table, schema and `snakeCase` overrides; the type argument of
+  `AddElarionPostgreSqlBlobStore`, `AddElarionPostgreSqlBlobLifecycle` and `AddElarionPostgreSqlStagedUploads`. The
+  stores and their row types (`PostgreSqlBlobStore`, `PostgreSqlStagedUploadStore`, `StoredBlob`, `StagedUploadRow`)
+  are internal now; the package no longer references EF Core.
+
+  Migration: replace `AddElarionPostgreSqlBlobStore<AppDbContext>()`, `AddElarionPostgreSqlBlobLifecycle<AppDbContext>()`
+  and `AddElarionPostgreSqlStagedUploads<AppDbContext>()` with the calls without a type argument; register
+  `AddElarionPostgreSql` and `AddElarionMigrations()` (package `Elarion.Migrations`); remove the attributes and the
+  `modelBuilder` calls from your context; and delete the `DropTable` of `stored_blobs`, `blob_contents` and
+  `staged_uploads` from the next migration EF scaffolds. At the next start the streams take the existing tables and
+  their rows over. Tables you had renamed, moved to another schema or created with PascalCase names
+  (`snakeCase: false`) are renamed to the defaults first. A caller that relied on `IBlobLifecycle.CommitAsync` or
+  `IUploadedFiles.DeleteAsync` taking effect only with the next `SaveChangesAsync` runs them inside its unit of work.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`

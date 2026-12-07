@@ -357,9 +357,9 @@ join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
 
 **Framework store**:
-A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims), written
-once against the SQL session so it works with or without EF Core, its tables a migration stream of its own and
-nothing of it in the application's `DbContext` (ADR-0145).
+A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the
+PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
+its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
 _Avoid_: EF store, framework table, built-in repository
 
 **Enlist**:

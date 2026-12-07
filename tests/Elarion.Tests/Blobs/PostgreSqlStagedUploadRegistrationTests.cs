@@ -1,61 +1,62 @@
 using AwesomeAssertions;
 using Elarion.Blobs;
 using Elarion.Blobs.PostgreSql;
+using Elarion.Blobs.PostgreSql.Migrations.Blobs;
+using Elarion.Blobs.PostgreSql.Migrations.StagedUploads;
 using Elarion.Blobs.Tus;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Migrations;
+using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Elarion.Tests.Blobs;
 
 /// <summary>
 /// Registration tests for the durable PostgreSQL staged-upload store. In particular, verifies that
-/// <c>AddElarionPostgreSqlStagedUploads</c> also wires the pending-blob lifecycle and its garbage
-/// collector, so a doc-following host does not leak the pending blobs that completed uploads produce —
-/// and that repeated wiring never registers duplicate collectors.
+/// <c>AddElarionPostgreSqlStagedUploads</c> also wires the pending-blob lifecycle and its garbage collector, so a
+/// doc-following host does not leak the pending blobs that completed uploads produce, that repeated wiring never
+/// registers duplicate collectors, and that both migration streams join the plan once.
 /// </summary>
 public sealed class PostgreSqlStagedUploadRegistrationTests {
-    [Fact]
-    public void AddElarionPostgreSqlStagedUploads_ReplacesStore_AndWiresBothCollectorsOnce() {
+    private static ServiceCollection CreateServices() {
         var services = new ServiceCollection();
-        services.AddScoped(_ => new TestStagedDbContext(new DbContextOptionsBuilder<TestStagedDbContext>().Options));
-        services.AddSingleton<ILogger<PostgreSqlBlobStore<TestStagedDbContext>>>(
-            NullLogger<PostgreSqlBlobStore<TestStagedDbContext>>.Instance);
+        services.AddLogging();
+        services.AddElarionPostgreSql("Host=localhost;Database=elarion");
         // AddElarionResumableBlobUploads registers the in-memory staging default (and its collector) first.
         services.AddElarionResumableBlobUploads();
+        return services;
+    }
 
-        services.AddElarionPostgreSqlStagedUploads<TestStagedDbContext>();
+    [Fact]
+    public async Task AddElarionPostgreSqlStagedUploads_ReplacesStore_AndWiresBothCollectorsOnce() {
+        var services = CreateServices();
+
+        services.AddElarionPostgreSqlStagedUploads();
 
         // The session collector is registered exactly once even though both registrations wire it.
         services.Should().ContainSingle(descriptor =>
             descriptor.ServiceType == typeof(IHostedService)
             && descriptor.ImplementationType == typeof(StagedUploadGarbageCollector));
 
-        // The pending-blob lifecycle and its collector are wired too, so abandoned pending blobs
-        // produced by completed uploads are reclaimed rather than leaked forever.
+        // The pending-blob lifecycle and its collector are wired too, so abandoned pending blobs produced by completed
+        // uploads are reclaimed rather than leaked forever.
         services.Should().ContainSingle(descriptor =>
             descriptor.ServiceType == typeof(IHostedService)
             && descriptor.ImplementationType == typeof(BlobGarbageCollector));
 
-        using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<IStagedUploadStore>()
-            .Should().BeOfType<PostgreSqlStagedUploadStore<TestStagedDbContext>>();
-        provider.GetRequiredService<IBlobStore>().Should().BeOfType<PostgreSqlBlobStore<TestStagedDbContext>>();
-        provider.GetRequiredService<IBlobLifecycle>().Should().BeOfType<PostgreSqlBlobStore<TestStagedDbContext>>();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<IStagedUploadStore>().Should().BeOfType<PostgreSqlStagedUploadStore>();
+        scope.ServiceProvider.GetRequiredService<IBlobStore>().Should().BeOfType<PostgreSqlBlobStore>();
+        scope.ServiceProvider.GetRequiredService<IBlobLifecycle>().Should().BeOfType<PostgreSqlBlobStore>();
     }
 
     [Fact]
     public void AddElarionPostgreSqlStagedUploads_HonorsGcConfiguration() {
-        var services = new ServiceCollection();
-        services.AddScoped(_ => new TestStagedDbContext(new DbContextOptionsBuilder<TestStagedDbContext>().Options));
-        services.AddSingleton<ILogger<PostgreSqlBlobStore<TestStagedDbContext>>>(
-            NullLogger<PostgreSqlBlobStore<TestStagedDbContext>>.Instance);
-        services.AddElarionResumableBlobUploads();
+        var services = CreateServices();
 
-        services.AddElarionPostgreSqlStagedUploads<TestStagedDbContext>(
+        services.AddElarionPostgreSqlStagedUploads(
             gc => gc.BatchSize = 9,
             blobGc => blobGc.BatchSize = 11);
 
@@ -65,5 +66,21 @@ public sealed class PostgreSqlStagedUploadRegistrationTests {
         provider.GetRequiredService<BlobGcOptions>().BatchSize.Should().Be(11);
     }
 
-    private sealed class TestStagedDbContext(DbContextOptions<TestStagedDbContext> options) : DbContext(options);
+    [Fact]
+    public void AddElarionPostgreSqlStagedUploads_RegistersBothMigrationStreamsAndSteps_Once() {
+        var services = new ServiceCollection();
+
+        services.AddElarionPostgreSqlStagedUploads();
+        services.AddElarionPostgreSqlStagedUploads();
+
+        using var provider = services.BuildServiceProvider();
+        provider.GetServices<MigrationStream>()
+            .Select(stream => (stream.Name, stream.HistoryTableName, stream.Schema))
+            .Should().BeEquivalentTo([
+                ("Elarion.Blobs.StagedUploads", "elarion_staged_uploads_schema_history", (string?)null),
+                ("Elarion.Blobs", "elarion_blobs_schema_history", (string?)null)
+            ]);
+        provider.GetServices<ICodeMigration>().Select(step => step.GetType()).Should()
+            .BeEquivalentTo([typeof(StagedUploadTableMigration), typeof(BlobTablesMigration)]);
+    }
 }

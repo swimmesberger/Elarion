@@ -1,62 +1,63 @@
-using Elarion.Blobs;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Blobs.PostgreSql.Migrations.Blobs;
+using Elarion.Migrations;
+using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Elarion.Blobs.PostgreSql;
 
 /// <summary>
-/// Registers the PostgreSQL-backed blob storage implementation.
+/// Registers the PostgreSQL blob store, written once against the SQL session (ADR-0145).
 /// </summary>
 /// <remarks>
-/// The store needs no connection configuration of its own: streaming reads open a dedicated
-/// connection cloned from the blob <c>DbContext</c>'s connection (same pool, same type mapping, same
-/// auth callbacks, same database by construction — ADR-0041), so registering the context is the only
-/// wiring.
+/// The store needs no connection configuration of its own: it writes on the scope's <c>ISqlSession</c>, and streaming
+/// reads open a dedicated connection from the database's data source. The host registers its PostgreSQL database for
+/// the SQL session (<c>AddElarionPostgreSql</c>), with or without EF Core contexts on it, and runs the migration plan
+/// (<c>AddElarionMigrations</c>), which creates the tables.
 /// </remarks>
 public static class PostgreSqlBlobStoreServiceCollectionExtensions {
     /// <summary>
-    /// Registers <see cref="IBlobStore"/> using <see cref="PostgreSqlBlobStore{TDbContext}"/>.
+    /// Registers <see cref="IBlobStore"/> on PostgreSQL and the migration stream <c>Elarion.Blobs</c> that creates
+    /// <c>stored_blobs</c> and <c>blob_contents</c>.
     /// </summary>
-    /// <typeparam name="TDbContext">The EF Core context that owns the blob tables.</typeparam>
     /// <param name="services">The service collection to add blob storage to.</param>
     /// <returns>The same service collection for chaining.</returns>
-    public static IServiceCollection AddElarionPostgreSqlBlobStore<TDbContext>(this IServiceCollection services)
-        where TDbContext : DbContext {
+    public static IServiceCollection AddElarionPostgreSqlBlobStore(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddScoped<IBlobStore, PostgreSqlBlobStore<TDbContext>>();
+        services.TryAddScoped<PostgreSqlBlobStore>();
+        services.TryAddScoped<IBlobStore>(provider => provider.GetRequiredService<PostgreSqlBlobStore>());
+
+        StoreDatabase.AddStream(services, BlobMigrations.Stream);
+        services.AddCodeMigration<BlobTablesMigration>();
+
         return services;
     }
 
     /// <summary>
-    /// Registers the blob lifecycle (<see cref="IBlobLifecycle"/>) plus the background garbage collector
-    /// that reclaims expired pending blobs, on top of
-    /// <see cref="AddElarionPostgreSqlBlobStore{TDbContext}(IServiceCollection)"/>.
+    /// Registers the blob lifecycle (<see cref="IBlobLifecycle"/>) plus the background garbage collector that reclaims
+    /// expired pending blobs, on top of <see cref="AddElarionPostgreSqlBlobStore(IServiceCollection)"/>.
     /// </summary>
-    /// <typeparam name="TDbContext">The EF Core context that owns the blob tables.</typeparam>
     /// <param name="services">The service collection to add the lifecycle to.</param>
     /// <param name="configure">Optional configuration of <see cref="BlobGcOptions"/>.</param>
     /// <returns>The same service collection for chaining.</returns>
     /// <remarks>
-    /// <see cref="IBlobLifecycle"/> is the same scoped <see cref="PostgreSqlBlobStore{TDbContext}"/> as
-    /// <see cref="IBlobStore"/>, so it shares the caller's <c>DbContext</c> and a commit participates in
-    /// the caller's transaction. Use this instead of
-    /// <see cref="AddElarionPostgreSqlBlobStore{TDbContext}(IServiceCollection)"/>
-    /// when an upload transport produces pending blobs that must be committed or reclaimed.
+    /// <see cref="IBlobLifecycle"/> is the same scoped store as <see cref="IBlobStore"/>, on the scope's SQL session, so
+    /// a commit joins the caller's unit of work when one is open. Use this instead of
+    /// <see cref="AddElarionPostgreSqlBlobStore(IServiceCollection)"/> when an upload transport produces pending blobs
+    /// that must be committed or reclaimed.
     /// </remarks>
-    public static IServiceCollection AddElarionPostgreSqlBlobLifecycle<TDbContext>(
+    public static IServiceCollection AddElarionPostgreSqlBlobLifecycle(
         this IServiceCollection services,
-        Action<BlobGcOptions>? configure = null)
-        where TDbContext : DbContext {
+        Action<BlobGcOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddElarionPostgreSqlBlobStore<TDbContext>();
+        services.AddElarionPostgreSqlBlobStore();
 
-        services.TryAddScoped<IBlobLifecycle, PostgreSqlBlobStore<TDbContext>>();
-        // Idempotent, so repeated wiring (for example via AddElarionPostgreSqlStagedUploads) never
-        // registers a second collector.
+        services.TryAddScoped<IBlobLifecycle>(provider => provider.GetRequiredService<PostgreSqlBlobStore>());
+        // Idempotent, so repeated wiring (for example via AddElarionPostgreSqlStagedUploads) never registers a second
+        // collector.
         services.AddElarionBlobGarbageCollection(configure);
 
         return services;

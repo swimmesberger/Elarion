@@ -920,33 +920,6 @@ See [Audit trail](/docs/concepts/auditing).
 
 See [Settings](/docs/concepts/settings).
 
-### `[GenerateElarionBlobStorage]`
-
-- **Package:** `Elarion.Blobs.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<StoredBlob>` and applies the blob model configuration — both the metadata table and the content table (the content row type is `internal`: mapped, but no `DbSet`) — through the EF generator's model-config seam. The hand-written equivalent is `modelBuilder.UseElarionBlobStorage()`. Requires `[GenerateDbSets]` (else `ELBLB001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The metadata table name, or `null` for the default (`stored_blobs` / `StoredBlobs` depending on `SnakeCase`). |
-| `ContentTableName` | `string?` (init) | `null` | The content table name, or `null` for the default (`blob_contents` / `BlobContents` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Blob storage](/docs/capabilities/blob-storage).
-
-### `[GenerateElarionStagedUploads]`
-
-- **Package:** `Elarion.Blobs.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<StagedUploadRow>` and applies the staged-upload model configuration through the EF generator's model-config seam — the table backing the durable `IStagedUploadStore` that resumable transports (tus) stage into. The hand-written equivalent is `modelBuilder.UseElarionStagedUploads()`. Mirrors `[GenerateElarionBlobStorage]`, which maps the blob tables a completed upload is written to. Requires `[GenerateDbSets]` (else `ELBLB002`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`staged_uploads` / `StagedUploads` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Blob uploads](/docs/capabilities/blob-uploads).
-
 ### `[GenerateElarionWebPush]`
 
 - **Package:** `Elarion.WebPush.EntityFrameworkCore` · **Applies to:** class

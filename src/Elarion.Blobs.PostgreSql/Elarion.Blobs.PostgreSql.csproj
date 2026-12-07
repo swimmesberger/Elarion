@@ -1,40 +1,37 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>PostgreSQL-backed blob storage implementation for Elarion applications.</Description>
+    <Description>PostgreSQL blob storage for Elarion on the SQL session (ADR-0145): blob metadata and bytea content, the pending-blob lifecycle with its garbage collector, and the durable staged-upload store behind the resumable upload seam, written once so they work with or without EF Core. Content streams through Npgsql in both directions. The tables ship as migration streams of their own.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Blobs\Elarion.Blobs.csproj"/>
+    <!-- The stores are written once against the SQL session (ADR-0145); their rows are generated [SqlRecord] mappers. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Their tables are steps of the host's migration plan, in streams of their own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
+    <!-- bytea content streams through Npgsql's binary protocol: a Stream parameter on write, GetStream on read. -->
     <PackageReference Include="Npgsql"/>
   </ItemGroup>
 
-  <!-- Bundle the BlobStorage source generator's analyzer into this package. NuGet analyzer assets are not
-       transitive, so the generator lives in the package each annotated assembly references directly.
-       ReferenceOutputAssembly=false keeps it off the runtime surface; PrivateAssets=all keeps it from
-       becoming a downstream package dependency. -->
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
   <ItemGroup>
-    <ProjectReference Include="..\Elarion.Blobs.PostgreSql.Generators\Elarion.Blobs.PostgreSql.Generators.csproj"
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all"/>
   </ItemGroup>
 
-  <Target Name="_BundleElarionBlobStorageGenerator" BeforeTargets="_GetPackageFiles">
-    <MSBuild Projects="..\Elarion.Blobs.PostgreSql.Generators\Elarion.Blobs.PostgreSql.Generators.csproj"
-             Targets="GetTargetPath">
-      <Output TaskParameter="TargetOutputs" ItemName="_ElarionBlobStorageGeneratorAnalyzer"/>
-    </MSBuild>
-    <ItemGroup>
-      <None Include="@(_ElarionBlobStorageGeneratorAnalyzer)"
-            Pack="true"
-            PackagePath="analyzers/dotnet/cs/"
-            Visible="false"/>
-    </ItemGroup>
-  </Target>
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
 
 </Project>
-

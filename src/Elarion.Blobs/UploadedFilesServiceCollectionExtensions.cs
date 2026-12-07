@@ -26,7 +26,7 @@ public static class UploadedFilesServiceCollectionExtensions {
     /// </remarks>
     /// <example>
     /// <code>
-    /// services.AddElarionPostgreSqlBlobLifecycle&lt;AppDbContext&gt;();
+    /// services.AddElarionPostgreSqlBlobLifecycle();
     /// services.AddElarionBlobUploads(o =&gt; o.Ttl = TimeSpan.FromHours(2)); // a wizard keeps the file for 2 hours
     /// services.AddElarionUploadedFiles();
     /// </code>

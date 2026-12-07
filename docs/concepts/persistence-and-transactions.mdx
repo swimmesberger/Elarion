@@ -410,7 +410,7 @@ an exception.
 | **Resource grants** (`Elarion.Authorization.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` and `DELETE` on the session | Yes — the share commits with the command |
 | **Outbox capture** (`IIntegrationEventBus.PublishAsync`) | an `INSERT` on the session at publish time | Yes |
 | **Idempotency and the inbox** (`Elarion.Idempotency.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |
-| **Blob store** (`PostgreSqlBlobStore`) | metadata via change tracker; `bytea` content via raw Npgsql **explicitly enlisted** in `Database.CurrentTransaction` | Yes — metadata + content together |
+| **Blob store** (`Elarion.Blobs.PostgreSql`) | metadata via SQL on the session; `bytea` content streamed via raw Npgsql on the session's connection and transaction | Yes — metadata + content together |
 | **Domain events** (`IDomainEventBus`) | dispatched inline in your scope | Yes — runs inside your transaction |
 | **Integration events** (in-memory) | buffered, flushed by EF interceptors **after commit**, discarded on rollback | Commit-gated (see below) |
 | **Outbox delivery** (`OutboxDeliveryService`) | runs on its own scope **after** commit | No — by design, post-commit |

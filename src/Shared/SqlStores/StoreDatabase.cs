@@ -15,15 +15,19 @@ internal static class StoreDatabase {
     /// </summary>
     /// <param name="connection">The migration plan's connection.</param>
     /// <param name="store">The store, as the message names it ("The Elarion outbox").</param>
+    /// <param name="reason">Why the store needs PostgreSQL, as the message's parenthesis says it.</param>
     /// <exception cref="NotSupportedException">The connection is not an Npgsql connection.</exception>
-    public static void ThrowUnlessPostgreSql(DbConnection connection, string store) {
+    public static void ThrowUnlessPostgreSql(
+        DbConnection connection,
+        string store,
+        string reason = "its claims rely on PostgreSQL's row and advisory locks") {
         ArgumentNullException.ThrowIfNull(connection);
 
         // By namespace, as Elarion.Sql detects Npgsql: the store packages take no driver dependency.
         if (connection.GetType().FullName?.StartsWith("Npgsql.", StringComparison.Ordinal) == true) return;
 
         throw new NotSupportedException(
-            $"{store} keeps its table on PostgreSQL (its claims rely on PostgreSQL's row and advisory locks), but the " +
+            $"{store} keeps its table on PostgreSQL ({reason}), but the " +
             $"migration plan runs on a {connection.GetType().FullName} connection. Run the host on PostgreSQL " +
             "(AddElarionPostgreSql), or leave the store out of this host.");
     }

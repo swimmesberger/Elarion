@@ -427,8 +427,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`,
   and a framework feature's tables come from its `[GenerateElarion{Feature}]` attribute on the context.
 - **The stores written on the session are not in your model.** The outbox (`AddElarionOutbox()`), idempotency and
-  the inbox (`AddElarionPostgreSqlIdempotency()`) and the scheduling claims (`AddElarionPostgreSqlSchedulerClaims()`)
-  name no context, work with or without EF Core, and bring their tables as migration streams of their own
+  the inbox (`AddElarionPostgreSqlIdempotency()`), the scheduling claims (`AddElarionPostgreSqlSchedulerClaims()`) and
+  the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`, `AddElarionPostgreSqlStagedUploads()`) name no
+  context, work with or without EF Core, and bring their tables as migration streams of their own
   (ADR-0145): register `AddElarionMigrations()` before them, and map nothing of theirs on the context. They keep
   their tables on PostgreSQL.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
