@@ -79,13 +79,22 @@ public sealed class ModuleTemplateTests : IDisposable {
 
     [Fact]
     public async Task WithUi_TheTemplate_AddsTheModulesUiPackage() {
-        var module = await CreateAsync("Contoso.TimeTracking", "--ui");
+        var module = await CreateAsync("Contoso.TimeTracking", "--ui", "--elarion-version", "9.9.9");
 
-        Files(module).Should().Contain(["web/package.json", "web/tsconfig.json", "web/src/index.ts"]);
-        Read(module, "web/package.json").Should().Contain("\"name\": \"@contoso/time-tracking\"");
+        Files(module).Should().Contain(["web/package.json", "web/tsconfig.json", "web/src/index.ts", "web/src/routes.tsx"]);
+        // The marker by which an application's Vite plugin finds the package (ADR-0165).
+        Read(module, "web/package.json").Should().Contain("\"name\": \"@contoso/time-tracking\"")
+            .And.Contain("\"elarion\": {").And.Contain("\"module\": \"TimeTracking\"");
         Read(module, "web/src/index.ts").Should().Contain("when: { module: \"TimeTracking\" }")
-            .And.Contain("\"timeTracking.addItem\"");
+            .And.Contain("\"timeTracking.addItem\"")
+            .And.Contain("export const manifest")
+            .And.Contain("export { routes } from \"./routes.js\"");
+        Read(module, "web/src/routes.tsx")
+            .Should().Contain("export function routes<TParent extends AnyRoute, const TPath extends string = \"time-tracking\">")
+            .And.Contain("routes satisfies RouteFactory");
         Read(module, "README.md").Should().Contain("| `web` |");
+        foreach (var file in Files(module))
+            Read(module, file).Should().NotContainAny(Tokens, "the template replaces its tokens in {0}", file);
     }
 
     [Fact]

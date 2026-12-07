@@ -126,9 +126,11 @@ jobs:
 
       - name: Type-check the UI package
         run: |
-          (cd src/elarion-contributions && npm ci)
+          # Packed, not linked: a linked package would bring its own copy of the router's and React's types.
+          (cd src/elarion-contributions && npm ci && npm pack --pack-destination "${{ runner.temp }}")
           cd "${{ runner.temp }}/module/web"
-          npm install --no-save --no-package-lock typescript@^6.0.3 "$GITHUB_WORKSPACE/src/elarion-contributions"
+          npm install --no-save --no-package-lock typescript@^6.0.3 @tanstack/react-router@^1.170.39 react@^19.3.0 \
+            @types/react@^19.3.0 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz
           npm run typecheck
 
   aot:

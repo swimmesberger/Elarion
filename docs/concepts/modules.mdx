@@ -170,7 +170,7 @@ snake case, `time_tracking`:
 | `src/Contoso.TimeTracking.Contract` | `[assembly: ModuleContracts]`, the request and response types, a `[RequiredPort]` and an `[ExtensionPoint]`, on `Elarion.Abstractions` alone |
 | `src/Contoso.TimeTracking` | `[AppModule("TimeTracking", Schema = "time_tracking")]`, a SQL record, two handlers, and `Migrations/V1__create_items.sql`, the first step of the module's migration stream |
 | `tests/Contoso.TimeTracking.Tests` | the module's reference host and its install test |
-| `web` (with `--ui`) | the UI package: the module's manifest on the contribution kit, gated by the module |
+| `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module, and its route factory `routes(parent, path?)` with a first page at `/time-tracking`. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)) |
 
 The test project is the module's **reference host**: it sets `<ElarionBootstrapper>true</ElarionBootstrapper>`,
 composes the module alone with `AddElarion`, and registers a stub of every required port. Its tests are the

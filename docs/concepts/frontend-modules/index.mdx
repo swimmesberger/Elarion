@@ -300,3 +300,5 @@ cross-module row-action point, snapshot-gated routes, the composition root, and 
 - [Cross-module communication](/docs/concepts/cross-module-communication) — the backend boundary model this mirrors.
 - [ADR-0032](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0032-frontend-contribution-model.md) — decisions and non-goals (no micro-frontends, no C#-declared UI, no bespoke router); its "no UI kit" is amended by [ADR-0112](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0112-elarion-ships-ui-components.md).
 - [UI packages](/docs/concepts/frontend-modules/ui-packages) — the shell contract and the bound components.
+- [Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules) — a module's UI as an npm package, found
+  among the application's dependencies by the `elarionUiModules()` Vite plugin and mounted by its route factory.

@@ -9,6 +9,22 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Packaged UI modules discovered from the dependencies** (`@swimmesberger/elarion-contributions`, ADR-0165, spec
+  0036). `elarionUiModules()` from the new `/vite` entry is a Vite plugin: every dependency or development dependency
+  whose `package.json` carries `"elarion": { "module": "<name>" }` is listed by `virtual:elarion-ui-modules`
+  (`uiModules`, with each package's `manifest` and `routes`; types in `/vite-client`), and each package becomes one of
+  Tailwind's sources in the stylesheet that imports Tailwind, so its classes are compiled without an edit. A malformed
+  marker or two packages of one module fail the build. `PackagedUiModule` describes an entry; a packaged module's
+  manifest joins the application's in one registry. See
+  [Packaged UI modules](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/packaged-ui-modules).
+- **The route factory convention** (`@swimmesberger/elarion-contributions/tanstack-router`, ADR-0165). A packaged UI
+  module exports `routes(parent, path?)`, generic in the parent and the path, and the application mounts its pages
+  with one line, `rootRoute.addChildren([..., ...timeTracking(rootRoute)])`, keeping their ids, paths and params
+  typed. `RouteFactory` names the shape. Inside, the module links relative to its own routes; links to other modules
+  go through the shell contract's navigation.
+- **The module template's UI package is discoverable** (`Elarion.Templates`, ADR-0165). `dotnet new elarion-module
+  --ui` now writes the marker into `web/package.json` and a route factory with a first page into `web/src/routes.tsx`;
+  the package adds `@tanstack/react-router` and `react` as peers.
 - **The composition document** (`Elarion`, ADR-0163, spec 0035). `dotnet run -- composition` (or `./MyApp
   composition` on the published application) writes `elarion-composition.json` to the content root, or with
   `--output <file>|-` elsewhere: what the host composes, for the tool that deploys it. The modules in initialization

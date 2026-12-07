@@ -24,7 +24,13 @@ adding a sidebar item or a cross-module action edits one file in the owning modu
   `redirectUnless(when, to)` + the vocabulary-bound `createRouteGuards<V>()`: a `beforeLoad` guard
   evaluating the same `when` clause as a contribution, so a route and its nav entry can never gate
   differently. `@tanstack/react-router` is an optional peer; everything else routing-related stays
-  the router's own API.
+  the router's own API. It also names `RouteFactory`, the `routes(parent, path?)` a packaged UI module
+  exports so the application mounts its pages with one typed line.
+- **Packaged UI module discovery** (`@swimmesberger/elarion-contributions/vite`) — `elarionUiModules()`,
+  a Vite plugin: every dependency whose `package.json` carries `"elarion": { "module": "<name>" }` is
+  listed by `virtual:elarion-ui-modules` (`uiModules`: package, module, manifest, route factory; types in
+  `/vite-client`) and added to Tailwind's sources in the stylesheet that imports Tailwind. See
+  [Packaged UI modules](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/packaged-ui-modules).
 
 ```bash
 npm install @swimmesberger/elarion-contributions
@@ -51,7 +57,8 @@ the shell contract, with the shell's own points, are in `@swimmesberger/elarion-
 | `evaluateWhen` + the strict `when` AND semantics                                  | The kit instantiation binding your (generated or hand-authored) vocabulary                  |
 | `createContributionRegistry` (filter + deterministic order + id validation)       | The app shell that renders each slot                                                        |
 | `createStaticCapabilities` (the no-snapshot `CapabilityReader`)                   | The real snapshot wiring once `elarion.session` exists                                      |
-| `ContributionProvider` / `useContributions` / `<ExtensionSlot context=…>` (React) | Route composition and module discovery (e.g. `import.meta.glob`)                            |
+| `ContributionProvider` / `useContributions` / `<ExtensionSlot context=…>` (React) | Route composition and discovery of your own modules (e.g. `import.meta.glob`)               |
+| `elarionUiModules()` (`/vite`): packaged UI modules from your dependencies        | The one typed line per packaged module's route factory                                      |
 | `provideContributions` / `injectContributions` (Angular)                          | Slot rendering — an `@for` block, or a small `*extensionSlot` directive you own (see below) |
 | `redirectUnless` route guard (`/tanstack-router`)                                 | Everything else routing — the router's own API                                              |
 | `canCall` (action gating from the generated `rpcMethodInfo`)                       | Which actions you grey out or hide                                                          |

@@ -45,6 +45,10 @@ Two different jobs meet at the composition root, and the recommended split treat
   backend host adding a `ProjectReference`. This keeps TanStack Router's full inference; a glob-composed
   tree types as `AnyRoute[]` and silently degrades far more than navigation (see the callout below).
 
+A module that arrives as an npm package, a [packaged UI module](/docs/concepts/frontend-modules/packaged-ui-modules),
+follows the same split: the `elarionUiModules()` Vite plugin discovers its manifest beside the glob, and its route
+factory costs the one typed line, `...timeTracking(rootRoute)`.
+
 The file layout matters because modules call `getParentRoute: () => rootRoute` while the composition root
 imports the modules — so `rootRoute` must live in its **own** file or the two form an import cycle:
 

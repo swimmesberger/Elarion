@@ -9,7 +9,7 @@ package.
 | `src/Acme.Module` | the module: `[AppModule("TemplateModule")]`, its handlers, its table in the `template_module` schema and the migration stream of that schema (`Migrations/`) | its contract, `Elarion`, `Elarion.Sql` |
 | `tests/Acme.Module.Tests` | the module's reference host and its tests | the module, `Elarion.Testing.PostgreSql` |
 <!--#if (Ui) -->
-| `web` | the UI module: its manifest on the contribution kit | `@swimmesberger/elarion-contributions` |
+| `web` | the UI module: the marker `"elarion": { "module": "TemplateModule" }` in its `package.json`, by which an application's Vite plugin finds it, its manifest on the contribution kit, and its route factory `routes(parent, path?)` | `@swimmesberger/elarion-contributions`, `@tanstack/react-router`, `react` |
 <!--#endif -->
 
 ## What a host gives it

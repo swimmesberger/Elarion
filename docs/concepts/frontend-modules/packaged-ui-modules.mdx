@@ -1,0 +1,166 @@
+---
+title: Packaged UI modules
+description: A module's UI shipped as an npm package, found among the application's dependencies by its package.json marker with the elarionUiModules Vite plugin, its classes added to Tailwind's sources, and its pages mounted with one typed line through its route factory.
+---
+
+An application's own frontend modules live in its folder and are found by a glob over `./modules/*`. A **packaged UI
+module** is the UI package of a [packaged module](/docs/concepts/modules#a-packaged-module-from-the-template): an npm
+package with the module's manifest and pages, which the application adds as a dependency. The application finds it
+the way its host finds the module's backend, from what it references, at build time
+([ADR-0165](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0165-ui-module-discovery-and-route-factories.md)).
+
+| Piece | Where |
+| --- | --- |
+| The marker, `"elarion": { "module": "<name>" }` | the UI package's `package.json` |
+| The Vite plugin `elarionUiModules()` | `@swimmesberger/elarion-contributions/vite` |
+| The virtual module `virtual:elarion-ui-modules` and its types | served by the plugin; types in `@swimmesberger/elarion-contributions/vite-client` |
+| `RouteFactory`, the type of a module's `routes` | `@swimmesberger/elarion-contributions/tanstack-router` |
+
+## The UI package
+
+The package exports its `manifest` and its route factory `routes` from its entry, and marks itself in `package.json`
+with the module's name, its backend `[AppModule]` name or, for a UI-only module, the manifest's `name`:
+
+```json title="package.json"
+{
+  "name": "@acme/time-tracking",
+  "type": "module",
+  "elarion": { "module": "TimeTracking" },
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "peerDependencies": {
+    "@swimmesberger/elarion-contributions": ">=0.5.0",
+    "@swimmesberger/elarion-ui-headless": ">=0.5.0",
+    "@tanstack/react-router": ">=1",
+    "react": ">=19"
+  }
+}
+```
+
+React, the router and Elarion's packages are peers, so the application holds one copy of each. `exports` blocks deep
+imports. `dotnet new elarion-module --ui` creates a package in this shape.
+
+## Discover the modules
+
+Add the plugin to the application's Vite config and reference the virtual module's types once:
+
+```ts title="vite.config.ts"
+import { elarionUiModules } from "@swimmesberger/elarion-contributions/vite"
+
+export default defineConfig({ plugins: [elarionUiModules(), react(), tailwindcss()] })
+```
+
+```ts title="src/vite-env.d.ts"
+/// <reference types="vite/client" />
+/// <reference types="@swimmesberger/elarion-contributions/vite-client" />
+```
+
+The plugin reads the application's `package.json` (the nearest one at or above Vite's root) and takes every
+dependency and development dependency whose own `package.json` carries the marker, wherever Node resolves it, a
+workspace's hoisted `node_modules` included. Only the application's direct dependencies count: a module that builds
+on another has it as a peer, so the application lists both. A marker whose `module` is not a name, or two packages of
+one module, fail the build with the package names. Restart the dev server after adding or removing a module.
+
+`virtual:elarion-ui-modules` exports `uiModules`, one entry per module in the order of the package names:
+`{ package, module, manifest, routes }`, from static imports of each package's `manifest` and `routes` (a package that
+does not export both fails the build). Hand the manifests to the registry beside the application's own:
+
+```ts title="src/app.tsx"
+import type { ModuleManifest } from "@swimmesberger/elarion-contributions"
+import { uiModules } from "virtual:elarion-ui-modules"
+
+const discovered = import.meta.glob<AppModule>("./modules/*/index.ts", { eager: true, import: "default" })
+export const appModules = Object.values(discovered)
+
+export const manifests: ReadonlyArray<ModuleManifest> = [
+  ...appModules.map((module) => module.manifest),
+  ...uiModules.map((module) => module.manifest),
+]
+```
+
+A packaged module's manifest is typed against its own vocabulary, which the default `ModuleManifest` takes, so both
+kinds share one list and one `createContributionRegistry(manifests, caps)`. The `when` clauses compare names at run
+time, and the application's capability snapshot contains the module's names.
+
+## Its classes in the stylesheet
+
+Tailwind CSS v4 finds classes in the project's files and skips `node_modules`. The plugin therefore adds each
+discovered package's directory to Tailwind's sources (`@source`) in every stylesheet that imports Tailwind
+(`@import "tailwindcss"`), before Tailwind compiles it. The stylesheet needs no edit; the stylesheet the application
+imports from its code must be the one that imports Tailwind, as in Tailwind's own setup, since a stylesheet reached only
+through another's `@import` does not pass through Vite.
+
+A packaged module styles itself only with semantic tokens and Elarion's components, so it takes each application's
+look ([UI packages](/docs/concepts/frontend-modules/ui-packages#theme)).
+
+## Mount its pages: the route factory
+
+A packaged module cannot import the application's root route, so it exports a factory that takes the parent its
+routes hang under and, optionally, a path. Write it generic in both, so the routes it returns carry the
+application's types:
+
+```ts title="@acme/time-tracking: src/routes.ts"
+import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router"
+import type { RouteFactory } from "@swimmesberger/elarion-contributions/tanstack-router"
+
+export function routes<TParent extends AnyRoute, const TPath extends string = "time-tracking">(
+  parent: TParent,
+  path: TPath = "time-tracking" as TPath
+) {
+  const module = createRoute({ getParentRoute: () => parent, path })
+  const week = createRoute({
+    getParentRoute: () => module,
+    path: "/",
+    component: lazyRouteComponent(() => import("./WeekPage.js"), "WeekPage"),
+  })
+  const entry = createRoute({
+    getParentRoute: () => module,
+    path: "$entryId",
+    component: lazyRouteComponent(() => import("./EntryPage.js"), "EntryPage"),
+  })
+  return [module.addChildren([week, entry])] as const
+}
+
+routes satisfies RouteFactory
+```
+
+The application registers it with one line, like its own modules' routes:
+
+```ts title="src/app.tsx"
+import { routes as timeTracking } from "@acme/time-tracking"
+
+const routeTree = rootRoute.addChildren([indexRoute, ...clients.routes, ...timeTracking(rootRoute)])
+```
+
+The route tree then holds `/time-tracking`, `/time-tracking/` and `/time-tracking/$entryId` with their params, and
+the application's `Link to="/time-tracking/$entryId"` is checked like a link to its own pages. Pass another parent,
+for example a layout route, or a path (`timeTracking(rootRoute, "time")`) to hang the pages elsewhere.
+
+<Callout type="warn">
+A factory typed `(parent: AnyRoute, path?: string)` runs the same, but its full paths are no longer literal types:
+the application's `Link to` then accepts any string. Keep both generic parameters.
+</Callout>
+
+**The module's navigation names its default path.** Its manifest is static data, read before any route is
+registered, so its navigation items point at `/time-tracking` whatever the application passes. Pass a path to resolve
+a collision between modules, and keep the default where the module's own navigation must lead.
+
+An application that prefers registering every discovered module without a line each can compose
+`uiModules.flatMap((module) => module.routes(rootRoute))`; those routes are typed `AnyRoute`, with the cost described
+under [the composition root](/docs/concepts/frontend-modules/react#the-composition-root-discover-manifests-register-routes).
+
+## Links
+
+- **Inside the module**, link relative to its own routes: `<Link to="./$entryId" params={{ entryId }}>` from the
+  module's index page, `<Link to="..">` back from an entry. The router resolves them against the current route, so
+  they hold wherever the application mounts the module. A page reads its own params loosely
+  (`useParams({ strict: false })`), since its route is made inside the factory and a lazy page cannot import it.
+- **Out of the module**, go through the shell contract's navigation: `<ShellLink to="/">` or
+  `useShell().navigation.navigate(to)`. These links are untyped by design; the module does not know the
+  application's route tree.
+
+## Reference usage
+
+The [Billing sample's web app](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing/Billing.Web) composes
+`@billing-sample/help` from `module-packages/help`, a `file:` dependency built like a published package: the plugin
+finds it by its marker, its navigation item comes from `virtual:elarion-ui-modules`, and `app.tsx` mounts it with
+`...help(rootRoute)`.

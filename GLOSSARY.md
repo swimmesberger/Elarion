@@ -962,6 +962,23 @@ the application implements it once with `ShellProvider`, and it fixes what a mod
 looks (ADR-0112).
 _Avoid_: shell library, app context, host API
 
+**Packaged UI module**:
+The UI package of a packaged module: an npm package whose entry exports the module's manifest and its route factory,
+with React, the router and Elarion's packages as peers. An application composes it by adding it as a dependency; the
+`elarionUiModules()` Vite plugin finds it by its UI module marker (ADR-0165).
+_Avoid_: remote module, micro-frontend, plugin bundle, frontend package (which says nothing about the marker)
+
+**UI module marker**:
+The field `"elarion": { "module": "<name>" }` in a packaged UI module's `package.json`, naming its module, by which
+the application's Vite plugin tells it apart from every other dependency (ADR-0165).
+_Avoid_: module flag, keyword, plugin manifest, manifest (which is the module's contribution data)
+
+**Route factory**:
+The `routes(parent, path?)` a packaged UI module exports instead of importing the application's root route: generic in
+the parent and the path, it hangs the module's routes where the application chooses and keeps their types, so the
+application registers them with one typed line (ADR-0165).
+_Avoid_: route plugin, route registration function, mount function, sub-router
+
 **Install test**:
 The check that a packaged module, composed alone into a reference host with a stub of every required port, migrates a
 fresh PostgreSQL database in its own stream, starts and passes its own tests. The module template creates one with

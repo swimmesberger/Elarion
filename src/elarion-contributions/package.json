@@ -1,7 +1,7 @@
 {
   "name": "@swimmesberger/elarion-contributions",
   "version": "0.1.0",
-  "description": "The Elarion frontend contribution model: typed extension points, declarative module manifests, and capability-gated resolution — framework-free core with React bindings under /react and Angular bindings under /angular.",
+  "description": "The Elarion frontend contribution model: typed extension points, declarative module manifests, and capability-gated resolution — framework-free core with React bindings under /react, Angular bindings under /angular, the route guard and the route factory type under /tanstack-router, and under /vite the plugin that discovers packaged UI modules among the application's dependencies.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -20,10 +20,18 @@
     "./tanstack-router": {
       "types": "./dist/tanstack-router.d.ts",
       "import": "./dist/tanstack-router.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js"
+    },
+    "./vite-client": {
+      "types": "./vite-client.d.ts"
     }
   },
   "files": [
     "dist",
+    "vite-client.d.ts",
     "README.md"
   ],
   "scripts": {
@@ -52,7 +60,8 @@
   "peerDependencies": {
     "@angular/core": ">=20",
     "@tanstack/react-router": ">=1",
-    "react": ">=18"
+    "react": ">=18",
+    "vite": ">=5"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -63,14 +72,19 @@
     },
     "@tanstack/react-router": {
       "optional": true
+    },
+    "vite": {
+      "optional": true
     }
   },
   "devDependencies": {
     "@angular/core": "^22.2.0",
     "@tanstack/react-router": "^1.170.39",
+    "@types/node": "^25.9.8",
     "@types/react": "^19.3.0",
     "rxjs": "^7.8.2",
     "typescript": "^6.0.3",
+    "vite": "^8.3.1",
     "vitest": "^5.0.2"
   }
 }

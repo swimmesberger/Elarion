@@ -240,8 +240,12 @@ design language, so an application learns it once. `Elarion.Spreadsheets` (ADR-0
   transport primitive, tuple-aware batching, Zod validation, browser support, and NodeNext support. Generated
   runtime code must not import React, TanStack, Vite, or an application framework.
 - The contributions package supplies typed extension points and capability-aware UX composition, not a UI kit,
-  route system, or security model. Applications own point payloads, module discovery, shell composition, and
-  route composition. Duplicate co-visible contribution ids are an error because they are render keys.
+  route system, or security model. Applications own point payloads, the discovery of their own modules, shell
+  composition, and route composition. Duplicate co-visible contribution ids are an error because they are render keys.
+- Packaged UI modules are found at build time, never at run time: the `/vite` plugin of the contributions package
+  takes the application's direct dependencies marked `"elarion": { "module": … }`, and a module mounts its pages
+  through a route factory generic in the parent and the path, registered by the application with one typed line
+  (ADR-0165). Do not add a runtime module loader or a route factory typed `AnyRoute`.
 - The UI packages (ADR-0112, ADR-0148) are the one place Elarion ships UI. `@swimmesberger/elarion-ui-headless`
   holds the state of the framework's contracts and the shell contract, and its framework-free entry imports no UI
   framework; `@swimmesberger/elarion-ui` holds primitives and components bound to a framework contract. Elarion

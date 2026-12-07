@@ -318,28 +318,40 @@ export const manifest = defineModule({
   when: { module: Modules.TimeTracking },
   contributes: [
     contribute(shellNavigation, [{
-      id: "time-tracking.my-week", label: "nav.myWeek", icon: Clock, to: "my-week", order: 40,
+      id: "time-tracking.my-week", label: "nav.myWeek", icon: Clock, to: "/time", order: 40,
       when: { permission: Permissions.timeEntries.read },
     }]),
   ],
 })
 
-// The application chooses where the module's pages hang and under which path.
-export const routes = (parent: AnyRoute, path = "time") => [timeTrackingRoute(parent, path)]
+// The application chooses where the module's pages hang and under which path. Generic in both, so the routes keep
+// the application's types (ADR-0165).
+export function routes<TParent extends AnyRoute, const TPath extends string = "time">(parent: TParent, path: TPath = "time" as TPath) {
+  const module = createRoute({ getParentRoute: () => parent, path })
+  return [module.addChildren([myWeekRoute(module)])] as const
+}
 ```
+
+Built ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md)): the manifest joins the application's
+registry, typed with the default vocabulary every module's vocabulary is assignable to. The navigation item's target
+is the module's default path: a manifest is static data and cannot follow the path the application passes.
 
 ### 8.3 Discovery and routes in the application
 
 - **Discovery.** The application's web project finds packaged UI modules from its dependencies, the way the host
-  finds packaged backend modules from its references. Proposed: a Vite plugin in Elarion's npm packages reads the
-  application's `package.json`, takes every dependency whose own `package.json` marks it as an Elarion UI module,
-  and generates a virtual module of static imports, beside the application's own glob over `./modules/*`. The
-  same plugin adds those packages to Tailwind's sources (`@source`), so the stylesheet holds every class a
-  packaged module writes.
+  finds packaged backend modules from its references. Built
+  ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md),
+  [spec 0036](../specs/0036-ui-module-discovery.md)): `elarionUiModules()`, the Vite plugin of
+  `@swimmesberger/elarion-contributions/vite`, reads the application's `package.json`, takes every dependency whose
+  own `package.json` carries `"elarion": { "module": "<name>" }`, and serves `virtual:elarion-ui-modules`, static
+  imports of their manifests and route factories, beside the application's own glob over `./modules/*`. The same
+  plugin adds those packages to Tailwind's sources (`@source`) in the stylesheet that imports Tailwind, so the
+  stylesheet holds every class a packaged module writes.
 - **Routes.** Today a module imports the application's root route. A packaged module cannot, so it exports a
   route factory that takes the parent route, and the application registers it with one typed line, which keeps
   TanStack Router's inference (ADR-0032, addendum). Inside, the module links relative to its own path; links to
-  other modules' pages go through the shell contract's navigation.
+  other modules' pages go through the shell contract's navigation. Built: `routes(parent, path?)`, generic in the
+  parent and the path, typed by `RouteFactory` of the `/tanstack-router` entry.
 
 ### 8.4 Same UX, not the same UI: Elarion's UI components
 
@@ -502,8 +514,8 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | Permissions, flags, settings, constants and presets declared per module | shipped |
 | Contribution kit, typed vocabulary, `when` clauses, static capabilities | shipped (ADR-0032) |
 | A schema and a client of one module's operations | shipped: the export takes `--module`, and the client generated from that schema is the module's; two modules with one operation name are `ELMOD019` ([ADR-0162](decisions/0162-an-operation-belongs-to-one-module.md), [spec 0034](../specs/0034-operation-wire.md)) |
-| Packaged UI modules discovered from dependencies, with their Tailwind sources | not built |
-| A route factory convention | not built |
+| Packaged UI modules discovered from dependencies, with their Tailwind sources | shipped: `elarionUiModules()` in `@swimmesberger/elarion-contributions/vite`, the marker `"elarion": { "module": … }`, `virtual:elarion-ui-modules` ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md), [spec 0036](../specs/0036-ui-module-discovery.md)) |
+| A route factory convention | shipped: `routes(parent, path?)` generic in both, `RouteFactory` in `/tanstack-router`; the template's UI package and the Billing sample's help module use it ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md)) |
 | Headless state and hooks for framework contracts | shipped: `@swimmesberger/elarion-ui-headless` ([ADR-0112](decisions/0112-elarion-ships-ui-components.md), [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md), [spec 0021](../specs/0021-ui-packages.md)) |
 | Styled components, `theme.css`, the shell contract | shipped: `@swimmesberger/elarion-ui`, and the shell contract in the headless package's `/react`; the Billing sample runs on them |
 | Composition document | shipped: `dotnet run -- composition` writes `elarion-composition.json` ([ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md)) |
@@ -538,7 +550,9 @@ short stack.
    step, packaged modules or not. Built: [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md),
    [spec 0021](../specs/0021-ui-packages.md), and the Billing sample's web app runs on both packages.
 7. **Elarion npm: the Vite plugin** (packaged UI modules and their Tailwind sources) and the route factory
-   convention.
+   convention. Built: [ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md),
+   [spec 0036](../specs/0036-ui-module-discovery.md); the template's UI package carries the marker and a route
+   factory, and the Billing sample's web app composes a packaged help module.
 8. **Suite: the repository**, the shared kernel, the reference host and shell, and the install test in CI.
 9. **Move the module into the suite.** Its first application consumes the packages; the second adopts them.
    Every edit outside the module's folder that either application needs is a finding.
@@ -555,7 +569,12 @@ Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 n
 - Whether a module's UI entry is enough for pages that show several modules' data, or some page needs one query
   across modules. Recommended: the UI entry; a page that needs a join belongs to one module.
 - How far TanStack Router's route types reach across a package boundary, and whether typed links into another
-  module's pages are wanted. Recommended: links between modules through the shell contract, untyped.
+  module's pages are wanted. Answered for the application by ADR-0165: a route factory generic in the parent and the
+  path carries the module's ids, paths and params into the application's tree. Between modules, links stay untyped,
+  through the shell contract, as recommended.
+- Whether a module's navigation items should follow a path the application passes to its route factory. Today they
+  name the module's default path (ADR-0165); following the path needs either navigation targets relative to the
+  module, resolved by the shell, or a manifest that is no longer plain data.
 - Whether an application overrides labels in its shell at run time or by merging bundles at build time.
 - How the suite models people: a required port per module (`IWorkerDirectory`), or an upstream contacts module
   most modules depend on. Recommended: required ports until two modules need the same people, then the upstream

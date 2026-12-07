@@ -57,7 +57,7 @@
       "type": "parameter",
       "datatype": "bool",
       "defaultValue": "false",
-      "description": "Adds web/, a minimal UI package of the module (its manifest on the contribution kit)."
+      "description": "Adds web/, a minimal UI package of the module: the marker that makes it discoverable, its manifest on the contribution kit and its route factory."
     }
   },
   "forms": {

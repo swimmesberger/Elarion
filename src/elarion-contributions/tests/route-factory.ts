@@ -1,0 +1,79 @@
+// The compile-time contract of the route factory convention (ADR-0165): checked by `npm run typecheck` (and `npm
+// test`), never executed. A packaged module's factory, written generic in the parent and the path, hands the
+// application routes that carry its types: the ids, the full paths and the params of the module's pages, under the
+// parent and at the path the application chose.
+/// <reference path="../vite-client.d.ts" />
+import {createRootRoute, createRoute, type AnyRoute, type RouteById, type RouteIds} from "@tanstack/react-router"
+import {uiModules} from "virtual:elarion-ui-modules"
+import {
+  createContributionKit,
+  createContributionRegistry,
+  createStaticCapabilities,
+  type ModuleManifest,
+  type PackagedUiModule,
+} from "../src/index.js"
+import type {RouteFactory} from "../src/tanstack-router.js"
+
+type Expect<T extends true> = T
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+// Assignable both ways: the router spells a merged object as an intersection, which `Equal` tells apart.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+
+// ─── The packaged module: its manifest on its own vocabulary, and its route factory ─────────────────────────────
+const helpKit = createContributionKit<{ module: "Help"; permission: "help.read" }>()
+
+export const manifest = helpKit.defineModule({
+  name: "Help",
+  when: {module: "Help", permission: "help.read"},
+  contributes: [],
+})
+
+export function routes<TParent extends AnyRoute, const TPath extends string = "help">(
+  parent: TParent,
+  path: TPath = "help" as TPath
+) {
+  const help = createRoute({getParentRoute: () => parent, path})
+  const topics = createRoute({getParentRoute: () => help, path: "/", component: () => null})
+  const topic = createRoute({getParentRoute: () => help, path: "$topic", component: () => null})
+  return [help.addChildren([topics, topic])] as const
+}
+
+routes satisfies RouteFactory
+
+// ─── The application: one typed line registers the module under its root ────────────────────────────────────────
+const rootRoute = createRootRoute()
+const indexRoute = createRoute({getParentRoute: () => rootRoute, path: "/"})
+const clientsRoute = createRoute({getParentRoute: () => rootRoute, path: "/clients"})
+
+const routeTree = rootRoute.addChildren([indexRoute, clientsRoute, ...routes(rootRoute, "support")])
+type Tree = typeof routeTree
+
+export type ApplicationAndModuleRoutesAreTyped = Expect<
+  Equal<RouteIds<Tree>, "__root__" | "/" | "/clients" | "/support" | "/support/" | "/support/$topic">
+>
+export type ModuleParamsAreTyped = Expect<Same<RouteById<Tree, "/support/$topic">["types"]["allParams"], { topic: string }>>
+export type ModuleFullPathIsTyped = Expect<Equal<RouteById<Tree, "/support/$topic">["fullPath"], "/support/$topic">>
+
+// Without a path the module hangs at its own default path.
+const defaultTree = rootRoute.addChildren([indexRoute, ...routes(rootRoute)])
+export type DefaultPathIsTheModules = Expect<
+  Equal<RouteIds<typeof defaultTree>, "__root__" | "/" | "/help" | "/help/" | "/help/$topic">
+>
+
+// Under a parent with a path of its own, the module's paths follow it.
+const adminRoute = createRoute({getParentRoute: () => rootRoute, path: "admin"})
+const adminTree = rootRoute.addChildren([adminRoute.addChildren([...routes(adminRoute)])])
+export type ParentPathIsKept = Expect<
+  Equal<RouteById<typeof adminTree, "/admin/help/$topic">["fullPath"], "/admin/help/$topic">
+>
+
+// ─── The discovered module: its manifest joins the application's in one registry ────────────────────────────────
+const appKit = createContributionKit<{ module: "Clients" | "Help"; permission: "clients.list" | "help.read" }>()
+const clientsManifest = appKit.defineModule({name: "Clients", when: {module: "Clients"}, contributes: []})
+
+const discovered: PackagedUiModule<RouteFactory> = {package: "@acme/help", module: "Help", manifest, routes}
+const manifests: ReadonlyArray<ModuleManifest> = [clientsManifest, discovered.manifest, ...uiModules.map((module) => module.manifest)]
+export const registry = createContributionRegistry(manifests, createStaticCapabilities({}))
+
+// The zero-edit alternative: every discovered module's routes, typed only as AnyRoute.
+export const untypedTree = rootRoute.addChildren([indexRoute, ...uiModules.flatMap((module) => module.routes(rootRoute))])

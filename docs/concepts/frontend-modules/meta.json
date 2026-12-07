@@ -1,4 +1,4 @@
 {
   "title": "Frontend modules",
-  "pages": ["react", "routing", "ui-packages", "angular"]
+  "pages": ["react", "routing", "packaged-ui-modules", "ui-packages", "angular"]
 }

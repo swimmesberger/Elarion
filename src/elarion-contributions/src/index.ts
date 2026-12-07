@@ -435,6 +435,22 @@ export function defineModule<V extends Vocabulary = Vocabulary>(manifest: Module
   return manifest
 }
 
+/**
+ * A packaged UI module as the application's composition root sees it (ADR-0165): the `/vite` plugin finds the package
+ * among the application's dependencies by the marker `"elarion": { "module": … }` in its package.json, and
+ * `virtual:elarion-ui-modules` lists it. The manifest is typed against the default {@link Vocabulary}, which every
+ * module's vocabulary is assignable to, so the application's registry takes it beside its own manifests.
+ */
+export interface PackagedUiModule<TRouteFactory = unknown> {
+  /** The package's name. */
+  readonly package: string
+  /** The module's name, from the marker. */
+  readonly module: string
+  readonly manifest: ModuleManifest
+  /** The module's route factory; with TanStack Router a `RouteFactory` of the `/tanstack-router` sub-export. */
+  readonly routes: TRouteFactory
+}
+
 /** The resolved, filtered, deterministically ordered view of every manifest against one snapshot. */
 export interface ContributionRegistry {
   get<TItem, TContext>(point: ExtensionPoint<TItem, TContext>): ReadonlyArray<Contribution<TItem>>
