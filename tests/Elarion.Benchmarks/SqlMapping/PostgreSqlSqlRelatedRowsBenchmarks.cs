@@ -80,7 +80,20 @@ public class PostgreSqlSqlRelatedRowsBenchmarks {
         _lockingTransaction.Dispose();
         _lockingConnection.Dispose();
         _connection.Dispose();
-        _container.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        // A container runtime whose API fails once while deleting the container would make BenchmarkDotNet discard
+        // the run's measurements; try twice, then report it and leave the container to the runtime.
+        for (var attempt = 1; ; attempt++)
+            try {
+                _container.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                return;
+            }
+            catch (Exception ex) when (attempt < 2 || ex is HttpRequestException) {
+                if (attempt >= 2) {
+                    Console.Error.WriteLine($"The benchmark container was not removed: {ex.Message}");
+                    return;
+                }
+            }
     }
 
     [Benchmark(Baseline = true)]
