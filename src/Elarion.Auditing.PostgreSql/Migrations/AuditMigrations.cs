@@ -1,0 +1,68 @@
+using Elarion.Migrations;
+using Elarion.Sql.Stores;
+
+namespace Elarion.Auditing.PostgreSql.Migrations;
+
+/// <summary>
+/// The audit trail's migration stream (ADR-0143, ADR-0145): the steps that create and change the audit-log table,
+/// with a version sequence and a history of their own, <c>elarion_audit_schema_history</c>, where the connection
+/// points. The table sits beside it, in the application's schema.
+/// </summary>
+internal static class AuditMigrations {
+    /// <summary>The stream, registered once by <c>AddElarionPostgreSqlAuditing</c>.</summary>
+    public static readonly MigrationStream Stream = new() {
+        Name = "Elarion.Auditing",
+        HistoryTableName = "elarion_audit_schema_history",
+        Scopes = [new MigrationStreamScope(typeof(AuditMigrations).Assembly, typeof(AuditMigrations).Namespace)]
+    };
+}
+
+/// <summary>
+/// Version 1 of the audit stream: creates <c>elarion_audit_log</c> and its four search indexes, each only when it is
+/// missing. A database whose EF Core model held the table (<c>UseElarionAuditing</c>, <c>[GenerateElarionAuditing]</c>
+/// before ADR-0145) keeps it and every record in it: the columns, the key and the index names are the ones that
+/// mapping produced with its defaults.
+/// </summary>
+internal sealed class AuditLogTableMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "1";
+
+    /// <inheritdoc />
+    public string Description => "Create the audit log table";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion audit trail",
+            "its table and statements are written for PostgreSQL");
+        return context.ExecuteSqlAsync(
+            """
+            CREATE TABLE IF NOT EXISTS elarion_audit_log (
+                id uuid NOT NULL,
+                occurred_at_utc timestamp with time zone NOT NULL,
+                action character varying(256) NOT NULL,
+                module character varying(128),
+                user_id character varying(128),
+                resource_type character varying(128),
+                resource_id character varying(256),
+                parent_resource_type character varying(128),
+                parent_resource_id character varying(256),
+                outcome character varying(16) NOT NULL,
+                error_kind character varying(32),
+                correlation_id character varying(64),
+                changes text,
+                details text,
+                CONSTRAINT "PK_elarion_audit_log" PRIMARY KEY (id)
+            );
+            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_resource
+                ON elarion_audit_log (resource_type, resource_id, occurred_at_utc);
+            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_parent
+                ON elarion_audit_log (parent_resource_type, parent_resource_id, occurred_at_utc);
+            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_user
+                ON elarion_audit_log (user_id, occurred_at_utc);
+            CREATE INDEX IF NOT EXISTS ix_elarion_audit_log_occurred
+                ON elarion_audit_log (occurred_at_utc);
+            """,
+            cancellationToken);
+    }
+}

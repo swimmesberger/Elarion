@@ -1,19 +1,21 @@
-namespace Elarion.Auditing.EntityFrameworkCore;
+using Elarion.Sql;
+
+namespace Elarion.Auditing.PostgreSql;
 
 /// <summary>
-/// The persisted audit record (ADR-0045): one append-only row per audited handler invocation. The structured
-/// columns (action, user, resource, parent resource, outcome, time) are the searchable surface — the classic
-/// "who changed what, filter by resource and user" query is an indexed <c>WHERE</c> over them — while
-/// <see cref="Changes"/>/<see cref="Details"/> carry the display payload as canonical JSON.
+/// One audit record (ADR-0045): a row of <c>elarion_audit_log</c>, the table the package's migration stream creates
+/// (ADR-0145). The structured columns (action, user, resource, parent resource, outcome, time) are the searchable
+/// surface — the classic "who changed what, filter by resource and user" query is an indexed <c>WHERE</c> over them —
+/// while <see cref="Changes"/> and <see cref="Details"/> carry the display payload as canonical JSON.
 /// </summary>
 /// <remarks>
-/// Rows are written by <see cref="EfCoreAuditTrail{TDbContext}"/> only: success records ride the business
-/// transaction, denial/failure records arrive on a detached scope. The table is never updated or read by the
-/// framework after the insert — querying and display are the application's (an app query handler pages over
-/// the <c>DbSet</c> with keyset pagination).
+/// The framework only inserts rows and, with retention on, deletes old ones; it never updates or reads them. Querying
+/// and display are the application's: it reads the table with a statement or a record of its own.
 /// </remarks>
-public sealed class AuditLogEntry {
+[SqlRecord("elarion_audit_log")]
+internal sealed partial record AuditLogRow {
     /// <summary>Client-assigned id (Guid v7, time-ordered — ADR-0038).</summary>
+    [SqlKey]
     public required Guid Id { get; init; }
 
     /// <summary>When the invocation completed.</summary>

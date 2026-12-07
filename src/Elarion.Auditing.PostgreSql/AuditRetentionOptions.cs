@@ -1,4 +1,4 @@
-namespace Elarion.Auditing.EntityFrameworkCore;
+namespace Elarion.Auditing.PostgreSql;
 
 /// <summary>Configuration for the opt-in audit-log retention purge.</summary>
 /// <remarks>

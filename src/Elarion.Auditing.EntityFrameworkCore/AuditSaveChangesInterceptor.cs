@@ -1,4 +1,3 @@
-using System.Data.Common;
 using Elarion.Abstractions.Auditing;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -12,16 +11,13 @@ namespace Elarion.Auditing.EntityFrameworkCore;
 /// context automatically via <c>IDbContextOptionsConfiguration</c> (the settings-dispatch pattern).
 /// </summary>
 /// <remarks>
-/// Also the sink's <b>durability callback</b>: when <see cref="EfCoreAuditTrail{TDbContext}.RecordAsync"/>
-/// enlisted the success record in the ambient transaction, the scope holds a pending mark that this
-/// interceptor promotes to <see cref="AuditScope.Recorded"/> from <c>TransactionCommitted</c> — the moment
-/// the record actually became durable. A commit-phase failure never fires the callback, so the scope stays
-/// unrecorded and the outer audit decorator writes the detached failure record instead.
+/// The interceptor only collects changes. The trail asks the session's participants to flush before it builds the
+/// record (ADR-0145), so pending changes reach this interceptor before the record is written.
 /// </remarks>
 public sealed class AuditSaveChangesInterceptor(
     AuditScope scope,
     IEnumerable<IAuditChangeContributor> contributors
-) : SaveChangesInterceptor, IDbTransactionInterceptor {
+) : SaveChangesInterceptor {
     /// <inheritdoc />
     public override InterceptionResult<int> SavingChanges(
         DbContextEventData eventData, InterceptionResult<int> result) {
@@ -47,23 +43,6 @@ public sealed class AuditSaveChangesInterceptor(
         SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default) {
         Capture(eventData, true);
         return ValueTask.FromResult(result);
-    }
-
-    /// <summary>Promotes the pending success record to durably recorded — the transaction just committed.</summary>
-    void IDbTransactionInterceptor.TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData) {
-        PromotePendingRecord();
-    }
-
-    /// <inheritdoc cref="IDbTransactionInterceptor.TransactionCommitted" />
-    Task IDbTransactionInterceptor.TransactionCommittedAsync(
-        DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken) {
-        PromotePendingRecord();
-        return Task.CompletedTask;
-    }
-
-    private void PromotePendingRecord() {
-        if (scope.RecordPending)
-            scope.MarkRecorded();
     }
 
     private void Capture(DbContextEventData eventData, bool saved) {

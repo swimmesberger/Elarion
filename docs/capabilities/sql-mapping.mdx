@@ -592,7 +592,9 @@ public sealed class PlaceOrder(ISqlSession db) {
 - **Enlistment.** `ISqlSessionEnlistment.Enlist(ISqlSessionParticipant)` adds a participant that joins every
   transaction the session begins, is flushed before each commit, is told when the transaction ended and about every
   savepoint. `AddElarionDbContext` enlists each EF Core context this way; a participant of your own (a second
-  library's change buffer) uses the same seam.
+  library's change buffer) uses the same seam. `ISqlSessionEnlistment.FlushAsync()` flushes every participant at
+  once, without a commit: code that must see the handler's pending writes before it writes its own row (the audit
+  trail, whose change capture runs when a context saves) calls it.
 - **Without it.** With no database registered, a handler that injects `ISqlSession` fails to resolve at
   activation, and the framework's `IUnitOfWork` stays the core no-op (commit/rollback do nothing, logged once).
 

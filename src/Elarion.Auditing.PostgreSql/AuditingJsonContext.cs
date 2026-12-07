@@ -1,7 +1,7 @@
 using System.Text.Json.Serialization;
 using Elarion.Abstractions.Auditing;
 
-namespace Elarion.Auditing.EntityFrameworkCore;
+namespace Elarion.Auditing.PostgreSql;
 
 /// <summary>
 /// Source-generated JSON context for the audit payload columns. Storage-only — the canonical

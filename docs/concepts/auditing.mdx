@@ -105,19 +105,23 @@ public sealed class UpdatePropertyHandler(AppDbContext db, IAuditScope audit)
 - **`audit.AddChange(…)`** — the write bypasses the change tracker (`ExecuteUpdate`/`ExecuteDelete`/raw SQL), so
   auto-capture can't see it; the handler records the change explicitly.
 
-Wire the durable sink over your `DbContext`, and let the generator map the table:
+Register the durable trail (`Elarion.Auditing.PostgreSql`) and, for `[Audited]` entities, change capture over your
+`DbContext` (`Elarion.Auditing.EntityFrameworkCore`):
 
 ```csharp
-// Host
-services.AddElarionAuditingEntityFrameworkCore<AppDbContext>();
+builder.Services.AddElarionPostgreSql(connectionString);   // the SQL session the trail writes on
+builder.Services.AddElarionMigrations();                    // creates elarion_audit_log
+builder.Services.AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection));
 
-// Data layer — the generator emits the DbSet and table mapping (ELAUD001 without [GenerateDbSets])
-[GenerateDbSets]
-[GenerateElarionAuditing]
-public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
-}
+builder.Services.AddElarionPostgreSqlAuditing();
+builder.Services.AddElarionAuditChangeCapture<AppDbContext>();   // only with [Audited] EF Core entities
 ```
+
+The trail writes one row of `elarion_audit_log` per audited invocation on the request's SQL session, so in a host
+whose contexts are enlisted in the session the record commits with what the handler wrote through them, and an
+EF-free host gets the same trail. Its table is not part of your EF Core model: it is version 1 of the migration stream
+`Elarion.Auditing` (history `elarion_audit_schema_history`), and a table an earlier EF Core model created is taken over
+with its records. The trail never reads the table; your audit screens read it with a statement or a record of your own.
 
 Attachment is **soft**: without a registered `IAuditTrail` the decorators never attach and the pipeline is
 unchanged, so a module using `[Auditable]` runs fine in a host without auditing.
@@ -171,7 +175,7 @@ public sealed class Property {
 While an audited handler runs, a `SaveChangesInterceptor` invokes the registered
 `IAuditChangeContributor`s at **every flush** — the only point where EF still holds original values (a
 mid-handler `SaveChangesAsync` resets them, so a single "read the change tracker before commit" would be
-lossy. The sink also flushes pending writes before materializing the record, so the common
+lossy. The trail also flushes pending writes before materializing the record, so the common
 "mutate and let the commit flush persist" handler still gets its diffs). The default contributor diffs
 `[Audited]` entities: modified properties as old → new pairs, creations and deletions as entity-level facts.
 
@@ -207,7 +211,9 @@ The transaction makes the outcome paths physically asymmetric, so two thin decor
 - **Success** — recorded *inside* the unit of work: the row commits atomically with the business writes.
   A record can never claim an action that rolled back, and a committed action can never lose its record.
   "Recorded" means **durably committed**: an enlisted success record only counts once its transaction
-  commits (the EF sink promotes it from a transaction interceptor at that moment). A commit-phase failure —
+  commits (the trail takes part in the SQL session and is told of the commit at that moment). Before it builds the
+  record the trail asks the session's participants to flush, so changes a handler left for the commit are saved — and
+  captured — first. A commit-phase failure —
   connection drop, serialization conflict — therefore falls through to the detached failure path below
   instead of leaving no trace, while a failure *after* a successful commit (say, a cache-invalidation
   hiccup) never fabricates a spurious failure record for an action that durably succeeded.
@@ -223,7 +229,7 @@ The transaction makes the outcome paths physically asymmetric, so two thin decor
 **Off by default** — an audit trail that silently deletes itself is a compliance bug. Opt in deliberately:
 
 ```csharp
-services.AddElarionAuditingEntityFrameworkCore<AppDbContext>(o => {
+services.AddElarionPostgreSqlAuditing(o => {
     o.RetainFor = TimeSpan.FromDays(365 * 2);
 });
 ```

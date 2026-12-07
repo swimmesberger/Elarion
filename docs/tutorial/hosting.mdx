@@ -84,6 +84,7 @@ using Elarion.AspNetCore;
 using Elarion.AspNetCore.Identity;
 using Elarion.AspNetCore.Mcp;
 using Elarion.Auditing.EntityFrameworkCore;
+using Elarion.Auditing.PostgreSql;
 using Elarion.Authorization;
 using Elarion.Caching;
 using Elarion.EntityFrameworkCore.UnitOfWork;
@@ -110,17 +111,19 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("billing")!);
 builder.Services.AddElarionDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection));
 
-// The migration plan: the outbox ships its table as a migration stream of its own, applied at start before the
-// outbox's worker runs (hosted services start in registration order).
+// The migration plan: the outbox and the audit trail ship their tables as migration streams of their own, applied at
+// start before the outbox's worker runs (hosted services start in registration order).
 builder.Services.AddElarionMigrations();
 
 // Integration events: durable, after-commit delivery via the transactional outbox. It writes its row on the SQL
 // session, so the row commits with whatever the handler saved through the billing context.
 builder.Services.AddElarionOutbox();
 
-// Framework audit trail (ADR-0045): the durable EF sink over the billing context, so [Auditable] handlers
-// record one compliance AuditRecord per invocation (committed with the transaction; denials included).
-builder.Services.AddElarionAuditingEntityFrameworkCore<BillingDbContext>();
+// Framework audit trail (ADR-0045): [Auditable] handlers record one compliance AuditRecord per invocation, written
+// on the SQL session (committed with the transaction; denials included). Change capture adds the field-level changes
+// of the billing context's [Audited] entities.
+builder.Services.AddElarionPostgreSqlAuditing();
+builder.Services.AddElarionAuditChangeCapture<BillingDbContext>();
 
 // Infrastructure capability: the concrete email sender behind the module's port. (The account-standing
 // policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it self-registers.)

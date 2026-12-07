@@ -357,14 +357,16 @@ join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
 
 **Framework store**:
-A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the
-PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
+A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the audit
+trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
+WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
 _Avoid_: EF store, framework table, built-in repository
 
 **Enlist**:
 To take part in the SQL session's transaction as an `ISqlSessionParticipant`: join each transaction the session
-begins, write what it buffered before every commit, and learn of the end and of every savepoint. An EF Core context
+begins, write what it buffered before every commit (or when a store asks the session to flush), and learn of the end
+and of every savepoint. An EF Core context
 registered with `AddElarionDbContext` enlists (ADR-0142).
 _Avoid_: attach, register (a context with the session), subscribe
 

@@ -217,6 +217,17 @@ minor releases may include breaking changes.
   an EF Core host and in an EF-free host alike. Its migration stream `Elarion.WebPush`
   (`elarion_webpush_schema_history`) creates `elarion_push_subscriptions` and `elarion_vapid_keys` where they are
   missing. See [Web Push](https://elarion.wimmesberger.dev/docs/capabilities/web-push#wiring).
+- **`Elarion.Auditing.PostgreSql`** (ADR-0045, ADR-0145, spec 0018): the durable audit trail
+  (`AddElarionPostgreSqlAuditing()`), written once against the SQL session, so an `[Auditable]` handler's success
+  record commits with its business writes whether the handler wrote through an EF Core context enlisted in the session
+  or through the session itself, and an EF-free host gets the same trail. Denial and failure records are written on a
+  session of their own and survive the rollback; the opt-in retention purge moved here. Its migration stream
+  `Elarion.Auditing` (`elarion_audit_schema_history`) creates `elarion_audit_log` where it is missing. See
+  [Audit trail](https://elarion.wimmesberger.dev/docs/concepts/auditing).
+- **`ISqlSessionEnlistment.FlushAsync`** (`Elarion.Sql`): asks every participant enlisted in the session to write what
+  it holds back now, as the session does before a commit (an EF Core context saves its tracked changes). The audit
+  trail calls it before it builds a record, so the changes a handler left for the commit are captured. A custom
+  `ISqlSessionEnlistment` implements it.
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
@@ -401,6 +412,24 @@ minor releases may include breaking changes.
   EF scaffolds. At the next start the stream takes the existing tables and their rows over. Tables you had renamed,
   moved to another schema or created with PascalCase names (`snakeCase: false`) are renamed to the defaults first; on
   SQLite, rows written through a model-wide `DateTimeOffset` converter are rewritten to the text form first.
+- **BREAKING: the audit trail is written once against the SQL session; `Elarion.Auditing.EntityFrameworkCore` keeps
+  only change capture** (ADR-0045, ADR-0145, spec 0018). The trail writes `elarion_audit_log` on the request's SQL
+  session (package `Elarion.Auditing.PostgreSql`), and its table comes from the migration stream `Elarion.Auditing`
+  instead of the application's EF Core model. The trail learns that its transaction committed from the session, not
+  from an EF Core transaction interceptor. Removed, without an alias: `AddElarionAuditingEntityFrameworkCore<TDbContext>()`
+  (now `AddElarionAuditChangeCapture<TDbContext>()`, which registers change capture only and takes no retention
+  options), `EfCoreAuditTrail<TDbContext>`, `AuditLogEntry`, `[GenerateElarionAuditing]` with its bundled generator
+  `Elarion.Auditing.EntityFrameworkCore.Generators`, `UseElarionAuditing()`, `ELAUD001`; `AuditRetentionOptions`
+  moved to `Elarion.Auditing.PostgreSql`. The framework no longer maps the table into your model, so an audit screen
+  reads it with a statement or an entity of its own.
+
+  Migration: reference `Elarion.Auditing.PostgreSql`; replace `AddElarionAuditingEntityFrameworkCore<AppDbContext>(o => …)`
+  with `AddElarionPostgreSqlAuditing(o => …)` plus, when entities are `[Audited]`,
+  `AddElarionAuditChangeCapture<AppDbContext>()`; register `AddElarionMigrations()` and the database for the SQL
+  session (`AddElarionPostgreSql`); remove `[GenerateElarionAuditing]` or `UseElarionAuditing()` from your context;
+  and delete the `DropTable` of `elarion_audit_log` from the next migration EF scaffolds. At the next start the stream
+  takes the existing table and its records over. A table you had renamed, moved to another schema or created with
+  PascalCase names (`SnakeCase = false`) is renamed to `elarion_audit_log` with snake_case columns first.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`

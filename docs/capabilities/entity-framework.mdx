@@ -188,34 +188,42 @@ Handlers inject the concrete `AppDbContext` and query its `DbSet`s.
 
 ### The framework's tables
 
-A framework feature that still stores rows in your context (auditing, identity and the others) has a
-`[GenerateElarion{Feature}]` attribute. Put it on the `[GenerateDbSets]` context, and the generated
-`ConfigureElarion` applies the feature's tables too, after your entity configurations; `OnModelCreating` stays one
-call:
+The framework's stores are not part of your model
+([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)).
+They are written once against the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work), so they
+work the same in an EF Core host and an EF-free one, and each brings its tables as a
+[migration stream of its own](/docs/capabilities/migrations#module-migration-streams). Those that take part in a
+request write on the session your context is enlisted in, so their rows commit with what the handler saved: the
+[outbox](/docs/capabilities/events/backends#transactional-outbox), [idempotency and the inbox](/docs/concepts/idempotency),
+the [audit trail](/docs/concepts/auditing), the [resource grants](/docs/concepts/resource-authorization#sharing-with-users-and-roles),
+the [settings store](/docs/concepts/settings#the-database-store), the [Web Push stores](/docs/capabilities/web-push#wiring),
+the [WebDAV collection store](/docs/capabilities/caldav#the-published-collection-store), the
+[PostgreSQL blob store](/docs/capabilities/blob-storage#postgresql-setup) and its
+[resumable-upload staging](/docs/capabilities/blob-uploads). Those that work outside a request open sessions of their
+own: the [scheduling claims](/docs/capabilities/scheduling/multi-node), the [role leases](/docs/capabilities/coordination),
+[app passwords](/docs/capabilities/app-passwords), [device identity](/docs/capabilities/devices) and the
+[actor snapshots](/docs/concepts/actors/state-and-placement#durable-state-with-snapshots).
+
+If your EF migrations created one of those tables, delete its `DropTable` from the next migration EF scaffolds after
+you remove the attribute or the call that mapped it; the store's stream takes the table and its rows over at the next
+start.
+
+What stays in your context is what is EF Core's own. [Identity](/docs/capabilities/identity)'s tables are an EF Core
+model: put `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the `[GenerateDbSets]` context, and the generated
+`ConfigureElarion` applies them after your entity configurations, so `OnModelCreating` stays one call (the hand-written
+equivalent is `modelBuilder.ApplyElarionIdentity<TUser, TRole, TKey>()`; use one or the other).
+`[GenerateElarionTenantScoping]` adds the tenant query filter the same way. Change capture for
+[`[Audited]` entities](/docs/concepts/auditing) is an interceptor on your context
+(`AddElarionAuditChangeCapture<TDbContext>()`); the record it feeds is written by the audit trail. The grants keep a
+read mapping on your context, `ApplyElarionResourceGrants()`, for the `[ResourceFilter] Shared` rule; it is excluded
+from your migrations.
 
 ```csharp
-[GenerateDbSets, GenerateElarionAuditing]
+[GenerateDbSets, GenerateElarionIdentity<AppUser, AppRole, Guid>]
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
     protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 ```
-
-Each feature also keeps its `modelBuilder.UseElarion{Feature}()` extension, for a context without `[GenerateDbSets]`.
-Use one or the other for a feature, not both.
-
-The stores that moved onto the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work) are not part
-of your model at all: the [outbox](/docs/capabilities/events/backends#transactional-outbox),
-[idempotency and the inbox](/docs/concepts/idempotency), the
-[scheduling claims](/docs/capabilities/scheduling/multi-node), the [WebDAV collection store](/docs/capabilities/caldav#the-published-collection-store), the [PostgreSQL blob store](/docs/capabilities/blob-storage#postgresql-setup), its [resumable-upload staging](/docs/capabilities/blob-uploads) and the
-[resource grants](/docs/concepts/resource-authorization#sharing-with-users-and-roles) and the
-[settings store](/docs/concepts/settings#the-database-store) and the [Web Push stores](/docs/capabilities/web-push#wiring) write on the session your context
-is enlisted in, the [role leases](/docs/capabilities/coordination), [app passwords](/docs/capabilities/app-passwords), [device identity](/docs/capabilities/devices) and the [actor snapshots](/docs/concepts/actors/state-and-placement#durable-state-with-snapshots) on
-sessions of their own, and their tables come from migration streams of their own
-([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)).
-If your EF migrations created one of those tables, delete its `DropTable` from the next migration EF scaffolds after
-you remove the attribute or the call; the store's stream takes the table and its rows over at the next start. The
-grants keep a read mapping on your context, `ApplyElarionResourceGrants()`, for the `[ResourceFilter] Shared` rule; it
-is excluded from your migrations. The other features follow, one store at a time.
 
 ## Registering the context
 
@@ -393,7 +401,7 @@ configurations apply in **registration order** — so the order of the `Add…` 
 | Registration | Runs in | Must come |
 | --- | --- | --- |
 | `AddElarionTenantScopingEntityFrameworkCore<T>()` | `SavingChanges` — stamps the tenant on added rows | before auditing, so the audit records the stamped tenant |
-| `AddElarionAuditingEntityFrameworkCore<T>()` | `SavingChanges` — captures the field-level changes | after tenant scoping, so it records the final values |
+| `AddElarionAuditChangeCapture<T>()` | `SavingChanges` — captures the field-level changes | after tenant scoping, so it records the final values |
 | The integration event bus / outbox | after the save or commit | anywhere — it reacts to the commit, not the change set |
 
 Interceptors added in `AddElarionDbContext`'s delegate run at that call's registration position, which is usually

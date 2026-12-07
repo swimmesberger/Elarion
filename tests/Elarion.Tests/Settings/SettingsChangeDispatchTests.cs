@@ -179,5 +179,9 @@ public sealed class SettingsChangeDispatchTests {
         public void Enlist(ISqlSessionParticipant participant) {
             Participants.Add(participant);
         }
+
+        public ValueTask FlushAsync(CancellationToken cancellationToken = default) {
+            return ValueTask.CompletedTask;
+        }
     }
 }

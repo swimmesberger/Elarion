@@ -71,8 +71,7 @@
     <Project Path="src/Elarion.Grpc/Elarion.Grpc.csproj"/>
     <Project Path="src/Elarion.Grpc.AspNetCore/Elarion.Grpc.AspNetCore.csproj"/>
     <Project Path="src/Elarion.Auditing.EntityFrameworkCore/Elarion.Auditing.EntityFrameworkCore.csproj"/>
-    <Project
-      Path="src/Elarion.Auditing.EntityFrameworkCore.Generators/Elarion.Auditing.EntityFrameworkCore.Generators.csproj"/>
+    <Project Path="src/Elarion.Auditing.PostgreSql/Elarion.Auditing.PostgreSql.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.Identity/Elarion.EntityFrameworkCore.Identity.csproj"/>
     <Project
       Path="src/Elarion.EntityFrameworkCore.Identity.Generators/Elarion.EntityFrameworkCore.Identity.Generators.csproj"/>

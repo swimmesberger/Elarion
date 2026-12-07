@@ -157,14 +157,13 @@ it — tag a handler `[Auditable]` and the framework [audit trail](/docs/concept
 structured record per invocation, committed **atomically** with the handler's transaction (a rolled-back
 command leaves no misleading "success" row) and capturing denied and failed attempts too.
 
-Turn it on with one host line — the durable EF sink over the same `BillingDbContext` (the `elarion_audit_log`
-table is mapped in the billing context):
+Turn it on with two host lines — the durable trail, which writes on the SQL session the billing context is enlisted
+in, and change capture over `BillingDbContext`. The `elarion_audit_log` table is not in the billing model: the
+migration plan creates it, as it does the outbox's table.
 
 ```csharp title="src/Billing.Api/Program.cs (excerpt)"
-builder.Services.AddElarionAuditingEntityFrameworkCore<BillingDbContext>();
-```
-```csharp title="src/Billing.Application/Persistence/BillingDbContext.cs (excerpt)"
-modelBuilder.UseElarionAuditing();   // maps the elarion_audit_log table
+builder.Services.AddElarionPostgreSqlAuditing();
+builder.Services.AddElarionAuditChangeCapture<BillingDbContext>();
 ```
 
 A handler opts in with `[Auditable]` (you'll see it on `CreateClient` next). An entity opts into automatic

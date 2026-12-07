@@ -15,6 +15,7 @@ using Elarion.AspNetCore.Mcp;
 using Elarion.Actors.PostgreSql;
 using Elarion.AspNetCore.OpenApi;
 using Elarion.Auditing.EntityFrameworkCore;
+using Elarion.Auditing.PostgreSql;
 using Elarion.Authorization;
 using Elarion.Caching;
 using Elarion.Caching.PostgreSql;
@@ -47,7 +48,7 @@ var billingDatabase = builder.Configuration.GetConnectionString("billing")
 builder.Services.AddElarionPostgreSql(billingDatabase);
 
 // The migration plan: the framework stores written on the SQL session ship their tables as migration streams of their
-// own (the outbox's and the actor snapshots', ADR-0145), applied before the host reports ready — and before the outbox worker starts, because
+// own (the outbox's, the audit trail's and the actor snapshots', ADR-0145), applied before the host reports ready — and before the outbox worker starts, because
 // hosted services start in registration order. The EF Core model's tables come from EnsureCreated below.
 builder.Services.AddElarionMigrations();
 
@@ -61,11 +62,12 @@ builder.Services.AddElarionDbContext<BillingDbContext>((options, connection) => 
 // its row commits with whatever the handler wrote through the billing context; its table is a migration step.
 builder.Services.AddElarionOutbox();
 
-// Framework audit trail (ADR-0045): the durable EF sink over the billing context. [Auditable] handlers
-// (CreateClient, CreateInvoice) then record one compliance AuditRecord per invocation — committed atomically
-// with the transaction, denied attempts included — and [Audited] entities add automatic field-level change
-// capture. Retention is off by default.
-builder.Services.AddElarionAuditingEntityFrameworkCore<BillingDbContext>();
+// Framework audit trail (ADR-0045): [Auditable] handlers (CreateClient, CreateInvoice) record one compliance
+// AuditRecord per invocation — written on the SQL session, so it commits atomically with what the handler wrote through
+// the billing context, denied attempts included. Its table is a migration stream of its own (ADR-0145). Change capture
+// adds the field-level changes of the context's [Audited] entities. Retention is off by default.
+builder.Services.AddElarionPostgreSqlAuditing();
+builder.Services.AddElarionAuditChangeCapture<BillingDbContext>();
 
 // Actor state snapshotting (ADR-0047): the dunning actor's IActorState<ClientDunningState> persists as a
 // jsonb row per client on the billing database, so the escalation latch survives passivation and restarts. The store

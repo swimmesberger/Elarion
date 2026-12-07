@@ -424,14 +424,18 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with
   `AddDbContext` or a pool. A handler may inject the context, `ISqlSession` or both: everything commits together.
   When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
-  with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`,
-  and a framework feature's tables come from its `[GenerateElarion{Feature}]` attribute on the context.
-- **The stores written on the session are not in your model.** The outbox (`AddElarionOutbox()`), idempotency and
-  the inbox (`AddElarionPostgreSqlIdempotency()`), the scheduling claims (`AddElarionPostgreSqlSchedulerClaims()`) and
-  the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`, `AddElarionPostgreSqlStagedUploads()`) name no
-  context, work with or without EF Core, and bring their tables as migration streams of their own
-  (ADR-0145): register `AddElarionMigrations()` before them, and map nothing of theirs on the context. They keep
-  their tables on PostgreSQL.
+  with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`;
+  Identity's tables come from `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
+- **The framework's stores are written on the SQL session and are not in your model.** The outbox
+  (`AddElarionOutbox()`), idempotency and the inbox (`AddElarionPostgreSqlIdempotency()`), the scheduling claims
+  (`AddElarionPostgreSqlSchedulerClaims()`), the audit trail (`AddElarionPostgreSqlAuditing()`), the resource grants
+  (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
+  WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
+  `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and device identity name
+  no context, work with or without EF Core, and bring their tables as migration streams of their own (ADR-0145):
+  register `AddElarionMigrations()` before them, and map nothing of theirs on the context. Settings and Web Push run on
+  PostgreSQL or SQLite, the others on PostgreSQL. `[Audited]` entities add their changes to the audit record with
+  `AddElarionAuditChangeCapture<AppDbContext>()`.
 - **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
   `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
   `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a

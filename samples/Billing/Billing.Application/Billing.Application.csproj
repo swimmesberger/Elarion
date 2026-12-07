@@ -17,8 +17,9 @@
     <!-- The persistence layer (DbContext, entity configurations) lives in the application, because the database is
          application logic, not an infrastructure detail. Handlers publish integration events to the outbox. -->
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
-    <!-- Framework audit trail (ADR-0045): the durable EF sink + the audit-log table config
-         ([GenerateElarionAuditing] on BillingDbContext). Handlers opt in with [Auditable]. -->
+    <!-- Framework audit trail (ADR-0045, ADR-0145): the durable trail on the SQL session, with its own migration
+         stream, and change capture for the [Audited] entities of BillingDbContext. Handlers opt in with [Auditable]. -->
+    <ProjectReference Include="..\..\..\src\Elarion.Auditing.PostgreSql\Elarion.Auditing.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Auditing.EntityFrameworkCore\Elarion.Auditing.EntityFrameworkCore.csproj"/>
     <!-- Declarative request validation (ADR-0027): referencing Elarion.Validation is what activates the
          resolver generator, which turns the DataAnnotations on handler request DTOs into per-module
@@ -36,11 +37,6 @@
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
     <ProjectReference Include="..\..\..\src\Elarion.EntityFrameworkCore.Generators\Elarion.EntityFrameworkCore.Generators.csproj"
-                      OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false"/>
-    <!-- The [GenerateElarion*] attribute on BillingDbContext: the feature's generator applies its table through
-         ConfigureElarion (bundled in the feature's package when consumed from NuGet). -->
-    <ProjectReference Include="..\..\..\src\Elarion.Auditing.EntityFrameworkCore.Generators\Elarion.Auditing.EntityFrameworkCore.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
   </ItemGroup>

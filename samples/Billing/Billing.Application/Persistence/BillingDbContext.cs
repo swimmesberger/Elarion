@@ -1,6 +1,5 @@
 using System.Text;
 using Elarion.Actors.PostgreSql;
-using Elarion.Auditing.EntityFrameworkCore;
 using Elarion.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,13 +9,11 @@ namespace Billing.Application.Persistence;
 /// handlers inject this concrete context directly (LINQ, raw SQL, provider functions) — there is no
 /// `IAppDbContext` interface in front of it. It lives in the shared <c>Persistence</c> layer beside the
 /// <c>[EntityConfiguration]</c> classes. <c>[GenerateDbSets]</c> fills this partial class with a
-/// <c>DbSet&lt;T&gt;</c> per configured entity and <c>ConfigureElarion</c>, which applies the entity configurations
-/// and the framework table the <c>[GenerateElarion*]</c> attribute names (the audit log). The outbox and the actor
-/// snapshots are not among them: they are written on the SQL session and their tables come from their own migration
-/// streams (ADR-0145). The host registers the context on the SQL session with <c>AddElarionDbContext</c>, so it shares the
+/// <c>DbSet&lt;T&gt;</c> per configured entity and <c>ConfigureElarion</c>, which applies the entity configurations.
+/// The framework's tables (the outbox, the audit log, the actor snapshots) are not in the model: those stores write on
+/// the SQL session and their tables come from their own migration streams (ADR-0145). The host registers the context on the SQL session with <c>AddElarionDbContext</c>, so it shares the
 /// session's connection and transaction.</summary>
 [GenerateDbSets]
-[GenerateElarionAuditing]
 public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> options)
     : DbContext(options) {
     protected override void OnModelCreating(ModelBuilder modelBuilder) {

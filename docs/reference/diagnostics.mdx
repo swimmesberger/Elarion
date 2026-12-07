@@ -399,14 +399,6 @@ Preview-decorator attachment for handlers whose request implements `IPreviewable
 | ELUPL001 | Error | An `[UploadLimits]` on a handler request member is not enforced: the member holds no `UploadedFile` (nor a collection of them), `MaxBytes` is negative, a content type is blank, a file extension is not a dot followed by a name without white space or path separators (`"xlsx"`, `"."`, `".x ls"`), it declares no limit, or the member's getter is not accessible to the generated pipeline. | Declare it on an `UploadedFile`, `UploadedFile?` or collection member with `MaxBytes > 0`, at least one content type or at least one extension such as `".xlsx"`. See [Declaring the limits on the member](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member). |
 | ELUPL002 | Error | An `[UploadLimits]` is on a member of a type that is not the request type of a handler in the assembly (a nested DTO, a method parameter), where no pipeline applies it. | Declare the limits on a member of the handler's request type itself. |
 
-## ELAUD — Audit trail (EF Core)
-
-Audit-log generation for `[GenerateElarionAuditing]`. See [Audit trail](/docs/concepts/auditing).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELAUD001 | Error | A context is annotated with `[GenerateElarionAuditing]` but not `[GenerateDbSets]`, so the audit-log `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionAuditing]`. |
-
 ## ELCEV — Client events
 
 Generated client-event topic registration for `IClientEvent` contracts. See

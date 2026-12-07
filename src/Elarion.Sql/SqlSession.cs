@@ -131,10 +131,12 @@ internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlSessi
         if (_connection is not null) await _connection.DisposeAsync().ConfigureAwait(false);
     }
 
-    private async ValueTask FlushAsync(CancellationToken ct) {
+    /// <inheritdoc />
+    public async ValueTask FlushAsync(CancellationToken cancellationToken = default) {
         if (_participants is not { } participants) return;
 
-        foreach (var participant in participants) await participant.FlushAsync(ct).ConfigureAwait(false);
+        foreach (var participant in participants)
+            await participant.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask NotifySavepointAsync(SqlSavepointAction action, string name, CancellationToken ct) {

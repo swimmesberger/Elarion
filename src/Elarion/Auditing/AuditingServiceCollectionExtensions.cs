@@ -9,8 +9,8 @@ public static class AuditingServiceCollectionExtensions {
     /// <summary>
     /// Registers the scoped <see cref="AuditScope"/>/<see cref="IAuditScope"/>. Idempotent, and safe to call in
     /// a host without an <see cref="IAuditTrail"/>: the audit decorators only attach when a trail is registered,
-    /// so the scope simply stays inactive and handler writes into it are ignored. Sink packages (e.g.
-    /// <c>AddElarionAuditingEntityFrameworkCore</c>) call this for you.
+    /// so the scope simply stays inactive and handler writes into it are ignored. The trail and change-capture
+    /// registrations (<c>AddElarionPostgreSqlAuditing</c>, <c>AddElarionAuditChangeCapture</c>) call this for you.
     /// </summary>
     public static IServiceCollection AddElarionAuditing(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);

@@ -76,4 +76,12 @@ public interface ISqlSessionEnlistment {
     /// joins it before this method returns.
     /// </summary>
     void Enlist(ISqlSessionParticipant participant);
+
+    /// <summary>
+    /// Asks every enlisted participant to write what it holds back now, as the session does before a commit: an EF
+    /// Core context saves its tracked changes. A store that must see the handler's writes before it writes its own
+    /// row (the audit trail, whose change capture runs when a context saves) calls it. Inside a transaction the writes
+    /// join it; outside one each participant writes on its own.
+    /// </summary>
+    ValueTask FlushAsync(CancellationToken cancellationToken = default);
 }

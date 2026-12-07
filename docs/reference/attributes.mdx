@@ -894,19 +894,6 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 
 See [Multi-tenancy](/docs/capabilities/multi-tenancy).
 
-### `[GenerateElarionAuditing]`
-
-- **Package:** `Elarion.Auditing.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<AuditLogEntry>` and applies the audit-log model configuration through the EF generator's model-config seam — the append-only table backing the durable `IAuditTrail`. The hand-written equivalent is `modelBuilder.UseElarionAuditing()`. Requires `[GenerateDbSets]` (else `ELAUD001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_audit_log` / `ElarionAuditLog` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Audit trail](/docs/concepts/auditing).
-
 ### `[Keyset<TEntity>]`
 
 - **Package:** `Elarion.Paging` · **Applies to:** class (generic attribute, `where TEntity : class`)
