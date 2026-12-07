@@ -11,25 +11,20 @@ using Elarion.Abstractions;
 using Elarion.Migrations;
 using Elarion.Spreadsheets;
 using Elarion.Sql;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace EdgeTelemetry.Tests;
 
 /// <summary>
-/// End-to-end over the real host against real PostgreSQL (Docker-gated; skips without a container
-/// runtime): startup applies the embedded migrations, ingest binds through the generated mapper, and
-/// the query endpoints read back through interpolated SQL — the whole EF-free tier in one pass.
-/// The NativeAOT publish itself is verified out-of-band (see the README); under the test host the
-/// same code runs JIT-compiled.
+/// End-to-end over the real host against real PostgreSQL with TimescaleDB, through the test fixture (ADR-0154; skips
+/// without a container runtime): the fixture migrates the database the host runs on, ingest binds through the generated
+/// mapper, and the query endpoints read back through interpolated SQL — the whole EF-free tier. Every test sends HTTP
+/// requests, which commit, so each starts from a reset database. The NativeAOT publish itself is verified out-of-band
+/// (see the README); under the test host the same code runs JIT-compiled.
 /// </summary>
 [Trait("Category", "Integration")]
-public sealed class TelemetryApiTests : IAsyncLifetime {
-    private const string DeviceKey = "test-device-key";
-
+public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<TelemetryHost> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     // The client's side of the wire: the module's generated JSON metadata under the web defaults. The module declares
@@ -39,37 +34,15 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
 
     private static JsonTypeInfo<T> Json<T>() => (JsonTypeInfo<T>)Wire.GetTypeInfo(typeof(T));
 
-    private PostgreSqlContainer? _container;
-    private WebApplicationFactory<Program>? _factory;
-    private string _skipReason = "";
-
-    public async ValueTask InitializeAsync() {
-        try {
-            // The recipe image (ADR-0056): TimescaleDB rides the server image everywhere — dev,
-            // Testcontainers, production — and the migration enables it like any other DDL.
-            var container = new PostgreSqlBuilder("timescale/timescaledb:latest-pg17").Build();
-            await container.StartAsync();
-            _container = container;
-
-            var connectionString = container.GetConnectionString() + ";Max Auto Prepare=16";
-            _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder
-                .UseSetting("ConnectionStrings:Telemetry", connectionString)
-                .UseSetting("Telemetry:DeviceKey", DeviceKey));
-        }
-        catch (Exception ex) {
-            _skipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
-        }
-    }
-
-    public async ValueTask DisposeAsync() {
-        if (_factory is not null) await _factory.DisposeAsync();
-
-        if (_container is not null) await _container.DisposeAsync();
+    private async Task<HttpClient> StartAsync() {
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        await host.ResetAsync(Ct);
+        return host.CreateDeviceClient();
     }
 
     [Fact]
     public async Task IngestThenQuery_RoundTripsThroughMigratedSchema() {
-        Assert.SkipUnless(_factory is not null, _skipReason);
+        using var client = await StartAsync();
 
         // Handler tracing is always-on (the registration generator applies the ObservabilityDecorator as
         // the outermost decorator for every handler, attributes or not) — a listener on the Elarion and
@@ -84,15 +57,12 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
 
         // Every handler requires its operation's permission (ADR-0141): without the device key the caller is anonymous
         // and refused, with it the device role holds every permission.
-        using var anonymous = _factory!.CreateClient();
+        using var anonymous = host.CreateClient();
         using var refused = await anonymous.GetAsync("/devices/edge-1/history?metric=temperature&limit=1", Ct);
         refused.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         using var wrongKey = new HttpRequestMessage(HttpMethod.Get, "/devices/edge-1/latest?metric=temperature");
         wrongKey.Headers.Add("X-Device-Key", "not-the-key");
         (await anonymous.SendAsync(wrongKey, Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-
-        using var client = _factory!.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Device-Key", DeviceKey);
 
         // Stream startup errors stay ordinary HTTP problems: SSE headers are not committed until the handler
         // accepts the request, so an invalid limit cannot turn into a half-open stream.
@@ -193,26 +163,25 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         handlerSpans.Should().Contain("stream ExportReadingHistory");
         handlerSpans.Should().Contain("handle GetMetricStats");
         spans.Should().Contain(s => s.Source == "Npgsql", "the SQL command spans nest under the handler spans");
-
-        await SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow(client);
-        await DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion(client);
-        await MigratedDatabase_MatchesTheCheckedInSchemaSnapshot();
     }
 
-    // Part of the one test above: the schema the migration plan produced at startup is the one the checked-in snapshot
-    // describes (ADR-0150), the same check 'db status' runs in CI. The generator checked the records against that file
-    // at build time.
-    private async Task MigratedDatabase_MatchesTheCheckedInSchemaSnapshot() {
+    // The schema the migration plan produced is the one the checked-in snapshot describes (ADR-0150), the same check
+    // 'db status' runs in CI. The generator checked the records against that file at build time.
+    [Fact]
+    public async Task MigratedDatabase_MatchesTheCheckedInSchemaSnapshot() {
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
         var snapshot = await SchemaSnapshot.ReadFileAsync(
             Path.Combine(AppContext.BaseDirectory, "elarion-sql-schema.json"), Ct);
         snapshot.Tables.Should().Contain(table => table.Name == "device_provisioning");
 
-        var differences = await SchemaDrift.CheckAsync(_factory!.Services, snapshot, Ct);
+        var differences = await SchemaDrift.CheckAsync(host.Services, snapshot, Ct);
         differences.Should().BeEmpty();
     }
 
-    // Part of the one test above: the device registry runs on the generated key statements.
-    private async Task DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion(HttpClient client) {
+    // The device registry runs on the generated key statements.
+    [Fact]
+    public async Task DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion() {
+        using var client = await StartAsync();
         var register = await client.PostAsJsonAsync(
             "/devices", new RegisterDevice.Command("edge-7", "Roof sensor", DeviceKind.Gateway),
             Json<RegisterDevice.Command>(), Ct);
@@ -243,12 +212,12 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         (await client.GetAsync("/devices/edge-unknown", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    // Part of the one test above: the registration published DeviceRegistered to the outbox in its transaction, with no
-    // EF Core in the host; the outbox worker delivers it after commit and the consumer queues the device.
+    // Part of the test above: the registration published DeviceRegistered to the outbox in its transaction, with no EF
+    // Core in the host; the outbox worker delivers it after commit and the consumer queues the device.
     private async Task DeviceRegistered_IsDeliveredThroughTheOutbox(string deviceId, string name) {
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true) {
-            await using (var scope = _factory!.Services.CreateAsyncScope()) {
+            await using (var scope = host.Services.CreateAsyncScope()) {
                 var db = scope.ServiceProvider.GetRequiredService<ISqlSession>();
                 var queued = await db.ExecuteScalarAsync<string>(
                     $"SELECT name FROM device_provisioning WHERE device_id = {deviceId}", Ct);
@@ -266,9 +235,9 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         }
     }
 
-    // Part of the one test above: the canonical JSON accessor is installed once per process, so the class runs one host.
-    private async Task SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow(HttpClient client) {
-
+    [Fact]
+    public async Task SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow() {
+        using var client = await StartAsync();
         var recordedAt = new DateTime(2026, 7, 15, 8, 0, 0, DateTimeKind.Utc);
         foreach (var (value, minutes) in new[] { (1013.25, 0), (1009.5, 10) }) {
             ReadingInput[] reading = [
@@ -284,7 +253,7 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         export.Content.Headers.ContentType!.MediaType.Should().Be(SpreadsheetWorkbook.ContentType);
         var workbook = await export.Content.ReadAsByteArrayAsync(Ct);
 
-        using (var scope = _factory!.Services.CreateScope()) {
+        using (var scope = host.Services.CreateScope()) {
             var reader = scope.ServiceProvider.GetRequiredService<SpreadsheetReader>();
             var read = await reader.ReadAsync<ReadingSheetRow>(new MemoryStream(workbook), cancellationToken: Ct);
             read.HasErrors.Should().BeFalse();

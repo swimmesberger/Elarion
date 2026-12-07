@@ -8,9 +8,9 @@
     <PackageReference Include="xunit.v3.mtp-v2"/>
     <PackageReference Include="AwesomeAssertions"/>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing"/>
-    <PackageReference Include="Testcontainers.PostgreSql"/>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../TimeTracking.Api/TimeTracking.Api.csproj"/>
+    <ProjectReference Include="../../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>
   </ItemGroup>
 </Project>

@@ -4,11 +4,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AwesomeAssertions;
 using Elarion.Migrations;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
+using Elarion.Testing.PostgreSql;
+using Elarion.Testing.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
-using Testcontainers.PostgreSql;
 using TimeTracking.Api;
 using TimeTracking.Contract;
 using Xunit;
@@ -19,18 +18,11 @@ namespace TimeTracking.Tests;
 /// One module in three assemblies (contract, implementation, CSV part) and a second module that depends on it
 /// through the contract, composed by a host that only references them (ADR-0140); the module's tables and their
 /// migrations live in its own schema, as a migration stream of their own (ADR-0143). The tests that need the database
-/// run against real PostgreSQL (Docker-gated; they skip without a container runtime), each on a database of its own.
+/// run against real PostgreSQL through the test fixture (ADR-0154; they skip without a container runtime): the host with
+/// the default configuration is shared by the class, and a test that switches modules leases a database of its own.
 /// </summary>
-public sealed class ModuleCompositionTests(PostgreSqlDatabases databases) : IClassFixture<PostgreSqlDatabases> {
+public sealed class ModuleCompositionTests(TimeTrackingHost host) : IClassFixture<TimeTrackingHost> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    private static WebApplicationFactory<Program> Host(string connectionString, params (string Module, string Enabled)[] switches) {
-        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
-            builder.UseSetting("ConnectionStrings:TimeTracking", connectionString);
-            foreach (var (module, enabled) in switches)
-                builder.UseSetting($"Modules:{module}:Enabled", enabled);
-        });
-    }
 
     [Fact]
     public void TheModulesStartInDependencyOrder() {
@@ -39,8 +31,36 @@ public sealed class ModuleCompositionTests(PostgreSqlDatabases databases) : ICla
     }
 
     [Fact]
+    public async Task RecordedTime_InATestScope_IsReadThroughTheContract_AndRolledBack() {
+        host.SkipWhenUnavailable();
+
+        await using (var scope = await host.BeginScopeAsync(TimeTrackingHost.Admin, Ct)) {
+            var recorded = await scope.SendAsync<RecordTimeCommand, TimeEntry>(new RecordTimeCommand("grace", "compiler", 2), Ct);
+
+            recorded.IsSuccess.Should().BeTrue();
+            (await scope.GetRequiredService<ITimesheet>().EntriesOfAsync("grace", Ct))
+                .Should().Equal(new TimeEntry("grace", "compiler", 2));
+        }
+
+        await using var next = await host.BeginScopeAsync(TimeTrackingHost.Admin, Ct);
+        (await next.GetRequiredService<ITimesheet>().EntriesOfAsync("grace", Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ATestScope_ChecksTheCallersPermissions_AsATransportDoes() {
+        host.SkipWhenUnavailable();
+
+        await using var scope = await host.BeginScopeAsync(cancellationToken: Ct);
+        var refused = await scope.SendAsync<RecordTimeCommand, TimeEntry>(new RecordTimeCommand("grace", "compiler", 2), Ct);
+
+        refused.IsSuccess.Should().BeFalse("an anonymous caller holds no permission");
+    }
+
+    [Fact]
     public async Task PayrollReadsTheTimesheetThroughTheContract_AndThePartExportsIt() {
-        await using var host = Host(await databases.CreateAsync(Ct));
+        host.SkipWhenUnavailable();
+        // HTTP requests commit: the test starts from emptied tables.
+        await host.ResetAsync(Ct);
         using var client = host.CreateClient();
 
         foreach (var entry in new[] { new RecordTimeCommand("ada", "engine", 3), new RecordTimeCommand("ada", "notes", 1.5m) })
@@ -58,8 +78,11 @@ public sealed class ModuleCompositionTests(PostgreSqlDatabases databases) : ICla
 
     [Fact]
     public async Task TheHostWideDecorator_WrapsTheHandlersOfEveryReferencedAssembly() {
-        await using var host = Host(await databases.CreateAsync(Ct));
+        host.SkipWhenUnavailable();
+        await host.ResetAsync(Ct);
         using var client = host.CreateClient();
+        var log = host.Services.GetRequiredService<OperationLog>();
+        var before = log.Handlers.Count;
 
         (await client.PostAsJsonAsync("/time-entries", new RecordTimeCommand("ada", "engine", 2),
             Json.Default.RecordTimeCommand, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
@@ -68,15 +91,13 @@ public sealed class ModuleCompositionTests(PostgreSqlDatabases databases) : ICla
 
         // Declared in the host, it wrapped the handlers of the module assembly, of its part and of the second module,
         // none of which references it (ADR-0146).
-        host.Services.GetRequiredService<OperationLog>().Handlers
-            .Should().Equal("RecordTime", "ExportTimesheet", "GetPayslip");
+        log.Handlers.Skip(before).Should().Equal("RecordTime", "ExportTimesheet", "GetPayslip");
     }
 
     [Fact]
     public async Task TheModuleMigratesAsAStreamOfItsOwn_InItsSchema() {
-        var connectionString = await databases.CreateAsync(Ct);
-        await using var host = Host(connectionString);
-        using var client = host.CreateClient();
+        host.SkipWhenUnavailable();
+        var connectionString = host.Database.ConnectionString;
 
         // The host names no script: the module's stream brought its own, with its own history in its own schema.
         (await StepsAsync(connectionString, "time_tracking.elarion_schema_history"))
@@ -92,9 +113,9 @@ public sealed class ModuleCompositionTests(PostgreSqlDatabases databases) : ICla
     [Fact]
     public async Task SwitchingTimeTrackingOff_WhilePayrollIsOn_RefusesToStart() {
         // The start check runs while the services are composed, before anything opens the database.
-        await using var host = Host("Host=unused", ("TimeTracking", "false"));
+        await using var factory = TimeTrackingHost.Factory("Host=unused", ("TimeTracking", "false"));
 
-        var start = () => host.CreateClient();
+        var start = () => factory.CreateClient();
 
         start.Should().Throw<InvalidOperationException>()
             .WithMessage("*Module 'Payroll' depends on module 'TimeTracking'*");
@@ -102,15 +123,18 @@ public sealed class ModuleCompositionTests(PostgreSqlDatabases databases) : ICla
 
     [Fact]
     public async Task SwitchingTheModuleOff_SwitchesItsPartOffToo_ButItsMigrationsStillRun() {
-        var connectionString = await databases.CreateAsync(Ct);
-        await using var host = Host(connectionString, ("TimeTracking", "false"), ("Payroll", "false"));
-        using var client = host.CreateClient();
+        host.SkipWhenUnavailable();
+        // A configuration of its own needs a host of its own, and that host a database of its own, leased empty.
+        await using var lease = await PostgreSqlTestServer.Default.LeaseAsync(nameof(SwitchingTheModuleOff_SwitchesItsPartOffToo_ButItsMigrationsStillRun), Ct);
+        await using var switchedOff = TimeTrackingHost.Factory(lease.Database.ConnectionString,
+            ("TimeTracking", "false"), ("Payroll", "false"));
+        using var client = switchedOff.CreateClient();
 
         (await client.GetAsync("/time-entries/ada/csv", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        host.Services.GetService<ITimesheet>().Should().BeNull();
+        switchedOff.Services.GetService<ITimesheet>().Should().BeNull();
 
         // A switched-off module keeps its schema: its tables are there for the day it is switched on again.
-        (await StepsAsync(connectionString, "time_tracking.elarion_schema_history"))
+        (await StepsAsync(lease.Database.ConnectionString, "time_tracking.elarion_schema_history"))
             .Should().Equal("1:V1__create_time_entries.sql");
     }
 
@@ -123,41 +147,6 @@ public sealed class ModuleCompositionTests(PostgreSqlDatabases databases) : ICla
         var steps = new List<string>();
         while (await reader.ReadAsync(Ct)) steps.Add(reader.GetString(0));
         return steps;
-    }
-}
-
-/// <summary>A PostgreSQL container for the test class, and a fresh database per test.</summary>
-public sealed class PostgreSqlDatabases : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
-    private string _skipReason = "";
-    private int _count;
-
-    public async ValueTask InitializeAsync() {
-        try {
-            var container = new PostgreSqlBuilder("postgres:17-alpine").Build();
-            await container.StartAsync();
-            _container = container;
-        }
-        catch (Exception ex) {
-            _skipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
-        }
-    }
-
-    public async ValueTask DisposeAsync() {
-        if (_container is not null) await _container.DisposeAsync();
-    }
-
-    /// <summary>Creates an empty database and returns its connection string; skips the test without Docker.</summary>
-    public async Task<string> CreateAsync(CancellationToken cancellationToken) {
-        Assert.SkipUnless(_container is not null, _skipReason);
-        var name = $"time_tracking_{Interlocked.Increment(ref _count)}";
-        await using (var connection = new NpgsqlConnection(_container!.GetConnectionString())) {
-            await connection.OpenAsync(cancellationToken);
-            await using var command = new NpgsqlCommand($"CREATE DATABASE {name}", connection);
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = name }.ConnectionString;
     }
 }
 

@@ -8,10 +8,10 @@
     <PackageReference Include="xunit.v3.mtp-v2"/>
     <PackageReference Include="AwesomeAssertions"/>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing"/>
-    <PackageReference Include="Testcontainers.PostgreSql"/>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../EdgeTelemetry.Api/EdgeTelemetry.Api.csproj"/>
+    <ProjectReference Include="../../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>
   </ItemGroup>
   <ItemGroup>
     <!-- The checked-in schema snapshot, compared with the database the host migrated (ADR-0150). -->
