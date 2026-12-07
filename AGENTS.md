@@ -80,7 +80,9 @@ Other commands:
 
 - Keep Elarion independent of every downstream application: do not mention, depend on, or optimize for a
   consuming app by name. Application domain code, database conventions, UI frameworks, deployment quirks, and
-  application-specific generators belong in consuming repositories.
+  application-specific generators belong in consuming repositories. The exception is the two UI packages
+  (`src/elarion-ui-headless`, `src/elarion-ui`, ADR-0112): they bind framework contracts and carry no brand,
+  shell layout or domain component.
 - Use the terms in `GLOSSARY.md`; do not invent synonyms. A new term goes into the glossary in the same change.
 - Record a design decision, its trade-offs and its rejected alternatives in `docs/decisions/`, with the `adr`
   skill. An ADR is rationale, not necessarily the current API; the published pages say what holds today.

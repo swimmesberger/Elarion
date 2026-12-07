@@ -174,6 +174,15 @@ jobs:
           - src/elarion-contributions
           - src/elarion-pwa
           - src/elarion-webpush
+          - src/elarion-ui-headless
+          - src/elarion-ui
+        # A package that links repository packages (`file:` development dependencies) needs them installed first:
+        # `npm ci` runs a linked package's `prepare` (its build), which needs that package's own dependencies.
+        include:
+          - package: src/elarion-ui-headless
+            linked: src/elarion-contributions
+          - package: src/elarion-ui
+            linked: src/elarion-contributions src/elarion-ui-headless
 
     defaults:
       run:
@@ -238,11 +247,21 @@ jobs:
           echo "npm-tag=$NPM_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: ${{ matrix.package }}/package-lock.json
+
+      - name: Install the linked packages
+        if: matrix.linked
+        working-directory: .
+        env:
+          LINKED: ${{ matrix.linked }}
+        run: |
+          for dir in $LINKED; do
+            (cd "$dir" && npm ci)
+          done
 
       - name: Install
         run: npm ci
@@ -255,6 +274,15 @@ jobs:
 
       - name: Set package version
         run: npm version "${{ steps.version.outputs.version }}" --no-git-tag-version --allow-same-version
+
+      # Elarion packages that are peers of each other are released together: a peer is pinned to this release.
+      - name: Pin Elarion peers to this version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for peer in $(node -p "Object.keys(require('./package.json').peerDependencies ?? {}).filter((name) => name.startsWith('@swimmesberger/')).join(' ')"); do
+            npm pkg set "peerDependencies.$peer=^$VERSION"
+          done
 
       - name: Publish to npm
         run: npm publish --access public --tag "${{ steps.version.outputs.npm-tag }}"

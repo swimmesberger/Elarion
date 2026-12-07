@@ -234,5 +234,12 @@ design language, so an application learns it once. `Elarion.Spreadsheets` (ADR-0
 - The contributions package supplies typed extension points and capability-aware UX composition, not a UI kit,
   route system, or security model. Applications own point payloads, module discovery, shell composition, and
   route composition. Duplicate co-visible contribution ids are an error because they are render keys.
+- The UI packages (ADR-0112, ADR-0148) are the one place Elarion ships UI. `@swimmesberger/elarion-ui-headless`
+  holds the state of the framework's contracts and the shell contract, and its framework-free entry imports no UI
+  framework; `@swimmesberger/elarion-ui` holds primitives and components bound to a framework contract. Elarion
+  owns behaviour, structure and token names; the application owns token values, the shell's layout and its brand.
+  A component enters the styled package only when a bound component uses it or it binds a framework contract; no
+  application-domain component, no brand, no shell layout. The packages never import generated code: the
+  application binds its client with `defineElarionClient`.
 - Frontend `when` axes remain strict against the application's declared vocabulary and fail closed for omitted
   axes. They are still UX projections; server-side authorization and feature gates protect the action.

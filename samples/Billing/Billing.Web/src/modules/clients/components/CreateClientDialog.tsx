@@ -1,38 +1,29 @@
 import {useState} from "react"
-import {toast} from "sonner"
-import {Button} from "@/components/ui/button"
-import {Input} from "@/components/ui/input"
+import {useCommand, useCommandForm} from "@swimmesberger/elarion-ui-headless/react"
 import {
+  Button,
+  CommandForm,
   Dialog,
   DialogContent,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog"
-import {useCreateClient} from "../hooks/useClients"
+  TextField,
+} from "@swimmesberger/elarion-ui"
+import {billing} from "@/lib/rpc"
 
 export function CreateClientDialog() {
   const [open, setOpen] = useState(false)
-  const [name, setName] = useState("")
-  const [email, setEmail] = useState("")
-  const createClient = useCreateClient()
+  // The command validates against the generated request schema, marks the required fields, sends, makes the
+  // clients list stale and notifies; a validation error from the server lands on its field.
+  const command = useCommand(billing, "clients.create", {
+    successMessage: (result) => `Created client ${result.number}`,
+    onSuccess: () => setOpen(false),
+  })
+  const form = useCommandForm(command, {initialValues: {name: "", email: ""}})
 
-  function submit() {
-    createClient.mutate(
-      {name, email},
-      {
-        onSuccess: (res) => {
-          toast.success(`Created client ${res.number}`)
-          setOpen(false)
-          setName("")
-          setEmail("")
-        },
-        onError: (err) => toast.error(err.message),
-      }
-    )
-  }
-
+  // The button follows the method's requirements, the same ones the handler enforces.
+  if (!command.allowed.allowed) return null
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -42,13 +33,10 @@ export function CreateClientDialog() {
         <DialogHeader>
           <DialogTitle>New client</DialogTitle>
         </DialogHeader>
-        <Input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)}/>
-        <Input placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)}/>
-        <DialogFooter>
-          <Button onClick={submit} disabled={createClient.isPending}>
-            {createClient.isPending ? "Creating…" : "Create"}
-          </Button>
-        </DialogFooter>
+        <CommandForm form={form} submitLabel="Create">
+          <TextField name="name" label="Name" autoComplete="off"/>
+          <TextField name="email" label="Email" type="email" autoComplete="off"/>
+        </CommandForm>
       </DialogContent>
     </Dialog>
   )

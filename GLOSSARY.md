@@ -605,10 +605,22 @@ contributor supplies, and no contribution is a designed state.
 _Avoid_: slot, seam (a framework-level replaceable contract), hook, plug-in point
 
 **Bound component**:
-A styled component of Elarion's UI package whose behaviour follows from a framework contract: the data table over
-a list method, the command form, the decision and preview dialogs. Elarion owns its behaviour and structure; the
-application owns its look through design tokens. Proposed in ADR-0112.
+A styled component of `@swimmesberger/elarion-ui` whose behaviour follows from a framework contract: the data
+table over a list, the command form, the confirmation, decision and preview dialogs, the error state. It renders
+headless state it is handed. Elarion owns its behaviour and structure; the application owns its look through
+design tokens (ADR-0112).
 _Avoid_: smart component, widget, framework component
+
+**Headless state**:
+The state of a list, a command or a form over one method of a generated client, held by
+`@swimmesberger/elarion-ui-headless` without markup: what is sent, what came back, what is valid, what the caller
+may do. A hook returns it as a handle that a bound component, or a component of the application's own, renders.
+_Avoid_: view model, store, controller
+
+**Design token**:
+One of shadcn/ui's semantic CSS variables (`--primary`, `--muted`, `--radius`, …) that Elarion's components read.
+Elarion owns the names and neutral defaults; the application sets the values.
+_Avoid_: theme variable, brand colour, CSS var
 
 ### Packaged modules
 
@@ -630,9 +642,10 @@ _Avoid_: dependency, host service, driven port (outside a translation)
 
 **Shell contract**:
 What every application's shell gives user interface modules and Elarion's components: the shell's extension
-points and the services they may use (navigation, capabilities, notifications, labels, the client transport).
-It lives in Elarion's headless UI package and fixes what a module counts on, not how the shell looks. Proposed in
-ADR-0112.
+points (`shellNavigation`, …) and the services they may use (navigation, capabilities, notifications,
+confirmation, labels, the client transport, an error boundary). It lives in `@swimmesberger/elarion-ui-headless`,
+the application implements it once with `ShellProvider`, and it fixes what a module counts on, not how the shell
+looks (ADR-0112).
 _Avoid_: shell library, app context, host API
 
 **Install test**:

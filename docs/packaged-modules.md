@@ -495,8 +495,8 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | A schema and a client of one module's operations | partial: one schema per host; a host that composes one module comes close, but the export has no module filter |
 | Packaged UI modules discovered from dependencies, with their Tailwind sources | not built |
 | A route factory convention | not built |
-| Headless state and hooks for framework contracts | partial: the generated client has `canCall`, `rpcMethodInfo`, Zod schemas and decision helpers; there are no hooks (ADR-0112, proposed) |
-| Styled components, `theme.css`, the shell contract | not built (ADR-0112, proposed); the Billing sample carries hand-copied shadcn/ui components |
+| Headless state and hooks for framework contracts | shipped: `@swimmesberger/elarion-ui-headless` ([ADR-0112](decisions/0112-elarion-ships-ui-components.md), [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md), [spec 0021](../specs/0021-ui-packages.md)) |
+| Styled components, `theme.css`, the shell contract | shipped: `@swimmesberger/elarion-ui`, and the shell contract in the headless package's `/react`; the Billing sample runs on them |
 | Composition document | not built |
 | A template that creates a packaged module | not built |
 | Shared kernel, reference host and shell | the suite's; not built |
@@ -522,7 +522,8 @@ short stack.
 6. **Elarion npm: the UI packages** ([ADR-0112](decisions/0112-elarion-ships-ui-components.md)), sample-first:
    the headless list and command state with its hooks and the shell contract, then `theme.css` and the
    primitives, then the data table, then the command form and the dialogs. Every application benefits from this
-   step, packaged modules or not.
+   step, packaged modules or not. Built: [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md),
+   [spec 0021](../specs/0021-ui-packages.md), and the Billing sample's web app runs on both packages.
 7. **Elarion npm: the Vite plugin** (packaged UI modules and their Tailwind sources) and the route factory
    convention.
 8. **Suite: the repository**, the shared kernel, the reference host and shell, and the install test in CI.

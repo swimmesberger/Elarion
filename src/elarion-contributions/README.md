@@ -40,8 +40,10 @@ npm install @swimmesberger/elarion-contributions
 
 ## What you import vs. what you own
 
-This package ships the *machinery* with fixed semantics; your application owns the *points* and the shell
-(Elarion deliberately ships no UI kit and no route system — only the optional route guard):
+This package ships the *machinery* with fixed semantics; your application owns its *points* and the shell
+(this package ships no components and no route system — only the optional route guard). Elarion's components and
+the shell contract, with the shell's own points, are in `@swimmesberger/elarion-ui` and
+`@swimmesberger/elarion-ui-headless`, which an application may use or not:
 
 | You import (fixed semantics)                                                      | You own (copy from the sample)                                                              |
 |-----------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------|

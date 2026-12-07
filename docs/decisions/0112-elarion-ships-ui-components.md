@@ -1,14 +1,15 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0112: Elarion ships UI components; the application keeps the look"
-description: "Proposal: a dependency-free headless package binds the framework's contracts (lists, commands, the shell contract) and an opt-in styled package ships React components on Tailwind CSS v4 and Radix with shadcn/ui's token names; the application owns token values, the shell's layout and its brand."
+description: "A dependency-free headless package binds the framework's contracts (lists, commands, the shell contract) and an opt-in styled package ships React components on Tailwind CSS v4 and Radix with shadcn/ui's token names; the application owns token values, the shell's layout and its brand."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T14:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0112: Elarion ships UI components; the application keeps the look
 
-- Status: Proposed
-- Date: 2026-11-26
+- Status: Accepted
+- Date: 2026-11-26 (accepted 2026-12-06; the details the build settled are in
+  [ADR-0148](0148-ui-state-lives-in-the-headless-package.md))
 - Amends: [ADR-0032](0032-frontend-contribution-model.md) (its non-goal "a UI kit", and "point payload shapes stay
   app-owned" for the shell's own points)
 - Related: [packaged modules](../packaged-modules.md) (the concept this serves),
@@ -78,8 +79,9 @@ entry holds the state of the framework's contracts:
 - **action gating** from the method's requirements (`canCall`).
 
 Its `/react` sub-export holds the hooks over that state, built on TanStack Query (a peer dependency, one
-`QueryClient` per application), and the shell contract (section 4). Hook names are settled with the
-implementation; `useList`, `useCommand` and `useShell` stand for them here.
+`QueryClient` per application), and the shell contract (section 4): `useList`, `useCommand`, `useCommandForm`,
+`useCanCall` and `useShell`. The package also holds the form state and the selection, so the components need
+neither TanStack Form nor TanStack Table ([ADR-0148](0148-ui-state-lives-in-the-headless-package.md)).
 
 **`@swimmesberger/elarion-ui`** is opt-in and holds styled React components on Tailwind CSS v4 and Radix,
 following shadcn/ui's conventions: the same component APIs, variants with `class-variance-authority`, a
@@ -89,23 +91,23 @@ following shadcn/ui's conventions: the same component APIs, variants with `class
   dropdown menu, tabs, tooltip, badge, card, skeleton, table. Elarion ships them because its bound components are
   built from them, and because a module that renders its own buttons must render the same ones.
 - **Components bound to the framework's contracts:**
-  - a data table over a list method: server-side paging, sorting from the sort keys, preset chips, row actions
-    gated by `canCall`, selection, empty, loading and error states, a query again on client events (on
-    TanStack Table);
+  - a data table over a list: server-side paging, sorting from the sort keys, preset chips, row actions
+    gated by `canCall`, selection, empty, loading and error states, a query again on client events;
   - a command form and its fields: client-side validation from the generated request schema, server validation
-    errors on their fields, required marks from nullability, the submit state (on TanStack Form);
+    errors on their fields, required marks from nullability, the submit state;
   - confirmation, decision and preview dialogs;
   - an error state per `AppError` kind, an empty state, a page header.
 - **`theme.css`:** neutral default values for every token and the `@theme inline` mapping to Tailwind utilities.
 
 ```tsx
-const columns = defineColumns("invoices.list", (c) => [
+const columns = defineColumns<Invoice>((c) => [
   c.text("number", { label: "Number" }),     // sortable when "number" is one of the method's sort keys
   c.text("clientName", { label: "Client" }),
-  c.money("total", { label: "Total" }),
+  c.money("totalCents", { label: "Total", currency: (row) => row.currency, minorUnits: true }),
 ])
 
-<DataTable method="invoices.list" columns={columns} rowActions={invoiceActions} requeryOn={["invoices.changed"]} />
+const list = useList(api, "invoices.list", { requeryOn: ["invoices.changed"] })
+<DataTable list={list} columns={columns} rowActions={invoiceActions} />
 ```
 
 ### 3. Token names are shadcn/ui's
@@ -119,8 +121,7 @@ one stylesheet:
 
 ```css
 @import "tailwindcss";
-@import "@swimmesberger/elarion-ui/theme.css";
-@source "../node_modules/@swimmesberger/elarion-ui";
+@import "@swimmesberger/elarion-ui/theme.css"; /* it also points Tailwind at the package's components */
 
 :root {
   --primary: oklch(0.55 0.18 250);
@@ -187,7 +188,7 @@ sub-export follows when an application asks for it, as for `@swimmesberger/elari
   visual regressions. The rule of section 7 keeps the surface to what the framework's contracts justify.
 - An application that wants a look the tokens and `className` cannot reach composes its own components from the
   headless hooks. It keeps the behaviour and loses the shared markup.
-- On acceptance, these change with it: `AGENTS.md` ("UI frameworks … belong in consuming repositories" gains an
+- On acceptance, these changed with it: `AGENTS.md` ("UI frameworks … belong in consuming repositories" gains an
   exception for these two packages), `.github/instructions/framework.instructions.md` ("not a UI kit"), ADR-0032's
   non-goals, the package reference, and the frontend pages.
 
@@ -207,11 +208,13 @@ sub-export follows when an application asks for it, as for `@swimmesberger/elari
   in JavaScript, which fights Tailwind CSS and is not the stack the documentation recommends.
 - **React Hook Form instead of TanStack Form.** It is shadcn/ui's default and widely used. TanStack Form validates
   with Standard Schema, which the generated Zod schemas are, and belongs to the same family as the router, the
-  table and the query library the stack already uses. Revisable.
+  table and the query library the stack already uses. Revisable. (The build took neither:
+  [ADR-0148](0148-ui-state-lives-in-the-headless-package.md) keeps the form state in the headless package.)
 
 ## Implementation
 
-Sample-first, as ADR-0032: each step lands in the Billing sample, then in the package.
+Built as [spec 0021](../../specs/0021-ui-packages.md) describes; the Billing sample runs on both packages. The plan
+was sample-first, as ADR-0032:
 
 1. The headless package: list and command state with unit tests, the `/react` hooks on TanStack Query, the shell
    contract.

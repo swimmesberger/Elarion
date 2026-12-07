@@ -1,7 +1,9 @@
 @import "tailwindcss";
+/* The UI packages' tokens: shadcn/ui's names, mapped into Tailwind, with neutral light and dark values. It also
+   tells Tailwind to scan the package's components for their classes. */
+@import "@swimmesberger/elarion-ui/theme.css";
 
-@custom-variant dark (&:is(.dark *));
-
+/* This app's look: its own values for the tokens. They are not in a layer, so they win over the package's. */
 :root {
   --radius: 0.625rem;
   --background: oklch(1 0 0);
@@ -22,37 +24,4 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-}
-
-@theme inline {
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-}
-
-* {
-  border-color: var(--color-border);
-}
-
-body {
-  background-color: var(--color-background);
-  color: var(--color-foreground);
 }

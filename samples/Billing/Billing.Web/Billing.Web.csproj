@@ -27,7 +27,6 @@
     <None Include="tsconfig.json"/>
     <None Include="tsconfig.app.json"/>
     <None Include="tsconfig.node.json"/>
-    <None Include="components.json"/>
     <None Include="src/**/*.ts"/>
     <None Include="src/**/*.tsx"/>
     <None Include="src/**/*.css"/>

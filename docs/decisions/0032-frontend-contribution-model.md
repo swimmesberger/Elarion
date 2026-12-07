@@ -137,6 +137,8 @@ while the core primitives and everything in this ADR up to the slot component st
   Backend owns facts (enablement, grants, flags); frontend owns presentation; the snapshot + vocabulary are the
   bridge.
 - **A UI kit.** The app shell owns the sidebar's look; the framework ships slot mechanics and vocabulary only.
+  (Amended by [ADR-0112](0112-elarion-ships-ui-components.md): Elarion ships UI packages bound to its contracts and
+  the shell contract with the shell's own points; the contributions package itself still ships no components.)
 - **A bespoke router or meta-framework.** Route contribution composes with TanStack Router's generated route tree;
   Elarion adds no routing machinery.
 

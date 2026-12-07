@@ -6,8 +6,8 @@ import {createRoute, lazyRouteComponent} from "@tanstack/react-router"
 import {FilePlus2, ReceiptText} from "lucide-react"
 import {lazy} from "react"
 import {Modules, Permissions} from "@/generated/session-client"
+import {shellNavigation} from "@swimmesberger/elarion-ui-headless/react"
 import {contribute, defineModule} from "@/platform/contributions"
-import {sidebarItems} from "@/platform/points"
 import {redirectUnless, rootRoute} from "@/platform/router"
 import {clientRowActions} from "@/modules/clients"
 
@@ -15,10 +15,10 @@ export const invoicingManifest = defineModule({
   name: Modules.Invoicing,
   when: {module: Modules.Invoicing},
   contributes: [
-    contribute(sidebarItems, [
+    contribute(shellNavigation, [
       {
         id: "invoices",
-        label: "Invoices",
+        label: "billing.nav.invoices",
         icon: ReceiptText,
         to: "/invoices",
         order: 20,

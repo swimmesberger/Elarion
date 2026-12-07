@@ -9,6 +9,20 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **UI packages: `@swimmesberger/elarion-ui-headless` and `@swimmesberger/elarion-ui`** (npm, ADR-0112, ADR-0148,
+  spec 0021). The headless package binds a generated client once (`defineElarionClient`) and holds the state of
+  lists (offset, keyset or no paging; the method's sort keys, levels, presets and size limits), commands (decisions,
+  previews, server field errors, invalidation of the lists a command touches) and forms (client validation against
+  the request schema, required marks from nullability), with React hooks on TanStack Query (`useList`,
+  `useCommand`, `useCommandForm`, `useCanCall`) and the shell contract a module runs in (`ShellProvider`,
+  `useShell`, navigation, capabilities, notifications, confirmation, labels and formatting, transport, error
+  boundary, and the extension points `shellNavigation`, `shellSettingsSections`, `shellDashboardWidgets`,
+  `shellSearchProviders`, `shellQuickActions`); `/tanstack-router` adapts a TanStack router. The styled package
+  ships `theme.css` with shadcn/ui's token names and neutral light and dark values, primitives with shadcn/ui's
+  APIs on Radix, and the bound components: `DataTable`, `CommandForm` and its fields, `ConfirmDialog`,
+  `DecisionDialog`, `PreviewDialog`, `ErrorState`. The application sets the token values and keeps its shell
+  layout. The Billing sample's web app runs on them and no longer carries copied shadcn/ui components. See
+  [UI packages](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages).
 - **Key statements on the SQL tier: `[SqlKey]`, `[SqlVersion]`, `[SqlGenerated]`** (`Elarion.Sql`, ADR-0137, spec
   0010). A `[SqlRecord]` that marks its key gets `Order.ByKey(id)`, typed `Order.Set.*` assignments and generated
   extension methods on `ISqlSession`: `FindAsync`, `DeleteAsync` and a partial `UpdateAsync` by key; for a record
