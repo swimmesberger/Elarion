@@ -1,6 +1,6 @@
 ---
 title: Migrations
-description: One migration plan for both host tiers — SQL scripts, C# code steps and EF Core migrations share one version sequence, one history and one lock, and a module that owns a schema brings its own stream. Startup-applied, roll-forward, PostgreSQL and SQLite providers.
+description: One migration plan for both host tiers — SQL scripts, C# code steps and EF Core migrations share one version sequence, one history and one lock, and a module that owns a schema brings its own stream. Startup-applied, roll-forward, with database commands and a checked-in schema snapshot; PostgreSQL and SQLite providers.
 ---
 
 Elarion applies schema **and data** changes through one **migration plan**
@@ -85,6 +85,14 @@ PostgreSQL provider call also has an `NpgsqlDataSource` overload for hosts that 
 
 Scripts are plain SQL in your database's own dialect — the runner never rewrites them, so write
 PostgreSQL for the PostgreSQL provider and SQLite for the SQLite provider.
+
+One more line gives the application its [database commands](#database-commands) (`dotnet run -- db status`,
+`db snapshot`, `migration add`, …); add it after the registrations and before `Build()`:
+
+```csharp
+if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
+var app = builder.Build();
+```
 
 ## Code steps
 
@@ -450,6 +458,68 @@ if (!validation.IsValid) Report(validation.Errors);          // checksum drift, 
 IReadOnlyList<MigrationStepInfo> pending = await runner.GetPendingAsync(ct);
 ```
 
+## Database commands
+
+The commands live **in the application**, as in Rails, Laravel and Django
+([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)):
+the application is never searched for, and the plan's code steps, EF Core steps and module streams run as they do
+at start. `RunElarionCommandAsync` runs a command when the arguments start with `db` or `migration` and returns its
+exit code; for any other arguments it returns `null` and the application starts as usual. A command builds its own
+service provider from the builder's registrations and starts no hosted service.
+
+| Command | What it does |
+| --- | --- |
+| `db migrate` | Applies every pending step and lists them; what a pipeline runs when the application does not migrate at start (`ApplyOnStartup = false`) |
+| `db status` | Lists pending and invalid steps, checks that the [schema snapshot](#the-schema-snapshot) records every step, and compares the database with it; exit code 1 when anything is pending, invalid, stale or drifted |
+| `db snapshot` | Runs the whole plan on a throwaway database and writes `elarion-sql-schema.json` |
+| `db dump` | Runs the whole plan on a throwaway database and writes a [baseline script](#starting-a-new-database-from-a-baseline-script) of one stream |
+| `db reset` | Drops and creates the configured database, then migrates it; Development only unless `--force` |
+| `migration add <name>` | Writes an empty `Migrations/V{UTC yyyyMMddHHmmss}__{name}.sql` |
+
+Exit codes are 0 for done, 1 for something to act on or a failed step, 2 for a usage error; `db help` lists the
+options. Every option is on the [Commands](/docs/reference/commands) reference page.
+
+```bash
+dotnet run -- migration add AddStatusToOrders   # Migrations/V20261207093000__add_status_to_orders.sql
+# write the script, then:
+dotnet run -- db snapshot                        # commit the script and elarion-sql-schema.json together
+dotnet run -- db status                          # in CI, against the migrated database: non-zero stops the pipeline
+```
+
+### The schema snapshot
+
+`elarion-sql-schema.json` is the checked-in description of the schema the plan produces: every stream with its
+steps and their checksums, every table and view with its columns (type, nullability, default, identity, computed,
+comment, the values a `CHECK … IN (…)` allows), its primary key, its unique keys and the stream that created it,
+and on PostgreSQL every enum type with its labels. It is sorted and written with LF line endings, so a schema
+change reads as a diff in review.
+
+`db snapshot` writes it from the **scripts and a throwaway database**, never from the configured one: it creates a
+database beside it (`elarion_scratch_…` on the same PostgreSQL server, a temporary file on SQLite), runs the whole
+plan there with the application's own registrations, describes the result and drops the database. A developer's
+database with experiments or another branch's steps does not leak into the file. `--database <connection string>`
+migrates an empty database you provide instead, and leaves it in place. The credentials need the right to create a database; on PostgreSQL it is created through the
+`postgres` database and dropped `WITH (FORCE)`. History tables, `__EFMigrationsHistory`, partitions and the objects
+of extensions (TimescaleDB's internals, for example) are left out.
+
+The SQL generator reads the file and checks every `[SqlRecord]` against it at build time, and can write a record's
+properties from it ([SQL mapping](/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build)). `db status`
+checks it at run time; a test can run the same comparison on the services of a migrated host:
+
+```csharp
+var snapshot = await SchemaSnapshot.ReadFileAsync("elarion-sql-schema.json", ct);
+IReadOnlyList<SchemaDifference> drift = await SchemaDrift.CheckAsync(app.Services, snapshot, ct);
+```
+
+Things to know:
+
+- **Write it after every script.** A script not recorded in the snapshot with its checksum makes it stale: the
+  build warns (`ELSQL027`) and stops checking records, and `db status` fails.
+- **A merge conflict** in the file is resolved by taking either side and running `db snapshot` again.
+- **One file for the application.** Module and store streams are in it too; each table names its stream.
+- **A library of records** whose application holds the snapshot points `ElarionSqlSchemaSnapshot` at that file
+  ([Configuration](/docs/reference/configuration#sql-schema-snapshot-msbuild)).
+
 ## Starting a new database from a baseline script
 
 A new database runs every step since the first: every test database, every developer's database, every new
@@ -463,8 +533,18 @@ tenant. A **baseline script** replaces that history with one file
 - with several baseline scripts, only the one with the highest version runs.
 
 Give it the version of the last step it holds: `B20261201120000__baseline.sql` is the state after the step
-`20261201120000`. Write it with the database's own tool, from a database the plan migrated, and add the output
-**unchanged**:
+`20261201120000`. `db dump` writes it: it runs the whole plan on a throwaway database, dumps the application's
+stream (or `--stream <name>`) with the database's own tool and writes `Migrations/B{newest version}__baseline.sql`;
+embed it **unchanged**. On PostgreSQL it runs `pg_dump`, which must be on the `PATH` (`--tool "<command line>"` runs
+another, for example inside a container); the connection reaches it through the `PG*` environment variables. On
+SQLite it dumps in process.
+
+```bash
+dotnet run -- db dump                       # the application's stream
+dotnet run -- db dump --stream Contacts     # a module's stream
+```
+
+By hand, from a database the plan migrated, the same dump is:
 
 ```bash
 # PostgreSQL: the whole database, without the two history tables
@@ -511,8 +591,8 @@ Things to know:
 An application that runs its EF Core migrations through the plan can stop, without touching a deployed database
 and without converting a migration:
 
-1. Write a baseline script with the version of the **last EF migration**, from a database the plan migrated
-   (`B20260901000300__baseline.sql` after `20260901000300_RequireSlug`).
+1. Write a baseline script with the version of the **last EF migration**, with `db dump` or from a database the
+   plan migrated (`B20260901000300__baseline.sql` after `20260901000300_RequireSlug`).
 2. Remove `AddEntityFrameworkMigrations<TContext>()` from `AddElarionMigrations`, and with it the migrations and
    the model snapshot if nothing else needs them.
 3. Write every later schema change as a SQL script with a later version.

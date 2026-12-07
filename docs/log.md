@@ -4,6 +4,7 @@
 
 * **Creation**: [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md) — [Transaction] replaces [TransactionIsolation], every command's transaction has a five-second lock timeout by default, and a transaction aborted by a serialization failure or a deadlock runs again (three runs); [Concurrency control](concurrency.md) marks step 3 built and answers two open questions; the [glossary](../GLOSSARY.md) gained *repeated run* and *lock timeout*.
 * **Update**: slice G part 2 built — every remaining framework store (audit trail, settings, blobs, actor snapshots, role leases, app passwords, device identity, resource grants, Web Push, WebDAV) is written once against the SQL session; [ADR-0145](decisions/0145-framework-stores-are-written-once-against-the-sql-session.md) gains *Decided in part 2*, [Next generation](next-gen.md) marks slice G built
+* **Update**: the schema snapshot, the drift check, records from the schema and the database commands are built: [ADR-0150](decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md) decides that the commands live in the application, [The SQL tier as the main path](sql-tier.md) marks step 3 built and answers where the commands live, and the glossary gains schema snapshot, drift check, record from the schema, database commands and throwaway database
 
 ## 2026-12-06
 

@@ -1,0 +1,136 @@
+---
+title: Commands
+description: The database commands an application runs with dotnet run -- (db migrate, db status, db snapshot, db dump, db reset, migration add), their options and their exit codes.
+---
+
+The database commands run inside the application
+([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)).
+`Elarion.Migrations` provides them; the host enables them with one line after its registrations and before it
+builds:
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("Default")!);
+builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly));
+// … the rest of the registrations
+
+if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
+
+var app = builder.Build();
+// …
+await app.RunAsync();
+return 0;
+```
+
+`RunElarionCommandAsync(this IHostApplicationBuilder, string[] args, CancellationToken)` runs a command when the
+arguments start with `db` or `migration` and returns its exit code; for any other arguments it returns `null`. A
+command builds its own service provider from a copy of the builder's registrations and starts no hosted service,
+so `ApplyOnStartup` does not matter to it. Output goes to standard output. Run a command with
+`dotnet run -- <command>`, or with the published executable: `./MyApp db status`.
+
+The commands need a provider that brings the database tools: `AddElarionPostgreSql` or `AddElarionSqlite`. Paths
+without an option are relative to the content root (the project directory under `dotnet run`).
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Done; for `db status`, nothing pending, the snapshot current and the database matching it |
+| `1` | Something to act on (a pending or invalid step, a stale snapshot, drift), a failed step, or a refused command |
+| `2` | A usage error: an unknown command, an unknown option, a missing argument |
+
+## db migrate
+
+Applies every pending step of the migration plan, every stream in order, and lists what it recorded. The same run
+as at start, under the same lock; use it in a pipeline with `ApplyOnStartup = false`.
+
+```bash
+dotnet run -- db migrate
+```
+
+## db status
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--snapshot <file>` | `elarion-sql-schema.json` | The schema snapshot to compare with |
+
+Lists, in this order:
+
+1. every invalid step (`invalid`) and every pending step (`pending`) of every stream;
+2. every planned step the snapshot does not record with its checksum (`stale`), with the advice to run
+   `db snapshot`;
+3. once nothing is pending, every difference between the configured database and the snapshot (`drift`): a missing
+   or extra table or column, another type, nullability, key, identity or allowed values, a missing enum label.
+
+Exit code 1 when any line is printed. Without a snapshot file the comparison is skipped and said so.
+
+## db snapshot
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--output <file>` | `elarion-sql-schema.json` | Where to write the snapshot |
+| `--database <connection string>` | a new throwaway database | An empty database to migrate instead, for example one a pipeline provides; it is neither created nor dropped |
+
+Creates a throwaway database, runs the whole plan there with the application's registrations (scripts, code steps,
+EF Core steps, every stream), describes it, writes the [schema snapshot](/docs/capabilities/migrations#the-schema-snapshot)
+and drops the database. The configured database is not touched.
+
+- **PostgreSQL**: `CREATE DATABASE elarion_scratch_<random>` through the `postgres` database on the configured
+  server, with the configured credentials; dropped `WITH (FORCE)` afterwards.
+- **SQLite**: a file in the temporary folder, deleted afterwards.
+
+## db dump
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--stream <name>` | the application's stream | The stream to dump (a module's or a store's stream by its name) |
+| `--version <version>` | the stream's newest versioned step | The version the baseline script stands for |
+| `--output <dir or file>` | `Migrations/` | A directory for `B{version}__baseline.sql`, or a `.sql` file name |
+| `--database <connection string>` | a new throwaway database | As for `db snapshot` |
+| `--tool "<command line>"` | `pg_dump` | PostgreSQL only: the dump program and its leading arguments, for example `"docker exec -e PGUSER -e PGPASSWORD -e PGDATABASE db pg_dump"` |
+
+Migrates a throwaway database like `db snapshot` and writes a
+[baseline script](/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script) of one stream: its
+schema, or its tables when it shares the application's schema, without the history tables and the tables of other
+streams. Embed the file unchanged.
+
+- **PostgreSQL**: runs `pg_dump --schema-only --no-owner --no-privileges` with the connection in `PGHOST`, `PGPORT`,
+  `PGUSER`, `PGPASSWORD` and `PGDATABASE`, never on the command line. The `pg_dump` must be able to dump the server's
+  version; `--tool` runs one inside the database's container.
+- **SQLite**: written in process from `sqlite_schema`; `--tool` is refused.
+
+## db reset
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--force` | off | Reset outside the Development environment |
+
+Drops and creates the configured database (deletes the SQLite file with its `-wal`, `-shm` and `-journal` files),
+then migrates it like `db migrate`. Refused with exit code 1 outside the Development environment unless `--force`
+is given. No data is loaded; a seed command does not exist yet.
+
+## migration add
+
+```bash
+dotnet run -- migration add AddStatusToOrders
+# Wrote Migrations/V20261207093000__add_status_to_orders.sql.
+```
+
+| Argument or option | Default | Meaning |
+| --- | --- | --- |
+| `<name>` | required | The script's description, in any case or with spaces; written in snake case |
+| `--output <dir>` | `Migrations/` | The directory of the script |
+
+Writes an empty versioned script `V{yyyyMMddHHmmss}__{name}.sql`, the version being the current time in UTC, with
+one comment line. Refuses to overwrite an existing file. The script is picked up when the project embeds
+`Migrations/**/*.sql`.
+
+## In a pipeline
+
+```bash
+dotnet run -- db migrate          # when the application does not migrate at start
+dotnet run -- db status           # stops the pipeline on a pending step, a stale snapshot or drift
+```
+
+A test can run the drift comparison of `db status` on the services of a migrated host with
+`SchemaDrift.CheckAsync(services, await SchemaSnapshot.ReadFileAsync(path))`.

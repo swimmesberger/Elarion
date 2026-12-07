@@ -23,7 +23,8 @@ included), generated mappers, ~120–160 ms start to first response — is
 The core property: **if it builds, it maps**. A `[SqlRecord]` type gets an explicit generated mapper;
 a type without one has no mapper to call. There is no reflection twin to fall back to — an unmapped
 type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL020`), never a
-runtime surprise.
+runtime surprise. With a [schema snapshot](#the-schema-snapshot-in-the-build) in the project, so is a record that
+does not match its table (`ELSQL021`–`ELSQL026`).
 
 ## Quick start
 
@@ -512,6 +513,83 @@ give the assignments as a collection: `db.UpdateAsync(Order.ByKey(id), [Order.Se
 
 The generated members reserve two more names on every record, `ByKey` and `Set` (`ELSQL011`).
 
+## The schema snapshot in the build
+
+A table is described in a migration script and again in its record. The
+[schema snapshot](/docs/capabilities/migrations#the-schema-snapshot), `elarion-sql-schema.json`, is what connects
+the two
+([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)):
+`dotnet run -- db snapshot` writes it from the scripts, and `Elarion.Sql` hands it to the generator together with
+the embedded migration scripts. Nothing to configure when the file sits next to the project file; a project
+without it is not checked.
+
+The workflow for a new column: write the script, run `db snapshot`, commit both, then use the column in a record.
+
+### The drift check
+
+Every `[SqlRecord]` whose table is in the snapshot is compared with it when the project builds. Each mismatch is a
+compile error at the property:
+
+| Mismatch | Diagnostic |
+| --- | --- |
+| The record names a table (or has a key) the snapshot does not have | `ELSQL021` |
+| A property maps a column the table does not have | `ELSQL022` |
+| The column's type does not hold the property's type (`int` over `text`, an enum by name over an `integer`) | `ELSQL023` |
+| A non-null property over a nullable column, or a nullable property over a `NOT NULL` column the database does not fill | `ELSQL024` |
+| The key is neither the primary key nor a unique key of the table | `ELSQL025` |
+| An enum stored by name has names the column's `CHECK … IN (…)` or its PostgreSQL enum type refuses, or the column allows a value the enum cannot read | `ELSQL026` |
+
+Types are compared by what the column holds: on PostgreSQL a `long` fits `bigint`, a `string` fits `text`,
+`varchar` and `citext`, a `[SqlJson]` value fits `jsonb`, `json` or `text`; on SQLite the declared type's affinity
+decides. A column with `[SqlColumn(TypeName = "…")]` must have that type, and an enum stored by name over a
+PostgreSQL enum type needs it, because the statements bind text otherwise. A record over a view is checked for
+columns and types only; a view's columns carry no nullability and no key. A projection that names no table
+(`[SqlRecord]` on the row of an aggregate query) is not checked.
+
+The generator also compares the embedded migration scripts with the steps the snapshot was written from. A script
+added or changed since (its name and checksum are not in the file) makes the snapshot **stale**: the warning
+`ELSQL027` is reported once and nothing is checked until `db snapshot` runs again. An unreadable file, such as one
+with merge conflict markers, is the warning `ELSQL028`. Both stay warnings under `TreatWarningsAsErrors`, because
+`db snapshot` needs the build; `db status` fails on a stale snapshot, so the pipeline stops instead.
+
+### Records from the schema
+
+A record can take its properties from its table:
+
+```csharp
+/// <summary>A device waiting for provisioning.</summary>
+[SqlRecord("device_provisioning", FromSchema = true)]
+public sealed partial record ProvisioningRow;
+```
+
+The generator writes one `init` property per column into the record's partial half:
+
+- named in PascalCase (`queued_at` → `QueuedAt`), documented by the column's comment;
+- typed by the column (`text` → `string`, `timestamptz` → `DateTimeOffset`, `integer[]` → `int[]` under the Npgsql
+  provider), nullable when the column is;
+- `required` when the column is `NOT NULL` and the database does not fill it.
+
+The primary key becomes the key (with [`ByKey`, `Set` and the key statements](#rows-by-key)), identity and computed
+columns are `[SqlGenerated]`, and a non-null `int` or `bigint` column named `version` is the version. On SQLite an
+`INTEGER PRIMARY KEY` is the row id, a key the database generates.
+
+A property the record declares is not generated; it is checked like any other. That is where a converted type, an
+enum, a different name, a JSON column or logic goes:
+
+```csharp
+[SqlRecord("orders", FromSchema = true, Omit = ["legacy_code"])]
+public sealed partial record Order {
+    public required OrderStatus Status { get; init; }       // an enum stored by name, checked against the column
+    [SqlJson] public required OrderNote Note { get; init; } // jsonb is never generated: its type is yours
+}
+```
+
+`Omit` leaves a column out, for the release of a rolling deployment in which the column still exists and is no
+longer used. A column the generator cannot map (`jsonb`, a PostgreSQL enum type, a type without a CLR
+counterpart) or whose property name collides with a member is `ELSQL029`: declare that property. A record from the
+schema whose table is not yet in the snapshot builds with the warning `ELSQL030` and only the properties it
+declares, so that the build `db snapshot` needs succeeds; a current snapshot that lacks the table is `ELSQL021`.
+
 ## Transactions (unit of work)
 
 Because a handler injects `ISqlSession` — one connection pinned for the request scope — several
@@ -683,7 +761,6 @@ generation — SQL stays hand-written; the generated constants (columns and the 
 `Insert`/`Select` statements) remove the boilerplate, not the SQL. The one predicate the generator writes is a
 record's key, with its version ([Rows by key](#rows-by-key)); a statement with any other predicate, a join, an
 ordering, a set-based update or a load of several rows by their keys stays hand-written. No
-query-builder DSL (rejected as LINQ-to-SQL-by-another-name, ADR-0058). The planned follow-up is the
-**schema-derived metamodel and drift verification**: a design-time tool introspects a real PostgreSQL
-brought to schema by any means and writes a committed `elarion-sql-schema.json`; the generator then
-validates every `[SqlRecord]` against the actual schema at build time.
+query-builder DSL (rejected as LINQ-to-SQL-by-another-name, ADR-0058). The schema is checked, not generated
+from records: the [schema snapshot](#the-schema-snapshot-in-the-build) follows the migration scripts, never the
+other way round, and no migration is drafted from a record.

@@ -454,6 +454,15 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   the statements. Carry the version a screen showed in the command and pass it to `FindAsync(key, version, ct)`. A
   record without a version has `OverwriteAsync`/`UpsertAsync`, not `UpdateAsync(row)`. Other predicates, joins and
   set-based updates stay interpolated SQL.
+- **The migration script is the schema's truth; the snapshot follows it.** The host calls
+  `if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;` before `Build()`. A schema
+  change is `dotnet run -- migration add <Name>`, the SQL, then `dotnet run -- db snapshot`, and the script and
+  `elarion-sql-schema.json` are committed together; only then does a record use the new column. Never edit the
+  snapshot by hand or write it from your own database. A `[SqlRecord]` that only mirrors a table is
+  `[SqlRecord("t", FromSchema = true)] public sealed partial record T;`; declare a property only to change its type
+  (an enum, a converter, `[SqlJson]` for `jsonb`) or its name. An `ELSQL021`–`ELSQL026` error is drift: fix the
+  record or write a script, never suppress it. `ELSQL027` means the snapshot is stale: run `db snapshot`. CI runs
+  `db status` against the migrated database.
 - **References between records stay in the database.** Modules share one schema, so data owned by one module (notes,
   files) keeps a real foreign key to another module's record and is removed by `ON DELETE CASCADE`. For data attached to
   several kinds of records, use an exclusive arc (one nullable FK per kind plus `CHECK (num_nonnulls(...) = 1)`) or a
@@ -503,7 +512,8 @@ High-value pages (paths under `/docs/`, same layout in the repo's `docs/`):
 | REST / JSON-RPC / MCP / OpenAPI | `capabilities/transports/` |
 | Validation / authorization | `concepts/validation`, `concepts/authorization`, `concepts/resource-authorization` |
 | EF, transactions, pagination, rules in queries | `capabilities/entity-framework`, `concepts/persistence-and-transactions`, `capabilities/pagination`, `concepts/rules` |
-| SQL tier (AOT row mapping, rows by key) | `capabilities/sql-mapping` |
+| SQL tier (AOT row mapping, rows by key, the drift check, records from the schema) | `capabilities/sql-mapping` |
+| Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |
 | Bulk insert (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |
 | Events, outbox, idempotency | `capabilities/events/`, `concepts/idempotency` |
@@ -527,7 +537,8 @@ High-value pages (paths under `/docs/`, same layout in the repo's `docs/`):
   that's an `[Actor]`;
 - FluentValidation just appeared in a `.csproj`;
 - a handler carries `[Authorize]` instead of `[RequirePermission]`;
-- a `try/catch` returns an error DTO instead of a failed `Result<T>`.
+- a `try/catch` returns an error DTO instead of a failed `Result<T>`;
+- a migration script is committed without `elarion-sql-schema.json`, or a migration file is named by hand.
 
 Each of these has a framework-intended counterpart described above — use it, and check the docs
 page from the table when the exact signature matters.

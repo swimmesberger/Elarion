@@ -929,6 +929,11 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `tableName` | `string?` (ctor) | `null` | The table name, or `null` for the snake_case of the type name. |
+| `FromSchema` | `bool` | `false` | A record from the schema: the generator writes an `init` property for every column of the table in the [schema snapshot](/docs/capabilities/sql-mapping#records-from-the-schema) that the record does not declare, and takes the key, the generated columns and the version from the table. The record must be `partial`. A column it cannot generate is `ELSQL029`; without a snapshot, `ELSQL030` (a warning). |
+| `Omit` | `string[]?` | `null` | Columns a record from the schema leaves out, by column name. |
+
+With a schema snapshot in the project every record whose table is in it is checked against it at build time
+(`ELSQL021`–`ELSQL026`).
 
 ### `[SqlColumn]`
 

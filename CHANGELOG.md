@@ -23,6 +23,33 @@ minor releases may include breaking changes.
   `DecisionDialog`, `PreviewDialog`, `ErrorState`. The application sets the token values and keeps its shell
   layout. The Billing sample's web app runs on them and no longer carries copied shadcn/ui components. See
   [UI packages](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages).
+- **Database commands in the application** (`Elarion.Migrations`, ADR-0150, spec 0023). A host that calls
+  `if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;` before `Build()` answers
+  `dotnet run -- db migrate`, `db status` (exit code 1 when a step is pending or invalid, the schema snapshot is
+  stale, or the database differs from it), `db snapshot`, `db dump` (a baseline script of one stream, through
+  `pg_dump` on PostgreSQL), `db reset` (Development only unless `--force`) and `migration add <name>` (an empty
+  `V{UTC timestamp}__{name}.sql`). A command builds its own service provider from the builder's registrations and
+  starts no hosted service. `AddElarionPostgreSql` and `AddElarionSqlite` register the provider's
+  `IMigrationDatabaseTools`; `IMigrationRunner.DescribePlan()` lists the streams and steps of the plan. See
+  [Commands](https://elarion.wimmesberger.dev/docs/reference/commands).
+- **The schema snapshot, `elarion-sql-schema.json`** (`Elarion.Migrations`, ADR-0150, spec 0023). `db snapshot`
+  runs the whole plan, code steps, EF Core steps and every stream included, on a throwaway database and writes every
+  table and view with its columns, keys, comments and allowed values, PostgreSQL enum types, and the steps it was
+  written from, sorted, for review. `SchemaDrift.CheckAsync(services, snapshot)` compares a live database with it.
+  See [The schema snapshot](https://elarion.wimmesberger.dev/docs/capabilities/migrations#the-schema-snapshot).
+- **The drift check and records from the schema** (`Elarion.Sql`, ADR-0150, spec 0023). With a snapshot in the
+  project, the generator checks every `[SqlRecord]` against its table at build time: columns, types (by a
+  compatibility table on PostgreSQL, by affinity on SQLite), nullability, the key (the primary key or a unique key)
+  and the names of enums stored by name against the column's `CHECK` values or enum labels. A partial record with
+  `[SqlRecord("t", FromSchema = true)]` gets an `init` property per column it does not declare (`Omit` leaves
+  columns out), with the key, generated columns and version taken from the table. `Elarion.Sql` ships a
+  `buildTransitive` file that hands the snapshot (`ElarionSqlSchemaSnapshot`) and the embedded migration scripts to
+  the generator. See
+  [The schema snapshot in the build](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build).
+- **`ELSQL021`–`ELSQL030`** (`Elarion.Sql`): a table, column, type, nullability, key or enum names that do not match
+  the snapshot (`ELSQL021`–`ELSQL026`, Error), a snapshot older than the scripts (`ELSQL027`, Warning) or unreadable
+  (`ELSQL028`, Warning), a column a record from the schema cannot generate (`ELSQL029`, Error), and a record from the
+  schema waiting for its snapshot (`ELSQL030`, Warning). The warnings stay warnings under `TreatWarningsAsErrors`.
 - **Mapped types on the SQL tier** (`Elarion.Sql`, ADR-0144, spec 0017). A `[SqlRecord]` maps strongly typed ids
   and value objects of one value through a converter, `ISqlConverter<TValue, TProvider>` with static `ToProvider` and
   `FromProvider`, declared on the property (`[SqlConverter(typeof(…))]`), once for the assembly
@@ -607,6 +634,11 @@ minor releases may include breaking changes.
   no longer declared by a list; see the pipeline entry under Changed.
 - **BREAKING: `[TransactionIsolation]` (`TransactionIsolationAttribute`)** (ADR-0147). Use `[Transaction(level)]`;
   see the `[Transaction]` entry under Changed.
+
+### Fixed
+- **EF Core migrations on the SQL session are discovered** (`Elarion.Migrations.EntityFrameworkCore`): the plan
+  disposes the scope it discovers a context's migrations in asynchronously, so a context registered with
+  `AddElarionDbContext`, which lives on the SQL session, no longer fails discovery.
 
 ## [0.5.1] - 2026-12-03
 

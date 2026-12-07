@@ -631,6 +631,37 @@ skipped; a database with history never runs it (ADR-0139). Not `BaselineAsync`, 
 schema as being at a version and creates nothing.
 _Avoid_: squashed migration, schema file, initial migration
 
+**Schema snapshot**:
+The committed file `elarion-sql-schema.json` that describes the schema the migration plan produces: tables and views
+with their columns and keys, enum types, and the steps it was written from. `db snapshot` writes it by running the
+whole plan on a throwaway database; the SQL generator reads it. It is **stale** when the project holds a migration
+script it does not record (ADR-0150).
+_Avoid_: schema dump (that is the baseline script `db dump` writes), model snapshot (EF Core's), metamodel, schema file
+
+**Drift check**:
+The comparison of SQL records, or of a live database, with the schema snapshot: at build time every record's
+columns, types, nullability, key and enum names (`ELSQL021`–`ELSQL026`), at run time the database's tables in
+`db status` and `SchemaDrift.CheckAsync`. A stale snapshot switches the build's drift check off.
+_Avoid_: schema validation, schema verification, migration validation (which checks the plan's checksums)
+
+**Record from the schema**:
+A SQL record declared with `FromSchema = true` whose properties the generator writes from its table in the schema
+snapshot, together with its key, generated columns and version; a property the record declares itself is not
+written and is checked instead.
+_Avoid_: generated entity, scaffolded record, schema-first model, reverse-engineered record
+
+**Database commands**:
+The commands an application answers with `dotnet run --` once its host calls `RunElarionCommandAsync`: `db migrate`,
+`db status`, `db snapshot`, `db dump`, `db reset` and `migration add`. They live in the application, not in a tool
+outside it (ADR-0150).
+_Avoid_: CLI tool, dotnet tool, migration tool, design-time tool
+
+**Throwaway database**:
+The database `db snapshot` and `db dump` create beside the configured one, migrate with the whole plan, describe and
+drop, so that a developer's own database never leaks into the schema snapshot or a baseline script. The provider's
+API calls it the scratch database (`IMigrationDatabaseTools.CreateScratchDatabaseAsync`).
+_Avoid_: shadow database, temporary schema, test database
+
 **Rule**:
 A domain derivation or condition written once as an expression (`Rule<TInput, TResult>`): invoked inside a
 query, where `Expand()` inlines it for the provider to translate, and run in memory, compiled. Business rules
