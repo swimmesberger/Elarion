@@ -285,6 +285,7 @@ public static class SqlArchiveStatements {
         await using (command.ConfigureAwait(false)) {
             if (transaction is not null) command.Transaction = transaction;
             prepare(command, state, step);
+            SqlCommandListeners.Notify(command);
             return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
