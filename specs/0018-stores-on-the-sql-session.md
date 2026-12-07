@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Spec 0018: stores on the SQL session"
-description: "Every framework store works in a host with EF Core and in a host without it, from one implementation on the SQL session, and brings its tables as a migration stream of its own; the EF Core store packages go. Part 1, the outbox, idempotency with the event inbox, and the scheduling claims, is built; auditing, settings, blobs, actor snapshots, role leases and the other batteries' stores remain."
+description: "Every framework store works in a host with EF Core and in a host without it, from one implementation on the SQL session, and brings its tables as a migration stream of its own; the EF Core store packages go. Built: part 1 (the outbox, idempotency with the event inbox, the scheduling claims) and part 2 (the audit trail, settings, blobs, actor snapshots, role leases and the other batteries' stores)."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T20:00:00Z }
 status: stable
 ---
@@ -14,9 +14,12 @@ session as the unit of work ([spec 0015](0015-sql-session-unit-of-work.md)) and 
 ([spec 0016](0016-module-migrations.md)). Why it is shaped this way, and what was rejected, is in
 [ADR-0145](../docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md).
 
-**State.** Part 1 is built: the transactional outbox, idempotency with the event inbox, and the scheduling claims
-(FR-001 to FR-012 for these three stores). Part 2 remains: the audit trail, settings, blobs, actor snapshots, role
-leases and the stores of the other batteries, each with its own change under this spec.
+**State.** Built. Part 1: the transactional outbox, idempotency with the event inbox, and the scheduling claims
+(FR-001 to FR-012). Part 2 (FR-013): the audit trail, settings, the PostgreSQL blob and staged-upload stores, actor
+snapshots, role leases, app passwords, device identity, resource grants, Web Push and the WebDAV collection store, one
+change each. What stays in EF Core packages is EF Core's own: the `DbContext` generator, change capture for
+`[Audited]` entities, query filters and paging over `IQueryable`, EF migrations as steps of the plan, Identity's model,
+and the read mapping of the grants table for the `[ResourceFilter] Shared` rule.
 
 ## Intent
 
@@ -104,7 +107,7 @@ outbox, idempotency and the scheduling claims.
   `AddElarionSqlMappers` call ambiguous.
 - **FR-012**: The outbox MUST NOT use reflection, so a NativeAOT host publishes it without warnings.
 - **FR-013**: The audit trail, settings, blobs, actor snapshots, role leases and the other batteries' stores MUST
-  follow FR-001 to FR-006 when they move. [Part 2, not built yet.]
+  follow FR-001 to FR-006 when they move. [Built in part 2.]
 
 ## Success criteria
 
@@ -115,7 +118,8 @@ outbox, idempotency and the scheduling claims.
 
 ## Out of scope
 
-- Stores on SQLite, SQL Server or another database: the moved stores keep their tables on PostgreSQL.
+- Stores on SQLite, SQL Server or another database: the moved stores keep their tables on PostgreSQL, except
+  settings and Web Push, which ran on SQLite before they moved and keep running there.
 - A schema of its own for a store, or a configurable table name.
 - Moving a store's table out of the application's schema.
 - Leased work as a primitive for applications' own queue tables; it stays as it is.

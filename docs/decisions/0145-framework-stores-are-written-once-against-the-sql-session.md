@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0145: Framework stores are written once against the SQL session"
-description: "A framework store is implemented once, on ISqlSession with generated row mappers, and works unchanged in a host with EF Core contexts and in a host without EF Core; its table is a step of a migration stream the package ships. First the outbox, idempotency and scheduling claims, on PostgreSQL; their EF Core packages, attributes and model-builder calls are removed."
+description: "A framework store is implemented once, on ISqlSession with generated row mappers, and works unchanged in a host with EF Core contexts and in a host without EF Core; its table is a step of a migration stream the package ships. First the outbox, idempotency and scheduling claims, then every other store (audit trail, settings, blobs, actor snapshots, role leases, app passwords, device identity, resource grants, Web Push, WebDAV); their EF Core packages, attributes and model-builder calls are removed."
 status: stable
 ---
 # ADR-0145: Framework stores are written once against the SQL session
@@ -10,7 +10,9 @@ status: stable
 - Date: 2026-12-06
 - Supersedes, for the outbox, idempotency and scheduling claims: the EF Core store of
   [ADR-0022](0022-inbox-idempotent-event-consumers.md) and [ADR-0025](0025-distributed-scheduler-coordination.md), and the outbox's
-  place in the `DbContext` model
+  place in the `DbContext` model; in part 2 (2026-12-07), the EF Core store of every other battery, the audit trail's
+  EF sink of [ADR-0045](0045-handler-action-audit-trail.md), and in practice the blob store's EF connection handling
+  of [ADR-0041](0041-blob-streaming-connections-clone-the-context-connection.md)
 - Related: [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md) (the session every store writes on),
   [ADR-0143](0143-module-migration-streams.md) (the stream each store ships),
   [ADR-0058](0058-aot-sql-row-mapping.md) and [ADR-0137](0137-the-sql-tier-generates-the-statements-by-key.md) (the
@@ -96,6 +98,43 @@ packages, their attributes and their model-builder calls are removed.**
    `EventContextExtensions.AsTyped<TEvent>` where it used to cast. The outbox is AOT-compatible, and the NativeAOT
    sample publishes it without a warning.
 
+## Decided in part 2
+
+Part 2 moved the remaining stores with the same shape. These choices were new:
+
+1. **Two stores keep SQLite.** Settings and Web Push had SQLite tests before they moved, so their packages are
+   `Elarion.Settings.Sql` and `Elarion.WebPush.Sql`, with one set of statements per provider chosen by
+   `StoreDatabase.PostgreSqlOrSqlite`; every other store stays on PostgreSQL. A create is
+   `INSERT … ON CONFLICT DO NOTHING`, which both providers understand.
+2. **A store that is not part of a request opens sessions of its own.** The role leases, the actor snapshots, app
+   passwords, device identity and the VAPID key store are singletons or are used outside a request, so each opens a
+   session per operation (`ISqlDatabase.OpenSessionAsync`) and never joins a request's transaction. The request stores
+   (resource grants, settings, push subscriptions, WebDAV, the blob stores, the audit trail) are scoped and write on the
+   scope's session.
+3. **What used to hang on an EF Core interceptor is a session participant.** The settings change notification is
+   deferred while a transaction is open, announced after the commit, dropped on rollback and truncated on a rollback
+   to an earlier savepoint. The audit trail learns that its success record became durable the same way.
+4. **The audit trail flushes the session before it builds a record.** Change capture for `[Audited]` entities stays an
+   EF Core interceptor in `Elarion.Auditing.EntityFrameworkCore` (it reads the change tracker); the trail moves to
+   `Elarion.Auditing.PostgreSql`. Because the record is built before the commit's own flush, the trail calls the new
+   `ISqlSessionEnlistment.FlushAsync`, which asks every participant to write back, so a context saves the changes a
+   handler left for the commit and capture contributes them. The registration was renamed to
+   `AddElarionAuditChangeCapture<TDbContext>()` so that a host still calling the old one fails to compile instead of
+   silently losing its trail. The trail never reads its table; an application's audit screen reads it with a
+   statement or an entity of its own, and the framework maps nothing for it.
+5. **The grants keep a read mapping.** The `[ResourceFilter] Shared` rule composes the grants table into an EF Core
+   query, so `ApplyElarionResourceGrants()` stays: parameterless, the fixed table, excluded from EF migrations,
+   registered with `AddElarionResourceGrantFilters<TDbContext>()`. The writes and the point check are the store's.
+6. **Blob writes outside a unit of work begin one.** A save or a staged-upload completion needs its metadata and its
+   content in one transaction, so outside a unit of work it begins one through the scope's `IUnitOfWork`; a commit or
+   a delete takes effect at once. Streaming reads open a connection from the session's data source, so a long read
+   does not hold the request's connection.
+7. **Actor snapshots have no `[SqlVersion]`.** Their version is random and unique per lineage, which already guards
+   against an ABA overwrite; a counter would add nothing.
+8. **The takeover relies on the removed mapping's default names.** Each version 1 creates the table, its key and its
+   indexes under the names EF Core gave them by default (`PK_…`, `IX_…`, or the mapping's explicit index names), so
+   `IF NOT EXISTS` finds what an EF migration created and adds no second copy.
+
 ## Consequences
 
 - An EF-free host has a durable outbox, a durable inbox and idempotency, and cluster-wide scheduling. An EF host
@@ -105,14 +144,17 @@ packages, their attributes and their model-builder calls are removed.**
   store tables from that migration, and the store's stream takes the tables over at the next start.
 - The outbox no longer needs `SaveChanges` after a publish: the row is written when the event is published, in the
   unit of work's transaction. Published outside a transaction, it is written at once.
-- The stores are PostgreSQL-only. An application on SQLite or SQL Server that wired the outbox through EF Core has
-  no outbox until a store for its database exists; that application was outside the tier ADR-0025 targets, and its
-  claim did not run on SQLite.
+- The stores are PostgreSQL-only, except settings and Web Push. An application on SQLite or SQL Server that wired
+  the outbox through EF Core has no outbox until a store for its database exists; that application was outside the
+  tier ADR-0025 targets, and its claim did not run on SQLite.
 - A store's table is in the connection's schema, not in a schema of its own, and its history beside it; a
   database holds one history table per store stream plus the application's.
-- The rest of slice G keeps this shape: auditing and settings next, then blobs, actor snapshots, role leases and the
-  other batteries' stores, each removing its EF package. Leased work (`Elarion.EntityFrameworkCore.LeasedWork`)
-  stays for the stores that still use it and for applications' own queue tables.
+- Part 2 moved every other store the same way, each removing its EF package or generator. What stays on EF Core is
+  EF Core's own: the `DbContext` generator, change capture, query filters and paging over `IQueryable`, EF migrations
+  as plan steps, Identity's model and the grants' read mapping. Leased work (`Elarion.EntityFrameworkCore.LeasedWork`)
+  stays for applications' own queue tables.
+- The application's `DbContext` maps no framework table except Identity's. An audit screen, which used to query the
+  mapped `AuditLogEntry`, reads `elarion_audit_log` with its own statement or entity.
 
 ## Rejected alternatives
 

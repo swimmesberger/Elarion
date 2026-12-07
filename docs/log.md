@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-07
+
+* **Update**: slice G part 2 built — every remaining framework store (audit trail, settings, blobs, actor snapshots, role leases, app passwords, device identity, resource grants, Web Push, WebDAV) is written once against the SQL session; [ADR-0145](decisions/0145-framework-stores-are-written-once-against-the-sql-session.md) gains *Decided in part 2*, [Next generation](next-gen.md) marks slice G built
+
 ## 2026-12-06
 
 * **Decision**: accepted [ADR-0112](decisions/0112-elarion-ships-ui-components.md), amended where the build settled it, and recorded [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md): the headless package holds list, selection and form state without TanStack Table or TanStack Form, a generated client is bound once with defineElarionClient, bound components take a hook's handle, the shell's points have elarion.shell ids; [spec 0021](../specs/0021-ui-packages.md) and its plan, built. Step 6 of [Packaged modules](packaged-modules.md) is built (sections 12 and 13), the published page [UI packages](concepts/frontend-modules/ui-packages.mdx) is new, ADR-0032's no-UI-kit non-goal is amended, and GLOSSARY.md gains *Headless state* and *Design token* while *Bound component* and *Shell contract* are current

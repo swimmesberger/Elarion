@@ -302,10 +302,14 @@ Each is revisable and becomes an ADR when its slice begins. The slice that carri
     Their tables are steps of the one migration plan that the package ships, not part of an EF model. The
     `*.EntityFrameworkCore` store packages and the `modelBuilder.UseElarion…()` calls go. What stays in EF
     packages is what is about EF itself: the `DbContext` generator, change capture for `[Audited]` entities,
-    query filters and paging over `IQueryable`, and running EF migrations as steps of the plan. Today 22
-    packages reference EF Core, three of them named `.PostgreSql`, and only the two SQL providers build on
-    `Elarion.Sql`, so an EF-free host has none of these stores. Rejected: a store per tier (the matrix the
-    review counted); stores on EF only (the tier the framework is moving away from).
+    query filters and paging over `IQueryable`, running EF migrations as steps of the plan, and Identity's model.
+    When the review was written 22 packages referenced EF Core, three of them named `.PostgreSql`, and only the two
+    SQL providers built on `Elarion.Sql`, so an EF-free host had none of these stores. Since slice G, 13 packages
+    reference EF Core, every one of them for EF Core's own sake (the context generator and unit-of-work enlistment,
+    change capture, Identity, query filters and paging, bulk inserts, leased work on application tables, the
+    in-memory bus's commit gate, EF migrations as plan steps), and every store builds on `Elarion.Sql`. Rejected: a
+    store per tier (the matrix the review counted); stores on EF only (the tier the framework is moving away
+    from).
 
 Not on this branch: stating the positioning and giving each package a stability level (review point 1) and
 freezing the public surface (point 8) are not code. Write ownership of entities (point 7) follows
@@ -424,7 +428,7 @@ app.MapGroup("/api/v1").MapElarionOperations("");              // under a group 
 | D | Handler defaults (**built** without decision 11: [ADR-0141](decisions/0141-an-operation-requires-its-own-permission-by-default.md), [spec 0014](../specs/0014-handler-defaults.md)) | resource-derived requirements, cache and audit; authenticated by default; discovery of JSON contexts and `ELRPC016` as an error with a code fix (decision 11, stage one) | Billing's handlers and modules as in section 2 | nothing |
 | E | The SQL session as the unit of work (**built**: [spec 0015](../specs/0015-sql-session-unit-of-work.md), [ADR-0142](decisions/0142-the-sql-session-is-the-unit-of-work.md)) | `ISqlSession` and `IUnitOfWork`, the EF unit of work replaced by contexts that enlist, the `DbContext` generator (`ConfigureElarion`) | a test host where a handler on a context and a handler on the session commit and roll back together; EdgeTelemetry unchanged | nothing |
 | C | The composition entry | the bootstrapper's emitted surface, a default-registration entry in the manifest, each package's registration, kernel services, the dispatcher's construction (today a delegate per transport, first registration wins), the start checks, the telemetry names | `Program.cs` of Billing and of EdgeTelemetry as in section 2; a test per row of the table in section 2 that the host now refuses to start | A, E |
-| G | Stores written once (part 1 **built**: the outbox, idempotency with the event inbox, and the scheduling claims — [ADR-0145](decisions/0145-framework-stores-are-written-once-against-the-sql-session.md), [spec 0018](../specs/0018-stores-on-the-sql-session.md); remaining: auditing, settings, blobs, actor snapshots, role leases and the other batteries' stores) | one store at a time onto `ISqlSession`, each with its migration steps: the outbox, idempotency and scheduling claims first, then auditing and settings, then the rest; the EF store package removed with each | each battery's existing test suite run against an EF host and an EF-free host; EdgeTelemetry gains the outbox | E |
+| G | Stores written once (**built**: part 1 the outbox, idempotency with the event inbox, and the scheduling claims; part 2 the audit trail, settings, the PostgreSQL blob and staged-upload stores, actor snapshots, role leases, app passwords, device identity, resource grants, Web Push and WebDAV — [ADR-0145](decisions/0145-framework-stores-are-written-once-against-the-sql-session.md), [spec 0018](../specs/0018-stores-on-the-sql-session.md)) | one store at a time onto `ISqlSession`, each with its migration steps: the outbox, idempotency and scheduling claims first, then auditing and settings, then the rest; the EF store package removed with each | each battery's existing test suite run against an EF host and an EF-free host; EdgeTelemetry gains the outbox | E |
 | F | The wire | the HTTP host's mapping (a route per operation; the JSON-RPC endpoint and its batch removed; `QUERY` beside `POST` for a query; `MapElarionOperations`), the OpenAPI document in 3.2, the schema, the TypeScript client generator (no `$batch`) | Billing.Web against the new routes, served over HTTP/2 | C |
 | H | Generated JSON metadata | a spike first (decision 11, stage two): which contract shapes Elarion can emit metadata for, measured against the contexts of both samples | both samples without a hand-written context, or the spike's reasons why not | D |
 
