@@ -93,6 +93,23 @@ public interface IMigrationRunner {
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Runs every repeatable step of every stream again, whether or not it changed: the SQL <c>R__</c> scripts and the
+    /// <see cref="IRequiredData"/>, under the lock, stream by stream, each recorded like a run of <see cref="MigrateAsync"/>.
+    /// It is the second half of how the test fixture returns a database to the state the plan leaves (ADR-0154): the
+    /// fixture empties the tables, and this writes the required data again. Nothing versioned runs here.
+    /// </summary>
+    /// <returns>The steps recorded, in execution order.</returns>
+    /// <exception cref="MigrationException">
+    /// A stream is invalid, or a versioned step or a baseline script is pending: migrate the database first.
+    /// </exception>
+    /// <exception cref="MigrationFailedStateException">A previous no-transaction migration failed and has not been resolved.</exception>
+    /// <exception cref="MigrationExecutionException">A step failed while executing.</exception>
+    /// <exception cref="NotSupportedException">The runner is not the framework's.</exception>
+    Task<IReadOnlyList<MigrationStepResult>> RunRepeatableStepsAsync(CancellationToken cancellationToken = default) {
+        throw new NotSupportedException($"{GetType().Name} does not run the repeatable steps on their own.");
+    }
+
+    /// <summary>
     /// Describes the plan without reading a database: every stream in the order it runs, the application's last, with
     /// where its history lives and every step it holds, applied or not, in the order of the plan. The database
     /// commands read it to name the history tables and to record the steps a schema snapshot was written from

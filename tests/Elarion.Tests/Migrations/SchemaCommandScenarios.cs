@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Migrations;
+using Elarion.Sql;
 using Elarion.Tests.Migrations.StreamSteps.Contacts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -166,6 +167,48 @@ public abstract class SchemaCommandScenarios : IDisposable {
     }
 
     [Fact]
+    public async Task Seed_LoadsTheSeedData_OnAMigratedDevelopmentDatabase() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        services.AddSeedData<DemoSetting>();
+
+        var pending = await RunAsync(services, "db", "seed");
+        pending.ExitCode.Should().Be(1);
+        pending.Output.Should().Contain("run 'db migrate' before 'db seed'");
+
+        (await RunAsync(services, "db", "migrate")).ExitCode.Should().Be(0);
+        var refused = await RunInAsync(Environments.Production, services, "db", "seed");
+        refused.ExitCode.Should().Be(1);
+        refused.Output.Should().Contain("Development environment only");
+        (await CountAsync(connectionString, "SELECT count(*) FROM mig_settings")).Should().Be(0);
+
+        var (exitCode, output) = await RunAsync(services, "db", "seed");
+
+        exitCode.Should().Be(0, output);
+        output.Should().Contain("seeded    a demo setting").And.Contain("Ran 1 seed(s).");
+        (await CountAsync(connectionString, "SELECT count(*) FROM mig_settings WHERE key = 'demo'")).Should().Be(1);
+        (await RunInAsync(Environments.Staging, services, "db", "seed", "--force")).ExitCode.Should().Be(0,
+            "--force runs it outside Development, and the seed is safe to run again");
+    }
+
+    [Fact]
+    public async Task ResetWithSeed_RebuildsTheDatabase_AndLoadsTheSeedData() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        (await RunAsync(services, "db", "migrate")).ExitCode.Should().Be(0);
+        (await RunAsync(services, "db", "seed")).Output.Should().Contain("No seed data is registered");
+        services.AddSeedData<DemoSetting>();
+        await ExecuteAsync(connectionString, "INSERT INTO mig_settings (key) VALUES ('dropped')");
+
+        var (exitCode, output) = await RunAsync(services, "db", "reset", "--seed");
+
+        exitCode.Should().Be(0, output);
+        output.Should().Contain("seeded    a demo setting");
+        (await CountAsync(connectionString, "SELECT count(*) FROM mig_settings")).Should().Be(1);
+        (await CountAsync(connectionString, "SELECT count(*) FROM mig_settings WHERE key = 'demo'")).Should().Be(1);
+    }
+
+    [Fact]
     public async Task UnknownCommand_ExitsWithTheUsageCode_AndOtherArgumentsAreNotCommands() {
         var services = new ServiceCollection();
 
@@ -226,6 +269,16 @@ public abstract class SchemaCommandScenarios : IDisposable {
 
     private TestHostEnvironment Environment(string name) {
         return new TestHostEnvironment { EnvironmentName = name, ContentRootPath = ContentRoot };
+    }
+
+    private sealed class DemoSetting : ISeedData {
+        public string Description => "a demo setting";
+
+        public async Task SeedAsync(IServiceProvider services, CancellationToken cancellationToken) {
+            var session = services.GetRequiredService<ISqlSession>();
+            if (await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM mig_settings WHERE key = 'demo'", cancellationToken) == 0)
+                await session.ExecuteAsync($"INSERT INTO mig_settings (key) VALUES ('demo')", cancellationToken);
+        }
     }
 
     private sealed class TestHostEnvironment : IHostEnvironment {

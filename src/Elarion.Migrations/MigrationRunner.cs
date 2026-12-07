@@ -120,6 +120,39 @@ public class MigrationRunner : IMigrationRunner {
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<MigrationStepResult>> RunRepeatableStepsAsync(
+        CancellationToken cancellationToken = default) {
+        var catalog = DiscoverOrThrow();
+
+        await using var session = await _database.ConnectAsync(true, cancellationToken);
+        var runs = new List<(PlannedStream Stream, IMigrationHistory History, int NextRank)>();
+        foreach (var stream in catalog.Streams) {
+            var history = session.GetHistory(stream.Definition.Location);
+            await history.EnsureTableAsync(cancellationToken);
+            var rows = await history.LoadAsync(cancellationToken);
+            var plan = MigrationPlanner.Build(stream.Steps, rows);
+            ThrowIfBlocked(stream.Definition, plan);
+            if (plan.PendingBaseline is not null || plan.PendingVersioned.Count > 0)
+                throw new MigrationException(
+                    $"{stream.Definition.DisplayName} has pending versioned steps "
+                    + $"({string.Join(", ", plan.Pending.Where(p => p.Version is not null).Select(p => p.Step.Name))}); "
+                    + "migrate the database before its repeatable steps run on their own.");
+
+            runs.Add((stream, history, rows.Count == 0 ? 1 : rows.Max(r => r.InstalledRank) + 1));
+        }
+
+        var applied = new List<MigrationStepResult>();
+        foreach (var (stream, history, firstRank) in runs) {
+            var nextRank = firstRank;
+            foreach (var planned in stream.Steps.Repeatable)
+                applied.Add(await ApplyAsync(session, history, planned, nextRank++, cancellationToken));
+        }
+
+        _logger.LogInformation("Ran {Count} repeatable step(s) again.", applied.Count);
+        return applied;
+    }
+
+    /// <inheritdoc />
     public async Task<MigrationValidationResult> ValidateAsync(CancellationToken cancellationToken = default) {
         var catalog = MigrationCatalog.Build(_sources, _streams, _services);
 

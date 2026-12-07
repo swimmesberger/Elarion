@@ -7,6 +7,9 @@ public static class MigrationStepKinds {
 
     /// <summary>A C# <see cref="ICodeMigration"/> (<c>code</c>).</summary>
     public const string Code = "code";
+
+    /// <summary>Required data in C#, an <see cref="IRequiredData"/> (<c>data</c>): a repeatable step (ADR-0154).</summary>
+    public const string RequiredData = "data";
 }
 
 /// <summary>
@@ -18,8 +21,8 @@ public static class MigrationStepKinds {
 /// </summary>
 /// <remarks>
 /// A versioned step runs exactly once; a step with a <see langword="null"/> <see cref="Version"/> is
-/// repeatable and is re-applied whenever its <see cref="Checksum"/> changes (only SQL <c>R__</c> scripts use
-/// this). Subclass it to add a step source; application code normally implements <see cref="ICodeMigration"/>
+/// repeatable and is re-applied whenever its <see cref="Checksum"/> changes (SQL <c>R__</c> scripts and
+/// <see cref="IRequiredData"/>). Subclass it to add a step source; application code normally implements <see cref="ICodeMigration"/>
 /// instead.
 /// </remarks>
 public abstract class MigrationStep {

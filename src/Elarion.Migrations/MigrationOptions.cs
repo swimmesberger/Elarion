@@ -120,4 +120,15 @@ public class MigrationOptions {
         ArgumentNullException.ThrowIfNull(migrations);
         return AddStepSource(new CodeMigrationStepSource(migrations));
     }
+
+    /// <summary>
+    /// Adds required data as repeatable steps of the plan without dependency injection (ADR-0154; see
+    /// <see cref="MigrationServiceCollectionExtensions.AddRequiredData{T}"/> for the DI path).
+    /// </summary>
+    /// <param name="data">The required data; each type's name must be unique among the stream's repeatable steps.</param>
+    /// <returns>The same options instance for chaining.</returns>
+    public MigrationOptions AddRequiredData(params IRequiredData[] data) {
+        ArgumentNullException.ThrowIfNull(data);
+        return AddStepSource(new RequiredDataStepSource(data));
+    }
 }

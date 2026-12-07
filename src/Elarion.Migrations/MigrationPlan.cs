@@ -108,7 +108,7 @@ internal sealed record MigrationStepCatalog {
                 StepName = group.Key,
                 Stream = stream,
                 Message =
-                    $"Duplicate repeatable migration '{group.Key}'{where}: {origins}. Repeatable script file names must be unique."
+                    $"Duplicate repeatable migration '{group.Key}'{where}: {origins}. Repeatable steps are identified by their name (a script's file name, a required data type's name), which must be unique."
             });
         }
 

@@ -27,7 +27,9 @@ internal static class ElarionCommands {
           db dump [--stream <name>] [--version <v>] [--output <dir or file>] [--database <connection string>]
                   [--tool "<dump tool command line>"]
                                          migrate a throwaway database and write a baseline script of one stream
-          db reset [--force]             drop and recreate the configured database, then migrate it
+          db reset [--seed] [--force]    drop and recreate the configured database, migrate it, and with --seed
+                                         load the seed data (Development only, unless --force)
+          db seed [--force]              load the seed data (ISeedData) into the configured database
                                          (Development only, unless --force)
           migration add <name> [--output <dir>]
                                          write an empty versioned script V{timestamp}__{name}.sql
@@ -56,6 +58,7 @@ internal static class ElarionCommands {
                 ("db", "snapshot") => await SnapshotAsync(context, cancellationToken),
                 ("db", "dump") => await DumpAsync(context, cancellationToken),
                 ("db", "reset") => await ResetAsync(context, cancellationToken),
+                ("db", "seed") => await SeedAsync(context, cancellationToken),
                 ("migration", "add") => await AddMigrationAsync(context),
                 (_, "help" or "--help" or "-h") => await HelpAsync(output, Success),
                 _ => await HelpAsync(output, UsageError, $"Unknown command '{string.Join(' ', args)}'.")
@@ -221,17 +224,52 @@ internal static class ElarionCommands {
 
     private static async Task<int> ResetAsync(CommandContext context, CancellationToken cancellationToken) {
         var force = context.Line.Flag("force");
+        var seed = context.Line.Flag("seed");
         context.Line.ExpectNoOther();
-        if (!force && !context.Environment.IsDevelopment())
-            throw new CommandException(
-                $"db reset drops the database; it runs in the Development environment only, and this is '{context.Environment.EnvironmentName}'. Pass --force to reset anyway.",
-                Failure);
+        RequireDevelopment(context, "db reset drops the database", force);
 
         await using (var provider = context.BuildProvider())
             await provider.GetRequiredService<IMigrationDatabaseTools>().ResetAsync(cancellationToken);
 
         await context.Output.WriteLineAsync("Dropped and created the database.");
-        return await MigrateAsync(context, cancellationToken);
+        var migrated = await MigrateAsync(context, cancellationToken);
+        return migrated != Success || !seed ? migrated : await RunSeedsAsync(context, cancellationToken);
+    }
+
+    private static async Task<int> SeedAsync(CommandContext context, CancellationToken cancellationToken) {
+        var force = context.Line.Flag("force");
+        context.Line.ExpectNoOther();
+        RequireDevelopment(context, "db seed writes development data", force);
+        return await RunSeedsAsync(context, cancellationToken);
+    }
+
+    /// <summary>Runs the seed data in a provider of its own; nothing is migrated first, so a pending step is refused.</summary>
+    private static async Task<int> RunSeedsAsync(CommandContext context, CancellationToken cancellationToken) {
+        await using var provider = context.BuildProvider();
+        if (provider.GetService<IMigrationRunner>() is { } runner) {
+            var pending = await runner.GetPendingAsync(cancellationToken);
+            if (pending.Count > 0)
+                throw new CommandException(
+                    $"The database has {pending.Count} pending step(s) ({string.Join(", ", pending.Select(p => p.Name))}); run 'db migrate' before 'db seed'.",
+                    Failure);
+        }
+
+        var seeds = await provider.SeedAsync(cancellationToken);
+        if (seeds.Count == 0) {
+            await context.Output.WriteLineAsync("No seed data is registered; register an ISeedData with AddSeedData<T>().");
+            return Success;
+        }
+
+        foreach (var seed in seeds) await context.Output.WriteLineAsync($"seeded    {seed.Description}");
+        await context.Output.WriteLineAsync($"Ran {seeds.Count} seed(s).");
+        return Success;
+    }
+
+    private static void RequireDevelopment(CommandContext context, string what, bool force) {
+        if (!force && !context.Environment.IsDevelopment())
+            throw new CommandException(
+                $"{what}; it runs in the Development environment only, and this is '{context.Environment.EnvironmentName}'. Pass --force to run it anyway.",
+                Failure);
     }
 
     private static async Task<int> AddMigrationAsync(CommandContext context) {
