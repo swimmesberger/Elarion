@@ -1,44 +1,34 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>PostgreSQL actor state snapshotting for Elarion actors (ADR-0047): an EF-mapped snapshot table behind the IActorSnapshotStore seam, so [Actor] state declared as IActorState&lt;TState&gt; survives passivation and restarts. Change-tracker-free reads/writes with optimistic version guarding on the one PostgreSQL the app already runs.</Description>
+    <Description>PostgreSQL actor state snapshotting for Elarion actors (ADR-0047): a snapshot table behind the IActorSnapshotStore seam, so [Actor] state declared as IActorState&lt;TState&gt; survives passivation and restarts, with optimistic version guarding on the one PostgreSQL the app already runs. Written once against the SQL session (ADR-0145), with or without EF Core; the table ships as a migration stream of its own. Also the actor home and virtual-shard placement over PostgreSQL role leases.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Actors\Elarion.Actors.csproj"/>
     <!-- The actor home (ADR-0048) is sugar over the generic role lease (ADR-0049). -->
     <ProjectReference Include="..\Elarion.Coordination.PostgreSql\Elarion.Coordination.PostgreSql.csproj"/>
+    <!-- The store is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Its table is a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mapper is generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
-
-  <!-- Bundle the source generator's analyzer into this package. NuGet analyzer assets are not
-       transitive, so the generator lives in the package each annotated assembly references directly.
-       ReferenceOutputAssembly=false keeps it off the runtime surface; PrivateAssets=all keeps it from
-       becoming a downstream package dependency. -->
-  <ItemGroup>
-    <ProjectReference Include="..\Elarion.Actors.PostgreSql.Generators\Elarion.Actors.PostgreSql.Generators.csproj"
-                      ReferenceOutputAssembly="false"
-                      PrivateAssets="all"/>
-  </ItemGroup>
-
-  <Target Name="_BundleElarionActorSnapshotsGenerator" BeforeTargets="_GetPackageFiles">
-    <MSBuild Projects="..\Elarion.Actors.PostgreSql.Generators\Elarion.Actors.PostgreSql.Generators.csproj"
-             Targets="GetTargetPath">
-      <Output TaskParameter="TargetOutputs" ItemName="_ElarionActorSnapshotsGeneratorAnalyzer"/>
-    </MSBuild>
-    <ItemGroup>
-      <None Include="@(_ElarionActorSnapshotsGeneratorAnalyzer)"
-            Pack="true"
-            PackagePath="analyzers/dotnet/cs/"
-            Visible="false"/>
-    </ItemGroup>
-  </Target>
 
 </Project>

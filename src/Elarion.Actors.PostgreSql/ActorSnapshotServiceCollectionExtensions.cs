@@ -1,6 +1,8 @@
 using Elarion.Abstractions.Serialization;
+using Elarion.Actors.PostgreSql.Migrations;
 using Elarion.Coordination.PostgreSql;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Migrations;
+using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -9,21 +11,25 @@ namespace Elarion.Actors.PostgreSql;
 /// <summary>Registers the PostgreSQL actor snapshot store (ADR-0047) and home lease (ADR-0048).</summary>
 public static class ActorSnapshotServiceCollectionExtensions {
     /// <summary>
-    /// Registers <see cref="PostgreSqlActorSnapshotStore{TDbContext}"/> as the
-    /// <see cref="IActorSnapshotStore"/> behind every <c>IActorState&lt;TState&gt;</c> (plus the
-    /// <see cref="IActorStateReader"/> query-side companion).
-    /// <typeparamref name="TDbContext"/> must map <see cref="ActorSnapshotEntity"/> — annotate the
-    /// context with <c>[GenerateElarionActorSnapshots]</c> or call
-    /// <c>modelBuilder.UseElarionActorSnapshots()</c>.
+    /// Registers the PostgreSQL <see cref="IActorSnapshotStore"/> behind every <c>IActorState&lt;TState&gt;</c> (plus
+    /// the <see cref="IActorStateReader"/> query-side companion) and its migration stream <c>Elarion.Actors</c>.
     /// </summary>
-    public static IServiceCollection AddElarionPostgreSqlActorSnapshots<TDbContext>(this IServiceCollection services)
-        where TDbContext : DbContext {
+    /// <remarks>
+    /// The store is written once against the SQL session (ADR-0145): the host registers its PostgreSQL database
+    /// (<c>AddElarionPostgreSql</c>), with or without EF Core contexts on it, and runs the migration plan
+    /// (<c>AddElarionMigrations</c>), which creates <c>elarion_actor_snapshots</c>. Each snapshot read or write runs on
+    /// a session of its own, outside any request's unit of work.
+    /// </remarks>
+    public static IServiceCollection AddElarionPostgreSqlActorSnapshots(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
         services.AddElarionJson();
         services.TryAddSingleton(TimeProvider.System);
         services.RemoveAll<IActorSnapshotStore>();
-        services.AddSingleton<IActorSnapshotStore, PostgreSqlActorSnapshotStore<TDbContext>>();
+        services.AddSingleton<IActorSnapshotStore, PostgreSqlActorSnapshotStore>();
         services.TryAddSingleton<IActorStateReader, ActorStateReader>();
+
+        StoreDatabase.AddStream(services, ActorSnapshotMigrations.Stream);
+        services.AddCodeMigration<ActorSnapshotsTableMigration>();
         return services;
     }
 

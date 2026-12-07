@@ -53,7 +53,6 @@
     <ProjectReference Include="../../src/Elarion.Grpc.AspNetCore/Elarion.Grpc.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Actors/Elarion.Actors.csproj"/>
     <ProjectReference Include="../../src/Elarion.Actors.PostgreSql/Elarion.Actors.PostgreSql.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Actors.PostgreSql.Generators/Elarion.Actors.PostgreSql.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.Coordination.PostgreSql/Elarion.Coordination.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.Mcp/Elarion.AspNetCore.Mcp.csproj"/>

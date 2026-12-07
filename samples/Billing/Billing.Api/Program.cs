@@ -47,14 +47,14 @@ var billingDatabase = builder.Configuration.GetConnectionString("billing")
 builder.Services.AddElarionPostgreSql(billingDatabase);
 
 // The migration plan: the framework stores written on the SQL session ship their tables as migration streams of their
-// own (the outbox's, ADR-0145), applied before the host reports ready — and before the outbox worker starts, because
+// own (the outbox's and the actor snapshots', ADR-0145), applied before the host reports ready — and before the outbox worker starts, because
 // hosted services start in registration order. The EF Core model's tables come from EnsureCreated below.
 builder.Services.AddElarionMigrations();
 
 // The context lives in the application's persistence layer (the database is application logic); handlers inject
 // the concrete BillingDbContext directly — there is no IAppDbContext abstraction. AddElarionDbContext creates it on
 // the session's connection and enlists it in the session's transaction, so the context, the session and the
-// framework stores (outbox, audit trail, actor snapshots) commit together.
+// framework stores (outbox, audit trail) commit together.
 builder.Services.AddElarionDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection));
 
 // Integration events: durable, after-commit delivery via the transactional outbox. It writes on the SQL session, so
@@ -68,8 +68,9 @@ builder.Services.AddElarionOutbox();
 builder.Services.AddElarionAuditingEntityFrameworkCore<BillingDbContext>();
 
 // Actor state snapshotting (ADR-0047): the dunning actor's IActorState<ClientDunningState> persists as a
-// jsonb row per client on the billing database, so the escalation latch survives passivation and restarts.
-builder.Services.AddElarionPostgreSqlActorSnapshots<BillingDbContext>();
+// jsonb row per client on the billing database, so the escalation latch survives passivation and restarts. The store
+// opens a session of its own per write (an actor turn is no request), and its table is a migration stream of its own.
+builder.Services.AddElarionPostgreSqlActorSnapshots();
 
 // Infrastructure capability: the concrete email sender behind the module's port. (The account-standing
 // credit policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it self-registers.)

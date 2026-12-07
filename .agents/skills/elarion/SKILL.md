@@ -191,8 +191,9 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   snapshot change the stale activation passivates and the turn transparently re-runs once on the
   reloaded snapshot (so write turns as reapplyable mutations; side effects before the write are
   at-least-once); only sustained conflicts surface as `ActorSnapshotConcurrencyException`. Backend: reference
-  `Elarion.Actors.PostgreSql`, put `[GenerateElarionActorSnapshots]` on the `[GenerateDbSets]` context,
-  and call `services.AddElarionPostgreSqlActorSnapshots<AppDbContext>()`; register `TState` in the
+  `Elarion.Actors.PostgreSql` and call `services.AddElarionPostgreSqlActorSnapshots()` after
+  `AddElarionMigrations()` (written on the SQL session, its table in the migration stream `Elarion.Actors`, with or
+  without EF Core); register `TState` in the
   module's `JsonSerializerContext`. Manual load/flush via `IActorLifecycle.OnActivateAsync/OnDeactivateAsync`
   remains the escape hatch for storage the seam doesn't fit.
 - The generated facade is `I{ClassName-minus-Actor}`; methods must return

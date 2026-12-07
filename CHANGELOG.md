@@ -230,6 +230,21 @@ minor releases may include breaking changes.
   `DropTable("elarion_role_leases")` from the next migration EF scaffolds. At the next start the stream takes the table
   and its leases over. A table you had renamed, moved to another schema or created with PascalCase names is renamed to
   the defaults first.
+- **BREAKING: the actor snapshots are written once against the SQL session** (`Elarion.Actors.PostgreSql`, ADR-0145,
+  spec 0018). The snapshot store reads, creates, replaces and clears on a session of its own instead of the
+  application's `DbContext`, with the same version-guarded statements and lineage-unique versions, so an EF-free host
+  persists actor state too, and `elarion_actor_snapshots` comes from the migration stream `Elarion.Actors`
+  (`elarion_actor_schema_history`), whose first step creates it only where it is missing and refuses a database other
+  than PostgreSQL. Removed, without an alias: the bundled generator `Elarion.Actors.PostgreSql.Generators`,
+  `[GenerateElarionActorSnapshots]`, `UseElarionActorSnapshots()`, `ActorSnapshotEntity` and `ELASN001`;
+  `PostgreSqlActorSnapshotStore` is internal. `AddElarionPostgreSqlActorSnapshots` loses its `<TDbContext>` type
+  argument, and the package no longer depends on EF Core.
+
+  Migration: call `AddElarionPostgreSqlActorSnapshots()` after registering the database (`AddElarionPostgreSql`) and
+  `AddElarionMigrations()`, remove the attribute or the `modelBuilder` call from your context, and delete the
+  `DropTable("elarion_actor_snapshots")` from the next migration EF scaffolds. At the next start the stream takes the
+  table and its snapshots over. A table you had renamed, moved to another schema or created with PascalCase names is
+  renamed to the defaults first.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`

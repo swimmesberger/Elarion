@@ -33,16 +33,20 @@ The surface mirrors Orleans `IPersistentState<TState>`:
 `State`, `RecordExists`, `Etag`, `ReadStateAsync`, `WriteStateAsync`, and `ClearStateAsync`. Passivation
 never writes implicitly. `TState` must participate in Elarion's canonical source-generated JSON options.
 
-The PostgreSQL provider stores canonical JSON in `elarion_actor_snapshots.payload` (`jsonb`) and a
-monotonic version as the ETag:
+The PostgreSQL provider stores canonical JSON in `elarion_actor_snapshots.state` (`jsonb`) and a
+monotonic version as the ETag. It writes on the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work), so it needs the
+database and the migration plan, and no EF Core context:
 
 ```csharp
-[GenerateDbSets]
-[GenerateElarionActorSnapshots]
-public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options);
-
-services.AddElarionPostgreSqlActorSnapshots<AppDbContext>();
+services.AddElarionPostgreSql(connectionString);
+services.AddElarionMigrations();             // creates elarion_actor_snapshots (stream Elarion.Actors)
+services.AddElarionPostgreSqlActorSnapshots();
 ```
+
+The table is version 1 of the `Elarion.Actors` migration stream, recorded in `elarion_actor_schema_history`. A
+database whose EF Core model created it before keeps the table and every snapshot in it. The store opens a session of
+its own per operation: an actor turn is no request, so a snapshot write never joins a handler's unit of work. The
+stream's step refuses any database but PostgreSQL.
 
 ## The state record is the query contract
 
@@ -91,12 +95,9 @@ key; snapshots prevent lost writes but do not make turns globally sequential. Ch
 The recommended authoritative shape uses the PostgreSQL-backed `"actors"` role lease:
 
 ```csharp
-[GenerateDbSets]
-[GenerateElarionActorSnapshots]
-public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options);
-
 services.AddElarionPostgreSql(connectionString);
-services.AddElarionMigrations();             // creates elarion_role_leases (stream Elarion.Coordination)
+services.AddElarionMigrations();             // creates elarion_role_leases and elarion_actor_snapshots
+services.AddElarionPostgreSqlActorSnapshots();
 services.AddElarionPostgreSqlActorHome();
 services.AddElarionOutbox();
 ```
