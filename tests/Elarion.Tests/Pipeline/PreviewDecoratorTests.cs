@@ -313,6 +313,7 @@ public sealed class PreviewDecoratorTests {
     // Records every scope's begin and end in order; scopes are numbered by when they began, so the log shows nesting.
     private sealed class RecordingUnitOfWork(bool supportsRollback = true) : IUnitOfWork {
         private int _scopes;
+        private int _open;
 
         public List<string> Log { get; } = [];
 
@@ -326,11 +327,14 @@ public sealed class PreviewDecoratorTests {
         public ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) {
             var id = ++_scopes;
             Log.Add($"begin:{id}");
-            return new ValueTask<IUnitOfWorkScope>(new Scope(this, id));
+            return new ValueTask<IUnitOfWorkScope>(new Scope(this, id, _open++ == 0));
         }
 
-        private sealed class Scope(RecordingUnitOfWork owner, int id) : IUnitOfWorkScope {
+        // The first open scope owns the transaction; one begun while it is open joins it.
+        private sealed class Scope(RecordingUnitOfWork owner, int id, bool ownsTransaction) : IUnitOfWorkScope {
             private bool _completed;
+
+            public bool OwnsTransaction => ownsTransaction;
 
             public ValueTask CommitAsync(CancellationToken ct) {
                 ct.ThrowIfCancellationRequested();
@@ -358,6 +362,7 @@ public sealed class PreviewDecoratorTests {
 
             public ValueTask DisposeAsync() {
                 if (!_completed) owner.Log.Add($"dispose-rollback:{id}");
+                owner._open--;
                 return default;
             }
         }

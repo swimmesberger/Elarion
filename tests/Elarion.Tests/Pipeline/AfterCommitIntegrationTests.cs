@@ -86,31 +86,53 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     }
 
     [Fact]
-    public async Task TransactionIsolation_OpensTheUnitOfWorkAtTheDeclaredLevel() {
+    public async Task ADeclaredIsolationLevel_OpensTheUnitOfWorkAtThatLevel() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var session = fixture.CreateSession();
-        var context = session.Context;
-        var decorator = new TransactionDecorator<ReadIsolation, Result<string>>(
-            new ReadIsolationHandler(context), session.UnitOfWork, [], [],
-            new HandlerMetadata(typeof(SerializableHandler), typeof(ReadIsolation), typeof(Result<string>)));
 
-        var result = await decorator.HandleAsync(new ReadIsolation(), Ct);
+        var result = await ReadSettingAsync(
+            "transaction_isolation", new TransactionDeclaration(IsolationLevel: IsolationLevel.Serializable), null);
 
-        result.Value.Should().Be("serializable");
+        result.Should().Be("serializable");
     }
 
     [Fact]
-    public async Task WithoutTransactionIsolation_TheProviderDefaultApplies() {
+    public async Task WithoutADeclaration_TheProviderLevelAndTheDefaultLockTimeoutApply() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+
+        (await ReadSettingAsync("transaction_isolation", default, null)).Should().Be("read committed");
+        (await ReadSettingAsync("lock_timeout", default, null)).Should().Be("5s");
+    }
+
+    [Theory]
+    [InlineData(200, "200ms")]
+    [InlineData(0, "0")]
+    public async Task ADeclaredLockTimeout_WinsOverTheHosts(int milliseconds, string expected) {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+
+        var result = await ReadSettingAsync(
+            "lock_timeout", new TransactionDeclaration(LockTimeout: TimeSpan.FromMilliseconds(milliseconds)),
+            new TransactionOptions { LockTimeout = TimeSpan.FromSeconds(30) });
+
+        result.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task AHostWithoutALockTimeout_LeavesTheDatabasesSetting() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+
+        var result = await ReadSettingAsync("lock_timeout", default, new TransactionOptions { LockTimeout = null });
+
+        result.Should().Be("0");
+    }
+
+    private async Task<string> ReadSettingAsync(
+        string setting, TransactionDeclaration declaration, TransactionOptions? options) {
         await using var session = fixture.CreateSession();
-        var context = session.Context;
         var decorator = new TransactionDecorator<ReadIsolation, Result<string>>(
-            new ReadIsolationHandler(context), session.UnitOfWork, [], [],
-            new HandlerMetadata(typeof(ReadIsolationHandler), typeof(ReadIsolation), typeof(Result<string>)));
+            new ReadSettingHandler(session.Context, setting), session.UnitOfWork, [], [],
+            declaration: declaration, options: options);
 
-        var result = await decorator.HandleAsync(new ReadIsolation(), Ct);
-
-        result.Value.Should().Be("read committed");
+        return (await decorator.HandleAsync(new ReadIsolation(), Ct)).Value;
     }
 
     [Fact]
@@ -171,14 +193,12 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
 
     private sealed record ReadIsolation : ICommand;
 
-    private sealed class ReadIsolationHandler(UnitOfWorkDbContext context) : IHandler<ReadIsolation, Result<string>> {
+    private sealed class ReadSettingHandler(UnitOfWorkDbContext context, string setting)
+        : IHandler<ReadIsolation, Result<string>> {
         public async ValueTask<Result<string>> HandleAsync(ReadIsolation request, CancellationToken ct) {
             return await context.Database
-                .SqlQueryRaw<string>("SELECT current_setting('transaction_isolation') AS \"Value\"")
+                .SqlQueryRaw<string>("SELECT current_setting({0}) AS \"Value\"", setting)
                 .SingleAsync(ct);
         }
     }
-
-    [TransactionIsolation(IsolationLevel.Serializable)]
-    private sealed class SerializableHandler;
 }

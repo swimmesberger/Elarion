@@ -1,4 +1,5 @@
 using System.Data;
+using System.Runtime.CompilerServices;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
@@ -12,9 +13,10 @@ using Xunit;
 namespace Elarion.Tests.Pipeline;
 
 /// <summary>
-/// The acceptance scenarios of spec 0011 against PostgreSQL: a command that loses to a concurrent one answers its
-/// caller with a conflict and the kind's code, and nothing it wrote is stored. Each failure is produced for real, with
-/// a second transaction held at the point where it makes the command lose.
+/// The acceptance scenarios of spec 0011 and spec 0020 against PostgreSQL: a command that loses to a concurrent one
+/// answers its caller with a conflict and the kind's code, and nothing it wrote is stored; a transaction the database
+/// aborted runs again first. Each failure is produced for real, with a second transaction held at the point where it
+/// makes the command lose.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixture fixture)
@@ -54,7 +56,7 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
     }
 
     [Fact]
-    public async Task ASerializationFailureInASave_IsContended_AndNotAStaleRow() {
+    public async Task ASerializationFailureInEveryRun_RunsThreeTimes_ThenIsContended_AndNotAStaleRow() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = NewId();
         await using (var seed = fixture.CreateContext()) {
@@ -66,7 +68,9 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
         // updated ("could not serialize access due to concurrent update"), and EF reports it from SaveChanges.
         await using var session = fixture.CreateSession();
         var context = session.Context;
+        var runs = 0;
         var result = await Decorate(session, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+            runs++;
             var row = await db.VersionedWidgets.SingleAsync(r => r.Id == id, ct);
             await ChangeElsewhereAsync(id, "theirs", ct);
             row.Name = "mine";
@@ -75,6 +79,40 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
 
         result.Error.Kind.Should().Be(ErrorKind.Conflict);
         result.Error.Code.Should().Be(ErrorCodes.ConcurrencyContended);
+        runs.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task ASerializationFailure_RunsAgain_AndStoresOnlyWhatTheCommittedRunWrote() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var (id, sideEffect) = (NewId(), NewId());
+        await using (var seed = fixture.CreateContext()) {
+            seed.VersionedWidgets.Add(new VersionedWidgetRow { Id = id, Name = "original", Version = 1 });
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        // The first run tracks a row it never saves and loses; the second wins. Without the reset, the commit of the
+        // second run would flush the first run's row too.
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var runs = 0;
+        var result = await Decorate(session, new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+            // The read takes the snapshot.
+            _ = await db.VersionedWidgets.AsNoTracking().SingleAsync(r => r.Id == id, ct);
+            if (++runs == 1) {
+                db.Widgets.Add(new WidgetRow { Id = sideEffect, Name = "first run" });
+                await ChangeElsewhereAsync(id, "theirs", ct);
+            }
+
+            await db.VersionedWidgets.Where(r => r.Id == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.Name, "mine"), ct);
+        }), Serializable).HandleAsync(new Command(), Ct);
+
+        result.IsSuccess.Should().BeTrue();
+        runs.Should().Be(2);
+        await using var verify = fixture.CreateContext();
+        (await verify.VersionedWidgets.SingleAsync(r => r.Id == id, Ct)).Name.Should().Be("mine");
+        (await verify.Widgets.AnyAsync(w => w.Id == sideEffect, Ct)).Should().BeFalse();
     }
 
     [Fact]
@@ -99,7 +137,7 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
             await other.Database.ExecuteSqlRawAsync(
                 "INSERT INTO concurrency_items (grp, n) VALUES ({0}, 2)", [group], ct);
             await otherTransaction.CommitAsync(ct);
-        }), Serializable).HandleAsync(new Command(), Ct);
+        }), SerializableOnce).HandleAsync(new Command(), Ct);
 
         result.Error.Code.Should().Be(ErrorCodes.ConcurrencyContended);
         await using var verify = fixture.CreateContext();
@@ -109,7 +147,37 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
     }
 
     [Fact]
-    public async Task TheVictimOfADeadlock_IsContended_AndTheOtherCommandCompletes() {
+    public async Task TwoCommandsThatDeadlock_BothSucceed_TheVictimRunningAgain() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var (first, second) = (NewId(), NewId());
+        await using (var setup = fixture.CreateContext()) {
+            await setup.Database.ExecuteSqlRawAsync(CreateTables, Ct);
+            await setup.Database.ExecuteSqlRawAsync(
+                "INSERT INTO concurrency_rows (id, owner) VALUES ({0}, 'nobody'), ({1}, 'nobody')", [first, second], Ct);
+        }
+
+        var aLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bLocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var sessionA = fixture.CreateSession();
+        await using var sessionB = fixture.CreateSession();
+        var (runsA, runsB) = (new StrongBox<int>(), new StrongBox<int>());
+        var commandA = Decorate(sessionA, LockInOrder(sessionA.Context, "a", first, second, aLocked, bLocked.Task, runsA));
+        var commandB = Decorate(sessionB, LockInOrder(sessionB.Context, "b", second, first, bLocked, aLocked.Task, runsB));
+
+        var results = await Task.WhenAll(
+            commandA.HandleAsync(new Command(), Ct).AsTask(), commandB.HandleAsync(new Command(), Ct).AsTask());
+
+        results.Should().AllSatisfy(r => r.IsSuccess.Should().BeTrue());
+        (runsA.Value + runsB.Value).Should().Be(3);
+        var victim = runsA.Value == 2 ? "a" : "b";
+        await using var verify = fixture.CreateContext();
+        (await verify.Database.SqlQueryRaw<string>(
+                "SELECT owner AS \"Value\" FROM concurrency_rows WHERE id IN ({0}, {1})", first, second).ToListAsync(Ct))
+            .Should().AllBe(victim);
+    }
+
+    [Fact]
+    public async Task TheVictimOfADeadlock_WithoutRetries_IsContended_AndTheOtherCommandCompletes() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var (first, second) = (NewId(), NewId());
         await using (var setup = fixture.CreateContext()) {
@@ -124,8 +192,8 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
         await using var sessionA = fixture.CreateSession();
         await using var sessionB = fixture.CreateSession();
         var (contextA, contextB) = (sessionA.Context, sessionB.Context);
-        var commandA = Decorate(sessionA, LockInOrder(contextA, "a", first, second, aLocked, bLocked.Task));
-        var commandB = Decorate(sessionB, LockInOrder(contextB, "b", second, first, bLocked, aLocked.Task));
+        var commandA = Decorate(sessionA, LockInOrder(contextA, "a", first, second, aLocked, bLocked.Task), Once);
+        var commandB = Decorate(sessionB, LockInOrder(contextB, "b", second, first, bLocked, aLocked.Task), Once);
 
         var results = await Task.WhenAll(
             commandA.HandleAsync(new Command(), Ct).AsTask(), commandB.HandleAsync(new Command(), Ct).AsTask());
@@ -197,24 +265,29 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
         await held.RollbackAsync(Ct);
     }
 
-    private static readonly HandlerMetadata Serializable =
-        new(typeof(SerializableHandler), typeof(Command), typeof(Result<string>));
+    private static readonly TransactionDeclaration Serializable = new(IsolationLevel.Serializable);
+
+    private static readonly TransactionDeclaration SerializableOnce = new(IsolationLevel.Serializable, Retries: 0);
+
+    private static readonly TransactionDeclaration Once = new(Retries: 0);
 
     private static TransactionDecorator<Command, Result<string>> Decorate(
-        SessionScope<UnitOfWorkDbContext> session, IHandler<Command, Result<string>> handler, HandlerMetadata? metadata = null) {
+        SessionScope<UnitOfWorkDbContext> session, IHandler<Command, Result<string>> handler,
+        TransactionDeclaration declaration = default) {
         // The classifiers an application on EF Core gets from AddElarionDbContext; core reads the SQLSTATE itself.
         return new TransactionDecorator<Command, Result<string>>(
             handler, session.UnitOfWork, [],
-            [.. session.Services.GetServices<IConcurrencyFailureClassifier>()], metadata);
+            [.. session.Services.GetServices<IConcurrencyFailureClassifier>()], declaration: declaration);
     }
 
     private static Handler<UnitOfWorkDbContext> LockInOrder(
         UnitOfWorkDbContext context, string owner, string firstId, string secondId,
-        TaskCompletionSource locked, Task otherLocked) {
+        TaskCompletionSource locked, Task otherLocked, StrongBox<int>? runs = null) {
         return new Handler<UnitOfWorkDbContext>(context, async (db, ct) => {
+            if (runs is not null) runs.Value++;
             await db.Database.ExecuteSqlRawAsync(
                 "UPDATE concurrency_rows SET owner = {0} WHERE id = {1}", [owner, firstId], ct);
-            locked.SetResult();
+            locked.TrySetResult();
             await otherLocked.WaitAsync(ct);
             await db.Database.ExecuteSqlRawAsync(
                 "UPDATE concurrency_rows SET owner = {0} WHERE id = {1}", [owner, secondId], ct);
@@ -239,9 +312,6 @@ public sealed class ConcurrencyFailureAcceptanceTests(PostgreSqlUnitOfWorkFixtur
     }
 
     private sealed record Command : ICommand;
-
-    [TransactionIsolation(IsolationLevel.Serializable)]
-    private sealed class SerializableHandler;
 
     private sealed class Handler<TContext>(TContext context, Func<TContext, CancellationToken, Task> work)
         : IHandler<Command, Result<string>> {

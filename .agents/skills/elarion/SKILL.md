@@ -425,7 +425,11 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   Don't catch `DbUpdateConcurrencyException`, a serialization failure, a deadlock or a lock timeout, and write no
   translator for them: the framework answers a command that lost to a concurrent one with a `Conflict` coded
   `concurrency.conflict` (reload first), `concurrency.contended` or `concurrency.locked` (send again), already in
-  the command's declared errors.
+  the command's declared errors. A serialization failure or deadlock first runs the whole command again (three runs
+  by default), so never call another system (HTTP, mail) inside the transaction — use after-commit work or an
+  integration event, or declare `[Transaction(Retries = 0)]`. Isolation level, lock timeout (five seconds by default)
+  and runs are declared with `[Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]` on the
+  outermost command; `[TransactionIsolation]` no longer exists.
 - **One unit of work per request: the SQL session.** Register the database once (`AddElarionPostgreSql`,
   `AddElarionSqlite`), and each context on it with
   `AddElarionDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with

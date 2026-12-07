@@ -165,6 +165,18 @@ minor releases may include breaking changes.
   name it. `MigrationOptions.AddStream` and `MigrationStream` declare a stream by hand. Nothing changes for an
   application until a module declares its schema. See
   [Migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-migration-streams).
+- **`ConfigureElarionTransactions` and `TransactionOptions`** (`Elarion`, ADR-0147, spec 0020): the host's defaults
+  for every command's transaction — `LockTimeout` (five seconds; `null` leaves the database's setting), `Retries`
+  (two, so three runs) and `RetryDelay` (20 ms, the ceiling of the random delay before the first repeated run).
+- **`ELTX001`–`ELTX003`** (`Elarion`, generator): `[Transaction]` on a handler without a unit of work of its own
+  (Error), a `LockTimeout` that cannot be read (Error), and a `LockTimeout` under idempotency, which the claim's own
+  replaces (Warning).
+- **`elarion.handler.transaction_retries`** (`Elarion`): a counter of the repeated runs, tagged with the handler and
+  the kind of failure (`serialization_failure`, `deadlock`).
+- **`IUnitOfWork.ResetAsync`, `IUnitOfWorkScope.OwnsTransaction`, `ISqlSessionParticipant.ResetAsync`**
+  (`Elarion.Abstractions`, `Elarion.Sql`), with default implementations: the seams a repeated run needs. A scope says
+  whether it began the transaction or joined one; only the owner runs a transaction again. `ResetAsync` discards what
+  a failed run left in the scope; the EF Core participant clears the change tracker of its context.
 
 - **`Elarion.Idempotency.PostgreSql` and `Elarion.Scheduling.PostgreSql`** (ADR-0145, spec 0018): the durable
   idempotency store with the event inbox (`AddElarionPostgreSqlIdempotency()`) and the scheduling claims
@@ -434,6 +446,35 @@ minor releases may include breaking changes.
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`
   call ambiguous.
+- **BREAKING: an aborted transaction runs again, and a lock wait ends after five seconds** (`Elarion`, ADR-0147,
+  spec 0020). When the database aborts a command's transaction with a serialization failure or a deadlock, the owner
+  of the unit of work (the transaction stage, or the idempotency stage of an `[Idempotent]` command or an inboxed
+  consumer) discards what the run left behind (after-commit work, the change trackers of the enlisted contexts, the
+  audit changes), waits a short random delay and runs the handler and the commit again, up to three runs in all;
+  only then is `concurrency.contended` answered. A nested handler that joined another's transaction is repeated with
+  it. Stale rows, lock timeouts, lost connections and previews are not run again. Every command's transaction also
+  sets `SET LOCAL lock_timeout` to five seconds on PostgreSQL, so a blocked statement answers `concurrency.locked`
+  instead of waiting until the HTTP timeout. See
+  [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#an-aborted-transaction-runs-again).
+
+  Migration: a handler that calls another system inside its transaction (an HTTP call, a mail) makes that call again
+  when its transaction runs again; move the call to after-commit work or an integration event, or declare
+  `[Transaction(Retries = 0)]`. A command that legitimately waits longer than five seconds for a lock declares
+  `[Transaction(LockTimeout = "30s")]`, or the host sets `ConfigureElarionTransactions(o => o.LockTimeout = …)`
+  (`null` for the database's own setting). A custom `IUnitOfWork` returns `true` from
+  `IUnitOfWorkScope.OwnsTransaction` for a scope that began the transaction, or its commands are never run again and
+  their aborted transactions propagate as exceptions; it implements `ResetAsync` when it keeps state between runs.
+  Code that constructs `TransactionDecorator` or `IdempotencyDecorator` by hand passes the new optional
+  `TransactionDeclaration` and `TransactionOptions` arguments when it wants anything but the defaults.
+- **BREAKING: `[Transaction]` replaces `[TransactionIsolation]`** (`Elarion.Abstractions`, ADR-0147, spec 0020).
+  `[Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]` declares a command's isolation
+  level, lock timeout and number of repeated runs; each part is optional. The generator reads it at build time and
+  passes it to the stage that owns the unit of work, so it now also applies to `[Idempotent]` commands and inboxed
+  consumers (the isolation level and the runs; their claim sets the lock timeout), and the runtime reflection that
+  read `[TransactionIsolation]` is gone. See
+  [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#declaring-the-transaction).
+
+  Migration: replace `[TransactionIsolation(level)]` with `[Transaction(level)]`.
 - **BREAKING: the SQL session is the unit of work; the unit of work per `DbContext` is gone** (ADR-0142, spec 0015).
   `AddElarionUnitOfWork<TDbContext>()`, `EfUnitOfWork<TDbContext>`, `AddElarionSqlUnitOfWork()`,
   `AddElarionSqlSession()` and `SqlUnitOfWork` are removed, and so is the unreleased package
@@ -564,6 +605,8 @@ minor releases may include breaking changes.
   of the new default; delete the attribute.
 - **BREAKING: `[DecoratorList]` (`DecoratorListAttribute`) and `TransactionDecorator.AppliesTo`** (ADR-0146). The pipeline is
   no longer declared by a list; see the pipeline entry under Changed.
+- **BREAKING: `[TransactionIsolation]` (`TransactionIsolationAttribute`)** (ADR-0147). Use `[Transaction(level)]`;
+  see the `[Transaction]` entry under Changed.
 
 ## [0.5.1] - 2026-12-03
 

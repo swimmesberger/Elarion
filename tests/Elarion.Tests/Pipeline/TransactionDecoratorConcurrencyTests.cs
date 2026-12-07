@@ -75,7 +75,7 @@ public sealed class TransactionDecoratorConcurrencyTests {
     }
 
     [Fact]
-    public async Task TheCommandIsNotRunAgain() {
+    public async Task WithoutRetries_TheCommandIsNotRunAgain() {
         var handler = new ThrowingHandler(Postgres(PostgresErrorCodes.SerializationFailure));
 
         await Decorate(handler, new FakeUnitOfWork()).HandleAsync(new Command(), Ct);
@@ -223,8 +223,9 @@ public sealed class TransactionDecoratorConcurrencyTests {
         IUnitOfWorkFailureTranslator[]? translators = null,
         IConcurrencyFailureClassifier[]? classifiers = null,
         HandlerMetadata? handler = null) {
+        // The answers of spec 0011 after the last run; the repeated runs of spec 0020 are TransactionRunTests'.
         return new TransactionDecorator<Command, Result<string>>(
-            inner, unitOfWork, translators ?? [], classifiers ?? [], handler);
+            inner, unitOfWork, translators ?? [], classifiers ?? [], handler, declaration: new TransactionDeclaration(Retries: 0));
     }
 
     private static HandlerMetadata Metadata<THandler>() {
@@ -315,6 +316,8 @@ public sealed class TransactionDecoratorConcurrencyTests {
         }
 
         public sealed class FakeScope(Exception? commitFailure) : IUnitOfWorkScope {
+            public bool OwnsTransaction => true;
+
             public int Commits { get; private set; }
 
             public int Rollbacks { get; private set; }

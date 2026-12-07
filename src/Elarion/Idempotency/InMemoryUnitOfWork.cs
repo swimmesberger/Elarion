@@ -31,6 +31,9 @@ internal sealed class InMemoryUnitOfWork(ILogger<InMemoryUnitOfWork>? logger = n
     private sealed class NoopScope : IUnitOfWorkScope {
         public static readonly NoopScope Instance = new();
 
+        // There is no transaction to join, so every scope stands alone.
+        public bool OwnsTransaction => true;
+
         public ValueTask CommitAsync(CancellationToken ct) {
             return default;
         }

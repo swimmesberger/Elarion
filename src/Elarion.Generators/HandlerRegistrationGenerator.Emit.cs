@@ -366,7 +366,10 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine(
             "                        sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),");
         sb.AppendLine("                        __handlerMetadata,");
-        sb.AppendLine("                        sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
+        sb.AppendLine("                        sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
+        // [Transaction] as a constant, and the host's defaults (ADR-0147).
+        sb.AppendLine($"                        {TransactionDeclarationExpression(handler.Transaction)},");
+        sb.AppendLine("                        sp.GetService<global::Elarion.Pipeline.TransactionOptions>());");
         AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.TransactionDecorator<,>", true);
         sb.AppendLine("                }");
     }
@@ -433,7 +436,9 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine(
             $"{indent}    sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),");
         sb.AppendLine($"{indent}    __handlerMetadata,");
-        sb.AppendLine($"{indent}    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
+        sb.AppendLine($"{indent}    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
+        sb.AppendLine($"{indent}    {TransactionDeclarationExpression(handler.Transaction)},");
+        sb.AppendLine($"{indent}    sp.GetService<global::Elarion.Pipeline.TransactionOptions>());");
         // The inbox attaches softly (runtime service check), so it is conditional; explicit [Idempotent] always attaches.
         AppendPipelineStep(sb, indent, "global::Elarion.Pipeline.IdempotencyDecorator<,>", isInbox);
 

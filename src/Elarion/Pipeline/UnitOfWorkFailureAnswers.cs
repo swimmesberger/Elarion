@@ -36,20 +36,26 @@ internal static class UnitOfWorkFailureAnswers {
     /// <summary>
     /// Classifies <paramref name="exception"/>, asks <paramref name="translators"/> and, when none answers, answers a
     /// classified failure with the framework's conflict. Returns <see langword="false"/> when the exception keeps
-    /// propagating: a cancellation, an exception nobody answered, a response that is not a result, or an
-    /// integration-event consumer's failure that no translator answered.
+    /// propagating: a cancellation, an exception nobody answered, a response that is not a result, an
+    /// integration-event consumer's failure that no translator answered, or an aborted transaction (a serialization
+    /// failure or a deadlock) in a scope that does not own it, which the owner of the transaction answers or runs again
+    /// (ADR-0147).
     /// </summary>
     public static bool TryAnswer<TResponse>(
         Exception exception,
         HandlerMetadata handler,
         IUnitOfWorkFailureTranslator[] translators,
         IConcurrencyFailureClassifier[] classifiers,
+        bool ownsTransaction,
         out UnitOfWorkFailureAnswer<TResponse> answer) {
         answer = default;
         if (exception is OperationCanceledException)
             return false;
 
         var kind = Classify(exception, classifiers);
+        if (kind is { } aborted && !ownsTransaction && UnitOfWorkRuns.IsAborted(aborted))
+            return false;
+
         if (kind is { } classified)
             Record(handler, classified);
 

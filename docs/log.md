@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **Creation**: [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md) — [Transaction] replaces [TransactionIsolation], every command's transaction has a five-second lock timeout by default, and a transaction aborted by a serialization failure or a deadlock runs again (three runs); [Concurrency control](concurrency.md) marks step 3 built and answers two open questions; the [glossary](../GLOSSARY.md) gained *repeated run* and *lock timeout*.
 * **Update**: slice G part 2 built — every remaining framework store (audit trail, settings, blobs, actor snapshots, role leases, app passwords, device identity, resource grants, Web Push, WebDAV) is written once against the SQL session; [ADR-0145](decisions/0145-framework-stores-are-written-once-against-the-sql-session.md) gains *Decided in part 2*, [Next generation](next-gen.md) marks slice G built
 
 ## 2026-12-06

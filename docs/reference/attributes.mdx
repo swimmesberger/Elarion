@@ -586,15 +586,26 @@ See [Handling duplicates](/docs/capabilities/events/consuming-events#handling-du
 
 See [Persistence & transactions](/docs/concepts/persistence-and-transactions#commands-without-a-transaction).
 
-### `[TransactionIsolation]`
+### `[Transaction]`
 
 - **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (single, not inherited)
-- **Triggers:** makes `TransactionDecorator` open the handler's unit of work at the given `System.Data.IsolationLevel`
-  instead of the provider's default (ADR-0123). The EF Core and SQL-tier units of work honor it; the in-memory one
-  ignores it. A nested unit of work that asks for a level other than the ambient transaction's throws. No effect where
-  `TransactionDecorator` does not attach (queries, `[NoTransaction]`, `[Idempotent]`).
+- **Triggers:** declares the transaction of a handler that owns its unit of work — a command handler, an
+  `[Idempotent]` command, an inboxed integration-event consumer (ADR-0147). Read at build time; the generator passes it
+  to the stage that owns the unit of work.
+  - **isolation level** (optional constructor argument, `System.Data.IsolationLevel`): the level the transaction opens
+    at instead of the provider's default. The SQL session honors it; the in-memory unit of work ignores it. A nested
+    unit of work that asks for a level other than the ambient transaction's throws.
+  - **`LockTimeout`** (`string`): how long a statement waits for a lock before the command answers
+    `concurrency.locked` — `"500ms"`, `"2s"`, `"1min"`, `"0"` for no limit. Default: the host's
+    (`ConfigureElarionTransactions`), five seconds. PostgreSQL applies it; other providers ignore it. Has no effect
+    under idempotency, where the claim sets its own (`ELTX003`).
+  - **`Retries`** (`int`): how often a transaction the database aborted (serialization failure, deadlock) runs again.
+    Default: the host's, two (three runs); `0` for none — for a handler that calls another system inside its
+    transaction.
+- On a handler without a unit of work of its own (a query, a domain-event consumer, `[NoTransaction]`) it is
+  `ELTX001`; an unreadable `LockTimeout` is `ELTX002`.
 
-See [Persistence & transactions](/docs/concepts/persistence-and-transactions#isolation-level).
+See [Persistence & transactions](/docs/concepts/persistence-and-transactions#declaring-the-transaction).
 
 ## Auditing
 

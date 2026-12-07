@@ -106,6 +106,8 @@ public static class AuditPipeline {
         }
 
         private sealed class Scope(IUnitOfWorkScope inner) : IUnitOfWorkScope {
+            public bool OwnsTransaction => inner.OwnsTransaction;
+
             public async ValueTask CommitAsync(CancellationToken ct) {
                 await inner.RollbackAsync(ct);
                 throw new InvalidOperationException("commit lost");

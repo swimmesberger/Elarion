@@ -14,8 +14,10 @@ time as another one. The author asked that the framework treat this as a core co
 and pessimistic concurrency and the isolation levels, so that a developer has to think about concurrent execution
 and is helped when they do not.
 
-This page is the proposal. Nothing in it is built, and one part is decided: the default answers of 4.1
-([ADR-0138](decisions/0138-a-concurrency-failure-has-a-default-answer.md)). It is not a page about the SQL tier alone: the
+This page is the proposal. Two parts are decided and built: the default answers of 4.1
+([ADR-0138](decisions/0138-a-concurrency-failure-has-a-default-answer.md)), and the repeated run, the lock timeout
+and `[Transaction]` of 4.2, 4.3 and 4.8 ([ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md)).
+Section 1 describes what existed before them. It is not a page about the SQL tier alone: the
 transaction, the retry and the answer to a failure belong to the pipeline, the lock and the version belong to the
 persistence tier, and the version a client saw belongs to the wire. [The SQL tier as the main path](sql-tier.md)
 and [spec 0010](../specs/0010-sql-key-statements.md) carry the tier's part.
@@ -157,8 +159,8 @@ decide again" (`concurrency.conflict`) from "send it again" (`concurrency.conten
 This step is specified: [spec 0011](../specs/0011-concurrency-failure-answers.md) says what a developer and a
 caller get, and [ADR-0138](decisions/0138-a-concurrency-failure-has-a-default-answer.md) records the
 decision, which the author accepted on 2026-12-06. It is built (2026-12-06); the published page is
-[Persistence and transactions](concepts/persistence-and-transactions.mdx#concurrency-failures). Both leave the repeated run out: until 4.2 is decided, a serialization failure and a deadlock answer
-`concurrency.contended` at once.
+[Persistence and transactions](concepts/persistence-and-transactions.mdx#concurrency-failures). Both left the
+repeated run out, which 4.2 added later.
 
 ### 4.2 A transaction the database aborted is run again
 
@@ -186,6 +188,12 @@ repeats on any exception, a timeout included, where the first attempt may still 
 second run would meet a stale change tracker and `[Resilient]` existed. This proposal reverses that for these
 two failures only, and pays for it with the clean start above.
 
+Decided in [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md) and specified in
+[spec 0020](../specs/0020-transaction-declaration-and-retry.md); built (2026-12-07). The published page is
+[Persistence and transactions](concepts/persistence-and-transactions.mdx#an-aborted-transaction-runs-again). The
+EF tier's change trackers, the audit scope's changes and the after-commit queue are discarded; the domain events a
+handler dispatched ran inside the transaction and rolled back with it. A preview is not run again.
+
 ### 4.3 A wait has an end
 
 Every unit of work gets a lock timeout by default, set once on the host and overridden per command (4.8). A
@@ -196,6 +204,11 @@ would bound that wait.
 
 The timeout ends a wait. It cures nothing: Django's and SQLite's documentation both say a longer timeout does not
 solve lock errors.
+
+Built (2026-12-07, [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md)) for PostgreSQL, at five
+seconds. The SQLite busy wait is not bounded yet: the unit of work cannot shorten the driver's command timeout per
+transaction without changing it for every command of the connection, and it belongs with SQLite's lock semantics in
+step 4.
 
 ### 4.4 A version travels from the client to the statement
 
@@ -287,6 +300,11 @@ The default stays the provider's (`Read Committed` on PostgreSQL), with the host
 The rule for nesting stays: the outermost handler declares, and a nested one that asks for another level throws.
 `[NoTransaction]` stays.
 
+Built (2026-12-07, [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md)) without `[Exclusive]`,
+which is step 5. The build reports `[Transaction]` on a handler without a unit of work of its own (`ELTX001`), a
+lock timeout it cannot read (`ELTX002`), and a lock timeout on an `[Idempotent]` command, whose claim sets its own
+(`ELTX003`).
+
 ### 4.9 What the build and the tests check
 
 - **By construction**: there is no whole-row update without a version to call (4.5).
@@ -313,7 +331,7 @@ The rule for nesting stays: the outermost handler declares, and a nested one tha
 |---|---|---|
 | 1 | The classification and the default answers (4.1), with the counters: [spec 0011](../specs/0011-concurrency-failure-answers.md) | Small, in the pipeline, for both tiers; removes four kinds of unexpected error |
 | 2 | Versions in the key statements, and the whole-row rule (4.4, 4.5) | Part of [spec 0010](../specs/0010-sql-key-statements.md), the first step of the SQL tier |
-| 3 | The default lock timeout, `[Transaction]`, and the repeated run (4.2, 4.3, 4.8) | Needs step 1's classification |
+| 3 | The default lock timeout, `[Transaction]`, and the repeated run (4.2, 4.3, 4.8): [spec 0020](../specs/0020-transaction-declaration-and-retry.md), built | Needs step 1's classification |
 | 4 | Locks on the SQL session and the SQLite semantics (4.6) | Needs the key statements |
 | 5 | `[Exclusive]` (4.7) | Needs the advisory lock on both tiers |
 | 6 | The concurrent test call (4.9) | Can come at any point; best with step 2, whose acceptance tests need it |
@@ -322,11 +340,12 @@ Each step changes a framework invariant or the public surface and gets its ADR a
 
 ## 7. Open questions
 
-- **Run again by default, or only when declared?** Proposed: by default, three runs, which is what PostgreSQL's
-  manual asks of a framework. The other answer is Laravel's: off by default and a `Conflict` at once; then a
-  command at `Serializable` has to remember to ask.
-- **The default lock timeout.** A few seconds. The number wants a look at what the surveyed applications' slowest
-  legitimate waits are.
+- **Run again by default, or only when declared?** Answered by
+  [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md): by default, three runs, which is what
+  PostgreSQL's manual asks of a framework; `Retries = 0` opts a command out.
+- **The default lock timeout.** Answered by ADR-0147: five seconds, longer than a legitimate wait behind another
+  command at this scale and shorter than the timeouts of proxies and HTTP clients, so the caller gets
+  `concurrency.locked` instead of a gateway timeout.
 - **The name `OverwriteAsync`**, and whether a record should instead declare once that it has no version.
 - **A transaction held across a call to another system.** The framework could notice an outgoing HTTP request
   while a unit of work is open and say so in development. Whether that is help or noise is not known.

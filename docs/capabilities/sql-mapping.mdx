@@ -584,8 +584,10 @@ public sealed class PlaceOrder(ISqlSession db) {
   releases it, rollback discards only the inner writes) — PostgreSQL forbids a second physical
   transaction on one connection.
 - **Lock timeout.** `UnitOfWorkOptions.LockTimeout` applies `SET LOCAL lock_timeout` on PostgreSQL
-  (how `[Idempotent]` fast-fails a concurrent duplicate to a 409 instead of blocking); other ADO.NET
-  providers ignore it, the closest semantics they can offer.
+  (five seconds for a command by default, see
+  [declaring the transaction](/docs/concepts/persistence-and-transactions#declaring-the-transaction); how
+  `[Idempotent]` fast-fails a concurrent duplicate to a 409 instead of blocking); other ADO.NET providers ignore it,
+  the closest semantics they can offer.
 - **No change tracker.** The session buffers nothing — the handler's statements have already executed on
   the connection inside the transaction. Before it commits, it asks what enlisted in it to write what it holds back:
   an EF Core context saves its tracked changes.

@@ -120,6 +120,17 @@ internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlSessi
         return new RootScope(this, transaction);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// The session holds no state of its own beyond the transaction, which has rolled back; each participant discards
+    /// what it holds (ADR-0147).
+    /// </remarks>
+    public async ValueTask ResetAsync(CancellationToken ct) {
+        if (_participants is not { } participants) return;
+
+        foreach (var participant in participants) await participant.ResetAsync(ct).ConfigureAwait(false);
+    }
+
     public async ValueTask DisposeAsync() {
         // A transaction still open when the scope ends dies with it (disposing it rolls back); the participants are
         // scoped too and are already gone.
@@ -215,6 +226,8 @@ internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlSessi
     /// </summary>
     private sealed class RootScope(SqlSession session, DbTransaction transaction) : IUnitOfWorkScope {
         private bool _completed;
+
+        public bool OwnsTransaction => true;
 
         public async ValueTask CommitAsync(CancellationToken ct) {
             await session.FlushAsync(ct).ConfigureAwait(false);

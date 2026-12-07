@@ -230,6 +230,17 @@ Decorator attachment in handler registration. See [Decorator pipelines](/docs/co
 | ELPIPE006 | Error | A host-wide decorator (`HostWide = true`) constrains its type parameters. The host's pipeline contributor constructs it for every request and response type of every referenced assembly, which a constraint cannot be checked against at compile time. | Remove the constraints and narrow the decorator with `public static bool AppliesTo(HandlerMetadata handler)`, or drop `HostWide` to wrap only the handlers of its own scope. |
 | ELPIPE007 | Error | A host-wide decorator is declared in an assembly without `[assembly: GenerateModuleBootstrapper]`. Only the host has the pipeline contributor that carries host-wide decorators to every handler. | Move the decorator into the host's assembly, or drop `HostWide` so it wraps the handlers of its module or assembly. |
 
+## ELTX — Transaction declarations
+
+`[Transaction]` in handler registration. See
+[Persistence & transactions](/docs/concepts/persistence-and-transactions#declaring-the-transaction).
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELTX001 | Error | `[Transaction]` is on a handler without a unit of work of its own: a query, a domain-event consumer, a handler of a request that is no command, or a `[NoTransaction]` command. Nothing would apply the declaration. | Remove the attribute, or make the handler a command handler that owns its transaction. |
+| ELTX002 | Error | `LockTimeout` cannot be read. It is `0`, or a whole number followed by `ms`, `s` or `min`, at most `int.MaxValue` milliseconds. | Write the timeout as `"500ms"`, `"2s"`, `"1min"` or `"0"`. |
+| ELTX003 | Warning | `LockTimeout` is declared on an `[Idempotent]` command or an inboxed consumer. Its transaction begins with the claim of the key, which sets a short lock timeout of its own and then returns to the database's setting, so the declared one is dropped; the isolation level and the retries apply. | Remove `LockTimeout`. |
+
 ## ELRES — Resilience policies
 
 Resilience-policy registration for `[ResiliencePolicy]`. See [Resilience](/docs/capabilities/resilience).

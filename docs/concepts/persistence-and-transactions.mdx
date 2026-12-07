@@ -107,7 +107,9 @@ without one runs its commands without a transaction step.
 Under the hood it composes the EF-free `IUnitOfWork`/`IUnitOfWorkScope` seam
 (`Elarion.Abstractions.Pipeline`). The SQL session implements it on its connection, with savepoint support and — on
 PostgreSQL — a `SET LOCAL lock_timeout` derived from `UnitOfWorkOptions.LockTimeout` (a blocked statement fast-fails
-instead of waiting; other providers ignore it). Three behaviors make the boundary forgiving:
+instead of waiting; other providers ignore it). The transaction stage sets it to five seconds unless the host or the
+command says otherwise ([declaring the transaction](#declaring-the-transaction)). Three behaviors make the boundary
+forgiving:
 
 - **Commit flushes the change tracker** — before committing, the session calls `SaveChangesAsync` on every enlisted
   context, so a handler that mutated a `DbContext` but forgot to save still persists its writes atomically with the
@@ -146,10 +148,44 @@ translator has to catch it:
 | Serialization failure (SQLSTATE `40001`) or deadlock (`40P01`) | `concurrency.contended` | "The request could not be completed because of concurrent activity. Try again." | Send it again |
 | Lock not available (`55P03`, a `lock_timeout` or `NOWAIT`; a busy SQLite database) | `concurrency.locked` | "The record is in use. Try again in a moment." | Send it again a little later |
 
-All three are `ErrorKind.Conflict` (HTTP 409, JSON-RPC `-32002`) with the fixed message above. The command committed
-nothing, and the framework does not run it again: `[Resilient]` retries exceptions, and this is a result. The
+All three are `ErrorKind.Conflict` (HTTP 409, JSON-RPC `-32002`) with the fixed message above, and the command
+committed nothing. A serialization failure or a deadlock is answered only after the framework
+[ran the command again](#an-aborted-transaction-runs-again) and every run lost; a stale row and an unavailable lock
+are answered at once. `[Resilient]` retries exceptions, and these are results. The
 [TypeScript client](/docs/capabilities/transports/typescript-client)'s `isRetryable` treats `concurrency.contended`
 and `concurrency.locked` as retryable and `concurrency.conflict` as final.
+
+### An aborted transaction runs again
+
+A serialization failure and a deadlock both mean that the database rolled the transaction back so that another could
+finish: nothing of it was committed. The owner of the command's unit of work (the transaction stage, or the
+idempotency stage of an `[Idempotent]` command or an inboxed consumer) then runs the handler and the commit again,
+from its first read, when all of these hold:
+
+- **The classifiers call it a serialization failure or a deadlock.** A stale row is the caller's to resolve, an
+  unavailable lock already waited its timeout, and a lost connection has an unknown outcome; none of them runs again.
+- **The scope owns the transaction.** A handler dispatched by another command on the same scope joins that command's
+  transaction; its reads belong to the outer transaction, so the outer owner runs the whole of it again, the inner
+  handler included. The inner owner neither repeats nor answers the failure.
+- **A run is left.** Three runs in all by default; `[Transaction(Retries = n)]` per command, `0` for none.
+- **The caller has not cancelled.**
+
+Before the next run the framework discards what the failed run left behind: its [after-commit work](#work-after-the-commit),
+the entities the enlisted EF Core contexts tracked, and the audit changes it collected. It waits a short random delay
+(up to 20 ms, doubling with each run), so two commands that aborted each other do not meet again. Only after the last
+run is an application's translator asked and the answer `concurrency.contended` given. Each repetition counts on
+`elarion.handler.transaction_retries`.
+
+What a repetition repeats is everything the handler did inside its transaction, and only that is safe:
+
+- **Database writes, the outbox and idempotency keys** are in the transaction, so they rolled back with it. An
+  integration event written by the failed run was never committed; the run that commits writes it again, and it is
+  published once. A key the failed run claimed is gone, so the next run claims it again and stores its own outcome.
+- **A call to another system** made inside the transaction — an HTTP request, a mail — is made again. Move it to
+  [after-commit work](#work-after-the-commit) or an integration event, which run once the command committed, or
+  declare `[Transaction(Retries = 0)]`.
+
+A [preview](/docs/concepts/previewable-commands) or a checked commit is not run again; the caller previews again.
 
 Every owner of a command's unit of work gives the answer: `TransactionDecorator`, the
 [`[Idempotent]`](/docs/concepts/idempotency) decorator, and the [preview](/docs/concepts/previewable-commands)
@@ -385,23 +421,45 @@ public async ValueTask RunAsync(CancellationToken ct) {
 - Each item runs through the context's execution strategy, so a provider configured to retry transient failures
   retries the item's whole transaction.
 
-### Isolation level
+### Declaring the transaction
 
-`TransactionDecorator` opens the provider's default isolation level (`READ COMMITTED` on PostgreSQL). A command that
-must read one coherent snapshot declares its level:
+Every command runs at the provider's default isolation level (`READ COMMITTED` on PostgreSQL), waits at most five
+seconds for a lock, and runs up to three times when the database aborts it. `[Transaction]` says what is different for
+one command:
 
 ```csharp
-[Handler("settlements.close"), TransactionIsolation(IsolationLevel.Serializable)]
+[Handler("settlements.close")]
+[Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]
 public sealed class CloseSettlement(AppDbContext db) : IHandler<CloseSettlement.Command, Result<Unit>> { … }
 ```
 
-The SQL session opens the transaction at that level; the in-memory unit of work ignores it. A
-nested handler joins the outer transaction with a savepoint and cannot change its level, so a nested unit of work that
+| Part | Default | Meaning |
+|---|---|---|
+| isolation level (constructor) | the provider's | The level the transaction opens at. The SQL session honours it; the in-memory unit of work ignores it. |
+| `LockTimeout` | the host's, 5 s | How long a statement waits for a lock before the command answers `concurrency.locked`: `"500ms"`, `"2s"`, `"1min"`, or `"0"` for no limit. PostgreSQL applies it (`SET LOCAL lock_timeout`); other providers ignore it. |
+| `Retries` | the host's, 2 | How often an [aborted transaction runs again](#an-aborted-transaction-runs-again); `0` answers at once. |
+
+The host sets the defaults once:
+
+```csharp
+builder.Services.ConfigureElarionTransactions(options => {
+    options.LockTimeout = TimeSpan.FromSeconds(10);   // null leaves the database's own setting
+    options.Retries = 4;                               // five runs in all
+});
+```
+
+The lock timeout ends a wait; it does not cure what makes commands wait. Five seconds is longer than any wait a command
+should have behind another at this scale, and shorter than the 30 to 60 seconds after which a proxy or an HTTP client
+gives up, so the caller gets `concurrency.locked`, a code it can act on, instead of a gateway timeout.
+
+The attribute also applies to the unit of work of an `[Idempotent]` command and of an inboxed integration-event
+consumer, which the idempotency stage owns: the level and the runs apply, but not the lock timeout. The claim of the
+key sets a short one of its own and then returns the transaction to the database's setting (`ELTX003` warns about a
+`LockTimeout` there). On a handler without a unit of work of its own — a query, a domain-event
+consumer, a `[NoTransaction]` command — it is the build error `ELTX001`; an unreadable `LockTimeout` is `ELTX002`.
+
+A nested handler joins the outer transaction with a savepoint and cannot change its level, so a nested unit of work that
 asks for a different level throws instead of running weaker than declared — declare the level on the outermost handler.
-A serialization failure (SQLSTATE `40001`) is answered as `concurrency.contended` (see
-[concurrency failures](#concurrency-failures)); the caller sends the command again. The framework does not run it
-again itself, and [`[Resilient]`](/docs/capabilities/resilience) does not either, because the answer is a result, not
-an exception.
 
 ## What enlists, and how
 

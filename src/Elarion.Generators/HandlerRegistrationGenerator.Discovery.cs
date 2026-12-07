@@ -238,6 +238,9 @@ public sealed partial class HandlerRegistrationGenerator {
                              && !HasNoTransaction(classSymbol)
                              && (RequestImplementsMarker(requestType, compilation, CommandMarkerMetadataName)
                                  || RequestImplementsMarker(requestType, compilation, IntegrationEventMetadataName));
+        // [Transaction] (ADR-0147): what the command declares about its unit of work, for whichever stage owns it.
+        var transaction = ParseTransaction(
+            classDecl, classSymbol, handlerFqn, hasTransaction, idempotent is not null, diagnostics);
 
         // Event consumers answer the event bus, not a caller, so there is nobody to hide a member from.
         var visibility = isEventConsumer
@@ -294,7 +297,8 @@ public sealed partial class HandlerRegistrationGenerator {
             memberPermissions,
             runsAsApplicationCall,
             hasTransaction,
-            !isHost);
+            !isHost,
+            transaction);
     }
 
     private const string NoTransactionAttributeMetadataName = "Elarion.Abstractions.Pipeline.NoTransactionAttribute";

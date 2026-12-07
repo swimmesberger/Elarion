@@ -490,7 +490,10 @@ more.
   [Concurrency control](concurrency.md), because it crosses the pipeline, both persistence tiers and the wire. It
   would add to section 3: a default answer to a stale row, a serialization failure, a deadlock and a lock
   timeout; a repeated run of a transaction the database aborted; a default lock timeout; `[Transaction]` in place
-  of `[TransactionIsolation]`; and `[Exclusive]` for commands that must run one after another.
+  of `[TransactionIsolation]`; and `[Exclusive]` for commands that must run one after another. The default
+  answers, the repeated run, the default lock timeout and `[Transaction]` are built
+  ([ADR-0138](decisions/0138-a-concurrency-failure-has-a-default-answer.md),
+  [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md)).
   *From the applications:* none of the nine uses `[TransactionIsolation]`, a failure translator or `[Resilient]`,
   seven have no version on any entity, and four take advisory locks by hand.
 - **Declared errors as a type.** With C# 15, a handler's errors could be a union (`NotFound`,

@@ -107,7 +107,10 @@ public sealed partial class HandlerRegistrationGenerator {
         bool HasTransaction = false,
         // The handler is in an assembly without the generated bootstrapper, so its pipeline asks the host's pipeline
         // contributor for the host-wide decorators at each slot (ADR-0146). In the host's assembly they attach directly.
-        bool AsksHostContributor = false
+        bool AsksHostContributor = false,
+        // What the handler declares about its unit of work with [Transaction] (ADR-0147), passed to the stage that owns
+        // it (the transaction stage or the idempotency stage); null keeps the host's defaults.
+        TransactionDeclarationInfo? Transaction = null
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

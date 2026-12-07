@@ -151,12 +151,15 @@ Powertools). Set `StoreFailures = Definitive` to also store and replay *definiti
 row — one transaction, no atomicity loss; transient failures stay retryable.
 
 **A command that loses to a concurrent one** — a stale row, a serialization failure, a deadlock, a lock it cannot
-get, at the claim's transaction begin, in the handler, or at the commit — gets the same answer a command without
-`[Idempotent]` gets: a conflict with `concurrency.conflict`, `concurrency.contended` or `concurrency.locked` (see
-[Concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures)), and the codes are part of
+get, at the claim's transaction begin, in the handler, or at the commit — gets the same treatment a command without
+`[Idempotent]` gets. A serialization failure or a deadlock first
+[runs the command again](/docs/concepts/persistence-and-transactions#an-aborted-transaction-runs-again), claim
+included: the failed run's claim rolled back with it, so the next run claims the key again and stores the outcome of
+the run that commits. When no run is left, or for the other kinds, the caller gets a conflict with
+`concurrency.conflict`, `concurrency.contended` or `concurrency.locked` (see [Concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures)), and the codes are part of
 every `[Idempotent]` operation's error contract. The answer is **never stored**: the key is given up with the rollback,
-so the same key runs the command again. Registered `IUnitOfWorkFailureTranslator`s are asked first, as for any other
-command. The inbox of an integration-event consumer keeps the exception, so the message is delivered again.
+so the same key runs the command again. Registered `IUnitOfWorkFailureTranslator`s are asked first, after the last run, as for any
+other command. The inbox of an integration-event consumer keeps the exception, so the message is delivered again.
 
 ## Transport-neutral — one layer, every transport
 

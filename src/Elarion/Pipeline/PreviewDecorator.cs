@@ -95,14 +95,20 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
 
         // A concurrency failure of this decorator's own unit of work (its begin, or the commit of an unchanged outcome)
         // is answered as the other owners of a command's unit of work answer it (ADR-0138); a failure inside the
-        // handler's nested scope is answered there by the transaction decorator, when the pipeline holds one.
+        // handler's nested scope is answered there by the transaction decorator, when the pipeline holds one, except an
+        // aborted transaction, which the nested scope leaves to this one. A preview is not run again (ADR-0147): the
+        // caller previews again.
         var afterCommitMark = AfterCommitWork.Mark();
+        var ownsTransaction = false;
         UnitOfWorkFailureAnswer<Result<TOutcome>> answer;
         try {
-            return await RunAsync(unitOfWork, request, preview, expected, afterCommitMark, ct).ConfigureAwait(false);
+            await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
+            ownsTransaction = scope.OwnsTransaction;
+            return await RunAsync(unitOfWork, scope, request, preview, expected, afterCommitMark, ct)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (UnitOfWorkFailureAnswers.TryAnswer(
-                                       ex, Handler, _failureTranslators, _classifiers, out answer)) { }
+                                       ex, Handler, _failureTranslators, _classifiers, ownsTransaction, out answer)) { }
 
         RecordOutcome("failed");
         AfterCommitWork.DiscardTo(afterCommitMark);
@@ -114,10 +120,10 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
         handler ?? new HandlerMetadata(inner.GetType(), typeof(TRequest), typeof(Result<TOutcome>));
 
     private async ValueTask<Result<TOutcome>> RunAsync(
-        IUnitOfWork owner, TRequest request, bool preview, string? expected, int afterCommitMark, CancellationToken ct) {
+        IUnitOfWork owner, IUnitOfWorkScope scope, TRequest request, bool preview, string? expected, int afterCommitMark,
+        CancellationToken ct) {
         // After-commit work the handler enqueues runs only if this decorator commits (ADR-0123): every rollback below
         // discards it, a successful preview included.
-        await using var scope = await owner.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var response = await RunInNestedScopeAsync(owner, request, ct).ConfigureAwait(false);
         if (!response.IsSuccess) {
             RecordOutcome("failed");

@@ -36,6 +36,13 @@ namespace Elarion.Pipeline;
 /// the same key sent again runs the command again. The inbox keeps the exception of a consumer, and with it the
 /// redelivery, unless a translator answers it.
 /// </para>
+/// <para>
+/// A transaction the database aborted (a serialization failure or a deadlock) runs again under the same conditions as in
+/// <see cref="TransactionDecorator{TRequest,TResponse}"/> (ADR-0147): the whole run, the claim included, since the
+/// claim rolled back with the transaction; the outcome stored under the key is that of the run that commits. The
+/// command's <see cref="TransactionAttribute"/> sets the isolation level and the number of runs; the lock timeout stays
+/// the claim's own.
+/// </para>
 /// </remarks>
 public sealed class IdempotencyDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
@@ -48,9 +55,15 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
     IEnumerable<IUnitOfWorkFailureTranslator>? failureTranslators = null,
     IEnumerable<IConcurrencyFailureClassifier>? concurrencyFailureClassifiers = null,
     HandlerMetadata? handler = null,
-    ILoggerFactory? loggerFactory = null
+    ILoggerFactory? loggerFactory = null,
+    TransactionDeclaration declaration = default,
+    TransactionOptions? transactionOptions = null
 ) : IHandler<TRequest, TResponse>
     where TResponse : IResultFailureFactory<TResponse> {
+    private readonly TransactionOptions _transactionOptions = transactionOptions ?? TransactionOptions.Default;
+
+    private readonly int _runs = UnitOfWorkRuns.Runs(declaration, transactionOptions ?? TransactionOptions.Default);
+
     // The container resolves IEnumerable<T> as an array, so the common case copies nothing.
     private readonly IUnitOfWorkFailureTranslator[] _failureTranslators =
         failureTranslators as IUnitOfWorkFailureTranslator[] ?? [.. failureTranslators ?? []];
@@ -106,35 +119,63 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
             // connection indefinitely. On timeout the store surfaces the "in progress" 409 either way.
             LockTimeout = policy.ConflictBehavior == IdempotencyConflictBehavior.Conflict
                 ? ConflictLockTimeout
-                : WaitLockTimeout
+                : WaitLockTimeout,
+            IsolationLevel = declaration.IsolationLevel
         };
 
+        for (var run = 1;; run++) {
+            var afterCommitMark = AfterCommitWork.Mark();
+            var (completed, response, abandonClaim, aborted) =
+                await RunAsync(request, storeKey, fingerprint, options, run, ct).ConfigureAwait(false);
+            if (completed)
+                return response!;
+
+            if (abandonClaim) {
+                // The commit failed after the claim: on a transactional store the claim went with the rollback; on any
+                // other it is given up, so the next run can claim the key again.
+                RecordOutcome("abandoned");
+                await store.AbandonAsync(storeKey, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await UnitOfWorkRuns.PrepareAsync(unitOfWork, Handler, aborted, run, afterCommitMark, _transactionOptions, ct)
+                .ConfigureAwait(false);
+        }
+    }
+
+    // One run of the unit of work. Completed with the response, or not completed when the database aborted the
+    // transaction and the run may be repeated, saying whether a claim is still to be given up.
+    private async ValueTask<(bool Completed, TResponse? Response, bool AbandonClaim, ConcurrencyFailureKind Aborted)>
+        RunAsync(TRequest request, IdempotencyStoreKey storeKey, string fingerprint, UnitOfWorkOptions options, int run,
+            CancellationToken ct) {
         UnitOfWorkFailureAnswer<TResponse> answer;
+        ConcurrencyFailureKind aborted;
         // Where the run got to when an exception ended it: a claim to give up, or one the handler path gave up.
         var claimed = false;
         var abandoned = false;
+        var ownsTransaction = false;
         try {
             // The begin is inside: SQLite reports a busy database when EF Core begins its write transaction.
             await using var scope = await unitOfWork.BeginAsync(options, ct).ConfigureAwait(false);
+            ownsTransaction = scope.OwnsTransaction;
             var begin = await store.TryBeginAsync(storeKey, fingerprint, policy.ConflictBehavior, ct)
                 .ConfigureAwait(false);
             switch (begin.Status) {
                 case IdempotencyBeginStatus.Replay:
                     RecordOutcome("replayed");
                     await scope.RollbackAsync(ct).ConfigureAwait(false);
-                    return policy.Deserialize(begin.Payload!, jsonOptions);
+                    return Done(policy.Deserialize(begin.Payload!, jsonOptions));
                 case IdempotencyBeginStatus.InProgress:
                     RecordOutcome("conflict");
                     await scope.RollbackAsync(ct).ConfigureAwait(false);
-                    return TResponse.Failure(
+                    return Done(TResponse.Failure(
                         AppError.Conflict("A request with this idempotency key is already being processed.",
-                            ErrorCodes.IdempotencyInProgress));
+                            ErrorCodes.IdempotencyInProgress)));
                 case IdempotencyBeginStatus.FingerprintMismatch:
                     RecordOutcome("fingerprint_mismatch");
                     await scope.RollbackAsync(ct).ConfigureAwait(false);
-                    return TResponse.Failure(
+                    return Done(TResponse.Failure(
                         AppError.BusinessRule("This idempotency key was already used with a different request.",
-                            ErrorCodes.IdempotencyKeyReused));
+                            ErrorCodes.IdempotencyKeyReused)));
             }
 
             // Began — run the handler inside the claimed transaction.
@@ -163,7 +204,7 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
                         policy.Retention, CancellationToken.None)
                     .ConfigureAwait(false);
                 await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-                return response;
+                return Done(response);
             }
 
             if (storeFailures && IsDefinitiveFailure(response)) {
@@ -176,7 +217,7 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
                         policy.Retention, CancellationToken.None)
                     .ConfigureAwait(false);
                 await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-                return response;
+                return Done(response);
             }
 
             // Transient / non-stored failure — discard the key so the same key stays retryable.
@@ -184,13 +225,17 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
             RecordOutcome("abandoned");
             await store.AbandonAsync(storeKey, ct).ConfigureAwait(false);
             await scope.RollbackAsync(ct).ConfigureAwait(false);
-            return response;
+            return Done(response);
         }
         // A concurrency failure can end the run at the begin, the claim, in the handler, while completing the key or at
         // the commit. The filter does no I/O: on the handler path the rollback already ran, and on the others the failed
         // transaction may still hold its locks until the scope is disposed, which happens before the catch body runs.
+        catch (Exception ex) when (UnitOfWorkRuns.RunAgain(
+                                       ex, ownsTransaction, run, _runs, _classifiers, ct, out aborted)) {
+            return (false, default, claimed && !abandoned, aborted);
+        }
         catch (Exception ex) when (UnitOfWorkFailureAnswers.TryAnswer(
-                                       ex, Handler, _failureTranslators, _classifiers, out answer)) {
+                                       ex, Handler, _failureTranslators, _classifiers, ownsTransaction, out answer)) {
             if (claimed && !abandoned) {
                 // The answer is never the key's outcome: give the claim up (on a transactional store it already went with
                 // the rollback), so the same key runs the command again.
@@ -200,7 +245,11 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
         }
 
         UnitOfWorkFailureAnswers.Report(answer, loggerFactory);
-        return answer.Failure;
+        return Done(answer.Failure);
+
+        static (bool, TResponse?, bool, ConcurrencyFailureKind) Done(TResponse response) {
+            return (true, response, false, default);
+        }
     }
 
     // The generated pipeline passes the metadata; a hand-composed decorator falls back to the inner handler's type.

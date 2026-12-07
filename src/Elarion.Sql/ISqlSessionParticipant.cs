@@ -44,6 +44,13 @@ public interface ISqlSessionParticipant {
 
     /// <summary>The session created, rolled back to, or released the savepoint <paramref name="name"/>.</summary>
     ValueTask SavepointAsync(SqlSavepointAction action, string name, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The transaction rolled back and the unit of work is about to run again from its first read (ADR-0147): discard
+    /// what the participant still holds from the failed run (an EF Core context forgets the entities it tracked, which
+    /// the rollback left in their changed state). Called outside a transaction; the default holds nothing.
+    /// </summary>
+    ValueTask ResetAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>What the session did with a savepoint, as reported to an <see cref="ISqlSessionParticipant"/>.</summary>

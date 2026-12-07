@@ -37,6 +37,12 @@ internal sealed class DbContextSessionParticipant(DbContext context, SessionTran
         }
     }
 
+    public ValueTask ResetAsync(CancellationToken cancellationToken) {
+        // The rollback left the failed run's entities tracked in their changed state; the next run reads them afresh.
+        context.ChangeTracker.Clear();
+        return ValueTask.CompletedTask;
+    }
+
     public async ValueTask SavepointAsync(SqlSavepointAction action, string name, CancellationToken cancellationToken) {
         if (context.Database.CurrentTransaction is not { SupportsSavepoints: true } transaction) return;
 

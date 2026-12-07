@@ -79,6 +79,32 @@ public sealed class IdempotencyConcurrencyFailureTests {
     }
 
     [Fact]
+    public async Task AnAbortedRun_RunsAgain_ClaimsTheKeyAgain_AndStoresTheCommittedOutcome() {
+        var store = new InMemoryIdempotencyStore(TimeProvider.System);
+        var handler = new ScriptedHandler(Postgres(PostgresErrorCodes.DeadlockDetected));
+
+        var first = await Decorate(handler, store, new InMemoryUnitOfWork(), retries: 2).HandleAsync(new Pay("k1"), Ct);
+        var replayed = await Decorate(handler, store, new InMemoryUnitOfWork(), retries: 2).HandleAsync(new Pay("k1"), Ct);
+
+        first.Value.Should().Be("paid");
+        replayed.Value.Should().Be("paid");
+        handler.Calls.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task AnAbortedCommit_GivesTheClaimUp_SoTheRepeatedRunClaimsTheKeyAgain() {
+        var store = new InMemoryIdempotencyStore(TimeProvider.System);
+        var handler = new ScriptedHandler();
+        var unitOfWork = new CommitFailsOnce(Postgres(PostgresErrorCodes.SerializationFailure));
+
+        var result = await Decorate(handler, store, unitOfWork, retries: 2).HandleAsync(new Pay("k1"), Ct);
+
+        result.Value.Should().Be("paid");
+        handler.Calls.Should().Be(2);
+        unitOfWork.Commits.Should().Be(1);
+    }
+
+    [Fact]
     public async Task AnExceptionThatIsNoConcurrencyFailure_StillPropagates() {
         var handler = new ScriptedHandler(new InvalidOperationException("boom"));
 
@@ -101,9 +127,12 @@ public sealed class IdempotencyConcurrencyFailureTests {
 
     private static IdempotencyDecorator<Pay, Result<string>> Decorate(
         IHandler<Pay, Result<string>> inner, IIdempotencyStore store, IUnitOfWork unitOfWork,
-        IUnitOfWorkFailureTranslator[]? translators = null) {
+        IUnitOfWorkFailureTranslator[]? translators = null, int retries = 0) {
+        // Retries = 0: the answers of spec 0011 after the last run; the repeated runs of spec 0020 below.
         return new IdempotencyDecorator<Pay, Result<string>>(
-            inner, unitOfWork, store, new FixedKey(null), new PayPolicy(), null, Json, translators ?? [], []);
+            inner, unitOfWork, store, new FixedKey(null), new PayPolicy(), null, Json, translators ?? [], [],
+            declaration: new TransactionDeclaration(Retries: retries),
+            transactionOptions: new TransactionOptions { RetryDelay = TimeSpan.Zero });
     }
 
     private sealed record Pay(string IdempotencyKey) : ICommand, IIdempotentRequest;
@@ -119,6 +148,38 @@ public sealed class IdempotencyConcurrencyFailureTests {
             if (Calls == 1 && firstFailure is not null) throw firstFailure;
 
             return ValueTask.FromResult(Result<string>.Success("paid"));
+        }
+    }
+
+    // A unit of work whose first commit fails with the given exception; every scope owns its transaction.
+    private sealed class CommitFailsOnce(Exception failure) : IUnitOfWork {
+        private bool _failed;
+
+        public int Commits { get; private set; }
+
+        public ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) =>
+            new(new Scope(this, failure));
+
+        private sealed class Scope(CommitFailsOnce owner, Exception failure) : IUnitOfWorkScope {
+            public bool OwnsTransaction => true;
+
+            public ValueTask CommitAsync(CancellationToken ct) {
+                if (!owner._failed) {
+                    owner._failed = true;
+                    throw failure;
+                }
+
+                owner.Commits++;
+                return default;
+            }
+
+            public ValueTask RollbackAsync(CancellationToken ct) => default;
+
+            public ValueTask CreateSavepointAsync(string name, CancellationToken ct) => default;
+
+            public ValueTask RollbackToSavepointAsync(string name, CancellationToken ct) => default;
+
+            public ValueTask DisposeAsync() => default;
         }
     }
 

@@ -74,6 +74,15 @@ public static class HandlerTelemetry {
             "elarion.handler.concurrency_failures",
             description: "Total number of handler units of work ended by a concurrency failure");
 
+    /// <summary>
+    /// Counts the repeated runs of a command whose transaction the database aborted (ADR-0147), tagged with the handler
+    /// and the <c>elarion.concurrency.kind</c> (<c>serialization_failure</c>, <c>deadlock</c>).
+    /// </summary>
+    public static readonly Counter<long> TransactionRetryCount =
+        MeterInstance.CreateCounter<long>(
+            "elarion.handler.transaction_retries",
+            description: "Total number of repeated runs of handler units of work the database aborted");
+
     /// <summary>Records a traced handler execution metric tagged with bounded handler name and outcome.</summary>
     public static void RecordExecution(string handler, string outcome, TimeSpan elapsed) {
         var tags = new TagList {
@@ -132,6 +141,14 @@ public static class HandlerTelemetry {
     /// <summary>Records one concurrency failure tagged with the bounded handler name and kind tag.</summary>
     public static void RecordConcurrencyFailure(string handler, string kind) {
         ConcurrencyFailureCount.Add(1, new TagList {
+            { "elarion.handler", handler },
+            { "elarion.concurrency.kind", kind }
+        });
+    }
+
+    /// <summary>Records one repeated run tagged with the bounded handler name and kind tag.</summary>
+    public static void RecordTransactionRetry(string handler, string kind) {
+        TransactionRetryCount.Add(1, new TagList {
             { "elarion.handler", handler },
             { "elarion.concurrency.kind", kind }
         });

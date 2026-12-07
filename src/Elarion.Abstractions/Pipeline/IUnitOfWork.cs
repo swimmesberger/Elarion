@@ -20,7 +20,7 @@ public readonly record struct UnitOfWorkOptions {
     /// </summary>
     public System.Data.IsolationLevel? IsolationLevel { get; init; }
 
-    /// <summary>The default options (no lock timeout).</summary>
+    /// <summary>The default options (no lock timeout, the provider's isolation level).</summary>
     public static UnitOfWorkOptions Default => default;
 }
 
@@ -48,12 +48,28 @@ public interface IUnitOfWork {
 
     /// <summary>Opens a new unit-of-work scope.</summary>
     ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct);
+
+    /// <summary>
+    /// Discards what the scope's data-access handles still hold from a unit of work that rolled back, so that it can run
+    /// again from its first read (ADR-0147): the SQL session asks its participants, and an EF Core context forgets the
+    /// entities it tracked. Called by the owner of a command's unit of work between the rollback of an aborted
+    /// transaction and the next run; the default holds nothing.
+    /// </summary>
+    ValueTask ResetAsync(CancellationToken ct) => ValueTask.CompletedTask;
 }
 
 /// <summary>
 /// An open unit-of-work scope. Dispose without an explicit commit rolls back.
 /// </summary>
 public interface IUnitOfWorkScope : IAsyncDisposable {
+    /// <summary>
+    /// Whether this scope began the transaction, rather than joining an open one with a savepoint. Only the owner of a
+    /// transaction may run it again after the database aborted it (ADR-0147): a joined scope's reads belong to the outer
+    /// transaction, so the owner repeats the whole of it. Fail-closed: the default is <see langword="false"/>, so a unit
+    /// of work that does not say so is never run again. The SQL session's root scope returns <see langword="true"/>.
+    /// </summary>
+    bool OwnsTransaction => false;
+
     /// <summary>
     /// Commits all work done in the scope. The SQL session first saves the tracked changes of every enlisted EF Core
     /// context, so a handler that forgot to save still persists its writes atomically with the transaction (a no-op

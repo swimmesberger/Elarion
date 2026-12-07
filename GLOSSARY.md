@@ -461,6 +461,18 @@ framework reads the SQLSTATE of PostgreSQL itself; a provider whose failures car
 a busy SQLite database, another database) registers one (ADR-0138).
 _Avoid_: exception mapper, error detector, failure translator (a translator answers; a classifier only names)
 
+**Repeated run**:
+A second or later run of a command's handler and commit after the database aborted its transaction with a
+serialization failure or a deadlock. Only the owner of the transaction repeats it, from a clean start, up to the
+declared or the host's number of runs (ADR-0147).
+_Avoid_: retry (for this; `[Resilient]` retries exceptions outside the transaction), replay (an idempotent replay
+returns a stored outcome)
+
+**Lock timeout**:
+How long a statement of a command's transaction waits for a lock before the command answers `concurrency.locked`:
+five seconds by default, set by the host and by `[Transaction(LockTimeout = …)]` (ADR-0147).
+_Avoid_: statement timeout (that bounds a statement's whole run), command timeout
+
 **Staged upload**:
 A blob written in parts through the protocol-neutral staged-upload seam and temporary (pending) until the
 caller's transaction commits it.
