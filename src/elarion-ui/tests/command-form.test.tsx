@@ -27,7 +27,8 @@ function CreateInvoice({client, onCreated}: { client: ReturnType<typeof fakeClie
 
 const rejecting = (fieldErrors: Record<string, string[]>): Handler => async () => {
   throw Object.assign(new Error("Invalid"), {
-    rpcCode: -32602,
+    status: 400,
+    kind: "validation",
     code: "validation",
     data: {errors: Object.values(fieldErrors).flat(), fieldErrors},
   })
@@ -98,7 +99,7 @@ describe("DecisionDialog", () => {
   it("asks the server's question with its options and sends the answer", async () => {
     const {client, calls} = fakeClient(async (_method, params) => {
       if (params.decisions === undefined) {
-        throw Object.assign(new Error("An invoice with this number exists."), {rpcCode: -32006, code: "invoice.duplicate"})
+        throw Object.assign(new Error("An invoice with this number exists."), {status: 409, kind: "decision_required", code: "invoice.duplicate"})
       }
       return {lines: 1, previewFingerprint: null}
     })
@@ -157,7 +158,7 @@ describe("PreviewDialog", () => {
   it("says so when the outcome changed before the commit", async () => {
     const {client} = fakeClient(async (_method, params) => {
       if (params.preview) return {lines: 12, previewFingerprint: "a"}
-      throw Object.assign(new Error("Changed"), {rpcCode: -32002, code: "preview.changed", data: {lines: 13, previewFingerprint: "b"}})
+      throw Object.assign(new Error("Changed"), {status: 409, kind: "conflict", code: "preview.changed", data: {lines: 13, previewFingerprint: "b"}})
     })
     function Import() {
       const command = useCommand(client, "invoices.import", {preview: true})
@@ -218,19 +219,19 @@ describe("confirmation", () => {
 
 describe("ErrorState", () => {
   it.each([
-    [-32001, "not_found", "Not found"],
-    [-32003, "forbidden", "Not allowed"],
-    [-32005, "unauthorized", "Signed out"],
-  ])("titles the JSON-RPC code %i by its kind", (rpcCode, code, title) => {
+    [404, "not_found", "Not found"],
+    [403, "forbidden", "Not allowed"],
+    [401, "unauthorized", "Signed out"],
+  ])("titles the status %i by its kind", (status, code, title) => {
     const {wrapper} = providers()
-    render(<ErrorState error={Object.assign(new Error("x"), {rpcCode, code})} onRetry={() => {}}/>, {wrapper})
+    render(<ErrorState error={Object.assign(new Error("x"), {status, code})} onRetry={() => {}}/>, {wrapper})
     expect(screen.getByRole("alert").textContent).toContain(title)
     expect(screen.queryByRole("button")).toBeNull()
   })
 
   it("shows a business rule's own message", () => {
     const {wrapper} = providers()
-    render(<ErrorState error={Object.assign(new Error("The period is closed."), {rpcCode: -32004, code: "period.closed"})}/>, {wrapper})
+    render(<ErrorState error={Object.assign(new Error("The period is closed."), {status: 422, kind: "business_rule", code: "period.closed"})}/>, {wrapper})
     expect(screen.getByRole("alert").textContent).toContain("The period is closed.")
   })
 })

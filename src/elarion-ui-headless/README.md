@@ -13,7 +13,7 @@ its own design system can render it too.
   - List state (offset, keyset or no paging; sort keys; presets; filters; page sizes within the declared
     limits), command state (pending, decisions, previews, field errors), form state (values, touched,
     client validation against the request schema, required marks from nullability), error
-    classification by the JSON-RPC code, labels and formatting.
+    classification by the error's kind (its HTTP status when the kind is unknown), labels and formatting.
 - **React** (`/react`): `useList`, `useCommand`, `useCommandForm`, `useCanCall`, and the shell contract:
   `ShellProvider`, `useShell()`, `createShell`, the navigation, capabilities, notifications, confirmation,
   labels, transport and error boundary a module may use, and the shell-owned extension points
@@ -39,7 +39,7 @@ import type { RpcMethods } from "./generated/rpc-types"
 import { defineElarionClient } from "@swimmesberger/elarion-ui-headless"
 
 export const api = defineElarionClient<RpcMethods>({
-  call: createRpcClient({ url: "/rpc" }).call,
+  call: createRpcClient().call, // the url defaults to the prefix the schema was exported with
   methodInfo: rpcMethodInfo,
   paramsSchemas: rpcParamsSchemas,
   invalidatedBy: queriesInvalidatedBy,

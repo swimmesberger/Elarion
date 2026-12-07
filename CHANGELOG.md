@@ -496,6 +496,14 @@ minor releases may include breaking changes.
   `Elarion.Abstractions`. A host on the Web or Worker SDK gets the namespace through its implicit usings and changes
   nothing; any other host adds `using Microsoft.Extensions.Hosting;`, and a `using Elarion.Migrations;` kept only for
   this call can go.
+- **BREAKING: the generated TypeScript client calls the operation wire** (`@swimmesberger/elarion-jsonrpc-client-generator`,
+  ADR-0161). `rpc.invoices.create(input)` is unchanged; the client sends to `{url}/{operation}`, `QUERY` for a query
+  (`queryMethod: 'POST'` sends `POST`), and the idempotency key in the `Idempotency-Key` header. `url` is optional
+  and defaults to the exported `rpcPrefix`; set it to the prefix's full URL (`https://api.example.com/rpc`), no longer
+  to the JSON-RPC endpoint. `RpcError` carries `status` and `kind` in place of `rpcCode`, and its constructor takes the
+  status and the problem details; `idGenerator` and the `batch` instrumentation field are gone. Regenerate the client
+  and replace checks of `rpcCode` with `status` or `kind`. A client generated from a module's schema exports
+  `rpcModule`. The headless UI package reads a failed command's `status` and `kind`.
 - **BREAKING: the schema export runs the application until its host starts** (`Elarion.AspNetCore.SchemaGeneration.Tool`,
   ADR-0161), inert: no server, no hosted service but the web host's own. Code between `Build()` and `Run()` now runs
   under the export; move work that needs a database or another service into a hosted service.

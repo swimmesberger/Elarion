@@ -1,7 +1,7 @@
 {
   "name": "@swimmesberger/elarion-jsonrpc-client-generator",
   "version": "0.1.0",
-  "description": "Generate TypeScript RPC contracts, Zod schemas, and a fetch client from Elarion JSON-RPC schema exports.",
+  "description": "Generate TypeScript RPC contracts, Zod schemas, and a fetch client for Elarion's operation wire (one URL per operation) from an Elarion rpc-schema.json export.",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {

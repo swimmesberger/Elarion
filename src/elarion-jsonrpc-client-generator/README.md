@@ -1,7 +1,9 @@
 # @swimmesberger/elarion-jsonrpc-client-generator
 
-Generate TypeScript RPC method contracts, Zod params/result schemas, and a portable fetch-based JSON-RPC client from an
-Elarion `rpc-schema.json` export.
+Generate TypeScript RPC method contracts, Zod params/result schemas, and a portable fetch-based client for Elarion's
+operation wire from an Elarion `rpc-schema.json` export. The package keeps its historical name; the wire it speaks is
+not JSON-RPC: each operation has its own URL, the request body is the params DTO, and the answer is the result DTO or a
+problem details body.
 
 ```bash
 npm install --save-dev @swimmesberger/elarion-jsonrpc-client-generator
@@ -22,7 +24,7 @@ The generated files are:
 |------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
 | `rpc-types.ts`   | `RpcMethods` interface mapping method names to params/result types.                                                                               |
 | `rpc-schemas.ts` | `rpcParamsSchemas` and `rpcResultSchemas` Zod maps for runtime params/result validation, plus `rpcLimits` (with `rpcLimitsOf` for one member's), `rpcUploadLimits`, `rpcPresets`, `rpcSortKeys`, `rpcMaxSortLevels` and `rpcConstants` when the schema declares them. |
-| `rpc-client.ts`  | Browser/Node.js fetch client with typed single calls, batching, headers, `AbortSignal`, JSON-RPC errors, and Zod-backed params/result validation. |
+| `rpc-client.ts`  | Browser/Node.js fetch client with typed calls (one request per operation), headers, `AbortSignal`, typed errors from problem details, and Zod-backed params/result validation. |
 
 The generated schema and client files import `zod`, so consuming applications should install `zod` as a runtime
 dependency. They import each other with `.js` specifiers, for a bundler and `tsc` under `NodeNext`; pass
@@ -35,7 +37,6 @@ without a build step.
 import { createRpcApi } from './generated/rpc-client'
 
 const rpc = createRpcApi({
-  url: '/rpc',
   headers: { Authorization: `Bearer ${token}` },
 })
 
@@ -43,9 +44,32 @@ const abort = new AbortController()
 const client = await rpc.clients.get({ id: clientId }, { signal: abort.signal })
 ```
 
-The generated API mirrors dotted JSON-RPC method names as nested properties, so `clients.get` becomes
-`rpc.clients.get(...)`. The file also exports the lower-level `createRpcClient(...)` generic transport for advanced
-cases.
+The generated API mirrors dotted operation names as nested properties, so `clients.get` becomes
+`rpc.clients.get(...)`. The file also exports the lower-level `createRpcClient(...)`, whose
+`call(method, params, options)` sends one operation by name.
+
+### The wire
+
+Each call is one HTTP request to the operation's own URL: the base URL, then `/` and the operation name, dot included
+(`POST /rpc/clients.create`). The base URL is the `url` option when given (a string, relative or absolute, or a `URL`;
+a trailing `/` is ignored), else the `prefix` the schema was exported with (the path the host maps the operations
+under, exported as `rpcPrefix`), else `/rpc`. Set `url` for a reverse proxy that adds a path, or for another origin.
+
+- A command is sent with `POST`. A query (an operation the schema marks `readOnly`) is sent with `QUERY` (RFC 10008),
+  at the same URL with the same body; `queryMethod: 'POST'` sends queries with `POST` instead, for a deployment where
+  something between browser and host refuses the method.
+- The body is the params DTO as JSON (`{}` when there are none), with `Content-Type: application/json` and
+  `Accept: application/json, application/problem+json`. An idempotent operation's key travels in the
+  `Idempotency-Key` header.
+- `200` carries the result DTO as the body; `204` (an operation without a value) reads as `{}`. Both pass through
+  `transformResult` and result validation. A success body that is not JSON throws `RpcProtocolError`.
+- Any other status is an error: a problem details body (RFC 9457) throws `RpcError`; any other body (a proxy's HTML
+  page, an empty `502`) throws `RpcTransportError` with the status, the status text and the body.
+
+There is no batch: send the calls you need, in parallel when they are independent.
+
+A schema exported for one module (a top-level `module` member) holds that module's operations and vocabulary only; its
+client is the generator run over it, and exports the module's name as `rpcModule`.
 
 The API client uses `globalThis.fetch` in browsers and modern Node.js. Pass `fetch` explicitly for tests, older Node.js
 runtimes, server-function forwarding, or framework-specific transport wrappers:
@@ -54,29 +78,19 @@ runtimes, server-function forwarding, or framework-specific transport wrappers:
 const rpc = createRpcApi({
   url: process.env.API_INTERNAL_URL + '/rpc',
   fetch,
-  headers: async ({ batch, methods }) => ({
-    'X-RPC-Batch': String(batch),
-    'X-RPC-Methods': methods.join(','),
+  headers: async ({ methods }) => ({
+    'X-RPC-Operation': methods.join(','),
   }),
 })
 ```
 
-Batching uses generated request builders, so params and results stay tied to each RPC method. Batch results preserve
-input order even when the server returns JSON-RPC responses out of order. Each item returns either
-`{ ok: true, result }` or `{ ok: false, error }`, so one method failure does not reject the whole batch:
-
-```ts
-const [clientResult, projectsResult] = await rpc.$batch([
-  rpc.$request.clients.get({ id: clientId }),
-  rpc.$request.projects.list({ clientId }),
-] as const)
-```
+The `headers` function sees what a request is for: `methods` holds the one operation of a call, and is empty for an
+upload to the blob endpoint.
 
 Result validation is enabled by default through `rpcResultSchemas`. Use `transformResult` for app-specific normalization
 before validation, or set `validateResults: false` when another layer validates responses.
 
-Params validation is also enabled by default through `rpcParamsSchemas`: single calls and batch items are checked
-against the exported schema's constraints (lengths, ranges, patterns, formats) before the request is sent, and a failure
+Params validation is also enabled by default through `rpcParamsSchemas`: every call is checked against the exported schema's constraints (lengths, ranges, patterns, formats) before the request is sent, and a failure
 throws `RpcParamsValidationError` locally — naming the method, with the underlying Zod error as `cause` — so tier-1
 contract violations never reach the wire. Set `validateParams: false` to opt out. The error's `fieldErrors` groups the
 issue messages by field path in the server's `ValidationErrorData.fieldErrors` notation (`"address.street"`,
@@ -103,12 +117,29 @@ events.$client.onConnected(() => refetchAll())
 
 ## Error handling
 
-A JSON-RPC error from the server is thrown as a typed `RpcError`: `code` (the stable string error code), `data` (its typed payload), `message`, and `rpcCode` (the numeric JSON-RPC code). Methods list their declared errors in the schema, so `RpcMethodError<'method'>` is a union discriminated by `code` with typed `data`, and `isRpcMethodError('method', error)` narrows a caught error. Elarion maps its
-`AppError` kinds onto the JSON-RPC server-reserved range, so the generated `RpcError` exposes a getter per kind — branch
-on the kind directly instead of re-wrapping:
+An error answer with a problem details body is thrown as a typed `RpcError`:
+
+- `status`: the HTTP status.
+- `code`: the stable string error code, the body's `code` member, else the status's default (`400` `validation`,
+  `401` `unauthorized`, `403` `forbidden`, `404` `not_found`, `409` `conflict`, `422` `business_rule`, any other
+  `internal`).
+- `message`: the body's `detail`, else its `title`, else the status text.
+- `data`: the body's `data` member, the typed payload the method declares for the code. A validation problem carries
+  its messages as `errors` (by field path, `""` for the ones that belong to no field); the client turns them into the
+  data of a validation error, `{ errors, fieldErrors }`: every message in order, and the map by path.
+- `reference`: the support reference of an unexpected error (code `internal`).
+- `kind`: the coarse category (`RpcErrorKind`: `validation`, `not_found`, `conflict`, `forbidden`, `unauthorized`,
+  `business_rule`, `decision_required`, `internal`). The status alone does not tell it, since `409` answers a conflict
+  and a decision alike: the client takes the kind the called method declares for the code in the schema, else the
+  kind of the status (`409` with the code `decision_required` is a decision).
+
+Methods list their declared errors in the schema, so `RpcMethodError<'method'>` is a union discriminated by `code`
+with typed `data`, and `isRpcMethodError('method', error)` narrows a caught error. A getter per kind (`isValidation`,
+`isNotFound`, `isConflict`, `isForbidden`, `isUnauthorized`, `isBusinessRule`, `isDecisionRequired`, `isInternal`)
+lets a page branch on the kind without re-wrapping:
 
 ```ts
-import { RpcError, ElarionErrorCodes } from './generated/rpc-client'
+import { RpcError } from './generated/rpc-client'
 
 try {
   await rpc.clients.get({ id })
@@ -118,17 +149,12 @@ try {
 }
 ```
 
-`isNotFound` (`-32001`), `isConflict` (`-32002`), `isForbidden` (`-32003`), `isBusinessRule` (`-32004`), and
-`isUnauthorized` (`-32005`) cover the Elarion application kinds; `isInvalidParams` (`-32602`) and `isInternalError` (
-`-32603`) cover `Validation`/`Internal`; and the standard `isParseError`/`isInvalidRequest`/`isMethodNotFound` getters
-stay available. The application codes are also exported as `ElarionErrorCodes` for `switch` statements.
-
 `timeoutMs` (with `timeoutFor(method)`, a handler's `[ClientTag("timeout", "180s")]` and a per-call `timeoutMs`) aborts
 a request that takes too long with `RpcTimeoutError`; `mapError(error, context)` turns every thrown error into the
 application's own (keep the original as `cause`); `isRetryable(error)` tells a failure a retry can clear (network,
 timeout, `408`/`429`/`5xx`, `internal`, `idempotency.in_progress`, `concurrency.contended`, `concurrency.locked`) from
-a decided answer; `isServiceUnavailable(error)`
-recognises a `503` (maintenance, a stopped installation).
+a decided answer; `isServiceUnavailable(error)` recognises a `503` (maintenance, a stopped installation), with or
+without a problem details body.
 
 ## Framework adapters
 
@@ -149,12 +175,11 @@ framework-neutral and their output is byte-identical.
 ```ts
 import { createStartRpcApi } from './generated/start-adapter'
 
-export const rpc = createStartRpcApi({ url: '/rpc' })
+export const rpc = createStartRpcApi()
 
 // Behind an authenticating reverse proxy, forward its identity header too. The list replaces the default,
 // so keep 'cookie' in it when the session cookie should still travel.
 export const proxiedRpc = createStartRpcApi({
-  url: '/rpc',
   forwardHeaders: ['cookie', 'cf-access-jwt-assertion'], // e.g. Cloudflare Access
 })
 ```
@@ -162,13 +187,13 @@ export const proxiedRpc = createStartRpcApi({
 ## Client-side tracing
 
 The generated client never imports an OpenTelemetry SDK. Instead it exposes an optional `instrumentation` hook so
-client-side tracing stays a host decision and adds zero dependencies. The client calls `startSpan` once per request (and
-once per batch), reads the returned span's `headers` to inject trace context into the outgoing request, then calls
-`setError`/`end` as the request settles:
+client-side tracing stays a host decision and adds zero dependencies. The client calls `startSpan` once per call, reads
+the returned span's `headers` to inject trace context into the outgoing request, then calls `setError`/`end` as the
+request settles:
 
 ```ts
 interface RpcInstrumentation {
-  startSpan(context: { methods: readonly string[]; batch: boolean }): RpcClientSpan | undefined
+  startSpan(context: { methods: readonly string[] }): RpcClientSpan | undefined
 }
 
 interface RpcClientSpan {
@@ -183,7 +208,6 @@ automatically):
 
 ```ts
 const rpc = createRpcApi({
-  url: '/rpc',
   instrumentation: {
     startSpan() {
       const traceId = crypto.getRandomValues(new Uint8Array(16))
@@ -197,6 +221,5 @@ const rpc = createRpcApi({
 ```
 
 Hosts that already run `@opentelemetry/api` pass a small adapter that starts a real `CLIENT` span and injects context
-via the API's propagator — still no SDK in the generated client. Per-item application errors in a batch are returned as
-data (`{ ok: false, error }`), so the batch span ends without `setError`; only transport/protocol failures mark the span
-as errored.
+via the API's propagator — still no SDK in the generated client. Every failed call, an error answer included, marks its
+span with `setError`.

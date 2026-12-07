@@ -13,23 +13,14 @@ import {
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
-interface RpcClientForTests {
-  call(method: string, params: unknown, options?: { signal?: AbortSignal; headers?: HeadersInit }): Promise<unknown>
-
-  batch(
-    items: readonly { method: string; params: unknown }[],
-    options?: { signal?: AbortSignal; headers?: HeadersInit }
-  ): Promise<readonly BatchItemResultForTests[]>
+interface RequestOptionsForTests {
+  signal?: AbortSignal
+  headers?: HeadersInit
+  idempotencyKey?: string | false
 }
 
-interface BatchItemResultForTests {
-  ok: boolean
-  result?: unknown
-  error?: {
-    code: number
-    message: string
-    data?: unknown
-  }
+interface RpcClientForTests {
+  call(method: string, params: unknown, options?: RequestOptionsForTests): Promise<unknown>
 }
 
 interface TestSpan {
@@ -41,57 +32,48 @@ interface TestSpan {
 }
 
 interface TestInstrumentation {
-  startSpan(context: { methods: readonly string[]; batch: boolean }): TestSpan | undefined
+  startSpan(context: { methods: readonly string[] }): TestSpan | undefined
+}
+
+interface ClientOptionsForTests {
+  url?: string | URL
+  fetch?: FetchLike
+  headers?: HeadersInit | ((context: { methods: readonly string[] }) => HeadersInit | Promise<HeadersInit>)
+  queryMethod?: 'QUERY' | 'POST'
+  validateParams?: boolean
+  validateResults?: boolean
+  transformResult?: (method: string, result: unknown) => unknown
+  instrumentation?: TestInstrumentation
+  idempotency?: { enabled?: boolean; generateKey?: () => string }
+}
+
+type RpcErrorForTests = Error & {
+  code: string
+  status: number
+  kind: string
+  data?: unknown
+  reference?: string
+  readonly isValidation: boolean
+  readonly isNotFound: boolean
+  readonly isConflict: boolean
+  readonly isForbidden: boolean
+  readonly isBusinessRule: boolean
+  readonly isUnauthorized: boolean
+  readonly isDecisionRequired: boolean
+  readonly isInternal: boolean
 }
 
 interface GeneratedClientModule {
-  createRpcApi(options: {
-    url: string
-    fetch?: FetchLike
-    headers?: HeadersInit | ((context: {
-      methods: readonly string[];
-      batch: boolean
-    }) => HeadersInit | Promise<HeadersInit>)
-    idGenerator?: () => string | number
-    validateParams?: boolean
-    validateResults?: boolean
-    transformResult?: (method: string, result: unknown) => unknown
-    instrumentation?: TestInstrumentation
-  }): RpcApiForTests
+  createRpcApi(options?: ClientOptionsForTests): RpcApiForTests
 
-  createRpcClient(options: {
-    url: string
-    fetch?: FetchLike
-    headers?: HeadersInit | ((context: {
-      methods: readonly string[];
-      batch: boolean
-    }) => HeadersInit | Promise<HeadersInit>)
-    idGenerator?: () => string | number
-    validateParams?: boolean
-    validateResults?: boolean
-    transformResult?: (method: string, result: unknown) => unknown
-    instrumentation?: TestInstrumentation
-  }): RpcClientForTests
+  createRpcClient(options?: ClientOptionsForTests): RpcClientForTests
 
-  RpcError: new (rpcCode: number, message: string, data?: unknown) => Error & {
-    code: string
-    rpcCode: number
-    data?: unknown
-    readonly isInvalidParams: boolean
-    readonly isInternalError: boolean
-    readonly isNotFound: boolean
-    readonly isConflict: boolean
-    readonly isForbidden: boolean
-    readonly isBusinessRule: boolean
-    readonly isUnauthorized: boolean
-  }
-  ElarionErrorCodes: {
-    readonly notFound: number
-    readonly conflict: number
-    readonly forbidden: number
-    readonly businessRule: number
-    readonly unauthorized: number
-  }
+  rpcPrefix: string
+  RpcError: new (
+    status: number,
+    message: string,
+    details?: { code?: string; data?: unknown; reference?: string; kind?: string }
+  ) => RpcErrorForTests
   RpcTransportError: new (status: number, statusText: string, body: string) => Error
   RpcProtocolError: new (message: string) => Error
   RpcParamsValidationError: new (method: string, cause: unknown) => Error & {
@@ -99,33 +81,39 @@ interface GeneratedClientModule {
     cause?: unknown
     fieldErrors: Record<string, string[]>
   }
+  isRetryable(error: unknown): boolean
+  isServiceUnavailable(error: unknown): boolean
 }
 
 interface RpcApiForTests {
   math: {
-    add(params: unknown, options?: { signal?: AbortSignal; headers?: HeadersInit }): Promise<unknown>
+    add(params: unknown, options?: RequestOptionsForTests): Promise<unknown>
   }
   user: {
-    get(params: unknown, options?: { signal?: AbortSignal; headers?: HeadersInit }): Promise<unknown>
+    get(params: unknown, options?: RequestOptionsForTests): Promise<unknown>
   }
-  $request: {
-    math: {
-      add(params: unknown): { method: string; params: unknown }
-    }
-    user: {
-      get(params: unknown): { method: string; params: unknown }
-    }
-  }
-
-  $batch(
-    items: readonly { method: string; params: unknown }[],
-    options?: { signal?: AbortSignal; headers?: HeadersInit }
-  ): Promise<readonly BatchItemResultForTests[]>
 
   $client: RpcClientForTests
 }
 
-describe('JSON-RPC client generator', () => {
+// One request as the test server saw it: the operation's URL, the HTTP method, the headers and the JSON body.
+interface RecordedRequest {
+  url: string
+  method: string | undefined
+  headers: Headers
+  body: unknown
+}
+
+function recordRequest(input: RequestInfo | URL, init?: RequestInit): RecordedRequest {
+  return {
+    url: input.toString(),
+    method: init?.method,
+    headers: new Headers(init?.headers),
+    body: init?.body === undefined || init?.body === null ? undefined : JSON.parse(String(init.body)),
+  }
+}
+
+describe('RPC client generator', () => {
   it('generates stable TypeScript and Zod output for common schema shapes', () => {
     const schema = {
       methods: {
@@ -690,26 +678,23 @@ describe('JSON-RPC client generator', () => {
     const generated = generateRpcClientFiles(rpcClientTestSchema())
     const clientModule = await loadGeneratedClient(generated.clientSource)
     const abort = new AbortController()
-    const seenContexts: Array<{ methods: readonly string[]; batch: boolean }> = []
+    const seenContexts: Array<{ methods: readonly string[] }> = []
 
     const fetchImpl: FetchLike = async (input, init) => {
-      expect(input.toString()).toBe('https://example.test/rpc')
+      expect(input.toString()).toBe('https://example.test/rpc/math.add')
       expect(init?.method).toBe('POST')
       expect(init?.signal).toBe(abort.signal)
 
       const headers = new Headers(init?.headers)
       expect(headers.get('content-type')).toBe('application/json')
+      expect(headers.get('accept')).toBe('application/json, application/problem+json')
       expect(headers.get('authorization')).toBe('Bearer test')
       expect(headers.get('x-request')).toBe('single')
 
-      const request = JSON.parse(String(init?.body)) as { id: string; method: string; params: unknown }
-      expect(request).toMatchObject({
-        id: 'request-1',
-        method: 'math.add',
-        params: {left: 1, right: 2},
-      })
+      // The body is the params DTO itself: no envelope, no id, no method.
+      expect(JSON.parse(String(init?.body))).toEqual({left: 1, right: 2})
 
-      return jsonResponse({jsonrpc: '2.0', id: request.id, result: '3'})
+      return jsonResponse('3')
     }
 
     const rpc = clientModule.createRpcApi({
@@ -719,7 +704,6 @@ describe('JSON-RPC client generator', () => {
         seenContexts.push(context)
         return {Authorization: 'Bearer test'}
       },
-      idGenerator: () => 'request-1',
       transformResult: (method, result) => method === 'math.add' ? Number(result) : result,
     })
 
@@ -729,7 +713,101 @@ describe('JSON-RPC client generator', () => {
         headers: {'X-Request': 'single'},
       })
     ).resolves.toBe(3)
-    expect(seenContexts).toEqual([{methods: ['math.add'], batch: false}])
+    expect(seenContexts).toEqual([{methods: ['math.add']}])
+  })
+
+  it('sends each operation to its own URL under the schema prefix, the url option, or /rpc', async () => {
+    const urlFor = async (schemaPrefix: string | undefined, url?: string | URL): Promise<string> => {
+      const schema = rpcClientTestSchema()
+      if (schemaPrefix !== undefined) schema.prefix = schemaPrefix
+      const clientModule = await loadGeneratedClient(generateRpcClientFiles(schema).clientSource)
+      const seen: string[] = []
+      const client = clientModule.createRpcClient({
+        url,
+        fetch: async (input) => {
+          seen.push(input.toString())
+          return jsonResponse(3)
+        },
+      })
+      await client.call('math.add', {left: 1, right: 2})
+      return seen[0]
+    }
+
+    // The schema's prefix is the default; a schema without one defaults to /rpc, an empty prefix maps at the root.
+    expect(await urlFor('/api/v1')).toBe('/api/v1/math.add')
+    expect(await urlFor(undefined)).toBe('/rpc/math.add')
+    expect(await urlFor('')).toBe('/math.add')
+    // The url option overrides it, relative or absolute, with or without a trailing slash, and as a URL object.
+    expect(await urlFor('/rpc', '/proxy/rpc/')).toBe('/proxy/rpc/math.add')
+    expect(await urlFor('/rpc', 'https://example.test/app/rpc')).toBe('https://example.test/app/rpc/math.add')
+    expect(await urlFor('/rpc', 'https://example.test/app/rpc/?tenant=a')).toBe('https://example.test/app/rpc/math.add?tenant=a')
+    expect(await urlFor('/rpc', new URL('https://example.test/api/'))).toBe('https://example.test/api/math.add')
+    expect(await urlFor('/rpc', new URL('https://example.test'))).toBe('https://example.test/math.add')
+
+    const generated = generateRpcClientFiles({...rpcClientTestSchema(), prefix: '/api/v1'})
+    expect(generated.clientSource).toContain('export const rpcPrefix: string = "/api/v1"')
+  })
+
+  it('sends a query with QUERY and a command with POST, and queries with POST when asked', async () => {
+    const schema = rpcClientTestSchema()
+    schema.methods['user.get'].readOnly = true
+    const clientModule = await loadGeneratedClient(generateRpcClientFiles(schema).clientSource)
+    const requests: RecordedRequest[] = []
+    const fetchImpl: FetchLike = async (input, init) => {
+      requests.push(recordRequest(input, init))
+      return jsonResponse(input.toString().endsWith('math.add') ? 3 : {id: 'u', name: 'n'})
+    }
+
+    const client = clientModule.createRpcClient({fetch: fetchImpl})
+    await client.call('user.get', {id: 'u'})
+    await client.call('math.add', {left: 1, right: 2})
+    const posting = clientModule.createRpcClient({fetch: fetchImpl, queryMethod: 'POST'})
+    await posting.call('user.get', {id: 'u'})
+    await posting.call('math.add', {left: 1, right: 2})
+
+    expect(requests.map((request) => [request.method, request.url])).toEqual([
+      ['QUERY', '/rpc/user.get'],
+      ['POST', '/rpc/math.add'],
+      ['POST', '/rpc/user.get'],
+      ['POST', '/rpc/math.add'],
+    ])
+    // A query carries its params as the body under QUERY too.
+    expect(requests[0].body).toEqual({id: 'u'})
+  })
+
+  it('reads a 200 body as the result and a 204 as an empty result, and sends {} for absent params', async () => {
+    const schema: RpcSchema = {
+      methods: {
+        'jobs.run': {params: {type: 'object'}, result: {type: 'object', properties: {}}},
+      },
+    }
+    const clientModule = await loadGeneratedClient(generateRpcClientFiles(schema).clientSource)
+    const bodies: unknown[] = []
+    const seenResults: unknown[] = []
+    const client = clientModule.createRpcClient({
+      fetch: async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return new Response(null, {status: 204})
+      },
+      validateParams: false,
+      validateResults: false,
+      transformResult: (_method, result) => {
+        seenResults.push(result)
+        return result
+      },
+    })
+
+    await expect(client.call('jobs.run', undefined)).resolves.toEqual({})
+    // The transform sees the empty result as it sees any other.
+    expect(seenResults).toEqual([{}])
+    expect(bodies).toEqual([{}])
+
+    // A success body that is not JSON breaks the wire contract.
+    const broken = clientModule.createRpcClient({
+      fetch: async () => new Response('<html>ok</html>', {status: 200, headers: {'Content-Type': 'text/html'}}),
+      validateParams: false,
+    })
+    await expect(broken.call('jobs.run', {})).rejects.toMatchObject({name: 'RpcProtocolError'})
   })
 
   it('maps x-elarion-file nodes to native File in types and Zod schemas', () => {
@@ -758,19 +836,13 @@ describe('JSON-RPC client generator', () => {
 
     let wireParams: Record<string, unknown> | undefined
     const fetchImpl: FetchLike = async (_input, init) => {
-      const request = JSON.parse(String(init?.body)) as { id: string; params: Record<string, unknown> }
-      wireParams = request.params
-      return jsonResponse({
-        jsonrpc: '2.0',
-        id: request.id,
-        result: {contentType: 'application/pdf', fileName: 'report.pdf', data: btoa('pdf-bytes')},
-      })
+      wireParams = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return jsonResponse({contentType: 'application/pdf', fileName: 'report.pdf', data: btoa('pdf-bytes')})
     }
 
     const client = clientModule.createRpcClient({
       url: 'https://example.test/rpc',
       fetch: fetchImpl,
-      idGenerator: () => 'file-1',
     })
 
     const result = await client.call('files.roundTrip', {
@@ -801,19 +873,13 @@ describe('JSON-RPC client generator', () => {
 
     let wireParams: Record<string, unknown> | undefined
     const fetchImpl: FetchLike = async (_input, init) => {
-      const request = JSON.parse(String(init?.body)) as { id: string; params: Record<string, unknown> }
-      wireParams = request.params
-      return jsonResponse({
-        jsonrpc: '2.0',
-        id: request.id,
-        result: {contentType: 'text/plain', data: btoa('ok')},
-      })
+      wireParams = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return jsonResponse({contentType: 'text/plain', data: btoa('ok')})
     }
 
     const client = clientModule.createRpcClient({
       url: 'https://example.test/rpc',
       fetch: fetchImpl,
-      idGenerator: () => 'file-2',
       validateParams: false,
       validateResults: false,
     })
@@ -829,104 +895,132 @@ describe('JSON-RPC client generator', () => {
     expect(result).toBeInstanceOf(File)
   })
 
-  it('throws typed errors for transport and JSON-RPC failures', async () => {
+  it('throws a transport error for an answer without a problem details body', async () => {
     const generated = generateRpcClientFiles(rpcClientTestSchema())
     const clientModule = await loadGeneratedClient(generated.clientSource)
 
-    const transportClient = clientModule.createRpcClient({
+    const unavailable = await clientModule.createRpcClient({
       url: 'https://example.test/rpc',
-      fetch: async () => new Response('temporarily unavailable', {
-        status: 503,
-        statusText: 'Service Unavailable',
+      fetch: async () => new Response('temporarily unavailable', {status: 503, statusText: 'Service Unavailable'}),
+    }).call('math.add', {left: 1, right: 2}).catch((error: unknown) => error)
+    expect(unavailable).toMatchObject({name: 'RpcTransportError', status: 503, body: 'temporarily unavailable'})
+    expect(clientModule.isServiceUnavailable(unavailable)).toBe(true)
+    expect(clientModule.isRetryable(unavailable)).toBe(true)
+
+    // A proxy's HTML page is no problem; neither is a JSON array.
+    const proxy = await clientModule.createRpcClient({
+      fetch: async () => new Response('<html>Bad Gateway</html>', {
+        status: 502, statusText: 'Bad Gateway', headers: {'Content-Type': 'text/html'},
       }),
-      idGenerator: () => 'request-1',
-    })
+    }).call('math.add', {left: 1, right: 2}).catch((error: unknown) => error)
+    expect(proxy).toMatchObject({name: 'RpcTransportError', status: 502, body: '<html>Bad Gateway</html>'})
+    expect(clientModule.isRetryable(proxy)).toBe(true)
+    expect(clientModule.isServiceUnavailable(proxy)).toBe(false)
 
-    await expect(transportClient.call('math.add', {left: 1, right: 2}))
-      .rejects.toMatchObject({
-        name: 'RpcTransportError',
-        status: 503,
-        body: 'temporarily unavailable',
-      })
-
-    const rpcClient = clientModule.createRpcClient({
-      url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse({
-        jsonrpc: '2.0',
-        id: 'request-2',
-        error: {code: -32602, message: 'Invalid params', data: {code: 'validation', data: {field: 'left'}}},
-      }),
-      idGenerator: () => 'request-2',
-    })
-
-    await expect(rpcClient.call('math.add', {left: 1, right: 2}))
-      .rejects.toMatchObject({
-        name: 'RpcError',
-        rpcCode: -32602,
-        code: 'validation',
-        data: {field: 'left'},
-      })
-
-    const mismatchedIdClient = clientModule.createRpcClient({
-      url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse({jsonrpc: '2.0', id: 'different-request', result: 3}),
-      idGenerator: () => 'request-3',
-    })
-
-    await expect(mismatchedIdClient.call('math.add', {left: 1, right: 2}))
-      .rejects.toMatchObject({
-        name: 'RpcProtocolError',
-        message: 'JSON-RPC response id does not match request id.',
-      })
+    const array = await clientModule.createRpcClient({
+      fetch: async () => new Response('[]', {status: 404, statusText: 'Not Found'}),
+    }).call('math.add', {left: 1, right: 2}).catch((error: unknown) => error)
+    expect(array).toMatchObject({name: 'RpcTransportError', status: 404})
+    expect(clientModule.isRetryable(array)).toBe(false)
   })
 
-  it('surfaces a null-id error response as the server error, not an id mismatch', async () => {
+  it('throws an RpcError built from the status and the problem details body', async () => {
     const generated = generateRpcClientFiles(rpcClientTestSchema())
     const clientModule = await loadGeneratedClient(generated.clientSource)
+    const failWith = (response: Response) => clientModule.createRpcClient({
+      url: 'https://example.test/rpc',
+      fetch: async () => response,
+    }).call('user.get', {id: '1'}).catch((error: unknown) => error as RpcErrorForTests)
 
-    // Per JSON-RPC 2.0, request-level failures (e.g. parse errors) respond with "id": null.
+    // The code, data and message from the body; the status and the kind from the status.
+    expect(await failWith(problemResponse(404, {
+      type: 'https://tools.ietf.org/html/rfc9110#section-15.5.5',
+      title: 'Not Found',
+      detail: 'No user 1.',
+      code: 'user.missing',
+      data: {id: '1'},
+    }, 'Not Found'))).toMatchObject({
+      name: 'RpcError',
+      status: 404,
+      code: 'user.missing',
+      message: 'No user 1.',
+      data: {id: '1'},
+      kind: 'not_found',
+      isNotFound: true,
+      isConflict: false,
+      reference: undefined,
+    })
+
+    // Without a code, the status names it; without a detail, the title, then the status text, is the message.
+    expect(await failWith(problemResponse(403, {title: 'Forbidden'}))).toMatchObject({
+      code: 'forbidden', kind: 'forbidden', message: 'Forbidden', isForbidden: true,
+    })
+    expect(await failWith(problemResponse(401, {}, 'Unauthorized'))).toMatchObject({
+      code: 'unauthorized', kind: 'unauthorized', message: 'Unauthorized', isUnauthorized: true,
+    })
+    expect(await failWith(problemResponse(422, {code: 'user.locked', detail: 'Locked.'}))).toMatchObject({
+      code: 'user.locked', kind: 'business_rule', isBusinessRule: true,
+    })
+    expect(await failWith(problemResponse(409, {code: 'user.renamed'}))).toMatchObject({
+      code: 'user.renamed', kind: 'conflict', isConflict: true, isDecisionRequired: false,
+    })
+    // 409 answers a decision too; the code decides.
+    expect(await failWith(problemResponse(409, {code: 'decision_required'}))).toMatchObject({
+      kind: 'decision_required', isDecisionRequired: true, isConflict: false,
+    })
+    // An unexpected error carries its support reference; any status the mapping does not name is internal.
+    const internal = await failWith(problemResponse(500, {
+      title: 'An unexpected error occurred.', code: 'internal', reference: 'abc123',
+    }))
+    expect(internal).toMatchObject({
+      status: 500, code: 'internal', kind: 'internal', isInternal: true, reference: 'abc123',
+      message: 'An unexpected error occurred.',
+    })
+    expect(clientModule.isRetryable(internal)).toBe(true)
+    expect(await failWith(problemResponse(418, {}))).toMatchObject({code: 'internal', kind: 'internal', message: 'HTTP 418'})
+
+    // A 503 with a problem body is still an unavailable service.
+    const maintenance = await failWith(problemResponse(503, {title: 'Maintenance'}))
+    expect(maintenance).toMatchObject({name: 'RpcError', status: 503})
+    expect(clientModule.isServiceUnavailable(maintenance)).toBe(true)
+    expect(clientModule.isServiceUnavailable(new Error('mapped', {cause: maintenance}))).toBe(true)
+    expect(clientModule.isRetryable(maintenance)).toBe(true)
+  })
+
+  it('turns a validation problem\'s errors into the field errors of the validation data', async () => {
+    const generated = generateRpcClientFiles(rpcClientTestSchema())
+    const clientModule = await loadGeneratedClient(generated.clientSource)
     const client = clientModule.createRpcClient({
-      url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse({
-        jsonrpc: '2.0',
-        id: null,
-        error: {code: -32700, message: 'Parse error'},
-      }),
-      idGenerator: () => 'request-1',
+      fetch: async () => problemResponse(400, {
+        title: 'One or more validation errors occurred.',
+        code: 'validation',
+        errors: {
+          left: ['Left must be positive.', 'Left must be even.'],
+          'lines[1].name': ['Name is required.'],
+          '': ['Left and right must differ.'],
+        },
+      }, 'Bad Request'),
     })
 
-    await expect(client.call('math.add', {left: 1, right: 2})).rejects.toMatchObject({
+    const error = await client.call('math.add', {left: 1, right: 2}).catch((caught: unknown) => caught) as RpcErrorForTests
+    expect(error).toMatchObject({
       name: 'RpcError',
-      rpcCode: -32700,
-      code: 'parse_error',
-      message: 'Parse error',
+      status: 400,
+      code: 'validation',
+      kind: 'validation',
+      isValidation: true,
+      message: 'One or more validation errors occurred.',
     })
-  })
-
-  it('surfaces a whole-batch error object as the server error, not a protocol error', async () => {
-    const generated = generateRpcClientFiles(rpcClientTestSchema())
-    const clientModule = await loadGeneratedClient(generated.clientSource)
-
-    // JSON-RPC 2.0: a whole-batch failure is a single error response object instead of an array
-    // (Elarion's server sends this shape for "Batch too large").
-    const rpc = clientModule.createRpcApi({
-      url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse({
-        jsonrpc: '2.0',
-        id: null,
-        error: {code: -32600, message: 'Batch too large'},
-      }),
-      idGenerator: () => 'request-1',
+    // The shape of the server's ValidationErrorData: every message in order, and the map by field path.
+    expect(error.data).toEqual({
+      errors: ['Left must be positive.', 'Left must be even.', 'Name is required.', 'Left and right must differ.'],
+      fieldErrors: {
+        left: ['Left must be positive.', 'Left must be even.'],
+        'lines[1].name': ['Name is required.'],
+        '': ['Left and right must differ.'],
+      },
     })
-
-    await expect(rpc.$batch([
-      rpc.$request.math.add({left: 1, right: 2}),
-    ] as const)).rejects.toMatchObject({
-      name: 'RpcError',
-      rpcCode: -32600,
-      code: 'invalid_request',
-      message: 'Batch too large',
-    })
+    expect(clientModule.isRetryable(error)).toBe(false)
   })
 
   it('types declared errors per method and exposes them as discriminated RpcError variants', () => {
@@ -944,46 +1038,70 @@ describe('JSON-RPC client generator', () => {
     expect(generated.schemasSource).toContain('export const rpcErrorDataSchemas = {')
     expect(generated.schemasSource).toContain('"math.overflow":')
     expect(generated.clientSource).toContain('export type RpcMethodError<M extends RpcMethod>')
-    expect(generated.clientSource).toContain('const rpcErrorCodes')
-    expect(generated.clientSource).toContain('"math.add":["math.overflow","not_found"]')
+    expect(generated.clientSource).toContain('const rpcErrorKinds')
+    expect(generated.clientSource).toContain('"math.add":{"math.overflow":"business_rule","not_found":"not_found"}')
   })
 
-  it('reads the { code, data } wire envelope, validates declared payloads and narrows by code', async () => {
-    const generated = generateRpcClientFiles(rpcClientTestSchema())
-    const clientModule = await loadGeneratedClient(generated.clientSource)
-    const respond = (data: unknown) => clientModule.createRpcClient({
+  it('reads the kind of a declared code from the schema, validates declared payloads and narrows by code', async () => {
+    const schema = rpcClientTestSchema()
+    schema.methods['math.add'].errors = {
+      'math.overflow': {kind: 'business_rule', data: {type: 'object', properties: {limit: {type: 'integer'}}, required: ['limit']}},
+      'math.confirm': {kind: 'decision_required'},
+      'math.stale': {kind: 'conflict'},
+    }
+    const generated = generateRpcClientFiles(schema)
+    const clientModule = await loadGeneratedClient(generated.clientSource) as GeneratedClientModule & {
+      isRpcMethodError(method: string, error: unknown): boolean
+    }
+    const respond = (status: number, problem: Record<string, unknown>) => clientModule.createRpcClient({
       url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse({jsonrpc: '2.0', id: 'r', error: {code: -32004, message: 'too big', data}}),
-      idGenerator: () => 'r',
-    })
+      fetch: async () => problemResponse(status, problem),
+    }).call('math.add', {left: 1, right: 2}).catch((error: unknown) => error as RpcErrorForTests)
 
-    await expect(respond({code: 'math.overflow', data: {limit: 5}}).call('math.add', {left: 1, right: 2}))
-      .rejects.toMatchObject({code: 'math.overflow', rpcCode: -32004, data: {limit: 5}, isBusinessRule: true})
+    const overflow = await respond(422, {detail: 'too big', code: 'math.overflow', data: {limit: 5}})
+    expect(overflow).toMatchObject({code: 'math.overflow', status: 422, data: {limit: 5}, isBusinessRule: true})
+    expect(clientModule.isRpcMethodError('math.add', overflow)).toBe(true)
+    expect(clientModule.isRpcMethodError('user.get', overflow)).toBe(false)
+
+    // Both answer 409: the declared kind tells the decision from the conflict.
+    expect(await respond(409, {code: 'math.confirm'})).toMatchObject({kind: 'decision_required', isDecisionRequired: true})
+    expect(await respond(409, {code: 'math.stale'})).toMatchObject({kind: 'conflict', isConflict: true})
+    // A code the method does not declare takes the kind of the status.
+    const undeclared = await respond(409, {code: 'math.other'})
+    expect(undeclared).toMatchObject({kind: 'conflict'})
+    expect(clientModule.isRpcMethodError('math.add', undeclared)).toBe(false)
+    expect(clientModule.isRpcMethodError('math.add', await respond(409, {code: 'constructor'}))).toBe(false)
 
     // A payload that violates the declared contract is a protocol failure, never a silently mistyped error.
-    await expect(respond({code: 'math.overflow', data: {limit: 'x'}}).call('math.add', {left: 1, right: 2}))
-      .rejects.toMatchObject({name: 'RpcProtocolError'})
-
-    // No envelope (a foreign server): the code falls back to the default code of the numeric kind.
-    await expect(respond(undefined).call('math.add', {left: 1, right: 2}))
-      .rejects.toMatchObject({code: 'business_rule', rpcCode: -32004})
+    await expect(respond(422, {code: 'math.overflow', data: {limit: 'x'}})).resolves.toMatchObject({name: 'RpcProtocolError'})
   })
 
-  it('exposes the support reference of an unexpected error, and none for other errors', async () => {
+  it('builds an RpcError directly from a status, defaulting the code and the kind from it', async () => {
     const generated = generateRpcClientFiles(rpcClientTestSchema())
-    const clientModule = await loadGeneratedClient(generated.clientSource)
-    const respond = (error: unknown) => clientModule.createRpcClient({
-      url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse({jsonrpc: '2.0', id: 'r', error}),
-      idGenerator: () => 'r',
-    })
+    const {RpcError} = await loadGeneratedClient(generated.clientSource)
 
-    await expect(respond({code: -32603, message: 'Internal error', data: {code: 'internal', reference: 'abc123'}})
-      .call('math.add', {left: 1, right: 2}))
-      .rejects.toMatchObject({code: 'internal', isInternalError: true, reference: 'abc123', message: 'Internal error'})
-    await expect(respond({code: -32001, message: 'missing', data: {code: 'not_found'}})
-      .call('math.add', {left: 1, right: 2}))
-      .rejects.toMatchObject({code: 'not_found', reference: undefined})
+    for (const [status, kind, getter] of [
+      [400, 'validation', 'isValidation'],
+      [401, 'unauthorized', 'isUnauthorized'],
+      [403, 'forbidden', 'isForbidden'],
+      [404, 'not_found', 'isNotFound'],
+      [409, 'conflict', 'isConflict'],
+      [422, 'business_rule', 'isBusinessRule'],
+      [500, 'internal', 'isInternal'],
+    ] as const) {
+      const error = new RpcError(status, 'boom')
+      expect(error).toMatchObject({status, code: kind, kind, data: undefined, reference: undefined})
+      expect(error[getter]).toBe(true)
+    }
+    expect(new RpcError(409, 'Decide.', {code: 'math.big_sum', kind: 'decision_required'}).isDecisionRequired).toBe(true)
+    expect(new RpcError(409, 'Decide.', {code: 'decision_required'}).isDecisionRequired).toBe(true)
+
+    // The JSON-RPC shapes are gone.
+    const removed = generated.clientSource
+    for (const name of ['rpcCode', 'ElarionErrorCodes', 'isInvalidParams', 'isInternalError', 'isMethodNotFound',
+      'isParseError', 'isInvalidRequest', "'2.0'", '_meta', 'idGenerator', 'batch', 'BatchItem', '$request']) {
+      expect(removed).not.toContain(name)
+    }
   })
 
   it('emits normalized per-method requirements, read-only flags and tags as rpcMethodInfo', async () => {
@@ -1262,8 +1380,9 @@ describe('JSON-RPC client generator', () => {
       answerDecision(decisions: unknown, question: unknown, answer: unknown): unknown[]
     }
     const {RpcError, decisionQuestion, answerDecision} = clientModule
-    const bigSum = new RpcError(-32006, 'That is a big sum.', {code: 'math.big_sum', data: {limit: 10}})
-    const perItem = new RpcError(-32006, 'Keep these lines?', {code: 'math.per_item'})
+    const decision = 'decision_required'
+    const bigSum = new RpcError(409, 'That is a big sum.', {code: 'math.big_sum', data: {limit: 10}, kind: decision})
+    const perItem = new RpcError(409, 'Keep these lines?', {code: 'math.per_item', kind: decision})
 
     const question = decisionQuestion('math.add', bigSum)
     expect(question).toEqual({
@@ -1274,9 +1393,9 @@ describe('JSON-RPC client generator', () => {
       .toBe(bigSum)
     // Not a declared question: another method, an undeclared code, another kind, or no RpcError at all.
     expect(decisionQuestion('user.get', bigSum)).toBeUndefined()
-    expect(decisionQuestion('math.add', new RpcError(-32006, '?', {code: 'math.other'}))).toBeUndefined()
-    expect(decisionQuestion('math.add', new RpcError(-32006, '?', {code: 'constructor'}))).toBeUndefined()
-    expect(decisionQuestion('math.add', new RpcError(-32002, '?', {code: 'math.big_sum'}))).toBeUndefined()
+    expect(decisionQuestion('math.add', new RpcError(409, '?', {code: 'math.other', kind: decision}))).toBeUndefined()
+    expect(decisionQuestion('math.add', new RpcError(409, '?', {code: 'constructor', kind: decision}))).toBeUndefined()
+    expect(decisionQuestion('math.add', new RpcError(409, '?', {code: 'math.big_sum'}))).toBeUndefined()
     expect(decisionQuestion('math.add', new Error('offline'))).toBeUndefined()
     expect(decisionQuestion('math.add', 'math.big_sum')).toBeUndefined()
 
@@ -1306,12 +1425,10 @@ describe('JSON-RPC client generator', () => {
     const client = clientModule.createRpcClient({
       url: 'https://example.test/rpc',
       fetch: async (_input, init) => {
-        const request = JSON.parse(String(init?.body)) as { id: string; params: { decisions?: { code: string }[] } }
-        return (request.params.decisions ?? []).some((d) => d.code === 'math.big_sum')
-          ? jsonResponse({jsonrpc: '2.0', id: request.id, result: 42})
-          : jsonResponse({jsonrpc: '2.0', id: request.id, error: {
-            code: -32006, message: 'That is a big sum.', data: {code: 'math.big_sum', data: {limit: 10}},
-          }})
+        const params = JSON.parse(String(init?.body)) as { decisions?: { code: string }[] }
+        return (params.decisions ?? []).some((d) => d.code === 'math.big_sum')
+          ? jsonResponse(42)
+          : problemResponse(409, {detail: 'That is a big sum.', code: 'math.big_sum', data: {limit: 10}})
       },
       validateParams: false,
       validateResults: false,
@@ -1349,22 +1466,18 @@ describe('JSON-RPC client generator', () => {
     const client = clientModule.createRpcClient({
       url: 'https://example.test/rpc',
       fetch: async (_input, init) => {
-        const request = JSON.parse(String(init?.body)) as { id: string; params: { decisions?: { code: string; item?: string; option: string }[] } }
-        sent.push(request.params.decisions)
-        const decisions = request.params.decisions ?? []
+        const params = JSON.parse(String(init?.body)) as { decisions?: { code: string; item?: string; option: string }[] }
+        sent.push(params.decisions)
+        const decisions = params.decisions ?? []
+        // Both decisions answer 409, like a conflict: the kinds the method declares tell them apart.
         if (!decisions.some((d) => d.code === 'math.big_sum')) {
-          return jsonResponse({jsonrpc: '2.0', id: request.id, error: {
-            code: -32006, message: 'That is a big sum.', data: {code: 'math.big_sum', data: {limit: 10}},
-          }})
+          return problemResponse(409, {detail: 'That is a big sum.', code: 'math.big_sum', data: {limit: 10}})
         }
         if (!decisions.some((d) => d.code === 'math.per_item' && d.item === 'line-2')) {
-          return jsonResponse({jsonrpc: '2.0', id: request.id, error: {
-            code: -32006, message: 'Keep these lines?', data: {code: 'math.per_item'},
-          }})
+          return problemResponse(409, {detail: 'Keep these lines?', code: 'math.per_item'})
         }
-        return jsonResponse({jsonrpc: '2.0', id: request.id, result: 42})
+        return jsonResponse(42)
       },
-      idGenerator: () => 'request-1',
       validateParams: false,
       validateResults: false,
     })
@@ -1426,7 +1539,7 @@ describe('JSON-RPC client generator', () => {
     })
 
     const timedOut = await client.call('math.add', {left: 1, right: 2}).catch((error: unknown) => error)
-    expect(timedOut).toMatchObject({name: 'RpcTimeoutError', timeoutMs: 40, methods: ['math.add']})
+    expect(timedOut).toMatchObject({name: 'RpcTimeoutError', timeoutMs: 40, method: 'math.add'})
     expect(clientModule.isRetryable(timedOut)).toBe(true)
 
     // The method's timeout tag wins over the client's default.
@@ -1465,10 +1578,7 @@ describe('JSON-RPC client generator', () => {
         timeoutMs: defaultTimeout,
         validateParams: false,
         validateResults: false,
-        fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
-          const request = JSON.parse(String(init?.body)) as { id: string }
-          return jsonResponse({jsonrpc: '2.0', id: request.id, result: {id: '1', name: 'Ada'}})
-        },
+        fetch: async () => jsonResponse({id: '1', name: 'Ada'}),
       })
       const timers = vi.spyOn(globalThis, 'setTimeout')
       try {
@@ -1492,20 +1602,15 @@ describe('JSON-RPC client generator', () => {
     const clientModule = await loadGeneratedClient(generated.clientSource) as unknown as {
       createRpcClient(options: Record<string, unknown>): {
         call(method: string, params: unknown): Promise<unknown>
-        batch(items: readonly { method: string; params: unknown }[]): Promise<unknown>
       }
       isRetryable(error: unknown): boolean
     }
     const contexts: unknown[] = []
     const client = clientModule.createRpcClient({
       url: 'https://example.test/rpc',
-      fetch: async (_input: unknown, init?: RequestInit) => {
-        const request = JSON.parse(String(init?.body)) as { id: string } | { id: string }[]
-        if (Array.isArray(request)) return new Response('busy', {status: 503, statusText: 'Service Unavailable'})
-        return jsonResponse({jsonrpc: '2.0', id: request.id, error: {
-          code: -32001, message: 'No such user.', data: {code: 'not_found'},
-        }})
-      },
+      fetch: async (input: RequestInfo | URL) => input.toString().endsWith('/math.add')
+        ? new Response('busy', {status: 503, statusText: 'Service Unavailable'})
+        : problemResponse(404, {detail: 'No such user.', code: 'not_found'}),
       validateResults: false,
       mapError: (error: unknown, context: unknown) => {
         contexts.push(context)
@@ -1519,39 +1624,36 @@ describe('JSON-RPC client generator', () => {
     // A decided answer is final, also through the mapped error's cause.
     expect(clientModule.isRetryable(mapped)).toBe(false)
 
-    const batchError = await client.batch([{method: 'math.add', params: {left: 1, right: 2}}])
-      .catch((error: unknown) => error) as Error
-    expect(batchError.cause).toMatchObject({name: 'RpcTransportError', status: 503})
-    expect(clientModule.isRetryable(batchError)).toBe(true)
-    expect(contexts).toEqual([{methods: ['user.get'], batch: false}, {methods: ['math.add'], batch: true}])
+    const unavailable = await client.call('math.add', {left: 1, right: 2}).catch((error: unknown) => error) as Error
+    expect(unavailable.cause).toMatchObject({name: 'RpcTransportError', status: 503})
+    expect(clientModule.isRetryable(unavailable)).toBe(true)
+    expect(contexts).toEqual([{methods: ['user.get']}, {methods: ['math.add']}])
   })
 
   it('tells retryable failures from final ones', async () => {
     const generated = generateRpcClientFiles(rpcClientTestSchema())
-    const clientModule = await loadGeneratedClient(generated.clientSource) as unknown as {
-      isRetryable(error: unknown): boolean
-      RpcError: new (rpcCode: number, message: string, data?: unknown) => Error
-      RpcTransportError: new (status: number, statusText: string, body: string) => Error
-      RpcProtocolError: new (message: string) => Error
-    }
+    const clientModule = await loadGeneratedClient(generated.clientSource)
     const {isRetryable, RpcError, RpcTransportError, RpcProtocolError} = clientModule
 
-    expect(isRetryable(new RpcError(-32603, 'Internal error', {code: 'internal'}))).toBe(true)
-    expect(isRetryable(new RpcError(-32002, 'Busy', {code: 'idempotency.in_progress'}))).toBe(true)
-    expect(isRetryable(new RpcError(-32002, 'Lost', {code: 'concurrency.contended'}))).toBe(true)
-    expect(isRetryable(new RpcError(-32002, 'In use', {code: 'concurrency.locked'}))).toBe(true)
+    expect(isRetryable(new RpcError(500, 'Internal error', {code: 'internal'}))).toBe(true)
+    expect(isRetryable(new RpcError(409, 'Busy', {code: 'idempotency.in_progress'}))).toBe(true)
+    expect(isRetryable(new RpcError(409, 'Lost', {code: 'concurrency.contended'}))).toBe(true)
+    expect(isRetryable(new RpcError(409, 'In use', {code: 'concurrency.locked'}))).toBe(true)
+    // A problem with a status a retry can clear, whatever its code.
+    expect(isRetryable(new RpcError(429, 'Slow down', {code: 'rate_limited'}))).toBe(true)
+    expect(isRetryable(new RpcError(503, 'Maintenance', {code: 'unavailable'}))).toBe(true)
     expect(isRetryable(new TypeError('Failed to fetch'))).toBe(true)
     expect(isRetryable(new RpcTransportError(502, 'Bad Gateway', ''))).toBe(true)
     expect(isRetryable(new RpcTransportError(429, 'Too Many Requests', ''))).toBe(true)
 
-    for (const [rpcCode, code] of [
-      [-32602, 'validation'], [-32001, 'not_found'], [-32002, 'conflict'], [-32002, 'concurrency.conflict'], [-32003, 'forbidden'],
-      [-32004, 'business_rule'], [-32005, 'unauthorized'], [-32006, 'decision_required'], [-32601, 'method_not_found'],
+    for (const [status, code] of [
+      [400, 'validation'], [404, 'not_found'], [409, 'conflict'], [409, 'concurrency.conflict'], [403, 'forbidden'],
+      [422, 'business_rule'], [401, 'unauthorized'], [409, 'decision_required'], [404, 'operation_not_found'],
     ] as const) {
-      expect(isRetryable(new RpcError(rpcCode, 'final', {code}))).toBe(false)
+      expect(isRetryable(new RpcError(status, 'final', {code}))).toBe(false)
     }
     expect(isRetryable(new RpcTransportError(404, 'Not Found', ''))).toBe(false)
-    expect(isRetryable(new RpcProtocolError('bad id'))).toBe(false)
+    expect(isRetryable(new RpcProtocolError('not JSON'))).toBe(false)
     expect(isRetryable(new TypeError('x is not a function'))).toBe(false)
     expect(isRetryable(undefined)).toBe(false)
   })
@@ -1609,7 +1711,7 @@ describe('JSON-RPC client generator', () => {
     ].join('\n'), 'utf-8')
     writeFileSync(join(dir, 'check.ts'), [
       "import { decisionQuestion, RpcError } from './rpc-client.ts'",
-      "const error = new RpcError(-32006, 'Big sum', { code: 'math.big_sum', data: { limit: 10 } })",
+      "const error = new RpcError(409, 'Big sum', { code: 'math.big_sum', data: { limit: 10 }, kind: 'decision_required' })",
       "console.log(decisionQuestion('math.add', error)?.code)",
       '',
     ].join('\n'), 'utf-8')
@@ -1625,11 +1727,7 @@ describe('JSON-RPC client generator', () => {
 
     const client = clientModule.createRpcClient({
       url: 'https://example.test/rpc',
-      fetch: async (_input, init) => {
-        const request = JSON.parse(String(init?.body)) as { id: string }
-        return jsonResponse({jsonrpc: '2.0', id: request.id, result: 3})
-      },
-      idGenerator: () => 'request-1',
+      fetch: async () => jsonResponse(3),
       validateResults: false,
       transformResult: () => null,
     })
@@ -1637,122 +1735,12 @@ describe('JSON-RPC client generator', () => {
     await expect(client.call('math.add', {left: 1, right: 2})).resolves.toBeNull()
   })
 
-  it('exposes Elarion app-error code getters on RpcError, matching the server AppErrorMapper', async () => {
-    const generated = generateRpcClientFiles(rpcClientTestSchema())
-    const clientModule = await loadGeneratedClient(generated.clientSource)
-
-    // The codes are a wire contract mirrored from src/Elarion.JsonRpc/AppErrorMapper.cs.
-    expect(clientModule.ElarionErrorCodes).toMatchObject({
-      notFound: -32001,
-      conflict: -32002,
-      forbidden: -32003,
-      businessRule: -32004,
-      unauthorized: -32005,
-      decisionRequired: -32006,
-    })
-
-    // End-to-end: a NotFound error response surfaces on the getter, so a consumer branches without re-wrapping.
-    const notFoundClient = clientModule.createRpcClient({
-      url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse({
-        jsonrpc: '2.0',
-        id: 'request-1',
-        error: {code: clientModule.ElarionErrorCodes.notFound, message: 'Client not found'},
-      }),
-      idGenerator: () => 'request-1',
-    })
-
-    await expect(notFoundClient.call('math.add', {left: 1, right: 2})).rejects.toMatchObject({
-      name: 'RpcError',
-      rpcCode: -32001,
-      code: 'not_found',
-      isNotFound: true,
-      isConflict: false,
-    })
-
-    const cases = [
-      {code: -32002, getter: 'isConflict'},
-      {code: -32003, getter: 'isForbidden'},
-      {code: -32004, getter: 'isBusinessRule'},
-      {code: -32005, getter: 'isUnauthorized'},
-      {code: -32006, getter: 'isDecisionRequired'},
-      {code: -32602, getter: 'isInvalidParams'},
-      {code: -32603, getter: 'isInternalError'},
-    ] as const
-    for (const {code, getter} of cases) {
-      const error = new clientModule.RpcError(code, 'boom')
-      expect(error[getter]).toBe(true)
-      expect(error.isNotFound).toBe(false)
-    }
-  })
-
-  it('generates a batch client that preserves input order and per-item errors', async () => {
-    const generated = generateRpcClientFiles(rpcClientTestSchema())
-    const clientModule = await loadGeneratedClient(generated.clientSource)
-    const expectedIds = ['request-1', 'request-2', 'request-3']
-    const ids = [...expectedIds]
-    const seenContexts: Array<{ methods: readonly string[]; batch: boolean }> = []
-
-    const rpc = clientModule.createRpcApi({
-      url: 'https://example.test/rpc',
-      fetch: async (_input, init) => {
-        const headers = new Headers(init?.headers)
-        expect(headers.get('x-batch')).toBe('true')
-
-        const requests = JSON.parse(String(init?.body)) as Array<{ id: string; method: string }>
-        expect(requests.map((request) => request.id)).toEqual(expectedIds)
-        expect(requests.map((request) => request.method)).toEqual(['math.add', 'user.get', 'math.add'])
-
-        return jsonResponse([
-          {jsonrpc: '2.0', id: 'request-2', error: {code: -32601, message: 'Method not found'}},
-          {jsonrpc: '2.0', id: 'request-3', result: 'not a number'},
-          {jsonrpc: '2.0', id: 'request-1', result: 3},
-        ])
-      },
-      headers: async (context) => {
-        seenContexts.push(context)
-        return {'X-Batch': String(context.batch)}
-      },
-      idGenerator: () => ids.shift() ?? 'unexpected',
-    })
-
-    const results = await rpc.$batch([
-      rpc.$request.math.add({left: 1, right: 2}),
-      rpc.$request.user.get({id: 'user-1'}),
-      rpc.$request.math.add({left: 3, right: 4}),
-    ] as const)
-
-    expect(results[0]).toMatchObject({ok: true, result: 3})
-    expect(results[1]).toMatchObject({ok: false, error: {rpcCode: -32601}})
-    expect(results[2]).toMatchObject({ok: false, error: {rpcCode: -32603}})
-    expect(seenContexts).toEqual([
-      {methods: ['math.add', 'user.get', 'math.add'], batch: true},
-    ])
-
-    const duplicateIdClient = clientModule.createRpcApi({
-      url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse([
-        {jsonrpc: '2.0', id: 'request-1', result: 3},
-        {jsonrpc: '2.0', id: 'request-1', result: 7},
-      ]),
-      idGenerator: () => 'request-1',
-    })
-
-    await expect(duplicateIdClient.$batch([
-      duplicateIdClient.$request.math.add({left: 1, right: 2}),
-      duplicateIdClient.$request.math.add({left: 3, right: 4}),
-    ] as const)).rejects.toMatchObject({
-      name: 'RpcProtocolError',
-      message: 'JSON-RPC batch response contains a duplicate id.',
-    })
-  })
-
-  it('drives the instrumentation hook for single calls, injecting headers and recording outcome', async () => {
+  it('drives the instrumentation hook for each call, injecting headers and recording outcome', async () => {
     const generated = generateRpcClientFiles(rpcClientTestSchema())
     const clientModule = await loadGeneratedClient(generated.clientSource)
 
     const events: string[] = []
-    const seenContexts: Array<{ methods: readonly string[]; batch: boolean }> = []
+    const seenContexts: Array<{ methods: readonly string[] }> = []
     let seenTraceparent: string | null = null
 
     const instrumentation: TestInstrumentation = {
@@ -1775,31 +1763,25 @@ describe('JSON-RPC client generator', () => {
       url: 'https://example.test/rpc',
       fetch: async (_input, init) => {
         seenTraceparent = new Headers(init?.headers).get('traceparent')
-        return jsonResponse({jsonrpc: '2.0', id: 'request-1', result: 3})
+        return jsonResponse(3)
       },
-      idGenerator: () => 'request-1',
       instrumentation,
     })
 
     await expect(okClient.call('math.add', {left: 1, right: 2})).resolves.toBe(3)
     expect(seenTraceparent).toBe('00-trace-span-01')
-    expect(seenContexts).toEqual([{methods: ['math.add'], batch: false}])
+    expect(seenContexts).toEqual([{methods: ['math.add']}])
     expect(events).toEqual(['start', 'end'])
 
     events.length = 0
     const errorClient = clientModule.createRpcClient({
       url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse({
-        jsonrpc: '2.0',
-        id: 'request-2',
-        error: {code: -32602, message: 'Invalid params'},
-      }),
-      idGenerator: () => 'request-2',
+      fetch: async () => problemResponse(400, {title: 'Invalid params', code: 'validation'}),
       instrumentation,
     })
 
     await expect(errorClient.call('math.add', {left: 1, right: 2}))
-      .rejects.toMatchObject({name: 'RpcError', rpcCode: -32602})
+      .rejects.toMatchObject({name: 'RpcError', status: 400, isValidation: true})
     expect(events).toEqual(['start', 'error', 'end'])
   })
 
@@ -2076,18 +2058,20 @@ describe('JSON-RPC client generator', () => {
     const adapter = await loadGeneratedStartAdapter({})
     // The errors come from the core client instance the adapter imported (the test runner may load a module twice).
     const {RpcError, RpcTransportError} = (globalThis as unknown as Record<string, {
-      RpcError: new (rpcCode: number, message: string, data?: unknown) => Error
+      RpcError: new (status: number, message: string, details?: unknown) => Error
       RpcTransportError: new (status: number, statusText: string, body: string) => Error
     }>)[`${adapter.dir}:core`]
     const {ssrStatusFor, withResponseStatus} = adapter.module
 
-    expect(ssrStatusFor(new RpcError(-32003, 'No.', {code: 'forbidden'}))).toBe(403)
-    expect(ssrStatusFor(new RpcError(-32005, 'Sign in.', {code: 'unauthorized'}))).toBe(401)
-    expect(ssrStatusFor(new RpcError(-32001, 'Gone.', {code: 'not_found'}))).toBe(404)
+    expect(ssrStatusFor(new RpcError(403, 'No.', {code: 'forbidden'}))).toBe(403)
+    expect(ssrStatusFor(new RpcError(401, 'Sign in.', {code: 'unauthorized'}))).toBe(401)
+    expect(ssrStatusFor(new RpcError(404, 'Gone.', {code: 'not_found'}))).toBe(404)
     const maintenance = new RpcTransportError(503, 'Service Unavailable', '{"code":"unavailable"}')
     expect(ssrStatusFor(maintenance)).toBe(503)
     expect(ssrStatusFor(new Error('Wartung.', {cause: maintenance}))).toBe(503)
-    expect(ssrStatusFor(new RpcError(-32602, 'Bad.', {code: 'validation'}))).toBeUndefined()
+    // A 503 that came with a problem details body is unavailable too.
+    expect(ssrStatusFor(new RpcError(503, 'Maintenance.'))).toBe(503)
+    expect(ssrStatusFor(new RpcError(400, 'Bad.', {code: 'validation'}))).toBeUndefined()
     expect(ssrStatusFor(new TypeError('boom'))).toBeUndefined()
 
     const rendered = new Response('<html>maintenance</html>', {status: 200, headers: {'content-type': 'text/html'}})
@@ -2101,7 +2085,7 @@ describe('JSON-RPC client generator', () => {
   it("consults the application's classify first, for the error and each cause", async () => {
     const adapter = await loadGeneratedStartAdapter({})
     const {RpcError, RpcTransportError} = (globalThis as unknown as Record<string, {
-      RpcError: new (rpcCode: number, message: string, data?: unknown) => Error
+      RpcError: new (status: number, message: string, details?: unknown) => Error
       RpcTransportError: new (status: number, statusText: string, body: string) => Error
     }>)[`${adapter.dir}:core`]
     const {ssrStatusFor} = adapter.module
@@ -2120,7 +2104,7 @@ describe('JSON-RPC client generator', () => {
     expect(ssrStatusFor(wrapped, {classify})).toBe(503)
     // An application type it does not know falls through to the built-in mapping.
     seen.length = 0
-    const notFound = new RpcError(-32001, 'Gone.', {code: 'not_found'})
+    const notFound = new RpcError(404, 'Gone.', {code: 'not_found'})
     expect(ssrStatusFor(new Error('Mapped.', {cause: notFound}), {classify})).toBe(404)
     expect(seen).toHaveLength(2)
     expect(ssrStatusFor(new TypeError('boom'), {classify})).toBeUndefined()
@@ -2203,7 +2187,9 @@ describe('JSON-RPC client generator', () => {
     // The handler callback types as @tanstack/router-core 1.171 declares them (ssr/handlerCallback.d.ts), which
     // @tanstack/react-start/server re-exports as HandlerCallback.
     const usage = [
-      "import { ssrStatusFor, withResponseStatus, type SsrRenderResult } from './start-adapter.js'",
+      "import { createStartRpcApi, ssrStatusFor, withResponseStatus, type SsrRenderResult } from './start-adapter.js'",
+      '// The url is optional: the client defaults to the schema prefix.',
+      'export const api = createStartRpcApi()',
       '',
       'type SsrResponse =',
       "  | { response: Response; serverSsrCleanup: 'none' }",
@@ -2328,101 +2314,54 @@ describe('JSON-RPC client generator', () => {
     expect(source).not.toContain('export const Permissions')
   })
 
-  it('starts one span per batch and treats per-item errors as data, not span failures', async () => {
-    const generated = generateRpcClientFiles(rpcClientTestSchema())
-    const clientModule = await loadGeneratedClient(generated.clientSource)
-
-    const events: string[] = []
-    const ids = ['request-1', 'request-2']
-
-    const rpc = clientModule.createRpcApi({
-      url: 'https://example.test/rpc',
-      fetch: async () => jsonResponse([
-        {jsonrpc: '2.0', id: 'request-1', result: 3},
-        {jsonrpc: '2.0', id: 'request-2', error: {code: -32601, message: 'Method not found'}},
-      ]),
-      idGenerator: () => ids.shift() ?? 'unexpected',
-      instrumentation: {
-        startSpan(context) {
-          events.push(`start:${context.batch}:${context.methods.length}`)
-          return {
-            setError() {
-              events.push('error')
-            },
-            end() {
-              events.push('end')
-            },
-          }
-        },
-      },
-    })
-
-    const results = await rpc.$batch([
-      rpc.$request.math.add({left: 1, right: 2}),
-      rpc.$request.math.add({left: 3, right: 4}),
-    ] as const)
-
-    expect(results[0]).toMatchObject({ok: true, result: 3})
-    expect(results[1]).toMatchObject({ok: false, error: {rpcCode: -32601}})
-    expect(events).toEqual(['start:true:2', 'end'])
-  })
-
-  it('attaches an idempotency key to idempotent operations by default, and honors overrides', async () => {
-    const metaKey = 'dev.wimmesberger.elarion/idempotencyKey'
+  it('sends an idempotency key in the Idempotency-Key header of idempotent operations, and honors overrides', async () => {
     const schema = rpcClientTestSchema()
     schema.methods['math.add'].idempotent = true
 
     const generated = generateRpcClientFiles(schema)
     expect(generated.clientSource).toContain('rpcIdempotentMethods')
-    expect(generated.clientSource).toContain(metaKey)
+    expect(generated.clientSource).not.toContain('_meta')
 
     const clientModule = await loadGeneratedClient(generated.clientSource)
-    const bodies: Array<{ method: string; params: Record<string, unknown> }> = []
-    const fetchImpl: FetchLike = async (_input, init) => {
-      const request = JSON.parse(String(init?.body))
-      const items = Array.isArray(request) ? request : [request]
-      for (const item of items) bodies.push(item)
-      const respond = (item: { id: string; method: string }) =>
-        ({jsonrpc: '2.0', id: item.id, result: item.method === 'math.add' ? 3 : {id: 'u', name: 'n'}})
-      return jsonResponse(Array.isArray(request) ? request.map(respond) : respond(request))
+    const requests: RecordedRequest[] = []
+    const fetchImpl: FetchLike = async (input, init) => {
+      requests.push(recordRequest(input, init))
+      return jsonResponse(input.toString().endsWith('/math.add') ? 3 : {id: 'u', name: 'n'})
     }
+    const key = (index: number) => requests[index].headers.get('idempotency-key')
 
-    const meta = (index: number) => bodies[index].params._meta as Record<string, string> | undefined
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const rpc = clientModule.createRpcApi({url: 'https://example.test/rpc', fetch: fetchImpl}) as any
+    const rpc = clientModule.createRpcApi({url: 'https://example.test/rpc', fetch: fetchImpl})
 
     await rpc.math.add({left: 1, right: 2})
-    expect(meta(0)?.[metaKey]).toEqual(expect.any(String))
-    expect((meta(0)?.[metaKey] ?? '').length).toBeGreaterThan(0)
+    expect(key(0)).toEqual(expect.any(String))
+    expect((key(0) ?? '').length).toBeGreaterThan(0)
+    // The key travels in the header only: the body is the params as given.
+    expect(requests[0].body).toEqual({left: 1, right: 2})
 
     // A non-idempotent operation never gets a key.
     await rpc.user.get({id: 'x'})
-    expect(meta(1)).toBeUndefined()
+    expect(key(1)).toBeNull()
 
     // A caller-supplied key (stable across a retry layer's retries) is used verbatim.
     await rpc.math.add({left: 1, right: 2}, {idempotencyKey: 'fixed-key'})
-    expect(meta(2)?.[metaKey]).toBe('fixed-key')
+    expect(key(2)).toBe('fixed-key')
 
     // `false` disables the key for a single call.
     await rpc.math.add({left: 1, right: 2}, {idempotencyKey: false})
-    expect(meta(3)).toBeUndefined()
+    expect(key(3)).toBeNull()
 
-    // Each batch item gets its own key (batch-correct, per-call granularity).
-    await rpc.$batch([rpc.$request.math.add({left: 1, right: 2}), rpc.$request.math.add({left: 3, right: 4})] as const)
-    expect(meta(4)?.[metaKey]).toEqual(expect.any(String))
-    expect(meta(5)?.[metaKey]).toEqual(expect.any(String))
-    expect(meta(4)?.[metaKey]).not.toBe(meta(5)?.[metaKey])
+    // Each call gets its own key.
+    await rpc.math.add({left: 1, right: 2})
+    expect(key(4)).toEqual(expect.any(String))
+    expect(key(4)).not.toBe(key(0))
 
-    // Globally disabling opts every operation out.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const off = clientModule.createRpcApi({
-      url: 'https://example.test/rpc',
-      fetch: fetchImpl,
-      idempotency: {enabled: false}
-    }) as any
+    // Globally disabling opts every operation out; a generator replaces the default keys.
+    const off = clientModule.createRpcApi({url: 'https://example.test/rpc', fetch: fetchImpl, idempotency: {enabled: false}})
     await off.math.add({left: 1, right: 2})
-    expect(meta(6)).toBeUndefined()
+    expect(key(5)).toBeNull()
+    const custom = clientModule.createRpcApi({fetch: fetchImpl, idempotency: {generateKey: () => 'generated'}})
+    await custom.math.add({left: 1, right: 2})
+    expect(key(6)).toBe('generated')
   })
 
   it('pre-validates request params against the generated params schemas', async () => {
@@ -2430,10 +2369,9 @@ describe('JSON-RPC client generator', () => {
     const clientModule = await loadGeneratedClient(generated.clientSource)
     let fetchCalls = 0
 
-    const fetchImpl: FetchLike = async (_input, init) => {
+    const fetchImpl: FetchLike = async () => {
       fetchCalls += 1
-      const request = JSON.parse(String(init?.body)) as { id: string }
-      return jsonResponse({jsonrpc: '2.0', id: request.id, result: 3})
+      return jsonResponse(3)
     }
 
     const rpc = clientModule.createRpcApi({url: 'https://example.test/rpc', fetch: fetchImpl})
@@ -2449,16 +2387,6 @@ describe('JSON-RPC client generator', () => {
     })
     expect(fetchCalls).toBe(1)
 
-    // An invalid batch item fails the whole batch locally before anything is sent.
-    await expect(rpc.$batch([
-      rpc.$request.math.add({left: 1, right: 2}),
-      rpc.$request.math.add({left: 'oops', right: 4}),
-    ] as const)).rejects.toMatchObject({
-      name: 'RpcParamsValidationError',
-      method: 'math.add',
-    })
-    expect(fetchCalls).toBe(1)
-
     // validateParams: false opts out of pre-flight validation entirely.
     const unchecked = clientModule.createRpcApi({
       url: 'https://example.test/rpc',
@@ -2467,6 +2395,72 @@ describe('JSON-RPC client generator', () => {
     })
     await expect(unchecked.math.add({left: 'one', right: 2})).resolves.toBe(3)
     expect(fetchCalls).toBe(2)
+  })
+
+  it('generates the client of one module from a module schema, naming the module', async () => {
+    const schema: RpcSchema = {
+      prefix: '/api',
+      module: 'Invoicing',
+      methods: {
+        'invoices.create': {
+          module: 'Invoicing',
+          params: {type: 'object', properties: {number: {type: 'string'}}, required: ['number']},
+          result: {type: 'object', properties: {id: {type: 'string'}}, required: ['id']},
+        },
+        'invoices.list': {
+          module: 'Invoicing',
+          readOnly: true,
+          params: {type: 'object'},
+          result: {type: 'array', items: {type: 'string'}},
+        },
+      },
+    }
+    const generated = generateRpcClientFiles(schema)
+
+    expect(generated.methodCount).toBe(2)
+    expect(generated.clientSource).toContain('// Module: Invoicing')
+    expect(generated.clientSource).toContain('export const rpcModule = "Invoicing" as const')
+    expect(generated.clientSource).toContain('const rpcMethodNames = [\n  "invoices.create",\n  "invoices.list",\n]')
+    expect(generated.typesSource).toContain('"invoices.create": {')
+    expect(generated.typesSource).not.toContain('math.add')
+    // A host schema names no module.
+    expect(generateRpcClientFiles(rpcClientTestSchema()).clientSource).not.toContain('rpcModule')
+
+    const clientModule = await loadGeneratedClient(generated.clientSource) as unknown as {
+      rpcModule: string
+      createRpcApi(options: ClientOptionsForTests): { invoices: { list(params: unknown): Promise<unknown> } }
+    }
+    expect(clientModule.rpcModule).toBe('Invoicing')
+    const requests: RecordedRequest[] = []
+    const rpc = clientModule.createRpcApi({
+      fetch: async (input, init) => {
+        requests.push(recordRequest(input, init))
+        return jsonResponse(['a'])
+      },
+      validateParams: false,
+      validateResults: false,
+    })
+    await expect(rpc.invoices.list({})).resolves.toEqual(['a'])
+    expect(requests.map((request) => [request.method, request.url])).toEqual([['QUERY', '/api/invoices.list']])
+
+    expect(typeCheck({
+      'rpc-types.ts': generated.typesSource,
+      'rpc-client.ts': generated.clientSource,
+      'rpc-schemas.ts': [
+        'export const rpcParamsSchemas: Record<string, any> = {}',
+        'export const rpcResultSchemas: Record<string, any> = {}',
+        'export const rpcErrorDataSchemas: Record<string, Record<string, any>> = {}',
+        '',
+      ].join('\n'),
+      'usage.ts': [
+        "import { createRpcApi, rpcModule } from './rpc-client.js'",
+        "const name: 'Invoicing' = rpcModule",
+        'export const rpc = createRpcApi()',
+        "export const created = rpc.invoices.create({ number: '7' })",
+        'export { name }',
+        '',
+      ].join('\n'),
+    })).toEqual([])
   })
 
   it('exposes params validation issues as field errors keyed like the server', async () => {
@@ -2818,7 +2812,7 @@ async function loadGeneratedStartAdapter(
     `globalThis[${JSON.stringify(dir + ':core')}] = real`,
     `export function createRpcApi(options) {`,
     `  globalThis[${JSON.stringify(dir)}] = options`,
-    "  return { headersFor: () => options.headers({ methods: ['math.add'], batch: false }) }",
+    "  return { headersFor: () => options.headers({ methods: ['math.add'] }) }",
     '}',
     '',
   ].join('\n'), 'utf-8')
@@ -2935,10 +2929,20 @@ function typeCheck(files: Record<string, string>): string[] {
   })
 }
 
+// A success answer: the result DTO as the body.
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
     headers: {'Content-Type': 'application/json'},
+  })
+}
+
+// An error answer: a problem details body (RFC 9457) with the status.
+function problemResponse(status: number, problem: Record<string, unknown>, statusText = ''): Response {
+  return new Response(JSON.stringify({status, ...problem}), {
+    status,
+    statusText,
+    headers: {'Content-Type': 'application/problem+json'},
   })
 }
 
@@ -3345,7 +3349,6 @@ describe('uploaded files (ADR-0105)', () => {
       url: 'https://example.test/rpc',
       fetch: server.fetch,
       headers: {Authorization: 'Bearer test'},
-      idGenerator: () => 'call-1',
     })
 
     const statement = new File(['date;amount'], 'statement.csv', {type: 'text/csv'})
@@ -3512,40 +3515,45 @@ describe('uploaded files (ADR-0105)', () => {
     expect(server.calls).toHaveLength(0)
   })
 
-  it('stages uploads per batch item and composes with file payloads', async () => {
+  it('stages uploads and encodes file payloads of one call together', async () => {
     const generated = generateRpcClientFiles(uploadClientTestSchema())
     const clientModule = await loadGeneratedUploadClient(generated.clientSource)
     const server = uploadServer()
-    let nextId = 0
-    const rpc = clientModule.createRpcApi({
-      url: 'https://example.test/rpc',
-      fetch: server.fetch,
-      idGenerator: () => `item-${++nextId}`,
+    const rpc = clientModule.createRpcApi({url: 'https://example.test/rpc', fetch: server.fetch})
+
+    await expect(rpc.statements.commit({
+      statement: new Blob(['b']),
+      logo: new File(['png'], 'logo.png', {type: 'image/png'}),
+    })).resolves.toBe('ok')
+
+    expect(server.calls).toEqual([{
+      method: 'statements.commit',
+      params: {
+        statement: 'blob-1',
+        logo: {contentType: 'image/png', fileName: 'logo.png', data: btoa('png')},
+      },
+    }])
+  })
+
+  it('uploads relative to the page when the client keeps the default url', async () => {
+    const generated = generateRpcClientFiles(uploadClientTestSchema())
+    const clientModule = await loadGeneratedUploadClient(generated.clientSource)
+    const server = uploadServer()
+
+    await clientModule.createRpcApi({fetch: server.fetch}).statements.analyze({
+      statement: new Blob(['a']), attachments: [], account: 'main',
     })
 
-    const results = await rpc.$batch([
-      rpc.$request.statements.analyze({statement: new Blob(['a']), attachments: [], account: 'main'}),
-      rpc.$request.statements.commit({
-        statement: new Blob(['b']),
-        logo: new File(['png'], 'logo.png', {type: 'image/png'}),
-      }),
-    ])
-
-    expect(results.map((item) => item.ok)).toEqual([true, true])
-    expect(server.calls[0].params).toMatchObject({statement: 'blob-1'})
-    expect(server.calls[1].params).toEqual({
-      statement: 'blob-2',
-      logo: {contentType: 'image/png', fileName: 'logo.png', data: btoa('png')},
-    })
+    expect(server.uploads.map((upload) => upload.url)).toEqual(['/_elarion/blobs'])
+    expect(server.calls.map((call) => call.method)).toEqual(['statements.analyze'])
   })
 })
 
 interface UploadClientModule {
   createRpcApi(options: {
-    url: string | URL
+    url?: string | URL
     fetch?: FetchLike
     headers?: HeadersInit
-    idGenerator?: () => string | number
     validateParams?: boolean
     uploadFile?: (file: Blob, options: {fileName?: string; signal?: AbortSignal}) => Promise<string>
     uploadUrl?: string | URL
@@ -3560,13 +3568,6 @@ interface UploadApiForTests {
     analyze(params: unknown, options?: {signal?: AbortSignal}): Promise<unknown>
     commit(params: unknown): Promise<unknown>
   }
-  $request: {
-    statements: {
-      analyze(params: unknown): {method: string; params: unknown}
-      commit(params: unknown): {method: string; params: unknown}
-    }
-  }
-  $batch(items: readonly {method: string; params: unknown}[]): Promise<readonly BatchItemResultForTests[]>
   $uploadFile(
     file: Blob,
     options?: {
@@ -3585,7 +3586,7 @@ interface RecordedUpload {
 }
 
 // A stand-in for the host: the direct-upload endpoint answers blob-1, blob-2, ... as text/plain (or the given
-// failure), and the RPC endpoint echoes the first upload member of the params.
+// failure), and each operation's URL echoes the first upload member of the params.
 function uploadServer(failure?: {status: number; body: string}): {
   fetch: FetchLike
   uploads: RecordedUpload[]
@@ -3610,17 +3611,10 @@ function uploadServer(failure?: {status: number; body: string}): {
         : new Response(failure.body, {status: failure.status})
     }
 
-    const payload = JSON.parse(String(init?.body)) as
-      | {id: string; method: string; params: {statement?: unknown}}
-      | Array<{id: string; method: string; params: {statement?: unknown}}>
-    const requests = Array.isArray(payload) ? payload : [payload]
-    calls.push(...requests.map((request) => ({method: request.method, params: request.params})))
-    const responses = requests.map((request) => ({
-      jsonrpc: '2.0',
-      id: request.id,
-      result: request.method === 'statements.analyze' ? {echo: request.params.statement} : 'ok',
-    }))
-    return jsonResponse(Array.isArray(payload) ? responses : responses[0])
+    const method = url.slice(url.lastIndexOf('/') + 1)
+    const params = JSON.parse(String(init?.body)) as {statement?: unknown}
+    calls.push({method, params})
+    return jsonResponse(method === 'statements.analyze' ? {echo: params.statement} : 'ok')
   }
 
   return {fetch, uploads, calls}
@@ -3910,7 +3904,7 @@ describe('client exports (ADR-0100)', () => {
       const error = await upload.then(() => undefined, (rejected: unknown) => rejected)
       expect(error).toBeInstanceOf(clientModule.RpcUploadLimitError)
       expect(error).toBeInstanceOf(clientModule.RpcError)
-      return error as {code: string; data: unknown; message: string; method: string; member: string; isInvalidParams: boolean}
+      return error as {code: string; data: unknown; message: string; method: string; member: string; isValidation: boolean; status: number}
     }
 
     const tooLarge = await refusal(rpc.$uploadFile(new File(['x'.repeat(1025)], 'a.csv', {type: 'text/csv'}),
@@ -3921,7 +3915,8 @@ describe('client exports (ADR-0100)', () => {
       message: 'The file is larger than the accepted 1024 bytes.',
       method: 'documents.upload',
       member: 'statement',
-      isInvalidParams: true,
+      status: 400,
+      isValidation: true,
     })
     // An untyped Blob is the application/octet-stream the uploader sends.
     const untyped = await refusal(rpc.$uploadFile(new Blob(['a']), {method: 'documents.upload', member: 'statement'}))

@@ -63,7 +63,7 @@ import type { RpcMethods } from "@/generated/rpc-types"
 import { defineElarionClient } from "@swimmesberger/elarion-ui-headless"
 
 export const api = defineElarionClient<RpcMethods>({
-  call: createRpcClient({ url: "/rpc" }).call,
+  call: createRpcClient().call,         // the url defaults to the prefix the schema was exported with
   methodInfo: rpcMethodInfo,            // what each method requires: action gating
   paramsSchemas: rpcParamsSchemas,      // request schemas: client validation, required marks
   invalidatedBy: queriesInvalidatedBy,  // which lists a successful command makes stale
@@ -241,7 +241,7 @@ meantime, the dialog shows the new outcome and says so.
 
 ## Errors
 
-`<ErrorState error={…} onRetry={…}>` shows an error by its kind, which the JSON-RPC code decides: validation, not
+`<ErrorState error={…} onRetry={…}>` shows an error by its kind (the error's `kind`, else its HTTP status): validation, not
 found, conflict, forbidden, signed out, business rule, decision required, internal (with its support reference),
 unavailable, timeout, no connection. A business rule's own message is shown as it is; retry is offered only where
 trying again can help. `classifyError(error)` gives the same view to a page that renders errors itself.

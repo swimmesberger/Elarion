@@ -125,7 +125,8 @@ Options:
   --out <dir>           Output directory (default: src/generated)
   --types <file>        TypeScript types filename (default: rpc-types.ts)
   --schemas <file>      Zod schemas filename (default: rpc-schemas.ts)
-  --client <file>       Fetch client filename (default: rpc-client.ts)
+  --client <file>       Fetch client filename (default: rpc-client.ts): one request per operation, sent to
+                          the schema's prefix (default /rpc) plus the operation name
   --session-client <file> Client-capability snapshot client + OpenFeature provider (default: session-client.ts;
                           emitted only when the schema exposes the elarion.session operation)
   --events-client <file>  Typed client-event subscription client (default: events-client.ts;

@@ -3,7 +3,12 @@ import {generateEventsClientSource} from './events-client-source.js'
 import {jsonSchemaToTypeScript} from './json-schema-to-ts.js'
 import {jsonSchemaToZod} from './json-schema-to-zod.js'
 import {collectFilePaths, collectUploadPaths, stripNullable, type SchemaContext} from './json-schema.js'
-import {generateRpcClientSource, moduleSpecifier, type RpcMethodInfoLiteral} from './rpc-client-source.js'
+import {
+  generateRpcClientSource,
+  moduleSpecifier,
+  RPC_ERROR_KINDS,
+  type RpcMethodInfoLiteral,
+} from './rpc-client-source.js'
 import {generateSessionClientSource} from './session-client-source.js'
 import {generateStartAdapterSource} from './start-adapter-source.js'
 import type {GeneratedRpcClientFiles, GenerateRpcClientOptions, JsonSchema, RpcSchema} from './schema.js'
@@ -17,6 +22,8 @@ const DEFAULT_SESSION_CLIENT_FILE = 'session-client.ts'
 const DEFAULT_SESSION_OPERATION = 'elarion.session'
 const DEFAULT_START_ADAPTER_FILE = 'start-adapter.ts'
 const DEFAULT_EVENTS_CLIENT_FILE = 'events-client.ts'
+// Where a host maps the operations when the schema names no prefix: MapElarionOperations' default.
+const DEFAULT_PREFIX = '/rpc'
 
 export {UnsupportedJsonSchemaError} from './json-schema.js'
 export type {GeneratedRpcClientFiles, GenerateRpcClientOptions, JsonSchema, RpcSchema} from './schema.js'
@@ -206,11 +213,18 @@ export function generateRpcClientFiles(
     schemasLines.splice(schemasLines.indexOf("import { z } from 'zod'") + 1, 0, ...clientExports.importLines)
   }
 
-  const errorCodesByMethod: Record<string, string[]> = {}
+  // The declared codes per method with the kind each fails with, so the client reads an error's kind from the code
+  // the method declares rather than from the status alone (409 answers a conflict and a decision alike). A kind this
+  // generator does not know reads as internal.
+  const errorKindsByMethod: Record<string, Record<string, string>> = {}
   for (const method of methods) {
-    const codes = Object.keys(schema.methods[method].errors ?? {}).sort()
+    const errors = schema.methods[method].errors ?? {}
+    const codes = Object.keys(errors).sort()
     if (codes.length > 0) {
-      errorCodesByMethod[method] = codes
+      errorKindsByMethod[method] = Object.fromEntries(codes.map((code) => {
+        const kind = errors[code].kind
+        return [code, (RPC_ERROR_KINDS as readonly string[]).includes(kind) ? kind : 'internal']
+      }))
     }
   }
 
@@ -294,7 +308,9 @@ export function generateRpcClientFiles(
     methods,
     idempotentMethods,
     methodInfo,
-    errorCodesByMethod,
+    errorKindsByMethod,
+    prefix: schema.prefix ?? DEFAULT_PREFIX,
+    module: schema.module,
     decisionsByMethod,
     paramsFilePaths,
     resultFilePaths,

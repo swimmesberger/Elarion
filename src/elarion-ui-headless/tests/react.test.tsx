@@ -170,7 +170,7 @@ describe("useList", () => {
   it("shows a failed query as an error state", async () => {
     const client = defineElarionClient<Methods>({
       call: (async () => {
-        throw Object.assign(new Error("Not found"), {rpcCode: -32001, code: "not_found"})
+        throw Object.assign(new Error("Not found"), {status: 404, kind: "not_found", code: "not_found"})
       }) as never,
     })
     const {wrapper} = harness()
@@ -203,7 +203,7 @@ describe("useCommand", () => {
   it("notifies a failure that is not a validation error, through the shell's labels", async () => {
     const {client} = fakeClient({
       create: async () => {
-        throw Object.assign(new Error("Closed period"), {rpcCode: -32004, code: "period.closed"})
+        throw Object.assign(new Error("Closed period"), {status: 422, kind: "business_rule", code: "period.closed"})
       },
     })
     const notify = vi.fn()

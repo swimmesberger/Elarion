@@ -17,7 +17,7 @@ describe("command", () => {
     const onError = vi.fn()
     const command = createCommand({
       send: async () => {
-        throw new RpcError(-32602, "validation", "Invalid.", {
+        throw new RpcError("validation", "validation", "Invalid.", {
           errors: ["Email is taken.", "Totals do not match."],
           fieldErrors: {email: ["Email is taken."], "": ["Totals do not match."]},
         })
@@ -46,7 +46,7 @@ describe("command", () => {
     const onError = vi.fn()
     const command = createCommand({
       send: async () => {
-        throw new RpcError(-32003, "forbidden", "No.")
+        throw new RpcError("forbidden", "forbidden", "No.")
       },
       onError,
     })
@@ -137,7 +137,7 @@ describe("command", () => {
   it("shows the new outcome when the commit is refused because it changed", async () => {
     const send = vi.fn(async (params: { preview?: boolean }) => {
       if (params.preview) return {lines: 3, previewFingerprint: "f1"}
-      throw new RpcError(-32002, "preview.changed", "Changed.", {lines: 4, previewFingerprint: "f2"})
+      throw new RpcError("conflict", "preview.changed", "Changed.", {lines: 4, previewFingerprint: "f2"})
     })
     const command = createCommand({send, preview: true})
     await command.submit({})

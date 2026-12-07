@@ -54,7 +54,10 @@ export interface ConfirmRequest {
 
 /** Where a module's generated client sends its calls: the host it is composed into. */
 export interface ShellTransport {
-  /** The JSON-RPC endpoint (`https://api.example.com/rpc`). */
+  /**
+   * Where the host maps the operations (`https://api.example.com/rpc`): the generated client's `url`, each operation
+   * served at it plus `/` and the operation name.
+   */
   readonly rpcUrl: string
   /** The client-events endpoint, when the host has one. */
   readonly eventsUrl?: string

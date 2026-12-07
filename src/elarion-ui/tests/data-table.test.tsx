@@ -163,7 +163,7 @@ describe("DataTable", () => {
   it("shows a failed load by its kind, with a retry where one can help", async () => {
     let fail = true
     const {client} = fakeClient(async () => {
-      if (fail) throw Object.assign(new Error("Boom"), {rpcCode: -32603, code: "internal", reference: "R-42"})
+      if (fail) throw Object.assign(new Error("Boom"), {status: 500, kind: "internal", code: "internal", reference: "R-42"})
       return {items: [{id: "z", number: "INV-9", amountCents: 1, currency: "EUR"}], total: 1, hasNext: false, hasPrevious: false}
     })
     const {wrapper} = providers()

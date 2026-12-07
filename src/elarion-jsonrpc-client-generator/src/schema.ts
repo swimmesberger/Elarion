@@ -91,12 +91,14 @@ export interface RpcMethodSchema {
   result: JsonSchema
   /** The declared error contract, keyed by stable error code; omitted when the method declares none. */
   errors?: Record<string, RpcErrorSchema>
-  // Set by the server exporter for [Idempotent] handlers; the generated client attaches an idempotency key
-  // (params._meta) to these operations by default.
+  // Set by the server exporter for [Idempotent] handlers; the generated client sends an idempotency key (the
+  // Idempotency-Key header) with these operations by default.
   idempotent?: boolean
+  /** The module the operation belongs to; read only to document it, a module schema holds its module's operations. */
+  module?: string
   /** What a caller needs, as far as a client can tell; omitted when the handler declares nothing. */
   requires?: RpcMethodRequirementsSchema
-  /** Set when the request is an IQuery: the operation only reads. */
+  /** Set when the request is an IQuery: the operation only reads, and the client sends it with the QUERY method. */
   readOnly?: boolean
   /** The handler's [ClientTag] hints by key; omitted when it declares none. */
   tags?: Record<string, string>
@@ -178,6 +180,17 @@ export interface RpcEventSchema {
 }
 
 export interface RpcSchema {
+  /**
+   * The path the host maps the operations under (`/rpc`, `/api/v1`, or `''` at the root), written by the export from
+   * the mapped routes. Each operation is served at the prefix plus `/` and its name; the generated client uses it as
+   * its default URL. Absent, the client defaults to `/rpc`.
+   */
+  prefix?: string
+  /**
+   * The module a module schema was exported for: it then holds that module's operations and vocabulary only, and the
+   * generated client exports the name as `rpcModule`. Absent for the schema of a whole host.
+   */
+  module?: string
   methods: Record<string, RpcMethodSchema>
   capabilities?: RpcSchemaCapabilities
   /** Client-event topics by name, emitted by the server exporter when the host declares any (ADR-0043). */

@@ -72,7 +72,8 @@ export interface DecisionQuestionLike {
  * import type { RpcMethods } from "./generated/rpc-types"
  *
  * export const billing = defineElarionClient<RpcMethods>({
- *   call: createRpcClient({ url: "/rpc" }).call,
+ *   // The url defaults to the prefix the schema was exported with; pass one for a proxy that adds a path.
+ *   call: createRpcClient().call,
  *   methodInfo: rpcMethodInfo, paramsSchemas: rpcParamsSchemas, invalidatedBy: queriesInvalidatedBy,
  *   sortKeys: rpcSortKeys, maxSortLevels: rpcMaxSortLevels, presets: rpcPresets, limits: rpcLimits,
  *   decisionQuestion,

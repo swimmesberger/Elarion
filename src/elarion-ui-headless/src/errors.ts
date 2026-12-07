@@ -1,8 +1,8 @@
 // An error state per AppError kind. The generated client throws RpcError (a server answer with a stable code,
 // ADR-0080), RpcTransportError, RpcTimeoutError, RpcParamsValidationError and the decision-cancelled error; this
-// file reads them by their wire contract (the numeric JSON-RPC code of each kind, the error names), never by
-// class identity, so it works with every module's own generated client and with an application's mapError that
-// keeps the original as `cause`.
+// file reads them by their contract (the RpcError's `kind`, else its HTTP `status`; the error names), never by class
+// identity, so it works with every module's own generated client and with an application's mapError that keeps the
+// original as `cause`.
 import type {FieldErrors} from "./schema.js"
 
 /** What went wrong, as a page shows it. */
@@ -40,24 +40,35 @@ export interface ErrorView {
   readonly cause: unknown
 }
 
-// The numeric JSON-RPC code of each kind: the server's AppErrorMapper (src/Elarion.JsonRpc/AppErrorMapper.cs) and
-// the generated ElarionErrorCodes.
-const KIND_BY_RPC_CODE: Readonly<Record<number, ErrorKind>> = {
-  [-32602]: "validation",
-  [-32603]: "internal",
-  [-32001]: "not_found",
-  [-32002]: "conflict",
-  [-32003]: "forbidden",
-  [-32004]: "business_rule",
-  [-32005]: "unauthorized",
-  [-32006]: "decision_required",
+// The kinds a generated RpcError reports (its `kind`): the AppError kinds the server answers with.
+const SERVER_KINDS: ReadonlySet<string> = new Set<ErrorKind>([
+  "validation",
+  "not_found",
+  "conflict",
+  "forbidden",
+  "unauthorized",
+  "business_rule",
+  "decision_required",
+  "internal",
+])
+
+// The kind of an HTTP status, for an RpcError without a kind the classifier knows: the server's HttpAppErrorMapper
+// read backwards. 409 answers a decision too, which only the error's `kind` tells.
+const KIND_BY_STATUS: Readonly<Record<number, ErrorKind>> = {
+  400: "validation",
+  401: "unauthorized",
+  403: "forbidden",
+  404: "not_found",
+  409: "conflict",
+  422: "business_rule",
 }
 
 // The codes a retry can clear (the generated isRetryable).
 const RETRYABLE_CODES: ReadonlySet<string> = new Set(["internal", "idempotency.in_progress", "concurrency.contended", "concurrency.locked"])
 
 interface RpcErrorLike {
-  readonly rpcCode: number
+  readonly kind?: unknown
+  readonly status?: unknown
   readonly code: string
   readonly data?: unknown
   readonly reference?: string
@@ -77,14 +88,19 @@ export function classifyError(error: unknown): ErrorView {
 
 function classifyOne(current: unknown, original: unknown): ErrorView | undefined {
   if (isRpcError(current)) {
-    const kind = KIND_BY_RPC_CODE[current.rpcCode] ?? "internal"
+    const status = typeof current.status === "number" ? current.status : undefined
+    // A 503 is the service being away (maintenance, a restart), with or without a problem details body.
+    if (status === 503) return view("unavailable", "unavailable", current.message, original, {retryable: true})
+    const kind = typeof current.kind === "string" && SERVER_KINDS.has(current.kind)
+      ? current.kind as ErrorKind
+      : (status !== undefined ? KIND_BY_STATUS[status] : undefined) ?? "internal"
     const validation = kind === "validation" ? readValidation(current.data) : undefined
     return view(kind, current.code, current.message, original, {
       data: current.data,
       reference: current.reference,
       fieldErrors: validation?.fieldErrors,
       formErrors: validation?.formErrors,
-      retryable: RETRYABLE_CODES.has(current.code),
+      retryable: RETRYABLE_CODES.has(current.code) || (status !== undefined && isRetryableStatus(status)),
     })
   }
   if (!(current instanceof Error)) return undefined
@@ -104,9 +120,7 @@ function classifyOne(current: unknown, original: unknown): ErrorView | undefined
       if (status === 401) return view("unauthorized", "unauthorized", current.message, original, {retryable: false})
       if (status === 403) return view("forbidden", "forbidden", current.message, original, {retryable: false})
       if (status === 404) return view("not_found", "not_found", current.message, original, {retryable: false})
-      return view("internal", "internal", current.message, original, {
-        retryable: status === 408 || status === 429 || status >= 500,
-      })
+      return view("internal", "internal", current.message, original, {retryable: isRetryableStatus(status)})
     }
     case "RpcTimeoutError":
       return view("timeout", "timeout", current.message, original, {retryable: true})
@@ -147,12 +161,19 @@ function view(
   }
 }
 
+// The generated RpcError: a stable string code, and the kind and HTTP status of the server's answer.
 function isRpcError(value: unknown): value is RpcErrorLike {
+  const candidate = value as Partial<RpcErrorLike>
   return (
     value instanceof Error &&
-    typeof (value as Partial<RpcErrorLike>).rpcCode === "number" &&
-    typeof (value as Partial<RpcErrorLike>).code === "string"
+    typeof candidate.code === "string" &&
+    (typeof candidate.kind === "string" || typeof candidate.status === "number")
   )
+}
+
+// The statuses a retry can clear (the generated isRetryable): a timeout, a rate limit, a server or gateway failure.
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500
 }
 
 // The payload of a validation error (ValidationErrorData): `errors` for the whole request, `fieldErrors` by path.

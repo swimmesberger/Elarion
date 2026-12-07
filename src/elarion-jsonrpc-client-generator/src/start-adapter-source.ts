@@ -70,7 +70,7 @@ export function generateStartAdapterSource(options: GenerateStartAdapterSourceOp
     '// Turnkey `createRpcApi` for a TanStack Start app: request-scoped header forwarding (the `cookie` by',
     '// default) is pre-wired, and any `headers` you pass are layered on top (yours win on a conflict).',
     '// Everything else in RpcClientOptions (url, fetch, idempotency, instrumentation, …) passes through unchanged.',
-    'export function createStartRpcApi(options: StartRpcClientOptions): RpcApi {',
+    'export function createStartRpcApi(options: StartRpcClientOptions = {}): RpcApi {',
     "  const { forwardHeaders = ['cookie'], headers: provided, ...rest } = options",
     '  return createRpcApi({',
     '    ...rest,',

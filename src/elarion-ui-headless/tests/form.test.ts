@@ -80,29 +80,55 @@ describe("client validation", () => {
 
 describe("error states", () => {
   it.each([
-    [-32001, "not_found"],
-    [-32002, "conflict"],
-    [-32003, "forbidden"],
-    [-32004, "business_rule"],
-    [-32005, "unauthorized"],
-    [-32006, "decision_required"],
-    [-32603, "internal"],
-  ] as const)("classifies the JSON-RPC code %i as %s", (rpcCode, kind) => {
-    expect(classifyError(new RpcError(rpcCode, "some.code", "m")).kind).toBe(kind)
+    "validation",
+    "not_found",
+    "conflict",
+    "forbidden",
+    "business_rule",
+    "unauthorized",
+    "decision_required",
+    "internal",
+  ] as const)("classifies the error kind %s", (kind) => {
+    expect(classifyError(new RpcError(kind, "some.code", "m")).kind).toBe(kind)
+  })
+
+  it.each([
+    [400, "validation"],
+    [401, "unauthorized"],
+    [403, "forbidden"],
+    [404, "not_found"],
+    [409, "conflict"],
+    [422, "business_rule"],
+    [500, "internal"],
+    [418, "internal"],
+  ] as const)("classifies an error without a kind it knows by the status %i as %s", (status, kind) => {
+    const error = Object.assign(new Error("m"), {name: "RpcError", status, code: "some.code"})
+    expect(classifyError(error).kind).toBe(kind)
+    expect(classifyError(Object.assign(error, {kind: "newer_kind"})).kind).toBe(kind)
   })
 
   it("keeps the stable code, the payload and the support reference", () => {
-    const view = classifyError(new RpcError(-32603, "internal", "Boom", undefined, "ref-1"))
+    const view = classifyError(new RpcError("internal", "internal", "Boom", undefined, "ref-1"))
     expect(view).toMatchObject({kind: "internal", code: "internal", reference: "ref-1", retryable: true})
   })
 
+  it("judges retries by the code and the status", () => {
+    expect(classifyError(new RpcError("conflict", "concurrency.contended", "Lost")).retryable).toBe(true)
+    expect(classifyError(new RpcError("conflict", "concurrency.conflict", "Reload")).retryable).toBe(false)
+    const limited = Object.assign(new Error("Slow down"), {name: "RpcError", status: 429, code: "rate_limited"})
+    expect(classifyError(limited)).toMatchObject({kind: "internal", retryable: true})
+  })
+
   it("judges an error wrapped by the application's mapError by its cause", () => {
-    const wrapped = new Error("Nicht gefunden", {cause: new RpcError(-32001, "not_found", "Not found")})
+    const wrapped = new Error("Nicht gefunden", {cause: new RpcError("not_found", "not_found", "Not found")})
     expect(classifyError(wrapped)).toMatchObject({kind: "not_found", message: "Not found"})
   })
 
   it("tells unavailable, timeout, network and cancelled apart", () => {
     expect(classifyError(new RpcTransportError(503)).kind).toBe("unavailable")
+    // A 503 with a problem details body is unavailable too.
+    const maintenance = Object.assign(new Error("Maintenance"), {name: "RpcError", status: 503, kind: "internal", code: "internal"})
+    expect(classifyError(maintenance)).toMatchObject({kind: "unavailable", retryable: true})
     const timeout = new Error("slow")
     timeout.name = "RpcTimeoutError"
     expect(classifyError(timeout).kind).toBe("timeout")
