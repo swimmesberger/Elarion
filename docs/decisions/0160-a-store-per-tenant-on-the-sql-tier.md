@@ -111,6 +111,10 @@ the name and the logins from the catalog; a call after a failure completes it.
 The catalog's stores open their sessions on `ISqlCatalogDatabase`; on a host with one database that is the same
 database as before.
 
+*Note, after acceptance:* the table placed the Web Push VAPID key pair in the tenant's set with the subscriptions. It
+is one pair per application, read without a tenant, so it now has a catalog stream of its own,
+`Elarion.WebPush.Keys` ([ADR-0164](0164-the-framework-s-background-work-runs-in-every-store.md) found it).
+
 **An instance per tenant is configuration.** With `TenantStoreOptions.Tenant = "acme"` the configured database is that
 tenant's store and the catalog both, every scope is inside the tenant (the tenant resolver is fixed), the catalog
 session is the scope's session, the plan runs both sets on the one database and records the tenant as active on the

@@ -5,7 +5,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.WebPush.Sql;
 
 /// <summary>
-/// The durable <see cref="IVapidKeyStore"/>, written once against the SQL session (ADR-0145).
+/// The durable <see cref="IVapidKeyStore"/>, written once against the SQL session (ADR-0145), on the catalog session:
+/// the key pair is the application's, so on a store per tenant it is in the catalog (ADR-0160).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -57,7 +58,7 @@ internal sealed class SqlVapidKeyStore : IVapidKeyStore {
     /// <inheritdoc />
     public async ValueTask<VapidKeys?> GetAsync(CancellationToken cancellationToken = default) {
         await using var scope = _scopeFactory.CreateAsyncScope();
-        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
         return await ReadAsync(session, cancellationToken).ConfigureAwait(false);
     }
 
@@ -65,7 +66,7 @@ internal sealed class SqlVapidKeyStore : IVapidKeyStore {
     public async ValueTask<VapidKeys> GetOrAddAsync(VapidKeys candidate, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(candidate);
         await using var scope = _scopeFactory.CreateAsyncScope();
-        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
         await InsertAsync(session, candidate.PublicKey, Protect(candidate), cancellationToken).ConfigureAwait(false);
         return await ReadAsync(session, cancellationToken).ConfigureAwait(false)
                ?? throw new InvalidOperationException("The VAPID key row vanished right after it was inserted.");
@@ -83,7 +84,7 @@ internal sealed class SqlVapidKeyStore : IVapidKeyStore {
         ArgumentNullException.ThrowIfNull(keys);
         keys.Validate();
         await using var scope = _scopeFactory.CreateAsyncScope();
-        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
         var payload = Protect(keys);
         while (true) {
             if (await InsertAsync(session, keys.PublicKey, payload, cancellationToken).ConfigureAwait(false))
@@ -124,7 +125,7 @@ internal sealed class SqlVapidKeyStore : IVapidKeyStore {
     }
 
     // DO NOTHING: when another node won the first insert, the loser reads the winner back.
-    private async Task<bool> InsertAsync(ISqlSession session, string publicKey, string protectedPrivateKey,
+    private async Task<bool> InsertAsync(ISqlStatementSession session, string publicKey, string protectedPrivateKey,
         CancellationToken cancellationToken) {
         var inserted = await session.ExecuteAsync(
                 $"""
@@ -137,7 +138,7 @@ internal sealed class SqlVapidKeyStore : IVapidKeyStore {
         return inserted > 0;
     }
 
-    private async Task<VapidKeys?> ReadAsync(ISqlSession session, CancellationToken cancellationToken) {
+    private async Task<VapidKeys?> ReadAsync(ISqlStatementSession session, CancellationToken cancellationToken) {
         var row = await session.FindAsync(VapidKeyRow.ByKey(VapidKeyRow.DefaultName), cancellationToken)
             .ConfigureAwait(false);
         if (row is null) return null;
@@ -160,7 +161,7 @@ internal sealed class SqlVapidKeyStore : IVapidKeyStore {
     }
 
     // Guarded by the exact stored value, so a concurrent writer (another node re-protecting the same row) wins.
-    private async Task RewriteAsync(ISqlSession session, VapidKeyRow stored, string plaintext,
+    private async Task RewriteAsync(ISqlStatementSession session, VapidKeyRow stored, string plaintext,
         CancellationToken cancellationToken) {
         var payload = _protector.Protect(Purpose(stored.PublicKey), plaintext);
         var scheme = _protector.Scheme;

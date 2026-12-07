@@ -171,7 +171,8 @@ The framework's workers keep the stores that live in each tenant's store
 - A store per tenant on the EF tier; it keeps its filter.
 - Rows per tenant on the SQL tier (PostgreSQL row-level security stays a recipe).
 - Actor snapshots under a store per tenant (an actor has no tenant), settings change notification across nodes in a
-  tenant's store, the Web Push VAPID key's placement and the in-memory integration bus's tenant; listed in ADR-0164.
+  tenant's store and the in-memory integration bus's tenant; listed in ADR-0164. (The Web Push VAPID key pair, listed
+  there too, is now in the catalog.)
 - A test fixture for a store per tenant, per-tenant database commands, and stores on more than one server; listed in
   ADR-0160.
 

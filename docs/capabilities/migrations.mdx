@@ -462,7 +462,8 @@ packages are referenced and the host names PostgreSQL; the others are host calls
 | `AddElarionPostgreSqlBlobStore()` | `Elarion.Blobs` | `elarion_blobs_schema_history` | `stored_blobs`, `blob_contents` |
 | `AddElarionPostgreSqlStagedUploads()` | `Elarion.Blobs.StagedUploads` | `elarion_staged_uploads_schema_history` | `staged_uploads` |
 | `AddElarionSqlSettings()` | `Elarion.Settings` | `elarion_settings_schema_history` | `elarion_settings` |
-| `AddElarionSqlWebPush()` | `Elarion.WebPush` | `elarion_webpush_schema_history` | `elarion_push_subscriptions`, `elarion_vapid_keys` |
+| `AddElarionSqlWebPush()` | `Elarion.WebPush` | `elarion_webpush_schema_history` | `elarion_push_subscriptions` |
+| `AddElarionSqlWebPush()` | `Elarion.WebPush.Keys` (catalog) | `elarion_webpush_keys_schema_history` | `elarion_vapid_keys` |
 
 Version 1 of each creates its tables and indexes only where they are missing, so a database whose EF Core migrations
 created them keeps them and their rows. Each refuses, by name, a database it does not support: the settings and Web

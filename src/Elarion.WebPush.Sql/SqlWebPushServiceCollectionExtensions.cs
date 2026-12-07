@@ -1,6 +1,7 @@
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Elarion.WebPush.Sql.Migrations;
+using Elarion.WebPush.Sql.Migrations.Keys;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -12,15 +13,17 @@ namespace Elarion.WebPush.Sql;
 public static class SqlWebPushServiceCollectionExtensions {
     /// <summary>
     /// Registers Web Push (<c>AddElarionWebPush</c>) with durable <see cref="IPushSubscriptionStore"/> and
-    /// <see cref="IVapidKeyStore"/> on the SQL session, replacing the in-memory defaults, and the migration stream
-    /// <c>Elarion.WebPush</c> that creates their tables.
+    /// <see cref="IVapidKeyStore"/> on the SQL session, replacing the in-memory defaults, and the migration streams
+    /// <c>Elarion.WebPush</c> and <c>Elarion.WebPush.Keys</c> that create their tables.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The host registers its database for the SQL session (<c>AddElarionPostgreSql</c> or <c>AddElarionSqlite</c>),
     /// with or without EF Core contexts on it, and runs the migration plan (<c>AddElarionMigrations</c>), which
     /// creates <c>elarion_push_subscriptions</c> and <c>elarion_vapid_keys</c>. The subscription store is scoped and
-    /// writes on the scope's session, so it joins an active unit of work. The VAPID key pair is resolved once when
+    /// writes on the scope's session, so it joins an active unit of work. The VAPID key pair is the application's, read
+    /// and written on the catalog session: on a store per tenant it is in the catalog, one pair for every tenant
+    /// (ADR-0160), and on a host with one database that is the same database. It is resolved once when
     /// the host starts, outside any caller's transaction (it has to be stored for good before it is used); a start-up
     /// failure — the tables not created yet — is logged and the pair is resolved on first use instead.
     /// </para>
@@ -49,6 +52,8 @@ public static class SqlWebPushServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, WebPushMigrations.Stream);
         services.AddCodeMigration<WebPushTablesMigration>();
+        StoreDatabase.AddStream(services, VapidKeyMigrations.Stream);
+        services.AddCodeMigration<VapidKeyTableMigration>();
 
         return services;
     }

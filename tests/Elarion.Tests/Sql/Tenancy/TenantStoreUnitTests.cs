@@ -20,6 +20,7 @@ public sealed class TenantStoreUnitTests {
         Elarion.Coordination.PostgreSql.Migrations.RoleLeaseMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.AppPasswords.PostgreSql.Migrations.AppPasswordMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.Devices.PostgreSql.Migrations.DeviceIdentityMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
+        Elarion.WebPush.Sql.Migrations.Keys.VapidKeyMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.Sql.Tenancy.Migrations.TenantCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
 
         // The tenant's store: what a request of the tenant writes in its unit of work.

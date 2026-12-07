@@ -36,8 +36,12 @@ plus the three handlers below, which `MapElarionWebPush()` dispatches to.
 The stores are written once against the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work)
 ([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)),
 so they work in an EF Core host and an EF-free host alike. Their tables are not part of your EF Core model: they come
-from the stores' [migration stream](/docs/capabilities/migrations#module-migration-streams) `Elarion.WebPush`, recorded
-in `elarion_webpush_schema_history`. Version 1 creates them only where they are missing, so a database whose EF Core
+from two [migration streams](/docs/capabilities/migrations#module-migration-streams): `Elarion.WebPush` for the
+subscriptions, recorded in `elarion_webpush_schema_history`, and `Elarion.WebPush.Keys` for the VAPID key pair,
+recorded in `elarion_webpush_keys_schema_history`. The key pair is the application's, so with a
+[store per tenant](/docs/capabilities/tenant-stores) it lives in the tenant catalog and signs every tenant's pushes,
+while each tenant's subscriptions live in its own store; on a host with one database both are in that database.
+Version 1 of each creates its table only where it is missing, so a database whose EF Core
 migrations created them (the earlier `UseElarionWebPush()` mapping) keeps them and their rows. The stores write with
 `INSERT … ON CONFLICT` statements, which run on **PostgreSQL** and **SQLite** (3.24+); the step refuses, by name, any
 other database. Another provider implements `IPushSubscriptionStore` and `IVapidKeyStore` itself.

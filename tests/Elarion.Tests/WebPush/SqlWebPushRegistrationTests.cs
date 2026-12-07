@@ -68,13 +68,15 @@ public sealed class SqlWebPushRegistrationTests {
         services.AddElarionSqlWebPush();
 
         using var provider = services.BuildServiceProvider();
-        var stream = provider.GetServices<MigrationStream>().Should().ContainSingle().Subject;
-        stream.Name.Should().Be("Elarion.WebPush");
-        stream.Schema.Should().BeNull();
-        stream.HistoryTableName.Should().Be("elarion_webpush_schema_history");
-        provider.GetServices<ICodeMigration>().Should().ContainSingle()
-            .Which.Should().BeOfType<WebPushTablesMigration>()
-            .Which.Version.Should().Be("1");
+        var streams = provider.GetServices<MigrationStream>().ToList();
+        streams.Select(stream => (stream.Name, stream.Schema, stream.HistoryTableName, stream.Store)).Should().BeEquivalentTo([
+            ("Elarion.WebPush", (string?)null, "elarion_webpush_schema_history", MigrationStore.Tenant),
+            // The key pair is the application's: on a store per tenant it is in the catalog (ADR-0160).
+            ("Elarion.WebPush.Keys", (string?)null, "elarion_webpush_keys_schema_history", MigrationStore.Catalog)
+        ]);
+        provider.GetServices<ICodeMigration>().Select(step => (step.GetType(), step.Version)).Should().BeEquivalentTo([
+            (typeof(WebPushTablesMigration), "1"), (typeof(Elarion.WebPush.Sql.Migrations.Keys.VapidKeyTableMigration), "1")
+        ]);
         services.Count(descriptor => descriptor.ServiceType == typeof(IHostedService)
                                      && descriptor.ImplementationType == typeof(VapidKeyWarmUp))
             .Should().Be(1);

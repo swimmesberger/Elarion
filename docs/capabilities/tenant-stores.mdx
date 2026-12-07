@@ -114,7 +114,7 @@ The framework's own stores say where they live:
 
 | In the catalog | In each tenant's store |
 |---|---|
-| scheduler claims, role leases, app passwords, device identity, the tenant catalog | outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads, actor snapshots |
+| scheduler claims, role leases, app passwords, device identity, the Web Push VAPID key pair, the tenant catalog | outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads, actor snapshots |
 
 ## 4. Provision a tenant
 
@@ -256,8 +256,6 @@ others, which still publish), or put the pooler in front.
   (`TenantStoreUnavailableException`, `NoTenant`); an actor without state works.
 - Settings change notifications across nodes do not reach a setting written in a tenant's store; each node learns of
   its own writes.
-- The Web Push VAPID key lives in the tenant's set and is read without a tenant, so it is refused under a store per
-  tenant.
 - The in-memory integration bus delivers without the publisher's tenant; under a store per tenant the outbox is the
   integration tier.
 - Every tenant's database is on the catalog's server.

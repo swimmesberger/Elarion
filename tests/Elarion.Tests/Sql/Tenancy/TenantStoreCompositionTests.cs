@@ -13,10 +13,15 @@ using Elarion.Hosting;
 using Elarion.Idempotency.PostgreSql;
 using Elarion.Messaging.Outbox;
 using Elarion.Migrations;
+using Elarion.Settings;
+using Elarion.Settings.DataProtection;
 using Elarion.Sql;
 using Elarion.Sql.Tenancy;
 using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlTenancy.Steps;
+using Elarion.WebPush;
+using Elarion.WebPush.Sql;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
@@ -201,6 +206,46 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
 
         (await act.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("*The host keeps a store per tenant without a migration plan*call AddElarionMigrations.*");
+    }
+
+    [Fact]
+    public async Task WebPush_KeepsTheKeyPairInTheCatalog_AndTheSubscriptionsInTheTenantsStore() {
+        var builder = Builder();
+        Compose(builder, e => e.UseSqliteTenantStores(_catalog, _directory), static _ => { });
+        Plan(builder.Services);
+        builder.Services.AddSingleton<ISettingValueProtector>(
+            new DataProtectionSettingValueProtector(new EphemeralDataProtectionProvider()));
+        builder.Services.AddElarionSqlWebPush(static options => options.Subject = "mailto:ops@example.com");
+
+        using var host = builder.Build();
+        await host.StartAsync(Ct);
+        await host.Services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        await host.Services.GetRequiredService<ITenantStores>().ProvisionAsync("acme", cancellationToken: Ct);
+
+        // Read without a tenant, as the sender and the warm-up do: one pair for the application, in the catalog.
+        var keys = await host.Services.GetRequiredService<IVapidKeyProvider>().GetAsync(Ct);
+
+        keys.PublicKey.Should().NotBeNullOrEmpty();
+        await using (var scope = host.Services.CreateAsyncScope()) {
+            var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
+            (await catalog.ExecuteScalarAsync<long>($"SELECT COUNT(*) FROM elarion_vapid_keys", Ct)).Should().Be(1);
+            (await catalog.ExecuteScalarAsync<long>(
+                    $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'elarion_push_subscriptions'", Ct))
+                .Should().Be(0, "a subscription is a user's, and so a tenant's");
+        }
+
+        await using (var scope = host.Services.CreateAsyncScope()) {
+            using var _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope("acme");
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            (await session.ExecuteScalarAsync<long>(
+                    $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'elarion_push_subscriptions'", Ct))
+                .Should().Be(1);
+            (await session.ExecuteScalarAsync<long>(
+                    $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'elarion_vapid_keys'", Ct))
+                .Should().Be(0, "the key pair is the application's, not the tenant's");
+        }
+
+        await host.StopAsync(Ct);
     }
 
     [Fact]

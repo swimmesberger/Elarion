@@ -119,7 +119,8 @@ The following are decided here as revisable:
 - **Settings change notifications across nodes from a tenant store** (above).
 - **The Web Push VAPID key** is one key per application in a stream of the tenant's set, read on a scope without a
   tenant: under a store per tenant its warm-up logs a warning and the provider is refused. Its placement is a
-  correction of ADR-0160's table, not background work.
+  correction of ADR-0160's table, not background work. *Since corrected:* the key pair has a catalog stream of its
+  own, `Elarion.WebPush.Keys`, and is read on the catalog session.
 - **The in-memory integration bus** delivers after commit on a scope without the publisher's tenant. Under a store per
   tenant the outbox is the integration tier; a host that keeps the in-memory bus there has consumers without a tenant.
 

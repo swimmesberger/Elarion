@@ -943,6 +943,11 @@ minor releases may include breaking changes.
 - **EF Core migrations on the SQL session are discovered** (`Elarion.Migrations.EntityFrameworkCore`): the plan
   disposes the scope it discovers a context's migrations in asynchronously, so a context registered with
   `AddElarionDbContext`, which lives on the SQL session, no longer fails discovery.
+- **The Web Push VAPID key pair lives in the tenant catalog** (`Elarion.WebPush.Sql`, ADR-0160): it is one pair for
+  the application, so it has a catalog stream of its own, `Elarion.WebPush.Keys` (history
+  `elarion_webpush_keys_schema_history`), and is read on the catalog session. Under a store per tenant the key store
+  was refused for want of a tenant; on a host with one database nothing moves, and version 1 of the new stream finds
+  the table the subscriptions' stream created before.
 
 ## [0.5.1] - 2026-12-03
 

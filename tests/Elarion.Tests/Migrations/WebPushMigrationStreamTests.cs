@@ -15,9 +15,10 @@ using Xunit;
 namespace Elarion.Tests.Migrations;
 
 /// <summary>
-/// The Web Push stores' migration stream on PostgreSQL (ADR-0143, ADR-0145): the tables are version 1 of the stream
-/// <c>Elarion.WebPush</c>, recorded in <c>elarion_webpush_schema_history</c>; a database whose EF Core model created the
-/// tables keeps them and their rows. Docker-gated; each test gets a database of its own.
+/// The Web Push stores' migration streams on PostgreSQL (ADR-0143, ADR-0145): the subscriptions are version 1 of
+/// <c>Elarion.WebPush</c>, recorded in <c>elarion_webpush_schema_history</c>, and the VAPID key pair version 1 of
+/// <c>Elarion.WebPush.Keys</c>, a catalog stream (ADR-0160); a database whose EF Core model created the tables keeps them
+/// and their rows. Docker-gated; each test gets a database of its own.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlWebPushMigrationStreamTests(PostgreSqlMigrationsFixture fixture)
@@ -58,7 +59,9 @@ public sealed class PostgreSqlWebPushMigrationStreamTests(PostgreSqlMigrationsFi
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
-            .Should().Equal(("Elarion.WebPush", "1", MigrationOutcome.Applied));
+            .Should().BeEquivalentTo([
+                ("Elarion.WebPush", "1", MigrationOutcome.Applied), ("Elarion.WebPush.Keys", "1", MigrationOutcome.Applied)
+            ]);
         foreach (var table in new[] { "elarion_push_subscriptions", "elarion_vapid_keys" })
             (await ScalarAsync(connectionString,
                     $"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '{table}'"))
@@ -67,6 +70,8 @@ public sealed class PostgreSqlWebPushMigrationStreamTests(PostgreSqlMigrationsFi
             (await ScalarAsync(connectionString, $"SELECT count(*) FROM pg_indexes WHERE indexname = '{index}'"))
                 .Should().Be(1L, index);
         (await ScalarAsync(connectionString, "SELECT string_agg(version, ',') FROM elarion_webpush_schema_history"))
+            .Should().Be("1");
+        (await ScalarAsync(connectionString, "SELECT string_agg(version, ',') FROM elarion_webpush_keys_schema_history"))
             .Should().Be("1");
         (await ScalarAsync(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0L);
     }
@@ -117,7 +122,7 @@ public sealed class PostgreSqlWebPushMigrationStreamTests(PostgreSqlMigrationsFi
         await using var host = BuildHost(connectionString);
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
-        applied.Should().ContainSingle();
+        applied.Should().HaveCount(2, "the subscriptions and the key pair are a stream each");
         foreach (var index in Indexes)
             (await ScalarAsync(connectionString, $"SELECT count(*) FROM pg_indexes WHERE indexname = '{index}'"))
                 .Should().Be(1L, "the index exists once, not twice");
@@ -165,7 +170,9 @@ public sealed class SqliteWebPushMigrationStreamTests(SqliteMigrationsFixture fi
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
-            .Should().Equal(("Elarion.WebPush", "1", MigrationOutcome.Applied));
+            .Should().BeEquivalentTo([
+                ("Elarion.WebPush", "1", MigrationOutcome.Applied), ("Elarion.WebPush.Keys", "1", MigrationOutcome.Applied)
+            ]);
         (await ScalarAsync(connectionString,
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('elarion_push_subscriptions', 'elarion_vapid_keys')"))
             .Should().Be(2L);
@@ -173,6 +180,8 @@ public sealed class SqliteWebPushMigrationStreamTests(SqliteMigrationsFixture fi
                 "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('IX_elarion_push_subscriptions_endpoint', 'IX_elarion_push_subscriptions_user_id')"))
             .Should().Be(2L);
         (await ScalarAsync(connectionString, "SELECT group_concat(version) FROM elarion_webpush_schema_history"))
+            .Should().Be("1");
+        (await ScalarAsync(connectionString, "SELECT group_concat(version) FROM elarion_webpush_keys_schema_history"))
             .Should().Be("1");
     }
 
@@ -219,7 +228,7 @@ public sealed class SqliteWebPushMigrationStreamTests(SqliteMigrationsFixture fi
         await using var host = BuildHost(connectionString);
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
-        applied.Should().ContainSingle();
+        applied.Should().HaveCount(2, "the subscriptions and the key pair are a stream each");
         await using var scope = host.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IPushSubscriptionStore>();
         var taken = (await store.ListByUsersAsync(["legacy-user"], Ct)).Should().ContainSingle().Subject;
