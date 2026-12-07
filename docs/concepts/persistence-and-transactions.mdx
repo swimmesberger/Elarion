@@ -150,7 +150,7 @@ translator has to catch it:
 | Serialization failure (SQLSTATE `40001`) or deadlock (`40P01`) | `concurrency.contended` | "The request could not be completed because of concurrent activity. Try again." | Send it again |
 | Lock not available (`55P03`, a `lock_timeout` or `NOWAIT`; a busy SQLite database) | `concurrency.locked` | "The record is in use. Try again in a moment." | Send it again a little later |
 
-All three are `ErrorKind.Conflict` (HTTP 409, JSON-RPC `-32002`) with the fixed message above, and the command
+All three are `ErrorKind.Conflict` (HTTP 409 on the operation wire and `[HttpEndpoint]` routes, JSON-RPC `-32002` in MCP) with the fixed message above, and the command
 committed nothing. A serialization failure or a deadlock is answered only after the framework
 [ran the command again](#an-aborted-transaction-runs-again) and every run lost; a stale row and an unavailable lock
 are answered at once. `[Resilient]` retries exceptions, and these are results. The

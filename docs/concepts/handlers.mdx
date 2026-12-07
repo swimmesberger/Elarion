@@ -35,7 +35,7 @@ onto the class:
 - the **work** is the body of `HandleAsync`,
 - the **output** is the `Result<T>` it returns.
 
-Because the handler is a plain class — not tied to HTTP, JSON-RPC, MCP, or any specific database
+Because the handler is a plain class — not tied to HTTP, the operation wire, MCP, or any specific database
 framework — the *same* use case can be exposed over several [transports](/docs/capabilities/transports)
 or called straight from a test, unchanged. The `GetClient` handler below is the entire "get a client"
 use case: input (`Query`), work (the EF Core query), output (`Result<Response>`).
@@ -87,17 +87,18 @@ The generators discover and wire handlers from their shape and location:
 
 - The class lives **under a module namespace** so the module owns its registration.
 - It implements `IHandler<TRequest, TResponse>`.
-- For transports (JSON-RPC, HTTP, MCP) the handler returns `Result<TResponse>`; the request and
+- For transports (the operation wire, HTTP, MCP) the handler returns `Result<TResponse>`; the request and
   response types are read from the `IHandler<,>` interface itself, so they may be declared anywhere —
   nesting them (as `Command`/`Query`/`Response`) is an organizational convention, **not** a
-  requirement. See [JSON-RPC usage](/docs/capabilities/transports/json-rpc).
+  requirement. See [Operation wire](/docs/capabilities/transports/operations).
 
 A handler exposes itself over the dispatcher transports with `[Handler]`. The operation name is
 **optional**: with `[Handler("clients.get")]` you name it explicitly; with a bare `[Handler]` the name
 is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name with a
 trailing `Handler`/`Command`/`Query`/`Request` suffix removed and the rest camelCased — so a
 `CreateClient` handler in the `Clients` module becomes `clients.createClient`. Prefer an explicit name
-for stable public or wire-facing contracts.
+for stable public or wire-facing contracts: on the operation wire the name is the URL. Two modules that declare one
+operation name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries).
 
 The handler registration generator emits an `Add{HandlerName}()` method and aggregates them into the
 module's `Add{Module}Handlers()` method. You never register a handler by hand.
@@ -149,7 +150,7 @@ endpoints.MapGet("reports/{reportId}/export", static (Guid reportId) =>
     ElarionHttpResults.ToStreamResult<ExportRows.Query, ExportRow>(new(reportId)));
 ```
 
-JSON-RPC and MCP remain single-response. This cold
+The operation wire and MCP remain single-response. This cold
 request response is distinct from an actor `StreamHub`, which is the hot, sequenced, resumable model.
 
 ## Command vs. query
@@ -238,7 +239,7 @@ configuration are generated.
 
 ## Keep handlers transport-agnostic
 
-A handler should not know whether it was invoked over JSON-RPC, HTTP, a scheduled job, or a test. It
+A handler should not know whether it was invoked over the operation wire, HTTP, a scheduled job, or a test. It
 returns a `Result<T>`; the host decides how to map success and `AppError` failures onto the wire.
 Cross-cutting behavior — logging, validation, transactions, caching, resilience — belongs in
 [decorators](/docs/concepts/decorator-pipelines), not inside the handler body.
@@ -269,8 +270,8 @@ Prefer these everywhere in application code. The whole point is that a rename or
 ### The named bus is for transports, not application code
 
 `HandlerDispatcher` — the [named request/reply bus](/docs/capabilities/transports) — maps an operation
-**name** (a string) to a handler. It exists so that **name-keyed transports** (JSON-RPC and MCP, whose
-wire carries a method/tool name) can reach a handler without referencing its type. HTTP does *not* use it:
+**name** (a string) to a handler. It exists so that **name-keyed transports** (the operation wire, whose URL
+ends in the operation name, and MCP, whose call carries a tool name) can reach a handler without referencing its type. HTTP does *not* use it:
 a `[HttpEndpoint]` route resolves its handler typed-directly (`IHandler<…>` from the request services), because the
 route already pins the type at generation time.
 

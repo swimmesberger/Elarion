@@ -157,7 +157,7 @@ themselves. A custom store implements all three.
 Subscribing is an **operation of your application**, so it runs through your handler pipeline like every
 other one: global authorization rules, tenant and realm rules, audit, rate limiting and validation apply to it.
 The framework therefore ships the request types and the shared logic, not the handlers. Declare three
-`[Handler]`s that delegate to `WebPushSubscriptionService` — they appear in the JSON-RPC schema and the
+`[Handler]`s that delegate to `WebPushSubscriptionService` — they appear in the operation schema and the
 generated TypeScript client like any other:
 
 ```csharp
@@ -257,7 +257,7 @@ switch (pushAvailability()) {
   you pass what `navigator.serviceWorker.register(...)` returned. Otherwise they wait for a worker to activate for
   at most `registrationTimeoutMs` (10 s) and throw a `WebPushRegistrationError`; `navigator.serviceWorker.ready`
   alone never settles when no worker is registered, as on a dev server that does not serve one.
-- `fetchWebPushApi()` targets the `MapElarionWebPush()` endpoints. To use the handlers over JSON-RPC instead,
+- `fetchWebPushApi()` targets the `MapElarionWebPush()` endpoints. To call the handlers as operations instead,
   adapt the generated client:
 
 ```ts

@@ -114,7 +114,7 @@ Every DAV request invokes every registered source's handler through the handler 
 `[RequirePermission]`, resource rules with `WhereAuthorized` and `[FeatureGate]` decide what a calendar app shows
 exactly as they decide what the application shows. A source that answers not-found (a closed feature gate), forbidden or
 unauthorized shows no calendars; any other failure answers `500`. A calendar no source returns, and a principal or home
-of another user, answer `404`, never `403`. Leave `[Handler]` off a source's handler unless you also want it on JSON-RPC:
+of another user, answer `404`, never `403`. Leave `[Handler]` off a source's handler unless you also want it on the operation wire:
 it is invoked in process.
 
 A source name and a key are 1 to 64 ASCII letters, digits, `-` and `_`; a calendar's URL segment is `{source}.{key}`

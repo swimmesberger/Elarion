@@ -5,7 +5,7 @@ description: Declarative, transport-neutral handler authorization — claims, ro
 
 Authorization in Elarion is **declarative, transport-neutral and on by default**. A handler that declares nothing
 requires an authenticated caller who holds the permission named like its operation; you annotate a handler only when
-it differs. A generated decorator enforces it before the handler runs, under every transport (JSON-RPC, MCP, HTTP)
+it differs. A generated decorator enforces it before the handler runs, under every transport (the operation wire, MCP, HTTP)
 identically. It depends only on the claims of the current user — never on the authentication
 provider or an `HttpContext` — so ASP.NET Core Identity, Entra ID, or any OIDC/JWT setup all work with
 the same attributes.
@@ -102,8 +102,9 @@ public sealed class CreateTenant(AppDbContext db)
 A denied request short-circuits the pipeline with an `AppError` — the handler never runs, and neither
 does caching, validation, or a transaction:
 
-- An **unauthenticated** caller → `AppError.Unauthorized` → HTTP **401** / JSON-RPC `-32005`.
-- An **authenticated but not permitted** caller → `AppError.Forbidden` → HTTP **403** / JSON-RPC `-32003`.
+- An **unauthenticated** caller → `AppError.Unauthorized` → HTTP **401** (the operation wire and `[HttpEndpoint]`) /
+  JSON-RPC `-32005` (MCP).
+- An **authenticated but not permitted** caller → `AppError.Forbidden` → HTTP **403** / JSON-RPC `-32003` (MCP).
 
 This mirrors ASP.NET's 401-vs-403 split, mapped centrally — see [Results & errors](/docs/concepts/results-and-errors).
 
@@ -116,11 +117,11 @@ to a format containing `{0}` (e.g. `"Missing required permission: {0}"`).
 ### 401/403 before 400
 
 A caller who may not call an operation never learns its parameter requirements. When a transport that binds a wire
-payload itself (JSON-RPC, MCP tool calls, the generated HTTP endpoints) **fails to bind** the request, it first asks
-the handler's *admission gate* (`IHandlerGate`, registered by the generator for every handler with an authorization
-decorator) and answers with the authentication/authorization error — `-32005`/`401` for an unauthenticated caller,
-`-32003`/`403` for one missing a declared permission, role or claim — instead of `-32602`/`400`. An admitted caller
-still gets the payload error.
+payload itself (the operation wire, MCP tool calls, the generated HTTP endpoints) **fails to bind** the request, it
+first asks the handler's *admission gate* (`IHandlerGate`, registered by the generator for every handler with an
+authorization decorator) and answers with the authentication/authorization error — `401` (MCP: `-32005`) for an
+unauthenticated caller, `403` (MCP: `-32003`) for one missing a declared permission, role or claim — instead of `400`
+(MCP: `-32602`). An admitted caller still gets the payload error.
 
 The gate covers only what does not depend on the payload: the authentication gate, the operation's own permission
 and the declared `[RequirePermission]`, `[RequireRole]` and `[RequireClaim]`. Named policies, global rules and `[RequireResource]`
@@ -418,7 +419,7 @@ builder.AddElarion(elarion => elarion
 ```
 
 The very same `[RequireRole("Admin")]` / `[RequirePolicy("AtLeast21")]` handlers are now enforced against
-Entra's token claims — and would behave identically over JSON-RPC or MCP. That independence is the point:
+Entra's token claims — and would behave identically on the operation wire or over MCP. That independence is the point:
 authentication is a host concern, authorization is a handler concern, and they meet only at `ICurrentUser`.
 
 An app behind an authenticating reverse proxy (Cloudflare Access, Google IAP, oauth2-proxy) swaps in

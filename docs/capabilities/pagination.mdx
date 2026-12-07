@@ -4,7 +4,7 @@ description: Transport-neutral keyset (cursor) and offset paging that produces a
 ---
 
 A list handler returns one of two transport-neutral envelopes (from `Elarion.Abstractions.Paging`), each the same
-across JSON-RPC, MCP, HTTP, and the generated TypeScript client — `Page<T>` for a keyset list, `OffsetPage<T>` for a
+across the operation wire, MCP, HTTP, and the generated TypeScript client — `Page<T>` for a keyset list, `OffsetPage<T>` for a
 numbered one:
 
 ```csharp title="Elarion.Abstractions.Paging"
@@ -289,7 +289,7 @@ if (Sort.Validate(query.Sort, message: refusal => refusal.Reason switch {
 
 `Sort.Keys` lists every allowed key in declaration order with its declared direction and which one is the default —
 what a client needs to build sort parameters (a column header toggling between `+key` and `-key`) without mirroring
-the declarations by hand. The [JSON-RPC schema](/docs/capabilities/transports/schema-generation) exports them under the
+the declarations by hand. The [operation schema](/docs/capabilities/transports/schema-generation) exports them under the
 method's `sortKeys` when the handler declares one static sort map field, a `SortMap` or a `SqlSortMap` (with several it
 exports none and the build warns, `ELRPC012`), together with the map's cap as `maxSortLevels`. The generated TypeScript client gives them as
 `rpcSortKeys['{method}']` and `rpcMaxSortLevels['{method}']`, so a frontend reads the allowed keys and how many it may

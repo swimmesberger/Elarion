@@ -127,7 +127,7 @@ internal sealed class CustomerLookup(ISalesApi api) : ICustomerLookup {
 <Callout type="info">
   The typed module API is **not a transport**. It dispatches typed-direct to the decorated
   `IHandler<,>` (so the full decorator pipeline runs), crosses no serialization boundary, and is
-  absent from the JSON-RPC/MCP schema. Because its methods expose handler DTOs it is module-internal —
+  absent from the operation schema and MCP. Because its methods expose handler DTOs it is module-internal —
   never inject it across a module boundary.
 </Callout>
 

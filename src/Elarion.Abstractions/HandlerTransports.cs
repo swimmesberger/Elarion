@@ -7,8 +7,11 @@ namespace Elarion.Abstractions;
 /// </summary>
 [Flags]
 public enum HandlerTransports {
-    /// <summary>Expose the handler over the JSON-RPC endpoint (<c>/rpc</c>).</summary>
-    JsonRpc = 1,
+    /// <summary>
+    /// Expose the handler on the operation wire: its own URL under the prefix the host maps the operations at
+    /// (<c>POST /rpc/{operation}</c>, and <c>QUERY</c> for a query).
+    /// </summary>
+    Rpc = 1,
 
     /// <summary>Expose the handler as an MCP tool.</summary>
     Mcp = 2,
@@ -22,5 +25,5 @@ public enum HandlerTransports {
     Connection = 4,
 
     /// <summary>Expose the handler over every name-routed transport. This is the default.</summary>
-    All = JsonRpc | Mcp | Connection
+    All = Rpc | Mcp | Connection
 }

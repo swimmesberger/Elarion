@@ -6,7 +6,7 @@ description: One canonical JsonSerializerOptions that every Elarion subsystem re
 Elarion uses `System.Text.Json` source-generated metadata so serialization is AOT-friendly and follows
 module boundaries. Elarion's generator writes the metadata of each module's contract types, each module contributes
 the `JsonSerializerContext` classes under its namespace for the types the generator cannot describe, and the framework
-composes them into **one canonical `JsonSerializerOptions`** that every subsystem — JSON-RPC, MCP, idempotency,
+composes them into **one canonical `JsonSerializerOptions`** that every subsystem — the operation wire, MCP, idempotency,
 caching, the outbox, and settings — reads through the `IElarionJsonSerialization` accessor. You configure
 the JSON type context **once**; you no longer build or thread `JsonSerializerOptions` into each subsystem.
 
@@ -116,7 +116,10 @@ registers **no bare `JsonSerializerOptions`** in DI, so it never collides with a
 
 The options are **composed** from contributions, in order (first-match-wins):
 
-1. **Transport envelope contexts** — the JSON-RPC and MCP registrations, which `builder.AddElarion(…)` makes, insert their envelope context first.
+1. **Transport envelope contexts** — a transport with an envelope of its own inserts its context first:
+   `AddElarionJsonRpcDispatcher()` inserts `JsonRpcJsonContext`; a
+   [custom transport](/docs/capabilities/transports/custom-transports) that dispatches JSON-RPC messages calls it. The
+   operation wire has no envelope.
 2. **Module metadata** — each module's generated `ConfigureDefaultServices` contributes the contexts that belong
    to it, then its generated `{ModuleClass}ElarionJsonMetadata`; the generated `builder.AddElarion(…)` calls it
    for every module that is on. The same resolver instance composes into the chain **once**.
@@ -136,8 +139,8 @@ The options are **composed** from contributions, in order (first-match-wins):
 
 <Callout type="info">
   The transport serializes with these composed options — **not** with any `JsonSerializerOptions` a host
-  hands to ASP.NET Core / MVC. So a JSON-RPC error is written under the resolver chain above (`JsonRpcJsonContext`
-  envelope + the module metadata + the framework error context), independent of the host's own JSON setup.
+  hands to ASP.NET Core / MVC. So an operation's request and response DTOs are read and written under the resolver
+  chain above (the module metadata + the framework context), independent of the host's own JSON setup.
   Register your DTO/error-data types through `ConfigureElarionJson` (or a module context), not on a host-built
   `JsonSerializerOptions`.
 </Callout>
@@ -177,7 +180,7 @@ several contexts needs a `TypeInfoPropertyName` only when two types *in the same
 Some framework-owned types must be serializable but are **not statically reachable** from your
 `[JsonSerializable]` roots, so no module/host context would ever register them. The canonical case is a payload
 behind a polymorphic `object` slot: `AppError.Data` is typed `object`, so when a failed `Result` is serialized
-(for example the JSON-RPC error object) `System.Text.Json` dispatches on the runtime type and needs a
+(for example the stored result of an idempotent call) `System.Text.Json` dispatches on the runtime type and needs a
 `JsonTypeInfo` for each concrete payload — which the source generator never pulls into a module context because
 the `object` breaks static reachability.
 
@@ -192,8 +195,8 @@ your module/host context.
 So a typical host composes nothing by hand:
 
 ```csharp
-// Contributes each enabled module's metadata, registers the accessor, and the JSON-RPC and MCP envelopes of the
-// packages the host references.
+// Contributes each enabled module's metadata, registers the accessor, and the transports of the packages the host
+// references.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
     .UseMcp(o => o.ServerName = "MyApp"));
@@ -224,7 +227,7 @@ builder.Services.ConfigureElarionJson(o =>
     o.OverrideTypeInfoResolvers.Add(MyOverridesJsonContext.Default));
 ```
 
-Schema export reads the same accessor, so the exported JSON-RPC schema matches exactly what the server
+Schema export reads the same accessor, so the exported operation schema matches exactly what the server
 serializes.
 
 ## AOT considerations

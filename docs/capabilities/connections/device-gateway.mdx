@@ -83,7 +83,7 @@ are commands* — those go through the dispatch rail instead:
 
 ```csharp
 // Inside a codec, for command-shaped messages: ConnectionHandlerInvoker rides the same per-call scope
-// rail JSON-RPC and MCP use. Bind it once per connection; every call then runs authorization,
+// rail MCP uses. Bind it once per connection; every call then runs authorization,
 // validation, [Idempotent], transaction, and audit per message, evaluated against the connection's
 // captured identity snapshot (seeded as ICurrentUser by the standard initializer) — a promotion racing
 // a dispatch affects the next message, never the scope underneath the current one, and adapter
@@ -101,7 +101,7 @@ var result = await invoker.InvokeAsync(decoded, ct);
 var named = await invoker.InvokeNamedAsync(dispatcher, name, decodedRequest, ct);
 ```
 
-**User → device.** A UI action arrives as a normal `[Handler]` (over HTTP/JSON-RPC — `[RequirePermission]`,
+**User → device.** A UI action arrives as a normal `[Handler]` (over HTTP or the operation wire — `[RequirePermission]`,
 ownership check, `[Auditable]`) and calls the twin facade; the twin talks to the device through its
 captured sink, serialized with everything else in its mailbox:
 

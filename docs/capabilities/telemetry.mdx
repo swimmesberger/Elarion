@@ -25,7 +25,7 @@ builder.Services
     .AddOpenTelemetry()
     .WithTracing(tracing => tracing
         .AddSource(
-            JsonRpcTelemetry.ActivitySourceName,
+            JsonRpcTelemetry.ActivitySourceName,  // MCP, and JsonRpcDispatcher on a custom transport
             SchedulerTelemetry.ActivitySourceName,
             HandlerCacheTelemetry.ActivitySourceName,
             ResilienceTelemetry.ActivitySourceName,
@@ -57,7 +57,7 @@ wherever one exists, and applies their spirit where none does:
   semconv-recommended bucket boundaries supplied as instrument advice so exporters don't fall back to
   millisecond-scaled defaults. (Span attributes with an explicit unit suffix like
   `scheduler.job.duration_ms` are self-describing and exempt.)
-- **Semconv names are adopted, not paralleled**: the JSON-RPC/MCP duration metric is
+- **Semconv names are adopted, not paralleled**: the MCP and JSON-RPC duration metric is
   `rpc.server.call.duration` per the current RPC conventions (the retired experimental
   `rpc.server.duration`, which was defined in milliseconds, is not emitted). Where no convention exists,
   names and attributes use a namespaced prefix (`elarion.*`, `handler.*`, `actor.*`, …).
@@ -67,8 +67,9 @@ wherever one exists, and applies their spirit where none does:
 
 | Surface | Source / meter | Coverage |
 | --- | --- | --- |
-| JSON-RPC | `JsonRpcTelemetry` (`Elarion.JsonRpc`) | Every request dispatch creates a span: single calls, notifications, batch items, invalid versions, unknown methods, invalid params, application errors, unhandled exceptions, invalid envelopes, parse errors, and batch-level failures. Registered methods use their canonical name; invalid/unregistered ones use bounded sentinels to avoid unbounded metric cardinality. Tags are bounded: method, response/error code, version, and batch index/size. |
-| MCP | `JsonRpcTelemetry` (`Elarion.JsonRpc`) | MCP tool calls share the JSON-RPC source/meter — one registration covers both adapters over the shared handler bus. Every tool invocation creates a span (`mcp {method}`) and request count/duration metrics distinguished by `rpc.system.name: "mcp"`, covering success, unknown tools (bounded `_unregistered` sentinel), invalid params, application errors, and unhandled exceptions. |
+| [Operation wire](/docs/capabilities/transports/operations) | ASP.NET Core's own (`AddAspNetCoreInstrumentation()`) | The wire adds no activity source or meter of its own. Each operation is an endpoint of its own, so ASP.NET Core's request span and `http.server.request.duration` metric name it by `http.route` (`/rpc/invoices.create`) and carry its status; the handler span below is Elarion's. |
+| JSON-RPC (`JsonRpcDispatcher`) | `JsonRpcTelemetry` (`Elarion.JsonRpc`) | For a [custom transport](/docs/capabilities/transports/custom-transports) that dispatches JSON-RPC messages through `JsonRpcDispatcher`. Every dispatch creates a span: single calls, notifications, invalid versions, unknown methods, invalid params, application errors, unhandled exceptions, invalid envelopes, and parse errors. Registered methods use their canonical name; invalid/unregistered ones use bounded sentinels to avoid unbounded metric cardinality. Tags are bounded: method, response/error code, version, and the batch index/size a transport sets. |
+| MCP | `JsonRpcTelemetry` (`Elarion.JsonRpc`) | MCP tool calls share the JSON-RPC source/meter, since MCP's format is JSON-RPC. Every tool invocation creates a span (`mcp {method}`) and request count/duration metrics distinguished by `rpc.system.name: "mcp"`, covering success, unknown tools (bounded `_unregistered` sentinel), invalid params, application errors, and unhandled exceptions. |
 | Messaging | `EventTelemetry` (`Elarion.Messaging`) | Both event planes and every delivery tier. Domain publishes create a span that parents the inline consumers; integration events capture the publisher's trace context at publish time — in the in-memory envelope or as a persisted `traceparent` on the outbox row — so the after-commit consume span stays in the publishing operation's trace, across restarts and worker instances for the outbox. Metrics: publish counts by event type/plane, consumer invocation count/duration by consumer and outcome, and outbox delivery count/duration by outcome. Failure logs carry the correlation id. |
 | Scheduler | `SchedulerTelemetry` (`Elarion.Scheduling`) | Schedule/enqueue/cancel operations and job executions create spans. Runtime-scheduled jobs preserve scheduling trace context into the later execution span when possible. Fixed-rate, fixed-delay, cron, skipped, misfired/coalesced, retry, cancellation, and failure outcomes are trace-visible. |
 | Handler cache | `HandlerCacheTelemetry` (`Elarion.Caching`) | Cache get/create spans expose the precise outcome — `miss-factory-executed`, `miss-non-cacheable`, `cached-or-coalesced`, or `bypass-no-tenant`. Factory execution events, payload policy errors, and invalidation spans are trace-visible. Tags avoid full keys, raw user ids, and request values. |
@@ -85,7 +86,7 @@ until a host registers the `Elarion.Handlers` source. To suppress handler teleme
 `HandlerTelemetry.ActivitySourceName`/`MeterName` from the OpenTelemetry registration. This mirrors
 how `HttpClient` and EF Core ship always-present `ActivitySource`s and leave collection to the host —
 no opt-in attribute required. The handler span adds the application-operation boundary as the stable
-parent of the decorator chain, so JSON-RPC, scheduler, cache, and resilience child spans all appear
+parent of the decorator chain, so scheduler, cache, and resilience child spans all appear
 inside it.
 
 One part of the decorator is deliberately **not** free-when-unobserved: [context
@@ -122,7 +123,7 @@ caller. (Tracing and context enrichment were two adjacent always-on decorators b
 them into one.)
 
 Because it runs in the handler pipeline (not an ASP.NET middleware), it works the same across **every**
-transport — JSON-RPC, `[HttpEndpoint]`, MCP, scheduler jobs, and event consumers — reading the
+transport — the operation wire, `[HttpEndpoint]`, MCP, scheduler jobs, and event consumers — reading the
 [current user](/docs/capabilities/current-user) the dispatch scope already seeded. The decorator itself
 knows nothing about "user": it drains whatever the registered `IHandlerContextEnricher` instances
 contribute. The framework ships one — `UserContextEnricher` — that is registered **by default when
@@ -238,13 +239,13 @@ call. The decision is
 
 A frontend call can join the same distributed trace as the server work it triggers. The server side needs
 nothing Elarion-specific: a host running OpenTelemetry with `AddAspNetCoreInstrumentation()` extracts the W3C
-`traceparent` header from the incoming request, so the request span — and the JSON-RPC dispatch, `[HttpEndpoint]`,
+`traceparent` header from the incoming request, so the request span — and the operation's, `[HttpEndpoint]`'s,
 and handler-pipeline spans under it — nest beneath the client's span. The client just has to start that span and
 inject the header:
 
-- **JSON-RPC client** — the generated TypeScript client stays OpenTelemetry-package-free and exposes an optional
+- **Operation client** — the generated TypeScript client stays OpenTelemetry-package-free and exposes an optional
   `instrumentation` hook (`RpcInstrumentation`) on `createRpcClient`/`createRpcApi`: supply an adapter over
-  `@opentelemetry/api` (or a hand-rolled `traceparent` generator) to start a span per request/batch, inject
+  `@opentelemetry/api` (or a hand-rolled `traceparent` generator) to start a span per call, inject
   trace-context headers, and record the outcome. See
   [TypeScript client › Tracing with OpenTelemetry](/docs/capabilities/transports/typescript-client#tracing-with-opentelemetry).
 - **REST / OpenAPI client** — the recommended [`@hey-api/openapi-ts`](https://heyapi.dev) client is `fetch`-based,

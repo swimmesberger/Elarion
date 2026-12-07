@@ -42,6 +42,9 @@ public sealed class CrossOriginProtectionTests {
     [InlineData("POST", Attacker, "cross-site", "/rpc", false)]
     [InlineData("POST", null, "cross-site", "/rpc", false)]
     [InlineData("POST", Sibling, "same-site", "/rpc", false)]
+    // QUERY carries a body and is checked like POST (ADR-0161): a query of the operation wire is no safe method here.
+    [InlineData("QUERY", Attacker, "cross-site", "/rpc/things.find", false)]
+    [InlineData("QUERY", OwnOrigin, "same-origin", "/rpc/things.find", true)]
     [InlineData("POST", AllowedOrigin, "same-site", "/rpc", true)]
     [InlineData("POST", AllowedOrigin, "cross-site", "/rpc", true)]
     [InlineData("POST", "https://APP.example.com:443", "cross-site", "/rpc", true)]

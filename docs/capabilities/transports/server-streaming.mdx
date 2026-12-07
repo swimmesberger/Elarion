@@ -72,8 +72,8 @@ enumeration. The generator discovers the handler under its module and gives it a
 stream pipeline.
 
 <Callout type="info">
-  A stream handler is not exposed by <code>[Handler]</code> over JSON-RPC/MCP and it is not a generated
-  <code>[HttpEndpoint]</code> route. JSON-RPC and MCP remain single-response. HTTP/SSE and gRPC expose this
+  A stream handler is not exposed by <code>[Handler]</code> on the operation wire or MCP and it is not a generated
+  <code>[HttpEndpoint]</code> route. The operation wire and MCP remain single-response. HTTP/SSE and gRPC expose this
   contract explicitly.
 </Callout>
 

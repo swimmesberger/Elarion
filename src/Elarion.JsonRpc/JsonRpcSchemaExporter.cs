@@ -25,9 +25,10 @@ internal enum SchemaDirection {
 }
 
 /// <summary>
-/// Generates a JSON Schema document describing all registered JSON-RPC methods,
-/// their request params, and response types. The output is used by frontend code
-/// generators (e.g., TypeScript/Zod client stubs).
+/// Generates the operation schema (<c>rpc-schema.json</c>): every operation of the operation wire with its request,
+/// response, declared errors and client metadata, the prefix the host maps the operations at, and the capability
+/// vocabulary. The generated TypeScript client is built from it. An export filtered to one module
+/// (<see cref="JsonRpcSchemaExportOptions.Module"/>) holds that module's operations and vocabulary only (ADR-0162).
 /// </summary>
 public static class JsonRpcSchemaExporter {
     // JSON Schema export has no System.Text.Json source-gen equivalent — JsonSchemaExporter walks type metadata
@@ -53,20 +54,44 @@ public static class JsonRpcSchemaExporter {
         JsonRpcDispatcher dispatcher,
         JsonSerializerOptions? jsonOptions = null,
         JsonRpcSchemaExportOptions? exportOptions = null) {
+        ArgumentNullException.ThrowIfNull(dispatcher);
+        return Generate(dispatcher.Registry, jsonOptions, exportOptions);
+    }
+
+    /// <summary>
+    /// Generates the schema from the operations of the host's <see cref="HandlerDispatcher"/> that are on the operation
+    /// wire (<see cref="HandlerTransports.Rpc"/>).
+    /// </summary>
+    /// <param name="registry">The host's frozen dispatcher.</param>
+    /// <param name="jsonOptions">Optional serializer options (used for type info resolution).</param>
+    /// <param name="exportOptions">The vocabulary, the mapped prefix and an optional module filter.</param>
+    /// <returns>A formatted JSON string containing the schema document.</returns>
+    [RequiresUnreferencedCode(SchemaReflectionMessage)]
+    [RequiresDynamicCode(SchemaReflectionMessage)]
+    public static string Generate(
+        HandlerDispatcher registry,
+        JsonSerializerOptions? jsonOptions = null,
+        JsonRpcSchemaExportOptions? exportOptions = null) {
+        ArgumentNullException.ThrowIfNull(registry);
         var options = CreateSchemaOptions(jsonOptions);
+        var module = exportOptions?.Module;
         IReadOnlyList<HandlerRoute> methods;
         try {
-            methods = dispatcher.GetRegisteredRoutes();
+            methods = registry.RoutesFor(HandlerTransports.Rpc)
+                .Where(route => module is null || string.Equals(route.Client?.Module, module, StringComparison.Ordinal))
+                .OrderBy(static route => route.Name, StringComparer.Ordinal)
+                .ToList();
         }
         catch (InvalidOperationException ex) {
             throw new InvalidOperationException(
-                "Cannot export the JSON-RPC schema because the dispatcher is not frozen. Call Freeze() after registering all JSON-RPC methods.",
+                "Cannot export the operation schema because the dispatcher is not frozen. Call Freeze() after registering all operations.",
                 ex);
         }
 
         if (methods.Count == 0)
-            throw new InvalidOperationException(
-                "Cannot export the JSON-RPC schema because the dispatcher has no registered methods.");
+            throw new InvalidOperationException(module is null
+                ? "Cannot export the operation schema because the dispatcher has no operation on the operation wire."
+                : $"Cannot export the operation schema of module '{module}': it has no operation on the operation wire, or no module of that name is composed.");
 
         // Constants, presets and sort keys are values, not schemas: they are written with the canonical options, plus a
         // reflection fallback for value types no source-generated context lists (an int[] constant, say).
@@ -83,6 +108,8 @@ public static class JsonRpcSchemaExporter {
                 ["params"] = requestSchema,
                 ["result"] = responseSchema
             };
+            // The module the operation belongs to (ADR-0162); omitted for an operation under no module.
+            if (route.Client?.Module is { } owner) method["module"] = owner;
             // Only emit the flag when set, so the schema stays byte-identical for non-idempotent methods.
             if (route.Idempotent) method["idempotent"] = true;
 
@@ -118,9 +145,14 @@ public static class JsonRpcSchemaExporter {
 
         var schema = new JsonObject {
             ["$schema"] = "https://json-schema.org/draft/2020-12/schema",
-            ["title"] = "JSON-RPC 2.0 Schema",
-            ["methods"] = methodsObj
+            ["title"] = "Elarion operation schema"
         };
+        // The prefix the host mapped the operations at (ADR-0161), the generated client's default URL; absent when the
+        // export did not see them mapped, and the client then assumes /rpc.
+        if (exportOptions?.Prefix is { } prefix) schema["prefix"] = prefix;
+        // An export of one module's operations names the module (ADR-0162).
+        if (module is not null) schema["module"] = module;
+        schema["methods"] = methodsObj;
 
         var capabilities = BuildCapabilitiesNode(exportOptions);
         if (capabilities is not null) schema["capabilities"] = capabilities;
@@ -155,6 +187,7 @@ public static class JsonRpcSchemaExporter {
 
         var constants = new JsonObject();
         foreach (var group in sets
+                     .Where(set => InModule(exportOptions, set.Module))
                      .GroupBy(static set => CamelCase(set.Module), StringComparer.Ordinal)
                      .OrderBy(static group => group.Key, StringComparer.Ordinal)) {
             var module = new JsonObject();
@@ -587,6 +620,7 @@ public static class JsonRpcSchemaExporter {
             var modules = new JsonObject();
             foreach (var module in manifest.Modules
                          .Where(static m => m.Enabled)
+                         .Where(m => InModule(exportOptions, m.Name))
                          .OrderBy(static m => m.Name, StringComparer.Ordinal)) {
                 var features = new JsonArray();
                 var exposed = (exportOptions.FeatureFlags?.All ?? [])
@@ -608,6 +642,7 @@ public static class JsonRpcSchemaExporter {
                 // without re-parsing the composed value, whose parts are free-form strings.
                 var permissions = new JsonArray();
                 foreach (var entry in catalog.Modules
+                             .Where(m => InModule(exportOptions, m.Module))
                              .SelectMany(static m => m.Permissions)
                              .DistinctBy(static e => e.Permission)
                              .OrderBy(static e => e.Permission, StringComparer.Ordinal))
@@ -620,9 +655,14 @@ public static class JsonRpcSchemaExporter {
                 if (permissions.Count > 0) capabilities["permissions"] = permissions;
             }
 
-            if (catalog.Roles.Count > 0) {
+            // One module's roles are the ones its handlers require; the host's catalog lists them all.
+            var declaredRoles = exportOptions.Module is null
+                ? catalog.Roles
+                : catalog.Modules.Where(m => InModule(exportOptions, m.Module)).SelectMany(static m => m.Roles)
+                    .Distinct(StringComparer.Ordinal).ToList();
+            if (declaredRoles.Count > 0) {
                 var roles = new JsonArray();
-                foreach (var role in catalog.Roles.OrderBy(static r => r, StringComparer.Ordinal))
+                foreach (var role in declaredRoles.OrderBy(static r => r, StringComparer.Ordinal))
                     roles.Add((JsonNode?)JsonValue.Create(role));
 
                 capabilities["roles"] = roles;
@@ -630,6 +670,12 @@ public static class JsonRpcSchemaExporter {
         }
 
         return capabilities.Count > 0 ? capabilities : null;
+    }
+
+    // Whether a vocabulary entry of module <paramref name="module"/> belongs in the export: all of them, or only that
+    // module's when the export is filtered to one (ADR-0162).
+    private static bool InModule(JsonRpcSchemaExportOptions? exportOptions, string module) {
+        return exportOptions?.Module is not { } filter || string.Equals(filter, module, StringComparison.Ordinal);
     }
 
     /// <summary>

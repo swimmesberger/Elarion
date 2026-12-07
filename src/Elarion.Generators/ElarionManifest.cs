@@ -338,7 +338,7 @@ internal static class ElarionManifest {
             model.RequestTypeFqn,
             model.ResponseTypeFqn,
             model.ToolName,
-            EncodeBool(model.OnJsonRpc),
+            EncodeBool(model.OnRpc),
             EncodeBool(model.OnMcp),
             model.Description,
             ElarionManifestCodec.EncodeParameters(model.Parameters),
@@ -607,7 +607,7 @@ internal static class ElarionManifest {
             fields[8] is null || fields[9] is null || fields[10] is null || fields[12] is null)
             return false;
 
-        if (!TryDecodeBool(fields[5], out var onJsonRpc) ||
+        if (!TryDecodeBool(fields[5], out var onRpc) ||
             !TryDecodeBool(fields[6], out var onMcp) ||
             !ElarionManifestCodec.TryDecodeParameters(fields[8]!, out var parameters) ||
             !TryDecodeBool(fields[9], out var isNameInferred) ||
@@ -632,7 +632,7 @@ internal static class ElarionManifest {
             fields[2]!,
             fields[3]!,
             fields[4],
-            onJsonRpc,
+            onRpc,
             onMcp,
             onConnection,
             fields[7],

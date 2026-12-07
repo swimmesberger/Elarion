@@ -4,7 +4,7 @@ description: Pre-upload files over an open, resumable transport (tus) or a minim
 ---
 
 A common requirement is to **create an entity (say a `Contract`) and attach files to it**. Over a JSON
-transport (JSON-RPC) the entity and its files cannot travel together — JSON cannot carry binary. So the
+transport (the operation wire) the entity and its files cannot travel together — JSON cannot carry binary. So the
 file is uploaded *separately*, the upload returns a reference, and the entity-creation call carries that
 reference. This is the same shape S3 apps use: **pre-upload, then reference**.
 
@@ -263,7 +263,7 @@ The client names the policy, and the record it is for, when it uploads:
 
 ## Passing an upload to a handler
 
-A handler takes an upload as an **`UploadedFile`** member: on every JSON surface (JSON-RPC, MCP, HTTP bodies) a plain
+A handler takes an upload as an **`UploadedFile`** member: on every JSON surface (the operation wire, MCP, HTTP bodies) a plain
 string, the blob id the upload endpoint answered with. It reads, keeps or discards the file only through
 **`IUploadedFiles`**, never by handing that id to `IBlobStore` itself:
 
@@ -317,7 +317,7 @@ reference no longer opens it.
 | `upload.file_extension` | The stored file name does not end in one of `UploadConstraints.FileExtensions` (case-insensitive; a file uploaded without a name is stored as `upload`). | `UploadFileExtensionData`: the accepted `fileExtensions`, the file's `fileName` |
 
 The limits are checked in that order, and the first one the file breaks answers. All four are `Validation` errors
-(JSON-RPC `-32602`, HTTP `400`) the handler returns. A request that
+(HTTP `400` on the operation wire and an `[HttpEndpoint]`) the handler returns. A request that
 [declares its limits](#declaring-the-limits-on-the-member) has `upload.not_found` and the code of each declared limit,
 with its payload, in its error contract already. A handler that only passes `UploadConstraints` declares the codes it
 can produce with their payload:

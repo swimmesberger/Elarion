@@ -38,7 +38,7 @@ The unit of application logic is an `IHandler<TRequest, TResponse>`, not a contr
 or a service method.
 
 **Why:** a handler is a single named use case with one entry point. It is transport-agnostic — it does
-not know whether it was called over JSON-RPC, HTTP, a scheduled job, or a test — which makes it
+not know whether it was called at its operation URL, over MCP, HTTP, a scheduled job, or a test — which makes it
 trivial to test and to reuse across transports. Cross-cutting behavior lives in
 [decorators](/docs/concepts/decorator-pipelines) wrapped around it in a deterministic order, so the
 handler body stays focused on business orchestration.
@@ -53,7 +53,7 @@ same kind of thing — a precondition the request must satisfy before the handle
 expressed the same way and enforced the same way: a generated decorator in the
 [pipeline](/docs/concepts/decorator-pipelines), authorization outermost and the feature gate just inside it.
 
-**Why:** a gate that lives in the pipeline runs **identically under JSON-RPC, MCP, and HTTP**, because
+**Why:** a gate that lives in the pipeline runs **identically on the operation wire, MCP, and HTTP**, because
 all three call the same handler. There is no per-transport policy to keep in sync, and the gate is
 visible right next to the use case it guards. A denied authorization fails closed with
 `AppError.Unauthorized`/`Forbidden` (401/403); a **closed feature gate short-circuits to
@@ -72,7 +72,7 @@ throwing for expected outcomes like "not found" or "validation failed".
 
 **Why:** expected failures are normal return values, so they are explicit in the type and cheap to
 produce. `AppError.Kind` describes *what kind* of failure occurred, not how a protocol should report
-it — the host maps it to a JSON-RPC code or an HTTP status **once, centrally**. The same handler
+it — the host maps it to an HTTP status or an MCP error **once, centrally**. The same handler
 behaves correctly behind any transport.
 
 → [Results & errors](/docs/concepts/results-and-errors)
@@ -134,25 +134,27 @@ bookkeeping is infrastructure, even when it shares the same database.
 
 → [Entity Framework Core](/docs/capabilities/entity-framework) · [Handlers → Accessing data](/docs/concepts/handlers#accessing-data)
 
-## JSON-RPC for internal APIs
+## Operations for internal APIs
 
-When you need a network transport, JSON-RPC is offered as a first-class (but optional) one because it
-exposes **operations, not resources** — a method maps one-to-one to a handler.
+When you need a network transport, the operation wire is offered as a first-class (but optional) one
+because it exposes **operations, not resources**: each handler is served at its own URL, named after the
+operation (`POST /rpc/clients.create`).
 
 **Why:** it removes an entire category of REST design work (paths, verbs, status-code mapping, resource
-modeling). The generated, typed client makes a frontend call feel like invoking the handler directly,
-so the iteration loop is just *add handler → regenerate client → call it*. That fits internal,
-first-party APIs where one team controls both ends. It is deliberately optional and outside the core
-package, and modules can expose Minimal API endpoints instead when REST semantics are what you need.
+modeling), while the envelope stays plain HTTP that logs, traces, proxies and rate limits read. The
+generated, typed client makes a frontend call feel like invoking the handler directly, so the iteration
+loop is just *add handler → regenerate client → call it*. That fits internal, first-party APIs where one
+team controls both ends. It is deliberately optional and outside the core package, and modules can expose
+`[HttpEndpoint]` or Minimal API endpoints instead when REST semantics are what you need.
 
-→ [Why JSON-RPC?](/docs/capabilities/transports/json-rpc#why-json-rpc)
+→ [Why operations](/docs/capabilities/transports/operations#why-operations)
 
 ## Observability without lock-in
 
 The runtime emits OpenTelemetry-compatible traces and metrics through `System.Diagnostics`, but
 depends on **no** OpenTelemetry SDK.
 
-**Why:** the framework instruments its own boundaries (JSON-RPC, scheduling, caching, resilience)
+**Why:** the framework instruments its own boundaries (handlers, scheduling, caching, resilience)
 while letting the host choose exporters and which sources to collect. You get observability for free
 without the framework dictating your telemetry stack.
 
@@ -189,16 +191,16 @@ principles above, viewed against idiomatic ASP.NET Core.
 | Application shape | Controllers, Minimal API lambdas, or endpoint classes are the use-case boundary. | `IHandler<TRequest, TResponse>` is the use-case boundary; transport adapters call handlers. |
 | Modularity | Folder/project organization plus manually maintained `AddXyz()` methods. | First-class modules with `[AppModule]`: feature flags, ordering, handler/service aggregation, endpoint hooks, JSON metadata hooks. |
 | Cross-cutting behavior | Middleware, endpoint filters, MVC filters, MediatR behaviors, or nested services. | Generated decorator pipelines wrap handlers in a deterministic order chosen by assembly, module, or handler. |
-| Feature gating | MVC `[FeatureGate]` / middleware — HTTP-only, and a closed gate typically 404s only on MVC actions. | `[FeatureGate]` as a generated pipeline decorator — transport-neutral (identical under JSON-RPC/MCP/HTTP), closed gate returns 404 over every transport, any OpenFeature provider behind one seam. |
-| Validation | `[ApiController]` model validation or a validator library — enforced at HTTP binding, invisible to other transports and to exported contracts. | DataAnnotations on the request DTO, enforced by a generated pipeline decorator under every transport and exported to the JSON-RPC schema, OpenAPI, MCP tool schemas, and the Zod client; business rules in the handler. |
+| Feature gating | MVC `[FeatureGate]` / middleware — HTTP-only, and a closed gate typically 404s only on MVC actions. | `[FeatureGate]` as a generated pipeline decorator — transport-neutral (identical on the operation wire, MCP and HTTP), closed gate returns 404 over every transport, any OpenFeature provider behind one seam. |
+| Validation | `[ApiController]` model validation or a validator library — enforced at HTTP binding, invisible to other transports and to exported contracts. | DataAnnotations on the request DTO, enforced by a generated pipeline decorator under every transport and exported to the operation schema, OpenAPI, MCP tool schemas, and the Zod client; business rules in the handler. |
 | Discovery | Runtime reflection scanning for handlers, controllers, endpoint modules. | Compile-time source generation for deterministic startup, AOT friendliness, and inspectable code. |
 | Host responsibilities | The host often knows every feature and registers most feature services. | The host owns platform capabilities, middleware, auth, telemetry, database setup, and transports; modules own composition. |
 | Serialization metadata | Global JSON options plus reflection fallback. | The generators write each module's contract metadata, contributed along the module boundary; a context is written only for a shape they cannot describe. |
 | EF Core model wiring | Hand-written `DbSet<T>` and `ApplyConfigurationsFromAssembly(…)`. | Optional generator: `[GenerateDbSets]` on the concrete `DbContext`, explicit `[EntityConfiguration]` (single source of truth for DbSet + schema), optional scopes, and direct `ApplyConfiguration<T>` calls. Handlers use the concrete context — no interface. |
 | Background work | Individual `BackgroundService` loops own their timers, overlap, logging, and cancellation. | Source-generated scheduled jobs share one scheduler with typed invocation, explicit overlap, `TimeProvider`, and telemetry. |
 | Error model | Exceptions, `ProblemDetails`, action results, or ad-hoc DTOs. | Handlers return `Result<T>` with transport-agnostic `AppError`; the host maps errors per transport. |
-| Transport | HTTP REST is the default API. | HTTP, JSON-RPC, and MCP are parallel first-class optional transports over the same handlers; JSON-RPC and MCP live outside the core package. |
-| Client contracts | Frontends hand-write DTOs or ad-hoc REST helpers. | JSON-RPC clients consume generated TypeScript/Zod artifacts and a portable fetch client from the schema. |
+| Transport | HTTP REST is the default API. | HTTP endpoints, the operation wire, and MCP are parallel first-class optional transports over the same handlers; all three live outside the core package. |
+| Client contracts | Frontends hand-write DTOs or ad-hoc REST helpers. | Frontends consume generated TypeScript/Zod artifacts and a portable fetch client from the schema. |
 
 ## Is Elarion for me?
 

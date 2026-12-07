@@ -20,7 +20,7 @@ namespace Elarion.Generators;
 /// (<c>MapElarionEndpoints</c>, <c>RegisterHandlers</c>, <c>GetMcpMetadata</c>). <c>RegisterHandlers</c> builds
 /// the single transport-neutral <c>HandlerDispatcher</c> (the named bus); each operation carries its
 /// <c>HandlerTransports</c> flags, so the JSON-RPC and MCP adapters each expose only the subset they serve. A
-/// handler chooses its surfaces via <c>[Handler(..., Transports = HandlerTransports.JsonRpc | HandlerTransports.Mcp)]</c>
+/// handler chooses its surfaces via <c>[Handler(..., Transports = HandlerTransports.Rpc | HandlerTransports.Mcp)]</c>
 /// (both by default), so an operation can be JSON-RPC-only, MCP-only, or both. This makes a disabled module
 /// disappear across every transport surface, and
 /// the per-module methods are emitted as extension methods, so they double as the customization hook (e.g.
@@ -72,6 +72,15 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         + "are building blocks and register the composed authorizer.",
         "Elarion.Modules",
         DiagnosticSeverity.Warning,
+        true);
+
+    internal static readonly DiagnosticDescriptor ModuleOperationCollision = new(
+        "ELMOD019",
+        "Two modules declare the same operation name",
+        "Modules '{1}' and '{2}' both declare the operation '{0}'; an operation name is its URL and must belong to "
+        + "one module. Rename the operation in one of them, for example by starting it with a resource of that module.",
+        "Elarion.Modules",
+        DiagnosticSeverity.Error,
         true);
 
     private static readonly DiagnosticDescriptor DependencyCycle = new(
@@ -158,7 +167,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         public bool HasResourceFilters => ResourceFiltersByModule.Count > 0 || UnmatchedResourceFilters.Count > 0;
 
-        public bool HasJsonRpc => HasRpcSurface(static m => m.OnJsonRpc);
+        public bool HasRpc => HasRpcSurface(static m => m.OnRpc);
 
         public bool HasMcp => HasRpcSurface(static m => m.OnMcp);
 
@@ -841,20 +850,34 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         Dictionary<string, List<RpcMethodEmission.Model>> rpcByModule,
         List<RpcMethodEmission.Model> unmatchedRpc,
         List<DiagnosticInfo> diagnostics) {
-        // The bus keys names case-insensitively, so detect collisions the same way.
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // The bus keys names case-insensitively, so detect collisions the same way. Two composed modules that declare
+        // one operation name are an error naming both (ADR-0162): the name is the operation's URL, and a module's own
+        // client would call the other module's handler. A collision inside one module, or with a handler under no
+        // module, stays ELRPC003.
+        var owners = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        void Scan(List<RpcMethodEmission.Model> entries) {
-            foreach (var entry in entries)
-                if (!seen.Add(entry.MethodName) && reported.Add(entry.MethodName))
-                    diagnostics.Add(DiagnosticInfo.Create(
-                        RpcMethodEmission.DuplicateOperationName, (Location?)null, entry.MethodName));
+        void Scan(List<RpcMethodEmission.Model> entries, string? module) {
+            foreach (var entry in entries) {
+                if (owners.TryGetValue(entry.MethodName, out var owner)) {
+                    if (!reported.Add(entry.MethodName))
+                        continue;
+                    diagnostics.Add(owner is not null && module is not null
+                                    && !string.Equals(owner, module, StringComparison.Ordinal)
+                        ? DiagnosticInfo.Create(
+                            ModuleOperationCollision, (Location?)null, entry.MethodName, owner, module)
+                        : DiagnosticInfo.Create(
+                            RpcMethodEmission.DuplicateOperationName, (Location?)null, entry.MethodName));
+                    continue;
+                }
+
+                owners[entry.MethodName] = module;
+            }
         }
 
-        foreach (var list in rpcByModule.Values)
-            Scan(list);
-        Scan(unmatchedRpc);
+        foreach (var pair in rpcByModule.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+            Scan(pair.Value, pair.Key);
+        Scan(unmatchedRpc, null);
     }
 
     private static int RpcMethodOrder(RpcMethodEmission.Model a, RpcMethodEmission.Model b) {
@@ -1387,10 +1410,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // The modules that serve JSON-RPC, so a web host maps /rpc only when an operation is on it.
         foreach (var module in composition.Modules)
             if (transport.RpcByModule.TryGetValue(module.ModuleName, out var methods)
-                && methods.FirstOrDefault(static m => m.OnJsonRpc) is { } method)
-                EmitModuleCall(sb, module, CapabilityUse("JsonRpc", module.ModuleName, method.MethodName));
-        if (transport.UnmatchedRpc.FirstOrDefault(static m => m.OnJsonRpc) is { } unmatched)
-            sb.AppendLine($"        {CapabilityUse("JsonRpc", UnmatchedModuleName, unmatched.MethodName)}");
+                && methods.FirstOrDefault(static m => m.OnRpc) is { } method)
+                EmitModuleCall(sb, module, CapabilityUse("Rpc", module.ModuleName, method.MethodName));
+        if (transport.UnmatchedRpc.FirstOrDefault(static m => m.OnRpc) is { } unmatched)
+            sb.AppendLine($"        {CapabilityUse("Rpc", UnmatchedModuleName, unmatched.MethodName)}");
 
         // The ports of every composed module (ADR-0153), gated with the module: a switched-off module requires nothing.
         var modules = composition.Modules.ToDictionary(static m => m.ModuleName, StringComparer.Ordinal);
@@ -1742,7 +1765,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine("        this global::Elarion.Abstractions.Dispatch.HandlerDispatcher dispatcher)");
         sb.AppendLine("    {");
         foreach (var method in methods)
-            RpcMethodEmission.AppendMapHandler(sb, method, "        ", "dispatcher");
+            RpcMethodEmission.AppendMapHandler(
+                sb, method, "        ", "dispatcher", moduleName == UnmatchedModuleName ? null : moduleName);
 
         sb.AppendLine("        return dispatcher;");
         sb.AppendLine("    }");

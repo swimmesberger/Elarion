@@ -40,7 +40,7 @@ decides where it lives:
 
 - **A module is *active*.** It is a self-registering unit of *behavior*: the generators discover its
   handlers, services, validation metadata, scheduled jobs, and event consumers and wire them as a gated unit, and it
-  can expose transports (JSON-RPC / HTTP / MCP). It contributes DI registrations.
+  can expose transports (the operation wire / HTTP / MCP). It contributes DI registrations.
 - **A shared building block is *passive*.** It is referenced or *composed by* modules and the host; it
   never self-registers behavior. Entities, value objects, `[EntityConfiguration]`, the `DbContext`, and
   intent-only ports are all passive.

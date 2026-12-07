@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>dotnet-elarion-getrpcschema</AssemblyName>
     <RootNamespace>Elarion.AspNetCore.SchemaGeneration.Tool</RootNamespace>
-    <Description>Build-time JSON-RPC schema generation tool for Elarion ASP.NET Core applications.</Description>
+    <Description>Build-time operation schema generation tool for Elarion ASP.NET Core applications.</Description>
     <IsPackable>false</IsPackable>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <UseAppHost>false</UseAppHost>
@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="..\Elarion.JsonRpc\Elarion.JsonRpc.csproj"/>
   </ItemGroup>
 

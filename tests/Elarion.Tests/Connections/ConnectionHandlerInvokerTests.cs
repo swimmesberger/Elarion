@@ -192,7 +192,7 @@ public sealed class ConnectionHandlerInvokerTests {
                         new Response(request.Value, new ClaimsPrincipal(), Connection("unused", new ClaimsPrincipal()),
                             null));
                 },
-                HandlerTransports.JsonRpc)
+                HandlerTransports.Rpc)
             .Freeze();
         var snapshot = Connection("named", Principal("named-user"));
         var sink = new CountingSink(snapshot);

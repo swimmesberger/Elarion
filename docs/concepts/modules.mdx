@@ -213,7 +213,7 @@ disappears completely and consistently:
   jobs, event consumers, module API, actors, client-event topics) are never registered;
 - its hand-written `ConfigureServices` is never called;
 - its `MapEndpoints` routes and its generated `[HttpEndpoint]` routes are never mapped;
-- its `[Handler]` JSON-RPC operations are never registered;
+- its `[Handler]` operations on the operation wire are never registered;
 - its `[Handler]` MCP tools (and their metadata) are never registered;
 - its JSON contexts are left out of the canonical options;
 - its parts' registrations go with it.
@@ -300,12 +300,18 @@ everything that depends on any of them, and orders them among themselves by name
 ## Endpoints in modules
 
 A module's handlers expose themselves over a transport with `[Handler]`
-([JSON-RPC](/docs/capabilities/transports/json-rpc) and [MCP](/docs/capabilities/transports/mcp)) or
+([the operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp)) or
 `[HttpEndpoint]` ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Handler]` covers
 every name-routed transport; choose which ones with `[Handler(Transports = ...)]` (default:
-`HandlerTransports.All` — JSON-RPC, MCP, and [bidirectional connections](/docs/capabilities/connections)). The generated bootstrapper associates each handler with the module it [belongs to](#which-module-a-type-belongs-to) and
+`HandlerTransports.All` — the operation wire (`HandlerTransports.Rpc`), MCP, and [bidirectional connections](/docs/capabilities/connections)). The generated bootstrapper associates each handler with the module it [belongs to](#which-module-a-type-belongs-to) and
 maps its operation/tool only when the module is enabled — the same switch that governs the
 module's services.
+
+An operation belongs to the one module that declares it: the bus, the exported schema (`"module"` per operation) and
+the OpenAPI tag record it, and the schema export can write one module's operations alone
+([Schema generation](/docs/capabilities/transports/schema-generation)). Two modules that declare the same operation
+name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries)
+([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
 
 ### Hand-written endpoints
 

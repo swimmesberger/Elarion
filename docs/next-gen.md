@@ -362,7 +362,9 @@ below as "note §n".
    - *What is not verified.* That Kestrel routes the method: ASP.NET Core has the constant since .NET 10 and no
      `MapQuery`, and `MapMethods` takes the name (note §2). What browsers, development proxies, reverse proxies
      and CDNs do with it (note §8). Slice F starts with the test for the first and with a browser call through
-     the samples' development proxy for the second; the `POST` route is the fallback for whatever fails.
+     the samples' development proxy for the second; the `POST` route is the fallback for whatever fails. Built
+     (slice F): Kestrel routes `QUERY` to the operation through `MapMethods`, tested on a real Kestrel host; the
+     browser and the development proxy are still not verified.
    - *What follows.* A .NET caller before .NET 12 sends `new HttpRequestMessage(HttpMethod.Query, …)`, since
      `HttpClient.QueryAsync` exists only from there (note §2). The cross-origin protection middleware keeps
      checking `QUERY` like `POST`: it is not in the middleware's list of safe methods today, and a same-origin
@@ -384,8 +386,8 @@ below as "note §n".
      described under `query` and `post`. A stream's items and a binary file response are described there too.
    - *A host may set the version down to 3.1* for a consumer whose tools need it (the author's answer,
      2026-12-05). 3.1 has no field for the method (note §5), so a query is then described under `post` only, and
-     its route still answers `QUERY`. Not verified: what the generator writes for a query in that case; it is a
-     test of slice F.
+     its route still answers `QUERY`. Built (slice F): ASP.NET's 3.1 writer drops the `query` operation, and
+     Elarion keeps the `operationId` on `post`; a test pins both versions.
 6. *The generated client keeps its surface.* `rpc.invoices.create(input)` is the same call; underneath, the
    client sends the DTO to the operation's URL and reads the status and the problem details. `$batch` goes.
 
@@ -432,7 +434,7 @@ app.MapGroup("/api/v1").MapElarionOperations("");              // under a group 
 | E | The SQL session as the unit of work (**built**: [spec 0015](../specs/0015-sql-session-unit-of-work.md), [ADR-0142](decisions/0142-the-sql-session-is-the-unit-of-work.md)) | `ISqlSession` and `IUnitOfWork`, the EF unit of work replaced by contexts that enlist, the `DbContext` generator (`ConfigureElarion`) | a test host where a handler on a context and a handler on the session commit and roll back together; EdgeTelemetry unchanged | nothing |
 | C | The composition entry (**built**: [ADR-0152](decisions/0152-one-composition-entry-and-generation-on-reference.md), [spec 0025](../specs/0025-composition-entry.md)) | the bootstrapper's emitted surface, a default-registration entry in the manifest, each package's registration, kernel services, the dispatcher's construction (today a delegate per transport, first registration wins), the start checks, the telemetry names | `Program.cs` of Billing and of EdgeTelemetry as in section 2; a test per row of the table in section 2 that the host now refuses to start | A, E |
 | G | Stores written once (**built**: part 1 the outbox, idempotency with the event inbox, and the scheduling claims; part 2 the audit trail, settings, the PostgreSQL blob and staged-upload stores, actor snapshots, role leases, app passwords, device identity, resource grants, Web Push and WebDAV — [ADR-0145](decisions/0145-framework-stores-are-written-once-against-the-sql-session.md), [spec 0018](../specs/0018-stores-on-the-sql-session.md)) | one store at a time onto `ISqlSession`, each with its migration steps: the outbox, idempotency and scheduling claims first, then auditing and settings, then the rest; the EF store package removed with each | each battery's existing test suite run against an EF host and an EF-free host; EdgeTelemetry gains the outbox | E |
-| F | The wire | the HTTP host's mapping (a route per operation; the JSON-RPC endpoint and its batch removed; `QUERY` beside `POST` for a query; `MapElarionOperations`), the OpenAPI document in 3.2, the schema, the TypeScript client generator (no `$batch`) | Billing.Web against the new routes, served over HTTP/2 | C |
+| F | The wire (**built**: [ADR-0161](decisions/0161-the-operation-wire.md), [spec 0034](../specs/0034-operation-wire.md); Billing.Web builds against the new routes, which run over HTTPS and HTTP/2 in development, not yet exercised in a browser) | the HTTP host's mapping (a route per operation; the JSON-RPC endpoint and its batch removed; `QUERY` beside `POST` for a query; `MapElarionOperations`), the OpenAPI document in 3.2, the schema, the TypeScript client generator (no `$batch`) | Billing.Web against the new routes, served over HTTP/2 | C |
 | H | Generated JSON metadata (**built**: [ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md), [spec 0022](../specs/0022-json-metadata.md); every sample runs without a hand-written context) | a spike first (decision 11, stage two): which contract shapes Elarion can emit metadata for, measured against the contexts of both samples | both samples without a hand-written context, or the spike's reasons why not | D |
 
 A comes first because B and C need to know what a module is. D and E are independent of it and can run beside

@@ -6,7 +6,7 @@ using Elarion.Abstractions.Modules;
 namespace Elarion.JsonRpc;
 
 /// <summary>
-/// Optional inputs for <see cref="JsonRpcSchemaExporter.Generate"/> beyond the dispatcher's methods — the
+/// Optional inputs for <see cref="JsonRpcSchemaExporter.Generate(Elarion.Abstractions.Dispatch.HandlerDispatcher, System.Text.Json.JsonSerializerOptions?, JsonRpcSchemaExportOptions?)"/> beyond the operations — the
 /// application's <b>capability vocabulary</b> (module names, the client-exposed feature flags each declares, and the
 /// permission/role catalog), exported as the schema's <c>capabilities</c> block so client generators can emit
 /// typed constants instead of stringly-typed lookups. See <c>ADR-0032</c>.
@@ -51,4 +51,18 @@ public sealed record JsonRpcSchemaExportOptions {
     /// exports neither.
     /// </summary>
     public IReadOnlyDictionary<Type, Type>? HandlerTypes { get; init; }
+
+    /// <summary>
+    /// The path the host mapped the operations at (<c>MapElarionOperations</c>, ADR-0161), written as the schema's
+    /// <c>prefix</c>: the generated client's default URL. <see langword="null"/> omits it, and the client assumes
+    /// <c>/rpc</c>.
+    /// </summary>
+    public string? Prefix { get; init; }
+
+    /// <summary>
+    /// The module to export alone (ADR-0162): its operations, its feature flags, its permissions and roles and its
+    /// constants, and the schema's <c>module</c> naming it. <see langword="null"/> exports every module. The client-event
+    /// topics carry no module and are exported whole.
+    /// </summary>
+    public string? Module { get; init; }
 }

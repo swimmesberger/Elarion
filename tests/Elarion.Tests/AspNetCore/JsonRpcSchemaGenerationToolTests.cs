@@ -69,7 +69,39 @@ public sealed class JsonRpcSchemaGenerationToolTests {
             schemaPath);
 
         result.ExitCode.Should().Be(0, result.ToString());
-        File.ReadAllText(schemaPath).Should().Contain("\"sample.ping\"");
+        var schema = File.ReadAllText(schemaPath);
+        schema.Should().Contain("\"sample.ping\"").And.Contain("\"other.ping\"");
+        // ADR-0161: the prefix the application mapped the operations at, read once its host started.
+        schema.Should().Contain("\"prefix\": \"/api\"");
+    }
+
+    // ADR-0162: one module's operations, for that module's client.
+    [Fact]
+    public async Task Tool_ExportsOneModule() {
+        var root = FindRepositoryRoot();
+        var projectDirectory = await CreateFixtureApplicationAsync(root, null);
+        var build = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
+        build.ExitCode.Should().Be(0, build.ToString());
+
+        var assemblyPath = Path.Combine(projectDirectory, "bin", TestConfiguration, CurrentTargetFramework, "FixtureApp.dll");
+        var schemaPath = Path.Combine(projectDirectory, "other-schema.json");
+
+        var result = await RunDotnetAsync(
+            projectDirectory,
+            GetToolPath(root),
+            "--assembly",
+            assemblyPath,
+            "--output",
+            schemaPath,
+            "--module",
+            "Other");
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        result.StandardOutput.Should().Contain("(1 operations)");
+        using var schema = System.Text.Json.JsonDocument.Parse(File.ReadAllText(schemaPath));
+        schema.RootElement.GetProperty("module").GetString().Should().Be("Other");
+        schema.RootElement.GetProperty("methods").EnumerateObject().Select(static m => m.Name)
+            .Should().Equal("other.ping");
     }
 
     [Fact]
@@ -109,41 +141,50 @@ public sealed class JsonRpcSchemaGenerationToolTests {
                           </PropertyGroup>
                           <ItemGroup>
                             <ProjectReference Include="{{Path.Combine(root, "src", "Elarion.AspNetCore", "Elarion.AspNetCore.csproj")}}" />
-                            <ProjectReference Include="{{Path.Combine(root, "src", "Elarion.JsonRpc", "Elarion.JsonRpc.csproj")}}" />
                             {{packageReference}}
                           </ItemGroup>
                         </Project>
                         """;
 
         var program = """
-                      using System.Text.Json;
                       using Elarion.Abstractions;
+                      using Elarion.Abstractions.Dispatch;
+                      using Elarion.Abstractions.Serialization;
                       using Elarion.AspNetCore;
-                      using Elarion.JsonRpc;
 
-                      var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
                       var builder = WebApplication.CreateSlimBuilder(args);
-                      builder.Services.AddElarionJsonRpc();
-
-                      var dispatcher = new JsonRpcDispatcher(options)
+                      builder.Services.ConfigureElarionJson(static o => o.EnableReflectionFallback = true);
+                      builder.Services.AddSingleton(new HandlerDispatcher()
                           .MapDelegate<PingRequest, PingResponse>(
                               "sample.ping",
-                              (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)))
-                          .Freeze();
-
-                      builder.Services.AddSingleton(dispatcher);
+                              (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)),
+                              HandlerTransports.Rpc,
+                              client: new HandlerClientMetadata { Module = "Sample" })
+                          .MapDelegate<PingRequest, PingResponse>(
+                              "other.ping",
+                              (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)),
+                              HandlerTransports.Rpc,
+                              client: new HandlerClientMetadata { Module = "Other" })
+                          .Freeze());
+                      builder.Services.AddElarionOperations();
+                      // Work that needs infrastructure belongs in a hosted service: the export starts none.
+                      builder.Services.AddHostedService<NeedsInfrastructure>();
 
                       var app = builder.Build();
 
-                      if (JsonRpcSchemaGeneration.IsRunning) {
-                          throw new InvalidOperationException("Code after Build should not run during schema generation.");
-                      }
-
-                      app.MapElarionJsonRpc();
+                      // Code between Build and Run runs under the export: the prefix it maps is what the schema says.
+                      app.MapElarionOperations("/api");
                       await app.RunAsync();
 
                       public sealed record PingRequest(string Message);
                       public sealed record PingResponse(string Message);
+
+                      public sealed class NeedsInfrastructure : IHostedService {
+                          public Task StartAsync(CancellationToken cancellationToken) =>
+                              throw new InvalidOperationException("A hosted service must not run during schema generation.");
+
+                          public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+                      }
                       """;
 
         await File.WriteAllTextAsync(Path.Combine(projectDirectory, "FixtureApp.csproj"), project, Encoding.UTF8);

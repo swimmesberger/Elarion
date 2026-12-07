@@ -15,7 +15,7 @@ on just to demo an attribute.
 
 <Cards>
   <Card title="A typed backend">
-    Two switchable modules and an always-on foundation module, handlers exposed over JSON-RPC, declarative request
+    Two switchable modules and an always-on foundation module, handlers exposed as operations, declarative request
     validation, a transactional decorator pipeline, and per-user result caching.
   </Card>
   <Card title="Reliable background work">
@@ -49,7 +49,7 @@ Every Elarion capability shows up exactly where it pulls its weight in a real bi
 | Send-in-the-background + nightly reminders | [Scheduling](/docs/capabilities/scheduling) | [Background work](/docs/tutorial/background-work) |
 | After-commit reactions that must not be lost | [Events](/docs/capabilities/events) (durable outbox) | [Background work](/docs/tutorial/background-work) |
 | A number generator, an email port | [Services](/docs/concepts/services) | [Background work](/docs/tutorial/background-work) |
-| A typed, optional transport | [JSON-RPC](/docs/capabilities/transports/json-rpc) | [Host the API](/docs/tutorial/hosting) |
+| A typed, optional transport | [Operation wire](/docs/capabilities/transports/operations) | [Host the API](/docs/tutorial/hosting) |
 | The same handlers as AI tools | [MCP server](/docs/capabilities/transports/mcp) | [Host the API](/docs/tutorial/hosting) |
 | Traces and metrics, no SDK lock-in | [Telemetry](/docs/capabilities/telemetry) | [Host the API](/docs/tutorial/hosting) |
 | A frontend that calls handlers like functions | [TypeScript client](/docs/capabilities/transports/typescript-client) | [Build the frontend](/docs/tutorial/frontend) |
@@ -163,8 +163,8 @@ dotnet add package Elarion.Auditing.PostgreSql
 cd ../..
 ```
 
-The **host** project references the JSON-RPC transport, the ASP.NET Core integration, and the MCP
-server. It also references `Elarion` directly so the bundled generator runs in the host (it emits the module
+The **host** project references the ASP.NET Core integration, which serves the operations, the schema export
+(`Elarion.JsonRpc`), and the MCP server. It also references `Elarion` directly so the bundled generator runs in the host (it emits the module
 bootstrapper and the `AddElarion` entry), the opt-in resilience and handler-caching runtimes, which the host registers
 because the modules use them, and EF Core design-time tooling.
 

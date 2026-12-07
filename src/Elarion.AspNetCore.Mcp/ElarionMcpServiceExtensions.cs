@@ -17,9 +17,9 @@ namespace Elarion.AspNetCore.Mcp;
 /// <remarks>
 /// MCP is an adapter over the shared <see cref="HandlerDispatcher"/> (the named bus): its
 /// <see cref="McpDispatcher"/> serves only the operations whose <c>[Handler(Transports = ...)]</c> includes
-/// <c>Mcp</c>. This lets a handler be MCP-only (dispatchable here but absent from <c>/rpc</c> and the JSON-RPC
-/// schema) or JSON-RPC-only, while a "both" handler is reachable from either surface — all from one registry.
-/// <c>MapElarionJsonRpc</c> is never required.
+/// <c>Mcp</c>. This lets a handler be MCP-only (dispatchable here but absent from the operation wire and its
+/// schema) or on the operation wire only, while a "both" handler is reachable from either surface — all from one registry.
+/// <c>MapElarionOperations</c> is never required.
 /// </remarks>
 public static class ElarionMcpServiceExtensions {
     /// <summary>

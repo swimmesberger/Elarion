@@ -1,13 +1,16 @@
 using System.Security.Claims;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Caching;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Resilience;
+using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Validation;
 using Elarion.AspNetCore;
 using Elarion.Caching;
@@ -276,6 +279,36 @@ public sealed class CompositionEntryTests {
             .WithMessage("*The host serves HTTP, and maps none of its operations: call app.MapElarion() after app.UseElarion().*");
     }
 
+    // ADR-0161: MapElarion maps the operation wire at /rpc, unless the host mapped it already.
+    [Fact]
+    public async Task MapElarion_MapsTheOperationsAtRpc() {
+        await using var app = WebHost(operations: true);
+        app.UseElarion();
+        app.MapElarion();
+        await app.StartAsync(Ct);
+
+        using var client = new HttpClient { BaseAddress = Address(app) };
+        using var response = await client.PostAsync("/rpc/orders.ping",
+            new StringContent("{}", System.Text.Encoding.UTF8, "application/json"), Ct);
+
+        response.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("pong");
+        await app.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task MapElarion_LeavesTheOperations_ToAnEarlierMapElarionOperations() {
+        await using var app = WebHost(operations: true);
+        app.UseElarion();
+        app.MapElarionOperations("/api");
+        app.MapElarion();
+
+        var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(static source => source.Endpoints)
+            .OfType<RouteEndpoint>().Select(static endpoint => endpoint.RoutePattern.RawText).ToList();
+
+        routes.Should().Contain("/api/orders.ping").And.NotContain("/rpc/orders.ping");
+    }
+
     [Fact]
     public async Task TheSession_StaysAnonymous_UnderTheGroupsRequireAuthorization() {
         await using var app = WebHost();
@@ -314,11 +347,22 @@ public sealed class CompositionEntryTests {
     }
 
     // A web host composed like a generated one: an in-memory database, one route, and the ASP.NET package's default.
-    private static WebApplication WebHost() {
+    private static WebApplication WebHost(bool operations = false) {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
-        Compose(builder, static e => e.UseInMemory(), static e => {
+        Compose(builder, static e => e.UseInMemory(), e => {
+            if (operations) {
+                // What a module with an operation on the wire records, and the bus its generated registration builds.
+                Use(e, ElarionCapability.Rpc, "Ping");
+                e.Services.ConfigureElarionJson(static o => o.EnableReflectionFallback = true);
+                e.Services.AddSingleton(new HandlerDispatcher()
+                    .MapDelegate<PingCommand, PingResponse>("orders.ping",
+                        static (_, _, _) => ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("pong"))),
+                        HandlerTransports.Rpc)
+                    .Freeze());
+            }
+
             e.Services.AddSingleton(new ElarionEndpointMap(static (endpoints, _) => {
                 var group = endpoints.MapGroup(string.Empty);
                 group.MapGet("/whoami", (RequestDelegate)(static context =>
@@ -331,6 +375,10 @@ public sealed class CompositionEntryTests {
         });
         return builder.Build();
     }
+
+    public sealed record PingCommand;
+
+    public sealed record PingResponse(string Value);
 
     private static Uri Address(WebApplication app) {
         return new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());

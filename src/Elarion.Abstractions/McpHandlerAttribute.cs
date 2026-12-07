@@ -6,7 +6,7 @@ namespace Elarion.Abstractions;
 /// when absent, the handler is exposed as an MCP tool with a name derived from its operation name.
 /// Tool/parameter descriptions come from <see cref="System.ComponentModel.DescriptionAttribute"/>, not from
 /// this attribute. To keep a handler off the MCP surface, set
-/// <c>[Handler(..., Transports = HandlerTransports.JsonRpc)]</c>.
+/// <c>[Handler(..., Transports = HandlerTransports.Rpc)]</c>.
 /// </summary>
 /// <example>
 /// <code>

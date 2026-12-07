@@ -9,7 +9,7 @@ status: draft
 
 Elarion is a .NET application framework delivered as NuGet and npm packages. An application writes handlers
 inside modules; source generators emit the wiring at build time; opt-in packages project the same handlers
-onto HTTP, JSON-RPC, MCP and gRPC and add persistence, events, actors, connections and blobs. It targets
+onto the operation wire, HTTP endpoints, MCP and gRPC and add persistence, events, actors, connections and blobs. It targets
 small-to-mid applications: one to ten nodes on the one PostgreSQL the application already runs.
 
 This page is compiled. The rules an agent must follow while changing the framework are normative in

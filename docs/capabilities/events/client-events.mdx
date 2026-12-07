@@ -231,7 +231,7 @@ separate read, never a delivery receipt. `samples/LiveQuotes` dogfoods the whole
 ## 5. The browser
 
 The schema exporter emits the declared topics as the schema's `events` block, and the
-[TypeScript client generator](/docs/capabilities/transports/json-rpc) turns it into `events-client.ts`: a
+[TypeScript client generator](/docs/capabilities/transports/typescript-client) turns it into `events-client.ts`: a
 topic-typed subscription client (a typo'd topic is a compile error, payloads are Zod-validated on receipt)
 that multiplexes every subscription over one `EventSource`. With TanStack Query the whole client story is
 invalidation:

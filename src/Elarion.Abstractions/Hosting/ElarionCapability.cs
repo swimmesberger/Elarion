@@ -31,8 +31,8 @@ public enum ElarionCapability {
     /// <summary>A module declares a scheduled job: the scheduler.</summary>
     Scheduling,
 
-    /// <summary>A module has an operation on the JSON-RPC transport: the <c>/rpc</c> endpoint of a web host.</summary>
-    JsonRpc
+    /// <summary>A module has an operation on the operation wire: the routes <c>MapElarionOperations</c> maps in a web host.</summary>
+    Rpc
 }
 
 /// <summary>

@@ -1,13 +1,14 @@
 ---
 title: Result & error model
-description: Lookup reference for Result<T>, Result, Unit, AppError, ErrorKind, error codes, and [ProducesError], with the wire shape of an error on every transport.
+description: Lookup reference for Result<T>, Result, Unit, AppError, ErrorKind, error codes, and [ProducesError], with the shape of an error on every transport.
 ---
 
 A lookup reference for the result and error types. For the conceptual model and how these flow
 through handlers and decorators, see [Results & errors](/docs/concepts/results-and-errors).
 
 All four core types live in `Elarion.Abstractions`. The two mappers live in the transport packages:
-`Elarion.JsonRpc.AppErrorMapper` (JSON-RPC) and `Elarion.AspNetCore.HttpAppErrorMapper` (HTTP).
+`Elarion.AspNetCore.HttpAppErrorMapper` (the operation wire and `[HttpEndpoint]` routes) and
+`Elarion.JsonRpc.AppErrorMapper` (MCP and `JsonRpcDispatcher`, which speak JSON-RPC).
 
 ## `Result<T>`
 
@@ -159,8 +160,8 @@ public sealed record ValidationErrorData {
 ```
 
 The framework [`ValidationDecorator`](/docs/concepts/validation) produces the field-keyed shape; the
-HTTP mapper surfaces `FieldErrors` as the RFC 7807 `errors` extension, and the JSON-RPC error carries
-the whole payload in `error.data.data` under the code `validation`.
+HTTP mapper (the operation wire and `[HttpEndpoint]` routes) surfaces `FieldErrors` as the RFC 9457 `errors` member,
+and an MCP tool error carries the whole payload as its `data` under the code `validation`.
 
 ## Error codes
 
@@ -190,9 +191,12 @@ payload: `concurrency.conflict` (`ErrorCodes.ConcurrencyConflict`, a stale row),
 `upload.not_found`, `upload.too_large` (`UploadTooLargeData`), `upload.content_type` (`UploadContentTypeData`) and
 `upload.file_extension` (`UploadFileExtensionData`) — `Validation`, returned by the handler that reads an
 [uploaded file](/docs/capabilities/blob-uploads#passing-an-upload-to-a-handler), and implied by the `[UploadLimits]`
-its request declares. Every
-framework answer carries its specific code, so a client never matches the message text. `ErrorCodes.IsValid(code)`
-checks the format.
+its request declares. The [operation wire](/docs/capabilities/transports/operations#answers-and-error-codes) answers a
+request that never reaches a handler with `operation.not_found` (`ErrorCodes.OperationNotFound`, `404`, a name the
+wire does not serve), `request.method_not_allowed` (`ErrorCodes.MethodNotAllowed`, `405`, a command called under
+`QUERY`) and `request.unsupported_media_type` (`ErrorCodes.UnsupportedMediaType`, `415`, a body not sent as JSON).
+Every framework answer carries its specific code, so a client never matches the message text.
+`ErrorCodes.IsValid(code)` checks the format.
 
 ## `[ProducesError]` — the declared error contract
 
@@ -280,30 +284,35 @@ Every transport carries the code, and the typed payload where the transport has 
 
 | Transport | Code | Typed payload |
 | --- | --- | --- |
-| JSON-RPC | `error.data.code` | `error.data.data` (omitted when none) |
-| HTTP | ProblemDetails member `code` | ProblemDetails member `data` (a validation payload is the standard `errors` map instead) |
+| Operation wire, `[HttpEndpoint]` | problem details member `code` | problem details member `data` (a validation payload is the standard `errors` map instead) |
 | gRPC | `elarion-error-code` trailer | not carried (the kind goes in `elarion-error-kind`) |
 | MCP | structured content `code` | structured content `data` |
+| `JsonRpcDispatcher` on a custom transport | `error.data.code` | `error.data.data` (omitted when none) |
 
-An exception that escaped the handler pipeline additionally carries its support reference: `error.data.reference`
-on JSON-RPC, structured content `reference` on MCP, the ProblemDetails member `reference` on HTTP (see
-[Unexpected errors](/docs/concepts/results-and-errors#unexpected-errors)).
+An exception that escaped the handler pipeline additionally carries its support reference: the problem details member
+`reference` on the operation wire and HTTP, structured content `reference` on MCP, `error.data.reference` from
+`JsonRpcDispatcher` (see [Unexpected errors](/docs/concepts/results-and-errors#unexpected-errors)).
 
-```json title="JSON-RPC error"
-{ "code": -32002, "message": "The seat is taken.", "data": { "code": "seat.taken", "data": { "seat": 4 } } }
+```http title="Operation wire error"
+HTTP/1.1 409 Conflict
+Content-Type: application/problem+json
+
+{ "status": 409, "title": "Conflict", "detail": "The seat is taken.", "code": "seat.taken", "data": { "seat": 4 } }
 ```
 
-The numeric JSON-RPC `error.code` stays the coarse kind mapping below. Protocol-level failures carry `parse_error`,
-`invalid_request`, `method_not_found`, `invalid_params` and `internal`. An `[Idempotent]` replay returns the stored
-`AppError`, so the code and payload are identical to the original response. The payload is serialized by its runtime
-type, so it must be registered in a source-generated `JsonSerializerContext`.
+The status is the kind's (see [HTTP status code](#http-status-code)); where two kinds share a status, the code tells
+them apart. MCP and `JsonRpcDispatcher` answer a JSON-RPC error whose numeric `error.code` is the coarse kind (see
+[JSON-RPC error code](#json-rpc-error-code)); their protocol-level failures carry `parse_error`, `invalid_request`,
+`method_not_found`, `invalid_params` and `internal`. An `[Idempotent]` replay returns the stored `AppError`, so the
+code and payload are identical to the original response. The payload is serialized by its runtime type, so it must be
+registered in a source-generated `JsonSerializerContext`.
 
 ### A refused request body
 
 A body the canonical serializer cannot read as the request type is refused before the handler pipeline runs, after
-the authentication and permission checks. JSON-RPC answers `-32602` with `data.code` `invalid_params` and, as
-`data.data`, the refused members in the shape of a failed validation (`ValidationErrorData`): the member path as the
-`fieldErrors` key, with one of three messages, the constants of `RequestBodyRefusal`.
+the authentication and permission checks. The operation wire answers `400` with the code `validation` and the refused
+members in the problem details' `errors` map, keyed by member path, with one of three messages, the constants of
+`RequestBodyRefusal`. A body that is not JSON at all, or is `null`, answers the same way under the empty key.
 
 | Message | When |
 | --- | --- |
@@ -311,15 +320,15 @@ the authentication and permission checks. JSON-RPC answers `-32602` with `data.c
 | `Null is not allowed.` | a member was sent as `null` and does not admit it |
 | `The value is not valid for this member.` | a wrong JSON type, a malformed id or date, an unknown enum name, or an enum value that is no declared member |
 
-```json title="JSON-RPC error"
-{ "code": -32602, "message": "Invalid params: items[1].kind: The value is not valid for this member.",
-  "data": { "code": "invalid_params",
-            "data": { "errors": ["The value is not valid for this member."],
-                      "fieldErrors": { "items[1].kind": ["The value is not valid for this member."] } } } }
+```json title="Operation wire, 400"
+{ "status": 400, "title": "One or more validation errors occurred.",
+  "detail": "Invalid params: items[1].kind: The value is not valid for this member.", "code": "validation",
+  "errors": { "items[1].kind": ["The value is not valid for this member."] } }
 ```
 
-An MCP tool call answers the same message as its error text and the same data. An `[HttpEndpoint]` refuses the same
-bodies with its problem response, without member names.
+An MCP tool call answers the JSON-RPC code `-32602` with `data.code` `invalid_params`, the same message as its error
+text, and the refused members as `data.data` in the shape of a failed validation (`ValidationErrorData`). An
+`[HttpEndpoint]` refuses the same bodies with its problem response, without member names.
 
 ## `ErrorKind`
 
@@ -345,6 +354,9 @@ the `Internal` row.
 
 ### JSON-RPC error code
 
+The code of an MCP tool error and of a message `JsonRpcDispatcher` answers on a
+[custom transport](/docs/capabilities/transports/custom-transports); the operation wire answers with the
+[HTTP status code](#http-status-code) instead.
 From `Elarion.JsonRpc.AppErrorMapper.MapToCode(ErrorKind)`. Protocol-level kinds reuse the JSON-RPC 2.0 spec
 codes; the remaining application kinds use the reserved server range (`-32000` to `-32099`).
 `AppErrorMapper.ToRpcError(AppError)` wraps the code with the error's `Message` and `{ code, data }`.
@@ -364,7 +376,9 @@ codes; the remaining application kinds use the reserved server range (`-32000` t
 ### HTTP status code
 
 From `Elarion.AspNetCore.HttpAppErrorMapper.MapToStatusCode(ErrorKind)`, used by `ElarionHttpResults`
-when translating a failed `Result<T>` into an RFC 7807 ProblemDetails response.
+when translating a failed `Result<T>` into an RFC 9457 problem details response, on the
+[operation wire](/docs/capabilities/transports/operations#answers-and-error-codes) and on `[HttpEndpoint]` routes alike.
+The body carries the members `code`, `data` and `reference`.
 
 | `ErrorKind` | HTTP status |
 | --- | --- |
@@ -379,9 +393,9 @@ when translating a failed `Result<T>` into an RFC 7807 ProblemDetails response.
 | *(default)* | `500 Internal Server Error` |
 
 <Callout type="info">
-  The JSON-RPC table is the default applied when an operation is mapped onto the dispatcher (e.g.
-  `dispatcher.Map<TRequest, TResponse>("x")` or `dispatcher.MapDelegate<TRequest, TResponse>("x", fn)`).
-  Applications that need different codes supply their own mapping.
+  Both tables are the defaults applied to every operation mapped onto the dispatcher (e.g.
+  `dispatcher.Map<TRequest, TResponse>("x")` or `dispatcher.MapDelegate<TRequest, TResponse>("x", fn)`). An application
+  that needs other JSON-RPC codes registers its own `IAppErrorTranslator<RpcError>`.
 </Callout>
 
 <Cards>

@@ -24,28 +24,28 @@ public sealed class HandlerDispatcherTests {
     [Fact]
     public void TryGetRoute_RespectsTransportFlags() {
         var registry = new HandlerDispatcher()
-            .Map<Ping, Pong>("rpc.only", HandlerTransports.JsonRpc)
+            .Map<Ping, Pong>("rpc.only", HandlerTransports.Rpc)
             .Map<Ping, Pong>("mcp.only", HandlerTransports.Mcp)
             .Map<Ping, Pong>("both", HandlerTransports.All)
             .Freeze();
 
-        registry.TryGetRoute("rpc.only", HandlerTransports.JsonRpc, out _).Should().BeTrue();
+        registry.TryGetRoute("rpc.only", HandlerTransports.Rpc, out _).Should().BeTrue();
         registry.TryGetRoute("rpc.only", HandlerTransports.Mcp, out _).Should().BeFalse();
         registry.TryGetRoute("mcp.only", HandlerTransports.Mcp, out _).Should().BeTrue();
-        registry.TryGetRoute("mcp.only", HandlerTransports.JsonRpc, out _).Should().BeFalse();
-        registry.TryGetRoute("both", HandlerTransports.JsonRpc, out _).Should().BeTrue();
+        registry.TryGetRoute("mcp.only", HandlerTransports.Rpc, out _).Should().BeFalse();
+        registry.TryGetRoute("both", HandlerTransports.Rpc, out _).Should().BeTrue();
         registry.TryGetRoute("both", HandlerTransports.Mcp, out _).Should().BeTrue();
     }
 
     [Fact]
     public void RoutesFor_ReturnsOnlyTheFlaggedSubset() {
         var registry = new HandlerDispatcher()
-            .Map<Ping, Pong>("rpc.only", HandlerTransports.JsonRpc)
+            .Map<Ping, Pong>("rpc.only", HandlerTransports.Rpc)
             .Map<Ping, Pong>("mcp.only", HandlerTransports.Mcp)
             .Map<Ping, Pong>("both", HandlerTransports.All)
             .Freeze();
 
-        registry.RoutesFor(HandlerTransports.JsonRpc).Select(route => route.Name)
+        registry.RoutesFor(HandlerTransports.Rpc).Select(route => route.Name)
             .Should().BeEquivalentTo("rpc.only", "both");
         registry.RoutesFor(HandlerTransports.Mcp).Select(route => route.Name)
             .Should().BeEquivalentTo("mcp.only", "both");

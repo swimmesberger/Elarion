@@ -118,7 +118,7 @@ justification; every `[Idempotent]` should be able to say which row of this tabl
 Two things follow from annotating:
 
 - **The client must send the key — and reuse it across retries of the same submit.** The `Idempotency-Key`
-  header on HTTP, `params._meta` on JSON-RPC; minted when the user *intends* the action (form render, submit
+  header on the operation wire and HTTP, `_meta` in an MCP tool call; minted when the user *intends* the action (form render, submit
   click), not per attempt — a key regenerated on every retry deduplicates nothing. The framework cannot invent
   the key: only the client can distinguish "retry of the same submit" from "a second, deliberate, identical
   command". `[Idempotent]` enforces and advertises the contract (the OpenAPI transformer marks the operation);
@@ -167,20 +167,21 @@ Idempotency is a pipeline decorator over `IHandler<,>`, the one code path every 
 HTTP idempotency keys and the messaging **inbox pattern** are the *same* mechanism, differing only in where the
 key comes from. The key is captured at the boundary into the dispatch-scope rail (like the current user):
 
-- **HTTP** — the `Idempotency-Key` header (or legacy `X-Idempotency-Key`), via `app.UseElarionIdempotencyKey()`.
-- **JSON-RPC / MCP** — `params._meta["dev.wimmesberger.elarion/idempotencyKey"]` (a per-call key, batch-correct);
-  the HTTP header is accepted as single-call sugar **only for a single (non-batch) request**. The header applies
-  to the whole HTTP request, so it cannot key a batch's distinct operations — a JSON-RPC batch that carries an
-  `Idempotency-Key` header is rejected with `400` and a JSON-RPC `Invalid Request` (`-32600`) error; each batch
-  item must carry its own key at `params._meta` instead.
+- **Operation wire** — the `Idempotency-Key` header of the request. One request is one call, so the header keys
+  that call ([Operation wire › Idempotency](/docs/capabilities/transports/operations#idempotency)).
+- **HTTP** — the `Idempotency-Key` header (or legacy `X-Idempotency-Key`) on an `[HttpEndpoint]` route, via
+  `app.UseElarionIdempotencyKey()`.
+- **MCP** — `_meta["dev.wimmesberger.elarion/idempotencyKey"]` in the tool call's arguments (a per-call key, as MCP
+  sends several calls on one connection). `JsonRpcDispatcher` reads the same key at `params._meta` on a custom
+  transport.
 - **In-band** — a request implementing `IIdempotentRequest` carries its own key (AIP-155 style) — the natural
   source for event consumers.
 
 ## Generated TypeScript client
 
-The JSON-RPC schema export marks each `[Idempotent]` operation with `"idempotent": true`, and the generated
+The schema export marks each `[Idempotent]` operation with `"idempotent": true`, and the generated
 TypeScript client **attaches an idempotency key by default** to exactly those operations — a
-`crypto.randomUUID()` at `params._meta`, so a retry is deduplicated server-side. It only keys operations the
+`crypto.randomUUID()` in the `Idempotency-Key` header, so a retry is deduplicated server-side. It only keys operations the
 server actually honors (queries never get a key), and it is fully overridable:
 
 ```ts
@@ -240,7 +241,8 @@ builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
     .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
 
-// Capture the HTTP header into the request scope (after authentication).
+// Capture the HTTP header into the request scope for [HttpEndpoint] routes (after authentication). The operation
+// wire reads its Idempotency-Key header itself.
 app.UseElarionIdempotencyKey();
 ```
 

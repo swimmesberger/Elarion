@@ -1,20 +1,22 @@
 ---
 title: MCP server
-description: Expose your handlers as a Model Context Protocol (MCP) server, independent of the JSON-RPC HTTP endpoint.
+description: Expose your handlers as a Model Context Protocol (MCP) server, independent of the operation wire.
 ---
 
 `Elarion.AspNetCore.Mcp` exposes the `[Handler]` operations you already write as tools on an
 [MCP](https://modelcontextprotocol.io) server, over Streamable HTTP. It is the only Elarion package that
-references the `ModelContextProtocol` SDK, so plain JSON-RPC hosts never pull it in.
+references the `ModelContextProtocol` SDK, so a host without MCP never pulls it in. MCP speaks JSON-RPC 2.0 on one
+URL, so MCP is where Elarion still uses JSON-RPC
+([What remains of JSON-RPC](/docs/capabilities/transports/operations#what-remains-of-json-rpc)).
 
-MCP is a peer of the JSON-RPC and HTTP endpoints, but it is **not a separate stack**. JSON-RPC and MCP
-are both thin **adapters over one transport-neutral bus** — the `HandlerDispatcher` (in
+MCP is a peer of the [operation wire](/docs/capabilities/transports/operations) and the HTTP endpoints, but it is
+**not a separate stack**. The operation wire and MCP are both thin **adapters over one transport-neutral bus** — the `HandlerDispatcher` (in
 `Elarion.Abstractions`) that maps an operation name to a handler and invokes it through the full
 decorator pipeline. `McpDispatcher` (in `Elarion.JsonRpc.Mcp`) is the **MCP adapter**: it serves only
 the operations whose `[Handler(Transports = ...)]` flag includes `HandlerTransports.Mcp`, surfacing each
 as a tool. A handler therefore declares its operation **once** and chooses which surfaces expose it —
-JSON-RPC only, MCP only, or **both** (the default) — and the generator builds a single registry both
-adapters resolve. You never have to mount (or even register) the public JSON-RPC endpoint to use MCP.
+the operation wire only, MCP only, or **both** (the default) — and the generator builds a single registry both
+adapters resolve. You never have to map the operation wire to use MCP.
 
 ## Package reference
 
@@ -40,7 +42,7 @@ var app = builder.Build();
 app.UseAuthentication();
 app.UseElarion();
 app.UseAuthorization();
-app.MapElarion();   // /mcp among the other routes; /rpc only when a module has a JSON-RPC operation
+app.MapElarion();   // /mcp among the other routes; /rpc/{operation} only when a module has an operation on the wire
 app.Run();
 ```
 
@@ -50,8 +52,8 @@ operations of enabled modules. A module disabled with `Modules:{Name}:Enabled = 
 there is no assembly scanning at runtime.
 
 <Callout type="info">
-  MCP and JSON-RPC are two adapters over **one** `HandlerDispatcher` registry, each filtered by the
-  `Transports` flag — not two separate dispatcher instances. A host whose modules have no JSON-RPC operation serves
+  MCP and the operation wire are two adapters over **one** `HandlerDispatcher` registry, each filtered by the
+  `Transports` flag — not two separate dispatcher instances. A host whose modules have no operation on the wire serves
   MCP without `/rpc` at all.
 </Callout>
 
@@ -81,32 +83,33 @@ The generator records the .NET property name; the JSON name is resolved at start
 
 Tool **input schemas** also carry the request DTO's DataAnnotations constraints (`[Range]`, the length
 attributes, `[RegularExpression]`, `[EmailAddress]`, `[Url]`, `[Base64String]`) as JSON Schema keywords —
-they share the JSON-RPC schema builder, so an agent sees the same shape contract the server enforces. See
+they share the schema builder of `rpc-schema.json`, so an agent sees the same shape contract the server enforces. See
 [Validation](/docs/concepts/validation).
 
 ## Choosing which transports expose a handler
 
 A handler declares its operation once with `[Handler]` (the name is optional — see
-[name inference](/docs/capabilities/transports/json-rpc#the-operation-name-is-optional)) and selects its
-adapter surfaces with the `HandlerTransports` flags (`JsonRpc`, `Mcp`, `Connection`, or `All`). The default
-is `All` — JSON-RPC, MCP, and bidirectional connection adapters:
+[name inference](/docs/capabilities/transports/operations#the-operation-name-is-optional)) and selects its
+adapter surfaces with the `HandlerTransports` flags (`Rpc`, `Mcp`, `Connection`, or `All`). The default
+is `All` — the operation wire, MCP, and bidirectional connection adapters:
 
 ```csharp
 using Elarion.Abstractions;
 
-[Handler("clients.create")]                                       // both (default)
+[Handler("clients.create")]                                    // both (default)
 public sealed class CreateClient : IHandler<...> { ... }
 
-[Handler("clients.list", Transports = HandlerTransports.JsonRpc)] // JSON-RPC only — absent from MCP
+[Handler("clients.list", Transports = HandlerTransports.Rpc)]  // operation wire only — absent from MCP
 public sealed class ListClients : IHandler<...> { ... }
 
-[Handler("ai.summarize", Transports = HandlerTransports.Mcp)]     // MCP only — absent from /rpc and the schema
+[Handler("ai.summarize", Transports = HandlerTransports.Mcp)]  // MCP only — absent from /rpc and the schema
 public sealed class Summarize : IHandler<...> { ... }
 ```
 
 Both adapters resolve the **same** `HandlerDispatcher` registry, filtered by each operation's transport
 flag: the MCP adapter serves only MCP-flagged operations, so an MCP-only handler is genuinely absent
-from `/rpc` and the exported JSON-RPC schema, and a JSON-RPC-only handler is never surfaced as a tool.
+from `/rpc` and the exported `rpc-schema.json` (a call answers `404` `operation.not_found`), and an operation on the
+wire only is never surfaced as a tool.
 
 REST is a separate opt-in via `[HttpEndpoint]`, since it needs route, verb, and parameter binding that don't
 fit a flags enum. A handler can be on all three attribute-selected transports at once — see [HTTP endpoints](/docs/capabilities/transports/http-endpoints).
@@ -145,9 +148,12 @@ app.MapElarion().RequireAuthorization();
 
 Each tool call runs through the MCP adapter onto the shared `HandlerDispatcher`, in its own service scope
 (so scoped services such as a pooled `DbContext` are managed correctly) — the same handler and decorator
-pipeline a JSON-RPC request invokes, just entered through the MCP adapter instead of the JSON-RPC one. A
+pipeline an operation on the wire invokes, just entered through the MCP adapter instead. A
 successful handler result is returned as JSON text; a failure maps to an MCP error, preserving the
-JSON-RPC error code and data as structured content when `IncludeErrorDetails` is enabled. An exception answers with
+JSON-RPC error code (from `AppErrorMapper`, see
+[`ErrorKind` mappings](/docs/reference/result-and-errors#errorkind-mappings)) and data as structured content when
+`IncludeErrorDetails` is enabled. The idempotency key of an `[Idempotent]` tool travels in `params._meta`, as MCP
+carries it. An exception answers with
 the configured [unexpected-error](/docs/concepts/results-and-errors#unexpected-errors) message as the tool text and
 `{ "code": "internal", "reference": "…" }` as structured content — the structured content is part of the error
 details, so with `IncludeErrorDetails = false` the tool result carries the message alone.

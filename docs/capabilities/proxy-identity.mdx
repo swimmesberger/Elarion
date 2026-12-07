@@ -199,7 +199,7 @@ little else:
 | oauth2-proxy | `401` with `Accept: application/json` | Redirect to the provider: a CORS failure |
 
 A browser's `EventSource` sends neither header, so a live-update stream fails without a reason. Elarion's browser
-side handles both: `createSessionRenewal()` from `@swimmesberger/elarion-pwa` marks the JSON-RPC calls, probes a
+side handles both: `createSessionRenewal()` from `@swimmesberger/elarion-pwa` marks the operation calls, probes a
 failing event stream, and answers an expired session with one reload that lets the proxy renew it — see
 [Renewing an expired proxy session](/docs/capabilities/pwa#renewing-an-expired-proxy-session).
 

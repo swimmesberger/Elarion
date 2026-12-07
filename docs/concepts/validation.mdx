@@ -4,7 +4,7 @@ description: Two-tier request validation — DataAnnotations on the request DTO 
 ---
 
 Validation in Elarion is **two-tier**, and the dividing line is not "simple vs. complex" but **what a
-wire contract can express**. JSON Schema — and therefore the JSON-RPC schema, the OpenAPI document,
+wire contract can express**. JSON Schema — and therefore the exported operation schema, the OpenAPI document,
 MCP tool schemas, and the Zod client generated from them — can carry exactly one category of rule:
 static, single-property shape constraints (lengths, ranges, patterns, formats, requiredness).
 Everything else is server-side by nature.
@@ -286,14 +286,15 @@ match the property names the client actually sent: `"address.street"`, with coll
 preserved as `"deliveries[1].street"`. The empty-string key carries messages not specific to a single
 field.
 
-Over HTTP the mapper surfaces them as the standard RFC 7807 `errors` extension (the
-`HttpValidationProblemDetails` shape):
+On the operation wire and over HTTP the mapper surfaces them as the standard RFC 9457 `errors` member (the
+`HttpValidationProblemDetails` shape), with the stable code `validation`:
 
 ```json
 {
   "title": "One or more validation errors occurred.",
   "status": 400,
   "detail": "Name is required",
+  "code": "validation",
   "errors": {
     "name": ["The Name field is required."],
     "deliveries[1].street": ["The Street field is required."]
@@ -301,26 +302,7 @@ Over HTTP the mapper surfaces them as the standard RFC 7807 `errors` extension (
 }
 ```
 
-Over JSON-RPC the same structure rides in `error.data.data` under the stable code `validation` (numeric code `-32602`, the spec's "Invalid params"):
-
-```json
-{
-  "error": {
-    "code": -32602,
-    "message": "The Name field is required.",
-    "data": {
-      "code": "validation",
-      "data": {
-        "errors": ["The Name field is required.", "The Street field is required."],
-        "fieldErrors": {
-          "name": ["The Name field is required."],
-          "deliveries[1].street": ["The Street field is required."]
-        }
-      }
-    }
-  }
-}
-```
+An MCP tool error carries the same structure as its `data` (`errors` and `fieldErrors`) under the code `validation`.
 
 Because a client-side Zod pre-flight failure and a server 400 key violations by the same wire paths, a
 form binds either one to the same input field: the generated client's `RpcParamsValidationError` exposes
@@ -335,7 +317,7 @@ same declaration:
 | Surface | How the constraint gets there |
 | --- | --- |
 | Runtime enforcement | The generated per-module resolver + the auto-attached `ValidationDecorator`. |
-| [JSON-RPC schema](/docs/capabilities/transports/schema-generation) & [MCP tools](/docs/capabilities/transports/mcp) | `JsonRpcSchemaExporter` injects the JSON Schema keywords and explicit messages (`x-elarion-error-messages`); MCP tool input schemas share the same builder. |
+| [Operation schema](/docs/capabilities/transports/schema-generation) & [MCP tools](/docs/capabilities/transports/mcp) | `JsonRpcSchemaExporter` injects the JSON Schema keywords and explicit messages (`x-elarion-error-messages`); MCP tool input schemas share the same builder. |
 | [OpenAPI document](/docs/capabilities/transports/openapi) | `Microsoft.AspNetCore.OpenApi` maps DataAnnotations natively (reflection-off); `Elarion.AspNetCore.OpenApi` adds `format: "email"` parity. |
 | [Generated Zod client](/docs/capabilities/transports/typescript-client) | The Zod emitter maps the keywords (`.min()`, `.max()`, `.regex()`, `.gte()`, `.email()`, …) with their explicit messages, and the client pre-validates params before the wire. |
 

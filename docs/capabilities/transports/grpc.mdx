@@ -184,7 +184,7 @@ backpressure, and post-response failures are represented. Use unary/batched comm
   framework. Only this composition package calls `GetHttpContext()`.
 - `Elarion` core and `Elarion.Abstractions` do not reference gRPC.
 - No `HandlerTransports` value is added: gRPC overrides are typed and application-owned, rather than
-  entries in the name-routed JSON-RPC/MCP bus.
+  entries in the name-routed bus of the operation wire and MCP.
 - Authentication stays host-owned. `IGrpcPrincipalFactory` is deliberately only the synchronous capture
   seam for a principal the host has already authenticated. The ASP.NET convention supplies it from
   `HttpContext.User`; custom hosts configure it once rather than per method.

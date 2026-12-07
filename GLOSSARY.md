@@ -199,9 +199,15 @@ depend on a protocol package, never the reverse.
 _Avoid_: integration package, web package
 
 **Transport**:
-A projection of handlers onto a wire: HTTP, JSON-RPC, MCP or gRPC. Transports are parallel and optional, and
-none of them carries business behavior.
+A projection of handlers onto a wire: the operation wire, an `[HttpEndpoint]` route, MCP or gRPC. Transports are
+parallel and optional, and none of them carries business behavior.
 _Avoid_: API, protocol (which names the format alone), channel
+
+**Operation wire**:
+The transport that serves each operation of a host at its own URL, `POST {prefix}/{operation}` with the request as a
+JSON body and `QUERY` beside it for a query, answering with an HTTP status and problem details (ADR-0161). Mapped by
+`MapElarionOperations`, at `/rpc` by default; `HandlerTransports.Rpc` names it.
+_Avoid_: JSON-RPC endpoint (removed; JSON-RPC is MCP's format), RPC endpoint, `/rpc` (which is only its default prefix)
 
 **Host tier**:
 One of the two persistence stacks a host chooses between: the EF tier, or the EF-free NativeAOT SQL tier. The
@@ -232,7 +238,9 @@ assembly declares, without scanning its symbols.
 _Avoid_: registry, catalog (which names a runtime list), index
 
 **Schema**:
-`rpc-schema.json`, exported from the handlers; the single input of the generated TypeScript client.
+`rpc-schema.json`, exported from the handlers; the single input of the generated TypeScript client. It names the
+operation wire's prefix and each operation's module, and can be exported for one module, whose client it then is
+(ADR-0162).
 _Avoid_: OpenAPI document (a different artefact), contract file, IDL
 
 **Module JSON context**:

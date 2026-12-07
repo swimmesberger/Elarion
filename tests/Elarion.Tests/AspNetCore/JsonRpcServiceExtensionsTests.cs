@@ -23,7 +23,6 @@ public sealed class JsonRpcServiceExtensionsTests {
         services.AddSingleton(dispatcher);
 
         services.AddElarionJsonRpcDispatcher();
-        services.AddElarionJsonRpc();
 
         using var provider = services.BuildServiceProvider();
 

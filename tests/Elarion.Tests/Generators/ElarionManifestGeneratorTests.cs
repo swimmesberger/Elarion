@@ -96,7 +96,7 @@ public sealed class ElarionManifestGeneratorTests {
 
             namespace Sample.Manifest;
 
-            [Handler("manifest.get", Transports = HandlerTransports.JsonRpc)]
+            [Handler("manifest.get", Transports = HandlerTransports.Rpc)]
             [McpHandler(ToolName = "manifest_get")]
             public sealed class GetManifest : IHandler<GetManifest.Query, Result<GetManifest.Response>> {
                 public sealed record Query;

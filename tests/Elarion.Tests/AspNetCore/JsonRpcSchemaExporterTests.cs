@@ -53,7 +53,7 @@ public sealed class JsonRpcSchemaExporterTests {
         var act = () => JsonRpcSchemaExporter.Generate(dispatcher, options);
 
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*no registered methods*");
+            .WithMessage("*no operation on the operation wire*");
     }
 
     private sealed record UploadCommand {

@@ -167,16 +167,16 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
         else if (!SymbolEqualityComparer.Default.Equals(field.Type, request))
             problem = Invalid($"its type '{field.Type.ToDisplayString(fmt)}' is not the handler's request type "
                               + $"'{request.ToDisplayString(fmt)}'");
-        else if (!IsOnJsonRpc(handler))
+        else if (!IsOnRpc(handler))
             problem = DiagnosticInfo.Create(PresetWithoutMethod, location, fieldDisplay, handler.ToDisplayString(fmt));
 
         return new PresetField(handler.ToDisplayString(fmt), fieldDisplay, name, location, problem);
     }
 
-    private static bool IsOnJsonRpc(INamedTypeSymbol handler) {
+    private static bool IsOnRpc(INamedTypeSymbol handler) {
         foreach (var attribute in handler.GetAttributes())
             if (attribute.AttributeClass?.ToDisplayString() == RpcMethodEmission.HandlerAttributeMetadataName)
-                return RpcMethodEmission.ReadTransports(attribute).OnJsonRpc;
+                return RpcMethodEmission.ReadTransports(attribute).OnRpc;
 
         return false;
     }

@@ -2,7 +2,7 @@
 name: elarion
 description: >-
   Build application features on the Elarion .NET framework the intended way: business logic in
-  [Handler] classes inside modules, REST/JSON-RPC/MCP exposed via attributes, wiring emitted by
+  [Handler] classes inside modules, operations/REST/MCP exposed via attributes, wiring emitted by
   source generators. Use this skill whenever the solution references Elarion packages (Elarion,
   Elarion.Abstractions, Elarion.AspNetCore, Elarion.EntityFrameworkCore, @swimmesberger/elarion-*)
   and you are adding or changing features, endpoints, handlers, entities, events, scheduled jobs,
@@ -14,7 +14,7 @@ description: >-
 # Building on Elarion
 
 Elarion is a modular .NET application framework: vertical feature modules, handler-based CQRS,
-`Result<T>` error flow, source-generated wiring, and three parallel transports (JSON-RPC, REST, MCP)
+`Result<T>` error flow, source-generated wiring, and three parallel transports (the operation wire, REST, MCP)
 projected from the same handler. Two things follow for you:
 
 1. **Don't write Elarion code from memory.** The API is newer than your training data and changes
@@ -53,12 +53,12 @@ namespace MyApp.Application.Modules.Clients;
 public static partial class ClientsModule { }
 ```
 
-A handler is the unit of work. One class serves JSON-RPC, MCP, and (opt-in) REST:
+A handler is the unit of work. One class serves the operation wire, MCP, and (opt-in) REST:
 
 ```csharp
 namespace MyApp.Application.Modules.Clients.Handlers;
 
-[Handler("clients.get")]            // JSON-RPC method + MCP tool (name optional: {module}.{operation})
+[Handler("clients.get")]            // operation (QUERY|POST /rpc/clients.get) + MCP tool (name optional: {module}.{operation})
 [HttpEndpoint("clients/{id}")]      // REST opt-in: GET inferred from IQuery, ICommand → POST
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
@@ -123,11 +123,11 @@ var app = builder.Build();
 app.UseAuthentication();
 app.UseElarion();                                   // the current user, after authentication
 app.UseAuthorization();
-app.MapElarion().RequireAuthorization();            // every Elarion route: [HttpEndpoint], /rpc, /session, MCP, OpenAPI
+app.MapElarion().RequireAuthorization();            // every Elarion route: [HttpEndpoint], /rpc/{operation}, /session, MCP, OpenAPI
 ```
 
 Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionOutbox`, the
-PostgreSQL idempotency/auditing/actor-snapshot stores, JSON-RPC or MCP registrations: referencing the package is
+PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
 the registration, and a composed module that uses a capability whose package is missing refuses the host at start
 with one line per gap (`The host cannot start:` …). Options with a first-registration-wins shape (the outbox, the
 idempotency purge, audit retention) are set by calling that method *before* `AddElarion`. `MapElarion()` returns
@@ -366,7 +366,7 @@ book per viewer: register a live source, `AddElarionCardDavLiveSource<TQuery, TB
 Don't hand-roll Web Push either — `Elarion.WebPush` owns notifying users whose app is **closed** (ADR-0076):
 `AddElarionSqlWebPush(o => o.Subject = "mailto:…")` (`Elarion.WebPush.Sql`, on the SQL session; its tables come
 from its migration stream, so nothing goes on the context), three `[Handler]`s delegating to `WebPushSubscriptionService` (subscribe, unsubscribe, public key — so your
-pipeline applies) that `app.MapElarionWebPush()` binds over HTTP (or call them from JSON-RPC), plus `AddElarionSettingsDataProtection()`
+pipeline applies) that `app.MapElarionWebPush()` binds over HTTP (or call them as operations), plus `AddElarionSettingsDataProtection()`
 (the VAPID private key is protected at rest),
 then `IWebPushSender.SendToUsersAsync(userIds, new WebPushMessage { Title, Body, Url, Tag }, ct)` from the
 consumer/job that owns the trigger — dead subscriptions are cleaned up for you. Browser side:
@@ -381,7 +381,7 @@ personal data, `network-first` for an SPA shell), `registerServiceWorker('/sw.js
 load, and `createUpdateWatcher({ currentVersion })` wired to the router's resolved navigations — it reloads into a new
 deploy only on a path change with no dialog open or field focused, never on a foreground return. Behind an
 authenticating proxy (Cloudflare Access, IAP, oauth2-proxy) pass `createSessionRenewal()`'s `fetch` to the generated
-JSON-RPC client and its `eventSource` to the generated events client: an expired proxy session then renews with one
+operation client and its `eventSource` to the generated events client: an expired proxy session then renews with one
 reload instead of failing as a CORS error — don't hand-roll an `X-Requested-With`/reload-on-401 wrapper.
 
 ## Rules that don't change
@@ -393,7 +393,7 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   shared kind-default codes go once on the assembly or `[AppModule]` class, and a failure a decorator adds goes on
   the decorator.
 - **Validation is two-tier.** Standard `System.ComponentModel.DataAnnotations` on the request DTO
-  (enforced at runtime *and* exported to OpenAPI/JSON-RPC/Zod schemas). Cross-field, async, or DB
+  (enforced at runtime *and* exported to OpenAPI, the operation schema and Zod). Cross-field, async, or DB
   checks belong in the handler, inside its transaction. No FluentValidation, no pre-handler async
   validator — on .NET 11 that includes `AsyncValidationAttribute` and `IAsyncValidatableObject`: they run in
   Elarion's validation decorator, before the transaction, so a uniqueness or existence check there is a race
@@ -549,7 +549,19 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   that needs a `[JsonSerializable]` context entry, not a reason to enable reflection.
 - **Frontend calls the generated client.** `rpc-schema.json` (exported at build) →
   `@swimmesberger/elarion-jsonrpc-client-generator` → typed client with Zod validation. Don't
-  hand-write fetch wrappers for RPC methods.
+  hand-write fetch wrappers for operations.
+- **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`HandlerTransports.Rpc`) has its own
+  URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served
+  under `QUERY` as well as `POST`, never `GET`. The body is the request DTO with `Content-Type: application/json` (else
+  `415`); the answer is `200` with the response DTO, `204` without a value, or problem details with `code`, `data` and
+  `reference` and the status of the error kind (`operation.not_found` 404, `request.method_not_allowed` 405,
+  `request.unsupported_media_type` 415 when no handler ran). An `[Idempotent]` call's key is the `Idempotency-Key`
+  header. There is no `POST /rpc` envelope, no batch, no `$batch`, no `params._meta`, no `MapElarionJsonRpc`/
+  `AddElarionJsonRpc`/`JsonRpcOptions`, and no numeric error code: send independent calls in parallel. `MapElarion()`
+  maps the operations at `/rpc`; to move them or add a rate limit, call `app.MapElarionOperations("/api")` (it returns
+  the route group) before `MapElarion()`. The generated client's `RpcError` has `status`, `kind`, `code`, `data`,
+  `reference` and `isNotFound`/`isConflict`/`isValidation`/… getters — branch on `code` or a getter, never on a
+  number. JSON-RPC remains only as MCP's format and `JsonRpcDispatcher` for a custom transport.
 
 ## Research the current API — don't guess
 
@@ -577,7 +589,7 @@ High-value pages (paths under `/docs/`, same layout in the repo's `docs/`):
 | Host wiring, first feature | `getting-started/quickstart`, `getting-started/project-structure` |
 | Handlers, pipeline, services | `concepts/handlers`, `concepts/decorator-pipelines`, `concepts/services` |
 | Modules, hooks, gating | `concepts/modules`, `capabilities/hosting` |
-| REST / JSON-RPC / MCP / OpenAPI | `capabilities/transports/` |
+| REST / operations / MCP / OpenAPI | `capabilities/transports/` (the operation wire: `capabilities/transports/operations`) |
 | Validation / authorization | `concepts/validation`, `concepts/authorization`, `concepts/resource-authorization` |
 | EF, transactions, pagination, rules in queries | `capabilities/entity-framework`, `concepts/persistence-and-transactions`, `capabilities/pagination`, `concepts/rules` |
 | SQL tier (AOT row mapping, rows by key, the drift check, records from the schema) | `capabilities/sql-mapping` |

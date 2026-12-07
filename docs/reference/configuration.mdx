@@ -123,14 +123,15 @@ implementation.
 `IBackendFeatureFlagEvaluator` and takes its flag values from whatever OpenFeature provider the
 host registers separately (`services.AddOpenFeature(b => b.AddProvider(...))` — LaunchDarkly, ConfigCat, flagd,
 Flagsmith, …), not from an Elarion-owned config section. It maps the explicit `FeatureEvaluationContext` into the OpenFeature
-`EvaluationContext` off-HTTP (targeting key plus the user id / groups / tenant), so per-user targeting works under
-JSON-RPC, MCP, and HTTP alike. Configure the provider per its own documentation.
+`EvaluationContext` off-HTTP (targeting key plus the user id / groups / tenant), so per-user targeting works on
+the operation wire, MCP, and HTTP alike. Configure the provider per its own documentation.
 
 See [Feature flags](/docs/capabilities/feature-flags).
 
-## JSON-RPC schema generation (MSBuild)
+## Operation schema generation (MSBuild)
 
-Properties read by `Elarion.AspNetCore.SchemaGeneration` during build:
+Properties read by `Elarion.AspNetCore.SchemaGeneration` during build. They keep their historical `ElarionJsonRpc`
+names; the schema describes the operation wire:
 
 | Property | Default | Purpose |
 | --- | --- | --- |
@@ -141,7 +142,7 @@ Properties read by `Elarion.AspNetCore.SchemaGeneration` during build:
 | `ElarionJsonRpcSchemaFileName` | `rpc-schema.json` | Output file name. |
 | `ElarionJsonRpcSchemaEnvironment` | `Development` | Environment used while loading the app. |
 | `ElarionJsonRpcSchemaApplicationArguments` | empty | Args passed to the app entry point. |
-| `ElarionJsonRpcSchemaGenerationOptions` | empty | Extra tool arguments. |
+| `ElarionJsonRpcSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` to export one module's operations and vocabulary. |
 
 See [Schema generation](/docs/capabilities/transports/schema-generation).
 
@@ -431,8 +432,8 @@ See [Serialization](/docs/capabilities/serialization).
 
 ## Unexpected errors (options, not config)
 
-`ConfigureElarionUnexpectedErrors(o => …)` (from `Elarion.Abstractions`) sets the answer JSON-RPC, MCP and generated
-`[HttpEndpoint]` routes give for an exception that escaped the handler pipeline. Calls accumulate; a later call
+`ConfigureElarionUnexpectedErrors(o => …)` (from `Elarion.Abstractions`) sets the answer the operation wire, MCP and
+generated `[HttpEndpoint]` routes give for an exception that escaped the handler pipeline. Calls accumulate; a later call
 overrides only the hooks it sets. Both hooks receive an `UnexpectedErrorContext` (`Exception`, `Transport`,
 `Operation`, the call's scoped `Services`); a hook that throws falls back to the default.
 
@@ -440,7 +441,7 @@ overrides only the hooks it sets. Both hooks receive an `UnexpectedErrorContext`
 | --- | --- |
 | `Message` | `"Internal error"` (`UnexpectedErrorOptions.DefaultMessage`) |
 | `Reference` | the current trace id (`Activity.Current.TraceId`), or a fresh id when no trace is active; return `null` to send none |
-| `LeaveToHost` | answer every exception. Generated HTTP routes only: `true` lets the exception reach the host's exception handling (the developer exception page, an `IExceptionHandler`); JSON-RPC and MCP always answer |
+| `LeaveToHost` | answer every exception. Generated HTTP routes and the operation wire only: `true` lets the exception reach the host's exception handling (the developer exception page, an `IExceptionHandler`); MCP and `JsonRpcDispatcher` always answer |
 
 ```csharp
 builder.Services.ConfigureElarionUnexpectedErrors(o =>

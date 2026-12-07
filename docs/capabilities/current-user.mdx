@@ -81,18 +81,17 @@ DAV host of the CalDAV and CardDAV packages does this for its group.
 
 ## Works across every transport
 
-`ICurrentUser` resolves identically under plain HTTP endpoints, JSON-RPC (single and batch), and MCP —
-no extra wiring. This matters because the JSON-RPC and MCP dispatchers run each call in a **fresh DI
-child scope** for isolation, and a child scope does not inherit the request scope's scoped instances. So
-the snapshot the request middleware initialized is not the one a JSON-RPC/MCP handler would otherwise
-resolve.
+`ICurrentUser` resolves identically under plain HTTP endpoints, the operation wire, and MCP — no extra
+wiring. `[HttpEndpoint]` handlers and [operations](/docs/capabilities/transports/operations) run in the request
+scope and read the snapshot the middleware seeds. MCP runs each call in a **fresh DI child scope**, rooted at the
+session or app root, and a child scope does not inherit the request scope's scoped instances, so the snapshot the
+request middleware initialized is not the one an MCP handler would otherwise resolve.
 
 Elarion bridges that gap explicitly (no `IHttpContextAccessor`, no `AsyncLocal`) with one uniform path:
-each transport captures the authenticated principal at its boundary into a `DispatchScopeContext`, and a
-single initializer seeds the per-call snapshot from it. JSON-RPC captures `HttpContext.User`; MCP captures
-the per-message `RequestContext.User` (its per-call scope is rooted at the session/app root, so it can't
-reach the HTTP request scope anyway). HTTP `[HttpEndpoint]` handlers run in the request scope and read the
-snapshot the middleware seeds — the same `Initialize(principal)` operation. The snapshot **materializes
+a transport that opens a scope of its own captures the authenticated principal at its boundary into a
+`DispatchScopeContext`, and a single initializer seeds the per-call snapshot from it. MCP captures the per-message
+`RequestContext.User`; a [custom transport](/docs/capabilities/transports/custom-transports) captures its own. The
+middleware's seeding is the same `Initialize(principal)` operation. The snapshot **materializes
 claims lazily**, so seeding it per call costs nothing until a handler reads a claim, and each snapshot
 parses at most once — no duplicate work. Authorization rides the same path, since the authorizer reads
 `ICurrentUser`.

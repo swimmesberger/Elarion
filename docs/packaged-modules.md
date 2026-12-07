@@ -501,7 +501,7 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | A build error for a required module the host does not compose | shipped: dependencies are derived from injected types, `ELMOD012` ([ADR-0140](decisions/0140-the-module-model.md)) |
 | Permissions, flags, settings, constants and presets declared per module | shipped |
 | Contribution kit, typed vocabulary, `when` clauses, static capabilities | shipped (ADR-0032) |
-| A schema and a client of one module's operations | partial: one schema per host; a host that composes one module comes close, but the export has no module filter |
+| A schema and a client of one module's operations | shipped: the export takes `--module`, and the client generated from that schema is the module's; two modules with one operation name are `ELMOD019` ([ADR-0162](decisions/0162-an-operation-belongs-to-one-module.md), [spec 0034](../specs/0034-operation-wire.md)) |
 | Packaged UI modules discovered from dependencies, with their Tailwind sources | not built |
 | A route factory convention | not built |
 | Headless state and hooks for framework contracts | shipped: `@swimmesberger/elarion-ui-headless` ([ADR-0112](decisions/0112-elarion-ships-ui-components.md), [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md), [spec 0021](../specs/0021-ui-packages.md)) |
@@ -528,7 +528,10 @@ short stack.
    and the port. (The host build error for a required module that is not composed shipped with
    [ADR-0140](decisions/0140-the-module-model.md).) Built: [ADR-0153](decisions/0153-required-ports-and-extension-points.md), [spec 0026](../specs/0026-required-ports-and-extension-points.md).
 5. **Elarion: a schema export filtered to one module**, the client generator's output per module (operations and
-   vocabulary), and operation names prefixed by module, with a diagnostic when two modules collide.
+   vocabulary), and operation names prefixed by module, with a diagnostic when two modules collide. Built:
+   [ADR-0162](decisions/0162-an-operation-belongs-to-one-module.md), [spec 0034](../specs/0034-operation-wire.md).
+   The inferred names already carry the module's prefix and explicit names are kept, since a name is now a URL;
+   the collision is the error `ELMOD019`.
 6. **Elarion npm: the UI packages** ([ADR-0112](decisions/0112-elarion-ships-ui-components.md)), sample-first:
    the headless list and command state with its hooks and the shell contract, then `theme.css` and the
    primitives, then the data table, then the command form and the dialogs. Every application benefits from this

@@ -62,7 +62,7 @@ The bootstrap handler is framework-shipped (you don't own its class), so it is e
 The composition does it for every host:
 
 - `builder.AddElarion(…)` registers the handler and the deployment manifest (`AddElarionSession`), and maps the
-  operation onto the one handler dispatcher it builds, so JSON-RPC and MCP serve it.
+  operation onto the one handler dispatcher it builds, so the operation wire and MCP serve it.
 - `app.MapElarion()` maps `GET /session`, a concrete, framework-authored endpoint (AOT/trim-safe; see ADR-0031),
   anonymous even when the host requires authorization on the group.
 

@@ -163,7 +163,7 @@ function PipelineSection() {
             title="Cross-cutting concerns, cut once."
             lead={
               <>
-                Every request — JSON-RPC, REST, MCP, a scheduled job, an event — runs the same
+                Every request — an operation, REST, MCP, a scheduled job, an event — runs the same
                 decorator pipeline around your handler.
               </>
             }

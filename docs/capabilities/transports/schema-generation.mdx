@@ -3,9 +3,30 @@ title: Schema generation
 description: Export rpc-schema.json automatically during dotnet build with the Elarion.AspNetCore.SchemaGeneration MSBuild package.
 ---
 
-`rpc-schema.json` is the contract that drives the [TypeScript client](/docs/capabilities/transports/typescript-client).
-You can export it in code with `JsonRpcSchemaExporter`, or — more conveniently — have it written
-automatically during `dotnet build`.
+`rpc-schema.json` is the contract of the [operation wire](/docs/capabilities/transports/operations) that drives the
+[TypeScript client](/docs/capabilities/transports/typescript-client). You can export it in code with
+`JsonRpcSchemaExporter`, or — more conveniently — have it written automatically during `dotnet build`. The names
+`JsonRpcSchemaExporter` and `ElarionJsonRpc*` are historical; the schema's `title` is `Elarion operation schema`.
+
+At the top, the schema says where the operations are and, for a schema of one module, which module it holds:
+
+```json
+{
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "Invoicing",
+  "methods": {
+    "invoices.create": { "module": "Invoicing", "params": { "…": "…" }, "result": { "…": "…" } }
+  }
+}
+```
+
+- `prefix` is the path the host mapped the operations at (`MapElarionOperations`, or `/rpc` through `MapElarion()`).
+  The generated client takes it as its default URL (`rpcPrefix`); its `url` option overrides it. Exported in code
+  without `JsonRpcSchemaExportOptions.Prefix`, the member is omitted and the client assumes `/rpc`.
+- `module` on a method names the [module](/docs/concepts/modules) that declares the operation; a handler under no
+  module has none.
+- `module` at the top is written only for a [schema of one module](#one-modules-schema).
 
 Beyond each operation's request/response shapes, the exported schema carries `[Description]` texts, the
 `idempotent` flag for [`[Idempotent]`](/docs/concepts/idempotency) operations, and the request DTOs'
@@ -138,8 +159,8 @@ public sealed record Command(
 ```
 
 A nullable member that System.Text.Json itself requires — a constructor parameter without a default, a `required`
-or `[JsonRequired]` member — then stays required: leaving it out fails with invalid params (`-32602`, or 400 over
-HTTP) before the handler runs, and an explicit `null` still clears. A member with a default (`= null`, or a plain
+or `[JsonRequired]` member — then stays required: leaving it out fails with a validation error (`400` on the
+operation wire and over HTTP, invalid params `-32602` over MCP) before the handler runs, and an explicit `null` still clears. A member with a default (`= null`, or a plain
 `init` property) stays optional. The schema lists the member in `required` with a type that admits `null`, so MCP
 clients see it and the generated client types it `T | null` (Zod `.nullable()`): a current client must pass it.
 Requests without the marker keep the rule above.
@@ -162,9 +183,36 @@ Add the schema generation package as private build tooling in the host project:
 ```
 
 The package imports MSBuild targets that run after the host compiles. The target launches the built
-application, captures the host immediately after `builder.Build()`, resolves the registered
-`JsonRpcDispatcher`, and writes the schema using the dispatcher's runtime serializer options.
-**Application code after `builder.Build()` does not run** during generation.
+application and runs its entry point until the host has started, inert: the server is a no-op that listens on no
+port, the lifetime waits for nothing, and no hosted service runs except the web host's own, which builds the request
+pipeline. It then resolves the registered `HandlerDispatcher`, reads the prefix from the routes of the operations'
+endpoints, and writes the schema with the application's canonical serializer options.
+
+**Application code between `builder.Build()` and `app.Run()` runs** during generation, because the mapping calls
+that decide the prefix live there. Work that needs infrastructure (a database, a broker, a remote API) belongs in a
+hosted service, which the export does not start, or behind
+[`JsonRpcSchemaGeneration.IsRunning`](#guarding-startup-work).
+
+## One module's schema
+
+`--module <name>` exports the schema of one module: its operations, its entry in the capability modules with its
+exposed feature flags, its permissions, the roles its handlers require, its constants, and `"module"` at the top
+([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
+The client-event topics carry no module and are exported whole. The name is the module's name as declared
+(`Invoicing`), compared exactly. A module with no operation on the wire is refused, so a typo does not write an empty
+client. Pass the option through `ElarionJsonRpcSchemaGenerationOptions`:
+
+```xml
+<PropertyGroup>
+  <ElarionJsonRpcGenerateSchema>true</ElarionJsonRpcGenerateSchema>
+  <ElarionJsonRpcSchemaOutputPath>$(MSBuildProjectDirectory)/../web/invoicing-schema.json</ElarionJsonRpcSchemaOutputPath>
+  <ElarionJsonRpcSchemaGenerationOptions>--module Invoicing</ElarionJsonRpcSchemaGenerationOptions>
+</PropertyGroup>
+```
+
+The [generated client](/docs/capabilities/transports/typescript-client) of that schema is the module's own client and
+exports `rpcModule`. A packaged module's reference host uses it to ship the client its UI package calls. In code, set
+`JsonRpcSchemaExportOptions.Module`.
 
 ## Properties
 
@@ -177,7 +225,7 @@ application, captures the host immediately after `builder.Build()`, resolves the
 | `ElarionJsonRpcSchemaFileName` | `rpc-schema.json` | File name used with the output directory. |
 | `ElarionJsonRpcSchemaEnvironment` | `Development` | Value for `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` while loading the app. |
 | `ElarionJsonRpcSchemaApplicationArguments` | empty | Arguments passed to the app entry point after `--`. |
-| `ElarionJsonRpcSchemaGenerationOptions` | empty | Extra tool arguments for advanced scenarios. |
+| `ElarionJsonRpcSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` ([one module's schema](#one-modules-schema)). |
 
 ## Manual generation
 
@@ -191,9 +239,15 @@ dotnet msbuild src/MyApp.Api/MyApp.Api.csproj \
 
 ## Guarding startup work
 
-Because the application is loaded during the build, guard expensive or external startup work.
-`JsonRpcSchemaGeneration.IsRunning` checks the Elarion marker environment variable and the schema
-generation tool's entry assembly name:
+Because the application runs during the build until its host starts, the code between `builder.Build()` and
+`app.Run()` runs too. Move work that touches infrastructure into a hosted service, which the export does not start:
+
+```csharp
+builder.Services.AddHostedService<DatabaseSchemaCreation>();   // runs when the host really starts
+```
+
+Where that does not fit, guard it. `JsonRpcSchemaGeneration.IsRunning` checks the Elarion marker environment variable
+and the schema generation tool's entry assembly name:
 
 ```csharp
 var app = builder.Build();
@@ -205,7 +259,7 @@ if (!JsonRpcSchemaGeneration.IsRunning) {
 
 ## Requirements
 
-Schema generation requires the host to register a **frozen** `JsonRpcDispatcher` before
-`builder.Build()`. If the dispatcher is missing, unfrozen, or empty, the build target fails with an
-actionable error instead of writing a stale schema. See [Hosting](/docs/capabilities/hosting) for the
-registration.
+Schema generation requires the host to compose the **frozen** `HandlerDispatcher` with `builder.AddElarion(…)`. If
+the dispatcher is missing, unfrozen, or has no operation on the wire (or none of the module asked for), the build
+target fails with an actionable error instead of writing a stale schema. See [Hosting](/docs/capabilities/hosting)
+for the composition.

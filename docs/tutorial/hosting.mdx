@@ -1,11 +1,11 @@
 ---
 title: Host the API
-description: Compose the modules in an ASP.NET Core host, publish a JSON-RPC endpoint, expose the same handlers as MCP tools, and wire OpenTelemetry.
+description: Compose the modules in an ASP.NET Core host, serve each operation at its own URL, expose the same handlers as MCP tools, and wire OpenTelemetry.
 ---
 
 The application project declared *what* the app does. The host says *how* it runs: the database, who may call,
 authentication, and telemetry. Everything the modules use (validation, the scheduler, resilience, caching, the
-outbox, the audit trail, JSON-RPC and MCP) is registered by one call, because a module uses it and its package is
+outbox, the audit trail, the operation wire and MCP) is registered by one call, because a module uses it and its package is
 referenced. None of this leaks back into the modules.
 
 <Steps>
@@ -38,7 +38,8 @@ tutorial uses the multi-project split because it is the shape that grows well.
 
 ### Install the remaining host packages
 
-The host adds the durable idempotency store, authentication and OpenTelemetry on top of the Elarion packages from
+The host adds the durable idempotency store, the EF Core step source of the migration plan, authentication and
+OpenTelemetry on top of the Elarion packages from
 [the overview](/docs/tutorial#scaffold-the-solution). The invoicing module consumes integration events, and their
 [inbox](/docs/capabilities/events/consuming-events) keeps its keys in the idempotency store; without one the host
 refuses to start and says so.
@@ -46,6 +47,7 @@ refuses to start and says so.
 ```bash
 cd src/Billing.Api
 dotnet add package Elarion.Idempotency.PostgreSql
+dotnet add package Elarion.Migrations.EntityFrameworkCore
 dotnet add package Microsoft.AspNetCore.Authentication.JwtBearer
 dotnet add package OpenTelemetry.Extensions.Hosting
 dotnet add package OpenTelemetry.Instrumentation.AspNetCore
@@ -75,23 +77,26 @@ using Billing.Application.Persistence;
 using Billing.Infrastructure.Email;
 using Elarion.Auditing.EntityFrameworkCore;
 using Elarion.Migrations;
+using Elarion.Migrations.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateSlimBuilder(args);
+// The slim builder leaves HTTPS out; serve https://localhost, where Kestrel speaks HTTP/2.
+builder.WebHost.UseKestrelHttpsConfiguration();
 
-// The migration plan: the outbox and the audit trail ship their tables as migration streams of their own, applied at
-// start. Registered before AddElarion, so it runs before the outbox's worker (hosted services start in registration
-// order).
-builder.Services.AddElarionMigrations();
+// The migration plan, applied when the host starts: the EF Core migrations of the billing context, and the tables the
+// outbox and the audit trail ship as migration streams of their own. Registered before AddElarion, so it runs before
+// the outbox's worker (hosted services start in registration order).
+builder.Services.AddElarionMigrations(o => o.AddEntityFrameworkMigrations<BillingDbContext>());
 
 // The composition entry. The database is named once: PostgreSQL, whose scoped SQL session owns the connection and the
 // transaction of a request and is the unit of work behind every command's transaction stage. The context lives in the
 // application's persistence layer (the database is application logic); it is created on the session's connection and
 // enlists in its transaction, so handlers inject the concrete BillingDbContext. Because the modules use them and their
 // packages are referenced, this call also registers the outbox, the audit trail, the idempotency store, the scheduler,
-// the resilience runtime with the generated policies, the handler cache, the validator, JSON-RPC and MCP.
+// the resilience runtime with the generated policies, the handler cache, the validator, the operation wire and MCP.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
     .UseDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection))
@@ -145,36 +150,30 @@ read it. `MapElarion()` maps every Elarion route at once.
 ```csharp title="src/Billing.Api/Program.cs (continued)"
 var app = builder.Build();
 
-// Apply pending migrations on startup, against the Aspire-provisioned database.
-using (var scope = app.Services.CreateScope()) {
-    var db = scope.ServiceProvider.GetRequiredService<BillingDbContext>();
-    await db.Database.MigrateAsync();
-}
-
 app.UseAuthentication();
 app.UseElarion();   // snapshot claims into the scoped ICurrentUser
 app.UseAuthorization();
 
-// The [HttpEndpoint] routes, POST /rpc, /mcp, and GET /session, which stays anonymous.
+// The [HttpEndpoint] routes, each operation at /rpc/{operation}, /mcp, and GET /session, which stays anonymous.
 app.MapElarion().RequireAuthorization();
 
 app.Run();
 ```
 
 <Callout type="info">
-  `Database.MigrateAsync()` keeps this tutorial short. Once a release needs a C# backfill or a SQL script
-  between two EF migrations, run them all through the one [migration plan](/docs/capabilities/migrations)
-  instead: `AddElarionMigrations(o => o.AddEntityFrameworkMigrations<BillingDbContext>())` replaces the
-  `MigrateAsync()` call.
+  Keep infrastructure work out of the code between `builder.Build()` and `app.Run()`: the
+  [schema export](/docs/capabilities/transports/schema-generation) runs it at build time. The migrations run in the
+  migration plan, a hosted service, which the export never starts. A C# backfill or a SQL script between two EF
+  migrations joins the same [migration plan](/docs/capabilities/migrations).
 </Callout>
 
-`MapElarion` publishes every handler that carries `[HttpEndpoint]` as a minimal-API REST
-route — the same handler, pipeline, and `Result` mapping as JSON-RPC, just a different projection.
-None of the Billing handlers opt in so far; making one RESTful is a single attribute:
+`MapElarion` maps each operation at its own URL, `POST /rpc/clients.create`, and publishes every handler that carries
+`[HttpEndpoint]` as a minimal-API REST route — the same handler, pipeline, and `Result` mapping as the operation, just
+a different projection. None of the Billing handlers opt in so far; making one RESTful is a single attribute:
 
 ```csharp
 [HttpEndpoint("clients/{id}")]   // verb inferred from the IQuery marker → GET /clients/{id}
-[Handler("clients.get")]         // …and still exposed over JSON-RPC/MCP — one handler, two transports
+[Handler("clients.get")]         // …and still an operation and an MCP tool — one handler, every transport
 public sealed class GetClient(BillingDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> { /* … */ }
 ```
@@ -182,11 +181,11 @@ public sealed class GetClient(BillingDbContext db)
 See [HTTP endpoints](/docs/capabilities/transports/http-endpoints) for routing, binding, and verb rules.
 
 <Callout type="info">
-  The JSON-RPC dispatcher, the MCP server, and schema export all read the **one** canonical
+  The operation wire, the MCP server, and schema export all read the **one** canonical
   `IElarionJsonSerialization` — so the generated TypeScript types match exactly what the server serializes.
   `builder.AddElarion(…)` contributes every module's source-generated context automatically; use
   [`ConfigureElarionJson`](/docs/capabilities/serialization) only to change naming or add an extra resolver.
-  JSON-RPC and MCP are thin adapters over one handler bus, built once.
+  The operation wire and MCP are thin adapters over one handler bus, built once.
 </Callout>
 
 Add the scheduler section to configuration so the in-memory runtime is enabled:
@@ -220,10 +219,11 @@ to the repo root whenever the host compiles. The frontend client is generated fr
 </PropertyGroup>
 ```
 
-The target launches the host up to `builder.Build()`, reads the frozen dispatcher, and writes the
-schema. Code after `builder.Build()` does not run during generation, so there is nothing to guard here: the connection
-string Aspire injects is absent at build time, and `UsePostgreSql` accepts that, because nothing connects before the
-host starts.
+The target runs the host until it starts, inert: no server listens and no hosted service runs but the web host's own.
+It reads the frozen dispatcher and the prefix the operations are mapped at, and writes the schema. Code between
+`builder.Build()` and `app.Run()` runs during generation, which is why the migrations above live in the migration
+plan, a hosted service. There is nothing else to guard: the connection string Aspire injects is absent at build time,
+and `UsePostgreSql` accepts that, because nothing connects before the host starts.
 
 </Step>
 
@@ -231,29 +231,32 @@ host starts.
 
 ### Run it
 
-Run the **Aspire app host** — it starts PostgreSQL, applies migrations, and launches the API, then opens
-the Aspire dashboard with traces and metrics:
+The API serves `https://localhost`, where Kestrel speaks HTTP/2, so trust the development certificate once per
+machine. Then run the **Aspire app host** — it starts PostgreSQL and launches the API, which applies the migrations
+as it starts, then opens the Aspire dashboard with traces and metrics:
 
 ```bash
+dotnet dev-certs https --trust
 dotnet run --project src/Billing.AppHost
 ```
 
-With a valid bearer token, create a client over JSON-RPC (use the API URL the dashboard shows):
+With a valid bearer token, create a client at the operation's own URL (use the API URL the dashboard shows):
 
 ```bash
-curl -s http://localhost:5000/rpc \
+curl -s https://localhost:7100/rpc/clients.create \
   -H 'authorization: Bearer <token>' \
   -H 'content-type: application/json' \
-  -d '{
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "clients.create",
-        "params": { "name": "Acme Inc.", "email": "billing@acme.test" }
-      }'
+  -d '{"name":"Acme Inc.","email":"billing@acme.test"}'
+
+# A query is served under QUERY as well as POST
+curl -s -X QUERY https://localhost:7100/rpc/clients.list \
+  -H 'authorization: Bearer <token>' \
+  -H 'content-type: application/json' -d '{}'
 ```
 
-A success returns `{ "id": "…", "number": "C-000001" }`; a duplicate email returns the JSON-RPC error
-your host mapped from `AppError.Conflict`. The MCP server is live at `/mcp` for any MCP client, exposing
+A success returns `200` with `{ "id": "…", "number": "C-000001" }`; a duplicate email returns `409` with a problem
+details body whose `code` is the conflict's code, mapped from `AppError.Conflict`. See
+[Operation wire](/docs/capabilities/transports/operations#answers-and-error-codes) for every answer. The MCP server is live at `/mcp` for any MCP client, exposing
 `clients.create`, `invoices.create`, and the rest as tools.
 
 <Callout type="info">

@@ -69,6 +69,7 @@
  ELMOD016   | Elarion.Modules                    | Error    | A port belongs to no module
  ELMOD017   | Elarion.Modules                    | Error    | A port is not public
  ELMOD018   | Elarion.Modules                    | Warning  | A module references another module's implementation
+ ELMOD019   | Elarion.Modules                    | Error    | Two modules declare the same operation name
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module

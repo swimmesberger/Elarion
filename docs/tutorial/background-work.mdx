@@ -321,7 +321,7 @@ public sealed class CreateInvoice(
 
 The `[Range]` and `[Length]` attributes on the `Command` are the input rules — enforced by the
 auto-attached [validation gate](/docs/concepts/validation) before the transaction opens, and exported
-to the JSON-RPC schema and the frontend's Zod client. The existence check on `ClientId` is a database
+to the operation schema and the frontend's Zod client. The existence check on `ClientId` is a database
 question, so it stays in the handler.
 
 </Step>
@@ -484,6 +484,6 @@ resilience runtimes — that is the next step.
 
 <Cards>
   <Card title="Next: Host the API" href="/docs/tutorial/hosting">
-    Compose the modules, publish JSON-RPC, expose MCP tools, and wire telemetry.
+    Compose the modules, serve the operations, expose MCP tools, and wire telemetry.
   </Card>
 </Cards>

@@ -274,7 +274,7 @@ public sealed class MemberPermissionGeneratorTests {
         """;
 
     private const string ClientMetadata =
-        "client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { RequiresAuthentication = true, "
+        "client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"App\", RequiresAuthentication = true, "
         + "MemberPermissions = new global::Elarion.Abstractions.Dispatch.ClientMemberPermission[] { "
         + "new global::Elarion.Abstractions.Dispatch.ClientMemberPermission { Member = \"Kind\", "
         + "Permissions = new global::System.Collections.Generic.Dictionary<string, string> { [\"Property\"] = \"properties.read\", [\"Tenant\"] = \"tenants.read\" }, "

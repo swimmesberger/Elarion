@@ -1,11 +1,11 @@
 ---
 title: Quickstart
-description: Build a module, a handler, and a working JSON-RPC endpoint with Elarion in a few minutes.
+description: Build a module, a handler, and a working operation at its own URL with Elarion in a few minutes.
 ---
 
 This walkthrough builds a minimal but complete Elarion application: one module, one handler exposed
-over JSON-RPC, and a host that wires it together. By the end you can call the handler with a JSON-RPC
-request over HTTP.
+as an operation, and a host that wires it together. By the end you can call the handler at its own URL,
+`POST /rpc/clients.get`.
 
 It assumes you have followed [Installation](/docs/getting-started/installation) and have two
 projects: an application library (`MyApp.Application`) and an ASP.NET Core host (`MyApp.Api`).
@@ -127,7 +127,7 @@ logic, not an infrastructure detail); the quickstart keeps everything in one pro
 
 ### Write a handler
 
-Handlers are the unit of work. This one is exposed over JSON-RPC with `[Handler]`, injects
+Handlers are the unit of work. This one is exposed as an operation with `[Handler]`, injects
 `AppDbContext`, and returns a `Result<T>`.
 
 ```csharp title="MyApp.Application/Modules/Clients/Handlers/GetClient.cs"
@@ -169,7 +169,7 @@ they could equally be top-level; nesting carries no semantic weight. The handler
 
 ### Wire the host
 
-The host composes modules, configures serialization, and publishes the JSON-RPC endpoint, with one call on the
+The host composes modules, configures serialization, and serves the operations, with one call on the
 builder and two on the application. The host owns infrastructure (here, the choice of no database); modules own
 application logic. The concrete `AppDbContext` is registered once and injected into handlers directly. The generator
 emitted the bootstrapper into the host because it is an executable that references Elarion.
@@ -184,7 +184,7 @@ var builder = WebApplication.CreateSlimBuilder(args);
 builder.Services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase("quickstart"));
 
 // Composes every module (gated by Modules:{Name}:Enabled), contributes every enabled module's source-generated
-// JSON metadata to the canonical serializer, and builds the one handler dispatcher JSON-RPC serves. UseInMemory()
+// JSON metadata to the canonical serializer, and builds the one handler dispatcher the operations run on. UseInMemory()
 // names no database: the unit of work commits nothing, which is what a demo without one needs.
 builder.AddElarion(elarion => elarion.UseInMemory());
 
@@ -201,7 +201,7 @@ using (var scope = app.Services.CreateScope()) {
 }
 
 app.UseElarion();   // the current user, for every request
-app.MapElarion();   // POST /rpc, GET /session and any [HttpEndpoint] routes
+app.MapElarion();   // POST /rpc/{operation}, GET /session and any [HttpEndpoint] routes
 
 app.Run();
 ```
@@ -224,21 +224,18 @@ app.Run();
 dotnet run --project MyApp.Api
 ```
 
-Then send a JSON-RPC request:
+Then call the operation at its own URL, with the request DTO as the JSON body:
 
 ```bash
-curl -s http://localhost:5000/rpc \
+curl -s http://localhost:5000/rpc/clients.get \
   -H 'content-type: application/json' \
-  -d '{
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "clients.get",
-        "params": { "id": "00000000-0000-0000-0000-000000000001" }
-      }'
+  -d '{ "id": "00000000-0000-0000-0000-000000000001" }'
 ```
 
-A registered client returns a result envelope; a missing one returns the JSON-RPC error your host
-mapped from `AppError.NotFound`.
+A registered client returns `200` with `{ "id": "…", "name": "Acme Inc." }`; a missing one returns `404` with a
+problem details body whose `code` is `not_found`, mapped from `AppError.NotFound`. See
+[Operation wire](/docs/capabilities/transports/operations) for every answer, and for serving `https://localhost` with
+HTTP/2 in development.
 
 </Step>
 
@@ -247,7 +244,7 @@ mapped from `AppError.NotFound`.
 ## What you just built
 
 - A **module** that publishes its own handlers and services with no host-side registration list.
-- A **handler** that is simultaneously a use case, a DI registration, and a JSON-RPC method.
+- A **handler** that is simultaneously a use case, a DI registration, and an operation at its own URL.
 - A host that **composes** modules and **maps** the transport — and owns nothing about `clients`
   except the database provider.
 

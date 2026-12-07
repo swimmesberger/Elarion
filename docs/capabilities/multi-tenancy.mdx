@@ -183,7 +183,7 @@ foreach (var tenantId in await LoadActiveTenantsAsync(ct)) {
 ## Resolving the tenant
 
 `ITenantResolver` produces the id. The shipped `ClaimsTenantResolver` reads a claim (`"tenant"` by
-default) from `ICurrentUser`, so it works identically under HTTP, JSON-RPC, MCP, and a connection
+default) from `ICurrentUser`, so it works identically under HTTP, the operation wire, MCP, and a connection
 adapter:
 
 ```csharp

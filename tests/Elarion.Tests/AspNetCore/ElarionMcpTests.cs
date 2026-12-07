@@ -145,7 +145,7 @@ public sealed class ElarionMcpTests {
     }
 
     [Fact]
-    public void AddElarionMcp_IsSelfContained_WithoutJsonRpcEndpoint() {
+    public void AddElarionMcp_IsSelfContained_WithoutTheOperationWire() {
         var services = new ServiceCollection();
 
         services.AddSingleton(new HandlerDispatcher().Map<CreateClientCommand, CreateClientResponse>("clients.create").Freeze());
@@ -154,7 +154,7 @@ public sealed class ElarionMcpTests {
         builder.Should().NotBeNull();
         using var provider = services.BuildServiceProvider();
         // No AddJsonRpc / AddElarionJsonRpcDispatcher anywhere: MCP owns a dedicated dispatcher and never registers
-        // the unkeyed /rpc JsonRpcDispatcher.
+        // the unkeyed JsonRpcDispatcher.
         provider.GetRequiredService<ElarionMcpOptions>().ServerName.Should().Be("MyApp");
         provider.GetRequiredService<McpDispatcher>().Inner
             .RoutesFor(HandlerTransports.Mcp).Select(r => r.Name).Should().Contain("clients.create");

@@ -14,8 +14,8 @@ client generation and frontend contributions. You only install the pieces you us
   machines, so live stack traces show the real handler and decorator chain). The source generators target
   `netstandard2.0`, which the compiler requires. The Entity Framework Core packages depend on EF Core 10 until the
   Npgsql EF Core 11 provider is released.
-- An **ASP.NET Core** host project if you want the JSON-RPC HTTP transport (`Elarion.AspNetCore`).
-- **Node.js 20.11+** only if you use the npm packages (the TypeScript JSON-RPC client generator or
+- An **ASP.NET Core** host project if you want the operation wire or another HTTP transport (`Elarion.AspNetCore`).
+- **Node.js 20.11+** only if you use the npm packages (the TypeScript client generator or
   frontend contributions).
 
 ## Packages
@@ -32,10 +32,10 @@ client generation and frontend contributions. You only install the pieces you us
 | `Elarion.Blobs` | Application | Provider-neutral blob storage contracts and DTOs. |
 | `Elarion.Blobs.PostgreSql` | Infrastructure / host | PostgreSQL-backed blob storage and upload staging on the SQL session, with Npgsql content I/O and migration streams of their own. |
 | `Elarion.Typst` | Infrastructure / host | PDF rendering with Typst — `services.AddElarionTypst()`. Its build targets bundle the pinned, checksum-verified Typst binary into every executable that references it. See [PDF documents](/docs/capabilities/pdf-documents). |
-| `Elarion.JsonRpc` | Host | Transport-neutral JSON-RPC dispatcher, envelopes, telemetry, and schema export. |
+| `Elarion.JsonRpc` | Host | The operation schema export, MCP's JSON-RPC format, and `JsonRpcDispatcher`, the wire-less JSON-RPC dispatcher a custom transport may reuse. Comes with `Elarion.AspNetCore`. |
 | `Elarion.Grpc` | Custom gRPC host | Host-neutral unary and request-driven server-streaming invocation, configurable principal capture, and stable startup `AppError` → `RpcException` translation. Bring your own host and generated protobuf contracts. |
 | `Elarion.Grpc.AspNetCore` | ASP.NET Core gRPC host | Recommended grpc-dotnet conventions: `AddGrpc().AddElarion()`, automatic `HttpContext.User`/`RequestServices` adoption, and delegate-free `ServerCallContext.InvokeElarionAsync<TRequest,TResponse>(request)`/`InvokeElarionStreamAsync<TRequest,TItem>(request)` dispatch. |
-| `Elarion.AspNetCore` | Host | `app.UseElarion()` and `app.MapElarion()`: the current-user middleware and every Elarion route, the JSON-RPC endpoint and batch execution among them. |
+| `Elarion.AspNetCore` | Host | `app.UseElarion()` and `app.MapElarion()`: the current-user middleware and every Elarion route, the [operation wire](/docs/capabilities/transports/operations) among them. |
 | `Elarion.AspNetCore.SchemaGeneration` | Host (build tooling) | MSBuild target that exports `rpc-schema.json` during `dotnet build`. |
 | `Elarion.EntityFrameworkCore` | Application | Marker attributes for generated `DbSet`s and entity inclusion. **Bundles the EF Core source generator** (`DbSet` properties, entity configuration, keyset pagination). |
 | `@swimmesberger/elarion-jsonrpc-client-generator` | Frontend (npm) | Generates TypeScript method contracts, constraint-aware Zod params/result schemas, and a params-pre-validating fetch client from a schema export. |
@@ -77,7 +77,7 @@ that references Elarion for its types only sets `<ElarionGeneration>false</Elari
 
 ## Host project
 
-The ASP.NET Core host references your application, the JSON-RPC packages and the provider of its database. It also
+The ASP.NET Core host references your application, the ASP.NET Core integration and the provider of its database. It also
 needs the Elarion generator (for the module bootstrapper and the `builder.AddElarion(…)` entry it emits in the host
 assembly, because the host is an executable), which lives in the `Elarion` package — and since analyzer assets are
 not transitive, the host references `Elarion` **directly** (it already depends on it transitively via
@@ -93,8 +93,8 @@ not transitive, the host references `Elarion` **directly** (it already depends o
 </ItemGroup>
 ```
 
-The [Quickstart](/docs/getting-started/quickstart) wires these together into a working JSON-RPC
-endpoint.
+The [Quickstart](/docs/getting-started/quickstart) wires these together into working operations
+at their own URLs.
 
 ## Optional: build-time schema export
 
@@ -113,7 +113,7 @@ as private build tooling in the host:
 </PropertyGroup>
 ```
 
-See [JSON-RPC schema generation](/docs/capabilities/transports/schema-generation) for the full set of properties.
+See [Schema generation](/docs/capabilities/transports/schema-generation) for the full set of properties.
 
 ## Optional: TypeScript client generator
 

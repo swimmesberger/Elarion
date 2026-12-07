@@ -29,7 +29,7 @@ offline page, and every UI string stay in the application.
 4. **Registration** and the **update watcher** in the client entry, the watcher wired to the router.
 5. **Caching headers** on the host: hashed assets immutable, everything else revalidated.
 6. The **iOS details**: 16 px inputs, safe-area insets, no rubber-band in standalone mode.
-7. Behind an **authenticating proxy** (Cloudflare Access, IAP, oauth2-proxy): **session renewal** on the JSON-RPC and
+7. Behind an **authenticating proxy** (Cloudflare Access, IAP, oauth2-proxy): **session renewal** on the operation and
    client-events clients.
 
 ## Manifest and icons
@@ -119,7 +119,7 @@ under an asset URL. Each rule closes a failure the source apps hit:
 - An auth proxy (Cloudflare Access, oauth2-proxy) answers an expired session with a **redirect to its login page**.
   Followed, that is a 200 — stored under an asset URL, cache-first would serve the login page as the script for good.
 - A server whose SPA fallback answers a **missing chunk with `index.html`** would store HTML as a script the same way.
-- A `serverPrefixes` entry is a **path segment**: `/rpc` covers `/rpc` and `/rpc/batch` but not `/rpcx`. A plain
+- A `serverPrefixes` entry is a **path segment**: `/rpc` covers `/rpc` and `/rpc/clients.create` but not `/rpcx`. A plain
   string prefix both misses (`/api/` does not cover `/api`) and over-matches.
 - The update check fetches its version file with `cache: 'no-store'`, which the router never answers, so it always
   sees what is deployed now.
@@ -348,7 +348,7 @@ import { createRpcApi } from '@/generated/rpc-client'
 
 const session = createSessionRenewal({ onSignedOut: () => signedOut.set(true) })
 
-export const rpc = createRpcApi({ url: '/rpc', fetch: session.fetch })
+export const rpc = createRpcApi({ fetch: session.fetch })
 export const events = createElarionEvents({ url: '/events', eventSource: session.eventSource })
 ```
 

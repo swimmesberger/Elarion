@@ -82,9 +82,9 @@ database conventions, UI frameworks, and deployment quirks belong in consuming r
 - `Elarion.Abstractions` must not depend on runtime integration packages.
 - `Elarion` may depend on abstractions but should avoid ASP.NET Core, EF Core, and transport
   concerns.
-- `Elarion.JsonRpc` owns JSON-RPC runtime contracts, dispatch, telemetry, and schema export without
-  ASP.NET Core dependencies.
-- `Elarion.AspNetCore` owns HTTP/JSON-RPC integration and ASP.NET Core-specific behavior.
+- `Elarion.JsonRpc` owns the operation schema export, and the JSON-RPC format MCP speaks (`JsonRpcDispatcher`,
+  its telemetry), without ASP.NET Core dependencies.
+- `Elarion.AspNetCore` owns the operation wire, the HTTP transport, and ASP.NET Core-specific behavior.
 - EF Core packages own only EF-specific marker APIs and source generation.
 - Source generators emit deterministic, inspectable code and fail with diagnostics for unsupported
   patterns. Do not add runtime reflection scanning where compile-time generation is feasible.
@@ -106,7 +106,7 @@ The npm package lives in [`src/elarion-jsonrpc-client-generator`](src/elarion-js
 - Keep generated output deterministic.
 - Keep the direct API ergonomic (`rpc.clients.get(params, options)`) and the generic transport
   primitive available for advanced adapters.
-- Preserve tuple-aware batch typing through generated `$request` helpers and `$batch`.
+- Keep one HTTP request per call at the operation's own URL; the client has no batch.
 - Use generated Zod schemas for runtime validation by default, with opt-outs/transform hooks.
 - Generated code must type-check under modern browser projects and NodeNext projects.
 - Do **not** import React, TanStack, Vite, or any downstream framework from generated runtime code.
@@ -118,9 +118,9 @@ Before adding new public API:
 - Keep application-specific generators, handlers, modules, and infrastructure out of the Elarion
   packages.
 - Add or update Roslyn generator tests for source-generation behavior.
-- Add or update schema generation tests when changing the JSON-RPC exporter, build targets, or
+- Add or update schema generation tests when changing the schema exporter, build targets, or
   host-launching code.
-- Extend the generated JSON-RPC client deliberately when repeated frontend adapter patterns emerge.
+- Extend the generated client deliberately when repeated frontend adapter patterns emerge.
 - Update the relevant page under [`docs/`](docs/) — documentation is part of the change, not a
   follow-up.
 

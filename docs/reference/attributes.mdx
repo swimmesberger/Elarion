@@ -129,19 +129,19 @@ See [Decorator pipelines](/docs/concepts/decorator-pipelines).
 ### `[Handler]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a handler as a named operation on the transport-neutral request/reply bus (the handler must implement `IHandler<TRequest, TResponse>`). The operation name is declared once and shared by every dispatcher transport; `Transports` selects JSON-RPC, MCP, or both. JSON-RPC and MCP are thin adapters over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". REST is a separate opt-in via `[HttpEndpoint]`.
+- **Triggers:** marks a handler as a named operation on the transport-neutral request/reply bus (the handler must implement `IHandler<TRequest, TResponse>`). The operation name is declared once and shared by every dispatcher transport; `Transports` selects the operation wire, MCP, connections, or any combination. Each is a thin adapter over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". REST is a separate opt-in via `[HttpEndpoint]`.
 
-The operation name is **optional**: `[Handler]` alone is valid. When omitted, the name is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` → `clients.createClient`). Supply an explicit name for stable public/wire contracts.
+The operation name is **optional**: `[Handler]` alone is valid. When omitted, the name is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` → `clients.createClient`). Supply an explicit name for stable public/wire contracts: on the operation wire the name is the URL (`POST /rpc/clients.create`). Two modules that declare one name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string?` (ctor) → `Name` | optional | The operation name, e.g. `"clients.create"`. When omitted, inferred by convention as `{module}.{operation}`. |
-| `Transports` | `HandlerTransports` (init, `[Flags]`) | `All` (`JsonRpc \| Mcp \| Connection`) | Which dispatcher transports expose the handler. |
+| `Transports` | `HandlerTransports` (init, `[Flags]`) | `All` (`Rpc \| Mcp \| Connection`) | Which dispatcher transports expose the handler. |
 | `Scope` | `ServiceScope` (init) | `Scoped` | The handler's registration lifetime — the same vocabulary and semantics as `[Service(Scope = …)]`. `Singleton` removes scope participation from dispatch (the low-allocation choice, ADR-0066) and is compile-time verified: every constructor dependency must be provably singleton (`ELSG011`/`ELSG012`) and the pipeline must not attach scope-dependent features (`ELSG013`). |
 
-**`HandlerTransports`:** `JsonRpc` (= 1), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `All` (= `JsonRpc \| Mcp \| Connection`).
+**`HandlerTransports`:** `Rpc` (= 1, the [operation wire](/docs/capabilities/transports/operations); a query is served under `QUERY` as well as `POST`), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `All` (= `Rpc \| Mcp \| Connection`).
 
-See [JSON-RPC](/docs/capabilities/transports/json-rpc) and [MCP](/docs/capabilities/transports/mcp).
+See [Operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp).
 
 ### `[HandlerTelemetry]`
 
@@ -187,7 +187,7 @@ See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-alloc
 ### `[RequestPreset]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** field
-- **Triggers:** a named request preset: a `static readonly` field of a `[Handler]` class holding a value of its request type — a list's quick filter. The schema export writes it under the method's `presets` (the required members and every member that differs from the request's defaults, in the wire form) and the generated client exposes it as `rpcPresets['{method}'].{name}`, typed as the method's params. The server counts with the same field, so a chip opens exactly what it counted. The handler must be on JSON-RPC; anything else is `ELRPC006`–`ELRPC008`. See [TypeScript client › Limits, presets, sort keys and constants](/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
+- **Triggers:** a named request preset: a `static readonly` field of a `[Handler]` class holding a value of its request type — a list's quick filter. The schema export writes it under the method's `presets` (the required members and every member that differs from the request's defaults, in the wire form) and the generated client exposes it as `rpcPresets['{method}'].{name}`, typed as the method's params. The server counts with the same field, so a chip opens exactly what it counted. The handler must be on the operation wire; anything else is `ELRPC006`–`ELRPC008`. See [TypeScript client › Limits, presets, sort keys and constants](/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
@@ -273,11 +273,11 @@ Read-only properties:
 
 A handler responding with `Result<ElarionFile>` (the in-memory small-file payload — content bytes +
 content type + file name, in `Elarion.Abstractions`) is mapped as a **file download** instead of JSON; the
-same handler may also carry `[Handler]`, where the payload rides the canonical base64 envelope over
-JSON-RPC/MCP (and the generated TypeScript client maps it to a native `File`). Large files use the
+same handler may also carry `[Handler]`, where the payload rides the canonical base64 envelope on
+the operation wire and MCP (and the generated TypeScript client maps it to a native `File`). Large files use the
 staged-blob tier instead (ADR-0039). See
 [Files](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads) and
-[File payloads](/docs/capabilities/transports/json-rpc#file-payloads).
+[File payloads](/docs/capabilities/transports/operations#file-payloads).
 
 See [HTTP endpoints](/docs/capabilities/transports/http-endpoints).
 
@@ -464,7 +464,7 @@ See [Resilience](/docs/capabilities/resilience).
 ### `[FeatureGate]`
 
 - **Package:** `Elarion.Abstractions` (Features) · **Applies to:** class (`AllowMultiple`, inherited)
-- **Triggers:** gates a handler behind one or more feature flags. The handler-registration generator auto-attaches the `FeatureGateDecorator<TRequest, TResponse>` **just inside the authorization gate** so the flag is evaluated *before* the handler runs (before caching and the rest of the pipeline). When the gate is not satisfied the call short-circuits to `AppError.NotFound` (404) — a disabled feature is indistinguishable from a missing one, so the feature name is **never leaked** (MS-MVC-style "hide the roadmap"). Transport-neutral: identical under JSON-RPC, MCP, and HTTP. Stacking multiple `[FeatureGate]` attributes ANDs them. Every name must be a declared flag (`ELFLAG001`); it is evaluated through `IFeatureFlagService` by the flag's single owner.
+- **Triggers:** gates a handler behind one or more feature flags. The handler-registration generator auto-attaches the `FeatureGateDecorator<TRequest, TResponse>` **just inside the authorization gate** so the flag is evaluated *before* the handler runs (before caching and the rest of the pipeline). When the gate is not satisfied the call short-circuits to `AppError.NotFound` (404) — a disabled feature is indistinguishable from a missing one, so the feature name is **never leaked** (MS-MVC-style "hide the roadmap"). Transport-neutral: identical on the operation wire, MCP, and HTTP. Stacking multiple `[FeatureGate]` attributes ANDs them. Every name must be a declared flag (`ELFLAG001`); it is evaluated through `IFeatureFlagService` by the flag's single owner.
 
 The attribute has two constructors:
 
@@ -666,7 +666,7 @@ Request validation is declared with the standard
 `[Required]` needed). Elarion adds only the two decimal rules DataAnnotations cannot express, `[DecimalRange]` and
 `[MaxDecimalPlaces]` (ADR-0128), both ordinary `ValidationAttribute`s. The handler-registration generator auto-attaches the framework
 `ValidationDecorator` (just inside the feature gate) for any handler whose request type graph carries
-validation attributes, and the same attributes are exported to the JSON-RPC schema, MCP tool schemas,
+validation attributes, and the same attributes are exported to the operation schema, MCP tool schemas,
 the OpenAPI document, and the generated Zod client. Reusable custom constraints subclass a mapped
 attribute (e.g. `[Slug] : RegularExpressionAttribute`). Enforcement requires the opt-in
 `Elarion.Validation` package, which `builder.AddElarion(…)` registers when it is referenced; diagnostics
@@ -719,7 +719,7 @@ No parameters.
 
 ## Authorization
 
-Handler requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical under JSON-RPC, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported.
+Handler requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported.
 
 ### `[RequirePermission]`
 
@@ -1119,7 +1119,7 @@ See [Spreadsheets](/docs/capabilities/spreadsheets).
 ### `[GenerateModuleApi]`
 
 - **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** interface
-- **Triggers:** marks a partial interface to be filled with a typed in-process API over the owning module's handlers — one method per handler, dispatched typed-direct to `IHandler<TRequest, TResponse>` (full decorator pipeline, no serialization). Not a transport and absent from the JSON-RPC/MCP schema; module-internal (must not cross boundaries). The interface must be partial and at namespace scope. Diagnostics `ELAPI001`–`ELAPI004`.
+- **Triggers:** marks a partial interface to be filled with a typed in-process API over the owning module's handlers — one method per handler, dispatched typed-direct to `IHandler<TRequest, TResponse>` (full decorator pipeline, no serialization). Not a transport and absent from the operation schema and MCP; module-internal (must not cross boundaries). The interface must be partial and at namespace scope. Diagnostics `ELAPI001`–`ELAPI004`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |

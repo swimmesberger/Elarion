@@ -104,6 +104,24 @@ public static class ErrorCodes {
     /// </summary>
     public const string UploadFileExtension = "upload.file_extension";
 
+    /// <summary>
+    /// The operation wire has no operation of that name, or the operation is on another transport only (HTTP 404,
+    /// <see cref="ErrorKind.NotFound"/>). The request never reached a handler.
+    /// </summary>
+    public const string OperationNotFound = "operation.not_found";
+
+    /// <summary>
+    /// A command was called under the <c>QUERY</c> method, which only a query accepts (HTTP 405). The request never
+    /// reached a handler.
+    /// </summary>
+    public const string MethodNotAllowed = "request.method_not_allowed";
+
+    /// <summary>
+    /// A call on the operation wire was not sent as JSON (<c>Content-Type: application/json</c>; HTTP 415). The
+    /// request never reached a handler.
+    /// </summary>
+    public const string UnsupportedMediaType = "request.unsupported_media_type";
+
     /// <summary>Returns the default code of <paramref name="kind"/>.</summary>
     public static string ForKind(ErrorKind kind) {
         return kind switch {

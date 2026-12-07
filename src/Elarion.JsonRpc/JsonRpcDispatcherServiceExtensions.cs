@@ -14,8 +14,8 @@ public static class JsonRpcDispatcherServiceExtensions {
     /// <summary>
     /// Registers a singleton <see cref="JsonRpcDispatcher"/> adapter over the registered <see cref="HandlerDispatcher"/>.
     /// The adapter reads the canonical <see cref="IElarionJsonSerialization"/> options for params/result handling, and
-    /// contributes the JSON-RPC envelope context to those options. A web host gets it from <c>builder.AddElarion()</c>
-    /// when a composed module has a JSON-RPC operation; a host on another wire calls it itself.
+    /// contributes the JSON-RPC envelope context to those options. A host calls it to dispatch JSON-RPC messages
+    /// on a wire of its own (a custom transport); the operation wire and MCP do not use it (ADR-0161).
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <returns>The service collection for chaining.</returns>

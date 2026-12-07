@@ -5,7 +5,7 @@ description: Every feature flag is declared once with exactly one owner — a re
 
 Feature flags in Elarion gate a **handler** behind one or more flags. You annotate the handler with
 `[FeatureGate(...)]`; a generated decorator evaluates the flags before the handler runs, under every
-transport (JSON-RPC, MCP, HTTP) identically. A disabled feature short-circuits to a `404 Not Found` — a
+transport (the operation wire, MCP, HTTP) identically. A disabled feature short-circuits to a `404 Not Found` — a
 gated-off operation is indistinguishable from one that doesn't exist, so a flag doubles as a hide-the-roadmap
 switch.
 
@@ -321,7 +321,7 @@ at boot). `Strict = true` fails startup on findings instead of warning.
 
 Because adding a variant implementation *is* the declaration, the write-DTO allowed set, the admin dropdown
 data, the exported schema `enum`, the client-side validation, and the startup checks all follow with **zero
-central edits** — `[AllowedValues(...)]` is exported as the JSON Schema `enum` keyword to the JSON-RPC schema,
+central edits** — `[AllowedValues(...)]` is exported as the JSON Schema `enum` keyword to the operation schema,
 MCP tool schemas, and the OpenAPI document, and the generated TypeScript client turns it into `z.enum(...)`
 with string-union types (see [Validation](/docs/concepts/validation)).
 

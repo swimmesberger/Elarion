@@ -1,6 +1,5 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
-using Elarion.JsonRpc;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -10,7 +9,7 @@ namespace Elarion.AspNetCore;
 
 /// <summary>
 /// The default registration of <c>Elarion.AspNetCore</c> (ADR-0152): ASP.NET's JSON options aligned with Elarion's,
-/// the JSON-RPC endpoint when a composed module has an operation on it, and the start check that refuses a web host
+/// the operation wire when a composed module has an operation on it, and the start check that refuses a web host
 /// that never mapped its routes with <c>app.MapElarion()</c>.
 /// </summary>
 /// <remarks>Called by the generated composition of every host that references this package; an application does not
@@ -21,10 +20,8 @@ public sealed class AspNetCorePackageDefaults : IElarionPackageDefaults {
         ArgumentNullException.ThrowIfNull(elarion);
         var services = elarion.Services;
         services.AddElarionHttpJson();
-        if (elarion.Uses(ElarionCapability.JsonRpc)) {
-            services.AddElarionJsonRpcDispatcher();
-            services.AddElarionJsonRpc();
-        }
+        if (elarion.Uses(ElarionCapability.Rpc))
+            services.AddElarionOperations();
 
         // Only a host that serves HTTP must map its routes; a worker that references the package for its types need not.
         elarion.CheckAtStart(static provider =>

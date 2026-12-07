@@ -1,6 +1,5 @@
 using Elarion.AspNetCore;
 using Elarion.AspNetCore.Identity;
-using Elarion.JsonRpc;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
@@ -30,8 +29,9 @@ public static class ElarionWebApplicationExtensions {
     }
 
     /// <summary>
-    /// Maps every Elarion route into one prefix-less route group: the routes of the composed modules, <c>/rpc</c>
-    /// when the host serves JSON-RPC, <c>/session</c> (anonymous), and the routes of the packages that contribute
+    /// Maps every Elarion route into one prefix-less route group: the routes of the composed modules, the operations at
+    /// <c>/rpc/{operation}</c> when the host has operations on the operation wire and did not map them with
+    /// <c>MapElarionOperations</c> before, <c>/session</c> (anonymous), and the routes of the packages that contribute
     /// some (the MCP endpoint, the OpenAPI document). Conventions on the returned group apply to all of them, for
     /// example <c>.RequireAuthorization()</c>; the session stays anonymous.
     /// </summary>
@@ -48,8 +48,8 @@ public static class ElarionWebApplicationExtensions {
                   ?? throw new InvalidOperationException(
                       "MapElarion maps the routes the composition registered: call builder.AddElarion() first.");
         var group = map.Map(endpoints, services.GetRequiredService<IConfiguration>());
-        if (services.GetService<JsonRpcDispatcher>() is not null)
-            group.MapElarionJsonRpc();
+        if (services.GetService<ElarionOperationsMap>() is { IsMapped: false })
+            group.MapElarionOperations();
         group.MapElarionSession().AllowAnonymous();
         foreach (var contributor in services.GetServices<IElarionEndpointContributor>())
             contributor.Map(group);

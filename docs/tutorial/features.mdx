@@ -195,10 +195,10 @@ public sealed class ClientNumberGenerator(BillingDbContext db) : IClientNumberGe
 
 `CreateClient` is a state change, so its request is a nested `Command`. It runs through the pipeline
 (the framework's validation gate, then authorization, then logging → transaction), scopes the row to the current
-user, invalidates the clients cache on success, and is exposed over JSON-RPC.
+user, invalidates the clients cache on success, and is served as an operation at `/rpc/clients.create`.
 None of that needs an attribute: the operation is `clients.create`, so its **resource** is `clients`, the prefix
 of its name. A caller needs the `clients.create` permission, enforced in the handler pipeline — transport-neutral,
-so the same gate protects the JSON-RPC and MCP surfaces alike ([Authorization](/docs/concepts/authorization)) —
+so the same gate protects the operation wire and MCP alike ([Authorization](/docs/concepts/authorization)) —
 and a success evicts the cache of `clients`. `[Auditable]` records the compliance audit trail automatically under
 the resource `clients` (`audit.SetResourceId` just pins *which* client was acted on). `[Handler]` names the
 operation; the name is
@@ -269,7 +269,7 @@ public sealed class CreateClient(
 ```
 
 The handler returns a value, never throws for expected failures: a duplicate email becomes
-`AppError.Conflict`, which the host later maps to a JSON-RPC error code. Only a **successful** result
+`AppError.Conflict`, which the operation wire answers with `409` and a problem details body. Only a **successful** result
 triggers the `clients` cache invalidation.
 
 Runtime feature gating uses the same declarative shape: `[FeatureGate("client-portal")]` on a handler
@@ -401,7 +401,7 @@ registration contributes it. A shape they cannot describe (a struct, a field, ex
 
 ## What you have so far
 
-- One handler that is simultaneously a use case, a DI registration, a JSON-RPC method, and an MCP tool.
+- One handler that is simultaneously a use case, a DI registration, an operation at its own URL, and an MCP tool.
 - A pipeline that applies logging and transactions to every command — declared once — with request
   validation attached automatically from the DTO's DataAnnotations.
 - Per-user reads that are cached and invalidated by tag, with no manual key management.

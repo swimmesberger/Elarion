@@ -31,6 +31,24 @@ minor releases may include breaking changes.
 - **Commands of a package on the application command line** (`Elarion.Abstractions`, ADR-0163): a package registers an
   `IElarionCommand` (the groups it answers to, and `RunAsync` with an `ElarionCommandContext`), and
   `RunElarionCommandAsync` runs it.
+- **The operation wire** (`Elarion.AspNetCore`, ADR-0161, spec 0034). Each operation is served at its own URL,
+  `POST /rpc/invoices.create` with the request DTO as a JSON body, and a query (`IQuery`) under `QUERY` (RFC 10008)
+  as well. The answer is `200` with the response, `204` for an operation without a value, or a problem details body
+  with `code`, `data` and `reference` and the status `[HttpEndpoint]` routes give the error's kind; a request without a
+  JSON content type is `415`, an unknown operation `404`, a body that does not bind `400`. The `Idempotency-Key` header
+  keys an `[Idempotent]` call. `app.MapElarionOperations(prefix = "/rpc")` maps one named endpoint per operation and
+  returns their route group; `MapElarion()` maps them at `/rpc` unless the host did. See
+  [Operation wire](https://elarion.wimmesberger.dev/docs/capabilities/transports/operations).
+- **OpenAPI describes the operation wire** (`Elarion.AspNetCore.OpenApi`, ADR-0161): each operation is a path item
+  with its name as `operationId` and its module as tag; under OpenAPI 3.2 a query is described under `query` and
+  `post`, under 3.0 and 3.1 under `post`.
+- **The schema names the prefix and each operation's module, and exports one module** (`Elarion.JsonRpc`, the export
+  tool, ADR-0161, ADR-0162). `rpc-schema.json` gains `prefix`, the path the host mapped its operations at, and a
+  `module` on each method. `--module <name>` (`JsonRpcSchemaExportOptions.Module`) writes the schema of one module:
+  its operations, capability module, feature flags, permissions, roles and constants; the client generated from it
+  is the module's own client and exports `rpcModule`.
+- **`ELMOD019`** (ADR-0162): two modules that declare one operation name (compared without case) are a build error;
+  rename the operation in one of them. A duplicate inside one module stays the warning `ELRPC003`.
 - **Described statements on the SQL tier** (`Elarion.Sql`, `Elarion.Migrations`, `Elarion.Sql.PostgreSql`,
   ADR-0159, spec 0032). On PostgreSQL, `db snapshot` now describes every fixed-text statement of the application on its
   throwaway database, without running it, and writes the parameter and result column types into
@@ -478,6 +496,12 @@ minor releases may include breaking changes.
   `Elarion.Abstractions`. A host on the Web or Worker SDK gets the namespace through its implicit usings and changes
   nothing; any other host adds `using Microsoft.Extensions.Hosting;`, and a `using Elarion.Migrations;` kept only for
   this call can go.
+- **BREAKING: the schema export runs the application until its host starts** (`Elarion.AspNetCore.SchemaGeneration.Tool`,
+  ADR-0161), inert: no server, no hosted service but the web host's own. Code between `Build()` and `Run()` now runs
+  under the export; move work that needs a database or another service into a hosted service.
+- **BREAKING: `HandlerTransports.JsonRpc` and `ElarionCapability.JsonRpc` are `Rpc`** (ADR-0161), with no alias. A
+  `[Handler(Transports = …)]` or a capability check that named them uses the new name.
+- **`ELRPC003` no longer reports two modules declaring one operation**: that is `ELMOD019` (ADR-0162).
 - **`SqlColumns` is a reserved member name on a `[SqlRecord]`** (`ELSQL011`, ADR-0159): the generator writes the
   record's column tokens there. Rename a member of that name; a mapped column keeps its SQL name with
   `[SqlColumn("…")]`.
@@ -950,6 +974,11 @@ minor releases may include breaking changes.
   constraints. A command that must not run in a transaction is `[NoTransaction]`.
 
 ### Removed
+- **BREAKING: JSON-RPC over HTTP** (`Elarion.AspNetCore`, `Elarion.JsonRpc`, ADR-0161): `MapElarionJsonRpc`,
+  `AddElarionJsonRpc`, `JsonRpcOptions`, the batch, `MaxBatchSize`, `IBatchExecutionStrategy`, the key at
+  `params._meta.idempotencyKey` on HTTP, and the client's `batch`. A caller of `POST /rpc` moves to
+  `POST /rpc/{operation}` with the request as the body, the `Idempotency-Key` header and problem details. MCP keeps
+  JSON-RPC as its format; `JsonRpcDispatcher` (`AddElarionJsonRpcDispatcher`) stays for a transport of the host's own.
 - **BREAKING: `[assembly: UseElarion]`, the `[Generate…]` triggers it covered (`GenerateActors`,
   `GenerateClientEventTopics`, `GenerateEventConsumers`, `GenerateFeatureFlags`, `GenerateModuleAuthorizationPolicies`,
   `GenerateModuleHandlers`, `GenerateModuleServices`, `GeneratePermissionCatalog`, `GenerateResiliencePolicies`,
