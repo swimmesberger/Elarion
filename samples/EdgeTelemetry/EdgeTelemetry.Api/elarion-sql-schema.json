@@ -300,5 +300,170 @@
         "recorded_at"
       ]
     }
+  ],
+  "statements": [
+    {
+      "text": "SELECT device_id, metric, recorded_at, value, meta FROM readings\nWHERE device_id = @p0 AND metric = @p1\nORDER BY recorded_at",
+      "parameters": [
+        "text",
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "device_id"
+        },
+        {
+          "name": "metric",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "metric"
+        },
+        {
+          "name": "recorded_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "recorded_at"
+        },
+        {
+          "name": "value",
+          "type": "float8",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "value"
+        },
+        {
+          "name": "meta",
+          "type": "jsonb",
+          "nullable": true,
+          "table": "public.readings",
+          "column": "meta"
+        }
+      ]
+    },
+    {
+      "text": "SELECT device_id, metric, recorded_at, value, meta FROM readings\nWHERE device_id = @p0 AND metric = @p1\nORDER BY recorded_at DESC LIMIT 1",
+      "parameters": [
+        "text",
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "device_id"
+        },
+        {
+          "name": "metric",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "metric"
+        },
+        {
+          "name": "recorded_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "recorded_at"
+        },
+        {
+          "name": "value",
+          "type": "float8",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "value"
+        },
+        {
+          "name": "meta",
+          "type": "jsonb",
+          "nullable": true,
+          "table": "public.readings",
+          "column": "meta"
+        }
+      ]
+    },
+    {
+      "text": "SELECT device_id, metric, recorded_at, value, meta FROM readings\nWHERE device_id = @p0 AND metric = @p1\nORDER BY recorded_at DESC LIMIT @p2",
+      "parameters": [
+        "text",
+        "text",
+        "int8"
+      ],
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "device_id"
+        },
+        {
+          "name": "metric",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "metric"
+        },
+        {
+          "name": "recorded_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "recorded_at"
+        },
+        {
+          "name": "value",
+          "type": "float8",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "value"
+        },
+        {
+          "name": "meta",
+          "type": "jsonb",
+          "nullable": true,
+          "table": "public.readings",
+          "column": "meta"
+        }
+      ]
+    },
+    {
+      "text": "SELECT time_bucket(INTERVAL '1 hour', recorded_at) AS bucket,\n       count(*)   AS samples,\n       avg(value) AS avg_value,\n       min(value) AS min_value,\n       max(value) AS max_value\nFROM readings\nWHERE device_id = @p0 AND metric = @p1 AND recorded_at >= @p2\nGROUP BY 1\nORDER BY 1",
+      "parameters": [
+        "text",
+        "text",
+        "timestamptz"
+      ],
+      "columns": [
+        {
+          "name": "bucket",
+          "type": "timestamptz"
+        },
+        {
+          "name": "samples",
+          "type": "int8"
+        },
+        {
+          "name": "avg_value",
+          "type": "float8"
+        },
+        {
+          "name": "min_value",
+          "type": "float8"
+        },
+        {
+          "name": "max_value",
+          "type": "float8"
+        }
+      ]
+    }
   ]
 }
