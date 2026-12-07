@@ -212,6 +212,11 @@ minor releases may include breaking changes.
   follows the session's transaction (announced after commit, dropped on rollback and on a rollback to a savepoint
   taken before the write). `ISqlSettingsChangeNotifier` is the seam a backend-aware change source replaces. See
   [Settings](https://elarion.wimmesberger.dev/docs/concepts/settings#the-database-store).
+- **`Elarion.WebPush.Sql`** (ADR-0145, spec 0018): the durable Web Push stores (`AddElarionSqlWebPush()`) for push
+  subscriptions and the VAPID key pair, written once against the SQL session on PostgreSQL and SQLite, so they work in
+  an EF Core host and in an EF-free host alike. Its migration stream `Elarion.WebPush`
+  (`elarion_webpush_schema_history`) creates `elarion_push_subscriptions` and `elarion_vapid_keys` where they are
+  missing. See [Web Push](https://elarion.wimmesberger.dev/docs/capabilities/web-push#wiring).
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
@@ -378,6 +383,24 @@ minor releases may include breaking changes.
   your context; and delete the `DropTable` of `elarion_settings` from the next migration EF scaffolds. At the next
   start the stream takes the existing table and its settings over. A table you had renamed, moved to another schema
   or created with PascalCase names (`snakeCase: false`) is renamed to `elarion_settings` with snake_case columns first.
+- **BREAKING: the Web Push stores are written once against the SQL session; `Elarion.WebPush.EntityFrameworkCore` is
+  gone** (ADR-0145, spec 0018). The subscription store writes on the scope's SQL session, so a subscribe commits with
+  the handler's writes whichever way the handler wrote, and the VAPID key store on a session of its own, on PostgreSQL
+  or SQLite; their tables come from the migration stream `Elarion.WebPush`. Removed, without an alias: the packages
+  `Elarion.WebPush.EntityFrameworkCore` and its bundled generator, `[GenerateElarionWebPush]`, `UseElarionWebPush()`,
+  `AddElarionWebPushEntityFrameworkCore<TDbContext>()`, `EfCorePushSubscriptionStore<TDbContext>`,
+  `EfCoreVapidKeyStore<TDbContext>`, `PushSubscriptionEntity`, `VapidKeyEntity` and `ELWP001`. The stores' statements
+  no longer go through the application's EF Core model, so a model-wide value converter no longer applies to them: they
+  write the provider's default forms (on SQLite, the id as upper-case text and timestamps as text, as EF Core's SQLite
+  provider does without a converter).
+
+  Migration: replace `AddElarionWebPushEntityFrameworkCore<AppDbContext>(…)` with `AddElarionSqlWebPush(…)` (package
+  `Elarion.WebPush.Sql`); register `AddElarionMigrations()` and the database for the SQL session
+  (`AddElarionPostgreSql` or `AddElarionSqlite`); remove `[GenerateElarionWebPush]` or `UseElarionWebPush()` from your
+  context; and delete the `DropTable` of `elarion_push_subscriptions` and `elarion_vapid_keys` from the next migration
+  EF scaffolds. At the next start the stream takes the existing tables and their rows over. Tables you had renamed,
+  moved to another schema or created with PascalCase names (`snakeCase: false`) are renamed to the defaults first; on
+  SQLite, rows written through a model-wide `DateTimeOffset` converter are rewritten to the text form first.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`

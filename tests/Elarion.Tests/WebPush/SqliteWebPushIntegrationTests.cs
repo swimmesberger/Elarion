@@ -1,93 +1,64 @@
 using AwesomeAssertions;
+using Elarion.Tests.Infrastructure;
 using Elarion.WebPush;
-using Elarion.WebPush.EntityFrameworkCore;
+using Elarion.WebPush.Sql;
 using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Elarion.Tests.WebPush;
 
 /// <summary>
-/// File-based SQLite fixture for the Web Push store tests. SQLite runs in-process (no Docker), so these tests
-/// always run; pooling is off so each context's connection closes for real instead of holding the file.
+/// The Web Push stores on SQLite, in an EF Core host and an EF-free host (ADR-0145): their tables come from the stores'
+/// migration stream. SQLite runs in process, so these tests always run.
 /// </summary>
-public sealed class SqliteWebPushFixture : IAsyncLifetime, IWebPushStoreFixture<ConvertingWebPushDbContext> {
-    private readonly string _path = Path.Combine(
-        Path.GetTempPath(), "elarion_sqlite_webpush_" + Guid.CreateVersion7().ToString("N") + ".db");
-
-    public string ConnectionString =>
-        // A short busy timeout: a write that waits for another connection's lock fails fast instead of hanging.
-        new SqliteConnectionStringBuilder { DataSource = _path, Pooling = false, DefaultTimeout = 2 }.ConnectionString;
-
-    public bool IsAvailable => true;
-
-    public string SkipReason => "";
-
-    public async ValueTask InitializeAsync() {
-        await using var context = CreateContext();
-        await context.Database.EnsureCreatedAsync();
+public sealed class SqliteWebPushFixture : SqliteStoreFixture, IWebPushStoreFixture {
+    /// <inheritdoc />
+    public async Task<WebPushNode> NodeAsync(StoreHost kind, Action<IServiceCollection> configure) {
+        var peer = CreatePeer(await GetHostAsync(kind), configure);
+        return new WebPushNode(StoreHostView.Of(peer), peer);
     }
 
-    public ValueTask DisposeAsync() {
-        try {
-            File.Delete(_path);
-        }
-        catch (IOException) {
-            // Best-effort temp cleanup; the OS reclaims it regardless.
-        }
-
-        return ValueTask.CompletedTask;
+    /// <summary>The database file of the shared host of <paramref name="kind"/>.</summary>
+    public async Task<string> ConnectionStringAsync(StoreHost kind) {
+        return (await GetHostAsync(kind)).ConnectionString;
     }
 
-    public void Configure(DbContextOptionsBuilder options) {
-        options.UseSqlite(ConnectionString);
-    }
-
-    public ConvertingWebPushDbContext CreateContext() {
-        var options = new DbContextOptionsBuilder<ConvertingWebPushDbContext>();
-        Configure(options);
-        return new ConvertingWebPushDbContext(options.Options);
-    }
-}
-
-/// <summary>
-/// A context with a model-wide value converter, the way SQLite applications commonly store
-/// <see cref="DateTimeOffset"/> (as a sortable integer, since SQLite cannot order the default text form). The
-/// stores' raw statements must write through it exactly as a tracked insert would.
-/// </summary>
-public sealed class ConvertingWebPushDbContext(DbContextOptions<ConvertingWebPushDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        modelBuilder.UseElarionWebPush();
-    }
-
-    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) {
-        configurationBuilder.Properties<DateTimeOffset>().HaveConversion<DateTimeOffsetToBinaryConverter>();
+    protected override void AddStore(IServiceCollection services) {
+        services.AddElarionSqlWebPush(options => options.Subject = "mailto:ops@example.com");
     }
 }
 
 public sealed class SqliteWebPushIntegrationTests(SqliteWebPushFixture fixture)
-    : WebPushStoreTestBase<ConvertingWebPushDbContext>(fixture), IClassFixture<SqliteWebPushFixture> {
-    [Fact]
-    public async Task SubscriptionStore_Upsert_WritesThroughTheModelsValueConverters() {
-        await using var provider = CreateProvider();
+    : WebPushStoreTestBase(fixture), IClassFixture<SqliteWebPushFixture> {
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task SubscriptionStore_Upsert_StoresTheIdAndTimestampsAsTheEfCoreMappingDid(StoreHost kind) {
+        await using var node = await NodeAsync(kind);
         var user = NewId();
         using var subscriber = new TestPushSubscriber(NewEndpoint());
         var seen = new DateTimeOffset(2026, 9, 30, 19, 0, 0, TimeSpan.Zero);
 
-        await using (var scope = provider.CreateAsyncScope())
-            await scope.ServiceProvider.GetRequiredService<IPushSubscriptionStore>().UpsertAsync(subscriber.ToSubscription(user) with { CreatedAt = seen, LastSeenAt = seen }, TestToken);
+        await using (var scope = node.CreateScope())
+            await scope.Get<IPushSubscriptionStore>()
+                .UpsertAsync(subscriber.ToSubscription(user) with { CreatedAt = seen, LastSeenAt = seen }, TestToken);
 
-        // What the column literally holds: the converter's integer, not the provider's default text.
-        await using var connection = new SqliteConnection(fixture.ConnectionString);
+        // What the columns literally hold: the id as upper-case text and the timestamp as text, the forms EF Core's
+        // SQLite provider wrote, so rows of a taken-over table and new rows look alike.
+        await using var connection = new SqliteConnection(await fixture.ConnectionStringAsync(kind));
         await connection.OpenAsync(TestToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT typeof(last_seen_on_utc), last_seen_on_utc FROM elarion_push_subscriptions WHERE user_id = $user";
+        command.CommandText =
+            "SELECT typeof(id), id, typeof(last_seen_on_utc), last_seen_on_utc FROM elarion_push_subscriptions WHERE user_id = $user";
         command.Parameters.AddWithValue("$user", user);
         await using var reader = await command.ExecuteReaderAsync(TestToken);
         (await reader.ReadAsync(TestToken)).Should().BeTrue();
-        reader.GetString(0).Should().Be("integer");
-        reader.GetInt64(1).Should().Be(new DateTimeOffsetToBinaryConverter().ConvertToProvider(seen) as long?);
+        reader.GetString(0).Should().Be("text");
+        var id = reader.GetString(1);
+        id.Should().Be(id.ToUpperInvariant());
+        Guid.TryParse(id, out _).Should().BeTrue();
+        reader.GetString(2).Should().Be("text");
+        reader.GetString(3).Should().Be("2026-09-30 19:00:00+00:00");
     }
 }

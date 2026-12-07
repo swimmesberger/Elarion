@@ -89,6 +89,17 @@ public abstract class SqliteStoreFixture : IDisposable {
         return host;
     }
 
+    /// <summary>
+    /// Another node of <paramref name="host"/>'s deployment: a host of the same kind with services of its own on the
+    /// same, already migrated database. The caller disposes it.
+    /// </summary>
+    public SqliteStoreTestHost CreatePeer(SqliteStoreTestHost host, Action<IServiceCollection>? configure = null) {
+        return new SqliteStoreTestHost(host.Kind, host.ConnectionString, services => {
+            AddStore(services);
+            configure?.Invoke(services);
+        });
+    }
+
     /// <summary>A connection string for a fresh, empty database file.</summary>
     public string CreateConnectionString() {
         var path = Path.Combine(_directory, $"store_{Interlocked.Increment(ref _databaseCounter)}.db");

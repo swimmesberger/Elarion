@@ -35,7 +35,7 @@ public interface IWebPushSender {
 
 /// <summary>
 /// The default <see cref="IWebPushSender"/>: a bounded-concurrency fan-out over the subscription store. The store
-/// is only ever called sequentially — it may be the caller's own DbContext.
+/// is only ever called sequentially — it may run on the caller's SQL session, inside its unit of work.
 /// </summary>
 internal sealed class WebPushSender(
     IPushSubscriptionStore store,
@@ -75,8 +75,8 @@ internal sealed class WebPushSender(
                 })
             .ConfigureAwait(false);
 
-        // Only the HTTP calls run in parallel. The store may sit on the caller's DbContext, which allows one
-        // operation at a time, so the cleanup follows the fan-out, one removal after another. By endpoint
+        // Only the HTTP calls run in parallel. The store may sit on the caller's SQL session, whose connection runs
+        // one operation at a time, so the cleanup follows the fan-out, one removal after another. By endpoint
         // regardless of owner: a dead endpoint is dead for whoever holds it now.
         var removed = 0;
         foreach (var endpoint in dead) {

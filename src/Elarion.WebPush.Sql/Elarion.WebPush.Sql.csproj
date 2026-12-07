@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Durable Web Push stores for Elarion on the SQL session (ADR-0076, ADR-0145): the elarion_push_subscriptions table (an upsert by endpoint that reassigns a re-subscribed device, committing with the handler's unit of work, with or without EF Core) and the elarion_vapid_keys table (race-safe first-use key generation across nodes, the private key protected at rest through ISettingValueProtector), shipped as a migration stream of their own. Targets PostgreSQL and SQLite.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.WebPush\Elarion.WebPush.csproj"/>
+    <!-- ISettingValueProtector is the framework's at-rest protection seam (ADR-0078); the VAPID private key goes through it. -->
+    <ProjectReference Include="..\Elarion.Settings\Elarion.Settings.csproj"/>
+    <!-- The stores are written once against the SQL session (ADR-0145); their rows are generated [SqlRecord] mappers. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Their tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

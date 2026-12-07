@@ -30,7 +30,7 @@ public sealed record PushSubscription {
 
 /// <summary>
 /// Stores push subscriptions keyed by endpoint. The default is <see cref="InMemoryPushSubscriptionStore"/>;
-/// <c>Elarion.WebPush.EntityFrameworkCore</c> provides the durable <c>elarion_push_subscriptions</c> table.
+/// <c>Elarion.WebPush.Sql</c> provides the durable <c>elarion_push_subscriptions</c> table on the SQL session.
 /// </summary>
 public interface IPushSubscriptionStore {
     /// <summary>
@@ -42,7 +42,7 @@ public interface IPushSubscriptionStore {
     /// user who learned someone else's endpoint cannot take it over and redirect it to keys of their own.
     /// </summary>
     /// <remarks>
-    /// The ownership check and the write are one atomic step (the EF store's single
+    /// The ownership check and the write are one atomic step (the database store's single
     /// <c>INSERT … ON CONFLICT … DO UPDATE … WHERE</c>), never a read followed by a write: two concurrent
     /// subscribes for one endpoint from different users leave exactly one owner. An implementation may compare the
     /// auth secret with plain (not constant-time) equality: it is 16 random bytes, and a timing difference of one

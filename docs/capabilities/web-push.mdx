@@ -15,22 +15,17 @@ store, the send loop with cleanup, the subscribe endpoints, and the browser and 
 | Package | Role |
 | --- | --- |
 | `Elarion.WebPush` | `IWebPushSender`, `WebPushSubscriptionService`, VAPID keys, the store seams, in-memory defaults. |
-| `Elarion.WebPush.EntityFrameworkCore` | Durable `elarion_push_subscriptions` and `elarion_vapid_keys` tables (PostgreSQL or SQLite). |
+| `Elarion.WebPush.Sql` | Durable `elarion_push_subscriptions` and `elarion_vapid_keys` tables on the SQL session (PostgreSQL or SQLite). |
 | `Elarion.WebPush.AspNetCore` | `MapElarionWebPush()` — HTTP bindings for the three subscription handlers your application declares. |
 | `@swimmesberger/elarion-webpush` | Availability detection, permission and subscription helpers, and the service-worker module. |
 
 ## Wiring
 
 ```csharp
-// The DbContext maps the two tables:
-[GenerateDbSets]
-[GenerateElarionWebPush]
-public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
-}
-
+builder.Services.AddElarionPostgreSql(connectionString);   // or AddElarionSqlite(connectionString)
+builder.Services.AddElarionMigrations();                   // creates the two tables
 builder.Services.AddElarionSettingsDataProtection();   // protects the VAPID private key at rest (any ISettingValueProtector)
-builder.Services.AddElarionWebPushEntityFrameworkCore<AppDbContext>(options =>
+builder.Services.AddElarionSqlWebPush(options =>
     options.Subject = "mailto:ops@example.com");   // required: the VAPID contact
 
 app.MapElarionWebPush().RequireAuthorization();    // GET public-key, POST subscribe/unsubscribe under /webpush
@@ -38,16 +33,21 @@ app.MapElarionWebPush().RequireAuthorization();    // GET public-key, POST subsc
 
 plus the three handlers below, which `MapElarionWebPush()` dispatches to.
 
-The EF stores write with `INSERT … ON CONFLICT` statements, which run on **PostgreSQL** and **SQLite** (3.24+).
-Their parameters are created from the model's own type mappings, so a context-wide value converter applies to
-them as it does to a tracked insert — a SQLite application that stores `DateTimeOffset` as a sortable integer
-keeps doing so. Another provider implements `IPushSubscriptionStore` and `IVapidKeyStore` itself.
+The stores are written once against the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work)
+([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)),
+so they work in an EF Core host and an EF-free host alike. Their tables are not part of your EF Core model: they come
+from the stores' [migration stream](/docs/capabilities/migrations#module-migration-streams) `Elarion.WebPush`, recorded
+in `elarion_webpush_schema_history`. Version 1 creates them only where they are missing, so a database whose EF Core
+migrations created them (the earlier `UseElarionWebPush()` mapping) keeps them and their rows. The stores write with
+`INSERT … ON CONFLICT` statements, which run on **PostgreSQL** and **SQLite** (3.24+); the step refuses, by name, any
+other database. Another provider implements `IPushSubscriptionStore` and `IVapidKeyStore` itself.
 
-The subscription store is **scoped and works on the caller's own context**. Inside a unit of work — a command
+The subscription store is **scoped and works on the scope's SQL session**. Inside a unit of work — a command
 handler under the transaction decorator — a subscribe, an unsubscribe, or the cleanup of a dead subscription
-during a send joins that transaction and commits or rolls back with the handler's other writes; outside one
-(an endpoint, a job) each statement commits on its own. So the subscribe handlers below need no special
-pipeline, on PostgreSQL or on SQLite, where a second connection would wait for the handler's write lock.
+during a send joins that transaction and commits or rolls back with the handler's other writes, whether they went
+through the session or through an EF Core context enlisted in it; outside one (an endpoint, a job) each statement
+commits on its own. So the subscribe handlers below need no special pipeline, on PostgreSQL or on SQLite, where a
+second connection would wait for the handler's write lock.
 
 `AddElarionWebPush(...)` alone registers the same services over **in-memory** stores — fine for tests and a
 single-node demo, but both the subscriptions and the key pair vanish on restart.
@@ -63,25 +63,24 @@ invalidates every subscription. `IVapidKeyProvider` resolves it in this order:
 3. **Generated on first use** and stored. Two nodes racing the first start both insert with
    `ON CONFLICT DO NOTHING` and read the row back, so they agree on one pair.
 
-With the EF stores the pair is resolved **when the host starts**, not in the first request that needs it. Once
+With the durable stores the pair is resolved **when the host starts**, not in the first request that needs it. Once
 resolved it is cached for the life of the process, so it must be stored for good before it is used — never
 inside a request's transaction, whose rollback could un-store a key browsers already subscribed against. If the
 tables do not exist yet at start, that is logged and the pair is resolved on first use instead.
 
-The private key is **protected at rest** (ADR-0078's seam): the EF store writes it through the registered
+The private key is **protected at rest** (ADR-0078's seam): the durable store writes it through the registered
 `ISettingValueProtector` — `AddElarionSettingsDataProtection()` is the shipped implementation over ASP.NET Core
 Data Protection, whose key ring you must persist and share between nodes — bound to the pair's public key, with
 the protector's scheme in the row's `protection` column. The store **fails closed**: without a protector it cannot
 be resolved, and a payload that does not decrypt (a lost key ring) throws instead of minting a replacement pair,
 which would invalidate every subscription. A row written before protection existed (no `protection` value) is
-accepted once and re-protected in place, as is a payload under a retired Data Protection key. Upgrading adds
-the nullable `protection` column and widens `private_key` to 1024 characters — add an EF migration.
+accepted once and re-protected in place, as is a payload under a retired Data Protection key.
 Keys configured through `options.PublicKey`/`PrivateKey` never touch the store, and an application with its own
-`IVapidKeyStore` (a vault, a KMS) registers it after `AddElarionWebPushEntityFrameworkCore` and needs no protector.
+`IVapidKeyStore` (a vault, a KMS) registers it after `AddElarionSqlWebPush` and needs no protector.
 `VapidKeys.Generate()` mints a pair if you want to pin one from the start.
 
 To move an existing pair into the store (so browsers' current subscriptions keep working), call
-`IVapidKeyStore.ImportAsync(keys)` once, before the first push is sent. The EF store protects the private key with
+`IVapidKeyStore.ImportAsync(keys)` once, before the first push is sent. The durable store protects the private key with
 its own purpose, so you never build the protection format yourself. The result is `Imported`, `Unchanged` when the
 identical pair is already stored (safe to run on every start), or `Refused` when a **different** pair is stored —
 replacing it would invalidate every subscription, so it takes an explicit `overwrite: true` (`Replaced`). Concurrent

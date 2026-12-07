@@ -12,7 +12,7 @@ public sealed class InMemoryPushSubscriptionStore : IPushSubscriptionStore {
     /// <inheritdoc />
     public ValueTask<bool> UpsertAsync(PushSubscription subscription, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(subscription);
-        // Compare-and-swap, so the ownership check and the write are one step, as in the EF store's single
+        // Compare-and-swap, so the ownership check and the write are one step, as in the database store's single
         // statement: a concurrent write between them makes TryAdd/TryUpdate fail and the check run again.
         while (true) {
             if (!_subscriptions.TryGetValue(subscription.Endpoint, out var existing)) {

@@ -407,14 +407,6 @@ Audit-log generation for `[GenerateElarionAuditing]`. See [Audit trail](/docs/co
 | --- | --- | --- | --- |
 | ELAUD001 | Error | A context is annotated with `[GenerateElarionAuditing]` but not `[GenerateDbSets]`, so the audit-log `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionAuditing]`. |
 
-## ELWP — Web Push (EF Core)
-
-Web Push table generation for `[GenerateElarionWebPush]` (ADR-0076). See [Web Push](/docs/capabilities/web-push).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELWP001 | Error | A context is annotated with `[GenerateElarionWebPush]` but not `[GenerateDbSets]`, so the Web Push `DbSet`s and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionWebPush]`. |
-
 ## ELCEV — Client events
 
 Generated client-event topic registration for `IClientEvent` contracts. See
