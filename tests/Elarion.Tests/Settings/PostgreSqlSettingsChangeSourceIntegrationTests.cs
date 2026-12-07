@@ -186,15 +186,22 @@ public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSet
         await refired.WaitAsync(FireTimeout, Ct);
     }
 
-    /// <summary>Kills the LISTEN backend(s) server-side, simulating a dropped listen connection.</summary>
+    /// <summary>
+    /// Kills this test's settings LISTEN backend(s) server-side, simulating a dropped listen connection. Only the
+    /// backends of this database that listen on the settings channel: the container is shared with the other store
+    /// fixtures, and killing their connections fails their setup with 57P01.
+    /// </summary>
     private static async Task TerminateListenBackendsAsync(string connectionString, CancellationToken ct) {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity " +
-            "WHERE pid <> pg_backend_pid() AND query ILIKE 'LISTEN%'";
-        await command.ExecuteNonQueryAsync(ct);
+            "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM pg_stat_activity " +
+            "WHERE pid <> pg_backend_pid() AND datname = current_database() AND query ILIKE 'LISTEN %' " +
+            "AND query ILIKE '%' || @channel || '%'";
+        command.Parameters.AddWithValue("channel", new PostgreSqlSettingsChangeOptions().ChannelName);
+        var terminated = (long)(await command.ExecuteScalarAsync(ct))!;
+        terminated.Should().BePositive("the test must drop the listener it is about to watch reconnect");
     }
 
     /// <summary>The database of the EF-free host: these tests need the settings table, not a store host.</summary>
