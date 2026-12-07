@@ -244,8 +244,9 @@ public sealed class ModuleModelGeneratorTests {
                                 Schema = "pricing",
                                 RequiredPorts = new global::System.Type[] { typeof(global::Acme.Pricing.Contract.ICurrencies) },
                                 ExtensionPoints = new global::System.Type[] { typeof(global::Acme.Pricing.Contract.IPriceRule) },
+                                Operations = new string[] { "pricing.export" },
                             },
-            """.ReplaceLineEndings("\n"));
+            """.ReplaceLineEndings("\n"), "the operation of the module's part is the module's (ADR-0162)");
         describe.Should().Contain(
             """
                                 Name = "Invoicing",

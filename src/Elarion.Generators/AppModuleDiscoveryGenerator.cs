@@ -1428,7 +1428,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 $"{CompositionFqn}.{method}(elarion, {SourceString(port.Module)}, typeof({port.TypeFqn}));");
         }
 
-        AppendCompositionDescription(sb, composition, inputs);
+        AppendCompositionDescription(sb, composition, transport, inputs);
 
         // The packages' defaults, after everything they read (ADR-0152).
         foreach (var defaults in inputs.References.PackageDefaults)
@@ -1443,7 +1443,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// composed module with its assemblies and versions, dependencies, switch, schema and ports. Not gated: the
     /// document lists a module that configuration switches off too.
     /// </summary>
-    private static void AppendCompositionDescription(StringBuilder sb, Composition composition, CompositionInputs inputs) {
+    private static void AppendCompositionDescription(StringBuilder sb, Composition composition, TransportMaps transport,
+        CompositionInputs inputs) {
         var assemblies = inputs.Assemblies;
         var ports = inputs.References.Ports.Concat(inputs.OwnPorts).Distinct().ToList();
         sb.AppendLine("        // What the build knows of the composition, for the composition document (ADR-0163), switched off or not.");
@@ -1474,6 +1475,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 sb.AppendLine($"                    Schema = {SourceString(module.Schema)},");
             AppendPortTypes(sb, "RequiredPorts", ports, module.ModuleName, true);
             AppendPortTypes(sb, "ExtensionPoints", ports, module.ModuleName, false);
+            AppendOperations(sb, transport, module.ModuleName);
             sb.AppendLine("                },");
         }
 
@@ -1491,6 +1493,22 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         if (types.Count > 0)
             sb.AppendLine(
                 $"                    {property} = new global::System.Type[] {{ {string.Join(", ", types.Select(static t => $"typeof({t})"))} }},");
+    }
+
+    // The module's operations on the operation wire (ADR-0162): their names are their URLs, which a deployment's proxy
+    // or rate limit names. Sorted and distinct by the bus's case-insensitive key; a duplicate is ELRPC003's to report.
+    private static void AppendOperations(StringBuilder sb, TransportMaps transport, string module) {
+        if (!transport.RpcByModule.TryGetValue(module, out var methods))
+            return;
+
+        var names = methods.Where(static m => m.OnRpc)
+            .Select(static m => m.MethodName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static name => name, StringComparer.Ordinal)
+            .ToList();
+        if (names.Count > 0)
+            sb.AppendLine(
+                $"                    Operations = new string[] {{ {string.Join(", ", names.Select(SourceString))} }},");
     }
 
     private static string ComposedAssembly(ComposedAssemblies.Assembly assembly) {

@@ -430,11 +430,11 @@ suite/
 know what each is composed of. Built ([ADR-0163](decisions/0163-module-tooling.md)): the application writes a
 **composition document** with `dotnet run -- composition`, or `./MyApp composition` once published
 (`elarion-composition.json`: modules with their assemblies and versions, dependencies, switches, schemas, required
-ports and their implementations, extension points and their contributions, permissions, flags, scheduled jobs). The
-bootstrapper describes what the build knows and the command reads the host's registrations, without a database; the
-document is an output of the build, not committed. The deployment tool reads it to create schemas and database roles,
-to check configuration before a rollout, and to show which application runs which version of a module. Settings and
-operation names are not in its first format.
+ports and their implementations, extension points and their contributions, operations on the wire, permissions, flags,
+scheduled jobs). The bootstrapper describes what the build knows and the command reads the host's registrations,
+without a database; the document is an output of the build, not committed. The deployment tool reads it to create
+schemas and database roles, to check configuration before a rollout, and to show which application runs which version
+of a module. Settings are not in its first format.
 
 ## 10. What holds it
 

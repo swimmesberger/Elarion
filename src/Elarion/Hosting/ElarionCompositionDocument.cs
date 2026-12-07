@@ -14,7 +14,8 @@ namespace Elarion.Hosting;
 /// application's <c>composition</c> command (<c>dotnet run -- composition</c>, or <c>./MyApp composition</c> on the
 /// published application) as <c>elarion-composition.json</c>: the application, the database kind it names, every
 /// composed module with its assemblies and versions, dependencies, switch, schema, required ports and who implements
-/// them, extension points and their contributions, permissions and flags, and the scheduled jobs.
+/// them, extension points and their contributions, operations on the wire, permissions and flags, and the scheduled
+/// jobs.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -110,6 +111,8 @@ public static class ElarionCompositionDocument {
         foreach (var point in module.ExtensionPoints.OrderBy(Display, StringComparer.Ordinal))
             WritePort(json, point, "contributions", services);
         json.WriteEndArray();
+
+        WriteStrings(json, "operations", module.Operations);
 
         var catalog = Instances<PermissionCatalogModule>(services)
             .Where(entry => string.Equals(entry.Module, module.Name, StringComparison.Ordinal))

@@ -64,6 +64,8 @@ like the database commands.
 - **Left out of format 1:** settings (their definitions are registered through `Elarion.Settings` with no module, which
   core cannot read), the migration streams of the framework's own stores (core cannot see `MigrationStream`; a
   module's schema is in), and operation names, which belong to the wire work of step 5 and come in a later format.
+  (Overtaken before format 1 shipped: [ADR-0162](0162-an-operation-belongs-to-one-module.md) adds each module's
+  `operations` to format 1, since a field added to an unreleased format breaks no reader.)
 
 ### 2. The application command line moves to Elarion core
 

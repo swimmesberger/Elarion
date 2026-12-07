@@ -18,7 +18,8 @@ How [spec 0034](0034-operation-wire.md) is built. The decisions and their reject
 | `src/Elarion.Abstractions` | `HandlerTransports.Rpc` and `ElarionCapability.Rpc` (renamed from `JsonRpc`); `HandlerClientMetadata.Module`; `UnexpectedErrorTransports.Rpc` |
 | `src/Elarion.AspNetCore` | `Operations/`: `OperationEndpoint` (one per operation, and the fallback that answers `404`, `405`, `415`), `ElarionOperationsEndpointRouteBuilderExtensions.MapElarionOperations`, `AddElarionOperations`, `ElarionOperationEndpointMetadata`; `MapElarion` maps them at `/rpc`; the cross-origin protection already checks `QUERY`, since only `GET`, `HEAD`, `OPTIONS` and `TRACE` pass unchecked, and a test now pins it; the JSON-RPC endpoint, `MapElarionJsonRpc` and the batch removed |
 | `src/Elarion.JsonRpc` | `AddElarionJsonRpc`, `JsonRpcOptions`, `MaxBatchSize` and `IBatchExecutionStrategy` removed; `JsonRpcDispatcher` stays; the schema exporter writes `prefix`, each method's `module`, and filters by `JsonRpcSchemaExportOptions.Module` |
-| `src/Elarion.Generators` | the bootstrapper records the module of each operation in its client metadata; `ELMOD019` for two modules with one operation name |
+| `src/Elarion.Generators` | the bootstrapper records the module of each operation in its client metadata; `ELMOD019` for two modules with one operation name; the composition description names each module's operations on the wire |
+| `src/Elarion` | `ElarionComposedModule.Operations`, written by the composition document as `operations` |
 | `src/Elarion.AspNetCore.SchemaGeneration.Tool` | runs the host until it starts (a no-op server and lifetime, every hosted service but the web host's removed), reads the prefix from the operations' endpoints, `--module` |
 | `src/Elarion.AspNetCore.OpenApi` | `ElarionOperationIdDocumentTransformer` names the wire's operations, keeps their ids, and drops the `query` alternative below 3.2 |
 | `src/elarion-jsonrpc-client-generator` | the client calls `{url ?? prefix}/{operation}`, `QUERY` or `POST`, reads `204` and problem details into `RpcError` (`status`, `kind`), the `Idempotency-Key` header, `rpcPrefix` and `rpcModule`; `$batch` removed |
@@ -53,6 +54,7 @@ How [spec 0034](0034-operation-wire.md) is built. The decisions and their reject
 | The client | `src/elarion-jsonrpc-client-generator/tests/generate.test.ts`: the URL, method, `204`, problem details, kind, idempotency-header and module-client tests |
 | `ELMOD019`, the module per operation | `Generators/ModuleBootstrapperTransportTests.cs`: `Bootstrapper_RefusesTwoModulesDeclaringOneOperation`, `Bootstrapper_RecordsTheModuleOfEachOperation` |
 | The module export | `JsonRpc/ModuleSchemaExportTests.cs`: `EachOperation_NamesItsModule`, `OneModulesExport_HoldsItsOperationsOnly_AndNamesTheModule`, `OneModulesExport_HoldsItsVocabularyOnly`, `TheWholeExport_HoldsEveryModulesVocabulary`, `AModuleWithoutOperations_IsRefused`; `JsonRpcSchemaGenerationToolTests.Tool_ExportsOneModule` |
+| The operations in the composition document | `Generators/ModuleBootstrapperTransportTests.cs`: `Bootstrapper_DescribesEachModulesOperationsOnTheWire`; `Hosting/CompositionDocumentTests.cs` |
 
 SC-001 is the Billing web app's `tsc -b` and `vite build` over the regenerated client; SC-002 is the generator's
 NodeNext type-check test.

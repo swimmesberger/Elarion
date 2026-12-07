@@ -1752,6 +1752,18 @@ public sealed class ModuleBootstrapperTransportTests {
             + ", client: " + Implicit("invoices.get", "Billing") + ");");
     }
 
+    // ADR-0162: the composition document names each module's operations on the wire, which a deployment's proxy or
+    // rate limit addresses; an operation off the wire (MCP or a connection only) has no URL and is not listed.
+    [Fact]
+    public void Bootstrapper_DescribesEachModulesOperationsOnTheWire() {
+        var generated = RunGenerator(out _);
+
+        var describe = generated[generated.IndexOf("ElarionComposition.Describe(", StringComparison.Ordinal)..];
+        describe.Should().Contain(
+            "Operations = new string[] { \"invoices.annotate\", \"invoices.archive\", \"invoices.get\" },");
+        describe.Should().Contain("Operations = new string[] { \"shipments.create\" },");
+    }
+
     private const string ResourceModulesSource =
         """
         using System.Threading;

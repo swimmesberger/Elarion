@@ -49,6 +49,8 @@ minor releases may include breaking changes.
   is the module's own client and exports `rpcModule`.
 - **`ELMOD019`** (ADR-0162): two modules that declare one operation name (compared without case) are a build error;
   rename the operation in one of them. A duplicate inside one module stays the warning `ELRPC003`.
+- **The composition document lists each module's operations** (`Elarion`, ADR-0162): `operations`, the names of the
+  module's operations on the operation wire, sorted, in format 1.
 - **Described statements on the SQL tier** (`Elarion.Sql`, `Elarion.Migrations`, `Elarion.Sql.PostgreSql`,
   ADR-0159, spec 0032). On PostgreSQL, `db snapshot` now describes every fixed-text statement of the application on its
   throwaway database, without running it, and writes the parameter and result column types into

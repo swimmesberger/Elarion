@@ -121,7 +121,7 @@ A module's project references another module.
 
 ## Out of scope
 
-- Operation names in the composition document; the wire work of step 5 adds them.
+- Operation names in the composition document; the wire work of step 5 adds them ([spec 0034](0034-operation-wire.md), FR-016).
 - Settings and the framework stores' migration streams in the document.
 - A generated client of the module's operations in the template's UI package.
 - The module suite's reference host and its composition, removal and label tests (section 10); they are the suite's.

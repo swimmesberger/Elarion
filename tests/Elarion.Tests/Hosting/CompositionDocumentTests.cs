@@ -43,7 +43,8 @@ public sealed class CompositionDocumentTests : IDisposable {
                 IsSwitchable = true,
                 Schema = "time_tracking",
                 RequiredPorts = [typeof(IWorkerDirectory)],
-                ExtensionPoints = [typeof(ITimeEntryRule)]
+                ExtensionPoints = [typeof(ITimeEntryRule)],
+                Operations = ["timeTracking.record", "timeTracking.exportCsv"]
             },
             new ElarionComposedModule {
                 Name = "Payroll",
@@ -103,6 +104,8 @@ public sealed class CompositionDocumentTests : IDisposable {
         timeTracking.GetProperty("extensionPoints")[0].GetProperty("contributions").EnumerateArray()
             .Select(static i => i.GetString())
             .Should().Equal(new[] { typeof(NoBlockBeyondADay).FullName!.Replace('+', '.'), "a factory" });
+        timeTracking.GetProperty("operations").EnumerateArray().Select(static o => o.GetString())
+            .Should().Equal("timeTracking.exportCsv", "timeTracking.record");
         timeTracking.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString())
             .Should().Equal("timeTracking.export", "timeTracking.record");
         timeTracking.GetProperty("flags").EnumerateArray().Select(static f => f.GetString())
@@ -113,6 +116,7 @@ public sealed class CompositionDocumentTests : IDisposable {
         payroll.GetProperty("switch").ValueKind.Should().Be(JsonValueKind.Null, "the host did not name it switchable");
         payroll.GetProperty("dependsOn").EnumerateArray().Select(static d => d.GetString()).Should().Equal("TimeTracking");
         payroll.GetProperty("permissions").GetArrayLength().Should().Be(0);
+        payroll.GetProperty("operations").GetArrayLength().Should().Be(0);
     }
 
     [Fact]
@@ -127,6 +131,7 @@ public sealed class CompositionDocumentTests : IDisposable {
         timeTracking.GetProperty("enabled").GetBoolean().Should().BeFalse();
         timeTracking.GetProperty("schema").GetString().Should().Be("time_tracking");
         timeTracking.GetProperty("requiredPorts")[0].GetProperty("implementations").GetArrayLength().Should().Be(0);
+        timeTracking.GetProperty("operations").GetArrayLength().Should().Be(2, "the build knows them");
     }
 
     [Fact]

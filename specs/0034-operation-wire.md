@@ -100,6 +100,9 @@ a packaged module ships a client of its own operations only.
   module with no operation on the wire, then the export is refused.
 - Given the client generator run over a module's schema, then the client holds that module's operations and exports
   `rpcModule`.
+- Given a host whose modules serve operations on the wire, when it writes its composition document, then each
+  module lists the names of its operations on the wire as `operations`, sorted, switched off or not; an operation
+  served only over MCP or a connection is not listed.
 
 ## Requirements
 
@@ -130,6 +133,7 @@ a packaged module ships a client of its own operations only.
 - **FR-014**: The schema MUST name each method's module, and the export MUST take a module and write only its
   operations and vocabulary, refusing a module without operations.
 - **FR-015**: `HandlerTransports.JsonRpc` and `ElarionCapability.JsonRpc` MUST be renamed `Rpc`, with no alias.
+- **FR-016**: The composition document MUST list each module's operations on the wire, in format 1.
 
 ## Success criteria
 

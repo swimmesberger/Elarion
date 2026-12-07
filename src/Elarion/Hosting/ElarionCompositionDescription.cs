@@ -60,4 +60,10 @@ public sealed record ElarionComposedModule {
 
     /// <summary>Its extension points (<c>[ExtensionPoint]</c>), sorted by name.</summary>
     public IReadOnlyList<Type> ExtensionPoints { get; init; } = [];
+
+    /// <summary>
+    /// The names of its operations on the operation wire (ADR-0161, ADR-0162), each served at
+    /// <c>{prefix}/{operation}</c>, sorted.
+    /// </summary>
+    public IReadOnlyList<string> Operations { get; init; } = [];
 }

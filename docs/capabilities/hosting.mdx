@@ -225,6 +225,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "extensionPoints": [
         { "type": "TimeTracking.Contract.ITimeEntryRule", "contributions": ["Payroll.NoBlockBeyondADay"] }
       ],
+      "operations": ["timeTracking.exportCsv", "timeTracking.record"],
       "permissions": ["timeTracking.exportCsv", "timeTracking.record"],
       "roles": [],
       "flags": []
@@ -246,13 +247,14 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 | `schema` | The schema it owns, whose migration stream it brings, or `null` |
 | `requiredPorts` | Each required port and the types registered for it: exactly one when the host starts; a factory registration is shown as `a factory` |
 | `extensionPoints` | Each extension point and its contributions, any number |
+| `operations` | The names of its operations on the [operation wire](/docs/capabilities/transports/operations), each served at `{prefix}/{operation}`; an operation off the wire (MCP or a connection only) is not listed |
 | `permissions`, `roles`, `flags` | What the module declares in the permission catalog and its feature flags |
 | `jobs` | The scheduled jobs of the host |
 
 A module that the configuration switches off is listed with what the build knows and `"enabled": false`, without
 implementations or permissions, since its registrations are not made. Lists are sorted, the file ends in one line
 feed, and the same composition always writes the same bytes. The document names no connection string, no setting
-value and no secret. Settings and operation names are not in format 1.
+value and no secret. Settings are not in format 1.
 
 The document is an output of the build, like the application's binaries: write it in the pipeline that publishes the
 application and hand it to the deployment tool with them. It is not committed: its versions change with every
