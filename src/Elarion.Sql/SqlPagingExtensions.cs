@@ -45,7 +45,7 @@ public static class SqlPagingExtensions {
     /// </code>
     /// </example>
     public static async Task<OffsetPage<T>> QueryOffsetPageAsync<T>(
-        this ISqlSession session,
+        this ISqlStatementSession session,
         SqlStatement sql,
         IOffsetPageRequest request,
         SqlSortMap<T> sort,
@@ -79,9 +79,9 @@ public static class SqlPagingExtensions {
         };
     }
 
-    /// <inheritdoc cref="QueryOffsetPageAsync{T}(ISqlSession, SqlStatement, IOffsetPageRequest, SqlSortMap{T}, int, CancellationToken)"/>
+    /// <inheritdoc cref="QueryOffsetPageAsync{T}(ISqlStatementSession, SqlStatement, IOffsetPageRequest, SqlSortMap{T}, int, CancellationToken)"/>
     public static Task<OffsetPage<T>> QueryOffsetPageAsync<T>(
-        this ISqlSession session,
+        this ISqlStatementSession session,
         SqlInterpolatedStringHandler sql,
         IOffsetPageRequest request,
         SqlSortMap<T> sort,
@@ -119,7 +119,7 @@ public static class SqlPagingExtensions {
     /// the statement's own filter for what the caller may see.
     /// </remarks>
     public static async Task<Page<T>> QueryKeysetPageAsync<T>(
-        this ISqlSession session,
+        this ISqlStatementSession session,
         SqlStatement sql,
         IKeysetPageRequest request,
         SqlSortMap<T> sort,
@@ -160,9 +160,9 @@ public static class SqlPagingExtensions {
         };
     }
 
-    /// <inheritdoc cref="QueryKeysetPageAsync{T}(ISqlSession, SqlStatement, IKeysetPageRequest, SqlSortMap{T}, string?, int, CancellationToken)"/>
+    /// <inheritdoc cref="QueryKeysetPageAsync{T}(ISqlStatementSession, SqlStatement, IKeysetPageRequest, SqlSortMap{T}, string?, int, CancellationToken)"/>
     public static Task<Page<T>> QueryKeysetPageAsync<T>(
-        this ISqlSession session,
+        this ISqlStatementSession session,
         SqlInterpolatedStringHandler sql,
         IKeysetPageRequest request,
         SqlSortMap<T> sort,
@@ -183,7 +183,7 @@ public static class SqlPagingExtensions {
     /// <param name="sql">The query whose rows are counted.</param>
     /// <param name="cancellationToken">Cancels the statement.</param>
     public static async Task<long> QueryCountAsync(
-        this ISqlSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
+        this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(sql);
         sql.EnsureBuilt();
@@ -191,9 +191,9 @@ public static class SqlPagingExtensions {
         return await session.ExecuteScalarAsync<long>(statement, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <inheritdoc cref="QueryCountAsync(ISqlSession, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="QueryCountAsync(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static Task<long> QueryCountAsync(
-        this ISqlSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
         return session.QueryCountAsync(new SqlStatement(sql), cancellationToken);
     }
 
