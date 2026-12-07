@@ -318,26 +318,6 @@ minor releases may include breaking changes.
   holds the steps between, is refused by migrating and validating. `IMigrationSession` gains
   `ExecuteBaselineScriptAsync`, with a default implementation. See
   [Migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script).
-- **`Elarion.EntityFrameworkCore.Design`: migration Designer files carry no copy of the model** (ADR-0134, spec
-  0009). A design-time package for the startup project, next to `Microsoft.EntityFrameworkCore.Design`. After
-  `dotnet ef migrations add`, the new Designer file takes its model from the model snapshot (about 45 lines), and
-  every older one loses its copy of the model's entities, each only after the SQL of its migration's `Up` and of the
-  next migration's `Down` was generated with and without them and came out identical; a file that fails the
-  comparison keeps them and the command says why. A migration's `Up`, `Down`, id and the snapshot never change.
-  `dotnet ef migrations remove` refuses to rebuild the snapshot from a Designer file without entities, so the
-  newest migration is removed by hand. `ElarionNewestMigrationDesignerFromSnapshot=false` keeps the newest Designer
-  files whole instead (`ElarionWholeMigrationDesigners`, default 2), which keeps `migrations remove`;
-  `ElarionSlimMigrationDesigners=false` turns the package off. See
-  [Entity Framework Core](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework#migration-designer-files).
-- **`ELEFC003` and `ELEFC004`** (`Elarion.EntityFrameworkCore`, Info): a data operation without column types and a
-  column operation without a store type make EF Core read the migration's model, which keeps that Designer file
-  whole.
-- **Kernel services: `[GenerateKernelServiceRegistration]`** (`Elarion.Abstractions`, ADR-0135). A `[Service]` class
-  under no `[AppModule]` is a kernel service; declare one `static partial IServiceCollection
-  AddKernelServices(this IServiceCollection services)` per assembly with the attribute, call it from the host, and the
-  generator registers every kernel service of the assembly with its scope, contracts and hosted-service forwarder,
-  never gated on a module. A service shared by two modules no longer needs a hand-written registration. See
-  [Services](https://elarion.wimmesberger.dev/docs/concepts/services#kernel-services).
 - **Concurrency failures have a default answer** (`Elarion.Abstractions`, `Elarion`, ADR-0138, spec 0011). A command
   that loses to a concurrent one gets a `Conflict` with a fixed message and the code `concurrency.conflict` (a stale
   row: reload first), `concurrency.contended` (a serialization failure or a deadlock: send it again) or
@@ -386,7 +366,6 @@ minor releases may include breaking changes.
   resource's accessor class (`ElarionPermissions.Invoices.Commands`), on `IPermissionCatalog` and on
   `PermissionCatalogModule`. The manifest carries each permission's kind to the catalogs of other assemblies.
 - **`IAuditScope.SetResourceId(id)`**: the id of the resource acted on, under the default resource type.
-
 - **A module can span assemblies** (`Elarion.Abstractions`, ADR-0140, spec 0013). `[assembly: ModuleContracts("Name")]`
   makes an assembly that references only `Elarion.Abstractions` the module's contract assembly: its types belong to
   the module and are what other modules inject. `[assembly: ModulePart("Name")]` makes an assembly more of the
@@ -404,7 +383,6 @@ minor releases may include breaking changes.
 - **The host refuses to start an inconsistent module composition** (`Elarion`, `ModuleSwitches.EnsureStartable`).
   `AddElarion` first fails, naming every module involved, when configuration switches off a module the host did not
   name switchable, or a module an enabled module depends on.
-
 - **Migration streams: a module that owns a schema migrates on its own** (`Elarion.Migrations`, ADR-0143, spec 0016).
   `[AppModule("TimeTracking", Schema = "time_tracking")]` gives the module a migration stream: its own version
   sequence and its own history, `time_tracking.elarion_schema_history` on PostgreSQL (the schema is created when
@@ -430,7 +408,6 @@ minor releases may include breaking changes.
   (`Elarion.Abstractions`, `Elarion.Sql`), with default implementations: the seams a repeated run needs. A scope says
   whether it began the transaction or joined one; only the owner runs a transaction again. `ResetAsync` discards what
   a failed run left in the scope; the EF Core participant clears the change tracker of its context.
-
 - **`Elarion.Idempotency.PostgreSql` and `Elarion.Scheduling.PostgreSql`** (ADR-0145, spec 0018): the durable
   idempotency store with the event inbox (`AddElarionPostgreSqlIdempotency()`) and the scheduling claims
   (`AddElarionPostgreSqlSchedulerClaims()`), written once against the SQL session, so they work in an EF Core host and
@@ -583,27 +560,6 @@ minor releases may include breaking changes.
   when a web host never called `app.MapElarion()`. Without `UseAuthorization` the host grants nothing and warns at
   start. `Elarion.AspNetCore.Mcp` references `Elarion.AspNetCore`. See
   [Hosting](https://elarion.wimmesberger.dev/docs/capabilities/hosting).
-
-  Migration, old → new:
-
-  | Before | Now |
-  | --- | --- |
-  | `builder.Services.AddElarion(builder.Configuration)` | `builder.AddElarion(elarion => …)` |
-  | `AddElarionPostgreSql(cs)`, `AddElarionSqlite(cs)` | `elarion.UsePostgreSql(cs)`, `elarion.UseSqlite(cs)` |
-  | `AddElarionDbContext<T>((o, c) => …)` | `elarion.UseDbContext<T>((o, c) => …)`, after the database |
-  | `AddElarionCurrentUser(o => …)` | `elarion.UseCurrentUser(o => …)`; the claims-based current user is registered without it |
-  | `AddElarionAuthorization(grants => …)` | `elarion.UseAuthorization(grants => …)` |
-  | `AddElarionMcp(metadata, RegisterHandlers, o => …)` | `elarion.UseMcp(o => …)`, or nothing with the package referenced |
-  | `AddElarionOpenApi()` and `app.MapOpenApi()` | nothing with the package referenced; `elarion.UseOpenApi(…)` to configure |
-  | `AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers)`, `AddElarionHandlerDispatcher(…)` | nothing |
-  | `AddElarionValidation()`, `AddElarionHandlerCaching()`, `AddElarionPostgreSqlHandlerCaching(cs)`, `AddElarionResilience()` with `Add{Assembly}ResiliencePolicies()`, `AddElarionOutbox()`, `AddElarionPostgreSqlIdempotency()`, `AddElarionPostgreSqlAuditing()`, `AddElarionPostgreSqlActorSnapshots()`, `AddElarionScheduler(…)`, `AddElarionSession(…)`, `AddElarionHttpJson()` | nothing: delete the call; to set options of the outbox, the idempotency purge or audit retention, keep the call with its options *before* `AddElarion` |
-  | the in-memory stores and unit of work registered as a side effect | `elarion.UseInMemory()` |
-  | `app.UseElarionCurrentUser()` | `app.UseElarion()`, after `UseAuthentication()` |
-  | `app.MapElarionEndpoints(…)`, `MapElarionJsonRpc()`, `MapElarionMcp()`, `MapElarionSession()` | `app.MapElarion()`, once; it returns the route group |
-  | `[GenerateKernelServiceRegistration]` and the call of that method | delete both |
-  | `[assembly: UseElarion]`, every `[assembly: Generate…]` trigger, `[assembly: GenerateModuleBootstrapper]` | delete them (see the next entry) |
-
-  `AddElarionMigrations(…)` stays a call of its own, before `AddElarion`.
 - **BREAKING: generation is on when the `Elarion` package is referenced** (ADR-0152, spec 0025). Every generator runs
   in every assembly that references the package, without an attribute; an executable that is no test project gets
   the bootstrapper and the composition entry. A test project gets none, and a tool executable gets one unless it
@@ -634,10 +590,6 @@ minor releases may include breaking changes.
   stream handler's request and item, the module's events, its actors' state and its `[SqlJson]` properties, and it
   no longer asks for a context line for a type the generated metadata describes. Its message says why the generator
   refused the type.
-
-  Migration: a module context whose types the generated metadata now describes can be deleted, along with a test's
-  references to it (use `{ModuleClass}ElarionJsonMetadata.Default` instead); where the build now fails on an event,
-  an actor state or a `[SqlJson]` type, apply the `ELRPC016` code fix.
 - **BREAKING: a module's JSON contexts are found by namespace, and every handler contract type must be in one**
   (ADR-0149, spec 0022). The module's generated registration contributes every `JsonSerializerContext` under the
   module's namespace (or in one of its module parts) to the canonical JSON options; the `GetJsonTypeInfoResolver()`
@@ -649,11 +601,6 @@ minor releases may include breaking changes.
   `{Module}JsonContext` beside the module class. As an error it found five handler types missing from a sample's
   context, each of which failed only on its first call. See
   [A module's JSON contexts](https://elarion.wimmesberger.dev/docs/capabilities/serialization#a-modules-json-contexts).
-
-  Migration: delete `GetJsonTypeInfoResolver()` from every `[AppModule]` class; keep each module's context under the
-  module's namespace or in a module part, or contribute it with `ConfigureElarionJson` when it lies elsewhere (a
-  context in a `[assembly: ModuleContracts]` assembly is not found); apply the `ELRPC016` code fix wherever the build
-  now fails; a host that called `GetAllJsonTypeInfoResolvers()` drops the call, `AddElarion` composes the contexts.
 - **BREAKING: the outbox, idempotency and the scheduling claims are written once against the SQL session; their EF
   Core packages are gone** (ADR-0145, spec 0018). A store no longer lives in the application's `DbContext`: it writes
   on the scope's SQL session, so its rows commit with the handler's writes whether the handler used the session or
@@ -667,16 +614,6 @@ minor releases may include breaking changes.
   outbox's bus, dispatcher and delivery worker are internal now. The outbox keeps its table on PostgreSQL (the EF
   store's SQLite support never worked: SQLite cannot order or compare its timestamps), and its claim takes
   `FOR UPDATE SKIP LOCKED`, so concurrent workers take disjoint batches without waiting.
-
-  Migration: replace `AddElarionOutbox<AppDbContext>()` with `AddElarionOutbox()`,
-  `AddElarionIdempotencyEntityFrameworkCore<AppDbContext>()` with `AddElarionPostgreSqlIdempotency()` (package
-  `Elarion.Idempotency.PostgreSql`) and `AddElarionSchedulerEntityFrameworkCore<AppDbContext>()` with
-  `AddElarionPostgreSqlSchedulerClaims()` (package `Elarion.Scheduling.PostgreSql`); register
-  `AddElarionMigrations()` before them (package `Elarion.Migrations`, with `AddElarionPostgreSql` for the
-  database); remove the attributes and the `modelBuilder` calls from your context; and delete the `DropTable` of
-  `elarion_outbox_messages`, `elarion_idempotency_keys` or `elarion_scheduler_claims` from the next migration EF
-  scaffolds. At the next start each stream takes the existing table and its rows over. A table you had renamed,
-  moved to another schema or created with PascalCase names (`snakeCase: false`) is renamed to the defaults first.
 - **BREAKING: the role leases are written once against the SQL session** (`Elarion.Coordination.PostgreSql`,
   ADR-0145, spec 0018). A lease acquires, renews and releases on a session of its own instead of the application's
   `DbContext`, so an EF-free host elects role holders too, and `elarion_role_leases` comes from the migration stream
@@ -686,12 +623,6 @@ minor releases may include breaking changes.
   `RoleLeaseEntity` and `ELROLE001`; `PostgreSqlRoleLease` is internal. `AddElarionPostgreSqlRoleLease`,
   `AddElarionPostgreSqlRolePartition`, `AddElarionPostgreSqlActorHome` and `AddElarionPostgreSqlActorSharding` lose
   their `<TDbContext>` type argument.
-
-  Migration: drop the type argument from those calls, register the database (`AddElarionPostgreSql`) and
-  `AddElarionMigrations()`, remove the attribute or the `modelBuilder` call from your context, and delete the
-  `DropTable("elarion_role_leases")` from the next migration EF scaffolds. At the next start the stream takes the table
-  and its leases over. A table you had renamed, moved to another schema or created with PascalCase names is renamed to
-  the defaults first.
 - **BREAKING: the actor snapshots are written once against the SQL session** (`Elarion.Actors.PostgreSql`, ADR-0145,
   spec 0018). The snapshot store reads, creates, replaces and clears on a session of its own instead of the
   application's `DbContext`, with the same version-guarded statements and lineage-unique versions, so an EF-free host
@@ -701,39 +632,18 @@ minor releases may include breaking changes.
   `[GenerateElarionActorSnapshots]`, `UseElarionActorSnapshots()`, `ActorSnapshotEntity` and `ELASN001`;
   `PostgreSqlActorSnapshotStore` is internal. `AddElarionPostgreSqlActorSnapshots` loses its `<TDbContext>` type
   argument, and the package no longer depends on EF Core.
-
-  Migration: call `AddElarionPostgreSqlActorSnapshots()` after registering the database (`AddElarionPostgreSql`) and
-  `AddElarionMigrations()`, remove the attribute or the `modelBuilder` call from your context, and delete the
-  `DropTable("elarion_actor_snapshots")` from the next migration EF scaffolds. At the next start the stream takes the
-  table and its snapshots over. A table you had renamed, moved to another schema or created with PascalCase names is
-  renamed to the defaults first.
 - **BREAKING: the app-password store is written once against the SQL session; `Elarion.AppPasswords.EntityFrameworkCore`
   is gone** (ADR-0145, spec 0018). Removed, without an alias: the package and its bundled generator
   `Elarion.AppPasswords.EntityFrameworkCore.Generators`, `[GenerateElarionAppPasswords]`, `UseElarionAppPasswords()`,
   `AddElarionAppPasswordsEntityFrameworkCore<TDbContext>()`, `EfCoreAppPasswordStore<TDbContext>`,
   `AppPasswordEntity`, `AppPasswordModelBuilderExtensions.MaxHashLength` and `ELAPW001`. The store keeps its table on
   PostgreSQL.
-
-  Migration: replace `AddElarionAppPasswordsEntityFrameworkCore<AppDbContext>(section)` with
-  `AddElarionPostgreSqlAppPasswords(section)` (package `Elarion.AppPasswords.PostgreSql`), register
-  `AddElarionPostgreSql` and `AddElarionMigrations()`, remove `[GenerateElarionAppPasswords]` or
-  `UseElarionAppPasswords()` from your context, and delete the `DropTable` of `elarion_app_passwords` from the next
-  migration EF scaffolds. At the next start the stream takes the table and its rows over; a table with another name,
-  schema or PascalCase columns is renamed to the defaults first.
 - **BREAKING: the device identity stores are written once against the SQL session;
   `Elarion.Devices.EntityFrameworkCore` is gone** (ADR-0145, spec 0018). Removed, without an alias: the package and its
   bundled generator `Elarion.Devices.EntityFrameworkCore.Generators`, `[GenerateElarionDeviceIdentity]`,
   `UseElarionDeviceIdentity()`, `AddElarionDeviceIdentityEntityFrameworkCore<TDbContext>()`,
   `EfCoreDeviceKeyStore<TDbContext>`, `EfCoreDevicePairingCodeStore<TDbContext>`, `DeviceKeyEntity`,
   `DevicePairingCodeEntity`, `DeviceIdentityEntitySql` and `ELDEV001`. The stores keep their tables on PostgreSQL.
-
-  Migration: replace `AddElarionDeviceIdentityEntityFrameworkCore<AppDbContext>(configure)` with
-  `AddElarionPostgreSqlDeviceIdentity(configure)` (package `Elarion.Devices.PostgreSql`), register
-  `AddElarionPostgreSql` and `AddElarionMigrations()`, remove `[GenerateElarionDeviceIdentity]` or
-  `UseElarionDeviceIdentity()` from your context, and delete the `DropTable` of `elarion_device_keys` and
-  `elarion_device_pairing_codes` from the next migration EF scaffolds. At the next start the stream takes the tables,
-  every device key and every outstanding code over; tables with other names, a schema or PascalCase columns are
-  renamed to the defaults first.
 - **BREAKING: the resource-grants store and point check move to `Elarion.Authorization.PostgreSql`, written once
   against the SQL session** (ADR-0145, spec 0018). `Elarion.Authorization.EntityFrameworkCore` keeps the filter check
   (`AddElarionResourceFilterCheck`) and the read side of the `[ResourceFilter] Shared` rule (`IResourceGrantSource`,
@@ -742,14 +652,6 @@ minor releases may include breaking changes.
   `Elarion.Authorization.EntityFrameworkCore.Generators`, `ELRG001`, and the `tableName`, `schema` and `snakeCase`
   parameters of `ApplyElarionResourceGrants()`, which is now a read mapping of the fixed table
   `elarion_resource_grants`, excluded from EF Core migrations. The store keeps its table on PostgreSQL.
-
-  Migration: replace `AddElarionResourceAuthorization<AppDbContext>()` with `AddElarionPostgreSqlResourceGrants()`
-  (package `Elarion.Authorization.PostgreSql`), register `AddElarionPostgreSql` and `AddElarionMigrations()`, and, when
-  a `[ResourceFilter(Shared = true)]` rule reads the shares, `AddElarionResourceGrantFilters<AppDbContext>()`. Replace
-  `[GenerateElarionResourceGrants]` with `modelBuilder.ApplyElarionResourceGrants()` in `OnModelCreating` (after
-  `ConfigureElarion(modelBuilder)`), and delete the `DropTable` of `elarion_resource_grants` from the next migration EF
-  scaffolds. At the next start the stream takes the table and its shares over; a table with another name, schema or
-  PascalCase columns is renamed to the defaults first.
 - **BREAKING: the WebDAV collection store is written once against the SQL session; its EF Core package is gone**
   (ADR-0145, spec 0018). The store of published calendars and address books no longer lives in the application's
   `DbContext`: it writes on the scope's SQL session, so a publish commits and rolls back with the handler's writes
@@ -758,14 +660,6 @@ minor releases may include breaking changes.
   `Elarion.WebDav.EntityFrameworkCore.Generators`, with `[GenerateElarionDavStore]`, `UseElarionDavStore()`,
   `DavStoreModelBuilderExtensions`, `AddElarionWebDavEntityFrameworkCore<TDbContext>()`, `EfCoreDavCollectionStore`,
   the entities `DavCollectionEntity`, `DavObjectEntity` and `DavChangeEntity`, and `ELDAV001`.
-
-  Migration: replace `AddElarionWebDavEntityFrameworkCore<AppDbContext>(…)` with `AddElarionPostgreSqlWebDav(…)`
-  (package `Elarion.WebDav.PostgreSql`; same configuration and options arguments); register `AddElarionMigrations()`
-  (package `Elarion.Migrations`, with `AddElarionPostgreSql` for the database); remove `[GenerateElarionDavStore]` or
-  `UseElarionDavStore()` from your context; and delete the `DropTable` of `elarion_dav_changes`,
-  `elarion_dav_objects` and `elarion_dav_collections` from the next migration EF scaffolds. At the next start the
-  stream takes the existing tables and their rows over. Tables you had moved to another schema or created with
-  PascalCase names (`snakeCase: false`) are renamed to the defaults first.
 - **BREAKING: the PostgreSQL blob store and staged-upload store are written once against the SQL session**
   (`Elarion.Blobs.PostgreSql`, ADR-0145, spec 0018). The stores no longer live in the application's `DbContext`: they
   write on the scope's SQL session, so they work in an EF-free host too, a save, commit or delete inside a unit of work
@@ -780,15 +674,6 @@ minor releases may include breaking changes.
   `AddElarionPostgreSqlBlobStore`, `AddElarionPostgreSqlBlobLifecycle` and `AddElarionPostgreSqlStagedUploads`. The
   stores and their row types (`PostgreSqlBlobStore`, `PostgreSqlStagedUploadStore`, `StoredBlob`, `StagedUploadRow`)
   are internal now; the package no longer references EF Core.
-
-  Migration: replace `AddElarionPostgreSqlBlobStore<AppDbContext>()`, `AddElarionPostgreSqlBlobLifecycle<AppDbContext>()`
-  and `AddElarionPostgreSqlStagedUploads<AppDbContext>()` with the calls without a type argument; register
-  `AddElarionPostgreSql` and `AddElarionMigrations()` (package `Elarion.Migrations`); remove the attributes and the
-  `modelBuilder` calls from your context; and delete the `DropTable` of `stored_blobs`, `blob_contents` and
-  `staged_uploads` from the next migration EF scaffolds. At the next start the streams take the existing tables and
-  their rows over. Tables you had renamed, moved to another schema or created with PascalCase names
-  (`snakeCase: false`) are renamed to the defaults first. A caller that relied on `IBlobLifecycle.CommitAsync` or
-  `IUploadedFiles.DeleteAsync` taking effect only with the next `SaveChangesAsync` runs them inside its unit of work.
 - **BREAKING: the settings store is written once against the SQL session; `Elarion.Settings.EntityFrameworkCore` is
   gone** (ADR-0145, spec 0018). The store writes on the scope's SQL session, on PostgreSQL or SQLite, and its table
   comes from the migration stream `Elarion.Settings`. Its commit-gated change notification is a participant of the
@@ -798,13 +683,6 @@ minor releases may include breaking changes.
   `EfCoreSettingsStore<TDbContext>`, the `Setting` entity, `IEfCoreSettingsChangeNotifier` (now
   `ISqlSettingsChangeNotifier`, which takes the write's `ISqlSession`) and `ELSET001`. `Elarion.Settings.PostgreSql`
   depends on `Elarion.Settings.Sql` instead of EF Core and issues `pg_notify` on the write's session.
-
-  Migration: replace `AddElarionSettingsEntityFrameworkCore<AppDbContext>()` with `AddElarionSqlSettings()` (package
-  `Elarion.Settings.Sql`); register `AddElarionMigrations()` and the database for the SQL session
-  (`AddElarionPostgreSql` or `AddElarionSqlite`); remove `[GenerateElarionSettings]` or `UseElarionSettings()` from
-  your context; and delete the `DropTable` of `elarion_settings` from the next migration EF scaffolds. At the next
-  start the stream takes the existing table and its settings over. A table you had renamed, moved to another schema
-  or created with PascalCase names (`snakeCase: false`) is renamed to `elarion_settings` with snake_case columns first.
 - **BREAKING: the Web Push stores are written once against the SQL session; `Elarion.WebPush.EntityFrameworkCore` is
   gone** (ADR-0145, spec 0018). The subscription store writes on the scope's SQL session, so a subscribe commits with
   the handler's writes whichever way the handler wrote, and the VAPID key store on a session of its own, on PostgreSQL
@@ -815,14 +693,6 @@ minor releases may include breaking changes.
   no longer go through the application's EF Core model, so a model-wide value converter no longer applies to them: they
   write the provider's default forms (on SQLite, the id as upper-case text and timestamps as text, as EF Core's SQLite
   provider does without a converter).
-
-  Migration: replace `AddElarionWebPushEntityFrameworkCore<AppDbContext>(…)` with `AddElarionSqlWebPush(…)` (package
-  `Elarion.WebPush.Sql`); register `AddElarionMigrations()` and the database for the SQL session
-  (`AddElarionPostgreSql` or `AddElarionSqlite`); remove `[GenerateElarionWebPush]` or `UseElarionWebPush()` from your
-  context; and delete the `DropTable` of `elarion_push_subscriptions` and `elarion_vapid_keys` from the next migration
-  EF scaffolds. At the next start the stream takes the existing tables and their rows over. Tables you had renamed,
-  moved to another schema or created with PascalCase names (`snakeCase: false`) are renamed to the defaults first; on
-  SQLite, rows written through a model-wide `DateTimeOffset` converter are rewritten to the text form first.
 - **BREAKING: the audit trail is written once against the SQL session; `Elarion.Auditing.EntityFrameworkCore` keeps
   only change capture** (ADR-0045, ADR-0145, spec 0018). The trail writes `elarion_audit_log` on the request's SQL
   session (package `Elarion.Auditing.PostgreSql`), and its table comes from the migration stream `Elarion.Auditing`
@@ -833,14 +703,6 @@ minor releases may include breaking changes.
   `Elarion.Auditing.EntityFrameworkCore.Generators`, `UseElarionAuditing()`, `ELAUD001`; `AuditRetentionOptions`
   moved to `Elarion.Auditing.PostgreSql`. The framework no longer maps the table into your model, so an audit screen
   reads it with a statement or an entity of its own.
-
-  Migration: reference `Elarion.Auditing.PostgreSql`; replace `AddElarionAuditingEntityFrameworkCore<AppDbContext>(o => …)`
-  with `AddElarionPostgreSqlAuditing(o => …)` plus, when entities are `[Audited]`,
-  `AddElarionAuditChangeCapture<AppDbContext>()`; register `AddElarionMigrations()` and the database for the SQL
-  session (`AddElarionPostgreSql`); remove `[GenerateElarionAuditing]` or `UseElarionAuditing()` from your context;
-  and delete the `DropTable` of `elarion_audit_log` from the next migration EF scaffolds. At the next start the stream
-  takes the existing table and its records over. A table you had renamed, moved to another schema or created with
-  PascalCase names (`SnakeCase = false`) is renamed to `elarion_audit_log` with snake_case columns first.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`
@@ -855,16 +717,6 @@ minor releases may include breaking changes.
   sets `SET LOCAL lock_timeout` to five seconds on PostgreSQL, so a blocked statement answers `concurrency.locked`
   instead of waiting until the HTTP timeout. See
   [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#an-aborted-transaction-runs-again).
-
-  Migration: a handler that calls another system inside its transaction (an HTTP call, a mail) makes that call again
-  when its transaction runs again; move the call to after-commit work or an integration event, or declare
-  `[Transaction(Retries = 0)]`. A command that legitimately waits longer than five seconds for a lock declares
-  `[Transaction(LockTimeout = "30s")]`, or the host sets `ConfigureElarionTransactions(o => o.LockTimeout = …)`
-  (`null` for the database's own setting). A custom `IUnitOfWork` returns `true` from
-  `IUnitOfWorkScope.OwnsTransaction` for a scope that began the transaction, or its commands are never run again and
-  their aborted transactions propagate as exceptions; it implements `ResetAsync` when it keeps state between runs.
-  Code that constructs `TransactionDecorator` or `IdempotencyDecorator` by hand passes the new optional
-  `TransactionDeclaration` and `TransactionOptions` arguments when it wants anything but the defaults.
 - **BREAKING: `[Transaction]` replaces `[TransactionIsolation]`** (`Elarion.Abstractions`, ADR-0147, spec 0020).
   `[Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]` declares a command's isolation
   level, lock timeout and number of repeated runs; each part is optional. The generator reads it at build time and
@@ -872,8 +724,6 @@ minor releases may include breaking changes.
   consumers (the isolation level and the runs; their claim sets the lock timeout), and the runtime reflection that
   read `[TransactionIsolation]` is gone. See
   [Persistence and transactions](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#declaring-the-transaction).
-
-  Migration: replace `[TransactionIsolation(level)]` with `[Transaction(level)]`.
 - **BREAKING: the SQL session is the unit of work; the unit of work per `DbContext` is gone** (ADR-0142, spec 0015).
   `AddElarionUnitOfWork<TDbContext>()`, `EfUnitOfWork<TDbContext>`, `AddElarionSqlUnitOfWork()`,
   `AddElarionSqlSession()` and `SqlUnitOfWork` are removed, and so is the unreleased package
@@ -949,10 +799,6 @@ minor releases may include breaking changes.
   longer differ by target, and every published build is the build the tests ran. `Elarion.AspNetCore.SchemaGeneration`
   ships one tool build (`tools/net11.0/`). The packages no longer depend on the Microsoft.Extensions abstractions
   packages, which .NET 11 provides.
-- **`ELSG021` warns about a `[Service]` that nothing registers**: a class under no `[AppModule]` in an assembly
-  that declares no `[GenerateKernelServiceRegistration]` method. Such a service was silently left out of DI before;
-  with warnings as errors the build now fails until the method is declared (or the warning suppressed where the
-  class is registered by hand). `ELSG022` and `ELSG023` reject a wrongly shaped or a second method.
 - **BREAKING: the module model** (ADR-0140, spec 0013). Membership, dependencies and switching follow one rule
   in every layout, and the module's author no longer decides what only the application knows.
   - A type belongs to the module whose `[AppModule]` namespace contains it **inside the assembly that declares the
@@ -967,11 +813,6 @@ minor releases may include breaking changes.
     can change for an application that relied on a Core module initializing first without injecting its types.
   - The manifest's module entry is `Elarion.Manifest.Module.v2`; an assembly built with an older generator publishes
     no module a current host reads, and is rebuilt.
-
-  Migration: delete `Kind = AppModuleKind.Core` and `DependsOn = "…"` from every `[AppModule]`; add
-  `[assembly: SwitchableModules(…)]` to the host's bootstrapper assembly, naming every module your configuration
-  switches off (or may switch off); move host handlers that sat under a referenced module's namespace into that
-  module's assembly; rebuild every assembly that declares modules.
 - **BREAKING: the handler pipeline has fixed stages and named slots** (`Elarion.Abstractions`, `Elarion`, ADR-0146,
   spec 0019). The framework places its own stages, now including the **transaction stage**: every command, and every
   `[AllowDuplicates]` integration-event consumer, runs in a transaction when an `IUnitOfWork` is registered, unless it
@@ -988,16 +829,6 @@ minor releases may include breaking changes.
   transaction decorator before. A decorator of a referenced library is no longer picked up through a list; compose it
   in a decorator of your own. See
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
-
-  Migration: delete your pipeline attribute classes (`[DecoratorList(…)] class DefaultPipelineAttribute`) and
-  `[assembly: DefaultPipeline]`, and the attributes that named another pipeline on a module or handler. Delete
-  `TransactionDecorator` from the list; the stage replaces it. Mark each remaining decorator
-  `[HandlerDecorator(slot)]`: one that was listed before the transaction decorator goes to `Admitted` (or `Outer` when
-  it must also see the calls that authorization or validation refuse), one listed after it to `Inner`; keep the list's
-  order with `Order`. A decorator a named pipeline added to some modules or handlers only moves into those modules, or
-  narrows itself with `AppliesTo(HandlerMetadata)`. A decorator meant for every handler of the application, those of
-  referenced module assemblies included, goes into the host assembly with `HostWide = true` and without generic
-  constraints. A command that must not run in a transaction is `[NoTransaction]`.
 
 ### Removed
 - **BREAKING: JSON-RPC over HTTP** (`Elarion.AspNetCore`, `Elarion.JsonRpc`, ADR-0161): `MapElarionJsonRpc`,
@@ -1034,6 +865,36 @@ minor releases may include breaking changes.
   `elarion_webpush_keys_schema_history`), and is read on the catalog session. Under a store per tenant the key store
   was refused for want of a tenant; on a host with one database nothing moves, and version 1 of the new stream finds
   the table the subscriptions' stream created before.
+
+## [0.5.2] - 2026-12-05
+
+### Added
+- **`Elarion.EntityFrameworkCore.Design`: migration Designer files carry no copy of the model** (ADR-0134, spec
+  0009). A design-time package for the startup project, next to `Microsoft.EntityFrameworkCore.Design`. After
+  `dotnet ef migrations add`, the new Designer file takes its model from the model snapshot (about 45 lines), and
+  every older one loses its copy of the model's entities, each only after the SQL of its migration's `Up` and of the
+  next migration's `Down` was generated with and without them and came out identical; a file that fails the
+  comparison keeps them and the command says why. A migration's `Up`, `Down`, id and the snapshot never change.
+  `dotnet ef migrations remove` refuses to rebuild the snapshot from a Designer file without entities, so the
+  newest migration is removed by hand. `ElarionNewestMigrationDesignerFromSnapshot=false` keeps the newest Designer
+  files whole instead (`ElarionWholeMigrationDesigners`, default 2), which keeps `migrations remove`;
+  `ElarionSlimMigrationDesigners=false` turns the package off. See
+  [Entity Framework Core](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework#migration-designer-files).
+- **`ELEFC003` and `ELEFC004`** (`Elarion.EntityFrameworkCore`, Info): a data operation without column types and a
+  column operation without a store type make EF Core read the migration's model, which keeps that Designer file
+  whole.
+- **Kernel services: `[GenerateKernelServiceRegistration]`** (`Elarion.Abstractions`, ADR-0135). A `[Service]` class
+  under no `[AppModule]` is a kernel service; declare one `static partial IServiceCollection
+  AddKernelServices(this IServiceCollection services)` per assembly with the attribute, call it from the host, and the
+  generator registers every kernel service of the assembly with its scope, contracts and hosted-service forwarder,
+  never gated on a module. A service shared by two modules no longer needs a hand-written registration. See
+  [Services](https://elarion.wimmesberger.dev/docs/concepts/services#kernel-services).
+
+### Changed
+- **`ELSG021` warns about a `[Service]` that nothing registers**: a class under no `[AppModule]` in an assembly
+  that declares no `[GenerateKernelServiceRegistration]` method. Such a service was silently left out of DI before;
+  with warnings as errors the build now fails until the method is declared (or the warning suppressed where the
+  class is registered by hand). `ELSG022` and `ELSG023` reject a wrongly shaped or a second method.
 
 ## [0.5.1] - 2026-12-03
 
@@ -4367,7 +4228,8 @@ Initial preview line.
 - Optional Entity Framework Core source generation for `DbSet`s and entity configuration.
 - OpenTelemetry-compatible tracing and metrics for JSON-RPC, scheduling, caching, and resilience.
 
-[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/swimmesberger/Elarion/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.2
 [0.5.1]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.1
 [0.5.0]: https://github.com/swimmesberger/Elarion/releases/tag/v0.5.0
 [0.4.6]: https://github.com/swimmesberger/Elarion/releases/tag/v0.4.6
