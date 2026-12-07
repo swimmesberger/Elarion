@@ -97,7 +97,12 @@ by type (PostgreSQL: the type name; SQLite: the affinity), one `ELSQL036` per co
 
 `--filter "*RelatedRows*"`, twenty parents with five children each, against the interpolated statement with
 `SqlArray.Of(ids)` that a handler writes, and for the children `ToLookup` over its result. The gate is FR-020. The
-numbers are on the published page, under Performance.
+numbers are on the published page, under Performance. Rows by keys, locked or not, allocate as the hand-written
+statement does (0.97× to 0.99×). Children by keys allocate 1.12× of the hand-written statement and `ToLookup`, the
+lists the grouping keeps per parent and for the whole set; FR-020 is a SHOULD, and the 2.4 KB for a hundred
+children are accepted. On the machine of the run the times were dominated by the shared container runtime (0.7 to
+3 ms per call on either side), so no time ratio is claimed. A container runtime that fails while removing the
+container no longer discards the measurements: the benchmark's cleanup tries twice and then reports it.
 
 ## Decisions taken while building
 
