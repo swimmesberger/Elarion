@@ -5,7 +5,7 @@ namespace Elarion.Sql;
 /// <see cref="SqlForeignKeyAttribute">[SqlForeignKey]</see> (ADR-0157): the statement that loads the children of a set of
 /// parents by the parents' keys, and how a child names its parent. The generator emits one per foreign key, as
 /// <c>{Record}.ForeignKeys.{Name}</c>; a handler passes it to
-/// <see cref="SqlChildrenExtensions.FindChildrenAsync{TChild, TParent, TParentKey}(ISqlSession, SqlForeignKey{TChild, TParent, TParentKey}, IEnumerable{TParent}, CancellationToken)"/>,
+/// <see cref="SqlChildrenExtensions.FindChildrenAsync{TChild, TParent, TParentKey}(ISqlStatementSession, SqlForeignKey{TChild, TParent, TParentKey}, IEnumerable{TParent}, CancellationToken)"/>,
 /// or groups children it loaded itself with <see cref="Group"/>.
 /// </summary>
 /// <typeparam name="TChild">The record that declares the foreign key.</typeparam>

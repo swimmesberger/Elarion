@@ -29,7 +29,7 @@ public static class SqlChildrenExtensions {
     /// </code>
     /// </example>
     public static ValueTask<SqlChildren<TParent, TParentKey, TChild>> FindChildrenAsync<TChild, TParent, TParentKey>(
-        this ISqlSession session, SqlForeignKey<TChild, TParent, TParentKey> foreignKey, IEnumerable<TParent> parents,
+        this ISqlStatementSession session, SqlForeignKey<TChild, TParent, TParentKey> foreignKey, IEnumerable<TParent> parents,
         CancellationToken cancellationToken = default)
         where TChild : ISqlRecord<TChild>
         where TParent : ISqlKeyedRecord<TParent, TParentKey>
@@ -48,7 +48,7 @@ public static class SqlChildrenExtensions {
     /// </code>
     /// </example>
     public static async ValueTask<SqlChildren<TParent, TParentKey, TChild>> FindChildrenAsync<TChild, TParent, TParentKey>(
-        this ISqlSession session, SqlForeignKey<TChild, TParent, TParentKey> foreignKey,
+        this ISqlStatementSession session, SqlForeignKey<TChild, TParent, TParentKey> foreignKey,
         IEnumerable<TParentKey> parentKeys, CancellationToken cancellationToken = default)
         where TChild : ISqlRecord<TChild>
         where TParent : ISqlKeyedRecord<TParent, TParentKey>

@@ -393,7 +393,7 @@ public static class SqlKeyStatements {
     /// <param name="cancellationToken">The cancellation token.</param>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<List<T>> FindManyAsync<T, TKey>(
-        ISqlSession session, IEnumerable<TKey> keys, SqlKeysStatement<TKey> statement,
+        ISqlStatementSession session, IEnumerable<TKey> keys, SqlKeysStatement<TKey> statement,
         CancellationToken cancellationToken)
         where T : ISqlRecord<T>
         where TKey : struct {
@@ -419,7 +419,7 @@ public static class SqlKeyStatements {
     /// <param name="cancellationToken">The cancellation token.</param>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<List<T>> FindManyLockedAsync<T, TKey>(
-        ISqlSession session, IEnumerable<TKey> keys, RowLockMode mode, SqlKeysStatement<TKey> statement,
+        ISqlStatementSession session, IEnumerable<TKey> keys, RowLockMode mode, SqlKeysStatement<TKey> statement,
         CancellationToken cancellationToken)
         where T : ISqlRecord<T>
         where TKey : struct {
@@ -435,7 +435,7 @@ public static class SqlKeyStatements {
     }
 
     private static async ValueTask<List<T>> FindManyCoreAsync<T, TKey>(
-        ISqlSession session, TKey[] keys, SqlKeysStatement<TKey> statement, RowLockMode? mode,
+        ISqlStatementSession session, TKey[] keys, SqlKeysStatement<TKey> statement, RowLockMode? mode,
         CancellationToken cancellationToken)
         where T : ISqlRecord<T>
         where TKey : struct {

@@ -4,7 +4,7 @@ namespace Elarion.Sql;
 
 /// <summary>
 /// The children of a set of parents, grouped by parent (ADR-0157): what
-/// <see cref="SqlChildrenExtensions.FindChildrenAsync{TChild, TParent, TParentKey}(ISqlSession, SqlForeignKey{TChild, TParent, TParentKey}, IEnumerable{TParent}, CancellationToken)"/>
+/// <see cref="SqlChildrenExtensions.FindChildrenAsync{TChild, TParent, TParentKey}(ISqlStatementSession, SqlForeignKey{TChild, TParent, TParentKey}, IEnumerable{TParent}, CancellationToken)"/>
 /// and <see cref="SqlForeignKey{TChild, TParent, TParentKey}.Group"/> answer. Enumerating it yields every child, in the
 /// order loaded.
 /// </summary>
