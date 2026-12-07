@@ -109,14 +109,16 @@ services.AddPacketBindings();
 
 Diagnostics `ELSG014` (contract not an interface/abstract class) / `ELSG015` (empty set) / `ELSG016` (same contract declared twice) / `ELSG017` (generic implementation) / `ELSG018` (implementation also a `[Service]` under the same contract) / `ELSG019` (invalid method shape). See [Services — module services vs. contract sets](/docs/concepts/services#module-services-vs-contract-sets).
 
-### `[DecoratorList]`
+### `[HandlerDecorator]`
 
-- **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class
-- **Triggers:** declares the decorator types for an application-owned pipeline profile attribute so the generator can read the list at compile time. (Pipeline profile attributes themselves, e.g. `DefaultPipelineAttribute`, are application-defined, not framework-shipped.)
+- **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (an open generic decorator of `IHandler<,>` or `IStreamHandler<,>`)
+- **Triggers:** makes the class an application decorator: the generator puts it into the pipeline of every handler in its scope — the module whose namespace or module part declares it, otherwise every handler of the assembly — at the given slot. Generic constraints and a static `AppliesTo` predicate narrow it. `HostWide = true` makes it wrap every handler the host composes, those of referenced assemblies included; only the assembly with `[assembly: GenerateModuleBootstrapper]` may declare one (`ELPIPE007`), and it may not have generic constraints (`ELPIPE006`). A decorator the generator cannot construct is `ELPIPE005`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `decorators` | `params Type[]` (ctor) → `Decorators` | empty | Ordered decorator types (open generics), applied outermost-first: the first type is the outermost decorator. |
+| `slot` | `PipelineSlot` (ctor) → `Slot` | — | Where it runs: `Outer` (outside authorization, sees every call), `Admitted` (after authorization, feature gate and validation, outside the transaction), `Inner` (inside the transaction). |
+| `Order` | `int` | `0` | Order within the slot, lowest outermost; ties break by the type's full name. Host-wide decorators run outside the assembly's own in the same slot. |
+| `HostWide` | `bool` | `false` | Wrap every handler the host composes instead of the declaring scope. |
 
 See [Decorator pipelines](/docs/concepts/decorator-pipelines).
 

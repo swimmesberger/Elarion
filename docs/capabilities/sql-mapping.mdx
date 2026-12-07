@@ -516,8 +516,8 @@ The generated members reserve two more names on every record, `ByKey` and `Set` 
 
 Because a handler injects `ISqlSession` — one connection pinned for the request scope — several
 statements can run in one transaction. That is what makes a command that writes more than once atomic.
-The session **is** the scope's `IUnitOfWork`, on this tier and on the EF tier alike, so the framework
-[`TransactionDecorator`](/docs/concepts/persistence-and-transactions#let-the-framework-own-the-boundary) wraps a
+The session **is** the scope's `IUnitOfWork`, on this tier and on the EF tier alike, so the pipeline's
+[transaction stage](/docs/concepts/persistence-and-transactions#let-the-framework-own-the-boundary) wraps a
 command handler in one commit/rollback with no per-handler transaction code, and an EF Core context registered with
 `AddElarionDbContext` joins the same transaction. On PostgreSQL, `Elarion.Sql.PostgreSql` registers
 one **central data source** — the shared core, EF Core's `DbContext` analogue — that the access tier and

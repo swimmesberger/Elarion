@@ -34,6 +34,9 @@ builder.Services.AddElarionAuthorization(grants => grants.GrantAll("admin"));
 builder.Services.AddElarion(builder.Configuration);
 builder.Services.AddElarionHttpJson();
 
+// What the host-wide OperationLogDecorator records: it wraps the handlers of every module assembly (ADR-0146).
+builder.Services.AddSingleton<OperationLog>();
+
 // The host has no scripts of its own: the plan is TimeTracking's stream, found through the module.
 builder.Services.AddElarionMigrations();
 

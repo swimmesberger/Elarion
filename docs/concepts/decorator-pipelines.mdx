@@ -1,107 +1,77 @@
 ---
 title: Decorator pipelines
-description: Generated factories wrap each handler in an ordered decorator pipeline declared by assembly, module, or handler attributes.
+description: Every handler runs inside a pipeline of fixed framework stages; application decorators attach themselves to named slots between them with [HandlerDecorator].
 ---
 
-Elarion registers handlers through generated factories that wrap the handler in an ordered pipeline
-of decorators. Decorators are how you apply cross-cutting behavior — logging, validation,
-transactions, idempotency, tenancy — without putting it inside handlers.
+Elarion registers handlers through generated factories that wrap the handler in a pipeline of decorators. Decorators
+are how cross-cutting behavior — tracing, authorization, validation, transactions, idempotency, your logging or your
+tenancy model — runs around a handler without living inside it.
 
-## Pipeline scopes
+The pipeline has two parts ([ADR-0146](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0146-pipeline-stages-and-named-slots.md)):
 
-Pipeline attributes can be applied at three scopes, from least to most specific:
+- **Stages**, which the framework owns. Their order is fixed, and each attaches from what the handler declares: the
+  transaction from the request being a command, validation from the DataAnnotations on the request, caching from
+  `[Cacheable]`, and so on. You never list a stage.
+- **Slots**, three named places between the stages where your own decorators run. A decorator attaches itself with
+  `[HandlerDecorator(PipelineSlot.X)]`; nothing lists it anywhere else.
 
-1. **Assembly**
-2. **Module class**
-3. **Handler class**
+## The stages and the slots
 
-The most specific pipeline wins. This lets you set a default pipeline for the whole application and
-override it for individual modules or handlers.
+Outermost first. Each stage attaches only when its trigger applies; the three slots are in bold.
 
-## Defining named pipelines
+1. [Observability](/docs/capabilities/telemetry#user--request-context) — tracing + context enrichment (always).
+2. [After-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) — every scoped handler once
+   `IAfterCommit` is registered (runs the enqueued work after the outermost handler succeeded).
+3. [Audit](/docs/concepts/auditing) outcome observer — `[Auditable]`.
+4. **`PipelineSlot.Outer`** — every call, a refused one included.
+5. [Authorization](/docs/concepts/authorization) — every handler that answers `Result`, except `[AllowAnonymous]`
+   handlers and event consumers (which get a marker that their in-process calls are
+   [application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)).
+6. [Visibility](/docs/concepts/authorization#members-only-some-callers-see) — a response with `[VisibleWith]`
+   members (hides them per caller, outside caching and idempotency).
+7. [Feature gate](/docs/concepts/feature-flags) — `[FeatureGate]`.
+8. [Validation](/docs/concepts/validation) — DataAnnotations on the request graph.
+9. **`PipelineSlot.Admitted`** — the call passed every check, and nothing has run yet.
+10. [Cache invalidation](/docs/capabilities/caching#invalidating-with-tags) — `[CacheInvalidate]`, or any command
+    that can fail once a handler cache is registered (it evicts the operation's resources).
+11. [Resilience](/docs/capabilities/resilience) — `[Resilient]`.
+12. [Idempotency](/docs/concepts/idempotency) — `[Idempotent]` commands (owns the unit of work), or the
+    inbox for integration-event consumers.
+13. [Preview](/docs/concepts/previewable-commands) — commands whose request implements `IPreviewableRequest` (owns
+    the unit of work of a preview or a fingerprinted commit; a savepoint under idempotency).
+14. [Transaction](#the-transaction-stage) — every command, unless idempotency owns its unit of work or it is
+    `[NoTransaction]`.
+15. **`PipelineSlot.Inner`** — inside the unit of work: what the decorator writes commits and rolls back with the
+    handler.
+16. [Audit](/docs/concepts/auditing) success recorder — `[Auditable]`, inside the unit of work.
+17. [Cache](/docs/capabilities/caching) — `[Cacheable]`.
+18. [Upload limits](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) — a request with
+    `[UploadLimits]` members (declares them for the request's files right before the handler reads them).
+19. The handler.
 
-The framework **does** ship built-in decorators for the common cross-cutting concerns —
-[transactions](/docs/concepts/persistence-and-transactions), [request validation](/docs/concepts/validation),
-[idempotency](/docs/concepts/idempotency), [previews](/docs/concepts/previewable-commands),
-[authorization](/docs/concepts/authorization), [feature gating](/docs/concepts/feature-flags),
-[caching](/docs/capabilities/caching), [resilience](/docs/capabilities/resilience), tracing, and the
-async-resolved handler proxy — and the generator auto-attaches them from the handler's own attributes
-(validation from the attributes on the handler's *request* type, previews from the request implementing
-`IPreviewableRequest`). The one exception is the
-[transaction decorator](#transaction-decorator), which you list once in your `[DecoratorList]`.
-You still add your own for app-specific behavior (your logging, your tenancy model): define your
-decorators in the application and expose named pipeline attributes with `[DecoratorList]`:
+So a denied, gated, or invalid request never reaches the `Admitted` or `Inner` slot or opens a transaction, a member
+only some callers may see is hidden from a cached or replayed answer too, a denied attempt is still audited, a
+replayed idempotent request never claims a key, a success audit record commits atomically with the handler's writes,
+and an `[Auditable]` cached query still records the read on a cache hit.
 
-```csharp
-using MyApp.Application.Decorators;
-using Elarion.Abstractions.Pipeline;
-
-namespace MyApp.Application.Pipeline;
-
-[DecoratorList(
-    typeof(LoggingDecorator<,>),
-    typeof(Elarion.Pipeline.TransactionDecorator<,>),
-    typeof(DbConstraintDecorator<,>))]
-[AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-public sealed class DefaultPipelineAttribute : Attribute;
-
-// Bulk imports write thousands of rows in one command: the same decorators, plus a longer database
-// command timeout for the call (an app decorator that calls db.Database.SetCommandTimeout).
-[DecoratorList(
-    typeof(LoggingDecorator<,>),
-    typeof(Elarion.Pipeline.TransactionDecorator<,>),
-    typeof(LongCommandTimeoutDecorator<,>),
-    typeof(DbConstraintDecorator<,>))]
-[AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-public sealed class BulkImportPipelineAttribute : Attribute;
-```
-
-Apply the default at the assembly level:
-
-```csharp
-using MyApp.Application.Pipeline;
-using Elarion.Abstractions;
-
-[assembly: DefaultPipeline]
-[assembly: UseElarion]
-```
-
-And override it on a specific handler:
-
-```csharp
-[BulkImportPipeline]
-[Handler("contacts.import")]
-public sealed class ImportContacts
-    : IHandler<ImportContacts.Command, Result<ImportContacts.Response>> {
-    // ...
-}
-```
-
-A named pipeline **replaces** the default rather than adding to it, so it lists every decorator it keeps.
-
-Use one for an axis the request type cannot express. An import is a command like any other, and nothing
-on its request type says it needs a longer database timeout, so a named pipeline is the right place to
-say so.
-
-**Do not use one for the read/write split.** The request kind (`IQuery`/`ICommand`) already carries that
-split. A pipeline named after it ("read-only", "query") becomes a second source of truth: it has to be
-remembered on every new handler, and it drifts from the type the day someone forgets. Instead, let the
-decorator itself decide, in one of two ways:
-- with a compile-time generic constraint, see [Filtering by request kind](#filtering-by-request-kind);
-- with an [`AppliesTo` predicate](#conditional-attachment-with-appliesto), as the transaction decorator
-  does.
-
-Either way, one default pipeline is correct for commands, queries, and both kinds of event handler.
+A [stream handler](/docs/capabilities/transports/server-streaming) has a shorter pipeline: observability, `Outer`, authorization,
+feature gate, validation, then `Admitted` and `Inner` next to the handler (`Inner` innermost). A stream owns no unit of
+work, so the two inner slots are adjacent.
 
 ## Writing a decorator
 
-A decorator implements `IHandler<TRequest, TResponse>` and takes the inner handler as a constructor
-parameter. Any additional constructor parameters are resolved from DI by the generated factory.
+A decorator is a generic class with two type parameters that implements `IHandler<TRequest, TResponse>` over them and
+takes the inner handler as its first constructor parameter. Any further constructor parameters are resolved from DI by
+the generated factory. `[HandlerDecorator]` names the slot:
 
 ```csharp
-using Microsoft.Extensions.Logging;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
+using Microsoft.Extensions.Logging;
 
+namespace MyApp.Application.Decorators;
+
+[HandlerDecorator(PipelineSlot.Outer)]
 public sealed class LoggingDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     ILogger<LoggingDecorator<TRequest, TResponse>> logger
@@ -115,78 +85,113 @@ public sealed class LoggingDecorator<TRequest, TResponse>(
 }
 ```
 
-### Transaction decorator
+A class marked `[HandlerDecorator]` that has no such shape is `ELPIPE005`. A stream decorator implements
+`IStreamHandler<TRequest, TItem>` instead, and wraps only stream handlers; a unary decorator never wraps a stream.
 
-The framework ships this one for you: `Elarion.Pipeline.TransactionDecorator<TRequest, TResponse>`
-commits on success and rolls back on failure, using `IResultLike` to inspect the outcome without knowing the
-concrete response type. It wraps the handler in a single [`IUnitOfWork`](/docs/concepts/persistence-and-transactions)
-boundary rather than a raw `DbContext`, so every feature composes the same unit of work: the scope's SQL session,
-which registering the database (`AddElarionPostgreSql`, `AddElarionSqlite`) provides. List it once in your application's `[DecoratorList]`; its `AppliesTo`
-predicate then decides per handler whether it attaches.
+### Which handlers a decorator wraps
 
-"Should this handler open a unit of work?" is true for **commands** and false for **queries and domain-event
-handlers** (which run inside the publisher's transaction) — a rule no `where` clause can express. A
-[`static bool AppliesTo`](#conditional-attachment-with-appliesto) predicate states it exactly, and also excludes
-handlers whose pipeline already owns the unit of work — [`[Idempotent]`](/docs/concepts/idempotency) commands and
-integration-event consumers under the default-on inbox (only an `[AllowDuplicates]` opt-out gets the plain
-transaction back) — so a handler is never wrapped in two nested transactions. A command marked `[NoTransaction]` opts
-out too. The shape, simplified (the shipped decorator also hands an exception from the begin, the handler or the commit
-to the registered `IUnitOfWorkFailureTranslator`s, see
-[constraint violations as results](/docs/concepts/persistence-and-transactions#constraint-violations-as-results), and
-answers a [concurrency failure](/docs/concepts/persistence-and-transactions#concurrency-failures) no translator
-answered with a conflict):
+The decorator's namespace decides:
+
+| Where the decorator is declared | It wraps |
+|---|---|
+| In a module's namespace, or in an assembly that is a [module part](/docs/concepts/modules) | that module's handlers |
+| Anywhere else in an assembly | every handler of that assembly |
+| In the host, with `HostWide = true` | [every handler the host composes](#host-wide-decorators), those of referenced assemblies included |
+
+A decorator of a referenced assembly that is not the host does not wrap anything in yours. To use a decorator a
+package ships, declare one of your own that composes it:
 
 ```csharp
-namespace Elarion.Pipeline;
+[HandlerDecorator(PipelineSlot.Admitted)]
+public sealed class Throttle<TRequest, TResponse>(IHandler<TRequest, TResponse> inner, ICommandThrottle throttle)
+    : IHandler<TRequest, TResponse> where TRequest : ICommand {
+    private readonly PackageThrottleDecorator<TRequest, TResponse> _throttle = new(inner, throttle);
 
-public sealed class TransactionDecorator<TRequest, TResponse>(
+    public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) => _throttle.HandleAsync(request, ct);
+}
+```
+
+There is no handler-level opt-out and no named pipeline. A decorator narrows itself to the handlers it is meant for,
+at compile time with a [generic constraint](#filtering-by-request-kind), or per handler with an
+[`AppliesTo` predicate](#conditional-attachment-with-appliesto). Narrow on the request kind or on an attribute of the
+handler, never with a second list of handlers that has to be kept in step.
+
+### Order within a slot
+
+`Order` sorts the decorators of one slot, the lowest outermost; equal orders sort by the decorator's full name, so
+the order never depends on file order. A host-wide decorator runs outside the assembly's own decorators of its slot.
+
+```csharp
+[HandlerDecorator(PipelineSlot.Inner, Order = -10)] // outside DbConstraintDecorator
+public sealed class LongCommandTimeoutDecorator<TRequest, TResponse>( /* … */ );
+
+[HandlerDecorator(PipelineSlot.Inner)]
+public sealed class DbConstraintDecorator<TRequest, TResponse>( /* … */ );
+```
+
+## Host-wide decorators
+
+A decorator declared in the host — the assembly with `[assembly: GenerateModuleBootstrapper]` — with
+`HostWide = true` wraps every handler the host composes, the handlers of module assemblies the host only references
+included. Those assemblies were compiled without knowing the host, so their generated pipelines ask for its
+decorators: the host's bootstrapper generates one `IHandlerPipelineContributor`, which constructs the host's
+host-wide decorators for any request and response type, and `AddElarion` registers it. A handler's pipeline asks the
+contributor once per handler, keeps the answer, and lets it wrap the handler at each slot. The path is generated code
+with no reflection; a host without host-wide decorators registers no contributor, and a pipeline that finds none
+pays one service lookup per resolution.
+
+```csharp
+// In the host project.
+[HandlerDecorator(PipelineSlot.Outer, HostWide = true)]
+public sealed class OperationLogDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
-    IUnitOfWork unitOfWork
+    OperationLog log,
+    HandlerMetadata handler
 ) : IHandler<TRequest, TResponse> {
-    // Attach only where a new unit of work is needed. The generator calls this once per handler type.
-    public static bool AppliesTo(HandlerMetadata handler) {
-        if (handler.GetAttribute<IdempotentAttribute>() is not null
-            || handler.GetAttribute<NoTransactionAttribute>() is not null)
-            return false;
-
-        // The default-on inbox owns an integration consumer's unit of work; [AllowDuplicates] opts out of it.
-        if (handler.RequestType.IsAssignableTo(typeof(IIntegrationEvent)))
-            return handler.GetAttribute<AllowDuplicatesAttribute>() is not null;
-
-        return handler.RequestType.IsAssignableTo(typeof(ICommand));
-    }
-
-    public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
-        await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct);
-        var response = await inner.HandleAsync(request, ct);
-
-        // The handler already succeeded, so the finalizing commit is deliberately uncancellable.
-        // ResultInspection, not an inline `is IResultLike` pattern: no boxing of the struct Result<T> (ADR-0092).
-        if (ResultInspection.IsSuccess(response)) {
-            await scope.CommitAsync(CancellationToken.None);
-        } else {
-            await scope.RollbackAsync(CancellationToken.None);
-        }
-
-        return response;
+    public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
+        log.Record(handler.HandlerType.Name);
+        return inner.HandleAsync(request, ct);
     }
 }
 ```
 
-| Handler | `AppliesTo` | Result |
-|---|---|---|
-| Command (`ICommand`) | true | opens a transaction |
-| Command marked `[NoTransaction]` | false | not attached — the handler owns its transactions |
-| Query (`IQuery`) | false | not attached |
-| Domain-event handler (`IDomainEvent`, inline in the command) | false | not attached — rides the publisher's transaction |
-| Integration-event handler (`IIntegrationEvent`, fresh post-commit scope) | false | not attached — the default-on inbox (idempotency decorator) owns the unit of work |
-| `[AllowDuplicates]` integration-event handler | true | opens its own transaction |
-| `[Idempotent]` command | false | not attached — the idempotency decorator owns the unit of work |
-| Previewable command (`IPreviewableRequest`) | true | opens a transaction nested in the preview decorator's scope (a savepoint), so a preview still rolls it back |
+Three rules follow from "the host constructs it for any handler":
 
-No runtime check, no empty transaction on a query, and domain-event handlers get no decorator at all —
-the chains show exactly what attached. (The one residual wart: a *read-only* `[AllowDuplicates]` integration
-consumer still opens a transaction it never uses — harmless.)
+- It carries **no generic constraints** (`ELPIPE006`): the contributor closes it over every request and response type.
+  Narrow it with `AppliesTo` instead, which the contributor calls once per handler.
+- It is **host-only** (`ELPIPE007` elsewhere): an assembly without the bootstrapper has no contributor to put it in.
+- It wraps **singleton handlers** too, so its dependencies should be singletons. Streams are not wrapped
+  (`ELPIPE005`).
+
+The TimeTracking sample's `OperationLogDecorator` wraps the handlers of three module assemblies the host only
+references.
+
+## The transaction stage
+
+Every command runs in a unit of work: the stage wraps the handler in an
+[`IUnitOfWork`](/docs/concepts/persistence-and-transactions) scope — the scope's SQL session, which registering the
+database (`AddElarionPostgreSql`, `AddElarionSqlite`) provides — and commits on a successful result and rolls back
+otherwise, using `IResultLike` to inspect the outcome without knowing the concrete response type. An exception from the
+begin, the handler or the commit goes to the registered `IUnitOfWorkFailureTranslator`s, see
+[constraint violations as results](/docs/concepts/persistence-and-transactions#constraint-violations-as-results), and a
+[concurrency failure](/docs/concepts/persistence-and-transactions#concurrency-failures) no translator answered becomes
+a conflict.
+
+The generator decides at compile time which handlers get the stage:
+
+| Handler | Transaction stage |
+|---|---|
+| Command (`ICommand`) | yes |
+| Command marked `[NoTransaction]` | no — the handler owns its transactions |
+| Query (`IQuery`) | no |
+| Domain-event handler (`IDomainEvent`, inline in the command) | no — rides the publisher's transaction |
+| Integration-event handler (`IIntegrationEvent`, fresh post-commit scope) | no — the default-on inbox (idempotency decorator) owns the unit of work |
+| `[AllowDuplicates]` integration-event handler | yes |
+| `[Idempotent]` command | no — the idempotency decorator owns the unit of work |
+| Previewable command (`IPreviewableRequest`) | yes, nested in the preview decorator's scope (a savepoint), so a preview still rolls it back |
+
+The stage attaches when the host registers a unit of work; on a host without a database a command runs without one.
+Its step in [the resolved pipeline](#inspecting-the-resolved-pipeline) is therefore conditional.
 
 ### Turning an `AppError` into `TResponse`
 
@@ -226,11 +231,11 @@ Prefer this over a reflection-based helper.
 
 A decorator that fails a request returns an `AppError` that no handler can declare, because the handler does not
 know which decorators wrap it. Put [`[ProducesError]`](/docs/reference/result-and-errors#declaring-errors-for-many-operations)
-on the decorator instead: the generator adds the declaration to every operation whose pipeline includes the
-decorator, so the schema and the generated client describe it and the development-time contract check does not
-report it.
+on the decorator instead: the generator adds the declaration to every operation the decorator wraps, so the schema and
+the generated client describe it and the development-time contract check does not report it.
 
 ```csharp
+[HandlerDecorator(PipelineSlot.Inner)]
 [ProducesError("db.constraint", ErrorKind.Conflict, typeof(ConstraintViolation))]
 public sealed class DbConstraintDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
     : IHandler<TRequest, TResponse>
@@ -240,46 +245,10 @@ public sealed class DbConstraintDecorator<TRequest, TResponse>(IHandler<TRequest
 }
 ```
 
-The generator resolves the decorator list exactly as it builds the pipeline, so a decorator excluded by its `where`
+The generator selects the decorators exactly as it builds the pipeline, so a decorator excluded by its `where`
 constraints (here: queries) adds nothing. An `AppliesTo` predicate runs at runtime, so the errors of a conditional
-decorator are declared for every operation it can wrap. A handler's own declaration of the same code wins.
-
-## Order matters
-
-Decorators run in the order listed in `[DecoratorList]`, outermost first. A pipeline of
-`[Logging, DbConstraint]` logs outermost and translates constraint violations closest to the handler.
-Choose the order deliberately; the generated code makes it explicit and inspectable. The framework's
-auto-attached decorators keep a fixed position around your list. Outermost first, each attached only when
-its trigger applies:
-
-1. [Observability](/docs/capabilities/telemetry#user--request-context) — tracing + context enrichment (always).
-2. [After-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) — every scoped handler once
-   `IAfterCommit` is registered (runs the enqueued work after the outermost handler succeeded).
-3. [Audit](/docs/concepts/auditing) outcome observer — `[Auditable]`.
-4. [Authorization](/docs/concepts/authorization) — every handler that answers `Result`, except `[AllowAnonymous]`
-   handlers and event consumers (which get a marker that their in-process calls are
-   [application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)).
-5. [Visibility](/docs/concepts/authorization#members-only-some-callers-see) — a response with `[VisibleWith]`
-   members (hides them per caller, outside caching and idempotency).
-6. [Feature gate](/docs/concepts/feature-flags) — `[FeatureGate]`.
-7. [Validation](/docs/concepts/validation) — DataAnnotations on the request graph.
-8. [Cache invalidation](/docs/capabilities/caching#invalidating-with-tags) — `[CacheInvalidate]`, or any command
-   that can fail once a handler cache is registered (it evicts the operation's resources).
-9. [Resilience](/docs/capabilities/resilience) — `[Resilient]`.
-10. [Idempotency](/docs/concepts/idempotency) — `[Idempotent]` commands (owns the unit of work), or the
-    inbox for integration-event consumers.
-11. [Preview](/docs/concepts/previewable-commands) — commands whose request implements `IPreviewableRequest` (owns
-    the unit of work of a preview or a fingerprinted commit; a savepoint under idempotency).
-12. **Your `[DecoratorList]` decorators**, in list order.
-13. [Audit](/docs/concepts/auditing) success recorder — `[Auditable]`, inside your transaction decorator.
-14. [Cache](/docs/capabilities/caching) — `[Cacheable]`.
-15. [Upload limits](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) — a request with
-    `[UploadLimits]` members (declares them for the request's files right before the handler reads them).
-16. The handler.
-
-So a denied, gated, or invalid request never reaches your decorators or opens a transaction, a member only some
-callers may see is hidden from a cached or replayed answer too, a denied attempt is still audited, a replayed idempotent request never claims a key, a success audit record commits
-atomically with the handler's writes, and an `[Auditable]` cached query still records the read on a cache hit.
+decorator are declared for every operation it can wrap, and those of a host-wide decorator for every operation of
+the host. A handler's own declaration of the same code wins.
 
 ## Inspecting the resolved pipeline
 
@@ -287,11 +256,11 @@ The decorators that actually wrapped a handler in the current process are availa
 [`HandlerMetadata.Pipeline`](/docs/concepts/handlers) — an `IHandlerPipeline` exposing `Steps` (each a
 `PipelineStep(Type Decorator, bool Conditional)`, outermost first) and `Contains(typeof(SomeDecorator<,>))`.
 It reflects the *resolved* pipeline, including decorators that attach only when a backing service is
-registered (audit, the idempotency inbox) or when an `AppliesTo` predicate matched — those are flagged
-`Conditional`. It is empty until the handler is first resolved from DI (the composition is only known then),
-and reflects one composition per process. The framework surfaces the same list on every handler span as the
-`elarion.handler.pipeline` [tag](/docs/capabilities/telemetry#handler-tracing), so "why didn't caching apply
-here?" is answerable from a trace.
+registered (the transaction, audit, the idempotency inbox), when an `AppliesTo` predicate matched, or when the host
+contributed them — those are flagged `Conditional`. It is empty until the handler is first resolved from DI (the
+composition is only known then), and reflects one composition per process. The framework surfaces the same list on
+every handler span as the `elarion.handler.pipeline` [tag](/docs/capabilities/telemetry#handler-tracing), so "why
+didn't caching apply here?" is answerable from a trace.
 
 ## Reading the handler's attributes (do not use `inner.GetType()`)
 
@@ -299,9 +268,9 @@ A common need is a decorator that reads an attribute off the handler — for exa
 `[RequirePermission(...)]` for an authorization decorator. It is tempting to reach for
 `inner.GetType().GetCustomAttribute<RequirePermissionAttribute>()`, but **this is a fail-open
 footgun**. Because decorators wrap innermost-first, `inner` is the *concrete handler* only when the
-decorator is the **innermost** wrapper (last in `[DecoratorList]`). At any other position — including
-the intuitive outermost "check authorization first" spot — `inner` is the *next decorator*, the
-attribute is invisible, and an authorization check **silently passes**.
+decorator is the **innermost** wrapper. At any other position — including the intuitive outermost "check
+authorization first" spot — `inner` is the *next decorator*, the attribute is invisible, and an authorization check
+**silently passes**.
 
 <Callout type="warn">
   Never read the handler's attributes from `inner.GetType()`. It only sees the handler when the
@@ -320,17 +289,18 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Pipeline;
 
-// Position-independent: works whether this decorator is outermost, innermost, or anywhere between.
-public sealed class AuthorizationDecorator<TRequest, TResponse>(
+// Position-independent: works in any slot and at any order.
+[HandlerDecorator(PipelineSlot.Outer)]
+public sealed class TenantDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     HandlerMetadata metadata,
     ICurrentUser user
 ) : IHandler<TRequest, TResponse>
     where TResponse : IResultFailureFactory<TResponse> {
     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
-        var required = metadata.GetAttribute<RequirePermissionAttribute>();
-        if (required is not null && !user.HasClaim("permission", required.Permission))
-            return ValueTask.FromResult(TResponse.Failure(AppError.Forbidden(required.Permission)));
+        var required = metadata.GetAttribute<TenantScopedAttribute>();
+        if (required is not null && !user.GetClaimValues("tenant").Any())
+            return ValueTask.FromResult(TResponse.Failure(AppError.Forbidden("tenant")));
         return inner.HandleAsync(request, ct);
     }
 }
@@ -353,6 +323,7 @@ that is meaningful for exactly one request kind, using the
 
 ```csharp
 // Compile-time filtered: only command handlers are throttled; queries skip it entirely.
+[HandlerDecorator(PipelineSlot.Admitted)]
 public sealed class ThrottleDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     ICommandThrottle throttle
@@ -366,32 +337,29 @@ public sealed class ThrottleDecorator<TRequest, TResponse>(
 ```
 
 A query handler never has `ThrottleDecorator` in its generated chain — the filtering is resolved when the
-pipeline is emitted. Decorators with no constraints (the common case) apply to every handler.
+pipeline is emitted. Decorators with no constraints (the common case) apply to every handler in their scope.
 
 A `where` clause expresses a single bound (an AND of "implements X"). When attachment is a **union** or
-a **negation** — like the transaction decorator's "commands, but *not* `[Idempotent]` ones" — reach for
-`AppliesTo` below.
+a **negation** — "commands, but *not* `[Idempotent]` ones" — reach for `AppliesTo` below.
 
 ## Conditional attachment with `AppliesTo`
 
-A decorator may declare a static predicate that the generator **calls once at pipeline-build time** to
-decide attachment per handler:
+A decorator may declare a static predicate that the generated code **calls once per handler** to decide
+attachment:
 
 ```csharp
 public static bool AppliesTo(HandlerMetadata handler);
 ```
 
 When present, the decorator is attached only to handlers for which it returns `true`. The predicate is
-**called, not parsed**, so any C# is allowed — including reflection. The generator evaluates it **once per
-closed handler type** (caching the result in a generated `static readonly bool` initialized at type init),
-never per request, so it stays NativeAOT- and trim-safe. It composes with `where`: the constraint governs
-what the body may *call*; `AppliesTo` governs *whether to attach*.
+**called, not parsed**, so any C# is allowed — including reflection. It runs **once per closed handler type**
+(cached in a generated `static readonly bool` initialized at type init, or, for a host-wide decorator, in the
+contribution the handler keeps), never per request, so it stays NativeAOT- and trim-safe. It composes with `where`:
+the constraint governs what the body may *call*; `AppliesTo` governs *whether to attach*.
 
 The predicate receives [`HandlerMetadata`](/docs/concepts/handlers) — the concrete `HandlerType`,
 `RequestType`, `ResponseType`, and `GetAttribute<T>()`/`GetAttributes<T>()` — so it can attach based on the
-request type, the response type, **or the handler's own attributes**. That is the same handler-attribute-driven
-attachment the framework's built-in decorators use; there is no privileged generator capability a custom
-decorator can't replicate. Attach on the request kind:
+request type, the response type, **or the handler's own attributes**. Attach on the request kind:
 
 ```csharp
 public static bool AppliesTo(HandlerMetadata handler) =>
@@ -409,18 +377,10 @@ public static bool AppliesTo(HandlerMetadata handler) =>
 There is a single supported signature on purpose. It must be `public static bool AppliesTo(HandlerMetadata)`;
 a non-`public` one is `ELPIPE001`, and a differently-shaped `AppliesTo` (e.g. the older
 `AppliesTo(System.Type)`) is `ELPIPE002` rather than silently ignored. Because it is plain runnable C#, you can
-unit-test it directly: `TransactionDecorator<,>.AppliesTo(new HandlerMetadata(typeof(CreateOrder), typeof(CreateOrder.Command), typeof(Result<CreateOrder.Response>)))`.
+unit-test it directly: `ThrottleDecorator<,>.AppliesTo(new HandlerMetadata(typeof(CreateOrder), typeof(CreateOrder.Command), typeof(Result<CreateOrder.Response>)))`.
 
 <Callout type="info">
-  `AppliesTo` works for decorators shipped in **referenced packages** too — a `public static` method is
-  callable across the metadata boundary even though its body isn't readable as source. Attachment is a
-  **runtime** decision, so the decorator type is referenced (behind the cached `if`) in every in-scope
-  handler's chain rather than compile-time elided. When the rule is a single interface bound and you
-  want elision/trimming, prefer a `where` constraint.
-</Callout>
-
-<Callout type="info">
-  Built-in [caching](/docs/capabilities/caching) and [resilience](/docs/capabilities/resilience) are themselves
-  decorators (`CacheDecorator`, `ResilienceDecorator`) inserted into this same pipeline by their
-  attributes — so they compose with your application decorators in a deterministic order.
+  Attachment with `AppliesTo` is a **runtime** decision, so the decorator type is referenced (behind the cached `if`)
+  in every in-scope handler's chain rather than compile-time elided. When the rule is a single interface bound and
+  you want elision/trimming, prefer a `where` constraint.
 </Callout>

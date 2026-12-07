@@ -21,9 +21,10 @@ namespace Elarion.Abstractions;
 /// <list type="number">
 /// <item><description>the handler class (and its base classes): the operation's own declaration;</description></item>
 /// <item><description>
-/// a pipeline decorator in the handler's resolved <c>[DecoratorList]</c>: every operation the decorator wraps. A
+/// an application decorator (<c>[HandlerDecorator]</c>) that wraps the handler: every operation the decorator wraps. A
 /// decorator whose generic constraints exclude the handler contributes nothing. An <c>AppliesTo</c> predicate is a
-/// runtime decision, so a conditional decorator contributes to every operation it can wrap;
+/// runtime decision, so a conditional decorator contributes to every operation it can wrap, and a host-wide decorator
+/// to every operation of the host;
 /// </description></item>
 /// <item><description>the <c>[AppModule]</c> class: every operation in the module;</description></item>
 /// <item><description>the assembly (<c>[assembly: ProducesError(...)]</c>): every operation declared in that assembly.</description></item>

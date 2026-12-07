@@ -305,7 +305,7 @@ The first three are a precondition of the steps in packaged modules and are wort
 - The Billing sample: [`Program.cs`](../samples/Billing/Billing.Api/Program.cs),
   [`CreateInvoice.cs`](../samples/Billing/Billing.Application/Modules/Invoicing/Handlers/CreateInvoice.cs),
   [`InvoicingJsonContext.cs`](../samples/Billing/Billing.Application/Modules/Invoicing/InvoicingJsonContext.cs),
-  [`Pipelines.cs`](../samples/Billing/Billing.Application/Pipeline/Pipelines.cs)
+  `Billing.Application/Pipeline/Pipelines.cs` (removed since, with [ADR-0146](decisions/0146-pipeline-stages-and-slots.md))
 - [Decorator pipelines](concepts/decorator-pipelines.mdx), [Modules](concepts/modules.mdx)
 - [ADR-0007](decisions/0007-data-is-platform-module-as-plugin.md),
   [ADR-0014](decisions/0014-cross-assembly-generator-composition.md), and the ADRs linked in the points above

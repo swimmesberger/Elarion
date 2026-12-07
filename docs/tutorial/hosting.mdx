@@ -105,7 +105,7 @@ var builder = WebApplication.CreateSlimBuilder(args);
 builder.Services.AddSingleton(TimeProvider.System);
 
 // Database: the scoped SQL session owns the connection and the transaction of a request and is the unit of
-// work behind Elarion.Pipeline.TransactionDecorator (and the inbox/idempotency decorators). The context lives in
+// work behind every command's transaction stage (and the inbox/idempotency decorators). The context lives in
 // the application's persistence layer (the database is application logic); it is created on the session's
 // connection and enlists in its transaction. Handlers inject the concrete BillingDbContext.
 builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("billing")!);

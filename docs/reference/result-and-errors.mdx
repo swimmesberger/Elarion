@@ -222,7 +222,7 @@ list (sorted by code) with the operation, in the assembly manifest and the `Hand
 | `[Require*]` attribute | `unauthorized`, `forbidden` |
 | `[FeatureGate]` | `not_found` |
 | `[Idempotent]` | `idempotency.key_required`, `idempotency.in_progress`, `idempotency.key_reused`, and the three `concurrency.*` codes |
-| an `ICommand` request without `[NoTransaction]`, whose resolved `[DecoratorList]` holds `TransactionDecorator` | `concurrency.conflict`, `concurrency.contended`, `concurrency.locked` |
+| an `ICommand` request without `[NoTransaction]` (the [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) wraps it) | `concurrency.conflict`, `concurrency.contended`, `concurrency.locked` |
 | an `IPreviewableRequest` with a `Result<T>`, `T : IPreviewOutcome<T>` | `preview.changed` with `T`, `preview.unsupported`, and the three `concurrency.*` codes |
 | a request member with [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) | `upload.not_found`, and per declared limit `upload.too_large` with `UploadTooLargeData`, `upload.content_type` with `UploadContentTypeData`, `upload.file_extension` with `UploadFileExtensionData` |
 
@@ -234,7 +234,7 @@ places that cover a group of operations, and the generator merges those declarat
 | Placed on | Declares the error for |
 | --- | --- |
 | the handler class (or a base class) | that operation |
-| a decorator in the handler's resolved `[DecoratorList]` | every operation the decorator wraps |
+| an [application decorator](/docs/concepts/decorator-pipelines#writing-a-decorator) (`[HandlerDecorator]`) | every operation the decorator wraps |
 | the `[AppModule]` class | every operation in the module |
 | the assembly (`[assembly: ProducesError(...)]`) | every operation declared in that assembly |
 
@@ -244,17 +244,19 @@ places that cover a group of operations, and the generator merges those declarat
 [assembly: ProducesError(ErrorKind.Conflict)]
 
 // A failure the decorator adds to every command it wraps, with its payload.
+[HandlerDecorator(PipelineSlot.Inner)]
 [ProducesError("db.constraint", ErrorKind.Conflict, typeof(ConstraintViolation))]
 public sealed class DbConstraintDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
     : IHandler<TRequest, TResponse> where TRequest : ICommand { ... }
 ```
 
 - **Precedence.** When several places declare the same code, the one closest to the handler wins: the handler's own
-  declaration, then the framework's implied errors (the table above), then the decorators in pipeline order
-  (outermost first), then the module, then the assembly. A default never changes a code the handler declares itself,
+  declaration, then the framework's implied errors (the table above), then the application decorators in pipeline
+  order (outermost first), then the module, then the assembly. A default never changes a code the handler declares itself,
   so a handler can add a typed payload to a kind-default code the assembly declares.
-- **Decorators.** The generator resolves the decorator list the same way the pipeline does (handler, then module,
-  then assembly pipeline attribute), and skips a decorator whose generic constraints exclude the handler. An
+- **Decorators.** The generator finds the decorators that wrap a handler the same way the pipeline does (the
+  decorators in its scope, then the host-wide ones), and skips a decorator whose generic constraints exclude the
+  handler. A host-wide decorator's errors reach the operations of referenced assemblies in the host's manifest. An
   `AppliesTo` predicate is evaluated at runtime, so a conditional decorator's errors are declared for every operation
   it can wrap. The framework's own decorators (validation, authorization, feature gates, idempotency, transaction) are
   covered by the implied errors.

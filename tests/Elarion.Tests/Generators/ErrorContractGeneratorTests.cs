@@ -92,16 +92,10 @@ public sealed class ErrorContractGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: Sample.Orders.AppPipeline]
-
             namespace Sample.Orders;
 
             [AppModule("Orders")]
             public static class OrdersModule { }
-
-            [DecoratorList(typeof(Elarion.Pipeline.TransactionDecorator<,>))]
-            [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class)]
-            public sealed class AppPipelineAttribute : System.Attribute;
 
             [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("orders.place")]
@@ -175,7 +169,7 @@ public sealed class ErrorContractGeneratorTests {
             }
 
             // A previewable request whose response cannot carry a fingerprint gets no decorator (ELPREV001, reported
-            // by the handler generator), so no preview errors either.
+            // by the handler generator), so no preview errors either; it is a command, so its transaction stage answers.
             [Elarion.Abstractions.Authorization.AllowAnonymous]
             [Handler("imports.plain")]
             public sealed class Plain : IHandler<Plain.Command, Result<string>> {
@@ -194,7 +188,8 @@ public sealed class ErrorContractGeneratorTests {
         ContractOf(generated, "imports.commit").Should().Equal(
             "concurrency.conflict:Conflict:", "concurrency.contended:Conflict:", "concurrency.locked:Conflict:",
             "preview.changed:Conflict:global::Sample.Errors.Import.Outcome", "preview.unsupported:Internal:");
-        ContractOf(generated, "imports.plain").Should().BeEmpty();
+        ContractOf(generated, "imports.plain").Should().Equal(
+            "concurrency.conflict:Conflict:", "concurrency.contended:Conflict:", "concurrency.locked:Conflict:");
     }
 
     [Fact]
@@ -397,9 +392,8 @@ public sealed class ErrorContractGeneratorTests {
         found.Any(d => d.Id == "ELERR001").Should().Be(!valid);
     }
 
-    // A multi-handler source for the scope tests: two modules, an assembly-wide pipeline with two decorators, and a
-    // handler that overrides the pipeline. Each test fills in its own assembly, module, decorator and handler
-    // declarations.
+    // A multi-handler source for the scope tests: two modules, two application decorators of the assembly, and a
+    // command without a transaction. Each test fills in its own assembly, module, decorator and handler declarations.
     // The scoped handlers are anonymous so their contracts hold only what each test declares; an operation that takes
     // its own permission (ADR-0141) also lists unauthorized and forbidden.
     private const string Anonymous = "[Elarion.Abstractions.Authorization.AllowAnonymous]";
@@ -419,12 +413,12 @@ public sealed class ErrorContractGeneratorTests {
           using Elarion.Abstractions.Pipeline;
 
           {{assemblyAttributes}}
-          [assembly: Sample.Scoped.AppPipeline]
 
           namespace Sample.Scoped {
               public sealed record Conflicted(string Constraint);
 
               {{conflictDecoratorAttributes}}
+              [HandlerDecorator(PipelineSlot.Outer)]
               public sealed class ConflictDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                   : IHandler<TRequest, TResponse> {
                   public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
@@ -432,19 +426,12 @@ public sealed class ErrorContractGeneratorTests {
               }
 
               {{commandDecoratorAttributes}}
+              [HandlerDecorator(PipelineSlot.Outer, Order = 1)]
               public sealed class CommandDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                   : IHandler<TRequest, TResponse> where TRequest : ICommand {
                   public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                       inner.HandleAsync(request, ct);
               }
-
-              [DecoratorList(typeof(ConflictDecorator<,>), typeof(CommandDecorator<,>))]
-              [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-              public sealed class AppPipelineAttribute : Attribute;
-
-              [DecoratorList]
-              [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-              public sealed class BarePipelineAttribute : Attribute;
           }
 
           namespace Sample.Scoped.Orders {
@@ -471,7 +458,7 @@ public sealed class ErrorContractGeneratorTests {
                       ValueTask.FromResult<Result<Response>>(new Response(request.Id));
               }
 
-              [Sample.Scoped.BarePipeline]
+              [NoTransaction]
               [Elarion.Abstractions.Authorization.AllowAnonymous]
               [Handler("orders.ping")]
               public sealed class PingOrders : IHandler<PingOrders.Command, Result<PingOrders.Response>> {
@@ -539,11 +526,14 @@ public sealed class ErrorContractGeneratorTests {
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         // The decorator's declaration (with its payload) beats the module's for the same code.
         ContractOf(generated, "orders.get").Should().Equal("conflict:Conflict:global::Sample.Scoped.Conflicted");
-        // The command-only decorator is excluded from queries by its constraint, but wraps commands.
+        // The command-only decorator is excluded from queries by its constraint, but wraps commands; a command's
+        // transaction stage adds the concurrency answers (ADR-0146)...
         ContractOf(generated, "orders.place").Should().Equal(
+            "concurrency.conflict:Conflict:", "concurrency.contended:Conflict:", "concurrency.locked:Conflict:",
             "conflict:Conflict:global::Sample.Scoped.Conflicted", "order.throttled:BusinessRule:");
-        // A handler-level pipeline replaces the assembly's, so neither decorator wraps it.
-        ContractOf(generated, "orders.ping").Should().Equal("conflict:Conflict:");
+        // ...unless it has none. Every decorator of the assembly wraps it all the same: there is no opting out.
+        ContractOf(generated, "orders.ping").Should().Equal(
+            "conflict:Conflict:global::Sample.Scoped.Conflicted", "order.throttled:BusinessRule:");
         ContractOf(generated, "billing.get").Should().Equal("conflict:Conflict:global::Sample.Scoped.Conflicted");
     }
 

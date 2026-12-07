@@ -260,7 +260,7 @@ writes, whether the handler wrote through the session or through the context.
 `PollingInterval` (default `1h`) is how often the retention purge worker sweeps expired keys; it is
 complementary to the per-handler `RetentionHours` (which decides *when* a completed key becomes expired).
 
-The `[Idempotent]` decorator and the framework transaction decorator
+The `[Idempotent]` decorator and the pipeline's transaction stage
 (`Elarion.Pipeline.TransactionDecorator`, for non-idempotent commands) share the one unit-of-work
 boundary — the key row commits **atomically inside the same transaction** as the handler's business writes. See
 [Persistence & transactions](/docs/concepts/persistence-and-transactions) for how handlers, decorators, and

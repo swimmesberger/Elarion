@@ -88,6 +88,15 @@ internal static class ModuleProviders {
     }
 
     /// <summary>
+    /// Whether the assembly is the host: it declares <c>[assembly: GenerateModuleBootstrapper]</c> itself (the
+    /// full-framework opt-in does not make an assembly a host), projected to a <see cref="bool"/>.
+    /// </summary>
+    public static IncrementalValueProvider<bool> IsHost(IncrementalGeneratorInitializationContext context) {
+        return context.CompilationProvider.Select(static (compilation, _) =>
+            AppModuleDiscoveryGenerator.HasBootstrapperTrigger(compilation));
+    }
+
+    /// <summary>
     /// Whether the assembly opts into the given generator, projected to a <see cref="bool"/> so
     /// downstream nodes only re-run when the trigger attribute appears or disappears (not on every edit).
     /// </summary>

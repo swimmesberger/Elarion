@@ -6,11 +6,12 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// Adds the error declarations an operation inherits from outside its handler class (ADR-0080): <c>[ProducesError]</c>
-/// on the pipeline decorators its resolved <c>[DecoratorList]</c> attaches, on its <c>[AppModule]</c> class and on its
-/// assembly. Those declarations live in other files, so this is a second stage over the discovered operations,
-/// combined with the shared module provider and the current compilation: each handler is re-resolved by metadata
-/// name (a symbol-table lookup, never a tree scan), and its decorator list is resolved by the same code the handler
-/// registration generator uses, so the declared contract and the generated pipeline cannot disagree.
+/// on the application decorators that wrap it (<c>[HandlerDecorator]</c>, ADR-0146), the answers of the transaction
+/// stage of a command, on its <c>[AppModule]</c> class and on its assembly. Those declarations live in other files, so
+/// this is a second stage over the discovered operations, combined with the shared module provider, the decorator
+/// declarations and the current compilation: each handler is re-resolved by metadata name (a symbol-table lookup, never
+/// a tree scan), and its decorators are selected by the same code the handler registration generator uses, so the
+/// declared contract and the generated pipeline cannot disagree.
 /// </summary>
 /// <remarks>
 /// A code declared closer to the handler wins: the handler's own declarations and the framework's implied failures
@@ -22,7 +23,8 @@ namespace Elarion.Generators;
 internal sealed class ErrorContractScopes {
     private readonly Compilation _compilation;
     private readonly EquatableArray<ModuleScanner.Module> _modules;
-    private readonly List<(string Namespace, AttributeData DecoratorList)> _moduleDecoratorLists;
+    private readonly EquatableArray<HandlerDecoratorDiscovery.Declaration> _decorators;
+    private readonly bool _isHost;
     private readonly Dictionary<string, List<ErrorContractDiscovery.ErrorDeclaration>> _moduleDeclarations;
     private readonly List<ErrorContractDiscovery.ErrorDeclaration> _assemblyDeclarations;
     private readonly Dictionary<INamedTypeSymbol, List<ErrorContractDiscovery.ErrorDeclaration>> _decoratorDeclarations =
@@ -32,12 +34,15 @@ internal sealed class ErrorContractScopes {
     private ErrorContractScopes(
         Compilation compilation,
         EquatableArray<ModuleScanner.Module> modules,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decorators,
+        bool isHost,
         Action<DiagnosticInfo>? report,
         CancellationToken ct) {
         _compilation = compilation;
         _modules = modules;
+        _decorators = decorators;
+        _isHost = isHost;
         _report = report;
-        _moduleDecoratorLists = HandlerRegistrationGenerator.BuildModuleMaps(compilation, modules, ct).DecoratorLists;
 
         _assemblyDeclarations = Read(
             compilation.Assembly.GetAttributes(),
@@ -65,6 +70,8 @@ internal sealed class ErrorContractScopes {
     public static EquatableArray<RpcMethodEmission.Model> Apply(
         EquatableArray<RpcMethodEmission.Model> models,
         EquatableArray<ModuleScanner.Module> modules,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decorators,
+        bool isHost,
         Compilation compilation,
         Action<DiagnosticInfo>? report,
         CancellationToken ct) {
@@ -72,7 +79,7 @@ internal sealed class ErrorContractScopes {
         if (compilation.GetTypeByMetadataName(ErrorContractDiscovery.ProducesErrorAttributeMetadataName) is null)
             return models;
 
-        var scopes = new ErrorContractScopes(compilation, modules, report, ct);
+        var scopes = new ErrorContractScopes(compilation, modules, decorators, isHost, report, ct);
         var result = new List<RpcMethodEmission.Model>(models.Length);
         foreach (var model in models) {
             ct.ThrowIfCancellationRequested();
@@ -88,7 +95,7 @@ internal sealed class ErrorContractScopes {
             return model;
 
         var inherited = new List<ErrorContractDiscovery.ErrorDeclaration>();
-        AddDecoratorDeclarations(handler, inherited);
+        AddPipelineDeclarations(handler, model.HandlerNamespace, inherited);
 
         if (ModuleScanner.FindBest(model.HandlerNamespace, _modules) is { } module
             && _moduleDeclarations.TryGetValue(module.MetadataName, out var moduleDeclarations))
@@ -112,51 +119,36 @@ internal sealed class ErrorContractScopes {
         return added ? model with { Errors = ErrorContractDiscovery.Sorted(byCode.Values) } : model;
     }
 
-    // The decorators the handler's resolved [DecoratorList] attaches, in list order, filtered by their generic
-    // constraints exactly like HandlerRegistrationGenerator.ParseDecorators.
-    private void AddDecoratorDeclarations(
-        INamedTypeSymbol handler, List<ErrorContractDiscovery.ErrorDeclaration> inherited) {
-        var decoratorList = HandlerRegistrationGenerator.ResolveDecoratorListFromPipelineAttributes(
-            handler, _compilation, _moduleDecoratorLists);
-        if (decoratorList is null || decoratorList.ConstructorArguments.Length == 0
-            || decoratorList.ConstructorArguments[0].Kind != TypedConstantKind.Array
-            || HandlerShape.FindHandlerInterface(handler) is not { } handlerInterface)
+    // The application decorators that wrap the handler, outermost first, filtered by their scope and generic
+    // constraints exactly like HandlerRegistrationGenerator.ResolveDecorators; then the transaction stage's answers.
+    private void AddPipelineDeclarations(
+        INamedTypeSymbol handler, string handlerNamespace, List<ErrorContractDiscovery.ErrorDeclaration> inherited) {
+        if (HandlerShape.FindHandlerInterface(handler) is not { } handlerInterface)
             return;
 
         var requestType = handlerInterface.TypeArguments[0];
         var responseType = handlerInterface.TypeArguments[1];
-        foreach (var entry in decoratorList.ConstructorArguments[0].Values) {
-            if (entry.Value is not INamedTypeSymbol decorator)
-                continue;
-
-            var definition = decorator.OriginalDefinition;
-            if (!HandlerRegistrationGenerator.SatisfiesConstraints(definition, requestType, responseType))
+        foreach (var declaration in HandlerDecoratorDiscovery.Candidates(
+                     _decorators, HandlerDecoratorDiscovery.DecoratorKind.Handler, handlerNamespace,
+                     _modules.AsImmutableArray, _isHost)) {
+            if (HandlerDecoratorDiscovery.Resolve(_compilation, declaration) is not { } definition
+                || !HandlerRegistrationGenerator.SatisfiesConstraints(definition, requestType, responseType))
                 continue;
 
             inherited.AddRange(DecoratorDeclarations(definition));
-            if (definition.ToDisplayString() == TransactionDecoratorDisplayName
-                && OwnsCommandUnitOfWork(handler, requestType))
-                inherited.AddRange(ErrorContractDiscovery.ConcurrencyErrors);
         }
+
+        if (OwnsCommandUnitOfWork(handler, requestType))
+            inherited.AddRange(ErrorContractDiscovery.ConcurrencyErrors);
     }
 
-    private const string TransactionDecoratorDisplayName = "Elarion.Pipeline.TransactionDecorator<TRequest, TResponse>";
-    private const string NoTransactionAttributeDisplayName = "Elarion.Abstractions.Pipeline.NoTransactionAttribute";
-
-    // Mirrors TransactionDecorator.AppliesTo for the operations a schema describes: a command without [NoTransaction]
+    // Mirrors the transaction stage for the operations a schema describes (ADR-0146): a command without [NoTransaction]
     // gets a unit of work, and so the answers to its concurrency failures (ADR-0138). An [Idempotent] command owns its
-    // unit of work in the idempotency decorator, whose codes ErrorContractDiscovery implies; a query owns none.
+    // unit of work in the idempotency stage, whose codes ErrorContractDiscovery implies; a query owns none.
     private bool OwnsCommandUnitOfWork(INamedTypeSymbol handler, ITypeSymbol requestType) {
-        if (!HandlerRegistrationGenerator.RequestImplementsMarker(
-                requestType, _compilation, HandlerRegistrationGenerator.CommandMarkerMetadataName))
-            return false;
-
-        for (var current = handler; current is not null; current = current.BaseType)
-            foreach (var attribute in current.GetAttributes())
-                if (attribute.AttributeClass?.ToDisplayString() == NoTransactionAttributeDisplayName)
-                    return false;
-
-        return true;
+        return HandlerRegistrationGenerator.RequestImplementsMarker(
+                   requestType, _compilation, HandlerRegistrationGenerator.CommandMarkerMetadataName)
+               && !HandlerRegistrationGenerator.HasNoTransaction(handler);
     }
 
     private List<ErrorContractDiscovery.ErrorDeclaration> DecoratorDeclarations(INamedTypeSymbol definition) {

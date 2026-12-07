@@ -296,13 +296,13 @@ so a rule that denies a request also denies the corresponding subscribe.
 A global rule decides *before* the declared requirements are checked and never runs for an `[AllowAnonymous]`
 handler. A condition that has to come **after** them (a refusal that must not hide the permission denial the caller
 would otherwise get), cover **anonymous** operations as well, or **observe the outcome** (an audit record of what was
-done, including a failure or a throw) is an application decorator in your `[DecoratorList]`. That position already
-has all three properties — there is no separate seam for it:
+done, including a failure or a throw) is an [application decorator](/docs/concepts/decorator-pipelines) in the
+`Admitted` slot. That position already has all three properties — there is no separate seam for it:
 
-- it runs **after** authorization, the feature gate and validation (the [decorator order](/docs/concepts/decorator-pipelines#order-matters)),
+- it runs **after** authorization, the feature gate and validation (the [slots](/docs/concepts/decorator-pipelines#the-stages-and-the-slots)),
   so a caller who may not call the handler gets the declared denial, never your refusal;
-- it runs for **every** handler in the pipeline's scope, `[AllowAnonymous]` ones included;
-- it wraps the call, so it sees the result and any exception, and, listed outside your transaction decorator, it
+- it runs for **every** handler in its scope, `[AllowAnonymous]` ones included;
+- it wraps the call, so it sees the result and any exception, and, sitting outside the transaction stage, it
   sees whether the transaction committed.
 
 Read the handler's markers from the `HandlerMetadata` constructor parameter, never from `inner.GetType()`:

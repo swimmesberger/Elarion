@@ -1,10 +1,9 @@
-using Billing.Application.Pipeline;
 using Elarion.Abstractions;
 
 // Opt the assembly into Elarion generation (handlers, services, validators, scheduled jobs, resilience
-// policies, event consumers) and apply the default decorator pipeline assembly-wide.
+// policies, event consumers). The pipeline's stages are the framework's; the assembly's own decorator
+// (LoggingDecorator) attaches itself with [HandlerDecorator].
 [assembly: UseElarion]
-[assembly: DefaultPipeline]
 
 // Error-contract default (ADR-0080): lookups across the modules report a missing client, invoice or send job
 // with the kind-default not_found code, so it is declared once for every operation in this assembly instead of

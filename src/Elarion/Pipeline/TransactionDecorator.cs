@@ -1,5 +1,3 @@
-using Elarion.Abstractions.Idempotency;
-using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.Logging;
@@ -11,11 +9,11 @@ namespace Elarion.Pipeline;
 /// makes commit atomically on a successful <see cref="IResultLike"/> result and roll back otherwise.
 /// </summary>
 /// <remarks>
-/// Framework-owned and reusable (other features compose the same unit-of-work boundary). It attaches only to
-/// commands and integration-event handlers — the operations that own a new unit of work — via the
-/// compile-time <see cref="AppliesTo"/> predicate, and it deliberately skips <c>[Idempotent]</c> handlers,
-/// which own the transaction themselves (so a handler is never wrapped in two nested transactions), and commands
-/// marked <see cref="NoTransactionAttribute"/>.
+/// The transaction stage of the handler pipeline (ADR-0146). The generator attaches it, when the host registers a unit
+/// of work, to every command and every <c>[AllowDuplicates]</c> integration-event consumer, except those whose pipeline
+/// already owns the unit of work (<c>[Idempotent]</c> commands and inboxed consumers, so a handler is never wrapped in
+/// two nested transactions) and those marked <see cref="NoTransactionAttribute"/>. It sits inside the preview,
+/// idempotency and resilience stages and outside the <c>Inner</c> slot.
 /// <para>
 /// An exception from the handler or from the commit — a deferred constraint is checked only at <c>COMMIT</c> — is
 /// classified by the <see cref="IConcurrencyFailureClassifier"/>s and offered to the registered
@@ -49,25 +47,6 @@ public sealed class TransactionDecorator<TRequest, TResponse>(
 
     private readonly IConcurrencyFailureClassifier[] _classifiers =
         concurrencyFailureClassifiers as IConcurrencyFailureClassifier[] ?? [.. concurrencyFailureClassifiers];
-
-    /// <summary>
-    /// Attaches to commands and integration-event handlers, except those whose pipeline already owns the unit of
-    /// work: <see cref="IdempotentAttribute"/> commands, and integration-event consumers under the default-on
-    /// inbox (ADR-0022) — only an <c>[AllowDuplicates]</c> opt-out gets the plain transaction back — and commands
-    /// that opted out with <see cref="NoTransactionAttribute"/>.
-    /// </summary>
-    public static bool AppliesTo(HandlerMetadata handler) {
-        if (handler.GetAttribute<IdempotentAttribute>() is not null || handler.GetAttribute<NoTransactionAttribute>() is not null)
-            return false;
-
-        // Mirrors the generator's inbox attachment: an integration-event consumer is inboxed by default, and the
-        // inbox decorator owns the transaction (claim + business writes commit atomically). Wrapping it again
-        // here would nest two units of work.
-        if (handler.RequestType.IsAssignableTo(typeof(IIntegrationEvent)))
-            return handler.GetAttribute<AllowDuplicatesAttribute>() is not null;
-
-        return handler.RequestType.IsAssignableTo(typeof(ICommand));
-    }
 
     /// <inheritdoc />
     /// <remarks>

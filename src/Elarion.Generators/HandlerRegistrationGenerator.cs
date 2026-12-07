@@ -9,6 +9,21 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator {
+    private static void ReportDecoratorDiagnostics(
+        SourceProductionContext spc,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decorators,
+        bool isHost) {
+        foreach (var decorator in decorators) {
+            foreach (var diagnostic in decorator.Diagnostics)
+                spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+
+            if (decorator.HostWide && !isHost && decorator.Kind != HandlerDecoratorDiscovery.DecoratorKind.Invalid)
+                spc.ReportDiagnostic(DiagnosticInfo
+                    .Create(HandlerDecoratorDiscovery.HostWideOutsideHost, decorator.Location, decorator.FullName)
+                    .ToDiagnostic());
+        }
+    }
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
         // Discovery is split into two stages (ADR-0006). Stage one identifies handler CANDIDATES per node —
@@ -17,9 +32,8 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
         // O(all-classes) per-keystroke cost). Stage two re-resolves each candidate from the CURRENT compilation
         // via IAssemblySymbol.GetTypeByMetadataName (symbol-table lookups, no tree binding) and parses the full
         // pipeline there. Stage two deliberately combines the compilation: a handler's effective pipeline
-        // depends on cross-file state — the [DecoratorList] on a module/assembly/pipeline-attribute class and
-        // [Require*]/[FeatureGate] on base classes — which must stay fresh rather than cached against a stale
-        // tree. Its cost is bounded by the number of actual handlers, and its value-equatable output keeps
+        // depends on cross-file state — the [HandlerDecorator] classes in scope and [Require*]/[FeatureGate] on base
+        // classes — which must stay fresh rather than cached against a stale tree. Its cost is bounded by the number of actual handlers, and its value-equatable output keeps
         // emission cached when no handler model changed.
         // The set of feature-variant contracts ([FeatureVariant] targets) in the compilation. A handler whose
         // constructor depends on one is registered behind the async-resolving proxy, so the contract's variant can
@@ -75,19 +89,32 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
 
         var modules = ModuleProviders.CollectModules(context);
 
+        // The application decorators (ADR-0146) and whether this assembly is the host: in the host a host-wide
+        // decorator attaches directly, elsewhere the pipeline asks the host's contributor for it.
+        var decorators = HandlerDecoratorDiscovery.Collect(context);
+        var isHost = ModuleProviders.IsHost(context);
+
         var handlerProvider = handlerCandidates
             .Combine(modules)
             .Combine(variantContracts)
             .Combine(noRetryPolicies)
             .Combine(serviceScopeFacts)
+            .Combine(decorators.Combine(isHost))
             .Combine(ModuleProviders.RootNamespace(context))
             .Combine(context.CompilationProvider)
             .Select(static (source, ct) =>
                 ResolveHandlers(
-                    source.Left.Left.Left.Left.Left.Left, source.Left.Left.Left.Left.Left.Right,
-                    source.Left.Left.Left.Left.Right, source.Left.Left.Left.Right, source.Left.Left.Right,
+                    source.Left.Left.Left.Left.Left.Left.Left, source.Left.Left.Left.Left.Left.Left.Right,
+                    source.Left.Left.Left.Left.Left.Right, source.Left.Left.Left.Left.Right, source.Left.Left.Left.Right,
+                    source.Left.Left.Right.Left, source.Left.Left.Right.Right,
                     source.Left.Right, source.Right, ct))
             .WithTrackingName("Handlers");
+
+        // The decorators' own diagnostics, once per decorator: their shape, their AppliesTo, and a host-wide decorator
+        // outside the host (ELPIPE001/002/005/006/007).
+        context.RegisterSourceOutput(
+            decorators.Combine(isHost).WithTrackingName("HandlerDecoratorCheck"),
+            static (spc, source) => ReportDecoratorDiagnostics(spc, source.Left, source.Right));
 
         context.RegisterSourceOutput(handlerProvider, static (spc, handlers) => {
             foreach (var handler in handlers)

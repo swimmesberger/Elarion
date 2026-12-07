@@ -104,10 +104,13 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         // This generator owns the diagnostics for those declarations.
         var scopedRpcMethods = rpcMethods
             .Combine(ModuleProviders.CollectModules(context))
+            .Combine(HandlerDecoratorDiscovery.Collect(context)
+                .Combine(ModuleProviders.IsHost(context)))
             .Combine(context.CompilationProvider)
             .Combine(ModuleProviders.RootNamespace(context))
             .Select(static (source, ct) =>
-                ApplyErrorScopes(source.Left.Left.Left, source.Left.Left.Right, source.Left.Right, source.Right, ct))
+                ApplyErrorScopes(source.Left.Left.Left.Left, source.Left.Left.Left.Right, source.Left.Left.Right.Left,
+                    source.Left.Left.Right.Right, source.Left.Right, source.Right, ct))
             .WithTrackingName("ManifestRpcErrorScopes");
 
         var resourceFilters = context.SyntaxProvider
@@ -303,6 +306,8 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
     private static EquatableArray<ManifestItem<RpcMethodEmission.Model>> ApplyErrorScopes(
         EquatableArray<ManifestItem<RpcMethodEmission.Model>> items,
         EquatableArray<ModuleScanner.Module> modules,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decorators,
+        bool isHost,
         Compilation compilation,
         string rootNamespace,
         CancellationToken ct) {
@@ -312,7 +317,8 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .ToEquatableArray();
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
         var scoped = ClientRequirementScopes.Apply(
-            ErrorContractScopes.Apply(models, modules, compilation, diagnostics.Add, ct), modules, compilation,
+            ErrorContractScopes.Apply(models, modules, decorators, isHost, compilation, diagnostics.Add, ct), modules,
+            compilation,
             rootNamespace, ct);
 
         var result = new List<ManifestItem<RpcMethodEmission.Model>>(items.Length + 1);

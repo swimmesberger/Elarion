@@ -20,8 +20,8 @@ namespace Elarion.Pipeline;
 /// <para>
 /// Auto-attached by the handler generator to every handler whose request implements
 /// <see cref="IPreviewableRequest"/> and whose response is <c>Result&lt;TOutcome&gt;</c>, just inside idempotency and
-/// outside the application's <c>[DecoratorList]</c>: under <c>[Idempotent]</c> its scope nests in the idempotency
-/// decorator's transaction (a savepoint), and an application transaction decorator inside it nests in its scope.
+/// outside the transaction stage (ADR-0146): under <c>[Idempotent]</c> its scope nests in the idempotency decorator's
+/// transaction (a savepoint), and the transaction stage inside it nests in its scope.
 /// </para>
 /// <para>
 /// An ordinary call (no <see cref="IPreviewableRequest.Preview"/>, no

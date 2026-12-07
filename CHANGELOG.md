@@ -532,10 +532,38 @@ minor releases may include breaking changes.
   `[assembly: SwitchableModules(…)]` to the host's bootstrapper assembly, naming every module your configuration
   switches off (or may switch off); move host handlers that sat under a referenced module's namespace into that
   module's assembly; rebuild every assembly that declares modules.
+- **BREAKING: the handler pipeline has fixed stages and named slots** (`Elarion.Abstractions`, `Elarion`, ADR-0146,
+  spec 0019). The framework places its own stages, now including the **transaction stage**: every command, and every
+  `[AllowDuplicates]` integration-event consumer, runs in a transaction when an `IUnitOfWork` is registered, unless it
+  is `[NoTransaction]` or idempotency or the inbox already owns its unit of work. An application decorator is an open
+  generic decorator marked `[HandlerDecorator(PipelineSlot.Outer | Admitted | Inner)]`: it wraps every handler of its
+  module, or of its assembly outside a module, at that slot — `Outer` outside authorization, `Admitted` after
+  validation and outside the transaction, `Inner` inside the transaction — narrowed by its generic constraints and
+  `AppliesTo`, ordered within the slot by `Order`. `HostWide = true` in the host assembly wraps the handlers of every
+  referenced assembly too: the bootstrapper generates an `IHandlerPipelineContributor` that the generated pipelines of
+  referenced assemblies ask, once per handler, at each slot; a host-wide decorator's `[ProducesError]` codes reach
+  their contracts. New diagnostics `ELPIPE005` (a `[HandlerDecorator]` the pipeline cannot construct), `ELPIPE006` (a
+  host-wide decorator with generic constraints) and `ELPIPE007` (a host-wide decorator outside the host). Every command
+  without `[NoTransaction]` now declares the three `concurrency.*` codes, whether or not the application listed a
+  transaction decorator before. A decorator of a referenced library is no longer picked up through a list; compose it
+  in a decorator of your own. See
+  [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
+
+  Migration: delete your pipeline attribute classes (`[DecoratorList(…)] class DefaultPipelineAttribute`) and
+  `[assembly: DefaultPipeline]`, and the attributes that named another pipeline on a module or handler. Delete
+  `TransactionDecorator` from the list; the stage replaces it. Mark each remaining decorator
+  `[HandlerDecorator(slot)]`: one that was listed before the transaction decorator goes to `Admitted` (or `Outer` when
+  it must also see the calls that authorization or validation refuse), one listed after it to `Inner`; keep the list's
+  order with `Order`. A decorator a named pipeline added to some modules or handlers only moves into those modules, or
+  narrows itself with `AppliesTo(HandlerMetadata)`. A decorator meant for every handler of the application, those of
+  referenced module assemblies included, goes into the host assembly with `HostWide = true` and without generic
+  constraints. A command that must not run in a transaction is `[NoTransaction]`.
 
 ### Removed
 - **BREAKING: `[ElarionAuthorizationDefaults]`** (ADR-0141). Its effect, an authenticated caller by default, is part
   of the new default; delete the attribute.
+- **BREAKING: `[DecoratorList]` (`DecoratorListAttribute`) and `TransactionDecorator.AppliesTo`** (ADR-0146). The pipeline is
+  no longer declared by a list; see the pipeline entry under Changed.
 
 ## [0.5.1] - 2026-12-03
 

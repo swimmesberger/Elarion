@@ -6,6 +6,9 @@
  ELPIPE002  | Elarion.Generators                 | Error    | Decorator AppliesTo predicate has an unsupported signature
  ELPIPE003  | Elarion.Abstractions.Resilience    | Error    | Domain-event consumer cannot be resilient
  ELPIPE004  | Elarion.Abstractions.Resilience    | Warning  | Retrying resilient command handler is not idempotent
+ ELPIPE005  | Elarion.Generators                 | Error    | Invalid handler decorator
+ ELPIPE006  | Elarion.Generators                 | Error    | Host-wide decorator carries generic constraints
+ ELPIPE007  | Elarion.Generators                 | Error    | Host-wide decorator outside the host
  ELSG001    | Elarion.Generators                 | Error    | Hosted service scope must be singleton
  ELSG002    | Elarion.Generators                 | Error    | Invalid explicit service contract
  ELSG003    | Elarion.Generators                 | Error    | Generic services are not supported

@@ -26,17 +26,14 @@ Then add the full framework opt-in once in the assembly:
 
 ```csharp
 using Elarion.Abstractions;
-using MyApp.Application.Pipeline;
 
-[assembly: DefaultPipeline]
 [assembly: UseElarion]
 ```
 
 `[assembly: UseElarion]` enables the framework-owned assembly-level generators for module handlers,
 services, scheduled jobs, event consumers, resilience policies, actor facades, authorization
 policies, client-event topics, permissions, and variants. It
-intentionally does **not** replace application-owned policy attributes such as `[DefaultPipeline]`, nor
-the dedicated triggers `[assembly: GenerateModuleBootstrapper]` (the host) or `[GenerateDbSets]` (the
+intentionally does **not** replace the dedicated triggers `[assembly: GenerateModuleBootstrapper]` (the host) or `[GenerateDbSets]` (the
 application's `DbContext`).
 
 ## Narrow triggers

@@ -393,6 +393,13 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   session snapshot — there is no `[ClientFeatures]`. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
   `ConfigureEndpointGroup`), never the business gate. A cross-cutting rule that keys off a handler marker is an
   `IGlobalAuthorizationRule` reading `context.GetHandlerAttribute<T>()`, not an app decorator.
+- **The pipeline is fixed; decorators pick a slot.** The framework's stages (authorization, validation,
+  idempotency, the transaction stage, …) need no declaration — there is no `[DecoratorList]`, no pipeline attribute and
+  no `[assembly: DefaultPipeline]`, and you never list `TransactionDecorator`. An application decorator is an open
+  generic `IHandler<,>` marked `[HandlerDecorator(PipelineSlot.Outer | Admitted | Inner)]`: it wraps every handler of its
+  module (or of its assembly, outside a module), narrowed by generic constraints and `AppliesTo(HandlerMetadata)`.
+  `HostWide = true`, only in the host assembly and without generic constraints, wraps the handlers of referenced
+  assemblies too. A decorator of a referenced library is not picked up; compose it inside one of yours.
 - **Row visibility is declared once.** `[ResourceFilter<T>]` (with `BypassPermission` for admins — it lifts owner and
   sharing rules, never the tenant scope) filters lists;
   data that belongs to a record (notes, files) uses `WhereAuthorizedVia(...)` on its owner's filter; extra rules are

@@ -177,7 +177,7 @@ A consumer is a handler whose request *is* the event — an `IHandler<InvoiceCre
 class-level `[ConsumeEvent]`, returning `Result`. It runs on a fresh scope once the invoice has
 committed, so it reads its own data and its failures never touch the original command. Its request is
 an `IIntegrationEvent`, so the default [inbox](/docs/capabilities/events/consuming-events) wraps it in
-place of the [transaction decorator](/docs/tutorial/features#define-the-decorator-pipeline): it runs inside a
+place of the [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage): it runs inside a
 transaction that records the delivery, so a consumer that *writes* commits atomically with its dedup claim,
 while this read-only one simply doesn't use it:
 

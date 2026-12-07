@@ -104,8 +104,8 @@ The span carries `elarion.handler`, `elarion.handler.request_type`, `elarion.han
 (`ok`/`error`/`exception`), and **`elarion.handler.pipeline`** — the decorators actually wrapping this
 handler in this process, in execution order (e.g. `Observability,Authorization,Validation,Transaction,Audit?`).
 A trailing `?` marks a decorator that attached through a runtime gate — a soft-attached one whose presence
-depends on a registered service (the audit trail, the idempotency inbox) or a `[DecoratorList]` decorator
-with an `AppliesTo` predicate — so it answers "why didn't caching/auditing apply here?" straight from a
+depends on a registered service (the transaction, the audit trail, the idempotency inbox), an application decorator
+with an `AppliesTo` predicate, or a host-wide decorator — so it answers "why didn't caching/auditing apply here?" straight from a
 trace. The same list is available programmatically as
 [`HandlerMetadata.Pipeline`](/docs/concepts/decorator-pipelines) (`IHandlerPipeline` — its `Steps` and
 `Contains(typeof(SomeDecorator<,>))`), populated once the handler is first resolved. All tags are bounded

@@ -10,8 +10,8 @@ namespace Elarion.Abstractions.Previews;
 /// <para>
 /// The handler generator attaches the framework's preview decorator to every handler whose request implements this
 /// interface and whose response is <c>Result&lt;TOutcome&gt;</c> with <c>TOutcome : IPreviewOutcome&lt;TOutcome&gt;</c>
-/// (otherwise it reports <c>ELPREV001</c>). The decorator sits just inside idempotency and outside the application's
-/// <c>[DecoratorList]</c>, so it owns the unit of work of a preview and of a fingerprinted commit:
+/// (otherwise it reports <c>ELPREV001</c>). The decorator sits just inside idempotency and outside the transaction
+/// stage, so it owns the unit of work of a preview and of a fingerprinted commit:
 /// </para>
 /// <list type="bullet">
 /// <item><description>

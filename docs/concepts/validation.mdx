@@ -223,20 +223,20 @@ reflection), registered through the module's gated `ConfigureDefaultServices` �
 
 The framework-owned `ValidationDecorator<TRequest, TResponse>` (`Elarion.Pipeline`) is
 auto-attached by the handler generator **just inside the feature gate** — the pipeline runs
-observability → audit → authorization → feature gate → **validation** → cache invalidation → resilience →
-idempotency → your `[DefaultPipeline]` decorators → handler (the full order is in
-[Decorator pipelines](/docs/concepts/decorator-pipelines#order-matters)) — for any handler whose request type
-graph carries validation attributes. Two consequences:
+observability → audit → your `Outer` decorators → authorization → feature gate → **validation** → your `Admitted`
+decorators → cache invalidation → resilience → idempotency → transaction → your `Inner` decorators → handler (the
+full order is in [Decorator pipelines](/docs/concepts/decorator-pipelines#the-stages-and-the-slots)) — for any
+handler whose request type graph carries validation attributes. Two consequences:
 
-- **Validation runs pre-transaction.** A bad request is rejected before caching, your pipeline, or a
-  unit of work is ever touched.
+- **Validation runs pre-transaction.** A bad request is rejected before caching, your `Admitted` and `Inner`
+  decorators, or a unit of work is ever touched.
 - **Unannotated requests cost nothing.** No decorator is attached, no resolver entry exists, no lookup
   happens.
 
 <Callout type="info">
   Attaching is opt-in by construction, exactly like [authorization](/docs/concepts/authorization) and
   [feature gates](/docs/concepts/feature-flags): the attributes on your DTO are the switch. There is
-  nothing to add to a `[DecoratorList]`.
+  no decorator to declare.
 </Callout>
 
 ### On .NET 11

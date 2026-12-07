@@ -40,6 +40,7 @@ public sealed partial class HandlerRegistrationGenerator {
         // initializer (which references __handlerMetadata) sees it initialized — static initializers run in order.
         AppendHandlerMetadataField(sb, handler);
         AppendAppliesToFields(sb, handler);
+        AppendHostContributionField(sb, handler);
         AppendResourceBindingsField(sb, handler);
         AppendMemberPermissionBindingsField(sb, handler);
         AppendRegistrationMethod(sb, handler);
@@ -74,6 +75,16 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine($"    private static readonly bool __pipelineApplies{i} =");
             sb.AppendLine($"        {decorator.DecoratorFqn}.AppliesTo(__handlerMetadata);");
         }
+    }
+
+    // A handler outside the host's assembly keeps the host-wide decorators its host contributes (ADR-0146): the answer of
+    // the host's pipeline contributor, asked once per contributor, so AppliesTo never runs per call.
+    private static void AppendHostContributionField(StringBuilder sb, HandlerInfo handler) {
+        if (!handler.AsksHostContributor)
+            return;
+
+        sb.AppendLine(
+            $"    private static global::Elarion.Pipeline.HandlerPipelineContributionCache<{handler.RequestFqn}, {handler.ResponseFqn}>? __hostContribution;");
     }
 
     private static void AppendHandlerMetadataField(StringBuilder sb, HandlerInfo handler) {
@@ -197,30 +208,42 @@ public sealed partial class HandlerRegistrationGenerator {
             "                    ? new global::System.Collections.Generic.List<global::Elarion.Abstractions.Pipeline.PipelineStep>()");
         sb.AppendLine("                    : null;");
 
+        // The host-wide decorators of the host this handler's assembly is composed into (ADR-0146), asked once per
+        // contributor and offered at each slot below; null when the host has none or none attaches to this handler.
+        if (handler.AsksHostContributor)
+            sb.AppendLine(
+                "                var __host = global::Elarion.Pipeline.HandlerPipelineContributions.Resolve(sp, __handlerMetadata, ref __hostContribution);");
+
+        // The stages are emitted innermost first; each wraps what is built so far. The order is fixed (ADR-0146), and
+        // the application's decorators run in the three named slots between the stages.
         // Declared upload limits (ADR-0100) are declared innermost, right before the handler reads its files.
         AppendUploadLimitsDecorator(sb, handler);
         AppendCacheDecorator(sb, handler);
-        // The audit success recorder sits inside the transaction owners (the [DecoratorList] TransactionDecorator
-        // and IdempotencyDecorator below), so its RecordAsync write enlists in the caller's unit of work and the
-        // success record commits atomically with the handler's business writes (ADR-0045). It wraps the cache so
-        // an [Auditable] cached query still records the read on a cache hit.
+        // The audit success recorder sits inside the unit of work (the transaction, idempotency or preview stage), so
+        // its RecordAsync write enlists in it and the success record commits atomically with the handler's business
+        // writes (ADR-0045). It wraps the cache so an [Auditable] cached query still records the read on a cache hit.
         AppendAuditCommitDecorator(sb, handler);
-        AppendPipelineDecorators(sb, handler.Decorators);
+        // Slot Inner: inside the unit of work, so what the decorators write commits and rolls back with the handler.
+        AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotInner, "Inner");
+        // The transaction stage owns a command's unit of work, unless idempotency owns it (ADR-0146).
+        AppendTransactionDecorator(sb, handler);
         // A previewable command's preview decorator (ADR-0104) owns the unit of work of a preview or a fingerprinted
-        // commit: outside the custom decorators (an application transaction decorator nests in it), inside
-        // idempotency (whose transaction it joins with a savepoint, so a preview rolls back only its own writes).
+        // commit: outside the transaction stage (which nests in it), inside idempotency (whose transaction it joins
+        // with a savepoint, so a preview rolls back only its own writes).
         AppendPreviewDecorator(sb, handler);
         // Idempotency owns the unit-of-work transaction for [Idempotent] commands, so it wraps the handler and
-        // the inner custom decorators — inside validation/resilience/cache-invalidation/feature-gate/authorization
+        // the inner stages — inside validation/resilience/cache-invalidation/feature-gate/authorization
         // (a denied/gated/invalid/replayed request never claims a key) and outside the handler's own work.
         AppendIdempotencyDecorator(sb, handler);
         AppendResilienceDecorator(sb, handler);
         AppendCacheInvalidationDecorator(sb, handler);
+        // Slot Admitted: every check passed, nothing has run; outside resilience, so a retry does not repeat it.
+        AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotAdmitted, "Admitted");
         // Validation sits just inside the feature gate (ADR-0027): an invalid request fails fast with its
-        // field-keyed violations before it can touch caching, the pipeline (transaction), or the handler — but a
+        // field-keyed violations before it can touch caching, the transaction, or the handler — but a
         // denied or feature-gated handler is never revealed through a validation error.
         AppendValidationDecorator(sb, handler);
-        // The feature gate sits just inside authorization: a disabled feature never touches caching, the pipeline,
+        // The feature gate sits just inside authorization: a disabled feature never touches caching, the transaction,
         // or the handler, but authorization still runs first so an unauthenticated caller is never told whether a
         // gated feature exists.
         AppendFeatureGateDecorator(sb, handler);
@@ -229,8 +252,10 @@ public sealed partial class HandlerRegistrationGenerator {
         // hidden per caller, and nothing a caller may not see reaches the transport.
         AppendVisibilityDecorator(sb, handler);
         // Authorization is the outermost functional gate (just inside tracing): a denied request never touches
-        // caching, the pipeline (validation/transaction), or the handler, yet the denial is still traced.
+        // caching, the transaction, validation, or the handler, yet the denial is still traced.
         AppendAuthorizationDecorator(sb, handler);
+        // Slot Outer: every call, a refused one included, inside tracing and the audit outcome observer.
+        AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotOuter, "Outer");
         // The outer audit decorator wraps authorization so denied attempts are observed and recorded on the
         // detached path (their transaction — if any — is gone by the time a failure surfaces here). It sits
         // inside enrichment/tracing so Activity.Current supplies the record's correlation id (ADR-0045).
@@ -240,7 +265,7 @@ public sealed partial class HandlerRegistrationGenerator {
         // observability, so the work's failures are logged in the handler's span and log scope.
         AppendAfterCommitDecorator(sb, handler);
         // Observability is emitted last, so it is the outermost decorator: its span parents any
-        // cache/resilience/pipeline child spans, and its context-enrichment log scope wraps
+        // cache/resilience/transaction child spans, and its context-enrichment log scope wraps
         // authorization/validation/handler — a denied or invalid request is still attributed to its caller.
         // One decorator merges tracing + context enrichment (ADR-0059): it starts the handler span, runs the
         // built-in user-context enricher plus any host IHandlerContextEnricher (on by default across every
@@ -285,10 +310,15 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.CacheDecorator<,>", false);
     }
 
-    private static void AppendPipelineDecorators(StringBuilder sb, ImmutableArray<DecoratorInfo> decorators) {
+    // One slot (ADR-0146): the application decorators of the slot, innermost first, then the host's host-wide ones,
+    // which run outside them. In the host's assembly the host-wide decorators are among the handler's own.
+    private static void AppendSlot(StringBuilder sb, HandlerInfo handler, int slot, string slotName) {
+        var decorators = handler.Decorators;
         for (var i = decorators.Length - 1; i >= 0; i--) {
             var dec = decorators[i];
-            // Decorators are emitted in reverse so the first configured decorator becomes the outermost wrapper.
+            if (dec.Slot != slot)
+                continue;
+
             var indent = "                ";
             if (dec.HasAppliesTo) {
                 // Attach only when the decorator's AppliesTo(HandlerMetadata) predicate returned true (cached above).
@@ -306,12 +336,39 @@ public sealed partial class HandlerRegistrationGenerator {
                         ? $", sp.GetService<{dep.Fqn}>()"
                         : $", sp.GetRequiredService<{dep.Fqn}>()");
             sb.AppendLine(");");
-            // An AppliesTo custom attaches through a runtime gate, so it is a conditional pipeline step.
+            // An AppliesTo decorator attaches through a runtime gate, so it is a conditional pipeline step.
             AppendPipelineStep(sb, indent, dec.OpenGenericFqn, dec.HasAppliesTo);
 
             if (dec.HasAppliesTo)
                 sb.AppendLine("                }");
         }
+
+        if (handler.AsksHostContributor)
+            sb.AppendLine(
+                $"                if (__host is not null) handler = __host.Decorate(global::Elarion.Abstractions.Pipeline.PipelineSlot.{slotName}, handler, sp, __steps);");
+    }
+
+    // The transaction stage (ADR-0146): a command's unit of work, attached when the host registers one (the SQL session
+    // of AddElarionPostgreSql or AddElarionSqlite). It answers the concurrency failures that end it (ADR-0138).
+    private static void AppendTransactionDecorator(StringBuilder sb, HandlerInfo handler) {
+        if (!handler.HasTransaction)
+            return;
+
+        sb.AppendLine(
+            "                if (sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>() is { } __unitOfWork)");
+        sb.AppendLine("                {");
+        sb.AppendLine(
+            $"                    handler = new global::Elarion.Pipeline.TransactionDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+        sb.AppendLine("                        handler,");
+        sb.AppendLine("                        __unitOfWork,");
+        sb.AppendLine(
+            "                        sp.GetServices<global::Elarion.Abstractions.Pipeline.IUnitOfWorkFailureTranslator>(),");
+        sb.AppendLine(
+            "                        sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),");
+        sb.AppendLine("                        __handlerMetadata,");
+        sb.AppendLine("                        sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
+        AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.TransactionDecorator<,>", true);
+        sb.AppendLine("                }");
     }
 
     // Records one attached decorator into the resolved-pipeline collector (null after the first resolution).

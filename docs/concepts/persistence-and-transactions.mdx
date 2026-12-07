@@ -72,9 +72,11 @@ the session does not know, so a statement on the session and every other context
 
 ## Let the framework own the boundary
 
-Opening the transaction by hand is optional. `TransactionDecorator` wraps a handler in a single
-unit-of-work transaction that commits on a successful `Result` and rolls back otherwise — so the
-handler body writes as if the boundary were free:
+Opening the transaction by hand is optional. The handler pipeline's
+[transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) (`TransactionDecorator`) wraps a command
+handler in a single unit-of-work transaction that commits on a successful `Result` and rolls back otherwise — so the
+handler body writes as if the boundary were free. Nothing is declared: the stage is part of every pipeline, like
+authorization and validation.
 
 ```csharp
 [Handler("billing.archive")]
@@ -84,7 +86,7 @@ public sealed class ArchiveInvoice(
     IBlobStore blobs)
     : IHandler<ArchiveInvoice.Command, Result<Unit>> {
 
-    // No BeginTransactionAsync / CommitAsync — the decorator owns the boundary.
+    // No BeginTransactionAsync / CommitAsync — the transaction stage owns the boundary.
     public async ValueTask<Result<Unit>> HandleAsync(Command command, CancellationToken ct) {
         db.Invoices.Remove(await db.Invoices.FindAsync([command.Id], ct));
         await db.SaveChangesAsync(ct);
@@ -95,12 +97,12 @@ public sealed class ArchiveInvoice(
 }
 ```
 
-The decorator attaches only where a new unit of work belongs — its compile-time
-`AppliesTo` predicate matches **commands and integration-event handlers** and skips queries,
-domain-event handlers (they run inline inside the publisher's transaction), commands marked
-`[NoTransaction]` (see below), `[Idempotent]` handlers, and integration-event consumers under the default-on inbox (both own the boundary
-themselves, so a handler is never wrapped in two nested transactions — only an `[AllowDuplicates]`
-consumer gets the plain transaction).
+The generator attaches the stage only where a new unit of work belongs — to **commands and `[AllowDuplicates]`
+integration-event consumers** — and skips queries, domain-event handlers (they run inline inside the publisher's
+transaction), commands marked `[NoTransaction]` (see below), `[Idempotent]` commands, and integration-event consumers
+under the default-on inbox (both own the boundary themselves, so a handler is never wrapped in two nested
+transactions). It attaches only when an `IUnitOfWork` is registered, which the database registration does; a host
+without one runs its commands without a transaction step.
 
 Under the hood it composes the EF-free `IUnitOfWork`/`IUnitOfWorkScope` seam
 (`Elarion.Abstractions.Pipeline`). The SQL session implements it on its connection, with savepoint support and — on
@@ -126,7 +128,7 @@ unit of work.
 
 [Idempotency](/docs/concepts/idempotency) composes this same `IUnitOfWork` boundary — the
 `[Idempotent]` handler claims its key inside the transaction it owns, which is why
-`TransactionDecorator` steps aside for it. A [previewable command](/docs/concepts/previewable-commands) uses it to
+the transaction stage steps aside for it. A [previewable command](/docs/concepts/previewable-commands) uses it to
 run the command and roll it back; it relies on the rollback, so it checks `IUnitOfWork.SupportsRollback` (true for
 the SQL session, false for the in-memory default) and refuses to preview without it.
 
@@ -242,14 +244,14 @@ public sealed class SettlementConflictTranslator : IUnitOfWorkFailureTranslator 
 ```
 
 `Handler` is the outermost handler of the unit of work: a nested handler joins it, and its exception surfaces there.
-A translator sees only what reaches `TransactionDecorator`. A decorator further in, or the handler itself, that
+A translator sees only what reaches the transaction stage. A decorator further in (in the `Inner` slot), or the handler itself, that
 catches an exception and returns a failure owns that exception, and no translator is asked.
 
 ### Commands without a transaction
 
 A command whose work is mostly outside the database — sending a test mail, calling a slow external service — would
 hold a pooled connection and an open transaction for the whole call. Mark it `[NoTransaction]` and
-`TransactionDecorator` stays off:
+the transaction stage stays off:
 
 ```csharp
 [Handler("settings.smtp.test"), NoTransaction]
@@ -405,7 +407,7 @@ an exception.
 
 | Store / bus | Technique | Participates in your transaction |
 |---|---|---|
-| **Framework command boundary** (`TransactionDecorator` over `IUnitOfWork`) | the SQL session opens the transaction, every context joins it; commits on success, rolls back otherwise | Yes — it *is* your transaction (commands & integration events) |
+| **Framework command boundary** (the transaction stage over `IUnitOfWork`) | the SQL session opens the transaction, every context joins it; commits on success, rolls back otherwise | Yes — it *is* your transaction (commands & integration events) |
 | **Settings** (`Elarion.Settings.Sql`) | `INSERT … ON CONFLICT` / `UPDATE` / `DELETE` on the session; change notification after commit | Yes |
 | **Audit trail** (`Elarion.Auditing.PostgreSql`) | an `INSERT` on the session after the session's participants flushed; failure records on a session of their own | Yes — the success record commits with the command |
 | **Resource grants** (`Elarion.Authorization.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` and `DELETE` on the session | Yes — the share commits with the command |

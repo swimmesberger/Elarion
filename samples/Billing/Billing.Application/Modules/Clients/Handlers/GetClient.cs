@@ -9,8 +9,8 @@ namespace Billing.Application.Modules.Clients.Handlers;
 
 /// <summary>Reads a client by id. The call is gated before it runs without a declaration (ADR-0141): the generated
 /// authorization decorator denies a caller without the <c>clients.get</c> permission with a 403 — the same check
-/// under JSON-RPC, MCP, and HTTP. An <see cref="IQuery"/>, so the transaction decorator's <c>AppliesTo</c>
-/// predicate excludes it; <c>[Cacheable]</c> caches per-user (the default scope) under its resource,
+/// under JSON-RPC, MCP, and HTTP. An <see cref="IQuery"/>, so the pipeline's transaction stage does not wrap it
+/// (ADR-0146); <c>[Cacheable]</c> caches per-user (the default scope) under its resource,
 /// <c>clients</c>, and the query is scoped to <c>OwnerId == user.UserId</c> so one account never sees another's
 /// data.</summary>
 [Handler("clients.get")]

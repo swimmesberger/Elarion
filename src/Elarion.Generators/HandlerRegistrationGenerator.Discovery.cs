@@ -8,9 +8,9 @@ public sealed partial class HandlerRegistrationGenerator {
     /// <summary>
     /// Stage-two resolution: binds each cached candidate against the CURRENT compilation (symbol-table lookups
     /// only, never a tree scan) and parses the full pipeline. The compilation is combined in deliberately — the
-    /// effective [DecoratorList] can come from the handler, its [AppModule], a pipeline-attribute class, or the
-    /// assembly, and [Require*]/[FeatureGate] can sit on base classes in other files, so this state must stay
-    /// fresh. The result is value-equatable, so emission is skipped when no handler model changed.
+    /// application decorators ([HandlerDecorator]) are declared in other files and re-resolved here, and
+    /// [Require*]/[FeatureGate] can sit on base classes in other files, so this state must stay fresh. The result is
+    /// value-equatable, so emission is skipped when no handler model changed.
     /// </summary>
     private static EquatableArray<HandlerInfo> ResolveHandlers(
         EquatableArray<string> candidates,
@@ -18,14 +18,15 @@ public sealed partial class HandlerRegistrationGenerator {
         EquatableArray<string> variantContracts,
         EquatableArray<string> noRetryPolicies,
         EquatableArray<ServiceScopeFact> serviceScopeFacts,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decorators,
+        bool isHost,
         string rootNamespace,
         Compilation compilation,
         CancellationToken ct) {
         if (candidates.IsEmpty)
             return EquatableArray<HandlerInfo>.Empty;
 
-        var (moduleDecoratorLists, moduleAuditDefaults, moduleTelemetryDefaults) =
-            BuildModuleMaps(compilation, modules, ct);
+        var (moduleAuditDefaults, moduleTelemetryDefaults) = BuildModuleMaps(compilation, modules, ct);
         var assemblyAuditDefault = ResolveAssemblyAuditDefault(compilation);
         var variantContractSet = variantContracts.IsEmpty
             ? null
@@ -59,7 +60,7 @@ public sealed partial class HandlerRegistrationGenerator {
                 continue;
 
             var info = GetHandlerInfo(
-                classDecl, classSymbol, compilation, moduleDecoratorLists,
+                classDecl, classSymbol, compilation, decorators, isHost,
                 moduleAuditDefaults, assemblyAuditDefault, modules,
                 variantContractSet, noRetryPolicySet, validationWalk, moduleTelemetryDefaults, scopeFactMap,
                 visibilityWalk, rootNamespace, ct);
@@ -116,7 +117,8 @@ public sealed partial class HandlerRegistrationGenerator {
         ClassDeclarationSyntax classDecl,
         INamedTypeSymbol classSymbol,
         Compilation compilation,
-        IReadOnlyList<(string Namespace, AttributeData DecoratorList)> moduleDecoratorLists,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decoratorDeclarations,
+        bool isHost,
         IReadOnlyList<string> moduleAuditDefaults,
         bool assemblyAuditDefault,
         EquatableArray<ModuleScanner.Module> modules,
@@ -150,11 +152,8 @@ public sealed partial class HandlerRegistrationGenerator {
 
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
 
-        var decoratorListAttr =
-            ResolveDecoratorListFromPipelineAttributes(classSymbol, compilation, moduleDecoratorLists);
-        var decorators = decoratorListAttr is not null
-            ? ParseDecorators(decoratorListAttr, requestType, responseType, compilation, diagnostics, fmt)
-            : ImmutableArray<DecoratorInfo>.Empty;
+        var decorators = ResolveDecorators(
+            decoratorDeclarations, ns, modules, isHost, requestType, responseType, compilation, fmt);
 
         var isEventConsumer = IsEventConsumerRequest(requestType, compilation);
         var scopeValue = ParseHandlerScope(classSymbol);
@@ -203,7 +202,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
         // The inbox (ADR-0022): an integration-event consumer without explicit [Idempotent] gets a synthesized
         // Consumer-scoped policy by default, keyed on the delivered message id. [AllowDuplicates] opts out
-        // (TransactionDecorator.AppliesTo mirrors this, handing the plain transaction back).
+        // (the transaction stage mirrors this, wrapping the opted-out consumer in the plain transaction).
         idempotent ??= ParseInbox(
             classDecl, classSymbol, requestType, responseType, compilation, fmt, diagnostics);
 
@@ -232,6 +231,14 @@ public sealed partial class HandlerRegistrationGenerator {
 
         var variantContractDeps = GetVariantContractDeps(classSymbol, variantContracts, fmt);
 
+        // The transaction stage (ADR-0146): a command, or an integration-event consumer that opted out of the inbox with
+        // [AllowDuplicates], gets a unit of work of its own unless it declared [NoTransaction] or the idempotency stage
+        // owns it ([Idempotent], the inbox). Queries and domain-event consumers run in the caller's transaction or none.
+        var hasTransaction = idempotent is null
+                             && !HasNoTransaction(classSymbol)
+                             && (RequestImplementsMarker(requestType, compilation, CommandMarkerMetadataName)
+                                 || RequestImplementsMarker(requestType, compilation, IntegrationEventMetadataName));
+
         // Event consumers answer the event bus, not a caller, so there is nobody to hide a member from.
         var visibility = isEventConsumer
             ? null
@@ -249,7 +256,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (scopeValue == 1) {
             VerifySingletonHandler(
                 classDecl, classSymbol, handlerFqn, fmt, serviceScopeFacts,
-                decorators, cacheable, cacheInvalidation, hasAuthorization, operationPermission is not null,
+                decorators, hasTransaction, cacheable, cacheInvalidation, hasAuthorization, operationPermission is not null,
                 hasFeatureGates, hasValidation,
                 idempotent, audit, variantContractDeps, diagnostics, visibility is not null,
                 uploadLimits is { Members.IsEmpty: false });
@@ -285,7 +292,21 @@ public sealed partial class HandlerRegistrationGenerator {
             previewOutcomeFqn,
             uploadLimits,
             memberPermissions,
-            runsAsApplicationCall);
+            runsAsApplicationCall,
+            hasTransaction,
+            !isHost);
+    }
+
+    private const string NoTransactionAttributeMetadataName = "Elarion.Abstractions.Pipeline.NoTransactionAttribute";
+
+    /// <summary>Whether the handler or a base class declares <c>[NoTransaction]</c>.</summary>
+    internal static bool HasNoTransaction(INamedTypeSymbol handler) {
+        for (var current = handler; current is not null; current = current.BaseType)
+            foreach (var attribute in current.GetAttributes())
+                if (attribute.AttributeClass?.ToDisplayString() == NoTransactionAttributeMetadataName)
+                    return true;
+
+        return false;
     }
 
     // Decides whether the framework ValidationDecorator attaches to this handler (ADR-0027). Attachment is a
@@ -442,6 +463,7 @@ public sealed partial class HandlerRegistrationGenerator {
         SymbolDisplayFormat fmt,
         IReadOnlyDictionary<string, int> serviceScopeFacts,
         ImmutableArray<DecoratorInfo> decorators,
+        bool hasTransaction,
         CacheableInfo? cacheable,
         CacheInvalidationInfo? cacheInvalidation,
         bool hasAuthorization,
@@ -466,6 +488,8 @@ public sealed partial class HandlerRegistrationGenerator {
         }
 
         if (idempotent is not null) ScopedPipelineFeature("[Idempotent] (or the default integration-event inbox)");
+        if (hasTransaction)
+            ScopedPipelineFeature("the transaction of a command (declare [NoTransaction] when it needs none)");
         if (audit is not null) ScopedPipelineFeature("[Auditable] audit recording");
         if (cacheable is not null) ScopedPipelineFeature("[Cacheable] result caching");
         if (cacheInvalidation is not null) ScopedPipelineFeature("[CacheInvalidate] cache invalidation");
@@ -484,8 +508,7 @@ public sealed partial class HandlerRegistrationGenerator {
             if (dependency.IsHandlerMetadata)
                 continue;
 
-            // Custom [DecoratorList] decorators must only pull singleton dependencies into a singleton chain;
-            // this is what catches the transaction decorator (IUnitOfWork is per-dispatch).
+            // An application decorator must only pull singleton dependencies into a singleton chain.
             if (serviceScopeFacts.TryGetValue(dependency.Fqn, out var scope) && scope == 1)
                 continue;
 
@@ -697,7 +720,7 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     // Decides whether the authorization decorator attaches to this handler, and which implicit permission it passes
-    // (ADR-0141). The decorator is auto-appended (not listed in a [DecoratorList]), so attachment is a compile-time
+    // (ADR-0141). The decorator is a framework stage, so attachment is a compile-time
     // presence decision the generator makes by inspecting the handler symbol. Every handler is authorized: by the
     // requirements it declares, or — when it declares no caller requirement — by the implicit one, an authenticated
     // caller holding the permission named like the operation. [AllowAnonymous] opens a handler; an event consumer acts

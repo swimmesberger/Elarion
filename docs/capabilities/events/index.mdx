@@ -66,10 +66,9 @@ events are **never broker-portable** — they are an in-process, in-transaction 
   inline in the publisher's scope, a handler-form consumer's decorator pipeline runs *inside* the command
   that published the event — same scope, same `DbContext`, same transaction. So a domain-event handler
   must **not** open its own transaction or resilience scope; a nested transaction, or retrying writes
-  against the already-dirty `DbContext`, would corrupt the command's unit of work. The clean way is a
-  transaction decorator with an `AppliesTo` predicate that matches commands and integration events but
-  not domain events — see
-  [decorator pipelines](/docs/concepts/decorator-pipelines#conditional-attachment-with-appliesto).
+  against the already-dirty `DbContext`, would corrupt the command's unit of work. The pipeline's transaction stage
+  never wraps a domain-event handler for that reason — see
+  [decorator pipelines](/docs/concepts/decorator-pipelines#the-transaction-stage).
 </Callout>
 
 ## Plane B — integration events (after commit)

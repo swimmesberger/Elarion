@@ -15,22 +15,22 @@ This page builds Clients in full. The Invoicing module follows the same patterns
 
 <Step>
 
-### Define the decorator pipeline
+### Add an application decorator
 
-Elarion auto-attaches its framework gates — authorization, feature gating, and
-[request validation](/docs/concepts/validation) — from the handler's own attributes; you never list
-those. What you define is the pipeline itself — your app-specific cross-cutting behavior, such as logging, plus
-the framework's transaction boundary — exposed with `[DecoratorList]`. A decorator
-can declare *where it attaches* — by a generic constraint (`where TRequest : ICommand`) or a
-`static bool AppliesTo(HandlerMetadata handler)` predicate the generator evaluates per handler — so **one**
-pipeline serves commands, queries, and event handlers alike.
+Elarion builds every handler's pipeline from fixed framework stages that attach from what the handler declares —
+authorization, feature gating, [request validation](/docs/concepts/validation), the transaction of a command — so you
+never list those. What you add is your app-specific cross-cutting behavior, such as logging: a decorator that marks
+itself with `[HandlerDecorator]` and names the [slot](/docs/concepts/decorator-pipelines#the-stages-and-the-slots)
+it runs in. A decorator outside every module's namespace wraps every handler of the assembly.
 
 ```csharp title="src/Billing.Application/Decorators/Decorators.cs"
 using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.Logging;
 
 namespace Billing.Application.Decorators;
 
+[HandlerDecorator(PipelineSlot.Outer)]
 public sealed class LoggingDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     ILogger<LoggingDecorator<TRequest, TResponse>> logger
@@ -42,44 +42,25 @@ public sealed class LoggingDecorator<TRequest, TResponse>(
 }
 ```
 
-You do **not** write the transaction decorator. The framework's `Elarion.Pipeline.TransactionDecorator<,>`
-opens a unit of work through the `IUnitOfWork` seam (the host registers the EF Core implementation over
-`BillingDbContext` in [Host the API](/docs/tutorial/hosting)), commits on a successful `Result`, and rolls
-back otherwise. Its `static bool AppliesTo` predicate attaches it at compile time only to **commands** —
-queries and domain-event handlers skip it, and so do handlers whose pipeline already owns the unit of
-work: `[Idempotent]` commands (the idempotency decorator commits the key with the writes) and
-integration-event consumers (the default [inbox](/docs/capabilities/events/consuming-events) commits its
-claim with the writes). Once the handler has succeeded the commit ignores cancellation, so a late cancel
-can never roll back completed work.
+The `Outer` slot runs inside tracing and outside authorization, so a refused call is logged too. A decorator that
+must run only once a call is admitted takes `PipelineSlot.Admitted`; one whose writes must commit with the handler's
+takes `PipelineSlot.Inner`, inside the transaction.
 
-Now expose **one** pipeline for the whole application. A single pipeline is correct everywhere, with no
-second "read-only" pipeline to define and no per-handler tag.
+You do **not** write a transaction decorator. Every command runs in the framework's
+[transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage): it opens a unit of work through the
+`IUnitOfWork` seam (the SQL session the host registers in [Host the API](/docs/tutorial/hosting)), commits on a
+successful `Result`, and rolls back otherwise. Queries and domain-event handlers get no transaction, and neither do
+handlers whose pipeline already owns the unit of work: `[Idempotent]` commands (the idempotency decorator commits the
+key with the writes) and integration-event consumers (the default [inbox](/docs/capabilities/events/consuming-events)
+commits its claim with the writes). Validation runs before the transaction, so a bad request is rejected without ever
+opening one. Once the handler has succeeded the commit ignores cancellation, so a late cancel can never roll back
+completed work.
 
-```csharp title="src/Billing.Application/Pipeline/Pipelines.cs"
-using Billing.Application.Decorators;
-using Elarion.Abstractions.Pipeline;
-
-namespace Billing.Application.Pipeline;
-
-[DecoratorList(
-    typeof(LoggingDecorator<,>),
-    typeof(Elarion.Pipeline.TransactionDecorator<,>))]
-[AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-public sealed class DefaultPipelineAttribute : Attribute;
-```
-
-Decorators run **outermost first**, in list order. Logging wraps everything; the transaction wraps only the
-handler — and only on commands, since its `AppliesTo` predicate keeps the generator from attaching it to
-queries, event handlers, or handlers whose pipeline already owns the unit of work. The framework's validation gate
-runs *before* this whole list, so a bad request is rejected without ever opening a transaction. Apply
-the pipeline across the
-whole assembly:
+Opt the assembly into generation:
 
 ```csharp title="src/Billing.Application/ElarionAssembly.cs"
-using Billing.Application.Pipeline;
 using Elarion.Abstractions;
 
-[assembly: DefaultPipeline]
 [assembly: UseElarion]
 ```
 
@@ -336,8 +317,8 @@ Business rules stay in the handler: the duplicate-email check above is a databas
 
 ### Write the cached read handlers
 
-Reads are `IQuery` types, so `TransactionDecorator`'s `AppliesTo` predicate excludes them — no
-per-handler tag, no transaction around a read. `GetClient` is marked `[Cacheable]`: the generator
+Reads are `IQuery` types, so the pipeline has no transaction stage for them — no per-handler tag, no transaction
+around a read. `GetClient` is marked `[Cacheable]`: the generator
 inserts a cache decorator that keys off the request and only runs the handler on a miss, tagged with the
 operation's resource, `clients`. The default `CurrentUser` scope isolates entries per account, so one user's cached
 client is never served to another.

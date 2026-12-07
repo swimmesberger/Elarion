@@ -57,6 +57,22 @@ public sealed class ModuleCompositionTests(PostgreSqlDatabases databases) : ICla
     }
 
     [Fact]
+    public async Task TheHostWideDecorator_WrapsTheHandlersOfEveryReferencedAssembly() {
+        await using var host = Host(await databases.CreateAsync(Ct));
+        using var client = host.CreateClient();
+
+        (await client.PostAsJsonAsync("/time-entries", new RecordTimeCommand("ada", "engine", 2),
+            Json.Default.RecordTimeCommand, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync("/time-entries/ada/csv", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync("/payslips/ada", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Declared in the host, it wrapped the handlers of the module assembly, of its part and of the second module,
+        // none of which references it (ADR-0146).
+        host.Services.GetRequiredService<OperationLog>().Handlers
+            .Should().Equal("RecordTime", "ExportTimesheet", "GetPayslip");
+    }
+
+    [Fact]
     public async Task TheModuleMigratesAsAStreamOfItsOwn_InItsSchema() {
         var connectionString = await databases.CreateAsync(Ct);
         await using var host = Host(connectionString);

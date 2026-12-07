@@ -274,16 +274,27 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // and the authentication its authorization defaults require, merged against the current compilation exactly
         // as the manifest generator does; that generator reports their diagnostics.
         var scannedModules = ModuleProviders.CollectModules(context);
+        var decorators = HandlerDecoratorDiscovery.Collect(context);
         var scopedRpcMethods = currentRpcMethods
             .Combine(scannedModules)
+            .Combine(decorators)
             .Combine(context.CompilationProvider)
             .Combine(rootNamespace)
             .Select(static (source, ct) => {
-                var (((methods, modules), compilation), rootNs) = source;
+                var ((((methods, modules), declarations), compilation), rootNs) = source;
+                // The bootstrapper only runs in the host, so its own host-wide decorators wrap its handlers.
                 return ClientRequirementScopes.Apply(
-                    ErrorContractScopes.Apply(methods, modules, compilation, null, ct), modules, compilation, rootNs, ct);
+                    ErrorContractScopes.Apply(methods, modules, declarations, true, compilation, null, ct), modules,
+                    compilation, rootNs, ct);
             })
             .WithTrackingName("BootstrapperRpcErrorScopes");
+
+        // The host-wide decorators (ADR-0146), for the pipeline contributor that wraps the handlers of referenced
+        // assemblies, and for the errors those handlers' operations inherit from them.
+        var hostPipeline = decorators
+            .Combine(context.CompilationProvider)
+            .Select(static (source, ct) => HostPipelineEmission.Build(source.Left, source.Right, ct))
+            .WithTrackingName("BootstrapperHostPipeline");
 
         var currentResourceFilters = context.SyntaxProvider
             .ForAttributeWithMetadataName(
@@ -331,12 +342,13 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Combine(rootNamespace)
             .Combine(moduleModel)
             .Combine(hasMigrationStreams)
+            .Combine(hostPipeline)
             .Select(static (source, ct) => {
-                var ((((((((((manifests, modules), moduleEndpoints), httpEndpoints), rpcMethods), resourceFilters),
-                    siblings), hasTrigger), rootNs), current), migrationStreams) = source;
+                var (((((((((((manifests, modules), moduleEndpoints), httpEndpoints), rpcMethods), resourceFilters),
+                    siblings), hasTrigger), rootNs), current), migrationStreams), host) = source;
                 return BuildBootstrapperOutput(
                     manifests, modules, moduleEndpoints, httpEndpoints, rpcMethods, resourceFilters,
-                    siblings, hasTrigger, rootNs, current, migrationStreams, ct);
+                    siblings, hasTrigger, rootNs, current, migrationStreams, host, ct);
             })
             .WithTrackingName("Bootstrapper");
 
@@ -361,6 +373,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         string rootNs,
         CurrentModuleModel current,
         bool hasMigrationStreams,
+        HostPipelineEmission.Model hostPipeline,
         CancellationToken ct) {
         if (!hasTrigger)
             return new BootstrapperOutput(null, EquatableArray<DiagnosticInfo>.Empty);
@@ -393,7 +406,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         var transport = CollectTransportMaps(
             manifests, currentHttpEndpoints, currentRpcMethods, currentResourceFilters,
-            ns => currentPart ?? ModuleScanner.FindBest(ns, currentScopes)?.Name, entries, diagnostics);
+            ns => currentPart ?? ModuleScanner.FindBest(ns, currentScopes)?.Name, entries, hostPipeline, diagnostics);
         var contributors = CollectModuleEndpointContributors(
             currentModuleEndpoints, manifest.ModuleEndpointHooks, entries, diagnostics);
 
@@ -402,7 +415,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .ToList();
         var composition = new Composition(composed, switchable, dependencies, parts, hasMigrationStreams);
         var target = new ClassTarget(rootNs.Length == 0 ? null : rootNs, BootstrapperTypeName);
-        var code = BuildSource(target, composition, transport, contributors);
+        var code = BuildSource(target, composition, transport, contributors, hostPipeline);
         return new BootstrapperOutput(code, diagnostics.ToEquatableArray());
     }
 
@@ -586,7 +599,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .ToEquatableArray();
     }
 
-    private static bool HasBootstrapperTrigger(Compilation compilation) {
+    internal static bool HasBootstrapperTrigger(Compilation compilation) {
         foreach (var attribute in compilation.Assembly.GetAttributes())
             if (attribute.AttributeClass?.ToDisplayString() == TriggerAttributeMetadataName)
                 return true;
@@ -601,6 +614,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         EquatableArray<ElarionManifest.ResourceFilter> currentResourceFilters,
         Func<string, string?> currentOwner,
         List<ModuleEntry> modules,
+        HostPipelineEmission.Model hostPipeline,
         List<DiagnosticInfo> diagnostics) {
         var byName = new Dictionary<string, ModuleEntry>(StringComparer.Ordinal);
         foreach (var module in modules)
@@ -652,9 +666,12 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var rpcOwners = new List<(RpcMethodEmission.Model Model, string? Owner)>();
         foreach (var entry in currentRpcMethods)
             rpcOwners.Add((entry, currentOwner(entry.HandlerNamespace)));
+        // An operation of a referenced assembly is also wrapped by this host's host-wide decorators (ADR-0146), which
+        // its own manifest could not know; the current compilation's operations got them in ErrorContractScopes.
         foreach (var result in manifests)
         foreach (var entry in result.Data.RpcMethods)
-            rpcOwners.Add((entry, result.Data.OwnerOf(entry.HandlerNamespace)));
+            rpcOwners.Add((HostPipelineEmission.WithErrors(entry, hostPipeline),
+                result.Data.OwnerOf(entry.HandlerNamespace)));
 
         var rpcByModule = new Dictionary<string, List<RpcMethodEmission.Model>>(StringComparer.Ordinal);
         var unmatchedRpc = new List<RpcMethodEmission.Model>();
@@ -1071,7 +1088,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         ClassTarget target,
         Composition composition,
         TransportMaps transport,
-        Dictionary<string, List<ModuleEndpointsEntry>> contributorsByModule) {
+        Dictionary<string, List<ModuleEndpointsEntry>> contributorsByModule,
+        HostPipelineEmission.Model hostPipeline) {
         var entries = composition.Modules;
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
@@ -1159,6 +1177,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 sb.AppendLine($"        {ResourceFiltersMethodName(UnmatchedModuleName)}(services);");
         }
 
+        // The host-wide decorators for the pipelines of handlers in referenced assemblies (ADR-0146).
+        HostPipelineEmission.AppendRegistration(sb, hostPipeline, TryAddExtensions);
         sb.AppendLine("    }");
         sb.AppendLine();
 
@@ -1303,6 +1323,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         AppendHandlersMethods(sb, entries, transport);
         AppendMcpMetadataMethods(sb, entries, transport);
         AppendResourceFilterMethods(sb, entries, transport);
+
+        // --- The host's pipeline contributor (ADR-0146) ---
+        HostPipelineEmission.AppendContributor(sb, hostPipeline);
 
         sb.AppendLine("}");
 

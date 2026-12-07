@@ -31,10 +31,41 @@ conflict outcomes are results, not exceptions.
 _Avoid_: response wrapper, envelope, exception (for an expected outcome)
 
 **Handler pipeline**:
-The ordered decorators a generated factory wraps around a handler: the framework's own (authorization,
-feature gate, validation and others) at fixed positions around the application's `[DecoratorList]`. It is
-transport-neutral and lives in core.
+The ordered decorators a generated factory wraps around a handler: the framework's pipeline stages at fixed
+positions, with the application decorators in their pipeline slots between them. It is transport-neutral and lives
+in core.
 _Avoid_: middleware, filter chain, behaviors
+
+**Pipeline stage**:
+A fixed position of the handler pipeline that the framework fills when the handler needs it: observability,
+authorization, feature gate, validation, idempotency, preview, the transaction stage and others. An application
+neither lists nor orders the stages.
+_Avoid_: built-in decorator, default pipeline
+
+**Transaction stage**:
+The pipeline stage that wraps a command, or an `[AllowDuplicates]` integration-event consumer, in one unit of work.
+It stays off for `[NoTransaction]`, and where an outer stage (idempotency, the inbox) already owns the unit of work.
+_Avoid_: transaction decorator (for the stage; `TransactionDecorator` is the class that implements it)
+
+**Pipeline slot**:
+A named place between the pipeline stages where application decorators run: `Outer`, `Admitted` or `Inner`
+(`PipelineSlot`).
+_Avoid_: pipeline position, hook
+
+**Application decorator**:
+A decorator class marked `[HandlerDecorator(slot)]`. It wraps every handler in its scope (its module, otherwise its
+assembly) at its slot, narrowed by its generic constraints and its `AppliesTo` predicate.
+_Avoid_: decorator list, named pipeline, middleware
+
+**Host-wide decorator**:
+An application decorator of the host assembly with `HostWide = true`. It wraps every handler the host composes,
+those of referenced assemblies included, through the host's pipeline contributor.
+_Avoid_: global decorator, global filter
+
+**Pipeline contributor**:
+The `IHandlerPipelineContributor` the bootstrapper generates for the host's host-wide decorators. A handler built
+outside the host's assembly asks it, once per handler, which decorators to add at each slot.
+_Avoid_: pipeline provider, decorator registry
 
 **Module**:
 An application boundary: an `[AppModule]` class at the root of a namespace that owns the handlers, services,

@@ -133,9 +133,9 @@ response; thereafter items remain lazy and completion, cancellation, and faults 
 when one request owns one response sequence; see [request-driven server streaming](/docs/capabilities/transports/server-streaming)
 for the full choice between this contract, client events, actor-owned `StreamHub`, and connections.
 
-Generated stream registration is module-gated like unary handlers, but has an independent pipeline. A mixed
-`[DecoratorList]` retains only decorators implementing `IStreamHandler<,>` and preserves their relative order.
-Authorization, feature gates, validation, observability, and context enrichment apply; caching, idempotency,
+Generated stream registration is module-gated like unary handlers, but has an independent pipeline. An
+[application decorator](/docs/concepts/decorator-pipelines) implementing `IStreamHandler<,>` wraps the streams in its
+scope, in its slot; one implementing `IHandler<,>` never does. Authorization, feature gates, validation, observability, and context enrichment apply; caching, idempotency,
 transactions, audit, and unary resilience do not. Use `StreamHandlerInvoker.InvokeAsync` in a typed custom
 transport: its accepted invocation owns the DI scope until enumeration completes, faults, cancels, or is disposed.
 For SSE, bind the request in a direct minimal-API `MapGet` lambda and return

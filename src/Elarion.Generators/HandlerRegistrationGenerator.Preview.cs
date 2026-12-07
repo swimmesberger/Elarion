@@ -90,9 +90,9 @@ public sealed partial class HandlerRegistrationGenerator {
             "the preview decorator (a previewable command)"));
     }
 
-    // The preview decorator sits just inside idempotency and outside the [DecoratorList] entries: it owns the unit of
-    // work of a preview and of a fingerprinted commit (a savepoint under [Idempotent]), and an application transaction
-    // decorator inside it nests. The unit of work is resolved softly so an ordinary call — which passes straight
+    // The preview decorator sits just inside idempotency and outside the transaction stage: it owns the unit of work of
+    // a preview and of a fingerprinted commit (a savepoint under [Idempotent]), and the transaction stage inside it
+    // nests. The unit of work is resolved softly so an ordinary call — which passes straight
     // through — still works on a host without one; a preview there answers preview.unsupported (fail closed).
     private static void AppendPreviewDecorator(StringBuilder sb, HandlerInfo handler) {
         if (handler.PreviewOutcomeFqn is null)

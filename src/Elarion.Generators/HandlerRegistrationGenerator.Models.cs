@@ -5,7 +5,6 @@ namespace Elarion.Generators;
 
 public sealed partial class HandlerRegistrationGenerator {
     private const string HandlerInterfaceMetadataName = "Elarion.Abstractions.IHandler`2";
-    private const string DecoratorListAttributeMetadataName = "Elarion.Abstractions.Pipeline.DecoratorListAttribute";
     private const string AppModuleAttributeMetadataName = "Elarion.Abstractions.Modules.AppModuleAttribute";
     private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateModuleHandlersAttribute";
     private const string CacheableAttributeMetadataName = "Elarion.Abstractions.Caching.CacheableAttribute";
@@ -102,7 +101,13 @@ public sealed partial class HandlerRegistrationGenerator {
         // The handler admits every caller it is reached by without an authorization decorator — an event consumer or
         // an [AllowAnonymous] handler — so it marks its call as an application call (ADR-0141): the handlers it calls
         // in process skip their implicit requirement, as they do inside an authorized operation.
-        bool RunsAsApplicationCall = false
+        bool RunsAsApplicationCall = false,
+        // The command's unit of work is the transaction stage's (ADR-0146): a command, or an integration-event consumer
+        // that opted out of the inbox, unless [NoTransaction] or the idempotency stage owns it.
+        bool HasTransaction = false,
+        // The handler is in an assembly without the generated bootstrapper, so its pipeline asks the host's pipeline
+        // contributor for the host-wide decorators at each slot (ADR-0146). In the host's assembly they attach directly.
+        bool AsksHostContributor = false
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.
@@ -160,7 +165,9 @@ public sealed partial class HandlerRegistrationGenerator {
         string DecoratorFqn,
         string OpenGenericFqn,
         EquatableArray<DecoratorDependency> ExtraDependencies,
-        bool HasAppliesTo
+        bool HasAppliesTo,
+        // The PipelineSlot the decorator declared (ADR-0146).
+        int Slot = HandlerDecoratorDiscovery.SlotOuter
     );
 
     // A constructor dependency of a pipeline decorator (besides the inner handler). A regular service is

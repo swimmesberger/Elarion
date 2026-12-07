@@ -1164,21 +1164,17 @@ public sealed class ModuleBootstrapperTransportTests {
 
             [assembly: GenerateModuleBootstrapper]
             [assembly: ProducesError(ErrorKind.NotFound)]
-            [assembly: Host.App.AppPipeline]
 
             namespace Host.App {
                 public sealed record ConstraintProblem(string Constraint);
 
+                [HandlerDecorator(PipelineSlot.Outer)]
                 [ProducesError(ErrorKind.Conflict, typeof(ConstraintProblem))]
                 public sealed class ConstraintDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                     : IHandler<TRequest, TResponse> where TRequest : ICommand {
                     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                         inner.HandleAsync(request, ct);
                 }
-
-                [DecoratorList(typeof(ConstraintDecorator<,>))]
-                [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                public sealed class AppPipelineAttribute : Attribute;
 
                 [AppModule("App")]
                 [ProducesError(ErrorKind.BusinessRule)]
@@ -1217,6 +1213,10 @@ public sealed class ModuleBootstrapperTransportTests {
             "dispatcher.Map<global::Host.App.ArchiveThing.Command, global::Host.App.ArchiveThing.Response>(\"things.archive\", "
             + "global::Elarion.Abstractions.HandlerTransports.All, errors: "
             + $"new {contract}[] {{ new {contract} {{ Code = \"business_rule\", Kind = {kind}.BusinessRule }}, "
+            // The command's transaction stage answers its concurrency failures (ADR-0146).
+            + $"new {contract} {{ Code = \"concurrency.conflict\", Kind = {kind}.Conflict }}, "
+            + $"new {contract} {{ Code = \"concurrency.contended\", Kind = {kind}.Conflict }}, "
+            + $"new {contract} {{ Code = \"concurrency.locked\", Kind = {kind}.Conflict }}, "
             + $"new {contract} {{ Code = \"conflict\", Kind = {kind}.Conflict, DataType = typeof(global::Host.App.ConstraintProblem) }}, "
             + $"new {contract} {{ Code = \"forbidden\", Kind = {kind}.Forbidden }}, "
             + $"new {contract} {{ Code = \"not_found\", Kind = {kind}.NotFound }}, "
@@ -1262,6 +1262,75 @@ public sealed class ModuleBootstrapperTransportTests {
             .ToString();
         generated.Should().Contain("app.MapGet(\"orphans\",");
         generated.Should().Contain("\"orphans.list\", global::Elarion.Abstractions.HandlerTransports.All");
+    }
+
+    [Fact]
+    public void Bootstrapper_ContributesTheHostWideDecorators_ToTheHandlersOfReferencedAssemblies() {
+        // A host-wide decorator of the host (ADR-0146): the bootstrapper generates the pipeline contributor that the
+        // pipelines of the referenced assembly's handlers ask at each slot, registers it, and adds the decorator's
+        // declared errors to their operations, which their own manifests could not know.
+        const string hostSource =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Pipeline;
+            using Elarion.AspNetCore;
+
+            [assembly: GenerateModuleBootstrapper]
+            [assembly: Elarion.Abstractions.Modules.SwitchableModules("Shipping")]
+
+            namespace Host.App {
+                public sealed class Trail { }
+
+                [HandlerDecorator(PipelineSlot.Admitted, HostWide = true)]
+                [ProducesError("trail.closed", ErrorKind.Conflict)]
+                public sealed class TrailDecorator<TIn, TOut>(IHandler<TIn, TOut> inner, Trail trail, HandlerMetadata handler)
+                    : IHandler<TIn, TOut> {
+                    public static bool AppliesTo(HandlerMetadata handler) => handler.HandlerType.Name != "Skipped";
+                    public ValueTask<TOut> HandleAsync(TIn request, CancellationToken ct) => inner.HandleAsync(request, ct);
+                }
+
+                [HandlerDecorator(PipelineSlot.Outer, HostWide = true)]
+                public sealed class TallyDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
+                    : IHandler<TRequest, TResponse> {
+                    public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
+                        inner.HandleAsync(request, ct);
+                }
+            }
+            """;
+
+        var modulesReference = CompileToImage(ModulesSource, "Sample.Modules");
+        var generated = RunGenerator(hostSource, [modulesReference], out var compilationWithGenerated);
+
+        generated.Should().Contain(
+            "global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions"
+            + ".TryAddSingleton<global::Elarion.Abstractions.Pipeline.IHandlerPipelineContributor>(services, "
+            + "ElarionHandlerPipelineContributor.Instance);");
+        // The predicate runs once per handler, when its pipeline first asks; a decorator without one always attaches.
+        generated.Should().Contain("var __applies0 = true;");
+        generated.Should().Contain(
+            "var __applies1 = global::Host.App.TrailDecorator<TRequest, TResponse>.AppliesTo(handler);");
+        generated.Should().Contain("case global::Elarion.Abstractions.Pipeline.PipelineSlot.Outer:");
+        generated.Should().Contain("case global::Elarion.Abstractions.Pipeline.PipelineSlot.Admitted:");
+        generated.Should().NotContain("PipelineSlot.Inner:");
+        // The factory uses the decorator's own type parameter names, so its dependencies are written as declared.
+        generated.Should().Contain(
+            "=> new global::Host.App.TrailDecorator<TIn, TOut>(inner, global::Microsoft.Extensions.DependencyInjection."
+            + "ServiceProviderServiceExtensions.GetRequiredService<global::Host.App.Trail>(services), metadata);");
+        Slice(generated, "HandlerDispatcher AddBillingHandlers(")
+            .Should().Contain("Code = \"trail.closed\"");
+
+        compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Bootstrapper_WithoutHostWideDecorators_RegistersNoContributor() {
+        var generated = RunGenerator(out _);
+
+        generated.Should().NotContain("IHandlerPipelineContributor");
     }
 
     [Fact]
