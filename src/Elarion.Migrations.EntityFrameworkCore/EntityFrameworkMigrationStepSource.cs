@@ -29,7 +29,10 @@ internal sealed class EntityFrameworkMigrationStepSource<TContext> : IMigrationS
         var suppressing = new HashSet<string>(StringComparer.Ordinal);
 
         IReadOnlyList<string> ids;
-        using (var scope = services.CreateScope()) {
+        // An asynchronous scope: a context registered with AddElarionDbContext lives on the scope's SQL session, which
+        // is only asynchronously disposable. Discovery is synchronous, and the session has opened nothing yet.
+        var scope = services.CreateAsyncScope();
+        try {
             var context = scope.ServiceProvider.GetService<TContext>();
             if (context is null) {
                 return new MigrationStepSet {
@@ -52,6 +55,9 @@ internal sealed class EntityFrameworkMigrationStepSource<TContext> : IMigrationS
                 var migration = assembly.CreateMigration(assembly.Migrations[id], provider!);
                 if (migration.UpOperations.OfType<SqlOperation>().Any(o => o.SuppressTransaction)) suppressing.Add(id);
             }
+        }
+        finally {
+            scope.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 
         foreach (var id in ids) {

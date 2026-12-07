@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Migrations;
 using Elarion.Migrations.EntityFrameworkCore;
 using Elarion.Sql.PostgreSql;
@@ -52,6 +53,28 @@ public sealed class MigrationPlanEntityFrameworkTests(PostgreSqlMigrationsFixtur
 
         (await runner.MigrateAsync(TestToken)).Should().BeEmpty();
         (await runner.ValidateAsync(TestToken)).IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Migrate_RunsTheEfStepsOfAContextOnTheSqlSession() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(TestToken);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        // The session is only asynchronously disposable; discovering the context's migrations must not dispose it
+        // synchronously.
+        services.AddElarionDbContext<WidgetDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddCodeMigration<WidgetSlugBackfill>();
+        services.AddElarionMigrations(o => {
+            o.ApplyOnStartup = false;
+            o.AddEntityFrameworkMigrations<WidgetDbContext>();
+        });
+        await using var provider = services.BuildServiceProvider();
+
+        var applied = await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(TestToken);
+
+        applied.Select(a => $"{a.Step.Kind}:{a.Outcome}").Should().Equal("ef:Applied", "code:Applied", "ef:Applied");
     }
 
     [Fact]
