@@ -466,6 +466,14 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   set-based updates stay interpolated SQL. To hold a row while changing it, find it with a mode,
   `db.FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate, ct)`; for a key no row holds, `db.AdvisoryLockAsync(scope,
   key, ct)` — never `FOR UPDATE` written into a statement.
+- **On the SQL tier, delete softly by moving the row to an archive table, never with a flag.** Put
+  `[SqlArchive]` (optionally `RetentionDays = n`) on the keyed record, create `orders_archive` in the same script as
+  `orders` (on PostgreSQL `CREATE TABLE orders_archive (LIKE orders, archived_at timestamptz NOT NULL, archived_by
+  text NULL)`) and run `db snapshot`. A handler calls `db.ArchiveAsync(Order.ByKey(id), SqlArchiveStamp.Of(time,
+  currentUser), ct)` (or `ArchiveAsync(order, stamp)` to compare the version) and `db.RestoreAsync(Order.ByKey(id))`;
+  it archives the children first, itself, with `db.ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp, ct)`.
+  Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A scheduled job
+  calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
 - **The migration script is the schema's truth; the snapshot follows it.** The host calls
   `if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;` before `Build()`. A schema
   change is `dotnet run -- migration add <Name>`, the SQL, then `dotnet run -- db snapshot`, and the script and

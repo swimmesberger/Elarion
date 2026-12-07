@@ -383,11 +383,11 @@ public static class SqlKeyStatements {
         }
     }
 
-    private static AppError NotFound() {
+    internal static AppError NotFound() {
         return AppError.NotFound(NotFoundMessage);
     }
 
-    private static AppError Conflict() {
+    internal static AppError Conflict() {
         return AppError.Conflict(ConflictMessage, ErrorCodes.ConcurrencyConflict);
     }
 
@@ -421,7 +421,7 @@ public static class SqlKeyStatements {
         }
     }
 
-    private static async ValueTask<bool> ExistsAsync<T, TKey>(
+    internal static async ValueTask<bool> ExistsAsync<T, TKey>(
         DbConnection connection, ISqlSession session, TKey key, string commandText,
         CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>
@@ -434,7 +434,7 @@ public static class SqlKeyStatements {
         }
     }
 
-    private static async ValueTask<bool> OpenAsync(DbConnection connection, CancellationToken cancellationToken) {
+    internal static async ValueTask<bool> OpenAsync(DbConnection connection, CancellationToken cancellationToken) {
         // A caller-owned connection bridged with AsSqlSession may be closed: open it for the call and close it
         // afterwards, as the rest of the session surface does. The scoped session's connection is already open.
         if (connection.State != ConnectionState.Closed) return false;
@@ -443,7 +443,7 @@ public static class SqlKeyStatements {
         return true;
     }
 
-    private static DbCommand CreateCommand(DbConnection connection, ISqlSession session, string commandText) {
+    internal static DbCommand CreateCommand(DbConnection connection, ISqlSession session, string commandText) {
         var command = connection.CreateCommand();
         command.CommandText = commandText;
         if (session.CurrentTransaction is { } transaction) command.Transaction = transaction;

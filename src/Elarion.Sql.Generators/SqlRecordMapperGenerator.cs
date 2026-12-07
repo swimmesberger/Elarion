@@ -27,6 +27,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
     private const string SqlEmbeddedAttributeName = "Elarion.Sql.SqlEmbeddedAttribute";
     private const string SqlConverterInterfaceName = "Elarion.Sql.ISqlConverter`2";
     private const string ProviderAttributeName = "Elarion.Sql.UseElarionSqlAttribute";
+    private const string SqlArchiveAttributeName = "Elarion.Sql.SqlArchiveAttribute";
 
     private static readonly DiagnosticDescriptor UnsupportedPropertyType = new(
         "ELSQL001",
@@ -211,7 +212,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         // Each record with the schema applied: a record from the schema gets its properties, every record its check.
         var completed = records.Combine(schema).Combine(provider)
-            .Select(static (pair, _) => (SqlRecordModel?)Complete(pair.Left.Left!, pair.Left.Right, pair.Right))
+            .Select(static (pair, _) =>
+                (SqlRecordModel?)CompleteArchive(Complete(pair.Left.Left!, pair.Left.Right, pair.Right), pair.Left.Right))
             .WithTrackingName("SqlRecordsChecked");
 
         context.RegisterSourceOutput(completed.Combine(provider), static (spc, pair) => {
@@ -223,6 +225,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             if (model.Emit) EmitMapper(spc, model, pair.Right);
 
             if (model.EmitSelfMapping) EmitSelfMapping(spc, model, pair.Right);
+
+            if (model.EmitSelfMapping && model.ArchiveTable is not null) EmitArchive(spc, model);
         });
 
         context.RegisterSourceOutput(schema, static (spc, input) => {
@@ -410,6 +414,12 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         public EquatableArray<GeneratedPropertyModel> GeneratedProperties { get; init; } =
             EquatableArray<GeneratedPropertyModel>.Empty;
+
+        // The archive table of a record with [SqlArchive] (ADR-0155), null without one or when the record cannot have
+        // one; and the days an archived row is kept, 0 for as long as no statement deletes it.
+        public string? ArchiveTable { get; init; }
+
+        public int ArchiveRetentionDays { get; init; }
     }
 
     private static string TypeKeyword(INamedTypeSymbol type) {
@@ -471,6 +481,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                     omit = argument.Value.Values.Select(static value => value.Value as string).OfType<string>().ToImmutableArray();
 
         var accessibility = type.DeclaredAccessibility == Accessibility.Public ? "public" : "internal";
+        var (archiveTable, archiveRetentionDays) = ReadArchive(type, tableName ?? ToSnakeCase(typeName));
 
         if (type.ContainingType is not null || type.IsGenericType || type.IsAbstract
             || type.TypeKind is not (TypeKind.Class or TypeKind.Struct)
@@ -541,7 +552,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             FromSchema = fromSchema,
             Omit = omit.ToEquatableArray(),
             MemberNames = MemberNamesOf(type),
-            Location = LocationInfo.From(type)
+            Location = LocationInfo.From(type),
+            ArchiveTable = archiveTable,
+            ArchiveRetentionDays = archiveRetentionDays
         };
 
         SqlRecordModel Invalid() {

@@ -444,8 +444,8 @@ As with `[SqlRecord]`, there is no reflection fallback: if a record builds, it m
 ## ELSQL — SQL row mapping and interpolation
 
 Mapper generation for `[SqlRecord]` types (ADR-0058), checks on interpolated SQL statements
-(ADR-0077), and the drift check and records from the schema against the schema snapshot (`ELSQL021`–`ELSQL030`,
-ADR-0150). See [SQL mapping](/docs/capabilities/sql-mapping). There is deliberately no runtime
+(ADR-0077), the drift check and records from the schema against the schema snapshot (`ELSQL021`–`ELSQL030`,
+ADR-0150), and archive tables (`ELSQL031`–`ELSQL034`, ADR-0155). See [SQL mapping](/docs/capabilities/sql-mapping). There is deliberately no runtime
 fallback behind the mapper errors: an unmapped type has no mapper to call, so every gap surfaces at
 build time.
 
@@ -479,3 +479,7 @@ build time.
 | ELSQL028 | Warning | The schema snapshot cannot be read (not JSON, another format, merge conflict markers); the drift check is off. | Take either side of a conflict, then run `db snapshot`. |
 | ELSQL029 | Error | A record from the schema has a column it cannot generate: a type without an obvious CLR type (`jsonb`, a PostgreSQL enum type, a range), or a property name that collides with a member of the record. | Declare the property for that column yourself (`[SqlJson]`, an enum with `[SqlColumn(TypeName)]`, another name with `[SqlColumn("…")]`), or leave the column out with `Omit`. |
 | ELSQL030 | Warning | A record from the schema has no readable snapshot, or a stale one without its table; it has only the properties it declares. Not an error under `TreatWarningsAsErrors`, so that the build `db snapshot` needs succeeds. | Run `db snapshot`. |
+| ELSQL031 | Error | `[SqlArchive]` cannot be used: the record has no `[SqlKey]`, maps a column named `archived_at` or `archived_by` (the archive's stamp), names its own table as its archive, or has a negative `RetentionDays`. No archive statement is generated. | Add a key, rename the column, name another archive table, or give a retention of zero or more days. |
+| ELSQL032 | Error | With a current schema snapshot, the archive table of a record with `[SqlArchive]` is not in it. The message gives the PostgreSQL `CREATE TABLE … (LIKE …)` to write. | Write the script that creates the [archive table](/docs/capabilities/sql-mapping#archive-tables) and run `db snapshot`, or name the right table in `[SqlArchive("…")]`. |
+| ELSQL033 | Error | The archive table does not match its live table: a live column is missing or has another type or nullability (a live primary-key column may be nullable in the archive), an archive column is an identity or computed column, `archived_at` is missing, not an instant or nullable, `archived_by` is missing or not text, a column of the archive's own is `NOT NULL` without a default, the archive has a primary or unique key, or it is a view. One diagnostic per difference. | Change the archive table in the script that changed the live table, then run `db snapshot`. |
+| ELSQL034 | Error | The live table of a record with `[SqlArchive]` has a column the record does not map, which archiving would lose. | Map the column, or leave it out of a record from the schema with `Omit` when it is no longer used. |

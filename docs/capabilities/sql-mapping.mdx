@@ -22,9 +22,10 @@ included), generated mappers, ~120–160 ms start to first response — is
 
 The core property: **if it builds, it maps**. A `[SqlRecord]` type gets an explicit generated mapper;
 a type without one has no mapper to call. There is no reflection twin to fall back to — an unmapped
-type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL020`), never a
+type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL020`, `ELSQL031`), never a
 runtime surprise. With a [schema snapshot](#the-schema-snapshot-in-the-build) in the project, so is a record that
-does not match its table (`ELSQL021`–`ELSQL026`).
+does not match its table, or an archive table that does not match its live table (`ELSQL021`–`ELSQL026`,
+`ELSQL032`–`ELSQL034`).
 
 ## Quick start
 
@@ -532,6 +533,89 @@ The find refuses to run without a transaction and on another database. The modes
 
 The generated members reserve two more names on every record, `ByKey` and `Set` (`ELSQL011`).
 
+## Archive tables
+
+A row deleted softly moves to an **archive table** with the same columns, and the live table keeps live rows only
+([ADR-0155](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0155-a-deleted-row-moves-to-an-archive-table.md)).
+No query of the live table needs a "not deleted" predicate, and a unique constraint or a foreign key on it means what
+it says. A record with a key declares its archive:
+
+```csharp
+[SqlRecord("orders")]
+[SqlArchive(RetentionDays = 365)]              // the archive is orders_archive; [SqlArchive("old_orders")] names it
+public sealed partial record Order {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string Customer { get; init; }
+    [SqlVersion] public int Version { get; init; }
+}
+```
+
+The archive table has every column of the live table, with the same types and nullability and without identity or
+computed columns, plus `archived_at` (an instant, not null) and `archived_by` (text, nullable). It has no primary key,
+unique key or foreign key, so archiving never fails on one and a key may be archived more than once. On PostgreSQL:
+
+```sql
+CREATE TABLE orders_archive (LIKE orders, archived_at timestamptz NOT NULL, archived_by text NULL);
+```
+
+On SQLite, repeat the columns without `PRIMARY KEY`, `REFERENCES`, `DEFAULT` and `GENERATED`, and add the two. A
+migration that changes the live table changes the archive in the same script; `migration add` does not draft it.
+
+| Call | Does |
+| --- | --- |
+| `ArchiveAsync(Order.ByKey(id), stamp)` | moves the row into the archive with the stamp; answers whether a row moved; compares no version |
+| `ArchiveAsync(order, stamp)` | the same for the row as loaded; a record with a version only; a changed row is `concurrency.conflict`, a missing one not found |
+| `RestoreAsync(Order.ByKey(id))` | moves the archived row back; answers whether a row moved |
+| `FindArchivedAsync(Order.ByKey(id))` | the archived rows of the key, newest first, as `OrderArchived` |
+| `ArchiveWhereAsync<T>($"…", stamp)`, `RestoreWhereAsync<T>($"…")` | move every row the predicate matches in one statement; answer their number |
+| `OrderArchived.PurgeExpiredAsync(db, now)` | deletes the rows archived longer ago than `RetentionDays`; a record with a retention only |
+
+All of them run in the session's transaction. On PostgreSQL a move is one statement (`WITH moved AS (DELETE …
+RETURNING …) INSERT … SELECT … FROM moved`), so the row archived is exactly the row deleted. On SQLite a move is a
+copy and a delete in the session's transaction, or in one of its own when the session has none. `DeleteAsync` stays a
+real delete.
+
+**The stamp** is an argument: `new SqlArchiveStamp(at, by)`, or `SqlArchiveStamp.Of(timeProvider, currentUser)`,
+which takes the time from `TimeProvider` and the user id of an authenticated caller. Rows archived together share one
+stamp.
+
+**Children are archived by the handler.** Nothing moves a row the call does not name, so an order's lines go with a
+predicate the handler writes, in the same unit of work:
+
+```csharp
+public async ValueTask<Result> HandleAsync(ArchiveOrder command, CancellationToken ct) {
+    var stamp = SqlArchiveStamp.Of(time, currentUser);
+    await db.ArchiveWhereAsync<OrderLine>($"order_id = {command.Id}", stamp, ct);
+    if (!await db.ArchiveAsync(Order.ByKey(command.Id), stamp, ct))
+        return AppError.NotFound($"Order {command.Id} was not found.");
+    return Result.Success();
+}
+```
+
+The predicate is interpolated safely, as in any [hand-written statement](#safe-sql-interpolation); an empty one fails
+before anything is sent. Archive the children first when a foreign key references the parent.
+
+**What moves.** A move copies every column the record maps but PostgreSQL's system columns (an `xmin` version). A
+record with an archive must therefore map every column of its table (`ELSQL034`), or leave one out with `Omit`. A
+restore writes back every copied column but a `[SqlGenerated]` one outside the key, which the database assigns again;
+a key the database assigned keeps its value (`OVERRIDING SYSTEM VALUE` on PostgreSQL). A restore of a key a live row
+has again, or of a key archived twice, fails with the database's unique violation and moves nothing. Keys assigned in
+code (UUID version 7) are never reused.
+
+**Reading the archive.** `OrderArchived` is the generated record of an archived row: `Order` as archived,
+`ArchivedAt` and `ArchivedBy`. It is a SQL record, so `OrderArchived.Table` and `OrderArchived.Select` serve
+hand-written queries (a list of deleted orders) and `InsertAsync(new OrderArchived(order, at, by))` writes one by hand.
+The version of an archived row means nothing: `xmin` reads the archive row's own.
+
+**Retention.** `RetentionDays` gives `OrderArchived.Retention` and `PurgeExpiredAsync`; a
+[scheduled job](/docs/capabilities/scheduling) calls it. Erasing one person's data before that is a hand-written
+`UPDATE` or `DELETE` on the archive table.
+
+`[SqlArchive]` on a record without a key, on one that maps `archived_at` or `archived_by`, on one whose archive is its
+own table, or with a negative retention is `ELSQL031`. With a schema snapshot, the build checks the archive table
+against its live table (the [drift check](#the-drift-check)). The generated `OrderArchived` and
+`OrderArchivedSqlMapper` take two names in the record's namespace.
+
 ## The schema snapshot in the build
 
 A table is described in a migration script and again in its record. The
@@ -547,7 +631,7 @@ The workflow for a new column: write the script, run `db snapshot`, commit both,
 ### The drift check
 
 Every `[SqlRecord]` whose table is in the snapshot is compared with it when the project builds. Each mismatch is a
-compile error at the property:
+compile error at the property, or for an archive table at `[SqlArchive]`:
 
 | Mismatch | Diagnostic |
 | --- | --- |
@@ -557,6 +641,9 @@ compile error at the property:
 | A non-null property over a nullable column, or a nullable property over a `NOT NULL` column the database does not fill | `ELSQL024` |
 | The key is neither the primary key nor a unique key of the table | `ELSQL025` |
 | An enum stored by name has names the column's `CHECK … IN (…)` or its PostgreSQL enum type refuses, or the column allows a value the enum cannot read | `ELSQL026` |
+| A record with [`[SqlArchive]`](#archive-tables): the archive table is not in the snapshot | `ELSQL032` |
+| The archive table lacks a column of the live table, has it with another type or nullability, has an identity or computed column, lacks `archived_at` (an instant, `NOT NULL`) or `archived_by` (text), has a column of its own that is `NOT NULL` without a default, has a primary or unique key, or is a view | `ELSQL033` |
+| The live table of a record with an archive has a column the record does not map, and so would lose it | `ELSQL034` |
 
 Types are compared by what the column holds: on PostgreSQL a `long` fits `bigint`, a `string` fits `text`,
 `varchar` and `citext`, a `[SqlJson]` value fits `jsonb`, `json` or `text`; on SQLite the declared type's affinity
@@ -781,8 +868,10 @@ host wires all of it (OTLP-gated) and its e2e test asserts the span nesting.
 No change tracking, no LINQ or query translation, no relationship/graph mapping, no query
 generation — SQL stays hand-written; the generated constants (columns and the clause-free
 `Insert`/`Select` statements) remove the boilerplate, not the SQL. The one predicate the generator writes is a
-record's key, with its version ([Rows by key](#rows-by-key)); a statement with any other predicate, a join, an
-ordering, a set-based update or a load of several rows by their keys stays hand-written. No
+record's key, with its version ([Rows by key](#rows-by-key)), and an archive's own time in its purge
+([Archive tables](#archive-tables)); a statement with any other predicate, a join, an ordering, a set-based update or
+a load of several rows by their keys stays hand-written. A set-based move into an archive takes the caller's
+predicate as written. No
 query-builder DSL (rejected as LINQ-to-SQL-by-another-name, ADR-0058). The schema is checked, not generated
 from records: the [schema snapshot](#the-schema-snapshot-in-the-build) follows the migration scripts, never the
 other way round, and no migration is drafted from a record.

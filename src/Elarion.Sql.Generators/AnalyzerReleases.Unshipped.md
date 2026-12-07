@@ -30,3 +30,7 @@
  ELSQL028 | Elarion.Sql | Warning  | The schema snapshot cannot be read; the drift check is off
  ELSQL029 | Elarion.Sql | Error    | A record from the schema has a column it cannot map or name
  ELSQL030 | Elarion.Sql | Warning  | A record from the schema has no readable snapshot, or a stale one without its table
+ ELSQL031 | Elarion.Sql | Error    | [SqlArchive] on a record without a key, that maps archived_at or archived_by, or names its own table
+ ELSQL032 | Elarion.Sql | Error    | The archive table of a record with [SqlArchive] is not in the schema snapshot
+ ELSQL033 | Elarion.Sql | Error    | The archive table does not match its live table in the schema snapshot
+ ELSQL034 | Elarion.Sql | Error    | A record with [SqlArchive] does not map a column of its table, which archiving would lose

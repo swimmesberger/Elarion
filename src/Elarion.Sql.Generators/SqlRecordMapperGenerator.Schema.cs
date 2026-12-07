@@ -151,7 +151,10 @@ public sealed partial class SqlRecordMapperGenerator {
         bool Generated,
         string? Comment,
         bool HasValues,
-        EquatableArray<string> Values);
+        EquatableArray<string> Values) {
+        // Whether the column has a default: an archive table's column of its own may be NOT NULL with one (ADR-0155).
+        public bool HasDefault { get; init; }
+    }
 
     private sealed record SchemaEnumModel(string? Schema, string Name, EquatableArray<string> Labels);
 
@@ -215,7 +218,9 @@ public sealed partial class SqlRecordMapperGenerator {
                 Flag(column, "generated"),
                 Text(column, "comment"),
                 column.TryGetValue("values", out var values) && values is List<object?>,
-                Strings(column, "values").ToEquatableArray())).ToImmutableArray().ToEquatableArray(),
+                Strings(column, "values").ToEquatableArray()) {
+                HasDefault = Text(column, "default") is not null
+            }).ToImmutableArray().ToEquatableArray(),
             Strings(table, "primaryKey").ToEquatableArray(),
             (table.TryGetValue("uniqueKeys", out var keys) && keys is List<object?> keyList
                 ? keyList.OfType<List<object?>>().Select(key => string.Join(",", key.OfType<string>())).ToImmutableArray()

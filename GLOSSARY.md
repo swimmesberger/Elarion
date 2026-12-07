@@ -431,6 +431,19 @@ typed extension methods, one set per record with a `[SqlKey]`. Every other state
 (ADR-0137).
 _Avoid_: CRUD method, repository method, generated query
 
+**Archive table**:
+The table a row of a SQL record moves into when it is deleted softly, declared with `[SqlArchive]`: the live table's
+columns, plus `archived_at` and `archived_by`, and no primary, unique or foreign key. The live table holds live rows
+only, so no query of it needs a predicate. `ArchiveAsync` moves a row in, `RestoreAsync` moves it back, and
+`{Type}Archived` reads it (ADR-0155). Not the EF tier's archived state, which is a nullable timestamp on the row.
+_Avoid_: soft-delete table, history table, deleted flag, tombstone
+
+**Archive stamp**:
+The time and the caller of an archiving, written into `archived_at` and `archived_by` of every row a move archives:
+`SqlArchiveStamp`, given by the caller of the move, or taken from `TimeProvider` and the current user with
+`SqlArchiveStamp.Of`.
+_Avoid_: deletion timestamp, audit stamp, tombstone
+
 **Row version**:
 The column of a SQL record, marked `[SqlVersion]`, that makes a lost update visible: a number the key statements
 increment, or a value the database maintains (`xmin` on PostgreSQL). Update and delete of a row compare it and
@@ -671,7 +684,8 @@ _Avoid_: schema dump (that is the baseline script `db dump` writes), model snaps
 **Drift check**:
 The comparison of SQL records, or of a live database, with the schema snapshot: at build time every record's
 columns, types, nullability, key and enum names (`ELSQL021`–`ELSQL026`), at run time the database's tables in
-`db status` and `SchemaDrift.CheckAsync`. A stale snapshot switches the build's drift check off.
+`db status` and `SchemaDrift.CheckAsync`. A stale snapshot switches the build's drift check off. A record with an archive table also has its archive table
+compared with its live table (`ELSQL032`–`ELSQL034`).
 _Avoid_: schema validation, schema verification, migration validation (which checks the plan's checksums)
 
 **Record from the schema**:

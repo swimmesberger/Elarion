@@ -368,6 +368,9 @@ public sealed class SqlMapperIntegrationTests(PostgreSqlSqlMapperFixture fixture
         provider.GetRequiredService<ISqlRowMapper<SqlItem>>().Should().BeOfType<SqlItemSqlMapper>();
         provider.GetRequiredService<ISqlRowMapper<SqlPositionalRow>>()
             .Should().BeSameAs(SqlPositionalRowSqlMapper.Instance);
+        // The archived row of a record with an archive table (spec 0028) is registered with its record.
+        provider.GetRequiredService<ISqlRowMapper<ArchiveOrderArchived>>()
+            .Should().BeSameAs(ArchiveOrderArchivedSqlMapper.Instance);
     }
 
     [Fact]

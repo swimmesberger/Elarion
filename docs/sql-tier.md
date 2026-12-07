@@ -426,6 +426,14 @@ nothing else reads.
 Not checked against other frameworks: the two research notes did not ask about archive tables, and the libraries
 they read for soft delete all use a flag.
 
+Built (2026-12-07, [spec 0028](../specs/0028-sql-archive-tables.md),
+[ADR-0155](decisions/0155-a-deleted-row-moves-to-an-archive-table.md)), with two changes to the list above. The
+purge is generated (`OrderArchived.PurgeExpiredAsync`) and an application's scheduled job runs it; the framework runs
+no purge of its own, because the store per tenant (2.8) would have to visit every store. `migration add` does not
+draft the archive statement, because drafting from arguments is not built; the documentation gives the DDL, and the
+drift check fails the build when the two tables differ. The time and the caller come with the call as a stamp,
+until the unit of work has a time of its own (2.2).
+
 ## 3. What stays a non-goal
 
 - **Change tracking.** A handler says what it writes; nothing is flushed at commit.
@@ -443,7 +451,7 @@ they read for soft delete all use a flag.
 | 2 | The mapped types (2.4); built ([spec 0017](../specs/0017-sql-mapped-types.md)) | Without them the first real model does not fit; an enum as text is in every surveyed model |
 | 3 | The snapshot, the drift check, records from the schema, the commands and the baseline script (2.3, 2.6); built ([spec 0023](../specs/0023-sql-schema-workflow.md), [spec 0012](../specs/0012-baseline-scripts.md)) | The hub the later steps read, the workflow a new developer meets first (write the script, migrate, use the property), and the way an EF application leaves its migrations |
 | 4 | Test support and required data as a plan step (2.6) | Four frameworks ship the fixture; six of the nine surveyed applications wrote their own |
-| 5 | Archive tables (2.9) | Small once keys and the drift check exist; it removes a predicate from every query of an application that deletes softly |
+| 5 | Archive tables (2.9); built ([spec 0028](../specs/0028-sql-archive-tables.md)) | Small once keys and the drift check exist; it removes a predicate from every query of an application that deletes softly |
 | 6 | Related rows, children by keys first (2.5) | The default of Rails and Laravel; five of the eight EF applications load related rows |
 | 7 | A store per tenant (2.8) | The catalog, provisioning and the plan per store; what the author wants the framework to be good at |
 | 8 | Pagination on the session (2.2) | What an application with lists needs to leave EF |
@@ -612,12 +620,15 @@ flag (2.9).
   to the tenant store when not. Which is the default, and whether an application can have both.
 - **The outbox in many stores.** It commits with the tenant's data, so a dispatcher has to watch every tenant
   store. How, without one polling loop per tenant, is open.
-- **Archiving a row with children.** Order lines have to move with their order. Either the handler archives
-  them explicitly, or the attribute names the parent and the generator moves the set. The proposal is the
-  former until an application shows the second is needed.
-- **Personal data.** Whether a column is marked as personal, so that erasure in the archive can be generated,
-  or erasure stays hand-written. The same mark could keep the column's values out of logged parameters, as
-  jOOQ 3.21 does for redacted columns.
+- **Archiving a row with children.** Decided in
+  [ADR-0155](decisions/0155-a-deleted-row-moves-to-an-archive-table.md): the handler archives them explicitly, in
+  its unit of work, with `ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp)`, a set-based move whose predicate
+  the handler writes. The generator moves no row the call does not name; a parent named on the attribute stays
+  revisable when an application shows it is needed.
+- **Personal data.** Decided in the same ADR, for now: no mark. Erasure in the archive stays a hand-written `UPDATE`
+  or `DELETE`, because what erasure means (null, a placeholder, a hash) is the application's. A mark that also
+  keeps values out of logged parameters, as jOOQ 3.21 does for redacted columns, concerns every statement and
+  comes with its own decision when an application needs it.
 - **A key type that foreign keys share.** jOOQ can type `order_id` on a child record by the key of `Order`, so
   that one record's key cannot be passed for another's. It needs foreign keys in the snapshot and meets the
   strongly typed id of 2.4. Not proposed until both exist.

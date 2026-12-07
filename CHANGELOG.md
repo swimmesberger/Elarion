@@ -23,6 +23,20 @@ minor releases may include breaking changes.
   and released together, and returns every result in order, so "one succeeds, the others conflict" is one
   assertion; `RunAsync` does the same for any call. It refuses a host whose unit of work does not roll back. See
   [Concurrent commands](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#concurrent-commands).
+- **Archive tables on the SQL tier** (`Elarion.Sql`, ADR-0155, spec 0028). `[SqlArchive]` on a keyed `[SqlRecord]`
+  gives it an archive table (`orders_archive` by default: the live table's columns, `archived_at` and `archived_by`,
+  no keys), and a row deleted softly moves there: `db.ArchiveAsync(Order.ByKey(id), stamp)`, with a version
+  `db.ArchiveAsync(order, stamp)` (a `Result`, `concurrency.conflict` or not found), `db.RestoreAsync(key)` and
+  `db.FindArchivedAsync(key)` (the newest first, as the generated `OrderArchived` record with its mapper). Child rows
+  move with `db.ArchiveWhereAsync<T>($"…", stamp)` and `RestoreWhereAsync<T>`, with the handler's predicate; nothing
+  cascades. `SqlArchiveStamp.Of(timeProvider, currentUser)` gives the time and the caller. `RetentionDays` generates
+  `OrderArchived.PurgeExpiredAsync(db, now)` for a scheduled job. On PostgreSQL a move is one statement; on SQLite a
+  copy and a delete in one transaction. Queries of the live table need no predicate. See
+  [Archive tables](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#archive-tables).
+- **`ELSQL031`–`ELSQL034`** (`Elarion.Sql`, Error): a misplaced `[SqlArchive]` (no key, a column named like the
+  stamp, its own table, a negative retention), and, with a current schema snapshot, an archive table the snapshot
+  lacks, one that does not match its live table, and a live column the record does not map, which archiving would
+  lose.
 - **UI packages: `@swimmesberger/elarion-ui-headless` and `@swimmesberger/elarion-ui`** (npm, ADR-0112, ADR-0148,
   spec 0021). The headless package binds a generated client once (`defineElarionClient`) and holds the state of
   lists (offset, keyset or no paging; the method's sort keys, levels, presets and size limits), commands (decisions,

@@ -205,6 +205,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         if (model.HasKey) EmitKeyBinders(builder, model, provider);
 
+        if (model.ArchiveTable is not null) EmitArchiveMapperMembers(builder, model, provider);
+
         builder.AppendLine("}");
 
         if (model.HasKey) EmitKeyType(builder, model);
@@ -232,7 +234,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
         var hasGenerated = model.Columns.Any(static column => column.IsGenerated);
         builder.AppendLine($$"""
-                             partial {{model.TypeKeyword}} {{model.TypeName}} : {{RecordInterface(model)}} {
+                             partial {{model.TypeKeyword}} {{model.TypeName}} : {{RecordInterface(model)}}{{(model.ArchiveTable is null ? "" : $", global::Elarion.Sql.ISqlArchivableRecord<{model.TypeName}>")}} {
                                  /// <summary>The row's generated mapper (a cached singleton).</summary>
                                  public static global::Elarion.Sql.ISqlRowMapper<{{model.TypeName}}> SqlMapper => {{mapperRef}}.Instance;
 
@@ -254,6 +256,13 @@ public sealed partial class SqlRecordMapperGenerator {
                              """);
 
         if (model.HasKey) EmitKeyedRecordMembers(builder, model, mapperRef, provider);
+
+        if (model.ArchiveTable is not null)
+            builder.AppendLine($$"""
+
+                                     static global::Elarion.Sql.SqlArchiveTexts global::Elarion.Sql.ISqlArchivableRecord<{{model.TypeName}}>.ArchiveTexts =>
+                                         {{mapperRef}}.Archive;
+                                 """);
 
         builder.AppendLine("}");
 
@@ -544,6 +553,11 @@ public sealed partial class SqlRecordMapperGenerator {
                 : $"static _ => {mapperFqn}.Instance";
             builder.AppendLine(
                 $"        global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<global::Elarion.Sql.ISqlRowMapper<{mapper.TypeFqn}>>(services, {factory});");
+            if (mapper is { EmitSelfMapping: true, ArchiveTable: not null }) {
+                var archived = ArchivedNames(mapper);
+                builder.AppendLine(
+                    $"        global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<global::Elarion.Sql.ISqlRowMapper<{archived.TypeFqn}>>(services, static _ => {archived.MapperFqn}.Instance);");
+            }
         }
 
         // JSON-column mappers self-map through the ambient canonical accessor (their static Instance),

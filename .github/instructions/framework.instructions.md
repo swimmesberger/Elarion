@@ -175,8 +175,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   browse/operations surface, not a substitute for an application query model.
 - The AOT SQL tier is not an ORM: no change tracking, LINQ, reflection fallback, or query-builder DSL. SQL
   interpolation binds values; only explicit trusted identifier fragments are verbatim. The only predicate the
-  generator writes is a record's key, with its version when it has one (the key statements, ADR-0137); any other
-  predicate, a join or a set-based statement stays hand-written. Use real bulk COPY for
+  generator writes is a record's key, with its version when it has one (the key statements, ADR-0137), and an
+  archive's own `archived_at` in its purge (ADR-0155); any other predicate, a join or a set-based statement stays
+  hand-written. The set-based moves into an archive table take the caller's predicate as written. Use real bulk COPY for
   bulk throughput rather than growing convenience batch APIs into a second bulk subsystem.
 - The migration core is database-neutral and roll-forward only. A provider is a new package, not a dialect
   configuration flag; keep no-transaction behavior explicit and fail closed on an unresolved migration.

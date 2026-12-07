@@ -933,7 +933,8 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 | `Omit` | `string[]?` | `null` | Columns a record from the schema leaves out, by column name. |
 
 With a schema snapshot in the project every record whose table is in it is checked against it at build time
-(`ELSQL021`–`ELSQL026`).
+(`ELSQL021`–`ELSQL026`), and the archive table of a record with [`[SqlArchive]`](#sqlarchive) against its live
+table (`ELSQL032`–`ELSQL034`).
 
 ### `[SqlColumn]`
 
@@ -964,6 +965,16 @@ With a schema snapshot in the project every record whose table is in it is check
 
 - **Package:** `Elarion.Sql` · **Applies to:** property
 - **Triggers:** marks the version of a keyed `[SqlRecord]`: update and delete of a row compare it and answer a conflict (`concurrency.conflict`) when the stored row has another one. An `int` or `long` version is incremented by the statements; a version with `[SqlGenerated]` is maintained by the database (on PostgreSQL `[SqlColumn("xmin")] uint`, under `[UseElarionSql(Provider = SqlProvider.Npgsql)]`). At most one per record, only on a record with a key, never on a key property (`ELSQL014`); any other type without `[SqlGenerated]` is `ELSQL015`.
+
+### `[SqlArchive]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** class, struct (a `[SqlRecord]` with a key)
+- **Triggers:** gives a keyed `[SqlRecord]` an archive table, into which a row deleted softly moves (ADR-0155). The record gains `ArchiveAsync(key, stamp)`, `ArchiveAsync(row, stamp)` with a version, `RestoreAsync(key)` and `FindArchivedAsync(key)` as extension methods on `ISqlSession`, `ArchiveWhereAsync<T>`/`RestoreWhereAsync<T>` for a set the caller's predicate names, and the generated record `{Type}Archived` (the row as archived, `ArchivedAt`, `ArchivedBy`) with its mapper. The archive table has the live table's columns plus `archived_at` and `archived_by`; a misplaced attribute is `ELSQL031`, and with a schema snapshot the archive table is checked against its live table (`ELSQL032`–`ELSQL034`). See [Archive tables](/docs/capabilities/sql-mapping#archive-tables).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `archiveTable` | `string?` (ctor) | `null` | The archive table, or `null` for the record's table with `_archive` appended to its last part (`sales.orders` → `sales.orders_archive`). |
+| `RetentionDays` | `int` (init) | `0` | Days an archived row is kept; when set, `{Type}Archived.Retention` and `{Type}Archived.PurgeExpiredAsync(session, now)` are generated for a scheduled job to call. `0` keeps archived rows until deleted by hand. |
 
 ### `[SqlGenerated]`
 
