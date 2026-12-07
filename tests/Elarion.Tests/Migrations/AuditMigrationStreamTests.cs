@@ -97,11 +97,14 @@ public sealed class PostgreSqlAuditMigrationStreamTests(PostgreSqlMigrationsFixt
                     ON elarion_audit_log (resource_type, resource_id, occurred_at_utc);
                 CREATE INDEX ix_elarion_audit_log_user ON elarion_audit_log (user_id, occurred_at_utc);
                 INSERT INTO elarion_audit_log (id, occurred_at_utc, action, outcome)
-                    VALUES ('0196a000-0000-7000-8000-000000000001', now(), 'legacy.action', 'Succeeded');
+                    VALUES ('0196a000-0000-7000-8000-000000000001', now() - interval '1 hour', 'legacy.action',
+                            'Succeeded');
                 """, connection);
             await command.ExecuteNonQueryAsync(Ct);
         }
 
+        // The legacy row is an hour old: the container's clock and the host's clock that stamps the next record may
+        // differ by more than the time between the two inserts, and the order below must not depend on that.
         await using var host = BuildHost(connectionString);
         (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().ContainSingle();
 
