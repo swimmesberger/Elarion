@@ -1,10 +1,14 @@
 import path from "node:path"
+import {elarionUiModules} from "@swimmesberger/elarion-contributions/vite"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import {defineConfig} from "vite"
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  // elarionUiModules finds the packaged UI modules among the dependencies (here @billing-sample/help, by the
+  // "elarion" marker in its package.json), serves them as virtual:elarion-ui-modules, and adds them to Tailwind's
+  // sources in src/index.css.
+  plugins: [elarionUiModules(), react(), tailwindcss()],
   resolve: {
     alias: {"@": path.resolve(__dirname, "./src")},
     // Hook-using libraries must resolve to this app's single React instance, and the UI packages to its one

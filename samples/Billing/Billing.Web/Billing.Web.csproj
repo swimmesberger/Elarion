@@ -30,6 +30,10 @@
     <None Include="src/**/*.ts"/>
     <None Include="src/**/*.tsx"/>
     <None Include="src/**/*.css"/>
+    <None Include="module-packages/*/package.json"/>
+    <None Include="module-packages/*/tsconfig.json"/>
+    <None Include="module-packages/*/src/**/*.ts"/>
+    <None Include="module-packages/*/src/**/*.tsx"/>
   </ItemGroup>
 
   <!-- Install dependencies once (clean, lockfile-based) when opted in and node_modules is absent. -->

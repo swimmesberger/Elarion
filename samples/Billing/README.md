@@ -104,6 +104,13 @@ when starting a new app — is the vocabulary binding, the points, the shell, an
   `redirectUnless` guard with the same `when` clause shape as its sidebar item, so a deep link into a
   hidden module bounces home. Hiding is UX only — every handler still enforces its
   permission (its operation's name, ADR-0141) and `[FeatureGate]` server-side.
+- **A packaged UI module beside the app's own** ([ADR-0165](../../docs/decisions/0165-ui-module-discovery-and-route-factories.md)):
+  `Billing.Web/module-packages/help` is the package `@billing-sample/help`, a `file:` dependency built like a published
+  one (`npm run build:modules`, ESM with types). Its `package.json` carries the marker `"elarion": { "module":
+  "Help" }`; the Vite plugin `elarionUiModules()` (`@swimmesberger/elarion-contributions/vite`) finds it among the
+  dependencies, serves its manifest through `virtual:elarion-ui-modules`, and adds it to Tailwind's sources.
+  `app.tsx` registers its pages with one typed line, `...help(rootRoute)`, the module's route factory; inside, the
+  module links relative to its own routes and leaves through `ShellLink`.
 
 The kernel's unit tests live with the package: `npm --prefix src/elarion-contributions test`.
 

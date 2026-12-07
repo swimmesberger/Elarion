@@ -4,12 +4,14 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "npm run build:modules && vite",
+    "build": "npm run build:modules && tsc -b && vite build",
+    "build:modules": "tsc -p module-packages/help/tsconfig.json",
     "preview": "vite preview",
     "gen:rpc": "elarion-jsonrpc-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"Billing sample (rpc-schema.json)\""
   },
   "dependencies": {
+    "@billing-sample/help": "file:./module-packages/help",
     "@swimmesberger/elarion-contributions": "file:../../../src/elarion-contributions",
     "@swimmesberger/elarion-ui": "file:../../../src/elarion-ui",
     "@swimmesberger/elarion-ui-headless": "file:../../../src/elarion-ui-headless",
