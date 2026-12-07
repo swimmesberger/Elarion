@@ -1,58 +1,20 @@
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
-using Xunit;
+using Elarion.Settings.Sql;
+using Elarion.Tests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Tests.Settings;
 
 /// <summary>
-/// File-based SQLite fixture for the EF Core settings-store test bases. SQLite runs in-process (no Docker),
-/// so these tests always run; a temp database file holds the shared settings schema and is deleted on
-/// dispose. Pooling is off so each context's connection closes for real instead of holding the file.
+/// The settings store on SQLite, in an EF Core host and an EF-free host (ADR-0145): the store's table comes from its
+/// migration stream. SQLite runs in process, so these suites always run.
 /// </summary>
-public sealed class SqliteSettingsStoreFixture : IAsyncLifetime, ISettingsStoreFixture {
-    private readonly string _path = Path.Combine(
-        Path.GetTempPath(), "elarion_sqlite_settings_" + Guid.CreateVersion7().ToString("N") + ".db");
-
-    private string ConnectionString =>
-        new SqliteConnectionStringBuilder { DataSource = _path, Pooling = false }.ConnectionString;
-
+public sealed class SqliteSettingsStoreFixture : SqliteStoreFixture, ISettingsStoreFixture {
     /// <inheritdoc />
-    public bool IsAvailable => true;
-
-    /// <inheritdoc />
-    public string SkipReason => "";
-
-    public async ValueTask InitializeAsync() {
-        await using var context = CreateContext();
-        await context.Database.EnsureCreatedAsync();
+    public async Task<StoreHostView> HostAsync(StoreHost kind) {
+        return StoreHostView.Of(await GetHostAsync(kind));
     }
 
-    public ValueTask DisposeAsync() {
-        try {
-            File.Delete(_path);
-        }
-        catch (IOException) {
-            // Best-effort temp cleanup; the OS reclaims it regardless.
-        }
-
-        return ValueTask.CompletedTask;
-    }
-
-    /// <inheritdoc />
-    public SettingsIntegrationDbContext CreateContext() {
-        return new SettingsIntegrationDbContext(new DbContextOptionsBuilder<SettingsIntegrationDbContext>()
-            .UseSqlite(ConnectionString)
-            .Options);
-    }
-
-    /// <summary>
-    /// Creates a context over the shared database whose EF model is built fresh rather than reused from EF's
-    /// per-service-provider model cache, the way a host that keys its model per instance gets a distinct model.
-    /// </summary>
-    public SettingsIntegrationDbContext CreateContextWithOwnModel() {
-        return new SettingsIntegrationDbContext(new DbContextOptionsBuilder<SettingsIntegrationDbContext>()
-            .UseSqlite(ConnectionString)
-            .EnableServiceProviderCaching(false)
-            .Options);
+    protected override void AddStore(IServiceCollection services) {
+        services.AddElarionSqlSettings();
     }
 }

@@ -52,9 +52,7 @@
     <Project Path="src/Elarion.Resilience/Elarion.Resilience.csproj"/>
     <Project Path="src/Elarion.Scheduling.PostgreSql/Elarion.Scheduling.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Settings/Elarion.Settings.csproj"/>
-    <Project Path="src/Elarion.Settings.EntityFrameworkCore/Elarion.Settings.EntityFrameworkCore.csproj"/>
-    <Project
-      Path="src/Elarion.Settings.EntityFrameworkCore.Generators/Elarion.Settings.EntityFrameworkCore.Generators.csproj"/>
+    <Project Path="src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>
     <Project Path="src/Elarion.Settings.Configuration/Elarion.Settings.Configuration.csproj"/>
     <Project Path="src/Elarion.Settings.PostgreSql/Elarion.Settings.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Settings.DataProtection/Elarion.Settings.DataProtection.csproj"/>

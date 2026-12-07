@@ -57,11 +57,11 @@ These rules are load-bearing for the generators in `Elarion.Generators`.
 Framework registration and wiring methods follow a single prefix convention: **DI registration methods are
 named `AddElarionX`** (`AddElarionScheduler`, `AddElarionOutbox`, `AddElarionResilience`,
 `AddElarionInMemoryEventBus<TContext>`, …), and **EF Core model-wiring methods are `UseElarionX` /
-`ApplyElarionX`** (`UseElarionSettings`, `ApplyElarionIdentity`). The model-wiring methods share the same override
+`ApplyElarionX`** (`ApplyElarionIdentity`). The model-wiring methods share the same override
 shape — optional `tableName` (Identity takes a `tablePrefix` instead) and `schema` parameters and a `snakeCase` toggle
 (default `true`) — and each has a `[GenerateElarionX]` attribute counterpart for `[GenerateDbSets]` contexts. A store
 written once against the SQL session (the outbox, idempotency, the scheduling claims, app passwords, device identity,
-resource grants, the PostgreSQL blob and staged-upload stores; ADR-0145) has neither: it is not part of the
+resource grants, settings, the PostgreSQL blob and staged-upload stores; ADR-0145) has neither: it is not part of the
 application's model, and its tables come from a migration stream of its own. The one exception is
 `ApplyElarionResourceGrants()`, a read mapping of the grants table for the `[ResourceFilter] Shared` rule, with no
 overrides and excluded from EF Core migrations.

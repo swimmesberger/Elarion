@@ -1,4 +1,4 @@
-using Elarion.Settings.EntityFrameworkCore;
+using Elarion.Settings.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -13,8 +13,8 @@ public static class SettingsPostgreSqlServiceCollectionExtensions {
     /// Replaces the in-process settings change source with the cross-instance PostgreSQL
     /// <c>LISTEN/NOTIFY</c> source, so a settings write on one node fires <c>IChangeToken</c> watchers — and
     /// everything built on them: <c>ISettingsManager.Watch</c>, the settings <c>IConfiguration</c> provider,
-    /// and the scheduler's <c>${...}</c> live rescheduling — on every node. Also replaces the EF Core store's
-    /// change notifier with one that publishes on the store's own connection, so a write inside a transaction
+    /// and the scheduler's <c>${...}</c> live rescheduling — on every node. Also replaces the settings store's
+    /// change notifier with one that publishes on the write's own session, so a write inside the unit of work
     /// is announced only on commit (PostgreSQL <c>NOTIFY</c> is transactional).
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -25,9 +25,9 @@ public static class SettingsPostgreSqlServiceCollectionExtensions {
     /// <param name="configure">Optional configuration of <see cref="PostgreSqlSettingsChangeOptions"/>.</param>
     /// <returns>The same service collection for chaining.</returns>
     /// <remarks>
-    /// Compose with <c>AddElarionSettingsEntityFrameworkCore&lt;TDbContext&gt;</c> (either order); the context
-    /// must target the same database as <paramref name="connectionString"/>. The multi-instance startup warning
-    /// the EF store otherwise logs does not fire once this source is registered.
+    /// Compose with <c>AddElarionSqlSettings</c> (either order); the host's SQL session must target the same
+    /// database as <paramref name="connectionString"/>. The multi-instance startup warning the settings store
+    /// otherwise logs does not fire once this source is registered.
     /// </remarks>
     public static IServiceCollection AddElarionPostgreSqlSettingsChanges(
         this IServiceCollection services,
@@ -84,7 +84,7 @@ public static class SettingsPostgreSqlServiceCollectionExtensions {
         services.TryAddSingleton(sourceFactory);
 
         // Replace (not TryAdd) the watch/publish seams so this call is authoritative regardless of whether
-        // AddElarionSettings/AddElarionSettingsEntityFrameworkCore ran first.
+        // AddElarionSettings/AddElarionSqlSettings ran first.
         services.RemoveAll<ISettingsChangeSource>();
         services.RemoveAll<ISettingsChangePublisher>();
         services.AddSingleton<ISettingsChangeSource>(provider =>
@@ -92,9 +92,9 @@ public static class SettingsPostgreSqlServiceCollectionExtensions {
         services.AddSingleton<ISettingsChangePublisher>(provider =>
             provider.GetRequiredService<PostgreSqlSettingsChangeSource>());
 
-        // The EF store notifies on its own connection so transactional writes are commit-gated by NOTIFY.
-        services.RemoveAll<IEfCoreSettingsChangeNotifier>();
-        services.AddSingleton<IEfCoreSettingsChangeNotifier, PostgreSqlTransactionalSettingsChangeNotifier>();
+        // The store notifies on the write's session so transactional writes are commit-gated by NOTIFY.
+        services.RemoveAll<ISqlSettingsChangeNotifier>();
+        services.AddSingleton<ISqlSettingsChangeNotifier, PostgreSqlTransactionalSettingsChangeNotifier>();
 
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, PostgreSqlSettingsChangeListener>());

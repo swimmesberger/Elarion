@@ -11,10 +11,10 @@ optional deployment-configuration pin; everything that reads settings — your c
 (and [ADR-0011](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0011-runtime-settings-subsystem.md) for the store/change-source split).
 
 <Callout type="info">
-  Two backends ship: an **in-process** store (the zero-dependency default) and an **EF Core database**
-  store (`Elarion.Settings.EntityFrameworkCore`). Change notification is in-process by default; add
+  Two backends ship: an **in-process** store (the zero-dependency default) and a **database** store on the SQL
+  session (`Elarion.Settings.Sql`, PostgreSQL or SQLite). Change notification is in-process by default; add
   `Elarion.Settings.PostgreSql` (PostgreSQL `LISTEN/NOTIFY`) to propagate changes across all nodes.
-  The EF Core store writes on your injected `DbContext`, so a `SetAsync`/`ResetAsync` made inside a transaction
+  The database store writes on the scope's SQL session, so a `SetAsync`/`ResetAsync` made inside the unit of work
   commits or rolls back with it — see [persistence & transactions](/docs/concepts/persistence-and-transactions).
 </Callout>
 
@@ -261,7 +261,7 @@ rejected — it is already in `IConfiguration`.
 ## Reading your own write
 
 `ISettingsManager` reads through the resolver on the request's own scope, so a handler that writes a setting reads the
-new value back at once — inside its transaction, before the commit, with the EF Core store. Read settings that a
+new value back at once — inside its transaction, before the commit, with the database store. Read settings that a
 request may have just changed through the manager (with a `FallbackConfigurationKey` for the deployment's preset),
 not through options bound from the [`IConfiguration` projection](#iconfiguration-projection).
 
@@ -296,49 +296,50 @@ ChangeToken.OnChange(
     () => _logger.LogInformation("SMTP settings changed; reloading."));
 ```
 
-## Using the EF Core database store
+## The database store
 
-`Elarion.Settings.EntityFrameworkCore` persists settings to a relational database via your `DbContext`:
+`Elarion.Settings.Sql` keeps settings in the application's database, on the scope's
+[SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work), in an EF Core host and an EF-free host alike
+([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)):
 
 ```csharp
-// In your DbContext's OnModelCreating:
-modelBuilder.UseElarionSettings();   // maps the elarion_settings table
-
 // In Program.cs (replaces the in-process store):
-builder.Services.AddElarionSettingsEntityFrameworkCore<AppDbContext>();
+builder.Services.AddElarionPostgreSql(connectionString);   // or AddElarionSqlite(connectionString)
+builder.Services.AddElarionMigrations();
+builder.Services.AddElarionSqlSettings();
 ```
 
-Writes are change-tracker-free and immediate (they never flush the caller's unrelated tracked changes),
-with a `version` column backing optimistic concurrency. Generate and apply an EF migration for the
-`elarion_settings` table; the framework ships no migrations.
+The table, `elarion_settings`, is not part of your EF Core model: it comes from the store's
+[migration stream](/docs/capabilities/migrations#module-migration-streams) `Elarion.Settings`, recorded in
+`elarion_settings_schema_history`, which the host's migration plan applies. Version 1 creates the table only where it
+is missing, so a database whose EF Core migrations created it (the earlier `UseElarionSettings()` mapping) keeps it
+and every setting in it. It refuses, by name, a database other than PostgreSQL and SQLite.
 
-**Database providers.** The store is provider-neutral EF Core: table and column names are resolved from your
-model, and the two raw statements it issues (the create-path `INSERT` and the last-write-wins
-`UPDATE … RETURNING`) are built from that model rather than hard-coded for one dialect. **PostgreSQL and
-SQLite are both exercised by the test suite**; any relational provider whose SQL supports `RETURNING` should
-behave the same (SQLite has supported it since 3.35 — every bundled `Microsoft.Data.Sqlite` native build is
-far newer). On SQLite, pair the store with the default in-process change source: a SQLite database file
-implies a single application node, and in-process notification already reaches every watcher in that process.
-The multi-node change source below is deliberately PostgreSQL-only — with SQLite there is no second node to
-notify.
+Writes are immediate, with a `version` column backing optimistic concurrency: a write with an expected version
+updates only that version and answers a conflict otherwise, and a write without one is last-write-wins and increments
+the version in place. **PostgreSQL and SQLite** run the same statements (`INSERT … ON CONFLICT DO NOTHING`,
+`UPDATE … RETURNING`; SQLite has supported both since 3.35 — every bundled `Microsoft.Data.Sqlite` native build is
+far newer). On SQLite, pair the store with the default in-process change source: a SQLite database file implies a
+single application node, and in-process notification already reaches every watcher in that process. The multi-node
+change source below is deliberately PostgreSQL-only — with SQLite there is no second node to notify.
 
-**Change notification and transactions.** A store write enlists in the context's ambient transaction when one
-is open, and the default in-process notifier is **commit-gated** to match: a write made *outside* a transaction
-is announced immediately (it is already durable), while a write made *inside* a caller-owned transaction is
-deferred and announced only when that transaction commits — and dropped on rollback, so a watcher never reloads
-a value a rollback discards. This works out of the box — `AddElarionSettingsEntityFrameworkCore<TContext>`
-auto-attaches an EF Core transaction interceptor to `TContext` — so single-node live reload of
-`IConfiguration`/`IOptionsMonitor<T>` and the scheduler applies as soon as the command that changed the setting
-commits (a setting changed from a command handler no longer needs a restart to take effect). The one thing
-the in-process notifier cannot do is cross process boundaries; the PostgreSQL change source below extends the
-same commit-gated delivery to **every** node.
+**Change notification and transactions.** A write inside the unit of work runs in its transaction, and the default
+in-process notifier is **commit-gated** to match: a write made *outside* a transaction is announced immediately (it is
+already durable), while a write made *inside* one is deferred and announced only when the session commits — dropped
+on rollback, and dropped on a rollback to a savepoint taken before the write, so a watcher never reloads a value a
+rollback discards. The notifier takes part in the session itself, so this holds whether the handler wrote through the
+session or through an EF Core context enlisted in it. A write inside a `TransactionScope` is announced when that
+transaction commits. Single-node live reload of `IConfiguration`/`IOptionsMonitor<T>` and the scheduler therefore
+applies as soon as the command that changed the setting commits. The one thing the in-process notifier cannot do is
+cross process boundaries; the PostgreSQL change source below extends the same commit-gated delivery to **every** node.
+`ISqlSettingsChangeNotifier` is the seam such a source replaces: it is called with the write's `ISqlSession`.
 
 **Single-instance notification.** With only the shipped in-process source, a settings change on one node is
-not observed by another node's watchers or scheduler until that node restarts. When the EF Core store is
-paired with the in-process source, `AddElarionSettingsEntityFrameworkCore` registers a startup service that
-logs a **Warning** making this limitation visible at runtime; registering the PostgreSQL source below silences
-it. In a deliberately single-node deployment — a SQLite-backed host, say — the warning is informational and
-safe to ignore: there is no other node whose watchers could go stale.
+not observed by another node's watchers or scheduler until that node restarts. When the database store is
+paired with the in-process source, `AddElarionSqlSettings` registers a startup service that logs a **Warning**
+making this limitation visible at runtime; registering the PostgreSQL source below silences it. In a deliberately
+single-node deployment — a SQLite-backed host, say — the warning is informational and safe to ignore: there is no
+other node whose watchers could go stale.
 
 ## Multi-node change notification (PostgreSQL LISTEN/NOTIFY)
 
@@ -346,8 +347,8 @@ safe to ignore: there is no other node whose watchers could go stale.
 live in — no extra infrastructure:
 
 ```csharp
-// In Program.cs, next to the EF Core store (either order):
-builder.Services.AddElarionSettingsEntityFrameworkCore<AppDbContext>();
+// In Program.cs, next to the database store (either order):
+builder.Services.AddElarionSqlSettings();
 builder.Services.AddElarionPostgreSqlSettingsChanges(connectionString);
 // or, if the host already manages an NpgsqlDataSource:
 builder.Services.AddElarionPostgreSqlSettingsChanges(dataSource);
@@ -363,25 +364,16 @@ follow. How it works:
   spurious re-read is cheap and always converges.
 - Watch tokens fire **only** from the notification loop: a local write loops back through the database like a
   remote one, so every node — including the writer — observes changes in commit order through one path.
-- The EF Core store's writes are announced with `pg_notify` **on the store's own connection**, which
-  PostgreSQL makes transactional: a write inside a caller-owned transaction is announced only when that
-  transaction commits, and never on rollback. Transactional writes are therefore fully notified with this
-  backend.
+- The database store's writes are announced with `pg_notify` **on the write's own SQL session**, which
+  PostgreSQL makes transactional: a write inside the unit of work is announced only when that transaction
+  commits, and never on rollback or after a rollback to a savepoint taken before it. Transactional writes are
+  therefore fully notified with this backend.
 - The channel (`elarion_settings_changed` by default) and the reconnect backoff are configurable via
   `PostgreSqlSettingsChangeOptions`; two applications sharing one database should use distinct channels.
 
-The store's `DbContext` must target the same PostgreSQL database as the connection string / data source given
-to `AddElarionPostgreSqlSettingsChanges`. See
+The SQL session must target the same PostgreSQL database as the connection string / data source given to
+`AddElarionPostgreSqlSettingsChanges`. See
 [ADR-0024](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0024-postgres-listen-notify-settings-changes.md) for the design and alternatives.
-
-`UseElarionSettings` (which also maps the nullable `protection` column) takes optional `tableName` and `schema` parameters to rename the table or place it in
-a non-default schema, plus a `snakeCase` toggle (default `true`; `false` switches to PascalCase names — the
-default table becomes `ElarionSettings`): `modelBuilder.UseElarionSettings("app_settings", "app")`.
-
-On a `[GenerateDbSets]` context you can skip the hand-written call: annotate the context with
-`[GenerateElarionSettings]` (optionally with `SnakeCase`/`TableName`/`Schema`) and the bundled generator
-emits the `DbSet<Setting>` and applies the same model configuration through the EF generator's model-config
-seam (`ELSET001` if `[GenerateDbSets]` is missing).
 
 ## IConfiguration projection
 
@@ -434,7 +426,7 @@ Settings flow into the scheduler through [variable substitution](/docs/concepts/
 
 ## Roadmap
 
-The foundation, the EF Core database store, the `IConfiguration`/`IOptionsMonitor` adapter, the scheduler
+The foundation, the database store on the SQL session, the `IConfiguration`/`IOptionsMonitor` adapter, the scheduler
 integration, and the cross-instance PostgreSQL `LISTEN/NOTIFY` change source ship today. A Redis pub/sub
 change source is a possible future provider over the same contracts. See
 [ADR-0011](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0011-runtime-settings-subsystem.md) for the full design and phasing and

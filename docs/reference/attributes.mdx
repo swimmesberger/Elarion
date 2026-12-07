@@ -907,19 +907,6 @@ See [Multi-tenancy](/docs/capabilities/multi-tenancy).
 
 See [Audit trail](/docs/concepts/auditing).
 
-### `[GenerateElarionSettings]`
-
-- **Package:** `Elarion.Settings.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<Setting>` and applies the settings model configuration through the EF generator's model-config seam — the table backing the EF Core `ISettingsStore`. The hand-written equivalent is `modelBuilder.UseElarionSettings()`. Requires `[GenerateDbSets]` (else `ELSET001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_settings` / `ElarionSettings` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Settings](/docs/concepts/settings).
-
 ### `[GenerateElarionWebPush]`
 
 - **Package:** `Elarion.WebPush.EntityFrameworkCore` · **Applies to:** class

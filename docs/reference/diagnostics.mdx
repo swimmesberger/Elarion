@@ -407,14 +407,6 @@ Audit-log generation for `[GenerateElarionAuditing]`. See [Audit trail](/docs/co
 | --- | --- | --- | --- |
 | ELAUD001 | Error | A context is annotated with `[GenerateElarionAuditing]` but not `[GenerateDbSets]`, so the audit-log `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionAuditing]`. |
 
-## ELSET — Settings (EF Core)
-
-Settings-table generation for `[GenerateElarionSettings]`. See [Settings](/docs/concepts/settings).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELSET001 | Error | A context is annotated with `[GenerateElarionSettings]` but not `[GenerateDbSets]`, so the settings `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionSettings]`. |
-
 ## ELWP — Web Push (EF Core)
 
 Web Push table generation for `[GenerateElarionWebPush]` (ADR-0076). See [Web Push](/docs/capabilities/web-push).

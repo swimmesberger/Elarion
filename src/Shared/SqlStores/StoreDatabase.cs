@@ -33,6 +33,29 @@ internal static class StoreDatabase {
     }
 
     /// <summary>
+    /// The database of a store that keeps its table on PostgreSQL or SQLite (ADR-0145, part 2: the stores whose
+    /// statements both databases run, settings and web push), told from the connection's type. Any other database is
+    /// refused, so a host on another provider learns at its first start which store cannot run there.
+    /// </summary>
+    /// <param name="connection">The migration plan's connection, or the session's.</param>
+    /// <param name="store">The store, as the message names it ("The Elarion settings store").</param>
+    /// <returns>The database the connection talks to.</returns>
+    /// <exception cref="NotSupportedException">The connection is neither an Npgsql nor a Microsoft.Data.Sqlite one.</exception>
+    public static StoreProvider PostgreSqlOrSqlite(DbConnection connection, string store) {
+        ArgumentNullException.ThrowIfNull(connection);
+
+        // By namespace, as Elarion.Sql detects its providers: the store packages take no driver dependency.
+        var type = connection.GetType().FullName;
+        if (type?.StartsWith("Npgsql.", StringComparison.Ordinal) == true) return StoreProvider.PostgreSql;
+        if (type?.StartsWith("Microsoft.Data.Sqlite.", StringComparison.Ordinal) == true) return StoreProvider.Sqlite;
+
+        throw new NotSupportedException(
+            $"{store} keeps its tables on PostgreSQL or SQLite, but the migration plan runs on a {type} connection. " +
+            "Run the host on PostgreSQL (AddElarionPostgreSql) or SQLite (AddElarionSqlite), or leave the store out " +
+            "of this host.");
+    }
+
+    /// <summary>
     /// Registers a store's migration stream and its steps with the host's migration plan. Safe to call twice: the
     /// stream is registered once.
     /// </summary>
@@ -43,4 +66,13 @@ internal static class StoreDatabase {
 
         services.AddElarionMigrationStream(stream);
     }
+}
+
+/// <summary>The databases a store on the SQL session can keep its tables on.</summary>
+internal enum StoreProvider {
+    /// <summary>PostgreSQL, through Npgsql.</summary>
+    PostgreSql,
+
+    /// <summary>SQLite, through Microsoft.Data.Sqlite.</summary>
+    Sqlite
 }

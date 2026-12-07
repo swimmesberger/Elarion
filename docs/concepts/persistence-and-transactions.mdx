@@ -406,7 +406,7 @@ an exception.
 | Store / bus | Technique | Participates in your transaction |
 |---|---|---|
 | **Framework command boundary** (`TransactionDecorator` over `IUnitOfWork`) | the SQL session opens the transaction, every context joins it; commits on success, rolls back otherwise | Yes — it *is* your transaction (commands & integration events) |
-| **Settings** (`EfCoreSettingsStore`) | `ExecuteUpdate`/`ExecuteDelete` + raw `INSERT` on the injected context | Yes |
+| **Settings** (`Elarion.Settings.Sql`) | `INSERT … ON CONFLICT` / `UPDATE` / `DELETE` on the session; change notification after commit | Yes |
 | **Resource grants** (`Elarion.Authorization.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` and `DELETE` on the session | Yes — the share commits with the command |
 | **Outbox capture** (`IIntegrationEventBus.PublishAsync`) | an `INSERT` on the session at publish time | Yes |
 | **Idempotency and the inbox** (`Elarion.Idempotency.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |

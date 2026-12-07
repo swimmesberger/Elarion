@@ -205,6 +205,13 @@ minor releases may include breaking changes.
   EF Core mapping produced by default; version 1 of each creates the tables only where they are missing and refuses a
   database other than PostgreSQL by name. See
   [Blob storage](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#postgresql-setup).
+- **`Elarion.Settings.Sql`** (ADR-0145, spec 0018): the durable settings store (`AddElarionSqlSettings()`), written
+  once against the SQL session on PostgreSQL and SQLite, so it works in an EF Core host and in an EF-free host alike.
+  Its migration stream `Elarion.Settings` (`elarion_settings_schema_history`) creates `elarion_settings` where it is
+  missing. A write inside the unit of work commits with the handler's writes; its in-process change notification
+  follows the session's transaction (announced after commit, dropped on rollback and on a rollback to a savepoint
+  taken before the write). `ISqlSettingsChangeNotifier` is the seam a backend-aware change source replaces. See
+  [Settings](https://elarion.wimmesberger.dev/docs/concepts/settings#the-database-store).
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
@@ -355,6 +362,22 @@ minor releases may include breaking changes.
   their rows over. Tables you had renamed, moved to another schema or created with PascalCase names
   (`snakeCase: false`) are renamed to the defaults first. A caller that relied on `IBlobLifecycle.CommitAsync` or
   `IUploadedFiles.DeleteAsync` taking effect only with the next `SaveChangesAsync` runs them inside its unit of work.
+- **BREAKING: the settings store is written once against the SQL session; `Elarion.Settings.EntityFrameworkCore` is
+  gone** (ADR-0145, spec 0018). The store writes on the scope's SQL session, on PostgreSQL or SQLite, and its table
+  comes from the migration stream `Elarion.Settings`. Its commit-gated change notification is a participant of the
+  session instead of an EF Core transaction interceptor, so it follows the unit of work whichever way the handler
+  wrote. Removed, without an alias: the packages `Elarion.Settings.EntityFrameworkCore` and its bundled generator,
+  `[GenerateElarionSettings]`, `UseElarionSettings()`, `AddElarionSettingsEntityFrameworkCore<TDbContext>()`,
+  `EfCoreSettingsStore<TDbContext>`, the `Setting` entity, `IEfCoreSettingsChangeNotifier` (now
+  `ISqlSettingsChangeNotifier`, which takes the write's `ISqlSession`) and `ELSET001`. `Elarion.Settings.PostgreSql`
+  depends on `Elarion.Settings.Sql` instead of EF Core and issues `pg_notify` on the write's session.
+
+  Migration: replace `AddElarionSettingsEntityFrameworkCore<AppDbContext>()` with `AddElarionSqlSettings()` (package
+  `Elarion.Settings.Sql`); register `AddElarionMigrations()` and the database for the SQL session
+  (`AddElarionPostgreSql` or `AddElarionSqlite`); remove `[GenerateElarionSettings]` or `UseElarionSettings()` from
+  your context; and delete the `DropTable` of `elarion_settings` from the next migration EF scaffolds. At the next
+  start the stream takes the existing table and its settings over. A table you had renamed, moved to another schema
+  or created with PascalCase names (`snakeCase: false`) is renamed to `elarion_settings` with snake_case columns first.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`
