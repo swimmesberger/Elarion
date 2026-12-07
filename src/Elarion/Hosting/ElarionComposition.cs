@@ -54,6 +54,7 @@ public static class ElarionComposition {
         var elarion = new ElarionBuilder(builder.Services, builder.Configuration, builder.Environment);
         configure?.Invoke(elarion);
         compose(elarion);
+        AddCompositionDocument(elarion);
         AddFrameworkDefaults(elarion);
         AddChecks(builder, elarion, buildProvider);
         return elarion;
@@ -88,6 +89,32 @@ public static class ElarionComposition {
         ArgumentException.ThrowIfNullOrWhiteSpace(module);
         ArgumentNullException.ThrowIfNull(point);
         elarion.Services.AddSingleton(new ElarionPort { Module = module, Type = point, IsRequired = false });
+    }
+
+    /// <summary>
+    /// Registers what the build knows of the composition (ADR-0163): the host's assembly and every composed module with
+    /// its assemblies, dependencies, switch, schema and ports, switched off or not. Called once by the generated
+    /// composition; the <c>composition</c> command writes it as the composition document.
+    /// </summary>
+    /// <param name="elarion">The composition.</param>
+    /// <param name="description">The build's description of the composition.</param>
+    public static void Describe(this IElarionBuilder elarion, ElarionCompositionDescription description) {
+        ArgumentNullException.ThrowIfNull(elarion);
+        ArgumentNullException.ThrowIfNull(description);
+        elarion.Services.AddSingleton(description);
+    }
+
+    // The composition document's command, and the database kind the host named, which only the composition knows.
+    private static void AddCompositionDocument(ElarionBuilder elarion) {
+        var services = elarion.Services;
+        for (var i = services.Count - 1; i >= 0; i--)
+            if (services[i].ServiceType == typeof(ElarionCompositionDescription) &&
+                services[i].ImplementationInstance is ElarionCompositionDescription description) {
+                services[i] = ServiceDescriptor.Singleton(description with { Database = elarion.Database?.Kind });
+                break;
+            }
+
+        services.AddSingleton<IElarionCommand>(CompositionCommand.Instance);
     }
 
     // The framework's own defaults, after the modules and packages: every TryAdd defers to what the host or a package

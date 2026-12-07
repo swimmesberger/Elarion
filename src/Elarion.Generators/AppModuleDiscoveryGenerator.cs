@@ -345,9 +345,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Combine(currentPorts)
             .Combine(contractPorts)
             .Combine(hostFeatures)
+            .Combine(ComposedAssemblies.Collect(context))
             .Select(static (source, _) => new CompositionInputs(
-                source.Left.Left.Left,
-                source.Left.Left.Right.Ports.Concat(source.Left.Right).ToEquatableArray(),
+                source.Left.Left.Left.Left,
+                source.Left.Left.Left.Right.Ports.Concat(source.Left.Left.Right).ToEquatableArray(),
+                source.Left.Right,
                 source.Right));
 
         var model = manifestProvider
@@ -406,7 +408,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     private sealed record CompositionInputs(
         HostReferences References,
         EquatableArray<PortDiscovery.Port> OwnPorts,
-        HostFeatures Features);
+        HostFeatures Features,
+        ComposedAssemblies Assemblies);
 
     private static BootstrapperOutput BuildBootstrapperOutput(
         ImmutableArray<ManifestReadResult> manifests,
@@ -1402,9 +1405,73 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 $"{CompositionFqn}.{method}(elarion, {SourceString(port.Module)}, typeof({port.TypeFqn}));");
         }
 
+        AppendCompositionDescription(sb, composition, inputs);
+
         // The packages' defaults, after everything they read (ADR-0152).
         foreach (var defaults in inputs.References.PackageDefaults)
             sb.AppendLine($"        {defaults}.Register(elarion);");
+    }
+
+    private const string ComposedAssemblyFqn = "global::Elarion.Hosting.ElarionComposedAssembly";
+    private const string ComposedModuleFqn = "global::Elarion.Hosting.ElarionComposedModule";
+
+    /// <summary>
+    /// What the build knows of the composition, for the composition document (ADR-0163): the host's assembly and every
+    /// composed module with its assemblies and versions, dependencies, switch, schema and ports. Not gated: the
+    /// document lists a module that configuration switches off too.
+    /// </summary>
+    private static void AppendCompositionDescription(StringBuilder sb, Composition composition, CompositionInputs inputs) {
+        var assemblies = inputs.Assemblies;
+        var ports = inputs.References.Ports.Concat(inputs.OwnPorts).Distinct().ToList();
+        sb.AppendLine("        // What the build knows of the composition, for the composition document (ADR-0163), switched off or not.");
+        sb.AppendLine("        global::Elarion.Hosting.ElarionComposition.Describe(elarion, new global::Elarion.Hosting.ElarionCompositionDescription");
+        sb.AppendLine("        {");
+        sb.AppendLine($"            Application = {ComposedAssembly(assemblies.Application)},");
+        sb.AppendLine($"            Modules = new {ComposedModuleFqn}[]");
+        sb.AppendLine("            {");
+        foreach (var module in composition.Modules) {
+            var declared = assemblies.Of(module.ModuleName, ComposedAssemblies.Role.Declares).FirstOrDefault()
+                           ?? assemblies.Application;
+            sb.AppendLine($"                new {ComposedModuleFqn}");
+            sb.AppendLine("                {");
+            sb.AppendLine($"                    Name = {SourceString(module.ModuleName)},");
+            sb.AppendLine($"                    Assembly = {ComposedAssembly(declared)},");
+            if (assemblies.Of(module.ModuleName, ComposedAssemblies.Role.Contracts).FirstOrDefault() is { } contracts)
+                sb.AppendLine($"                    Contracts = {ComposedAssembly(contracts)},");
+            var parts = assemblies.Of(module.ModuleName, ComposedAssemblies.Role.Part).ToList();
+            if (parts.Count > 0)
+                sb.AppendLine(
+                    $"                    Parts = new {ComposedAssemblyFqn}[] {{ {string.Join(", ", parts.Select(ComposedAssembly))} }},");
+            if (composition.Dependencies.TryGetValue(module.ModuleName, out var dependencies) && dependencies.Count > 0)
+                sb.AppendLine(
+                    $"                    DependsOn = new string[] {{ {string.Join(", ", dependencies.Select(SourceString))} }},");
+            if (module.Switchable)
+                sb.AppendLine("                    IsSwitchable = true,");
+            if (module.Schema is not null)
+                sb.AppendLine($"                    Schema = {SourceString(module.Schema)},");
+            AppendPortTypes(sb, "RequiredPorts", ports, module.ModuleName, true);
+            AppendPortTypes(sb, "ExtensionPoints", ports, module.ModuleName, false);
+            sb.AppendLine("                },");
+        }
+
+        sb.AppendLine("            },");
+        sb.AppendLine("        });");
+    }
+
+    private static void AppendPortTypes(StringBuilder sb, string property, List<PortDiscovery.Port> ports,
+        string module, bool required) {
+        var types = ports
+            .Where(port => port.IsRequired == required && string.Equals(port.Module, module, StringComparison.Ordinal))
+            .Select(static port => port.TypeFqn)
+            .OrderBy(static type => type, StringComparer.Ordinal)
+            .ToList();
+        if (types.Count > 0)
+            sb.AppendLine(
+                $"                    {property} = new global::System.Type[] {{ {string.Join(", ", types.Select(static t => $"typeof({t})"))} }},");
+    }
+
+    private static string ComposedAssembly(ComposedAssemblies.Assembly assembly) {
+        return $"new {ComposedAssemblyFqn} {{ Name = {SourceString(assembly.Name)}, Version = {SourceString(assembly.Version)} }}";
     }
 
     private static string CapabilityUse(string capability, string module, string handler) {

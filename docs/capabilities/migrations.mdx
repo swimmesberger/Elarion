@@ -536,8 +536,9 @@ IReadOnlyList<MigrationStepInfo> pending = await runner.GetPendingAsync(ct);
 The commands live **in the application**, as in Rails, Laravel and Django
 ([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)):
 the application is never searched for, and the plan's code steps, EF Core steps and module streams run as they do
-at start. `RunElarionCommandAsync` runs a command when the arguments start with `db` or `migration` and returns its
-exit code; for any other arguments it returns `null` and the application starts as usual. A command builds its own
+at start. `RunElarionCommandAsync`, the application's command line in Elarion core, runs a command when the
+arguments start with `db` or `migration` (or `composition`) and returns its exit code; for any other arguments it
+returns `null` and the application starts as usual. A command builds its own
 service provider from the builder's registrations and starts no hosted service.
 
 | Command | What it does |

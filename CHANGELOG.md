@@ -9,10 +9,22 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The composition document** (`Elarion`, ADR-0163, spec 0035). `dotnet run -- composition` (or `./MyApp
+  composition` on the published application) writes `elarion-composition.json` to the content root, or with
+  `--output <file>|-` elsewhere: what the host composes, for the tool that deploys it. The modules in initialization
+  order with their implementation, contract and part assemblies and versions, dependencies, switch and whether it is
+  on, schema, required ports and the types that implement them, extension points and their contributions,
+  permissions, roles and flags, and the host's scheduled jobs. The command reads the registrations without building a
+  provider or opening a database, and the bootstrapper describes what the build knows through the new
+  `ElarionComposition.Describe`; nothing to add to a host that already calls `RunElarionCommandAsync`. See
+  [The composition document](https://elarion.wimmesberger.dev/docs/capabilities/hosting#the-composition-document).
 - **`ELMOD018`** (`Elarion`, ADR-0163): an assembly of a module that references an implementation assembly of another
   module (one that declares it, or one of its parts) is a warning, once per reference, at the module declaration;
   reference the other module's contract assembly instead. The host is exempt. A module that references another's
   implementation today fails a build with `TreatWarningsAsErrors`.
+- **Commands of a package on the application command line** (`Elarion.Abstractions`, ADR-0163): a package registers an
+  `IElarionCommand` (the groups it answers to, and `RunAsync` with an `ElarionCommandContext`), and
+  `RunElarionCommandAsync` runs it.
 - **Described statements on the SQL tier** (`Elarion.Sql`, `Elarion.Migrations`, `Elarion.Sql.PostgreSql`,
   ADR-0159, spec 0032). On PostgreSQL, `db snapshot` now describes every fixed-text statement of the application on its
   throwaway database, without running it, and writes the parameter and result column types into
@@ -454,6 +466,12 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: `RunElarionCommandAsync` moved to Elarion core** (ADR-0163). The application command line is an entry of
+  `Elarion` in the `Microsoft.Extensions.Hosting` namespace, and `Elarion.Migrations` adds the database commands to it
+  as an `IElarionCommand` when the host calls `AddElarionMigrations`; `Elarion.Migrations` now references
+  `Elarion.Abstractions`. A host on the Web or Worker SDK gets the namespace through its implicit usings and changes
+  nothing; any other host adds `using Microsoft.Extensions.Hosting;`, and a `using Elarion.Migrations;` kept only for
+  this call can go.
 - **`SqlColumns` is a reserved member name on a `[SqlRecord]`** (`ELSQL011`, ADR-0159): the generator writes the
   record's column tokens there. Rename a member of that name; a mapped column keeps its SQL name with
   `[SqlColumn("…")]`.

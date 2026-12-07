@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Elarion.Abstractions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -22,7 +23,8 @@ public static class MigrationServiceCollectionExtensions {
     /// reports ready unless <see cref="MigrationOptions.ApplyOnStartup"/> is disabled. On a host that keeps a store per
     /// tenant (an <see cref="ITenantStoreMigrator"/> is registered) the configured database is the catalog: the runner
     /// runs the catalog's steps there and then the tenant's on every tenant store (ADR-0160). Also registers the
-    /// <see cref="MigrationRunnerFactory"/>.
+    /// <see cref="MigrationRunnerFactory"/>, and the database commands (<c>db migrate</c>, <c>db status</c>, …) on the
+    /// application's command line, which the host runs with <c>builder.RunElarionCommandAsync(args)</c> (ADR-0150).
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">
@@ -46,6 +48,8 @@ public static class MigrationServiceCollectionExtensions {
         configure?.Invoke(options);
 
         services.TryAddSingleton(provider => new MigrationRunnerFactory(options, provider));
+        // The database commands (ADR-0150) on the application's command line (builder.RunElarionCommandAsync).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IElarionCommand>(MigrationCommands.Instance));
         return services.AddElarionMigrationRunner(options, provider => {
             var logger = provider.GetService<ILogger<MigrationRunner>>();
             var factory = provider.GetRequiredService<MigrationRunnerFactory>();

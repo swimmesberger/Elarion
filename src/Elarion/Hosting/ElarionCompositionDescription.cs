@@ -1,0 +1,63 @@
+using Elarion.Abstractions.Hosting;
+
+namespace Elarion.Hosting;
+
+/// <summary>
+/// What the host composes, as its build saw it (ADR-0163): the application's assembly and every composed module with
+/// its assemblies, dependencies, switch, schema and ports. The generated composition registers one instance, whatever
+/// configuration switches off; the <c>composition</c> command writes it, with what the registrations add, as the
+/// composition document (<see cref="ElarionCompositionDocument"/>).
+/// </summary>
+/// <remarks>Registered by generated code; an application reads the document instead.</remarks>
+public sealed record ElarionCompositionDescription {
+    /// <summary>The host's own assembly.</summary>
+    public required ElarionComposedAssembly Application { get; init; }
+
+    /// <summary>The composed modules, in the order the host initializes them (their dependency order).</summary>
+    public required IReadOnlyList<ElarionComposedModule> Modules { get; init; }
+
+    /// <summary>The kind of database the host named, set by the composition; never its connection string.</summary>
+    public ElarionDatabaseKind? Database { get; init; }
+}
+
+/// <summary>An assembly of the composition: its name and the version it was built as.</summary>
+public sealed record ElarionComposedAssembly {
+    /// <summary>The assembly's simple name, which is its package's id when it ships as a package.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>
+    /// The assembly's informational version (<c>AssemblyInformationalVersionAttribute</c>, the package version with
+    /// the commit it was built from when the build adds one), or its assembly version when it has none.
+    /// </summary>
+    public required string Version { get; init; }
+}
+
+/// <summary>A module the host composes (ADR-0140), as the build saw it.</summary>
+public sealed record ElarionComposedModule {
+    /// <summary>The module's name (<c>[AppModule("Name")]</c>).</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The assembly that declares the module.</summary>
+    public required ElarionComposedAssembly Assembly { get; init; }
+
+    /// <summary>The module's contract assembly (<c>[assembly: ModuleContracts]</c>), when the host references one.</summary>
+    public ElarionComposedAssembly? Contracts { get; init; }
+
+    /// <summary>The module's parts (<c>[assembly: ModulePart]</c>) the host composes, by name.</summary>
+    public IReadOnlyList<ElarionComposedAssembly> Parts { get; init; } = [];
+
+    /// <summary>The modules it depends on, derived from the types it injects, sorted.</summary>
+    public IReadOnlyList<string> DependsOn { get; init; } = [];
+
+    /// <summary>Whether the host names it in <c>[assembly: SwitchableModules]</c>, so configuration can switch it off.</summary>
+    public bool IsSwitchable { get; init; }
+
+    /// <summary>The schema it declares, which gives it a migration stream of its own (ADR-0143); otherwise <see langword="null"/>.</summary>
+    public string? Schema { get; init; }
+
+    /// <summary>Its required ports (<c>[RequiredPort]</c>), sorted by name.</summary>
+    public IReadOnlyList<Type> RequiredPorts { get; init; } = [];
+
+    /// <summary>Its extension points (<c>[ExtensionPoint]</c>), sorted by name.</summary>
+    public IReadOnlyList<Type> ExtensionPoints { get; init; } = [];
+}

@@ -1,17 +1,19 @@
 ---
 title: Commands
-description: The database commands an application runs with dotnet run -- (db migrate, db status, db snapshot, db dump, db reset, db seed, migration add), their options and their exit codes.
+description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, migration add), their options and their exit codes.
 ---
 
-The database commands run inside the application
-([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)).
-`Elarion.Migrations` provides them; the host enables them with one line after its registrations and before it
-builds:
+The commands run inside the application
+([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md),
+[ADR-0163](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0163-module-tooling.md)).
+Elarion core provides the entry and the `composition` command; `Elarion.Migrations` adds the database commands
+(`db …`, `migration add`) when the host calls `AddElarionMigrations`. The host enables them with one line after its
+registrations and before it builds:
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("Default")!);
 builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly));
+builder.AddElarion(elarion => elarion.UsePostgreSql(builder.Configuration.GetConnectionString("Default")));
 // … the rest of the registrations
 
 if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
@@ -22,13 +24,19 @@ await app.RunAsync();
 return 0;
 ```
 
-`RunElarionCommandAsync(this IHostApplicationBuilder, string[] args, CancellationToken)` runs a command when the
-arguments start with `db` or `migration` and returns its exit code; for any other arguments it returns `null`. A
-command builds its own service provider from a copy of the builder's registrations and starts no hosted service,
-so `ApplyOnStartup` does not matter to it. Output goes to standard output. Run a command with
+`RunElarionCommandAsync(this IHostApplicationBuilder, string[] args, CancellationToken)`, in the
+`Microsoft.Extensions.Hosting` namespace, runs a command when the first argument names one (`composition`, `db`,
+`migration`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
+service provider from a copy of the builder's registrations and starts no hosted service, so `ApplyOnStartup` does
+not matter to it; `composition` builds none. Output goes to standard output. Run a command with
 `dotnet run -- <command>`, or with the published executable: `./MyApp db status`.
 
-The commands need a provider that brings the database tools: `AddElarionPostgreSql` or `AddElarionSqlite`. Paths
+A package adds commands of its own by registering an `IElarionCommand` (`Elarion.Abstractions.Hosting`): the groups
+it answers to (the first argument) and `RunAsync(ElarionCommandContext, CancellationToken)`, which gets the host's
+registrations, configuration, environment, the arguments and the output.
+
+The database commands need a provider that brings the database tools: `UsePostgreSql` or `UseSqlite` (or
+`AddElarionPostgreSql`, `AddElarionSqlite`). Paths
 without an option are relative to the content root (the project directory under `dotnet run`).
 
 ## Exit codes
@@ -38,6 +46,21 @@ without an option are relative to the content root (the project directory under 
 | `0` | Done; for `db status`, nothing pending, the snapshot current and the database matching it |
 | `1` | Something to act on (a pending or invalid step, a stale snapshot, drift), a failed step, or a refused command |
 | `2` | A usage error: an unknown command, an unknown option, a missing argument |
+
+## composition
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--output <file>` | `elarion-composition.json` | Where to write the document; `-` writes it to standard output |
+
+```bash
+dotnet run -- composition
+# composition: wrote /src/MyApp/elarion-composition.json
+```
+
+Writes the [composition document](/docs/capabilities/hosting#the-composition-document): what the host composes, for
+the tool that deploys it. It reads the host's registrations, builds no service provider and opens no database, so it
+runs in a pipeline without infrastructure. Exit code 1 when the host is not composed with `AddElarion`.
 
 ## db migrate
 

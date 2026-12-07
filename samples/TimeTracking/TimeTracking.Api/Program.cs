@@ -28,6 +28,11 @@ builder.AddElarion(elarion => elarion
 // What the host-wide OperationLogDecorator records: it wraps the handlers of every module assembly (ADR-0146).
 builder.Services.AddSingleton<OperationLog>();
 
+// The application's command line (ADR-0150, ADR-0163): `dotnet run -- composition` writes the composition document,
+// elarion-composition.json, which says what this host composes for the tool that deploys it; `db …` runs the database
+// commands. Any other arguments start the application.
+if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
+
 var app = builder.Build();
 
 // Demo principal: every request runs as a fixed administrator so the sample needs no issuer. Replace it with real
@@ -40,7 +45,8 @@ app.Use(async (context, next) => {
 app.UseElarion();
 app.MapElarion();
 
-app.Run();
+await app.RunAsync();
+return 0;
 
 // Exposes the entry point to WebApplicationFactory-based tests.
 public partial class Program;

@@ -50,3 +50,18 @@ curl localhost:5000/time-entries/ada/csv
 
 `samples/TimeTracking/TimeTracking.Tests` runs the same requests in process against PostgreSQL in a container (the
 tests that need it skip without Docker), the start check, and the module's stream with the module switched on and off.
+
+## What the host composes
+
+The host enables the application's command line (`RunElarionCommandAsync`), so it writes its
+[composition document](../../docs/capabilities/hosting.mdx#the-composition-document) without a database
+([ADR-0163](../../docs/decisions/0163-module-tooling.md)):
+
+```bash
+dotnet run --project samples/TimeTracking/TimeTracking.Api -- composition --output -
+```
+
+It lists TimeTracking with its contract assembly, its CSV part, its `time_tracking` schema, its required port
+`IWorkerDirectory` implemented by the host's `StaffDirectory`, and its extension point `ITimeEntryRule` with Payroll's
+`NoBlockBeyondADay` as the one contribution; then Payroll, which depends on TimeTracking; each with its version, its
+switch and its permissions. `Modules__Payroll__Enabled=false` lists Payroll as off and drops its contribution.

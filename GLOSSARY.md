@@ -862,10 +862,16 @@ it splices into a statement as the column's name, never as a parameter, and is t
 _Avoid_: column constant (that is the mapper's `const string`), column name string, column reference, field
 
 **Database commands**:
-The commands an application answers with `dotnet run --` once its host calls `RunElarionCommandAsync`: `db migrate`,
-`db status`, `db snapshot`, `db dump`, `db reset`, `db seed` and `migration add`. They live in the application, not
-in a tool outside it (ADR-0150).
+The commands `Elarion.Migrations` adds to the application command line: `db migrate`, `db status`, `db snapshot`,
+`db dump`, `db reset`, `db seed` and `migration add`. They live in the application, not in a tool outside it
+(ADR-0150).
 _Avoid_: CLI tool, dotnet tool, migration tool, design-time tool
+
+**Application command line**:
+The commands an application answers with `dotnet run --` (or its published executable) once its host calls
+`builder.RunElarionCommandAsync(args)` before it builds: `composition` from Elarion core, the database commands from
+`Elarion.Migrations`, and any `IElarionCommand` a package registers. Other arguments start the application (ADR-0163).
+_Avoid_: CLI, dotnet tool, command-line tool, console commands
 
 **Required data**:
 The rows an application cannot run without — a first administrator, roles, reference data — written by a repeatable
@@ -952,6 +958,14 @@ _Avoid_: shell library, app context, host API
 The check that a packaged module, composed alone into the module suite's reference host with stub required
 ports, migrates a fresh database, starts and passes its own tests.
 _Avoid_: move test, smoke test, integration test (which is broader)
+
+**Composition document**:
+The file `elarion-composition.json` an application writes with `dotnet run -- composition`: what its host composes, for
+the tool that deploys it. The modules in order with their assemblies and versions, dependencies, switch, schema,
+required ports and their implementations, extension points and their contributions, permissions and flags, and the
+host's scheduled jobs. An output of the build, never committed (ADR-0163).
+_Avoid_: manifest (which is the Elarion manifest an assembly carries), deployment descriptor, composition file,
+lock file
 
 **Request preset**:
 A named value of a handler's request type (`[RequestPreset]` on a static readonly field of the handler), exported

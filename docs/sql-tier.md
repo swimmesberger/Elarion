@@ -663,7 +663,8 @@ flag (2.9).
 - **Where the commands live.** Decided in
   [ADR-0150](decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md): in the
   application, as in Rails, Laravel and Django. The host calls `builder.RunElarionCommandAsync(args)` before it
-  builds, and `dotnet run -- db snapshot` runs the whole plan, its code steps, EF Core steps and module streams
+  builds (an entry of Elarion core since [ADR-0163](decisions/0163-module-tooling.md), which other packages add
+  commands to), and `dotnet run -- db snapshot` runs the whole plan, its code steps, EF Core steps and module streams
   included, on a throwaway database. A tool outside the application was rejected because it cannot run those
   steps: a plan whose code or EF steps change the schema is the common case, not the exception. The deadlock
   between the build and the command that needs it is broken by making a stale snapshot a warning in the build and

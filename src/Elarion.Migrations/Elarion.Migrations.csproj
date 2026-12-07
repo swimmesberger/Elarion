@@ -6,6 +6,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The database commands join the application's command line through IElarionCommand (ADR-0163). -->
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The database commands (ADR-0150) build service providers of their own from the application's registrations:
          one for the configured database, one redirected to a throwaway database for db snapshot and db dump. -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection"/>

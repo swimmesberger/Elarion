@@ -202,6 +202,67 @@ public sealed class ModuleModelGeneratorTests {
         run.AssertCompiles();
     }
 
+    // ADR-0163: the bootstrapper describes what the build knows of the composition, for the composition document: every
+    // composed module with its assemblies and versions, dependencies, switch, schema and ports, outside every switch.
+    [Fact]
+    public void TheBootstrapper_DescribesTheComposition_WithEveryModulesAssembliesAndPorts() {
+        var contract = Image(
+            PricingContract + """
+
+                              namespace Acme.Pricing.Contract {
+                                  [Elarion.Abstractions.Modules.RequiredPort] public interface ICurrencies;
+                                  [Elarion.Abstractions.Modules.ExtensionPoint] public interface IPriceRule;
+                              }
+                              """,
+            "Acme.Pricing.Contract");
+        var taxContract = Image(TaxContract, "Acme.Tax.Contract");
+        var tax = Image(TaxModule, "Acme.Tax", taxContract);
+        var pricing = Image(
+            "[assembly: System.Reflection.AssemblyInformationalVersion(\"1.2.3+abc\")]\n" +
+            PricingModule.Replace("[Elarion.Abstractions.Modules.AppModule(\"Pricing\")]",
+                "[Elarion.Abstractions.Modules.AppModule(\"Pricing\", Schema = \"pricing\")]", StringComparison.Ordinal),
+            "Acme.Pricing", contract);
+        var excel = Image(PricingExcelPart, "Acme.Pricing.Excel", taxContract);
+        var invoicing = Image(InvoicingModule, "Acme.Invoicing", contract);
+
+        var run = RunBootstrapper(Host("Pricing"), contract, taxContract, tax, pricing, excel, invoicing);
+
+        var compose = Slice(run.Source, "internal static void Compose(");
+        var describe = compose[compose.IndexOf("ElarionComposition.Describe(", StringComparison.Ordinal)..];
+        describe.Should().Contain(
+            "Application = new global::Elarion.Hosting.ElarionComposedAssembly { Name = \"Host\", Version = \"0.0.0.0\" },");
+        describe.Should().Contain(
+            """
+                            new global::Elarion.Hosting.ElarionComposedModule
+                            {
+                                Name = "Pricing",
+                                Assembly = new global::Elarion.Hosting.ElarionComposedAssembly { Name = "Acme.Pricing", Version = "1.2.3+abc" },
+                                Contracts = new global::Elarion.Hosting.ElarionComposedAssembly { Name = "Acme.Pricing.Contract", Version = "0.0.0.0" },
+                                Parts = new global::Elarion.Hosting.ElarionComposedAssembly[] { new global::Elarion.Hosting.ElarionComposedAssembly { Name = "Acme.Pricing.Excel", Version = "0.0.0.0" } },
+                                DependsOn = new string[] { "Tax" },
+                                IsSwitchable = true,
+                                Schema = "pricing",
+                                RequiredPorts = new global::System.Type[] { typeof(global::Acme.Pricing.Contract.ICurrencies) },
+                                ExtensionPoints = new global::System.Type[] { typeof(global::Acme.Pricing.Contract.IPriceRule) },
+                            },
+            """.ReplaceLineEndings("\n"));
+        describe.Should().Contain(
+            """
+                                Name = "Invoicing",
+                                Assembly = new global::Elarion.Hosting.ElarionComposedAssembly { Name = "Acme.Invoicing", Version = "0.0.0.0" },
+                                DependsOn = new string[] { "Pricing" },
+                            },
+            """.ReplaceLineEndings("\n"), "Invoicing has no contract assembly, part, switch, schema or port of its own");
+        // In initialization order, and outside every switch: a switched-off module is described too.
+        describe.IndexOf("Name = \"Tax\"", StringComparison.Ordinal)
+            .Should().BeLessThan(describe.IndexOf("Name = \"Pricing\"", StringComparison.Ordinal));
+        describe.IndexOf("Name = \"Pricing\"", StringComparison.Ordinal)
+            .Should().BeLessThan(describe.IndexOf("Name = \"Invoicing\"", StringComparison.Ordinal));
+        compose[..compose.IndexOf("global::Elarion.Hosting.ElarionComposition.Describe(", StringComparison.Ordinal)]
+            .TrimEnd().Should().EndWith("// What the build knows of the composition, for the composition document (ADR-0163), switched off or not.");
+        run.AssertCompiles();
+    }
+
     [Fact]
     public void WithoutASchema_NoModuleGetsAMigrationStream() {
         var contract = Image(PricingContract, "Acme.Pricing.Contract");
