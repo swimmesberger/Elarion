@@ -40,6 +40,13 @@
     </ItemGroup>
   </Target>
 
+  <!-- buildTransitive: the project that holds the records and the scripts may reference Elarion.Sql through another
+       package; it hands the schema snapshot and the migration scripts to the generator (ADR-0150). A project reference
+       imports the file itself (samples). -->
+  <ItemGroup>
+    <None Include="buildTransitive\Elarion.Sql.targets" Pack="true" PackagePath="buildTransitive\;build\"/>
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>

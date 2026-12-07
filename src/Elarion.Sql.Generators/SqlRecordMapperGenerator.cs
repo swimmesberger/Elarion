@@ -195,13 +195,38 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         var provider = context.CompilationProvider
             .Select(static (compilation, _) => ReadProvider(compilation));
 
-        context.RegisterSourceOutput(records.Combine(provider), static (spc, pair) => {
+        // The schema snapshot and the project's migration scripts (ADR-0150): the snapshot is read once, and is stale
+        // when a script is not recorded in it with the same checksum.
+        var snapshotFiles = context.AdditionalTextsProvider
+            .Where(static file => IsSnapshotFile(file))
+            .Select(static (file, cancellationToken) => (file.Path, file.GetText(cancellationToken)?.ToString()))
+            .Collect();
+        var scripts = context.AdditionalTextsProvider
+            .Where(static file => IsMigrationScript(file))
+            .Select(static (file, cancellationToken) => ReadScript(file, cancellationToken))
+            .Collect();
+        var schema = snapshotFiles.Combine(scripts)
+            .Select(static (pair, _) => ReadSchema(pair.Left, pair.Right))
+            .WithTrackingName("SqlSchemaSnapshot");
+
+        // Each record with the schema applied: a record from the schema gets its properties, every record its check.
+        var completed = records.Combine(schema).Combine(provider)
+            .Select(static (pair, _) => (SqlRecordModel?)Complete(pair.Left.Left!, pair.Left.Right, pair.Right))
+            .WithTrackingName("SqlRecordsChecked");
+
+        context.RegisterSourceOutput(completed.Combine(provider), static (spc, pair) => {
             var model = pair.Left!;
             foreach (var diagnostic in model.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+
+            if (model.Emit && model.GeneratedProperties.Count > 0) EmitSchemaProperties(spc, model);
 
             if (model.Emit) EmitMapper(spc, model, pair.Right);
 
             if (model.EmitSelfMapping) EmitSelfMapping(spc, model, pair.Right);
+        });
+
+        context.RegisterSourceOutput(schema, static (spc, input) => {
+            foreach (var diagnostic in input.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
         });
 
         // The assembly's own converter declarations: registered for interpolated statements whether or not a record
@@ -219,7 +244,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             .Collect()
             .WithTrackingName("SqlDeclaredEnums");
 
-        var registration = records.Collect().WithTrackingName("SqlMapperRegistration");
+        var registration = completed.Collect().WithTrackingName("SqlMapperRegistration");
         var assemblyName =
             context.CompilationProvider.Select(static (compilation, _) => compilation.AssemblyName ?? "");
         context.RegisterSourceOutput(
@@ -316,6 +341,12 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         public bool GroupIsNullable { get; init; }
 
         public bool GroupIsValueType { get; init; }
+
+        // Where the drift check reports a problem of the column: its property.
+        public LocationInfo Location { get; init; }
+
+        // Whether the property is declared nullable (an annotated reference type or Nullable<T>), not merely oblivious.
+        public bool IsDeclaredNullable { get; init; }
     }
 
     /// <summary>
@@ -363,6 +394,22 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         public EquatableArray<TypeRuleModel> TypeRules { get; init; } = EquatableArray<TypeRuleModel>.Empty;
 
         public EquatableArray<TextEnumModel> TextEnums { get; init; } = EquatableArray<TextEnumModel>.Empty;
+
+        // The schema snapshot's part (ADR-0150): whether [SqlRecord] names the table, whether the record is from the
+        // schema and the columns it omits, the names of the type's members (a generated property must not collide with
+        // one), where the type is declared, and the properties written for a record from the schema.
+        public bool TableExplicit { get; init; }
+
+        public bool FromSchema { get; init; }
+
+        public EquatableArray<string> Omit { get; init; } = EquatableArray<string>.Empty;
+
+        public EquatableArray<string> MemberNames { get; init; } = EquatableArray<string>.Empty;
+
+        public LocationInfo Location { get; init; }
+
+        public EquatableArray<GeneratedPropertyModel> GeneratedProperties { get; init; } =
+            EquatableArray<GeneratedPropertyModel>.Empty;
     }
 
     private static string TypeKeyword(INamedTypeSymbol type) {
@@ -414,6 +461,15 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                                       && ctx.Attributes[0].ConstructorArguments[0].Value is string explicitTable)
             tableName = explicitTable;
 
+        var fromSchema = false;
+        var omit = ImmutableArray<string>.Empty;
+        if (ctx.Attributes.Length > 0)
+            foreach (var argument in ctx.Attributes[0].NamedArguments)
+                if (argument.Key == "FromSchema" && argument.Value.Value is true)
+                    fromSchema = true;
+                else if (argument.Key == "Omit" && !argument.Value.IsNull)
+                    omit = argument.Value.Values.Select(static value => value.Value as string).OfType<string>().ToImmutableArray();
+
         var accessibility = type.DeclaredAccessibility == Accessibility.Public ? "public" : "internal";
 
         if (type.ContainingType is not null || type.IsGenericType || type.IsAbstract
@@ -426,7 +482,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         var rules = TypeRules.Read(ctx.SemanticModel.Compilation);
         var keyDiagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
         var columns = CollectColumns(type, rules, diagnostics, keyDiagnostics);
-        if (columns.Count == 0 && diagnostics.Count == 0)
+        // A record from the schema may declare nothing: its columns come from the snapshot (ADR-0150).
+        if (columns.Count == 0 && diagnostics.Count == 0 && !fromSchema)
             diagnostics.Add(DiagnosticInfo.Create(NoMappedColumns, LocationInfo.From(type), typeFqn));
 
         if (diagnostics.Count > 0) return Invalid();
@@ -479,7 +536,12 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             bound.ToEquatableArray(),
             diagnostics.ToImmutable().ToEquatableArray()) {
             TypeRules = rules.UsedRules(),
-            TextEnums = rules.UsedTextEnums()
+            TextEnums = rules.UsedTextEnums(),
+            TableExplicit = tableName is not null,
+            FromSchema = fromSchema,
+            Omit = omit.ToEquatableArray(),
+            MemberNames = MemberNamesOf(type),
+            Location = LocationInfo.From(type)
         };
 
         SqlRecordModel Invalid() {
@@ -489,6 +551,18 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 false, false, false, false, type.IsValueType, EquatableArray<ColumnModel>.Empty,
                 diagnostics.ToImmutable().ToEquatableArray());
         }
+    }
+
+    /// <summary>The names of the members of a type and its bases, sorted, for the properties of a record from the schema.</summary>
+    private static EquatableArray<string> MemberNamesOf(INamedTypeSymbol type) {
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object;
+             current = current.BaseType)
+            foreach (var member in current.GetMembers())
+                if (member.CanBeReferencedByName)
+                    names.Add(member.Name);
+
+        return names.ToImmutableArray().ToEquatableArray();
     }
 
     /// <summary>Candidate properties in declaration order, base types first; overrides replace in place.</summary>
@@ -539,6 +613,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 continue;
             }
 
+            var propertyLocation = LocationInfo.From(property);
+            mapped = mapped.Select(column => column with { Location = propertyLocation }).ToList();
             var index = properties.FindIndex(entry => entry.Name == property.Name);
             if (index >= 0)
                 properties[index] = (property.Name, mapped);
@@ -620,6 +696,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         return [
             column with {
                 PropertyTypeFqn = property.Type.ToDisplayString(PropertyTypeFormat),
+                IsDeclaredNullable =
+                    property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
+                    || property.Type.NullableAnnotation == NullableAnnotation.Annotated,
                 IsKey = attributes.IsKey,
                 IsGenerated = attributes.IsGenerated,
                 IsVersion = attributes.IsVersion

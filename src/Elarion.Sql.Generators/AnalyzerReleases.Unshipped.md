@@ -20,3 +20,13 @@
  ELSQL018 | Elarion.Sql | Error    | [SqlEnum] on a property that is not an enum, or text storage for a [Flags] enum or property
  ELSQL019 | Elarion.Sql | Error    | A [SqlEmbedded] property cannot be flattened
  ELSQL020 | Elarion.Sql | Error    | A property carries mapping attributes that exclude each other
+ ELSQL021 | Elarion.Sql | Error    | A record names a table, has a key or is from the schema, and the schema snapshot has no such table
+ ELSQL022 | Elarion.Sql | Error    | A property maps a column its table does not have in the schema snapshot
+ ELSQL023 | Elarion.Sql | Error    | A property's type does not match the type of its column in the schema snapshot
+ ELSQL024 | Elarion.Sql | Error    | A property's nullability does not match its column in the schema snapshot
+ ELSQL025 | Elarion.Sql | Error    | A record's key is neither the primary key nor a unique key of its table
+ ELSQL026 | Elarion.Sql | Error    | An enum stored by name does not match the values its column allows or the labels of its enum type
+ ELSQL027 | Elarion.Sql | Warning  | The schema snapshot is older than the migration scripts; the drift check is off
+ ELSQL028 | Elarion.Sql | Warning  | The schema snapshot cannot be read; the drift check is off
+ ELSQL029 | Elarion.Sql | Error    | A record from the schema has a column it cannot map or name
+ ELSQL030 | Elarion.Sql | Warning  | A record from the schema has no readable snapshot, or a stale one without its table

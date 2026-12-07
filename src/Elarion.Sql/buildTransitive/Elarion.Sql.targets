@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    Elarion.Sql build integration (ADR-0150): hands the schema snapshot and the migration scripts to the SQL generator.
+
+    The generator checks every [SqlRecord] against the snapshot (the drift check) and writes the properties of a record
+    from the schema. It compares the embedded migration scripts with the steps the snapshot was written from: a script
+    added or changed since is reported as ELSQL027 and switches the drift check off, as does an unreadable snapshot
+    (ELSQL028); a record from the schema without its table then keeps only the properties it declares (ELSQL030). The
+    three stay warnings under TreatWarningsAsErrors, because 'db snapshot', the command that writes the snapshot again,
+    needs the build; 'db status' fails on a stale snapshot instead.
+
+    Properties (optional):
+      ElarionSqlSchemaSnapshot   The snapshot file. Default: elarion-sql-schema.json in the project directory. A
+                                 library of records whose application holds the snapshot points at that file. The file
+                                 name must stay elarion-sql-schema.json.
+  -->
+  <PropertyGroup>
+    <ElarionSqlSchemaSnapshot Condition="'$(ElarionSqlSchemaSnapshot)' == ''">$(MSBuildProjectDirectory)/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELSQL027;ELSQL028;ELSQL030</WarningsNotAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AdditionalFiles Include="$(ElarionSqlSchemaSnapshot)" Condition="Exists('$(ElarionSqlSchemaSnapshot)')"/>
+    <!-- The generator keeps the ones named like migration scripts (V…__, R__, B…__). -->
+    <AdditionalFiles Include="@(EmbeddedResource->WithMetadataValue('Extension', '.sql'))"/>
+  </ItemGroup>
+</Project>

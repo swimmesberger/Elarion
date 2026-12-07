@@ -27,8 +27,36 @@ namespace Elarion.Sql;
 ///     $"SELECT {OrderSqlMapper.Columns.All:raw} FROM {OrderSqlMapper.TableName:raw} WHERE id = {id}");
 /// </code>
 /// </example>
+/// <remarks>
+/// With a schema snapshot (<c>elarion-sql-schema.json</c>, written by <c>db snapshot</c>) in the project, the generator
+/// checks every record against its table: a missing column, a type or nullability that does not match, a key that is
+/// neither the primary key nor a unique key, and an enum stored as text whose names the column does not allow are build
+/// errors (ADR-0150).
+/// </remarks>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct)]
 public sealed class SqlRecordAttribute(string? tableName = null) : Attribute {
     /// <summary>The table name; <see langword="null"/> derives the snake_case of the type name.</summary>
     public string? TableName { get; } = tableName;
+
+    /// <summary>
+    /// Whether the generator writes a property for every column of the table that the record does not declare itself,
+    /// from the schema snapshot: a record from the schema (ADR-0150). The table's primary key becomes the key, its
+    /// identity and computed columns are generated, and a column named <c>version</c> of type <c>int</c> or
+    /// <c>bigint</c> is the version, unless the record declares its own. A column's comment becomes the property's
+    /// documentation. A property the record declares keeps its name, type and attributes and is checked against its
+    /// column instead.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// [SqlRecord("devices", FromSchema = true)]
+    /// public sealed partial record Device;
+    /// </code>
+    /// </example>
+    public bool FromSchema { get; init; }
+
+    /// <summary>
+    /// Columns a record from the schema leaves out: a column still in the table and no longer read, for the phase of a
+    /// rolling deployment before a script drops it. It must be nullable or have a default, or inserts fail.
+    /// </summary>
+    public string[]? Omit { get; init; }
 }
