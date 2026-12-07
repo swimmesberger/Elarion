@@ -448,6 +448,7 @@ public static class SqlKeyStatements {
         command.CommandText = commandText;
         if (session.CurrentTransaction is { } transaction) command.Transaction = transaction;
 
+        SqlCommandListeners.Notify(command);
         return command;
     }
 

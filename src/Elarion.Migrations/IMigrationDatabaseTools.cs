@@ -42,6 +42,31 @@ public interface IMigrationDatabaseTools {
     /// <c>db reset</c> refuses outside the Development environment.
     /// </summary>
     Task ResetAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes every row of every table of the configured database but the ones <paramref name="options"/> keeps, in
+    /// one transaction, and starts the identity columns and sequences that belong to them again (PostgreSQL: one
+    /// <c>TRUNCATE … RESTART IDENTITY CASCADE</c>; SQLite: a <c>DELETE</c> per table with the foreign keys checked at
+    /// the commit). The schema stays. It is how the test fixture gives each test the tables the migration plan leaves
+    /// (ADR-0154); the fixture then runs the plan's repeatable steps again for the required data.
+    /// </summary>
+    Task EmptyTablesAsync(SchemaEmptyOptions options, CancellationToken cancellationToken);
+}
+
+/// <summary>What <see cref="IMigrationDatabaseTools.EmptyTablesAsync"/> leaves as it is.</summary>
+public sealed record SchemaEmptyOptions {
+    /// <summary>
+    /// The plan's history tables, as <see cref="SchemaDescribeOptions.ExcludedHistories"/> names them. EF Core's
+    /// <c>__EFMigrationsHistory</c> is always kept.
+    /// </summary>
+    public IReadOnlyList<MigrationHistoryLocation> KeptHistories { get; init; } = [];
+
+    /// <summary>
+    /// Tables whose rows stay, as the database names them: data a versioned step wrote and the application needs, until
+    /// it moves into required data. A <see cref="SchemaObjectName.Schema"/> of <see langword="null"/> matches the
+    /// table in every schema.
+    /// </summary>
+    public IReadOnlyList<SchemaObjectName> KeptTables { get; init; } = [];
 }
 
 /// <summary>

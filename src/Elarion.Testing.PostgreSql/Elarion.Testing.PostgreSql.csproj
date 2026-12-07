@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>A PostgreSQL server for Elarion's test support (ADR-0154): one container per test run through Testcontainers, or a server the run names, and a database of its own for every parallel test worker, created on the server and leased by the Elarion.Testing.Sql fixture. Keeps Testcontainers out of every runtime package.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Testing.Sql\Elarion.Testing.Sql.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Testcontainers.PostgreSql"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

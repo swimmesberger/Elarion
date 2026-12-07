@@ -216,6 +216,35 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
         NpgsqlConnection.ClearAllPools();
     }
 
+    public async Task EmptyTablesAsync(SchemaEmptyOptions options, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(options);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var defaultSchema = await ScalarAsync<string?>(connection, "SELECT current_schema()", cancellationToken);
+
+        var tables = new List<string>();
+        await using (var command = new NpgsqlCommand(TablesSql, connection))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken)) {
+            while (await reader.ReadAsync(cancellationToken)) {
+                var schema = reader.GetString(0);
+                var name = reader.GetString(1);
+                if (IsHistory(schema, name, defaultSchema, options.KeptHistories)) continue;
+                if (options.KeptTables.Any(t => t.Name == name && (t.Schema is null || t.Schema == schema))) continue;
+
+                tables.Add(Quote(schema) + "." + Quote(name));
+            }
+        }
+
+        if (tables.Count == 0) return;
+
+        // One statement: TRUNCATE checks the foreign keys among the tables it lists, so their order does not matter. No
+        // CASCADE: a kept table that references an emptied one fails the reset loudly instead of losing its rows.
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var command = new NpgsqlCommand(
+                         $"TRUNCATE TABLE {string.Join(", ", tables)} RESTART IDENTITY", connection, transaction))
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
     private async Task ExecuteOnMaintenanceAsync(string sql, CancellationToken cancellationToken) {
         var builder = new NpgsqlConnectionStringBuilder(configuredConnectionString) {
             Database = MaintenanceDatabase, Pooling = false, SearchPath = null
@@ -291,6 +320,27 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p', 'v', 'm')
           AND NOT c.relispartition
+          AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp\_%'
+          AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                          WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+          AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                          WHERE d.classid = 'pg_namespace'::regclass AND d.objid = n.oid AND d.deptype = 'e')
+        ORDER BY n.nspname, c.relname
+        """;
+
+    /// <summary>
+    /// The tables <c>EmptyTablesAsync</c> empties: the relations above that hold rows, partitioned parents included.
+    /// A partition or an inheritance child is left out: TRUNCATE of its parent empties it.
+    /// </summary>
+    private const string TablesSql =
+        """
+        SELECT n.nspname, c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p')
+          AND NOT c.relispartition
+          AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)
           AND n.nspname NOT IN ('pg_catalog', 'information_schema')
           AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp\_%'
           AND NOT EXISTS (SELECT 1 FROM pg_depend d

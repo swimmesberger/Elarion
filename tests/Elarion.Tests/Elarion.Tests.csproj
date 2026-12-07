@@ -132,6 +132,8 @@
     <ProjectReference Include="../../src/Elarion.Caching.PostgreSql/Elarion.Caching.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Resilience/Elarion.Resilience.csproj"/>
     <ProjectReference Include="../../src/Elarion.Testing/Elarion.Testing.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Testing.Sql/Elarion.Testing.Sql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Typst/Elarion.Typst.csproj"/>
     <ProjectReference Include="../../src/Elarion.Validation/Elarion.Validation.csproj"/>
     <ProjectReference Include="../../src/Elarion.Scheduling.PostgreSql/Elarion.Scheduling.PostgreSql.csproj"/>

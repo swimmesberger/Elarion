@@ -33,11 +33,13 @@ internal static class SqlWriteExtensions {
                 T.BindInsertParameters(command, row);
                 if (T.InsertReturningCommandText is not { } returning) {
                     command.CommandText = T.InsertCommandText;
+                    SqlCommandListeners.Notify(command);
                     await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     return row;
                 }
 
                 command.CommandText = returning;
+                SqlCommandListeners.Notify(command);
                 var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
@@ -73,6 +75,7 @@ internal static class SqlWriteExtensions {
                  ?? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try {
             var written = 0;
+            var first = true;
             foreach (var row in rows) {
                 // A fresh command per row, never one command with its parameters cleared and re-bound:
                 // once Npgsql auto-prepares the statement, a reused command keeps sending the parameter
@@ -84,6 +87,10 @@ internal static class SqlWriteExtensions {
                     command.Transaction = tx;
                     command.CommandText = commandText;
                     T.BindInsertParameters(command, row);
+                    // The batch is one statement the caller chose to run per row: a listener counting repeated
+                    // statements hears it once, not once per row.
+                    if (first) SqlCommandListeners.Notify(command);
+                    first = false;
                     written += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
             }

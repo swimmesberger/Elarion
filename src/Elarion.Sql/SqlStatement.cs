@@ -126,6 +126,7 @@ public sealed class SqlStatement {
     public DbCommand CreateCommand(DbConnection connection) {
         var command = connection.CreateCommand();
         ApplyTo(command);
+        SqlCommandListeners.Notify(command);
         return command;
     }
 

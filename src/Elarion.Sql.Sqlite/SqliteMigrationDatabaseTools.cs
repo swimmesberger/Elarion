@@ -167,6 +167,51 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
         return Task.CompletedTask;
     }
 
+    public async Task EmptyTablesAsync(SchemaEmptyOptions options, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(options);
+        var excluded = Excluded(options.KeptHistories, options.KeptTables.Select(t => t.Name));
+        await using var connection = await OpenAsync(configuredConnectionString, cancellationToken);
+
+        // The ordinary and virtual tables of the main database; a shadow table belongs to its virtual table, which
+        // empties it.
+        var tables = new List<string>();
+        await using (var command = connection.CreateCommand()) {
+            command.CommandText =
+                "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'virtual') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) {
+                var name = reader.GetString(0);
+                if (!excluded.Contains(name)) tables.Add(name);
+            }
+        }
+
+        if (tables.Count == 0) return;
+
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var sql = new StringBuilder("PRAGMA defer_foreign_keys = ON;\n");
+        foreach (var table in tables) sql.Append("DELETE FROM ").Append(Quote(table)).Append(";\n");
+        await using (var command = connection.CreateCommand()) {
+            command.Transaction = (SqliteTransaction)transaction;
+            command.CommandText = sql.ToString();
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        // AUTOINCREMENT counters start again, as PostgreSQL's identities do after RESTART IDENTITY.
+        await using (var command = connection.CreateCommand()) {
+            command.Transaction = (SqliteTransaction)transaction;
+            command.CommandText = "SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_sequence'";
+            if (await command.ExecuteScalarAsync(cancellationToken) is not null) {
+                // The names come from the catalog, not from a caller; quoted as literals they bind nothing untrusted.
+                command.CommandText = "DELETE FROM sqlite_sequence WHERE name IN ("
+                                      + string.Join(", ", tables.Select(t => "'" + t.Replace("'", "''", StringComparison.Ordinal) + "'"))
+                                      + ")";
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
     private static void DeleteDatabaseFile(string path) {
         SqliteConnection.ClearAllPools();
         foreach (var file in new[] { path, path + "-wal", path + "-shm", path + "-journal" })
