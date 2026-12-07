@@ -853,12 +853,12 @@ public sealed class ModuleBootstrapperTransportTests {
         // A web companion assembly publishes its [ModuleEndpoints] contributor through the manifest; the host
         // bootstrapper calls it without the companion being part of the host compilation.
         var module = EncodeFields(
-            "Manifest", "ManifestOnly", "global::ManifestOnly.ManifestModule", "", "0", "0", "0", "0");
+            "Manifest", "ManifestOnly", "global::ManifestOnly.ManifestModule", "", "0", "0", "0");
         var hooks = EncodeFields("Manifest", "global::ManifestOnly.ManifestWebEndpoints", "1", "0");
 
         var librarySource = $$"""
                               [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Schema", "2")]
-                              [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v2", "{{module}}")]
+                              [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v3", "{{module}}")]
                               [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.ModuleEndpoints.v1", "{{hooks}}")]
 
                               namespace ManifestOnly;
@@ -1036,7 +1036,7 @@ public sealed class ModuleBootstrapperTransportTests {
     [Fact]
     public void Bootstrapper_RegistersANonPublicReferencedResourceFilter_ThroughItsRegistrar() {
         var module = EncodeFields(
-            "FilterLib", "FilterLib", "global::FilterLib.FilterModule", "", "0", "0", "0", "0");
+            "FilterLib", "FilterLib", "global::FilterLib.FilterModule", "", "0", "0", "0");
         var owner = EncodeFields("global::FilterLib.ContactAccess", "global::FilterLib.Contact", "FilterLib", "0",
             "global::FilterLib.ContactAccessElarionRegistration");
         var library = $$"""
@@ -1046,7 +1046,7 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Identity;
 
             [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Schema", "2")]
-            [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v2", "{{module}}")]
+            [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v3", "{{module}}")]
             [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.ResourceFilter.v1", "{{owner}}")]
 
             namespace FilterLib;
@@ -1896,7 +1896,6 @@ public sealed class ModuleBootstrapperTransportTests {
             "",
             "0",
             "0",
-            "0",
             "0");
         // The nested binding-members blob (ADR-0071): GetManifest.Query's one member, `required Guid Id`,
         // bound from the query string as an IParsable value type — eleven fields per member, the last the
@@ -1958,7 +1957,7 @@ public sealed class ModuleBootstrapperTransportTests {
                  using Elarion.Abstractions;
 
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Schema", "2")]
-                 [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v2", "{{module}}")]
+                 [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v3", "{{module}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.HttpEndpoint.v2", "{{http}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.RpcMethod.v2", "{{rpc}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.RpcMethod.v2", "{{errorsRpc}}")]
@@ -1985,7 +1984,7 @@ public sealed class ModuleBootstrapperTransportTests {
 
     private static string ResourceFilterLibSource() {
         var module = EncodeFields(
-            "FilterLib", "FilterLib", "global::FilterLib.FilterModule", "", "0", "0", "0", "0");
+            "FilterLib", "FilterLib", "global::FilterLib.FilterModule", "", "0", "0", "0");
         var owner = EncodeFields(
             "global::FilterLib.ContactAccess", "global::FilterLib.Contact", "FilterLib", "0");
         var shared = EncodeFields(
@@ -1999,7 +1998,7 @@ public sealed class ModuleBootstrapperTransportTests {
                  using Elarion.Authorization.EntityFrameworkCore;
 
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Schema", "2")]
-                 [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v2", "{{module}}")]
+                 [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.Module.v3", "{{module}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.ResourceFilter.v1", "{{owner}}")]
                  [assembly: System.Reflection.AssemblyMetadata("Elarion.Manifest.ResourceFilter.v1", "{{shared}}")]
 

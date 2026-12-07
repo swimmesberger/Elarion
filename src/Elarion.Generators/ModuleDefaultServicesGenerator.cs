@@ -20,11 +20,11 @@ namespace Elarion.Generators;
 /// <see cref="ModuleDefaultsEmitter"/> for the shared naming and filler contract.
 /// </para>
 /// <para>
-/// This generator also fills the <c>AddJsonTypeInfoResolver</c> hook itself, because the module's JSON context is
-/// declared by the module type (a static <c>GetJsonTypeInfoResolver()</c>) rather than by a category generator.
-/// That makes module composition self-contained: any container that calls a module's
-/// <c>ConfigureDefaultServices</c> gets its source-generated JSON context, without the host-assembly
-/// <c>ElarionBootstrapper</c> — the composition a test host cannot reference.
+/// This generator also fills the <c>AddJsonTypeInfoResolver</c> hook itself: it contributes every
+/// <c>JsonSerializerContext</c> the module owns (<see cref="JsonContextDiscovery"/>, ADR-0149) to the canonical JSON
+/// options. That makes module composition self-contained: any container that calls a module's
+/// <c>ConfigureDefaultServices</c> gets its JSON metadata, without the host-assembly <c>ElarionBootstrapper</c> — the
+/// composition a test host cannot reference.
 /// </para>
 /// </summary>
 [Generator(LanguageNames.CSharp)]
@@ -37,17 +37,16 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
     private static class TrackingNames {
         public const string Modules = "ModuleDefaultsModules";
         public const string Part = "ModuleDefaultsPart";
+        public const string JsonContexts = "ModuleDefaultsJsonContexts";
+        public const string JsonFillers = "ModuleDefaultsJsonFillers";
     }
 
     /// <param name="Namespace">The module type's namespace, or empty for the global namespace.</param>
     /// <param name="TypeName">The module's simple type name (the sibling class name is derived from it).</param>
-    /// <param name="TypeFqn">The module's fully-qualified name, used to call its static JSON hook.</param>
-    /// <param name="HasGetJsonTypeInfoResolver">Whether the module declares <c>static GetJsonTypeInfoResolver()</c>.</param>
-    private sealed record ModuleTarget(
-        string Namespace,
-        string TypeName,
-        string TypeFqn,
-        bool HasGetJsonTypeInfoResolver);
+    private sealed record ModuleTarget(string Namespace, string TypeName);
+
+    /// <summary>The JSON contexts one module (or the module part) contributes, sorted by name.</summary>
+    private sealed record JsonFiller(string Namespace, string TypeName, EquatableArray<string> ContextFqns);
 
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -60,19 +59,39 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
             .Select(static (module, _) => module!)
             .WithTrackingName(TrackingNames.Modules);
 
-        context.RegisterSourceOutput(modules, static (spc, module) => Emit(spc, module));
+        context.RegisterSourceOutput(modules, static (spc, module) => EmitSkeleton(spc, module));
 
         // A module part (ADR-0140) has no module type: its registrations hang off a generated type named after the
         // module, in the assembly's root namespace, which the part's manifest entry names for the host bootstrapper.
         var part = ModuleProviders.ModulePart(context)
-            .Select(static (module, _) => module is null
-                ? null
-                : new ModuleTarget(module.Namespace, module.TypeName, string.Empty, false))
+            .Select(static (module, _) => module is null ? null : new ModuleTarget(module.Namespace, module.TypeName))
             .WithTrackingName(TrackingNames.Part);
 
         context.RegisterSourceOutput(part, static (spc, module) => {
             if (module is not null)
                 EmitSkeleton(spc, module);
+        });
+
+        // The module's JSON contexts (ADR-0149): every context class System.Text.Json gives a Default instance, matched
+        // to its module by the membership rule. A context under no module is the host's to contribute.
+        var contexts = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                JsonContextDiscovery.JsonSerializableAttribute,
+                static (node, _) => node is ClassDeclarationSyntax,
+                static (ctx, _) => JsonContextDiscovery.Create(ctx.TargetSymbol))
+            .Where(static found => found is not null)
+            .Select(static (found, _) => found!)
+            .Collect()
+            .WithTrackingName(TrackingNames.JsonContexts);
+
+        var fillers = ModuleProviders.CollectModules(context)
+            .Combine(contexts)
+            .Select(static (pair, _) => AssignContexts(pair.Left, pair.Right))
+            .WithTrackingName(TrackingNames.JsonFillers);
+
+        context.RegisterSourceOutput(fillers, static (spc, items) => {
+            foreach (var filler in items)
+                EmitJsonFiller(spc, filler);
         });
     }
 
@@ -80,31 +99,55 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         if (ctx.TargetSymbol is not INamedTypeSymbol type)
             return null;
 
-        var ns = type.ContainingNamespace is { IsGlobalNamespace: false } containing
-            ? containing.ToDisplayString()
-            : string.Empty;
-        return new ModuleTarget(
-            ns,
-            type.Name,
-            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            AppModuleDiscovery.HasStaticMethod(type, "GetJsonTypeInfoResolver", 0));
+        return new ModuleTarget(JsonContextDiscovery.NamespaceOf(type), type.Name);
     }
 
-    private static void Emit(SourceProductionContext spc, ModuleTarget module) {
-        EmitSkeleton(spc, module);
+    private static EquatableArray<JsonFiller> AssignContexts(
+        EquatableArray<ModuleScanner.Module> modules,
+        System.Collections.Immutable.ImmutableArray<JsonContextDiscovery.Context> contexts) {
+        if (modules.Count == 0 || contexts.IsDefaultOrEmpty)
+            return EquatableArray<JsonFiller>.Empty;
 
-        // No filler when the module declares no context: the hook call site elides to a no-op, so a module
-        // without JSON types costs nothing and the skeleton still compiles.
-        if (!module.HasGetJsonTypeInfoResolver)
-            return;
+        var byModule = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        var moduleList = modules.ToList();
+        foreach (var found in contexts) {
+            // A partial context declared in several files is reported once per declaration; the set collapses them.
+            if (ModuleScanner.FindBest(found.Namespace, moduleList) is not { } owner)
+                continue;
+
+            if (!byModule.TryGetValue(owner.Name, out var set)) {
+                set = new SortedSet<string>(StringComparer.Ordinal);
+                byModule[owner.Name] = set;
+            }
+
+            set.Add(found.TypeFqn);
+        }
+
+        var result = new List<JsonFiller>();
+        foreach (var module in moduleList)
+            if (byModule.TryGetValue(module.Name, out var set))
+                result.Add(new JsonFiller(module.Namespace, module.TypeName, set.ToEquatableArray()));
+
+        return result.ToEquatableArray();
+    }
+
+    private static void EmitJsonFiller(SourceProductionContext spc, JsonFiller filler) {
+        // The same resolver instance composes into the chain once, so a module contributed twice (its own
+        // registration and a test host's) leaves the chain unchanged.
+        var body = new StringBuilder();
+        body.Append(JsonExtensionsFqn).AppendLine(".ConfigureElarionJson(services, static o =>");
+        body.AppendLine("        {");
+        foreach (var fqn in filler.ContextFqns)
+            body.Append("            o.TypeInfoResolvers.Add(").Append(fqn).AppendLine(".Default);");
+        body.Append("        });");
 
         ModuleDefaultsEmitter.EmitFiller(
             spc,
-            module.Namespace,
-            module.TypeName,
+            filler.Namespace,
+            filler.TypeName,
             ModuleDefaultsEmitter.AddJsonTypeInfoResolverMethod,
             "JsonTypeInfoResolver",
-            $"{JsonExtensionsFqn}.ConfigureElarionJson(services, o => o.TypeInfoResolvers.Add({module.TypeFqn}.GetJsonTypeInfoResolver()));");
+            body.ToString());
     }
 
     private static void EmitSkeleton(SourceProductionContext spc, ModuleTarget module) {
@@ -127,7 +170,7 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         sb.AppendLine($"public static partial class {className}");
         sb.AppendLine("{");
         sb.AppendLine(
-            "    /// <summary>Registers all generated default services for this module (handlers, stream handlers, services, validators, scheduled jobs, event consumers) and contributes the module's source-generated JSON context.</summary>");
+            "    /// <summary>Registers all generated default services for this module (handlers, stream handlers, services, validators, scheduled jobs, event consumers) and contributes the module's JSON contexts.</summary>");
         sb.AppendLine($"    public static {services} ConfigureDefaultServices({services} services)");
         sb.AppendLine("    {");
         foreach (var method in ModuleDefaultsEmitter.PartialMethods)

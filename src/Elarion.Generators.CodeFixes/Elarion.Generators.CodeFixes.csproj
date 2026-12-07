@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Code fixes for the diagnostics of Elarion.Generators.</Description>
+    <!-- Like the generators, a Roslyn component on netstandard2.0 with a singular TargetFramework (the bundling package
+         calls GetTargetPath on it); the repository-wide TargetFrameworks is cleared because the name does not end in
+         .Generators. A separate assembly, because a code fix needs the Workspaces layer, which the compiler does not
+         load: an analyzer assembly that references it would fail RS1038 and could not load in the command-line build. -->
+    <TargetFrameworks></TargetFrameworks>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <NoPackageAnalysis>true</NoPackageAnalysis>
+    <!-- Bundled into the Elarion runtime package next to the generator, like Elarion.Generators. -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" PrivateAssets="all"/>
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj" PrivateAssets="all"/>
+  </ItemGroup>
+
+</Project>

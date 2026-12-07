@@ -259,8 +259,9 @@ The application's host adds the package:
 
 - **Discovery works today.** A `[GenerateModuleBootstrapper]` host reads the `[AppModule]`s of referenced
   assemblies from their Elarion manifest, so the module's handlers, services, jobs, consumers, permissions, flags
-  and settings are registered, mapped on every transport and gated as one unit, with no line per module. Its
-  `GetJsonTypeInfoResolver()` brings its JSON metadata.
+  and settings are registered, mapped on every transport and gated as one unit, with no line per module. The
+  JSON contexts under its namespace come with its registration
+  ([ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md)).
 - **Required ports.** The application implements each one in one of its modules; that implementation translates
   the application's model into the module's. At start the host checks the required ports of every composed
   module and refuses to start with one sentence per gap:

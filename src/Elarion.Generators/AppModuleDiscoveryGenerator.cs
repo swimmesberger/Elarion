@@ -10,7 +10,7 @@ namespace Elarion.Generators;
 /// <summary>
 /// Generates the fixed-name <c>ElarionBootstrapper</c> class that auto-discovers all classes annotated
 /// with <c>[AppModule]</c> and emits feature-flag-gated calls to their convention-based
-/// static methods (<c>ConfigureServices</c>, <c>MapEndpoints</c>, <c>GetJsonTypeInfoResolver</c>), plus
+/// static methods (<c>ConfigureServices</c>, <c>MapEndpoints</c>), plus
 /// <c>[ModuleEndpoints]</c> contributor classes declaring endpoint hooks for a module from outside its assembly
 /// (current compilation and referenced manifests), called inside the named module's feature gate.
 /// <para>
@@ -138,7 +138,6 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         EquatableArray<string> DependsOn,
         bool HasConfigureServices,
         bool HasMapEndpoints,
-        bool HasGetJsonTypeInfoResolver,
         bool HasConfigureEndpointGroup,
         bool EmitDefaultServices,
         string? Schema
@@ -878,7 +877,6 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             module.DependsOn,
             module.HasConfigureServices,
             module.HasMapEndpoints,
-            module.HasGetJsonTypeInfoResolver,
             module.HasConfigureEndpointGroup,
             emitDefaultServices,
             module.Schema);
@@ -1136,14 +1134,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // The development-time check that handlers stay inside their declared error contract (ADR-0080).
         sb.AppendLine(
             "        global::Elarion.ErrorContractMonitorServiceCollectionExtensions.AddElarionErrorContractMonitor(services);");
-        // Contribute every enabled module's source-generated JSON context to the canonical serializer options, so
-        // every subsystem (JSON-RPC, MCP, idempotency, caching, outbox, settings) reads one shared configuration.
+        // The canonical JSON accessor every subsystem reads. Each module's generated services class contributes the
+        // module's JSON contexts to it (ADR-0149), gated with the module like the rest of its registrations.
         sb.AppendLine(
-            "        global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions.ConfigureElarionJson(services, o =>");
-        sb.AppendLine("        {");
-        sb.AppendLine("            foreach (var resolver in GetAllJsonTypeInfoResolvers(configuration))");
-        sb.AppendLine("                o.TypeInfoResolvers.Add(resolver);");
-        sb.AppendLine("        });");
+            "        global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions.AddElarionJson(services);");
         foreach (var entry in entries) {
             // Generated defaults (handlers, services, validators, scheduled jobs, event consumers) first, then those
             // of the module's parts (ADR-0140), then the module's optional hand-written ConfigureServices for custom
@@ -1250,28 +1244,6 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             sb.AppendLine("    }");
             sb.AppendLine();
         }
-
-        // --- GetAllJsonTypeInfoResolvers ---
-        sb.AppendLine("    /// <summary>Collects JSON type info resolvers from all enabled modules.</summary>");
-        sb.AppendLine(
-            "    public static global::System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver[] GetAllJsonTypeInfoResolvers(");
-        sb.AppendLine("        this global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
-        sb.AppendLine("    {");
-        sb.AppendLine(
-            "        var resolvers = new global::System.Collections.Generic.List<global::System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver>();");
-        foreach (var entry in entries) {
-            if (!entry.HasGetJsonTypeInfoResolver)
-                continue;
-
-            EmitModuleCall(
-                sb,
-                entry,
-                $"resolvers.Add({entry.TypeFqn}.GetJsonTypeInfoResolver());");
-        }
-
-        sb.AppendLine("        return resolvers.ToArray();");
-        sb.AppendLine("    }");
-        sb.AppendLine();
 
         // --- IsModuleEnabled ---
         sb.AppendLine(

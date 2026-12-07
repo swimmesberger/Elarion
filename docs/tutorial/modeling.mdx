@@ -196,31 +196,26 @@ public static partial class CoreModule {
 configuration. Each publishes its handlers, services, validation metadata, and JSON metadata.
 
 ```csharp title="src/Billing.Application/Modules/Clients/ClientsModule.cs"
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Modules;
 
 namespace Billing.Application.Modules.Clients;
 
 [AppModule("Clients")]
-public static partial class ClientsModule {
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() => ClientsJsonContext.Default;
-}
+public static partial class ClientsModule;
 ```
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/InvoicingModule.cs"
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Modules;
 
 namespace Billing.Application.Modules.Invoicing;
 
 [AppModule("Invoicing")]
-public static partial class InvoicingModule {
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() => InvoicingJsonContext.Default;
-}
+public static partial class InvoicingModule;
 ```
 
-The `ClientsJsonContext` and `InvoicingJsonContext` referenced above are created in the next step, as
-you add handlers — each module contributes its own [source-generated JSON metadata](/docs/capabilities/serialization).
+The `ClientsJsonContext` and `InvoicingJsonContext` are created in the next step, as you add handlers. Each lies
+under its module's namespace, which is all it takes for the module to contribute its
+[source-generated JSON metadata](/docs/capabilities/serialization#a-modules-json-contexts).
 
 <Callout type="info">
   Because the host names Invoicing switchable, an operator can switch it off entirely with

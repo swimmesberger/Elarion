@@ -67,36 +67,110 @@ public sealed class ModuleDefaultServicesGeneratorTests {
             .Should().BeGreaterThan(generated.IndexOf("        AddClientEvents(services);", StringComparison.Ordinal));
     }
 
+    // A complete context, as System.Text.Json's generator would finish it: the generator under test only names
+    // Default, and System.Text.Json's generator does not run in these tests.
+    private static string Context(string name, string accessibility = "public", string modifiers = "sealed partial") =>
+        $$"""
+          [System.Text.Json.Serialization.JsonSerializable(typeof(int))]
+          {{accessibility}} {{modifiers}} class {{name}} : System.Text.Json.Serialization.JsonSerializerContext {
+              public {{name}}() : base(null) { }
+              public static {{name}} Default { get; } = new();
+              protected override System.Text.Json.JsonSerializerOptions? GeneratedSerializerOptions => null;
+              public override System.Text.Json.Serialization.Metadata.JsonTypeInfo? GetTypeInfo(System.Type type) => null;
+          }
+          """;
+
     [Fact]
-    public void Json_EmitsFiller_WhenModuleDeclaresGetJsonTypeInfoResolver() {
-        const string source =
-            """
-            namespace Sample.Modules {
-                [Elarion.Abstractions.Modules.AppModule("Billing")]
-                public static class BillingModule {
-                    public static System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver GetJsonTypeInfoResolver() =>
-                        new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver();
-                }
-            }
-            """;
+    public void Json_ContributesTheContextsUnderTheModuleNamespace_SortedByFullName() {
+        var source =
+            $$"""
+              namespace Sample.Modules {
+                  [Elarion.Abstractions.Modules.AppModule("Billing")]
+                  public static class BillingModule { }
+
+                  {{Context("InvoicesJsonContext")}}
+              }
+
+              namespace Sample.Modules.Serialization {
+                  {{Context("ClientsJsonContext", "internal")}}
+              }
+              """;
 
         var filler = GenerateFiller(source);
 
         filler.Should().Contain(
             "    static partial void AddJsonTypeInfoResolver(global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
         filler.Should().Contain(
-            "global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions.ConfigureElarionJson(services, o => o.TypeInfoResolvers.Add(global::Sample.Modules.BillingModule.GetJsonTypeInfoResolver()));");
+            "global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions.ConfigureElarionJson(services, static o =>");
+        var invoices = filler.IndexOf("o.TypeInfoResolvers.Add(global::Sample.Modules.InvoicesJsonContext.Default);",
+            StringComparison.Ordinal);
+        var clients = filler.IndexOf(
+            "o.TypeInfoResolvers.Add(global::Sample.Modules.Serialization.ClientsJsonContext.Default);",
+            StringComparison.Ordinal);
+        invoices.Should().BeGreaterThan(0);
+        clients.Should().BeGreaterThan(0);
+        invoices.Should().BeLessThan(clients, "the contexts are contributed in ordinal order of their full names");
     }
 
     [Fact]
-    public void Json_EmitsNoFiller_WhenModuleDeclaresNoResolver() {
-        const string source =
+    public void Json_AContextBelongsToTheModuleWithTheLongestNamespace() {
+        var source =
+            $$"""
+              namespace Sample {
+                  [Elarion.Abstractions.Modules.AppModule("Outer")]
+                  public static class OuterModule { }
+              }
+
+              namespace Sample.Inner {
+                  [Elarion.Abstractions.Modules.AppModule("Inner")]
+                  public static class InnerModule { }
+
+                  {{Context("InnerJsonContext")}}
+              }
+              """;
+
+        var fillers = Run(source).GeneratedTrees
+            .Select(tree => tree.GetText().ToString())
+            .Where(text => text.Contains("ConfigureElarionJson"))
+            .ToList();
+
+        fillers.Should().ContainSingle()
+            .Which.Should().Contain("public static partial class InnerModuleElarionModuleServices")
+            .And.Contain("global::Sample.Inner.InnerJsonContext.Default");
+    }
+
+    [Fact]
+    public void Json_AModulePartContributesEveryContextOfTheAssembly() {
+        var source =
+            $$"""
+              [assembly: Elarion.Abstractions.Modules.ModulePart("Billing")]
+
+              namespace Anywhere.At.All {
+                  {{Context("ExportJsonContext", "internal")}}
+              }
+              """;
+
+        var filler = GenerateFiller(source);
+
+        filler.Should().Contain("public static partial class BillingModulePartElarionModuleServices");
+        filler.Should().Contain("o.TypeInfoResolvers.Add(global::Anywhere.At.All.ExportJsonContext.Default);");
+    }
+
+    [Theory]
+    [InlineData("namespace Elsewhere { CONTEXT }")]
+    [InlineData("namespace Sample.Modules { public static class Holder { private sealed partial class Hidden : System.Text.Json.Serialization.JsonSerializerContext { public Hidden() : base(null) { } public static Hidden Default { get; } = new(); protected override System.Text.Json.JsonSerializerOptions? GeneratedSerializerOptions => null; public override System.Text.Json.Serialization.Metadata.JsonTypeInfo? GetTypeInfo(System.Type type) => null; } } }")]
+    [InlineData("namespace Sample.Modules { public sealed class NotPartial : System.Text.Json.Serialization.JsonSerializerContext { public NotPartial() : base(null) { } public static NotPartial Default { get; } = new(); protected override System.Text.Json.JsonSerializerOptions? GeneratedSerializerOptions => null; public override System.Text.Json.Serialization.Metadata.JsonTypeInfo? GetTypeInfo(System.Type type) => null; } }")]
+    [InlineData("namespace Sample.Modules { [System.Text.Json.Serialization.JsonSerializable(typeof(int))] public abstract partial class Base : System.Text.Json.Serialization.JsonSerializerContext { protected Base() : base(null) { } } }")]
+    public void Json_ContributesNoContext_TheModuleRegistrationCannotName(string declaration) {
+        // Outside every module; nested private; not partial (System.Text.Json gives it no Default); abstract.
+        var source =
             """
             namespace Sample.Modules {
                 [Elarion.Abstractions.Modules.AppModule("Billing")]
                 public static class BillingModule { }
             }
-            """;
+
+            """ + declaration.Replace("CONTEXT", Context("HostJsonContext"));
 
         var result = Run(source);
 
@@ -107,20 +181,38 @@ public sealed class ModuleDefaultServicesGeneratorTests {
     }
 
     [Fact]
-    public void Generator_ReusesOutputs_AfterIrrelevantEdit() {
+    public void Json_EmitsNoFiller_WhenModuleHasNoContext() {
         const string source =
             """
             namespace Sample.Modules {
                 [Elarion.Abstractions.Modules.AppModule("Billing")]
-                public static class BillingModule {
-                    public static System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver GetJsonTypeInfoResolver() =>
-                        new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver();
-                }
+                public static class BillingModule { }
             }
             """;
 
+        var result = Run(source);
+
+        result.GeneratedTrees
+            .Any(tree => tree.GetText().ToString().Contains("ConfigureElarionJson"))
+            .Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("ModuleDefaultsModules")]
+    [InlineData("ModuleDefaultsJsonFillers")]
+    public void Generator_ReusesOutputs_AfterIrrelevantEdit(string trackingName) {
+        var source =
+            $$"""
+              namespace Sample.Modules {
+                  [Elarion.Abstractions.Modules.AppModule("Billing")]
+                  public static class BillingModule { }
+
+                  {{Context("BillingJsonContext")}}
+              }
+              """;
+
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
-            new ModuleDefaultServicesGenerator(), source, "ModuleDefaultsModules");
+            new ModuleDefaultServicesGenerator(), source, trackingName);
     }
 
     [Fact]

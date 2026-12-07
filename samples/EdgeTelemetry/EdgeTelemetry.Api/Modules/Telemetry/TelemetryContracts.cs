@@ -116,4 +116,9 @@ public sealed record IngestResult(int Written);
 [JsonSerializable(typeof(RegisterDevice.Command), TypeInfoPropertyName = "RegisterDeviceCommand")]
 [JsonSerializable(typeof(RenameDevice.Command), TypeInfoPropertyName = "RenameDeviceCommand")]
 [JsonSerializable(typeof(DeviceRegistered))]
+[JsonSerializable(typeof(GetDevice.Query), TypeInfoPropertyName = "GetDeviceQuery")]
+[JsonSerializable(typeof(GetLatestReading.Query), TypeInfoPropertyName = "GetLatestReadingQuery")]
+[JsonSerializable(typeof(GetMetricStats.Query), TypeInfoPropertyName = "GetMetricStatsQuery")]
+[JsonSerializable(typeof(GetReadingHistory.Query), TypeInfoPropertyName = "GetReadingHistoryQuery")]
+[JsonSerializable(typeof(IngestReadings.Command), TypeInfoPropertyName = "IngestReadingsCommand")]
 public sealed partial class TelemetryJsonContext : JsonSerializerContext;

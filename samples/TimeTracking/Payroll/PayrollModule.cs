@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Modules;
 using TimeTracking.Contract;
@@ -14,12 +13,7 @@ namespace Payroll;
 /// Payroll depend on TimeTracking; nothing declares that.
 /// </summary>
 [AppModule("Payroll")]
-public static partial class PayrollModule {
-    /// <summary>The module's source-generated JSON context.</summary>
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() {
-        return PayrollJsonContext.Default;
-    }
-}
+public static partial class PayrollModule;
 
 /// <summary>A person's payslip over everything they recorded, paid at one flat rate.</summary>
 [Handler("payroll.payslip")]
@@ -41,6 +35,7 @@ public sealed class GetPayslip(ITimesheet timesheet) : IHandler<GetPayslip.Query
     }
 }
 
+// Under the module's namespace, so the module's generated registration contributes it (ADR-0149).
 [JsonSerializable(typeof(GetPayslip.Query))]
 [JsonSerializable(typeof(GetPayslip.Response))]
 internal sealed partial class PayrollJsonContext : JsonSerializerContext;

@@ -36,7 +36,7 @@ public sealed class ElarionManifestGeneratorTests {
         diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .Should().BeEmpty();
         generated.Should().Contain("Elarion.Manifest.Schema")
-            .And.Contain("Elarion.Manifest.Module.v2")
+            .And.Contain("Elarion.Manifest.Module.v3")
             .And.Contain("Elarion.Manifest.HttpEndpoint.v2")
             .And.Contain("Elarion.Manifest.RpcMethod.v2")
             .And.Contain("AssemblyMetadataAttribute");

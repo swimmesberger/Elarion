@@ -31,8 +31,7 @@ using Elarion.AspNetCore;
 
 `ElarionBootstrapper` gains **extension methods on their natural receivers** so the host wires modules
 fluently: `services.AddElarion(configuration)`, `endpoints.MapElarionEndpoints(configuration)`,
-`registry.RegisterHandlers(configuration)`, `configuration.GetMcpMetadata()`,
-`configuration.GetAllJsonTypeInfoResolvers()`, and
+`registry.RegisterHandlers(configuration)`, `configuration.GetMcpMetadata()`, and
 `configuration.IsModuleEnabled(name)` — plus the parameterless `ElarionBootstrapper.GetAllModuleNames()`
 and per-module transport extension methods (`Map{Module}Http`, `Add{Module}Handlers`)
 and the parameterless `Get{Module}McpMetadata` for every module that owns `[HttpEndpoint]` / `[Handler]`

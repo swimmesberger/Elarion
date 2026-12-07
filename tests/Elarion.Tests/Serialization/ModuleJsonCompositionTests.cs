@@ -15,20 +15,20 @@ namespace Elarion.Tests.Serialization;
 /// Pins the self-contained module composition contract: a container that only calls a module's generated
 /// <c>ConfigureDefaultServices</c> — the composition a test host or any non-host assembly can reach, since the
 /// host-assembly <c>ElarionBootstrapper</c> is out of reach by construction — must still resolve
-/// <see cref="IElarionJsonSerialization"/> with the module's source-generated JSON context in the chain.
+/// <see cref="IElarionJsonSerialization"/> with the JSON context under the module's namespace in the chain (ADR-0149).
 /// Compiles the module with <see cref="ModuleDefaultServicesGenerator"/>, loads it, and executes the emitted code,
 /// so a renamed hook or a changed filler body fails here rather than at a consumer's runtime.
 /// </summary>
 public sealed class ModuleJsonCompositionTests {
     [Fact]
-    public void ConfigureDefaultServices_Alone_ContributesTheModuleJsonContext() {
+    public void ConfigureDefaultServices_Alone_ContributesTheContextUnderTheModuleNamespace() {
         var assembly = CompileModule();
         var services = new ServiceCollection();
 
         InvokeConfigureDefaultServices(assembly, services);
 
-        // No AddElarion, no AddElarionJson, no hand-written ConfigureElarionJson: the module's own registration
-        // brings the accessor and its context along.
+        // No AddElarion, no AddElarionJson, no hand-written ConfigureElarionJson and no hook on the module class: the
+        // module's own registration finds the context under its namespace and brings it and the accessor along.
         var serialization = services.BuildServiceProvider().GetRequiredService<IElarionJsonSerialization>();
         var info = serialization.GetTypeInfo<ModuleCompositionDto>();
 
@@ -39,13 +39,14 @@ public sealed class ModuleJsonCompositionTests {
 
     [Fact]
     public void ConfigureDefaultServices_ComposedWithTheHostContribution_ContributesTheContextOnce() {
-        // The real host runs both paths: the module's own contribution and the bootstrapper's
-        // GetAllJsonTypeInfoResolvers loop. The chain must look exactly as it did before either existed alone.
+        // A host may contribute the module's context again (a test host that composes the module and adds it by hand).
+        // The chain must look exactly as it does with the module's own contribution alone.
         var assembly = CompileModule();
         var services = new ServiceCollection();
 
         InvokeConfigureDefaultServices(assembly, services);
-        services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(ModuleCompositionJsonContext.Default));
+        InvokeConfigureDefaultServices(assembly, services);
+        services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(ContextOf(assembly)));
 
         var options = services.BuildServiceProvider().GetRequiredService<IElarionJsonSerialization>().Options;
 
@@ -66,16 +67,44 @@ public sealed class ModuleJsonCompositionTests {
         configure!.Invoke(null, [services]);
     }
 
+    private static System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver ContextOf(Assembly assembly) {
+        var context = assembly.GetType("Sample.Composition.Serialization.CompositionJsonContext");
+        context.Should().NotBeNull();
+        return (System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)context!
+            .GetProperty("Default", BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
+    }
+
     private static Assembly CompileModule() {
-        // The module's hook returns a context owned by this test assembly: what is under test is that the emitted
-        // ConfigureDefaultServices calls the hook and routes it into ConfigureElarionJson, not where the context lives.
+        // The module class declares nothing but the attribute; the context lies under its namespace. System.Text.Json's
+        // generator does not run here, so the context finishes itself the way that generator would (a Default instance)
+        // and answers with the metadata of a context of this test assembly: what is under test is that the emitted
+        // ConfigureDefaultServices finds the context and routes it into ConfigureElarionJson.
         const string source =
             """
             namespace Sample.Composition {
                 [Elarion.Abstractions.Modules.AppModule("Composition")]
-                public static class CompositionModule {
-                    public static System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver GetJsonTypeInfoResolver() =>
-                        Elarion.Tests.Serialization.ModuleCompositionJsonContext.Default;
+                public static class CompositionModule;
+            }
+
+            namespace Sample.Composition.Serialization {
+                [System.Text.Json.Serialization.JsonSerializable(typeof(Elarion.Tests.Serialization.ModuleCompositionDto))]
+                internal sealed partial class CompositionJsonContext
+                    : System.Text.Json.Serialization.JsonSerializerContext,
+                      System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver {
+                    public CompositionJsonContext() : base(null) { }
+
+                    public static CompositionJsonContext Default { get; } = new();
+
+                    protected override System.Text.Json.JsonSerializerOptions? GeneratedSerializerOptions => null;
+
+                    public override System.Text.Json.Serialization.Metadata.JsonTypeInfo? GetTypeInfo(System.Type type) =>
+                        Elarion.Tests.Serialization.ModuleCompositionJsonContext.Default.GetTypeInfo(type);
+
+                    System.Text.Json.Serialization.Metadata.JsonTypeInfo?
+                        System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver.GetTypeInfo(
+                            System.Type type, System.Text.Json.JsonSerializerOptions options) =>
+                        ((System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)
+                            Elarion.Tests.Serialization.ModuleCompositionJsonContext.Default).GetTypeInfo(type, options);
                 }
             }
             """;
@@ -119,6 +148,6 @@ public sealed record ModuleCompositionDto {
     public string Name { get; init; } = string.Empty;
 }
 
-/// <summary>Stands in for a module's generated JSON context.</summary>
+/// <summary>The metadata the dynamically compiled module's context answers with.</summary>
 [JsonSerializable(typeof(ModuleCompositionDto))]
 public sealed partial class ModuleCompositionJsonContext : JsonSerializerContext;

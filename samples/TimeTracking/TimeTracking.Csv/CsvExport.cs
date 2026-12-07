@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Serialization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Modules;
 using TimeTracking.Contract;
@@ -33,3 +34,9 @@ internal sealed class ExportTimesheet(ITimesheet timesheet, CsvTimesheetWriter w
         return new TimesheetExport(query.Person, writer.Write(entries));
     }
 }
+
+/// <summary>The part's own JSON context: a context of a module part is registered with the part's services, inside the
+/// module's switch (ADR-0149).</summary>
+[JsonSerializable(typeof(ExportTimesheetQuery))]
+[JsonSerializable(typeof(TimesheetExport))]
+internal sealed partial class CsvExportJsonContext : JsonSerializerContext;

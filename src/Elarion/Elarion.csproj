@@ -29,10 +29,15 @@
     <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all"/>
+    <!-- The code fixes of the generator's diagnostics (ELRPC016 adds the missing [JsonSerializable] line, ADR-0149).
+         Built for the package only; the IDE loads them from the analyzers folder beside the generator. -->
+    <ProjectReference Include="..\Elarion.Generators.CodeFixes\Elarion.Generators.CodeFixes.csproj"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
   </ItemGroup>
 
   <Target Name="_BundleElarionGenerator" BeforeTargets="_GetPackageFiles">
-    <MSBuild Projects="..\Elarion.Generators\Elarion.Generators.csproj"
+    <MSBuild Projects="..\Elarion.Generators\Elarion.Generators.csproj;..\Elarion.Generators.CodeFixes\Elarion.Generators.CodeFixes.csproj"
              Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" ItemName="_ElarionGeneratorAnalyzer"/>
     </MSBuild>

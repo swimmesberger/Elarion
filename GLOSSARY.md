@@ -202,6 +202,11 @@ _Avoid_: registry, catalog (which names a runtime list), index
 `rpc-schema.json`, exported from the handlers; the single input of the generated TypeScript client.
 _Avoid_: OpenAPI document (a different artefact), contract file, IDL
 
+**Module JSON context**:
+A `JsonSerializerContext` that belongs to a module by the membership rule (under its namespace, or in one of its
+parts). The module's generated registration contributes it to the canonical JSON options; nothing names it by hand.
+_Avoid_: module resolver, JSON hook, `GetJsonTypeInfoResolver`
+
 ### Authorization, gating and validation
 
 **Requirement**:

@@ -168,19 +168,14 @@ public static partial class ClientsModule {
     // Optional: only for extra, non-generated wiring.
     public static void ConfigureServices(IServiceCollection services, IConfiguration configuration) =>
         services.Configure<ClientOptions>(configuration.GetSection("Clients"));
-
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() => ClientsJsonContext.Default;
 }
 ```
 
-`GetJsonTypeInfoResolver()` must be **pure and return a stable instance** — the `.Default` singleton above, or a
-`static readonly` field built once. The framework invokes it up to twice per host startup (the module's own
-registration and the bootstrapper's aggregate both contribute it) and collapses duplicates by *reference*, so a
-body that mints a resolver per call — typically `JsonTypeInfoResolver.Combine(A.Default, B.Default)` — is
-contributed twice. Hoist such a combination into a `static readonly` field and return that.
+A module needs no JSON hook either: every `JsonSerializerContext` under the module's namespace (or in a module part)
+is the module's, and its generated registration contributes it
+([serialization](/docs/capabilities/serialization#a-modules-json-contexts)).
 
-The convention-based module hooks (`ConfigureServices`, `MapEndpoints`, `GetJsonTypeInfoResolver`,
-`ConfigureEndpointGroup`) and the core-vs-feature distinction are covered in
+The convention-based module hooks (`ConfigureServices`, `MapEndpoints`, `ConfigureEndpointGroup`) and the core-vs-feature distinction are covered in
 [Modules](/docs/concepts/modules); the registration mechanics in
 [Source generation](/docs/concepts/source-generation). The two endpoint hooks may also be declared for a
 module from outside its assembly with

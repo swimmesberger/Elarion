@@ -16,10 +16,12 @@ namespace Elarion.Abstractions.Modules;
 /// sibling registers the module's discovered handlers, services, validators, scheduled jobs, and event
 /// consumers automatically. <c>ConfigureServices</c> below is therefore reserved for registrations no attribute
 /// expresses (one instance under several service types, several implementations of one interface, a keyed
-/// service, a registration computed from configuration) and runs after the generated defaults.
+/// service, a registration computed from configuration) and runs after the generated defaults. The same class
+/// contributes the module's JSON metadata: every <c>JsonSerializerContext</c> that belongs to the module is found and
+/// registered, so the module class declares none.
 /// </para>
 /// <para>
-/// The annotated class may implement any of these static methods. All methods are optional
+/// The annotated class may implement either of these static methods. Both are optional
 /// and convention-based:
 /// <list type="bullet">
 ///   <item>
@@ -29,10 +31,6 @@ namespace Elarion.Abstractions.Modules;
 ///   <item>
 ///     <c>static void MapEndpoints(IEndpointRouteBuilder endpoints)</c>
 ///     — declare Minimal API endpoint mappings for this module.
-///   </item>
-///   <item>
-///     <c>static IJsonTypeInfoResolver GetJsonTypeInfoResolver()</c>
-///     — return the module's STJ source-generated serializer context.
 ///   </item>
 /// </list>
 /// </para>

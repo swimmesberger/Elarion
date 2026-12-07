@@ -21,8 +21,10 @@ internal static class ElarionManifest {
         DiagnosticSeverity.Warning,
         true);
 
-    // v2 replaces the declared DependsOn and the module kind with the derived dependencies (ADR-0140).
-    public const string ModuleKey = "Elarion.Manifest.Module.v2";
+    // v2 replaces the declared DependsOn and the module kind with the derived dependencies (ADR-0140); v3 drops the
+    // GetJsonTypeInfoResolver hook flag, because a module's JSON contexts are discovered and registered by its own
+    // generated services class (ADR-0149).
+    public const string ModuleKey = "Elarion.Manifest.Module.v3";
     public const string ModulePartKey = "Elarion.Manifest.ModulePart.v1";
     public const string ModuleEndpointsKey = "Elarion.Manifest.ModuleEndpoints.v1";
     // v2 appends the compile-time binding-member classification (ADR-0071); v1 entries predate generator-owned
@@ -98,8 +100,8 @@ internal static class ElarionManifest {
 
     // An [AppModule] of the assembly. DependsOn holds the modules its types inject a type of (ADR-0140), derived by
     // ModuleDependencyDiscovery, sorted; the host bootstrapper orders the modules by it and checks it at start.
-    // Schema is the module's declared schema, which gives it a migration stream of its own (ADR-0143); it rides a
-    // count-gated appended field (no key bump): an 8-field entry predates it and decodes with none.
+    // Schema is the module's declared schema, which gives it a migration stream of its own (ADR-0143); it is the last
+    // field, and an entry without it decodes with none.
     public sealed record Module(
         string ModuleName,
         string Namespace,
@@ -107,7 +109,6 @@ internal static class ElarionManifest {
         EquatableArray<string> DependsOn,
         bool HasConfigureServices,
         bool HasMapEndpoints,
-        bool HasGetJsonTypeInfoResolver,
         bool HasConfigureEndpointGroup,
         string? Schema = null
     );
@@ -285,7 +286,6 @@ internal static class ElarionManifest {
             EncodeNames(module.DependsOn),
             EncodeBool(module.HasConfigureServices),
             EncodeBool(module.HasMapEndpoints),
-            EncodeBool(module.HasGetJsonTypeInfoResolver),
             EncodeBool(module.HasConfigureEndpointGroup),
             module.Schema);
     }
@@ -498,15 +498,14 @@ internal static class ElarionManifest {
 
     public static bool TryDecodeModule(string value, out Module? module) {
         module = null;
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (8 or 9))
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (7 or 8))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null)
             return false;
         if (!TryDecodeNames(fields[3], out var dependsOn) ||
             !TryDecodeBool(fields[4], out var hasConfigureServices) ||
             !TryDecodeBool(fields[5], out var hasMapEndpoints) ||
-            !TryDecodeBool(fields[6], out var hasGetJsonTypeInfoResolver) ||
-            !TryDecodeBool(fields[7], out var hasConfigureEndpointGroup))
+            !TryDecodeBool(fields[6], out var hasConfigureEndpointGroup))
             return false;
 
         module = new Module(
@@ -516,9 +515,8 @@ internal static class ElarionManifest {
             dependsOn,
             hasConfigureServices,
             hasMapEndpoints,
-            hasGetJsonTypeInfoResolver,
             hasConfigureEndpointGroup,
-            fields.Count > 8 ? fields[8] : null);
+            fields.Count > 7 ? fields[7] : null);
         return true;
     }
 

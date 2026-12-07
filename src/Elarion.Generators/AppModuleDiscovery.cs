@@ -28,7 +28,6 @@ internal static class AppModuleDiscovery {
                 EquatableArray<string>.Empty,
                 HasStaticMethod(type, "ConfigureServices", 2),
                 HasStaticMethod(type, "MapEndpoints", 1),
-                HasStaticMethod(type, "GetJsonTypeInfoResolver", 0),
                 HasStaticMethod(type, "ConfigureEndpointGroup", 1),
                 ReadSchema(attr));
         }

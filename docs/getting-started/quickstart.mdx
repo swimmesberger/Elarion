@@ -43,19 +43,15 @@ A module is a static partial class marked with `[AppModule]`, placed at the root
 will contain your handlers and services. Modules are enabled by default.
 
 ```csharp title="MyApp.Application/Modules/Clients/ClientsModule.cs"
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Modules;
 
 namespace MyApp.Application.Modules.Clients;
 
 [AppModule("Clients")]
-public static partial class ClientsModule {
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() =>
-        ClientsJsonContext.Default;
-}
+public static partial class ClientsModule;
 ```
 
-That is the whole module declaration. You don't register its handlers or services by hand —
+That is the whole module declaration. You don't register its handlers, services or JSON context by hand —
 under `[GenerateModuleBootstrapper]` (added below) the generators emit a `ConfigureDefaultServices` that
 the host bootstrapper calls for you, gated by `Modules:Clients:Enabled`. The optional `ConfigureServices`
 hook is reserved for additional, non-generated wiring (options binding, third-party libraries):
@@ -63,8 +59,6 @@ hook is reserved for additional, non-generated wiring (options binding, third-pa
 ```csharp
 [AppModule("Clients")]
 public static partial class ClientsModule {
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() => ClientsJsonContext.Default;
-
     // Optional hook — only for wiring the generators can't emit (options, third-party services):
     public static void ConfigureServices(IServiceCollection services, IConfiguration configuration) {
         services.Configure<ClientsOptions>(configuration.GetSection("Clients"));

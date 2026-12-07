@@ -52,6 +52,9 @@ public sealed class AppModuleDiscoveryGeneratorTests {
                 }
 
                 public static class ElarionJsonServiceCollectionExtensions {
+                    public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddElarionJson(
+                        Microsoft.Extensions.DependencyInjection.IServiceCollection services) => services;
+
                     public static Microsoft.Extensions.DependencyInjection.IServiceCollection ConfigureElarionJson(
                         Microsoft.Extensions.DependencyInjection.IServiceCollection services,
                         System.Action<ElarionJsonOptions> configure) => services;
@@ -141,6 +144,12 @@ public sealed class AppModuleDiscoveryGeneratorTests {
             .BeLessThan(generated.IndexOf(
                 "global::Sample.Modules.Core.CoreModule.ConfigureServices",
                 StringComparison.Ordinal));
+
+        // The JSON contexts ride the modules' own registrations (ADR-0149): the bootstrapper registers the accessor
+        // only, and calls no hook on a module class.
+        generated.Should().Contain(
+            "global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions.AddElarionJson(services);");
+        generated.Should().NotContain("GetAllJsonTypeInfoResolvers").And.NotContain("GetJsonTypeInfoResolver");
     }
 
     private static string GenerateModuleBootstrapperSource(string source) {

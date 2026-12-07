@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Modules;
 using Elarion.Sql;
@@ -21,12 +20,7 @@ namespace TimeTracking;
 /// enough.
 /// </remarks>
 [AppModule("TimeTracking", Schema = "time_tracking")]
-public static partial class TimeTrackingModule {
-    /// <summary>The module's source-generated JSON context, covering the contract types its operations return.</summary>
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() {
-        return TimeTrackingJsonContext.Default;
-    }
-}
+public static partial class TimeTrackingModule;
 
 /// <summary>A row of the module's <c>time_entries</c> table, in the module's schema.</summary>
 [SqlRecord("time_tracking.time_entries")]
@@ -70,8 +64,8 @@ internal sealed class RecordTime(ITimesheet timesheet) : IHandler<RecordTimeComm
     }
 }
 
+// The contract types this assembly's operations take and return. The contract assembly holds no context: it bundles no
+// generator, so nothing would register one there (ADR-0149).
 [JsonSerializable(typeof(RecordTimeCommand))]
 [JsonSerializable(typeof(TimeEntry))]
-[JsonSerializable(typeof(ExportTimesheetQuery))]
-[JsonSerializable(typeof(TimesheetExport))]
 internal sealed partial class TimeTrackingJsonContext : JsonSerializerContext;

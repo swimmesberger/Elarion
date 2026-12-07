@@ -282,6 +282,22 @@ minor releases may include breaking changes.
 - **Npgsql parameter types are set only on an Npgsql parameter** (`Elarion.Sql`): the code generated under
   `[UseElarionSql(Provider = SqlProvider.Npgsql)]` (`jsonb`, `xid`, a data type name) no longer casts, so the assembly
   runs its portable records on SQLite too.
+- **BREAKING: a module's JSON contexts are found by namespace, and every handler contract type must be in one**
+  (ADR-0149, spec 0022). The module's generated registration contributes every `JsonSerializerContext` under the
+  module's namespace (or in one of its module parts) to the canonical JSON options; the `GetJsonTypeInfoResolver()`
+  hook is gone, and so are the bootstrapper's `GetAllJsonTypeInfoResolvers()` and the module hook's manifest flag
+  (the manifest key is now `Elarion.Manifest.Module.v3`). `ELRPC016` is now an **error**: a module's handler on a
+  transport whose request or response type, declared by the module, is neither listed in nor reached by a context of
+  the module fails the build instead of the first call. A code fix adds the missing
+  `[JsonSerializable(typeof(T))]` line (with a `TypeInfoPropertyName` for a nested type) or creates
+  `{Module}JsonContext` beside the module class. As an error it found five handler types missing from a sample's
+  context, each of which failed only on its first call. See
+  [A module's JSON contexts](https://elarion.wimmesberger.dev/docs/capabilities/serialization#a-modules-json-contexts).
+
+  Migration: delete `GetJsonTypeInfoResolver()` from every `[AppModule]` class; keep each module's context under the
+  module's namespace or in a module part, or contribute it with `ConfigureElarionJson` when it lies elsewhere (a
+  context in a `[assembly: ModuleContracts]` assembly is not found); apply the `ELRPC016` code fix wherever the build
+  now fails; a host that called `GetAllJsonTypeInfoResolvers()` drops the call, `AddElarion` composes the contexts.
 - **BREAKING: the outbox, idempotency and the scheduling claims are written once against the SQL session; their EF
   Core packages are gone** (ADR-0145, spec 0018). A store no longer lives in the application's `DbContext`: it writes
   on the scope's SQL session, so its rows commit with the handler's writes whether the handler used the session or

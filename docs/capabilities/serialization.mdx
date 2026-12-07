@@ -1,10 +1,10 @@
 ---
 title: Serialization
-description: One canonical JsonSerializerOptions that every Elarion subsystem reads, composed from per-module source-generated JSON contexts for AOT-friendly serialization.
+description: One canonical JsonSerializerOptions that every Elarion subsystem reads, composed from the source-generated JSON contexts each module owns, for AOT-friendly serialization.
 ---
 
 Elarion uses `System.Text.Json` source-generated metadata so serialization is AOT-friendly and follows
-module boundaries. Each module contributes its own `JsonSerializerContext`, and the framework composes
+module boundaries. Each module contributes the `JsonSerializerContext` classes under its namespace, and the framework composes
 them into **one canonical `JsonSerializerOptions`** that every subsystem — JSON-RPC, MCP, idempotency,
 caching, the outbox, and settings — reads through the `IElarionJsonSerialization` accessor. You configure
 the JSON type context **once**; you no longer build or thread `JsonSerializerOptions` into each subsystem.
@@ -12,44 +12,57 @@ the JSON type context **once**; you no longer build or thread `JsonSerializerOpt
 See [ADR-0023](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0023-canonical-json-serialization.md)
 for the design.
 
-## Per-module JSON contexts
+## A module's JSON contexts
 
-Each module declares a source-generated context for its request/response and nested DTO types:
+Each module declares a source-generated context for its request/response and nested DTO types, anywhere under the
+module's namespace:
 
 ```csharp
 using System.Text.Json.Serialization;
 
 namespace MyApp.Application.Modules.Clients;
 
-[JsonSerializable(typeof(GetClient.Query))]
-[JsonSerializable(typeof(GetClient.Response))]
-[JsonSerializable(typeof(CreateClient.Command))]
-[JsonSerializable(typeof(CreateClient.Response))]
-public sealed partial class ClientsJsonContext : JsonSerializerContext;
+[JsonSerializable(typeof(GetClient.Query), TypeInfoPropertyName = "GetClientQuery")]
+[JsonSerializable(typeof(GetClient.Response), TypeInfoPropertyName = "GetClientResponse")]
+[JsonSerializable(typeof(CreateClient.Command), TypeInfoPropertyName = "CreateClientCommand")]
+[JsonSerializable(typeof(CreateClient.Response), TypeInfoPropertyName = "CreateClientResponse")]
+internal sealed partial class ClientsJsonContext : JsonSerializerContext;
 ```
+
+Nothing else names it. The module's generated registration (`ConfigureDefaultServices`) finds every context that
+belongs to the module and contributes its `.Default` instance to the canonical options, inside the module's switch.
+A context belongs to a module by the [membership rule](/docs/concepts/modules): its namespace lies under the
+module's `[AppModule]` namespace in the module's assembly (the module with the longest namespace wins), or it is
+declared in a [module part](/docs/concepts/modules) (`[assembly: ModulePart]`), whose registration contributes it.
+A context is found when System.Text.Json gives it a `Default` instance (a `partial`, non-generic, non-abstract class
+that lists at least one type) and the module's registration can name it (`public` or `internal`, as is every type
+around it). A module may have several; they are contributed in the order of their full names.
+
+Two places are not searched:
+
+- **A `[assembly: ModuleContracts]` assembly.** It bundles no generator, and nothing scans the assemblies that
+  reference it. List its types in a context of the assembly whose handlers take and return them.
+- **A namespace under no module.** A context there (the host's own, a shared kernel's) is the host's to contribute
+  with `ConfigureElarionJson` (see [shared-kernel types](#shared-kernel-types)).
 
 List each handler's request and response type. A type they reach through a property, a type argument, an array
-element or `[JsonDerivedType]` gets its metadata with them and needs no line of its own. Handlers usually nest their
-`Query`/`Command` and `Response`, so two of them share a simple name; give those a `TypeInfoPropertyName`
-(`[JsonSerializable(typeof(GetClient.Response), TypeInfoPropertyName = "GetClientResponse")]`).
+element or `[JsonDerivedType]` gets its metadata with them and needs no line of its own. A collection response is
+listed as itself (`[JsonSerializable(typeof(List<Item>))]`): the element's line does not give the collection
+metadata. Handlers usually nest their `Query`/`Command` and `Response`, so two of them share a simple name; give
+those a `TypeInfoPropertyName`, as above.
+
+### What the build checks
 
 The file is written by hand: a source generator cannot write it, because System.Text.Json's generator does not see
-attributes another generator emits. The build checks it instead. `ELRPC016` names a `[Handler]` whose request or
-response type no context of the assembly lists or reaches, at the handler, before the first call or the schema export
-fails on it. It is a suggestion by default, because a host that serves a handler over HTTP only, binding its request
-from the route and the query string, rightly lists neither. An application whose handlers are called over JSON-RPC
-makes it a warning (or an error) in `.editorconfig`:
+attributes another generator emits. The build checks it instead. `ELRPC016` is an **error** on a module's
+`[Handler]` whose request or response type no context of the module lists or reaches, before the first call or the
+schema export fails on it. It checks the types the module declares, in its own assembly or its contract assembly; a
+framework or shared-kernel type is another context's to list, and a handler with `Transports = 0` is dispatched in
+process only.
 
-```ini
-[*.cs]
-dotnet_diagnostic.ELRPC016.severity = warning
-```
-
-The module exposes it through `GetJsonTypeInfoResolver()`:
-
-```csharp
-public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() => ClientsJsonContext.Default;
-```
+The error comes with a code fix. It adds the missing line to the module's context, with a `TypeInfoPropertyName`
+made of the containing types' names for a nested type (`CreateInvoice.Command` gets `CreateInvoiceCommand`), and
+when the module has no context it creates `{Module}JsonContext` beside the module class, in the module's namespace.
 
 ## The canonical serializer
 
@@ -63,21 +76,21 @@ registers **no bare `JsonSerializerOptions`** in DI, so it never collides with a
 The options are **composed** from contributions, in order (first-match-wins):
 
 1. **Transport envelope contexts** — `AddElarionJsonRpc` / `AddElarionMcp` insert their envelope context first.
-2. **Module DTO contexts** — a module's generated `ConfigureDefaultServices` contributes its own
-   `GetJsonTypeInfoResolver()`, and the generated `AddElarion(configuration)` contributes every enabled module's
-   again (gated by `Modules:{Name}:Enabled`). The same resolver instance composes into the chain **once**.
+2. **Module DTO contexts** — each module's generated `ConfigureDefaultServices` contributes the contexts that belong
+   to it, which the generated `AddElarion(configuration)` calls for every module that is on. The same resolver
+   instance composes into the chain **once**.
 3. **Host extras** — anything you add via `ConfigureElarionJson`.
 4. **The framework context** — `ElarionFrameworkJsonContext`, seeded automatically (see below). It is
    appended last *unless* a host contributed that same instance earlier, in which case it stays where the
    host put it — the chain composes each resolver instance once.
 
 <Callout type="info">
-  Because the module's context rides along with its own registration, **composing a module is self-contained**: a
+  Because the module's contexts ride along with its own registration, **composing a module is self-contained**: a
   test host (or any assembly that cannot reference the host's generated `ElarionBootstrapper` without inverting the
   dependency) gets the module's JSON metadata by calling that module's registration — no hand-written
-  `ConfigureElarionJson(o => o.TypeInfoResolvers.Add(MyModule.GetJsonTypeInfoResolver()))`. Contribute a **stable
-  resolver instance** (a generated context's `.Default` singleton is one) so the duplicate collapses; a freshly
-  constructed resolver per contribution is a distinct instance and lands in the chain repeatedly.
+  `ConfigureElarionJson`. When you contribute a resolver yourself, contribute a **stable instance** (a generated
+  context's `.Default` singleton is one) so a duplicate collapses; a freshly constructed resolver per contribution
+  is a distinct instance and lands in the chain repeatedly.
 </Callout>
 
 <Callout type="info">
@@ -137,7 +150,7 @@ an AOT-strict host. Payloads you attach yourself (via `AppError.Validation(messa
 So a typical host composes nothing by hand:
 
 ```csharp
-builder.Services.AddElarion(builder.Configuration);   // contributes module contexts + registers the accessor
+builder.Services.AddElarion(builder.Configuration);   // registers the accessor; each module contributes its contexts
 
 builder.Services.AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers);
 builder.Services.AddElarionMcp(
