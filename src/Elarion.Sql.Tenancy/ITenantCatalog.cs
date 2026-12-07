@@ -1,3 +1,5 @@
+using Elarion.Abstractions.MultiTenancy;
+
 namespace Elarion.Sql.Tenancy;
 
 /// <summary>

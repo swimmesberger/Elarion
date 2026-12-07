@@ -18,6 +18,13 @@ public sealed class TenantStoreOptions {
     public int MigrationConcurrency { get; set; } = 4;
 
     /// <summary>
+    /// How many tenant stores the framework's background work runs in at a time on a node: the outbox's delivery, the
+    /// purges and the sweeps, each of which visits every tenant store the node serves once per cycle (ADR-0164). The
+    /// default is four.
+    /// </summary>
+    public int BackgroundConcurrency { get; set; } = 4;
+
+    /// <summary>
     /// How often every node reads the tenant catalog again, which is how a suspension, an erasure or a tenant provisioned
     /// on another node reaches it. The node that made the change knows it at once. The default is ten seconds.
     /// </summary>

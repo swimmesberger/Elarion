@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -156,26 +157,15 @@ internal sealed class TenantStores(
     private async Task<(IReadOnlyList<TenantRunResult> Results, IReadOnlyList<MigrationStepResult> Steps)>
         MigrateActiveAsync(CancellationToken cancellationToken) {
         var tenants = await catalog.ListAsync(TenantState.Active, cancellationToken).ConfigureAwait(false);
-        var results = new TenantRunResult[tenants.Count];
         var steps = new List<MigrationStepResult>();
-        await Parallel.ForEachAsync(
-            Enumerable.Range(0, tenants.Count),
-            new ParallelOptions {
-                MaxDegreeOfParallelism = Math.Max(1, options.MigrationConcurrency),
-                CancellationToken = cancellationToken
+        var results = await TenantLoop.RunAsync(tenants, static tenant => tenant.TenantId,
+            Math.Max(1, options.MigrationConcurrency),
+            async (tenant, token) => {
+                var applied = await MigrateStoreAsync(tenant.TenantId, tenant.Location, token).ConfigureAwait(false);
+                lock (steps) steps.AddRange(applied);
             },
-            async (index, token) => {
-                var tenant = tenants[index];
-                try {
-                    var applied = await MigrateStoreAsync(tenant.TenantId, tenant.Location, token).ConfigureAwait(false);
-                    lock (steps) steps.AddRange(applied);
-                    results[index] = new TenantRunResult { TenantId = tenant.TenantId };
-                }
-                catch (Exception ex) when (!token.IsCancellationRequested) {
-                    logger?.LogError(ex, "The migration plan failed on the store of tenant {TenantId}.", tenant.TenantId);
-                    results[index] = new TenantRunResult { TenantId = tenant.TenantId, Error = ex };
-                }
-            }).ConfigureAwait(false);
+            (tenantId, ex) => logger?.LogError(ex, "The migration plan failed on the store of tenant {TenantId}.", tenantId),
+            cancellationToken).ConfigureAwait(false);
         return (results, steps);
     }
 

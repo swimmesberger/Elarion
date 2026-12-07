@@ -1,6 +1,6 @@
 ---
 title: A store per tenant
-description: On the SQL tier each tenant's data lives in a database or a file of its own, inside one instance — a tenant catalog, provisioning that resumes, the migration plan on every store, a session that has no database without a tenant, the loop across tenants, and suspend, export and erase.
+description: On the SQL tier each tenant's data lives in a database or a file of its own, inside one instance — a tenant catalog, provisioning that resumes, the migration plan on every store, a session that has no database without a tenant, the loop across tenants, the framework's background work in every store, and suspend, export and erase.
 ---
 
 The recommended way to separate tenants on the [SQL tier](/docs/capabilities/sql-mapping): every tenant's data in a
@@ -177,6 +177,35 @@ public sealed class PurgeExpiredSessions(ITenantLoop tenants, ILogger<PurgeExpir
 What an administrative view shows about every tenant, write into the catalog as it happens; a view that asks every
 store on every request does not scale past a handful.
 
+### The framework's own background work
+
+The framework's workers do their work in every tenant store by themselves; nothing is to register. Each of them runs
+its work through the **loop across stores** (`IStoreLoop`): once in every tenant store the node serves, four at a time
+(`TenantStoreOptions.BackgroundConcurrency`), with scopes inside the tenant.
+
+| Worker | What it does in each tenant store |
+|---|---|
+| Outbox delivery | claims and delivers the tenant's messages, each in a scope inside the tenant, so a consumer writes to the store the event was published in; once per `PurgeInterval` it purges the delivered ones |
+| Idempotency keys | purges the expired keys |
+| Audit trail | deletes the records past `AuditRetentionOptions.RetainFor` |
+| Blobs and staged uploads | deletes the expired pending blobs and upload sessions |
+| Settings | re-protects the secret settings at start |
+
+A tenant whose work fails is logged with its id (`Outbox delivery cycle failed in the store of tenant globex`), and the
+other tenants go on; the next cycle tries it again. The tenants are the ones the node serves: active, and with a store
+at the node's plan. The node knows them from its copy of the catalog, so a tenant provisioned on another node is reached
+within `CatalogRefreshInterval`.
+
+The outbox's worker visits every tenant once per `PollingInterval` (one second) and drains each. On PostgreSQL that
+keeps one connection per tenant open on each node that runs the worker; see
+[Connections on PostgreSQL](#connections-on-postgresql).
+
+The scheduler's claims and the role leases are in the catalog, and their workers are unchanged. Your own
+[scheduled jobs](/docs/capabilities/scheduling) are unchanged too: a job that works in every tenant uses `ITenantLoop`.
+
+On a host with one database, and on an instance per tenant, there is no loop across stores: each worker runs once, as it
+always did.
+
 ## 7. Suspend, export, erase
 
 ```csharp
@@ -216,12 +245,21 @@ connections, `PostgreSqlTenantStoreOptions.MaxPoolSize`), opened on the first re
 tenants at once may hold two thousand connections: once a node serves hundreds of tenants at a time, put a pooler
 such as PgBouncer, in transaction mode, between the nodes and the server.
 
+The outbox's worker uses every tenant's pool once a second, so on each node that runs it every tenant keeps a connection
+open: a hundred tenants on three nodes are three hundred connections. To hold fewer, raise
+`OutboxOptions.PollingInterval`, run the worker on a few nodes only (`OutboxOptions.RunDeliveryWorker = false` on the
+others, which still publish), or put the pooler in front.
+
 ## What is not built yet
 
-- The framework's background work on tenant stores — the outbox's delivery, the idempotency keys' purge, the audit
-  trail's retention, the actor snapshot store — runs without a tenant and is refused under a store per tenant. Do that
-  work per tenant with `ITenantLoop`, or keep those features on a host with one database for now.
-- Settings change notifications across nodes do not reach a setting written in a tenant's store.
+- Actor snapshots. An actor has no tenant, so under a store per tenant an actor with `IActorState` fails to activate
+  (`TenantStoreUnavailableException`, `NoTenant`); an actor without state works.
+- Settings change notifications across nodes do not reach a setting written in a tenant's store; each node learns of
+  its own writes.
+- The Web Push VAPID key lives in the tenant's set and is read without a tenant, so it is refused under a store per
+  tenant.
+- The in-memory integration bus delivers without the publisher's tenant; under a store per tenant the outbox is the
+  integration tier.
 - Every tenant's database is on the catalog's server.
 - The [test fixture](/docs/capabilities/testing) leases one database; a test of a tenant-aware host provisions its
   tenants itself.
@@ -232,3 +270,4 @@ such as PgBouncer, in transaction mode, between the nodes and the server.
 - [Migrations](/docs/capabilities/migrations) — streams, the catalog's and the tenant's sets of steps
 - [SQL mapping](/docs/capabilities/sql-mapping) — the session and the catalog session
 - [ADR-0160: A store per tenant on the SQL tier](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0160-a-store-per-tenant-on-the-sql-tier.md) — the design, the trade-offs and the alternatives rejected
+- [ADR-0164: The framework's background work runs in every store](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md) — the loop across stores, the outbox's cadence, and why actor snapshots stay refused

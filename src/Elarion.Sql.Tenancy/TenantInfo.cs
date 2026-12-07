@@ -51,18 +51,6 @@ public sealed record TenantInfo {
     public DateTimeOffset ChangedAt { get; init; }
 }
 
-/// <summary>What one tenant's turn in the loop across tenants came to (ADR-0160).</summary>
-public sealed record TenantRunResult {
-    /// <summary>The tenant.</summary>
-    public required string TenantId { get; init; }
-
-    /// <summary>The exception the work ended with; <see langword="null"/> when it completed.</summary>
-    public Exception? Error { get; init; }
-
-    /// <summary>Whether the work completed for the tenant.</summary>
-    public bool Succeeded => Error is null;
-}
-
 /// <summary>Why a tenant's store was refused (ADR-0160).</summary>
 public enum TenantStoreRefusal {
     /// <summary>No tenant is in scope: a tenant store has nowhere to run.</summary>

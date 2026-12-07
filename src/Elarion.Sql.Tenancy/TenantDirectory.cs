@@ -56,6 +56,20 @@ internal sealed class TenantDirectory {
         return Load().GetValueOrDefault(tenantId);
     }
 
+    /// <summary>
+    /// Every tenant as this node knows it: the copy, read on first use and refreshed in the background once it is older
+    /// than the interval, as for <see cref="Find"/>. What the loop across stores visits (ADR-0164).
+    /// </summary>
+    public IReadOnlyCollection<TenantEntry> List() {
+        var entries = Volatile.Read(ref _entries);
+        if (entries is null)
+            entries = Load();
+        else if (_time.GetElapsedTime(Volatile.Read(ref _loadedAt)) >= _options.CatalogRefreshInterval)
+            RefreshInBackground();
+
+        return entries.Values;
+    }
+
     /// <summary>Records what this node just changed in the catalog, so that it holds here at once.</summary>
     public void Put(TenantEntry entry) {
         lock (_gate) {

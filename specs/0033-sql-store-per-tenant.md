@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Spec 0033: a store per tenant on the SQL tier"
-description: "What a developer gets once the SQL tier keeps a store per tenant: a database per tenant on PostgreSQL and a file per tenant on SQLite inside one instance, a tenant catalog, provisioning that resumes, the migration plan run on the catalog and then on every tenant store, a SQL session that has no database without an active and current tenant, a catalog session the compiler tells apart, the loop across tenants, suspend, export and erase, framework stores that say where they live, and the same application as an instance per tenant by configuration."
+description: "What a developer gets once the SQL tier keeps a store per tenant: a database per tenant on PostgreSQL and a file per tenant on SQLite inside one instance, a tenant catalog, provisioning that resumes, the migration plan run on the catalog and then on every tenant store, a SQL session that has no database without an active and current tenant, a catalog session the compiler tells apart, the loop across tenants, suspend, export and erase, framework stores that say where they live, the framework's background work in every tenant store, and the same application as an instance per tenant by configuration."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-07T22:00:00Z }
 status: stable
 ---
@@ -104,6 +104,24 @@ A host composes with the [composition entry](0025-composition-entry.md).
   starts, then it refuses, naming the missing catalog connection string; likewise a missing SQLite directory and a
   missing migration plan.
 
+### Run the framework's background work in every store (P1)
+
+The framework's workers keep the stores that live in each tenant's store
+([ADR-0164](../docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md)).
+
+- Given two active tenants with an outbox message in each, when the outbox's worker runs, then both messages are
+  delivered, each consumer runs in a scope inside the tenant whose outbox held the message, and its writes land in that
+  tenant's store.
+- Given two active tenants with audit records past retention in each, when the audit retention runs, then each store
+  keeps only its records within retention; likewise the idempotency keys' purge the host registers, which runs once in
+  each tenant.
+- Given two active tenants of which one's outbox cannot be read, when the worker runs, then the other's message is
+  delivered and the failure is logged with the failing tenant.
+- Given three tenants of which one is suspended, when the loop across stores runs, then the work runs once in each of
+  the two active tenants, every scope it creates is inside that tenant, and there is one result per tenant.
+- Given a host with one database, when its workers run, then there is no loop across stores and each runs its work
+  once on the application's scopes, as before; likewise an instance for one tenant.
+
 ## Requirements
 
 - **FR-001**: The SQL tier MUST keep a tenant catalog on the configured database that records each tenant's id, state
@@ -131,6 +149,15 @@ A host composes with the [composition entry](0025-composition-entry.md).
 - **FR-012**: The composition entry MUST name a store per tenant as the host's database, MUST NOT register a package
   default's store on a database ADR-0160 does not place it in, and MUST refuse to start without the catalog's
   connection string, the SQLite directory or the migration plan.
+- **FR-013**: Under a store per tenant, every framework background worker whose store lives in the tenant store (the
+  outbox's delivery and retention, the idempotency keys' purge, the audit trail's retention, the blob and staged-upload
+  sweeps, the settings' re-protection) MUST do its work in every tenant store the node serves, with bounded concurrency
+  and in scopes inside the tenant, through one seam the workers share.
+- **FR-014**: A failure of the background work in one tenant store MUST NOT stop the work in the others, and MUST be
+  logged with the tenant.
+- **FR-015**: The outbox's delivery MUST deliver each message in a scope inside the tenant whose store holds it.
+- **FR-016**: On a host with one database, and on an instance for one tenant, the background workers MUST behave as
+  before, without a loop across stores.
 
 ## Success criteria
 
@@ -143,10 +170,13 @@ A host composes with the [composition entry](0025-composition-entry.md).
 
 - A store per tenant on the EF tier; it keeps its filter.
 - Rows per tenant on the SQL tier (PostgreSQL row-level security stays a recipe).
-- The framework's own background work on tenant stores (outbox delivery, purges, retention), settings change
-  notification across nodes in a tenant's store, a test fixture for a store per tenant, per-tenant database commands,
-  and stores on more than one server; listed in ADR-0160.
+- Actor snapshots under a store per tenant (an actor has no tenant), settings change notification across nodes in a
+  tenant's store, the Web Push VAPID key's placement and the in-memory integration bus's tenant; listed in ADR-0164.
+- A test fixture for a store per tenant, per-tenant database commands, and stores on more than one server; listed in
+  ADR-0160.
 
 ## Decisions
 
 - [ADR-0160](../docs/decisions/0160-a-store-per-tenant-on-the-sql-tier.md): a store per tenant on the SQL tier.
+- [ADR-0164](../docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md): the framework's background
+  work runs in every store.

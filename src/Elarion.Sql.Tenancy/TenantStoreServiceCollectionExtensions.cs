@@ -23,7 +23,9 @@ public static class TenantStoreServiceCollectionExtensions {
     /// Called by the provider's registration (<c>AddElarionPostgreSqlTenantStores</c>, <c>AddElarionSqliteTenantStores</c>)
     /// after it registered the catalog's database; an application calls those. It registers
     /// <see cref="ITenantCatalog"/>, <see cref="ITenantStores"/>, <see cref="ITenantLoop"/> and the tenant context
-    /// (<c>AddElarionTenantScoping</c>), whose resolver decides each request's tenant.
+    /// (<c>AddElarionTenantScoping</c>), whose resolver decides each request's tenant, and, for a store per tenant, the
+    /// loop across stores (<see cref="IStoreLoop"/>) through which the framework's background workers reach every tenant
+    /// store (ADR-0164).
     /// </remarks>
     /// <param name="services">The service collection, with the catalog's database registered.</param>
     /// <param name="provider">The provider half: where a tenant's store goes and how it is made.</param>
@@ -42,6 +44,8 @@ public static class TenantStoreServiceCollectionExtensions {
         configure?.Invoke(options);
         if (options.Tenant is not null) TenantIds.Validate(options.Tenant);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MigrationConcurrency, 1, nameof(options.MigrationConcurrency));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.BackgroundConcurrency, 1,
+            nameof(options.BackgroundConcurrency));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.CatalogRefreshInterval, TimeSpan.Zero,
             nameof(options.CatalogRefreshInterval));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.PoolIdleTimeout, TimeSpan.Zero,
@@ -92,6 +96,13 @@ public static class TenantStoreServiceCollectionExtensions {
                 sp.GetRequiredService<TenantDataSources>(),
                 sp.GetRequiredService<TenantPlan>()));
             services.AddElarionSqlCatalogDatabase(sp => sp.GetRequiredService<DbDataSource>());
+            // The framework's background workers run their work in every tenant store this node serves (ADR-0164). An
+            // instance for one tenant registers none: its workers run on the one database, inside its tenant.
+            services.AddSingleton<IStoreLoop>(sp => new TenantStoreLoop(
+                sp,
+                sp.GetRequiredService<TenantDirectory>(),
+                sp.GetRequiredService<TenantPlan>(),
+                options));
         }
 
         // The database commands build a throwaway database with the whole plan: on one database, as a host without
@@ -102,6 +113,7 @@ public static class TenantStoreServiceCollectionExtensions {
 
     private static void OnOneDatabase(IServiceCollection services) {
         services.RemoveAll<ITenantStoreMigrator>();
+        services.RemoveAll<IStoreLoop>();
         if (!services.Any(descriptor => descriptor.ServiceType == typeof(TenantStoreAccess))) return;
 
         services.RemoveAll<ISqlDatabase>();

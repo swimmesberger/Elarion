@@ -54,6 +54,23 @@ store. The one default that opened the configured connection string itself, the 
 level, skips the catalog. A missing catalog or directory registers throwing factories so that the host builds, and the
 start check names it: the catalog through `ElarionStartCheck`, the directory through a check of the SQLite call.
 
+## The background work
+
+Added after the composition entry (FR-013 to FR-016,
+[ADR-0164](../docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md)).
+
+| Project | Change |
+|---|---|
+| `src/Elarion.Abstractions` | `IStoreLoop` (`ForEachStoreAsync(work, ct)`, the work given a scope factory) in `MultiTenancy`; `TenantRunResult` moves here from `Elarion.Sql.Tenancy` so that both loops share it |
+| `src/Shared/StoreLoop` | `EveryStore.RunAsync`: without a loop the work runs once with the application's scope factory and its exception reaches the worker; with one each tenant's failure is logged with the tenant. Compiled into each worker package |
+| `src/Elarion.Sql.Tenancy` | `TenantStoreLoop`, registered when `Tenant` is unset: the served tenants of `TenantDirectory.List()` (active, position covering `TenantPlan.Required`), `BackgroundConcurrency` at a time, each handed `TenantScopedServices`; `TenantLoop.RunAsync` is the one loop the loop across tenants, the loop across stores and the migration plan share; `OneDatabaseRegistration` removes the loop |
+| `src/Elarion.Messaging.Outbox` | `OutboxDeliveryService` takes `IStoreLoop?`; a cycle runs `DrainAsync` (claim until a batch comes back short) through it and delivers on the store's scope factory, so the consumer's scope is inside the tenant; the retention purge likewise |
+| `src/Elarion.Idempotency.PostgreSql`, `src/Elarion.Auditing.PostgreSql` | the purge and the retention take `IStoreLoop?` and run through it |
+| `src/Elarion.Blobs`, `src/Elarion.Settings.DataProtection` | the two garbage collectors (each store drained) and the start-time re-protection take `IStoreLoop?` |
+
+The workers take the loop as an optional constructor parameter, which the container leaves `null` when nothing registers
+it: a host with one database pays a null check per cycle.
+
 ## Tests
 
 | Spec scenario | Test |
@@ -66,6 +83,7 @@ start check names it: the catalog through `ElarionStartCheck`, the directory thr
 | Record which tenants a login may enter | `TheCatalogRecordsWhichTenantsALoginMayEnter` |
 | Run as an instance per tenant | `AnInstanceForOneTenantRunsTheSameApplicationOnOneDatabase`, `OnOneDatabaseTheWholePlanRunsOnTheCatalog` |
 | FR-008, FR-009 | `TenantStoreUnitTests` |
+| Run the framework's background work in every store (FR-013 to FR-016) | `TenantBackgroundWorkTests`: `TheLoopAcrossStoresVisitsEveryTenantThisNodeServesWithScopesInsideIt`, `TheOutboxDeliversEachTenantsMessagesInsideThatTenant`, `ATenantWhoseOutboxFailsDoesNotStopTheOthers`, `TheAuditRetentionPurgeRunsInEveryTenantsStore`, `TheIdempotencyPurgeTheHostRegistersRunsInEveryTenantsStore`, `AHostWithOneDatabaseHasNoLoopAndRunsItsWorkOnceOnItsOwnScopes`, `AnInstanceForOneTenantHasNoLoop`; the existing outbox worker tests (`OutboxDeliveryServiceTests`) for the host with one database. The outbox's own store claims with PostgreSQL's `FOR UPDATE SKIP LOCKED`, so the SQLite tests run the worker over an outbox of the test's own on the session |
 | Compose the host with a store per tenant (FR-012) | `TenantStoreCompositionTests`: `UseSqliteTenantStores_ComposesAHost_…`, `UsePostgreSqlTenantStores_ComposesAHost_…`, `ThePackageDefaults_PutEachStoreOnTheDatabaseItBelongsTo`, and the refusals without the catalog, the directory or the migration plan |
 
 The PostgreSQL tests run on the shared Testcontainers server and export with the `pg_dump` on the machine's path.

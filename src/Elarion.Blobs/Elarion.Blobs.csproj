@@ -10,4 +10,9 @@
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The collectors sweep every store (ADR-0164). -->
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+  </ItemGroup>
+
 </Project>

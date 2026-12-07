@@ -1,3 +1,5 @@
+using Elarion.Abstractions.MultiTenancy;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.Sql.Tenancy;
@@ -17,22 +19,69 @@ internal sealed class TenantLoop(IServiceProvider services, ITenantCatalog catal
         ArgumentOutOfRangeException.ThrowIfLessThan(concurrency, 1, nameof(options));
 
         var tenants = await catalog.ListAsync(TenantState.Active, cancellationToken).ConfigureAwait(false);
+        return await RunAsync(tenants, static tenant => tenant.TenantId, concurrency,
+            async (tenant, token) => {
+                await using var scope = TenantScopedServices.CreateScope(services, tenant.TenantId);
+                await work(scope.ServiceProvider, token).ConfigureAwait(false);
+            },
+            (tenantId, ex) => logger?.LogWarning(ex, "The work across tenants failed for tenant {TenantId}.", tenantId),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What every loop over tenants shares (the loop across tenants, the loop across stores, the migration plan): runs
+    /// <paramref name="work"/> for each of <paramref name="tenants"/>, <paramref name="concurrency"/> at a time, and gives
+    /// each tenant a result. A failure is that tenant's result and is reported to <paramref name="failed"/>; the others go
+    /// on. A cancellation stops the loop and throws.
+    /// </summary>
+    public static async Task<IReadOnlyList<TenantRunResult>> RunAsync<T>(
+        IReadOnlyList<T> tenants, Func<T, string> idOf, int concurrency, Func<T, CancellationToken, Task> work,
+        Action<string, Exception>? failed, CancellationToken cancellationToken) {
         var results = new TenantRunResult[tenants.Count];
         await Parallel.ForEachAsync(
             Enumerable.Range(0, tenants.Count),
             new ParallelOptions { MaxDegreeOfParallelism = concurrency, CancellationToken = cancellationToken },
             async (index, token) => {
-                var tenantId = tenants[index].TenantId;
+                var tenant = tenants[index];
+                var tenantId = idOf(tenant);
                 try {
-                    await using var scope = TenantScopedServices.CreateScope(services, tenantId);
-                    await work(scope.ServiceProvider, token).ConfigureAwait(false);
+                    await work(tenant, token).ConfigureAwait(false);
                     results[index] = new TenantRunResult { TenantId = tenantId };
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested) {
-                    logger?.LogWarning(ex, "The work across tenants failed for tenant {TenantId}.", tenantId);
+                    failed?.Invoke(tenantId, ex);
                     results[index] = new TenantRunResult { TenantId = tenantId, Error = ex };
                 }
             }).ConfigureAwait(false);
         return results;
+    }
+}
+
+/// <summary>
+/// The loop across stores of a store per tenant (ADR-0164): the framework's background work runs once in every tenant
+/// store this node serves, <see cref="TenantStoreOptions.BackgroundConcurrency"/> at a time, with a scope factory whose
+/// scopes are inside the tenant. The tenants come from the node's copy of the catalog, not from a catalog read, because
+/// a worker such as the outbox's delivery asks every second; a tenant this node does not serve (not active, or its store
+/// behind this node's plan) is left out, as a request for it would be refused.
+/// </summary>
+internal sealed class TenantStoreLoop(
+    IServiceProvider services,
+    TenantDirectory directory,
+    TenantPlan plan,
+    TenantStoreOptions options) : IStoreLoop {
+    /// <inheritdoc />
+    public Task<IReadOnlyList<TenantRunResult>> ForEachStoreAsync(
+        Func<IServiceScopeFactory, CancellationToken, Task> work,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(work);
+        var required = plan.Required;
+        var served = directory.List()
+            .Where(entry => entry.State == TenantState.Active && entry.Position.Covers(required))
+            .Select(static entry => entry.TenantId)
+            .ToList();
+        // The worker that asked logs each failure, with what failed; the loop adds nothing to it.
+        return TenantLoop.RunAsync(served, static tenantId => tenantId, options.BackgroundConcurrency,
+            (tenantId, token) => work(new TenantScopedServices(services, tenantId, null), token),
+            null, cancellationToken);
     }
 }

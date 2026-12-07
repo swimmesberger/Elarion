@@ -153,6 +153,11 @@ The following details are decided here as revisable:
 
 ## What is not built
 
+> **Note (2026-12-07):** the first item below, the framework's background work on tenant stores, is superseded by
+> [ADR-0164](0164-the-framework-s-background-work-runs-in-every-store.md): the outbox's delivery, the purges and the
+> sweeps run in every tenant store through the loop across stores. Actor snapshots stay refused and settings change
+> notifications from a tenant store stay not built, for the reasons ADR-0164 gives.
+
 The core is built: the catalog, provisioning, the plan per store, the fail-closed session, the distinct session types,
 the loop, suspend, export and erase, and the placement of the stores. Not built, each a decision of its own when an
 application needs it:

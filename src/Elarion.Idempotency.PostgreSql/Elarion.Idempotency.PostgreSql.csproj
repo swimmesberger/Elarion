@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <!-- The worker runs its work in every store (ADR-0164). -->
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
   </ItemGroup>
 
   <ItemGroup>

@@ -53,6 +53,18 @@ minor releases may include breaking changes.
   catalog. A `null` connection string still builds the host for the schema export; the start refuses a missing
   catalog connection string, a missing SQLite directory and a missing migration plan (`AddElarionMigrations`). See
   [Register it](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#1-register-it).
+- **The framework's background work under a store per tenant** (`Elarion.Abstractions`, `Elarion.Sql.Tenancy`,
+  `Elarion.Messaging.Outbox`, `Elarion.Idempotency.PostgreSql`, `Elarion.Auditing.PostgreSql`, `Elarion.Blobs`,
+  `Elarion.Settings.DataProtection`, ADR-0164, spec 0033). The outbox's delivery and retention purge, the idempotency
+  keys' purge, the audit retention, the blob and staged-upload garbage collectors and the settings' start-time
+  re-protection now run in every tenant store the node serves, four at a time
+  (`TenantStoreOptions.BackgroundConcurrency`), in scopes inside the tenant: the outbox delivers each tenant's messages
+  and its consumers write to that tenant's store. Before, each was refused without a tenant, and the outbox logged
+  "Outbox delivery cycle failed" on every poll. A tenant whose work fails is logged with its id and the others go on.
+  The workers reach the stores through the new loop across stores, `IStoreLoop`, which `Elarion.Sql.Tenancy` registers;
+  a host with one database registers none and its workers run as before. `TenantRunResult` moves to
+  `Elarion.Abstractions.MultiTenancy`. Actor snapshots stay refused under a store per tenant. See
+  [The framework's own background work](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#the-frameworks-own-background-work).
 - **The catalog session** (`Elarion.Sql`, ADR-0160): `ISqlCatalogSession` and `ISqlCatalogDatabase`, the session and
   handle on the database that belongs to no tenant, a type of their own beside `ISqlSession`. On a host with one
   database the catalog session is the scope's session; `AddElarionSqlCatalogDatabase(factory)` keeps it apart.

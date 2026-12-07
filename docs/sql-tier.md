@@ -444,10 +444,16 @@ position recorded per tenant is the highest version per stream, and a node refus
 session that refuses a scope without an active and current tenant, `ISqlCatalogSession` beside `ISqlSession`, the loop
 across tenants, suspend, export and erase, small pools that close when idle, and the placement of every framework
 store (scheduler claims, role leases, app passwords and device identity in the catalog; the rest in the tenant's
-store). An instance per tenant is `TenantStoreOptions.Tenant`. Not built, each named in the ADR: the framework's
-background work on tenant stores (the outbox's delivery, the purges, the audit retention, the actor snapshots), which
-is refused without a tenant; settings change notification from a tenant's store; a test fixture for a store per
-tenant; database commands per tenant; stores on more than one server.
+store). An instance per tenant is `TenantStoreOptions.Tenant`. Not built, each named in the ADR: settings change
+notification from a tenant's store; a test fixture for a store per tenant; database commands per tenant; stores on more
+than one server.
+
+The framework's background work followed the same day ([ADR-0164](decisions/0164-the-framework-s-background-work-runs-in-every-store.md)):
+the workers whose store is in the tenant's store (the outbox's delivery and retention, the idempotency keys' purge, the
+audit retention, the blob and staged-upload sweeps, the settings' re-protection) run each unit of their work through
+the loop across stores, `IStoreLoop`. A host with one database registers none, and a worker runs once as before; under
+a store per tenant the work runs in every tenant store the node serves, four at a time, with scopes inside the tenant.
+Actor snapshots stay refused, because an actor has no tenant.
 
 ### 2.9 A deleted row has nowhere to go
 
@@ -667,9 +673,10 @@ flag (2.9).
   [ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md): the catalog records which tenants a login may
   enter, and app passwords and device identity live in the catalog. Where the login itself lives (the Identity
   tables) stays the application's choice, a stream of either set.
-- **The outbox in many stores.** It commits with the tenant's data, so a dispatcher has to watch every tenant
-  store. How, without one polling loop per tenant, is open; until then the outbox's delivery is refused on a store
-  per tenant (ADR-0160).
+- **The outbox in many stores.** Decided in
+  [ADR-0164](decisions/0164-the-framework-s-background-work-runs-in-every-store.md): one polling loop per node, whose
+  cycle visits every tenant store the node serves, a few at a time, and drains each. A wake-up by notification, per
+  tenant database or through the catalog, stays revisable once the probes or the connections cost too much.
 - **Archiving a row with children.** Decided in
   [ADR-0155](decisions/0155-a-deleted-row-moves-to-an-archive-table.md): the handler archives them explicitly, in
   its unit of work, with `ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp)`, a set-based move whose predicate

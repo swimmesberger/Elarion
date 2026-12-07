@@ -1,4 +1,6 @@
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Sql;
+using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -11,11 +13,17 @@ namespace Elarion.Auditing.PostgreSql;
 /// <c>occurred_at_utc</c> index on a scope's session, idempotent and safe to run on every instance concurrently (the
 /// redundancy trade-off documented for the idempotency purge, ADR-0021, applies unchanged).
 /// </summary>
+/// <remarks>
+/// Under a store per tenant the audit trail lives in each tenant store (ADR-0160), and the purge runs in every tenant
+/// store the node serves through the loop across stores (<see cref="IStoreLoop"/>, ADR-0164); on a host with one
+/// database it runs once.
+/// </remarks>
 internal sealed class AuditRetentionService(
     IServiceScopeFactory scopeFactory,
     AuditRetentionOptions options,
     TimeProvider timeProvider,
-    ILogger<AuditRetentionService> logger) : BackgroundService {
+    ILogger<AuditRetentionService> logger,
+    IStoreLoop? stores = null) : BackgroundService {
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         if (options.RetainFor is not { } retainFor) return;
@@ -24,7 +32,9 @@ internal sealed class AuditRetentionService(
 
         while (!stoppingToken.IsCancellationRequested) {
             try {
-                await PurgeAsync(retainFor, stoppingToken).ConfigureAwait(false);
+                await EveryStore.RunAsync(stores, scopeFactory,
+                    async (scopes, ct) => await PurgeAsync(scopes, retainFor, ct).ConfigureAwait(false),
+                    logger, "Audit-log retention purge", stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
                 break;
@@ -38,8 +48,13 @@ internal sealed class AuditRetentionService(
         }
     }
 
-    internal async Task<int> PurgeAsync(TimeSpan retainFor, CancellationToken ct) {
-        await using var scope = scopeFactory.CreateAsyncScope();
+    /// <summary>Purges on the application's own scope: the one database's audit trail.</summary>
+    internal Task<int> PurgeAsync(TimeSpan retainFor, CancellationToken ct) {
+        return PurgeAsync(scopeFactory, retainFor, ct);
+    }
+
+    private async Task<int> PurgeAsync(IServiceScopeFactory scopes, TimeSpan retainFor, CancellationToken ct) {
+        await using var scope = scopes.CreateAsyncScope();
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
         var cutoff = timeProvider.GetUtcNow() - retainFor;
         var purged = await session

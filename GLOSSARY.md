@@ -467,6 +467,13 @@ _Avoid_: onboarding (the application's whole flow), tenant creation, setup
 with one result per tenant; how a job works across tenant stores, since there is no SQL across them (ADR-0160).
 _Avoid_: tenant iterator, fan-out, cross-tenant query
 
+**Loop across stores**:
+`IStoreLoop.ForEachStoreAsync`: how a framework background worker (the outbox's delivery, a purge, a sweep) reaches the
+store its data lives in. A host with one database has none, and the worker runs once; under a store per tenant the work
+runs in every tenant store the node serves, a few at a time, given a scope factory whose scopes are inside the tenant,
+with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead.
+_Avoid_: store iterator, tenant fan-out, per-tenant worker
+
 **Framework store**:
 A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the audit
 trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
