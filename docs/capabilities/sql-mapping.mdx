@@ -901,7 +901,8 @@ Register it with one of:
 | `AddElarionSqlite(connectionString)` | `Elarion.Sql.Sqlite` | a single-node / edge SQLite host — a `DbDataSource` over `Microsoft.Data.Sqlite` plus migrations, the same shape as PostgreSQL |
 | `AddElarionSqlDatabase(sp => …)` | `Elarion.Sql` | build and own a `DbDataSource` yourself (any provider) |
 | `AddElarionSqlDatabase()` | `Elarion.Sql` | a `DbDataSource` is already in the container (`AddNpgsqlDataSource`) |
-| `AddElarionSqlDatabase<T>()` | `Elarion.Sql` | route per scope — a tenant's database, a read replica: `T.GetDataSource()` reads the current tenant from `ICurrentUser` |
+| `AddElarionPostgreSqlTenantStores(connectionString)`, `AddElarionSqliteTenantStores(connectionString, directory)` | `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite` | [a store per tenant](/docs/capabilities/tenant-stores): the connection string is the tenant catalog, and the session routes to the scope's tenant's database or file |
+| `AddElarionSqlDatabase<T>()` | `Elarion.Sql` | route per scope yourself — a read replica: `T.GetDataSource()` decides per scope |
 
 Beyond feeding the scoped session, the handle is directly usable: `db.OpenSessionAsync(ct)` opens an
 **owning** one-shot session over a fresh pooled connection (autonomous per-call semantics, disposed with
@@ -956,6 +957,15 @@ public sealed class PlaceOrder(ISqlSession db) {
   trail, whose change capture runs when a context saves) calls it.
 - **Without it.** With no database registered, a handler that injects `ISqlSession` fails to resolve at
   activation, and the framework's `IUnitOfWork` stays the core no-op (commit/rollback do nothing, logged once).
+
+**The catalog session.** `ISqlCatalogSession` is the scoped session on the database that belongs to no tenant, and
+`ISqlCatalogDatabase` its handle for one-shot sessions (`OpenSessionAsync`, `BeginTransactionAsync`). Both sessions
+derive from `ISqlStatementSession`, which carries the statement surface, so every generated statement and every
+`QueryAsync` runs on either; neither converts to the other, so a service that asks for one cannot be handed the other.
+On a host with one database the catalog session *is* the scope's `ISqlSession`, in its transaction; under
+[a store per tenant](/docs/capabilities/tenant-stores) it is a session of its own on the catalog, whose statements
+commit one by one. A scope's `ISqlSession` belongs to one database for the whole scope: a router that answers another
+data source after the first statement is refused.
 
 **A write cannot silently escape its transaction.** Every write on this surface enlists the session's
 transaction automatically (`InsertManyAsync` without one opens its own — a batch is atomic on its own), and

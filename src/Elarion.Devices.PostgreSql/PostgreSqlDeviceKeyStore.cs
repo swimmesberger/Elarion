@@ -5,8 +5,9 @@ namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
 /// The durable <see cref="IDeviceKeyStore"/>, written once against the SQL session (ADR-0145): each call runs on a
-/// session of its own from the host's <see cref="ISqlDatabase"/>, outside any request's unit of work, as the EF Core
-/// store it replaces did on a scope of its own. A key is read during a connection handshake, before any unit of work.
+/// session of its own on the host's <see cref="ISqlCatalogDatabase"/> (the catalog, on a store per tenant: ADR-0160),
+/// outside any request's unit of work, as the EF Core store it replaces did on a scope of its own. A key is read during
+/// a connection handshake, before any unit of work.
 /// </summary>
 internal sealed class PostgreSqlDeviceKeyStore(IServiceScopeFactory scopeFactory, TimeProvider timeProvider)
     : IDeviceKeyStore {
@@ -15,7 +16,7 @@ internal sealed class PostgreSqlDeviceKeyStore(IServiceScopeFactory scopeFactory
         CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         await using var scope = scopeFactory.CreateAsyncScope();
-        await using var session = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>()
+        await using var session = await scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>()
             .OpenSessionAsync(cancellationToken).ConfigureAwait(false);
         var row = await session.FindAsync(DeviceKeyRow.ByKey(deviceId), cancellationToken).ConfigureAwait(false);
         // Convert on the non-null branch only: a null key would otherwise become an EMPTY ReadOnlyMemory and report
@@ -28,7 +29,7 @@ internal sealed class PostgreSqlDeviceKeyStore(IServiceScopeFactory scopeFactory
         CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         await using var scope = scopeFactory.CreateAsyncScope();
-        await using var session = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>()
+        await using var session = await scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>()
             .OpenSessionAsync(cancellationToken).ConfigureAwait(false);
         var bytes = key.ToArray();
         var now = timeProvider.GetUtcNow();
@@ -48,7 +49,7 @@ internal sealed class PostgreSqlDeviceKeyStore(IServiceScopeFactory scopeFactory
     public async ValueTask<bool> RemoveAsync(string deviceId, CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(deviceId);
         await using var scope = scopeFactory.CreateAsyncScope();
-        await using var session = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>()
+        await using var session = await scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>()
             .OpenSessionAsync(cancellationToken).ConfigureAwait(false);
         return await session.DeleteAsync(DeviceKeyRow.ByKey(deviceId), cancellationToken).ConfigureAwait(false);
     }

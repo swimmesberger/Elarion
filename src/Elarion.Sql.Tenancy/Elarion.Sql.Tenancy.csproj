@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>A store per tenant for the Elarion SQL tier (ADR-0160): a database per tenant on PostgreSQL, a file per tenant on SQLite, inside one instance. The tenant catalog (which tenants exist, their state, where each store is, which tenants a login may enter), provisioning as one resumable operation, the migration plan run on the catalog and then on every tenant store a few at a time, a SQL session that has no database without a tenant and refuses a tenant whose store is suspended or behind, the loop across tenants, and suspend, export and erase of one store. Database-neutral: the provider packages (Elarion.Sql.PostgreSql, Elarion.Sql.Sqlite) supply the stores and register it. The same application runs as an instance per tenant with one tenant configured.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The tenant context (ITenantContext) and its claim resolver. -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- The SQL session, the catalog session and the catalog's rows as generated [SqlRecord] mappers. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- The plan per store: a runner for the catalog's steps and one per tenant store. -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Sql.PostgreSql"/>
+    <InternalsVisibleTo Include="Elarion.Sql.Sqlite"/>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

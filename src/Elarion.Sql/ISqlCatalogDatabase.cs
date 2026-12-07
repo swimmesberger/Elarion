@@ -67,4 +67,12 @@ public static class SqlCatalogDatabaseExtensions {
         ArgumentNullException.ThrowIfNull(catalog);
         return SqlDatabaseExtensions.BeginTransactionAsync(catalog.GetDataSource(), isolationLevel, cancellationToken);
     }
+
+    /// <summary>Opens an owning, transactional one-shot session on the catalog at the provider's default level.</summary>
+    /// <param name="catalog">The catalog.</param>
+    /// <param name="cancellationToken">Cancels opening the connection and beginning the transaction.</param>
+    public static ValueTask<ISqlTransaction> BeginTransactionAsync(
+        this ISqlCatalogDatabase catalog, CancellationToken cancellationToken) {
+        return catalog.BeginTransactionAsync(isolationLevel: null, cancellationToken);
+    }
 }

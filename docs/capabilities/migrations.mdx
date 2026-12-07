@@ -463,6 +463,18 @@ Version 1 of each creates its tables and indexes only where they are missing, so
 created them keeps them and their rows. Each refuses, by name, a database it does not support: the settings and Web
 Push stores support PostgreSQL and SQLite, the others PostgreSQL only.
 
+### The catalog's steps and the tenant's
+
+Under [a store per tenant](/docs/capabilities/tenant-stores) a stream belongs to one of two sets of steps:
+`MigrationStream.Store` is `MigrationStore.Tenant` (the default, and the application's own stream) or
+`MigrationStore.Catalog`. The host's plan runs the catalog's set on the tenant catalog first, then the tenant's set on
+every active tenant's store, a few at a time, and records in the catalog where each store stands; a node refuses a
+tenant whose store is behind its plan. On a host with one database both sets run there, in the order above.
+
+The scheduler claims, the role leases, app passwords and device identity are the catalog's; every other store above
+is the tenant's, because it commits with the tenant's data. `MigrationStreamInfo.Store` says which set a stream of
+`DescribePlan()` belongs to, and `MigrationRunnerFactory` builds a runner of one set over a database of your choosing.
+
 **Moving an existing module into a stream.** Until a module declares its schema, nothing changes. A module whose
 steps already ran in the application's stream moves in one release: declare the schema, delete its old steps (a
 deployed database keeps their rows, and the plan ignores a recorded step that is no longer planned), and start

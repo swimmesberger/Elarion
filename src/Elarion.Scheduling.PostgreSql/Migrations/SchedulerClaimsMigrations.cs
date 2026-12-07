@@ -13,6 +13,8 @@ internal static class SchedulerClaimsMigrations {
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.Scheduling",
         HistoryTableName = "elarion_scheduler_schema_history",
+        // Not a tenant's: on a store per tenant it is in the catalog (ADR-0160).
+        Store = MigrationStore.Catalog,
         Scopes = [new MigrationStreamScope(typeof(SchedulerClaimsMigrations).Assembly, typeof(SchedulerClaimsMigrations).Namespace)]
     };
 }

@@ -26,9 +26,9 @@ internal sealed class PostgreSqlScheduledOccurrenceCoordinator(
     public async ValueTask<bool> TryClaimAsync(ScheduledOccurrence occurrence, CancellationToken cancellationToken) {
         ArgumentException.ThrowIfNullOrWhiteSpace(occurrence.JobName, nameof(occurrence));
 
-        // The database is resolved per claim: a host may route it per scope (ISqlDatabase registered scoped).
+        // The catalog, resolved per claim: on a store per tenant a claim belongs to no tenant (ADR-0160).
         await using var scope = scopeFactory.CreateAsyncScope();
-        var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+        var database = scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
         await using var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false);
 
         var jobName = occurrence.JobName;

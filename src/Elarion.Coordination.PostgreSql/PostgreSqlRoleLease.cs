@@ -63,9 +63,9 @@ internal sealed class PostgreSqlRoleLease(
         var owner = options.InstanceId;
         var expiresOnUtc = now + options.LeaseDuration;
 
-        // The database is resolved per attempt: a host may route it per scope (ISqlDatabase registered scoped).
+        // The catalog, resolved per attempt: on a store per tenant the lease belongs to no tenant (ADR-0160).
         await using var scope = scopeFactory.CreateAsyncScope();
-        var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+        var database = scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
         await using var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false);
 
         // Renew when we already own the row, take over when the previous hold expired (now = the application
@@ -121,7 +121,7 @@ internal sealed class PostgreSqlRoleLease(
         var owner = options.InstanceId;
 
         await using var scope = scopeFactory.CreateAsyncScope();
-        var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+        var database = scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
         await using var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false);
         await session.ExecuteAsync(
                 $"UPDATE {RoleLeaseRow.Table} SET expires_on_utc = {now} WHERE role = {role} AND owner = {owner}",

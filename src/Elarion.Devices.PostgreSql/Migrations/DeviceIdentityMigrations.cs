@@ -13,6 +13,8 @@ internal static class DeviceIdentityMigrations {
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.Devices",
         HistoryTableName = "elarion_devices_schema_history",
+        // Not a tenant's: on a store per tenant it is in the catalog (ADR-0160).
+        Store = MigrationStore.Catalog,
         Scopes = [
             new MigrationStreamScope(typeof(DeviceIdentityMigrations).Assembly,
                 typeof(DeviceIdentityMigrations).Namespace)

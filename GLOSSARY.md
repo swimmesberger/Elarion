@@ -404,6 +404,41 @@ tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the datab
 join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
 
+**Store per tenant**:
+The level of tenancy the SQL tier makes easy: each tenant's data in a store of its own, a database on PostgreSQL or a
+file on SQLite, inside one instance, with one schema and no tenant column (ADR-0160). The same application runs as an
+**instance per tenant** (one tenant configured, the configured database its store) by configuration only; **rows per
+tenant** is the EF tier's filter.
+_Avoid_: database per tenant (for the level, which is a file on SQLite), silo, shard, tenant database
+
+**Tenant store**:
+One tenant's store under a store per tenant: the database or file the scope's SQL session opens inside that tenant,
+holding the tenant's set of migration steps and the framework stores that commit with its data (ADR-0160).
+_Avoid_: tenant database, tenant schema, shard
+
+**Tenant catalog**:
+The store that belongs to no tenant, the configured database: which tenants exist, their state (provisioning, active,
+suspended, erased), where each tenant store is and where it stands in the plan, which tenants a login may enter, and
+the framework stores and application tables that belong to no tenant. `ITenantCatalog` reads it (ADR-0160).
+_Avoid_: master database, control database, tenant registry, landlord
+
+**Catalog session**:
+The scoped `ISqlCatalogSession`, the session on the tenant catalog: a type of its own beside the SQL session, so a
+statement for one cannot be sent to the other. On a host with one database it is the SQL session itself; under a store
+per tenant it is a session of its own whose statements commit one by one (ADR-0160).
+_Avoid_: admin session, master session, global session
+
+**Provisioning**:
+Making a tenant's store as one operation that resumes: record the tenant as provisioning, create the database or the
+file, run the tenant's steps of the plan with its required data, record the position, mark the tenant active
+(`ITenantStores.ProvisionAsync`, ADR-0160).
+_Avoid_: onboarding (the application's whole flow), tenant creation, setup
+
+**Loop across tenants**:
+`ITenantLoop.ForEachTenantAsync`: work run once in every active tenant, each in a scope inside it, a few at a time,
+with one result per tenant; how a job works across tenant stores, since there is no SQL across them (ADR-0160).
+_Avoid_: tenant iterator, fan-out, cross-tenant query
+
 **Framework store**:
 A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the audit
 trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
@@ -724,6 +759,13 @@ that belongs to no stream is in the application's stream, which runs last. A fra
 tables, with a history table of its own name. Streams run in module dependency order on the application's one
 connection (ADR-0143).
 _Avoid_: module migrations (for the stream itself), migration set, sub-plan, schema history (which is one part of it)
+
+**Step set**:
+Which store a migration stream's steps run on under a store per tenant: the catalog's or the tenant's
+(`MigrationStream.Store`, the tenant's by default and for the application's stream). A host with one database runs
+both sets there; under a store per tenant the plan runs the catalog's set on the tenant catalog and then the tenant's
+set on every tenant store, and records each tenant's **position**, the highest version applied per stream (ADR-0160).
+_Avoid_: migration target, tenant migrations (for the set), shard migrations
 
 **Baseline script**:
 A script of the migration plan, `B{version}__{description}.sql`, that holds the schema as it is after the step of

@@ -60,6 +60,7 @@
     <Project Path="src/Elarion.Sql.Generators/Elarion.Sql.Generators.csproj"/>
     <Project Path="src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Sql.Sqlite/Elarion.Sql.Sqlite.csproj"/>
+    <Project Path="src/Elarion.Sql.Tenancy/Elarion.Sql.Tenancy.csproj"/>
     <Project Path="src/Elarion.Spreadsheets/Elarion.Spreadsheets.csproj"/>
     <Project Path="src/Elarion.Spreadsheets.Generators/Elarion.Spreadsheets.Generators.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore/Elarion.EntityFrameworkCore.csproj"/>

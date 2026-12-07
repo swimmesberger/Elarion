@@ -5,9 +5,10 @@ namespace Elarion.AppPasswords.PostgreSql;
 
 /// <summary>
 /// The durable <see cref="IAppPasswordStore"/>, written once against the SQL session (ADR-0145): every call runs on a
-/// session of its own from the host's <see cref="ISqlDatabase"/>, outside any request's unit of work, as the EF Core
-/// store it replaces did on a scope of its own. Issuing and revoking a credential is not part of the business
-/// transaction of the request that asked for it, and an authentication lookup happens before any unit of work begins.
+/// session of its own on the host's <see cref="ISqlCatalogDatabase"/> (the catalog, on a store per tenant: ADR-0160),
+/// outside any request's unit of work, as the EF Core store it replaces did on a scope of its own. Issuing and revoking
+/// a credential is not part of the business transaction of the request that asked for it, and an authentication lookup
+/// happens before any unit of work begins.
 /// </summary>
 /// <remarks>
 /// The per-user cap holds across nodes: the count and the insert run in one transaction under a transaction-scoped
@@ -102,9 +103,9 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
             .ConfigureAwait(false);
     }
 
-    // Resolved per call: a host may route the database per scope (ISqlDatabase registered scoped).
-    private static ISqlDatabase Database(AsyncServiceScope scope) {
-        return scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+    // The catalog, resolved per call: on a store per tenant it belongs to no tenant (ADR-0160).
+    private static ISqlCatalogDatabase Database(AsyncServiceScope scope) {
+        return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
     }
 
     private static AppPasswordRecord ToRecord(AppPasswordRow row, AppPasswordScope scope) {

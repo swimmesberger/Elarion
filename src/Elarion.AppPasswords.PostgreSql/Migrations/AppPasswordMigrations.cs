@@ -13,6 +13,8 @@ internal static class AppPasswordMigrations {
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.AppPasswords",
         HistoryTableName = "elarion_app_passwords_schema_history",
+        // Not a tenant's: on a store per tenant it is in the catalog (ADR-0160).
+        Store = MigrationStore.Catalog,
         Scopes = [new MigrationStreamScope(typeof(AppPasswordMigrations).Assembly, typeof(AppPasswordMigrations).Namespace)]
     };
 }

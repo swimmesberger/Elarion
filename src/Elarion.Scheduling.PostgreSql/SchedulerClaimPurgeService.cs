@@ -42,7 +42,8 @@ internal sealed class SchedulerClaimPurgeService(
         var cutoff = timeProvider.GetUtcNow() - options.ClaimRetention;
 
         await using var scope = scopeFactory.CreateAsyncScope();
-        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        // The catalog: on a store per tenant the claims belong to no tenant (ADR-0160).
+        var session = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
 
         var deleted = await session.ExecuteAsync(
                 $"""

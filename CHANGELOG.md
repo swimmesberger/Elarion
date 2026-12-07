@@ -30,6 +30,25 @@ minor releases may include breaking changes.
   `[SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "…")]` allows it in its scope. Existing calls that
   splice a variable report it, and fail a build with `TreatWarningsAsErrors`: sort with `SqlOrderBy`, or suppress
   with the reason the text is trusted.
+- **A store per tenant on the SQL tier: `Elarion.Sql.Tenancy`** (ADR-0160, spec 0033). Each tenant's data lives in a
+  database (PostgreSQL) or a file (SQLite) of its own inside one instance: register
+  `AddElarionPostgreSqlTenantStores(catalogConnectionString)` or
+  `AddElarionSqliteTenantStores(catalogConnectionString, directory)` instead of `AddElarionPostgreSql`/`AddElarionSqlite`.
+  The configured database is the tenant catalog (`ITenantCatalog`: tenants, their state, their store, the tenants a
+  login may enter); `ITenantStores` provisions a tenant as one operation that resumes after a failure, and suspends,
+  activates, exports (`pg_dump`, `VACUUM INTO`) and erases one; the host's migration plan runs the catalog's steps and
+  then the tenant's on every active tenant's store, a few at a time, and records where each stands. The scope's
+  `ISqlSession` is its tenant's store and refuses a scope without a tenant, a system scope, and a tenant that is
+  unknown, not active or behind the node's plan (`TenantStoreUnavailableException`); `ITenantLoop` runs work in every
+  active tenant with bounded concurrency and one result each. Pools per tenant are small, opened on first use and
+  closed when idle. `TenantStoreOptions.Tenant` runs the same application as an instance for one tenant. See
+  [A store per tenant](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores).
+- **The catalog session** (`Elarion.Sql`, ADR-0160): `ISqlCatalogSession` and `ISqlCatalogDatabase`, the session and
+  handle on the database that belongs to no tenant, a type of their own beside `ISqlSession`. On a host with one
+  database the catalog session is the scope's session; `AddElarionSqlCatalogDatabase(factory)` keeps it apart.
+- **Two sets of migration steps** (`Elarion.Migrations`, ADR-0160): `MigrationStream.Store` puts a stream in the
+  catalog's set (`MigrationStore.Catalog`) or the tenant's (the default); `MigrationRunnerFactory` builds a runner of one
+  set over any database, `MigrationPosition` says where a store stands, and `MigrationStreamInfo.Store` reports the set.
 - **Test support for applications on the SQL session: `Elarion.Testing.Sql` and `Elarion.Testing.PostgreSql`**
   (ADR-0154, spec 0027). Subclass `ElarionTestFixture` once per application and start the real host in
   `StartHostAsync` with the database it hands you; it leases a migrated database per parallel test worker from a pool
@@ -386,6 +405,15 @@ minor releases may include breaking changes.
 - **`SqlColumns` is a reserved member name on a `[SqlRecord]`** (`ELSQL011`, ADR-0159): the generator writes the
   record's column tokens there. Rename a member of that name; a mapped column keeps its SQL name with
   `[SqlColumn("…")]`.
+- **BREAKING: the statement surface of the SQL session is `ISqlStatementSession`** (`Elarion.Sql`, ADR-0160).
+  `ISqlSession` and the new `ISqlCatalogSession` both derive from it, and the statement extensions (`QueryAsync`,
+  `ExecuteAsync`, the key and archive statements, the locks) take it, so they run on either session. Calling code is
+  unaffected; a class that implemented `ISqlSession` itself implements the same members as before. A scope's
+  `ISqlSession` now refuses a routed database (`AddElarionSqlDatabase<T>()`) that answers another data source after
+  the scope's first statement: route once per scope.
+- **The scheduler claims, role leases, app passwords and device identity live in the catalog** (ADR-0160): their
+  streams are the catalog's set, and they open their sessions on `ISqlCatalogDatabase`. On a host with one database
+  that is the same database as before; nothing changes there.
 - **BREAKING: the caller who built a data source owns it** (`Elarion.Sql.PostgreSql`, ADR-0154).
   `AddElarionPostgreSql(dataSource)` no longer disposes the `NpgsqlDataSource` it was given when the service provider
   is disposed, so one source can serve several hosts. A host that relied on the container to dispose it disposes it

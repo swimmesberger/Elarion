@@ -427,6 +427,19 @@ The cost on PostgreSQL is connections. A pool belongs to one database, so tenant
 the scale tier that means small pools, opened on first use and closed when idle, and a connection pooler in
 front once tenants reach the hundreds. Past that, the seam is replaced, not tuned.
 
+Built (2026-12-07, [spec 0033](../specs/0033-sql-store-per-tenant.md),
+[ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md)), as the new package `Elarion.Sql.Tenancy` with
+`AddElarionPostgreSqlTenantStores` and `AddElarionSqliteTenantStores`: the catalog with the logins of each tenant,
+provisioning that resumes, the plan per store (a stream says which set it belongs to, `MigrationStream.Store`; the
+position recorded per tenant is the highest version per stream, and a node refuses a store behind its plan), the
+session that refuses a scope without an active and current tenant, `ISqlCatalogSession` beside `ISqlSession`, the loop
+across tenants, suspend, export and erase, small pools that close when idle, and the placement of every framework
+store (scheduler claims, role leases, app passwords and device identity in the catalog; the rest in the tenant's
+store). An instance per tenant is `TenantStoreOptions.Tenant`. Not built, each named in the ADR: the framework's
+background work on tenant stores (the outbox's delivery, the purges, the audit retention, the actor snapshots), which
+is refused without a tenant; settings change notification from a tenant's store; a test fixture for a store per
+tenant; database commands per tenant; stores on more than one server.
+
 ### 2.9 A deleted row has nowhere to go
 
 The author's answer (2026-12-05): a row that is deleted softly moves to an archive table with the same columns,
@@ -478,7 +491,7 @@ until the unit of work has a time of its own (2.2).
 | 4 | Test support and required data as a plan step (2.6); built ([spec 0027](../specs/0027-sql-test-support.md)) | Four frameworks ship the fixture; six of the nine surveyed applications wrote their own |
 | 5 | Archive tables (2.9); built ([spec 0028](../specs/0028-sql-archive-tables.md)) | Small once keys and the drift check exist; it removes a predicate from every query of an application that deletes softly |
 | 6 | Related rows, children by keys first (2.5); built ([spec 0030](../specs/0030-sql-related-rows.md)) | The default of Rails and Laravel; five of the eight EF applications load related rows |
-| 7 | A store per tenant (2.8) | The catalog, provisioning and the plan per store; what the author wants the framework to be good at |
+| 7 | A store per tenant (2.8); built ([spec 0033](../specs/0033-sql-store-per-tenant.md)) | The catalog, provisioning and the plan per store; what the author wants the framework to be good at |
 | 8 | Pagination on the session (2.2) | What an application with lists needs to leave EF |
 | 9 | Described queries and `SqlOrderBy` (2.3, 2.7); built ([spec 0032](../specs/0032-sql-described-queries.md)) | PostgreSQL first; fixed-text statements only |
 
@@ -641,10 +654,13 @@ flag (2.9).
   between the build and the command that needs it is broken by making a stale snapshot a warning in the build and
   a failure of `db status`. The build does not run `db snapshot` itself, as jOOQ's Gradle plugin can; that stays
   revisable as an opt-in target, at the cost of a database at build time.
-- **A login in several tenants.** Identity belongs to the catalog when one person may enter several tenants, and
-  to the tenant store when not. Which is the default, and whether an application can have both.
+- **A login in several tenants.** Partly decided in
+  [ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md): the catalog records which tenants a login may
+  enter, and app passwords and device identity live in the catalog. Where the login itself lives (the Identity
+  tables) stays the application's choice, a stream of either set.
 - **The outbox in many stores.** It commits with the tenant's data, so a dispatcher has to watch every tenant
-  store. How, without one polling loop per tenant, is open.
+  store. How, without one polling loop per tenant, is open; until then the outbox's delivery is refused on a store
+  per tenant (ADR-0160).
 - **Archiving a row with children.** Decided in
   [ADR-0155](decisions/0155-a-deleted-row-moves-to-an-archive-table.md): the handler archives them explicitly, in
   its unit of work, with `ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp)`, a set-based move whose predicate

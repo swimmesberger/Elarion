@@ -6,8 +6,8 @@ namespace Elarion.Devices.PostgreSql;
 
 /// <summary>
 /// The durable <see cref="IPairingCodeStore"/>, written once against the SQL session (ADR-0145): each call runs on a
-/// session of its own from the host's <see cref="ISqlDatabase"/>, outside any request's unit of work, as the EF Core
-/// store it replaces did on a scope of its own.
+/// session of its own on the host's <see cref="ISqlCatalogDatabase"/> (the catalog, on a store per tenant: ADR-0160),
+/// outside any request's unit of work, as the EF Core store it replaces did on a scope of its own.
 /// </summary>
 /// <remarks>
 /// A claim is one <c>DELETE … RETURNING</c> of a live code, so exactly one of several concurrent redeems observes it. A
@@ -30,7 +30,7 @@ internal sealed class PostgreSqlPairingCodeStore(IServiceScopeFactory scopeFacto
     public async ValueTask<bool> TryReplaceAsync(PairingCodeEntry entry, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(entry);
         await using var scope = scopeFactory.CreateAsyncScope();
-        await using var transaction = await scope.ServiceProvider.GetRequiredService<ISqlDatabase>()
+        await using var transaction = await scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>()
             .BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         // Serialize reissues for one device across nodes. The table cannot make the device id unique (the new hash is
@@ -110,8 +110,8 @@ internal sealed class PostgreSqlPairingCodeStore(IServiceScopeFactory scopeFacto
             .ConfigureAwait(false);
     }
 
-    // Resolved per call: a host may route the database per scope (ISqlDatabase registered scoped).
+    // The catalog, resolved per call: on a store per tenant it belongs to no tenant (ADR-0160).
     private static ValueTask<ISqlOwnedSession> OpenAsync(AsyncServiceScope scope, CancellationToken cancellationToken) {
-        return scope.ServiceProvider.GetRequiredService<ISqlDatabase>().OpenSessionAsync(cancellationToken);
+        return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(cancellationToken);
     }
 }

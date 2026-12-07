@@ -9,6 +9,10 @@ where a row *some* users may see is a per-feature decision written at the query.
 unconditional, so Elarion makes it **ambient**: a property of the scope rather than something each
 query and each `Add` has to remember.
 
+This page is the **rows per tenant** level: shared tables with a tenant column, on the Entity Framework Core tier.
+The level the framework recommends is [a store per tenant](/docs/capabilities/tenant-stores) on the SQL tier, a
+database or a file per tenant with no tenant column at all; the tenant context and its resolver below serve both.
+
 <Callout type="info">
   Tenancy and [resource authorization](/docs/concepts/resource-authorization) compose. Tenant scoping
   decides *which tenant's rows exist at all*; `[ResourceFilter]` decides *which of them this user may
@@ -158,7 +162,8 @@ public sealed class PurgeExpiredSessions(AppDbContext db, ITenantContext tenant)
 }
 ```
 
-To act as one tenant at a time instead — the usual shape for a per-tenant worker — enter each one:
+To act as one tenant at a time instead — the usual shape for a per-tenant worker — enter each one (on a store per
+tenant, [`ITenantLoop`](/docs/capabilities/tenant-stores#6-work-across-tenants) does this for you):
 
 ```csharp
 foreach (var tenantId in await LoadActiveTenantsAsync(ct)) {
@@ -203,8 +208,9 @@ claim-based default out.
 Both legs sit on the Entity Framework Core path. These bypass them, exactly as they bypass
 [`[ResourceFilter]`](/docs/concepts/resource-authorization):
 
-- **Raw SQL** (`FromSql`, `SqlQuery`) and the [AOT SQL tier](/docs/capabilities/sql-mapping) — scope
-  your own statements.
+- **Raw SQL** (`FromSql`, `SqlQuery`) — scope your own statements.
+- **The [SQL tier](/docs/capabilities/sql-mapping)** has no filter: it separates tenants by
+  [a store per tenant](/docs/capabilities/tenant-stores), where a statement without a tenant has no database.
 - **Bulk COPY** ([bulk operations](/docs/capabilities/bulk-operations)) — set the tenant yourself.
 - **`ExecuteUpdate`/`ExecuteDelete`** run against the *filtered* query, so they cannot reach another
   tenant's rows, but they are not stamped or guarded because they never reach `SaveChanges`.
@@ -216,6 +222,7 @@ authorization.
 
 ## Related
 
+- [A store per tenant](/docs/capabilities/tenant-stores) — a database or a file per tenant on the SQL tier
 - [Resource authorization](/docs/concepts/resource-authorization) — sharing *within* a tenant
 - [Archive & restore](/docs/capabilities/archive-restore) — why global query filters are otherwise rejected
 - [Entity Framework Core](/docs/capabilities/entity-framework) — the generated context and model seams
