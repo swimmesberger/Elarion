@@ -427,10 +427,14 @@ suite/
 ```
 
 **Deployment.** An application stays one host and one database. The tool that deploys the applications needs to
-know what each is composed of. Proposed: the bootstrapper writes a **composition document** at build
-(`elarion-composition.json`: modules and versions, schemas, configuration sections, required ports and their
-implementations, permissions, scheduled jobs). The deployment tool reads it to create schemas and database
-roles, to check configuration before a rollout, and to show which application runs which version of a module.
+know what each is composed of. Built ([ADR-0163](decisions/0163-module-tooling.md)): the application writes a
+**composition document** with `dotnet run -- composition`, or `./MyApp composition` once published
+(`elarion-composition.json`: modules with their assemblies and versions, dependencies, switches, schemas, required
+ports and their implementations, extension points and their contributions, permissions, flags, scheduled jobs). The
+bootstrapper describes what the build knows and the command reads the host's registrations, without a database; the
+document is an output of the build, not committed. The deployment tool reads it to create schemas and database roles,
+to check configuration before a rollout, and to show which application runs which version of a module. Settings and
+operation names are not in its first format.
 
 ## 10. What holds it
 
@@ -442,10 +446,13 @@ Rules nobody checks drift. Each check names no module, so a new module is covere
 | Missing-port test | the same with one required port taken away fails at start, with one sentence that names the module and the port | the suite's CI, per module |
 | Composition test | all modules together: no two share an operation name, a route, a schema, a permission, a label namespace or an extension point ID | the suite's CI |
 | Removal test | the reference host with every module but one leaf still builds and starts | the suite's CI, per leaf |
-| Boundaries | a module's assembly references no other module's implementation; `ELMOD002` inside an assembly | the compiler, a proposed analyzer |
+| Boundaries | a module's assembly references no other module's implementation (`ELMOD018`); `ELMOD002` inside an assembly | the compiler |
 | Imports | a UI module imports only its peers and its own files | npm `exports`, lint |
 | Tokens | a UI module uses semantic colour classes only, never the palette | lint |
 | Labels | every declared permission, error code and setting has a label | a suite test |
+
+The module template ([ADR-0163](decisions/0163-module-tooling.md)) creates each module with its install test and its
+missing-port test: its test project is the module's own reference host, which composes the module alone.
 
 The install test replaces the field system's move test (copy a module's folder into a clone and build), which
 there remains a thought experiment about boundaries. Here the move is real, made by a package reference, so the
@@ -499,8 +506,9 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | A route factory convention | not built |
 | Headless state and hooks for framework contracts | shipped: `@swimmesberger/elarion-ui-headless` ([ADR-0112](decisions/0112-elarion-ships-ui-components.md), [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md), [spec 0021](../specs/0021-ui-packages.md)) |
 | Styled components, `theme.css`, the shell contract | shipped: `@swimmesberger/elarion-ui`, and the shell contract in the headless package's `/react`; the Billing sample runs on them |
-| Composition document | not built |
-| A template that creates a packaged module | not built |
+| Composition document | shipped: `dotnet run -- composition` writes `elarion-composition.json` ([ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md)) |
+| A template that creates a packaged module | shipped: `Elarion.Templates`, `dotnet new elarion-module`, with the install test and the missing-port test ([ADR-0163](decisions/0163-module-tooling.md)) |
+| A build warning for a reference to another module's implementation | shipped: `ELMOD018` ([ADR-0163](decisions/0163-module-tooling.md)) |
 | Shared kernel, reference host and shell | the suite's; not built |
 
 ## 13. The steps ahead, in order
@@ -532,7 +540,9 @@ short stack.
 9. **Move the module into the suite.** Its first application consumes the packages; the second adopts them.
    Every edit outside the module's folder that either application needs is a finding.
 10. **Elarion: the composition document**, a template that creates a module passing the install test, and the
-    analyzer that forbids a reference to another module's implementation.
+    analyzer that forbids a reference to another module's implementation. Built:
+    [ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md); the TimeTracking
+    sample writes its composition document.
 11. **The next modules**, each on second demand.
 
 Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 needs steps 3 to 8.
