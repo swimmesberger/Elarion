@@ -9,6 +9,10 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`ELMOD018`** (`Elarion`, ADR-0163): an assembly of a module that references an implementation assembly of another
+  module (one that declares it, or one of its parts) is a warning, once per reference, at the module declaration;
+  reference the other module's contract assembly instead. The host is exempt. A module that references another's
+  implementation today fails a build with `TreatWarningsAsErrors`.
 - **Described statements on the SQL tier** (`Elarion.Sql`, `Elarion.Migrations`, `Elarion.Sql.PostgreSql`,
   ADR-0159, spec 0032). On PostgreSQL, `db snapshot` now describes every fixed-text statement of the application on its
   throwaway database, without running it, and writes the parameter and result column types into

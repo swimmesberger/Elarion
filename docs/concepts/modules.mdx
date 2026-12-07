@@ -146,6 +146,12 @@ to end.
   (`[ModuleContract]` and `ELMOD002`), so its handlers and request types stay public for the host.
 </Callout>
 
+A module's assemblies reference other modules only through their contract assemblies. A reference from the
+implementation or a part of one module to an assembly that declares another module, or to one of its parts, is
+reported (`ELMOD018`): every host that composes the first module would have to compose the second. Only the host, the
+assembly that gets the bootstrapper, references implementations. A contract assembly that references
+`Elarion.Abstractions` and other contracts only, as it should, runs no analyzer, so nothing checks its references.
+
 ## Switching a module off
 
 A module is **always on** unless the host names it as switchable, on the host's assembly (the one that gets the

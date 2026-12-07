@@ -9,8 +9,9 @@ namespace Elarion.Generators;
 /// <c>[AppModule]</c> may depend on a type of <em>another</em> module only when it is a published
 /// <c>[ModuleContract]</c> (<c>ELMOD002</c>); across assemblies, the assembly marked
 /// <c>[assembly: ModuleContracts]</c> is the export, so a type of another module's implementation assembly is not
-/// (<c>ELMOD002</c>), and a public type in an implementation assembly whose module has a contract assembly is
-/// reported (<c>ELMOD011</c>).
+/// (<c>ELMOD002</c>), a public type in an implementation assembly whose module has a contract assembly is reported
+/// (<c>ELMOD011</c>), and so is a reference from a module's assembly to another module's implementation assembly
+/// (<c>ELMOD018</c>): a module references the contract assemblies of the modules it uses, never their implementation.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -63,8 +64,23 @@ public sealed class ModuleBoundaryAnalyzer : DiagnosticAnalyzer {
         "response types of the module's operations belong in the contract assembly, because the host names them " +
         "when it maps the operations.");
 
+    private static readonly DiagnosticDescriptor ImplementationReference = new(
+        "ELMOD018",
+        "A module references another module's implementation",
+        "Assembly '{0}' of module '{1}' references '{2}', an implementation assembly of module '{3}'; reference the contract assembly of module '{3}' instead, and leave its implementation to the host",
+        "Elarion.Modules",
+        DiagnosticSeverity.Warning,
+        true,
+        "A module's assemblies (the one that declares its [AppModule], its [assembly: ModulePart] assemblies and its " +
+        "[assembly: ModuleContracts] assembly) reference other modules only through their contract assemblies. A " +
+        "reference to another module's implementation assembly (one that declares an [AppModule], or a part) makes " +
+        "every host that composes this module compose that one too, whether it wants it or not, and lets this module " +
+        "depend on what the other module keeps to itself. Only the host composes implementations. The host itself, " +
+        "the assembly that gets the bootstrapper, is exempt.",
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedDiagnosticsArray =
-        ImmutableArray.Create(CrossModuleInternalReference, PublicImplementationType);
+        ImmutableArray.Create(CrossModuleInternalReference, PublicImplementationType, ImplementationReference);
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedDiagnosticsArray;
@@ -86,6 +102,15 @@ public sealed class ModuleBoundaryAnalyzer : DiagnosticAnalyzer {
             // boundary to enforce.
             if (assemblyModule is null && modules.Count == 0)
                 return;
+
+            // ELMOD018: the host composes implementations; every other assembly of a module references contracts only.
+            var globalOptions = start.Options.AnalyzerConfigOptionsProvider.GlobalOptions;
+            if (!ElarionBuildProperties.IsBootstrapperHost(globalOptions, compilation.Options.OutputKind)) {
+                var references = ImplementationReferences(compilation, assemblyModule, modules);
+                if (references.Count > 0)
+                    start.RegisterCompilationEndAction(end =>
+                        ReportImplementationReferences(end, compilation, assemblyModule, modules, references));
+            }
 
             var state = new BoundaryState(
                 compilation.Assembly,
@@ -203,6 +228,85 @@ public sealed class ModuleBoundaryAnalyzer : DiagnosticAnalyzer {
                 return true;
 
         return false;
+    }
+
+    // The referenced assemblies that are implementation assemblies of a module this assembly does not belong to: the
+    // assemblies that declare such a module (their manifest lists it) and that module's parts. A contract assembly is
+    // never one; a part of this assembly's own module is allowed.
+    private static List<(IAssemblySymbol Assembly, string Module)> ImplementationReferences(
+        Compilation compilation,
+        ModuleMembership.AssemblyModule? assemblyModule,
+        IReadOnlyList<ModuleScanner.Module> modules) {
+        var own = new HashSet<string>(StringComparer.Ordinal);
+        if (assemblyModule is not null)
+            own.Add(assemblyModule.Name);
+        foreach (var module in modules)
+            own.Add(module.Name);
+
+        var found = new List<(IAssemblySymbol Assembly, string Module)>();
+        foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
+        foreach (var module in ModuleMembership.ImplementationModulesOf(assembly))
+            if (!own.Contains(module)) {
+                found.Add((assembly, module));
+                break;
+            }
+
+        found.Sort(static (a, b) => string.Compare(a.Assembly.Name, b.Assembly.Name, StringComparison.Ordinal));
+        return found;
+    }
+
+    private static void ReportImplementationReferences(
+        CompilationAnalysisContext context,
+        Compilation compilation,
+        ModuleMembership.AssemblyModule? assemblyModule,
+        IReadOnlyList<ModuleScanner.Module> modules,
+        List<(IAssemblySymbol Assembly, string Module)> references) {
+        var ownName = assemblyModule?.Name
+                      ?? string.Join(", ", modules.Select(static m => m.Name).Distinct()
+                          .OrderBy(static n => n, StringComparer.Ordinal));
+        var location = ModuleDeclarationLocation(compilation, context.CancellationToken);
+        foreach (var (assembly, module) in references)
+            context.ReportDiagnostic(Diagnostic.Create(
+                ImplementationReference,
+                location,
+                compilation.AssemblyName ?? compilation.Assembly.Name,
+                ownName,
+                assembly.Name,
+                module));
+    }
+
+    // Where the assembly says which module it belongs to: its [assembly: ModulePart] or [assembly: ModuleContracts]
+    // attribute, or its first [AppModule] class. A reference has no location of its own.
+    private static Location ModuleDeclarationLocation(Compilation compilation, CancellationToken ct) {
+        foreach (var attribute in compilation.Assembly.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() is ElarionGeneratorConventions.ModulePartAttribute
+                    or ElarionGeneratorConventions.ModuleContractsAttribute
+                && attribute.ApplicationSyntaxReference is { } reference)
+                return reference.GetSyntax(ct).GetLocation();
+
+        var appModule = compilation.GetTypeByMetadataName(AppModuleAttributeMetadataName);
+        Location? first = null;
+        string? firstName = null;
+        FindModuleClass(compilation.Assembly.GlobalNamespace, appModule, ref first, ref firstName, ct);
+        return first ?? Location.None;
+    }
+
+    private static void FindModuleClass(INamespaceSymbol namespaceSymbol, INamedTypeSymbol? appModule,
+        ref Location? first, ref string? firstName, CancellationToken ct) {
+        ct.ThrowIfCancellationRequested();
+        foreach (var type in namespaceSymbol.GetTypeMembers()) {
+            if (!HasAttribute(type, appModule))
+                continue;
+
+            var name = type.ToDisplayString();
+            if (firstName is null || string.CompareOrdinal(name, firstName) < 0) {
+                firstName = name;
+                first = type.Locations.FirstOrDefault();
+            }
+        }
+
+        foreach (var nested in namespaceSymbol.GetNamespaceMembers())
+            FindModuleClass(nested, appModule, ref first, ref firstName, ct);
     }
 
     // The modules whose contract assembly this compilation references: their implementation assemblies export

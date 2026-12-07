@@ -69,7 +69,8 @@ other. Making "what a module exports to the outside world" explicit is the point
 Across assemblies the export is the module's contract assembly: other modules may inject any type of an
 `[assembly: ModuleContracts("Name")]` assembly, and `ELMOD002` reports a type of the module's implementation
 assembly or of one of its parts. Once a module has a contract assembly, a public type in its implementation assembly
-or a part is reported too (`ELMOD011`); see [A module in several assemblies](/docs/concepts/modules#a-module-in-several-assemblies).
+or a part is reported too (`ELMOD011`), and so is a module's reference to another module's implementation assembly
+(`ELMOD018`); see [A module in several assemblies](/docs/concepts/modules#a-module-in-several-assemblies).
 
 ## Mental model: module-private namespaces
 

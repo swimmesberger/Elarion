@@ -68,6 +68,7 @@
  ELMOD015   | Elarion.Modules                    | Error    | An assembly belongs to a module in more than one role
  ELMOD016   | Elarion.Modules                    | Error    | A port belongs to no module
  ELMOD017   | Elarion.Modules                    | Error    | A port is not public
+ ELMOD018   | Elarion.Modules                    | Warning  | A module references another module's implementation
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module

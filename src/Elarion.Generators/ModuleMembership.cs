@@ -68,6 +68,19 @@ internal static class ModuleMembership {
     }
 
     /// <summary>
+    /// The modules a referenced assembly is an implementation assembly of: the module a part names, or the modules its
+    /// manifest declares. Empty for a contract assembly and for an assembly under no module.
+    /// </summary>
+    public static IReadOnlyList<string> ImplementationModulesOf(IAssemblySymbol assembly) {
+        var owners = Cache.GetValue(assembly, static symbol => Owners.Read(symbol));
+        if (owners.AssemblyModule is { } named)
+            return named.IsContracts ? [] : [named.Name];
+
+        return owners.Modules.Select(static m => m.Name).Distinct(StringComparer.Ordinal)
+            .OrderBy(static n => n, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
     /// Whether a type of another assembly is a published contract of its module: a type of a
     /// <c>[assembly: ModuleContracts]</c> assembly, or a type marked <c>[ModuleContract]</c>.
     /// </summary>
