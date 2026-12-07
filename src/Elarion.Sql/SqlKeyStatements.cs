@@ -38,7 +38,7 @@ public static class SqlKeyStatements {
     /// <summary>Loads the row with <paramref name="key"/>, or <see langword="null"/> when no row has it.</summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<T?> FindAsync<T, TKey>(
-        ISqlSession session, TKey key, string commandText, CancellationToken cancellationToken)
+        ISqlStatementSession session, TKey key, string commandText, CancellationToken cancellationToken)
         where T : class, ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
@@ -50,7 +50,7 @@ public static class SqlKeyStatements {
     /// <summary>The <see cref="FindAsync{T, TKey}"/> of a record that is a struct.</summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<T?> FindValueAsync<T, TKey>(
-        ISqlSession session, TKey key, string commandText, CancellationToken cancellationToken)
+        ISqlStatementSession session, TKey key, string commandText, CancellationToken cancellationToken)
         where T : struct, ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
@@ -66,7 +66,7 @@ public static class SqlKeyStatements {
     /// </summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<Result<T>> FindAsync<T, TKey, TVersion>(
-        ISqlSession session, TKey key, TVersion expectedVersion, string commandText,
+        ISqlStatementSession session, TKey key, TVersion expectedVersion, string commandText,
         CancellationToken cancellationToken)
         where T : ISqlVersionedRecord<T, TKey, TVersion>
         where TKey : struct {
@@ -89,7 +89,7 @@ public static class SqlKeyStatements {
     /// <param name="cancellationToken">The cancellation token.</param>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<T?> FindLockedAsync<T, TKey>(
-        ISqlSession session, TKey key, RowLockMode mode, string commandText, CancellationToken cancellationToken)
+        ISqlStatementSession session, TKey key, RowLockMode mode, string commandText, CancellationToken cancellationToken)
         where T : class, ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         var lockedText = LockedFind<T>.Text(session, mode, commandText);
@@ -101,7 +101,7 @@ public static class SqlKeyStatements {
     /// <summary>The <see cref="FindLockedAsync{T, TKey}"/> of a record that is a struct.</summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<T?> FindValueLockedAsync<T, TKey>(
-        ISqlSession session, TKey key, RowLockMode mode, string commandText, CancellationToken cancellationToken)
+        ISqlStatementSession session, TKey key, RowLockMode mode, string commandText, CancellationToken cancellationToken)
         where T : struct, ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         var lockedText = LockedFind<T>.Text(session, mode, commandText);
@@ -118,7 +118,7 @@ public static class SqlKeyStatements {
     /// </summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<Result<T>> FindLockedAsync<T, TKey, TVersion>(
-        ISqlSession session, TKey key, TVersion expectedVersion, RowLockMode mode, string commandText,
+        ISqlStatementSession session, TKey key, TVersion expectedVersion, RowLockMode mode, string commandText,
         CancellationToken cancellationToken)
         where T : ISqlVersionedRecord<T, TKey, TVersion>
         where TKey : struct {
@@ -136,7 +136,7 @@ public static class SqlKeyStatements {
     /// </summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<bool> DeleteAsync<T, TKey>(
-        ISqlSession session, TKey key, string commandText, CancellationToken cancellationToken)
+        ISqlStatementSession session, TKey key, string commandText, CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
@@ -160,7 +160,7 @@ public static class SqlKeyStatements {
     /// </summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<Result> DeleteAsync<T, TKey, TVersion>(
-        ISqlSession session, T row, string commandText, string existsCommandText,
+        ISqlStatementSession session, T row, string commandText, string existsCommandText,
         CancellationToken cancellationToken)
         where T : ISqlVersionedRecord<T, TKey, TVersion>
         where TKey : struct {
@@ -200,7 +200,7 @@ public static class SqlKeyStatements {
     /// <param name="cancellationToken">The cancellation token.</param>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<Result<T>> UpdateAsync<T, TKey, TVersion>(
-        ISqlSession session, T row, string commandText, string existsCommandText,
+        ISqlStatementSession session, T row, string commandText, string existsCommandText,
         CancellationToken cancellationToken)
         where T : ISqlVersionedRecord<T, TKey, TVersion>
         where TKey : struct {
@@ -239,7 +239,7 @@ public static class SqlKeyStatements {
     /// <param name="cancellationToken">The cancellation token.</param>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<Result<T>> OverwriteAsync<T, TKey>(
-        ISqlSession session, T row, string commandText, bool returnsRow, CancellationToken cancellationToken)
+        ISqlStatementSession session, T row, string commandText, bool returnsRow, CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
@@ -276,7 +276,7 @@ public static class SqlKeyStatements {
     /// <param name="cancellationToken">The cancellation token.</param>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<T> UpsertAsync<T, TKey>(
-        ISqlSession session, T row, string commandText, bool returnsRow, CancellationToken cancellationToken)
+        ISqlStatementSession session, T row, string commandText, bool returnsRow, CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
@@ -317,7 +317,7 @@ public static class SqlKeyStatements {
     /// twice; raised before any statement is sent.</exception>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<bool> UpdateAsync<T, TKey>(
-        ISqlSession session, TKey key, IReadOnlyList<SqlAssignment<T>> assignments, string prefix, string suffix,
+        ISqlStatementSession session, TKey key, IReadOnlyList<SqlAssignment<T>> assignments, string prefix, string suffix,
         CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
@@ -355,7 +355,7 @@ public static class SqlKeyStatements {
     /// twice; raised before any statement is sent.</exception>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<Result<T>> UpdateAsync<T, TKey, TVersion>(
-        ISqlSession session, T row, IReadOnlyList<SqlAssignment<T>> assignments, string prefix, string suffix,
+        ISqlStatementSession session, T row, IReadOnlyList<SqlAssignment<T>> assignments, string prefix, string suffix,
         string existsCommandText, CancellationToken cancellationToken)
         where T : ISqlVersionedRecord<T, TKey, TVersion>
         where TKey : struct {
@@ -476,7 +476,7 @@ public static class SqlKeyStatements {
     }
 
     private static async ValueTask<(bool Found, T? Row)> FindCoreAsync<T, TKey>(
-        ISqlSession session, TKey key, string commandText, CancellationToken cancellationToken)
+        ISqlStatementSession session, TKey key, string commandText, CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -506,7 +506,7 @@ public static class SqlKeyStatements {
     }
 
     internal static async ValueTask<bool> ExistsAsync<T, TKey>(
-        DbConnection connection, ISqlSession session, TKey key, string commandText,
+        DbConnection connection, ISqlStatementSession session, TKey key, string commandText,
         CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
@@ -527,7 +527,7 @@ public static class SqlKeyStatements {
         return true;
     }
 
-    internal static DbCommand CreateCommand(DbConnection connection, ISqlSession session, string commandText) {
+    internal static DbCommand CreateCommand(DbConnection connection, ISqlStatementSession session, string commandText) {
         var command = connection.CreateCommand();
         command.CommandText = commandText;
         if (session.CurrentTransaction is { } transaction) command.Transaction = transaction;
@@ -582,7 +582,7 @@ public static class SqlKeyStatements {
     private static class LockedFind<T> {
         private static readonly string?[] Texts = new string?[4];
 
-        public static string Text(ISqlSession session, RowLockMode mode, string commandText) {
+        public static string Text(ISqlStatementSession session, RowLockMode mode, string commandText) {
             var clause = SqlSessionLocking.Clause(mode);
             if (SqlSessionLocking.EnsureLockable(session) == SqlLockDialect.Sqlite) return commandText;
 

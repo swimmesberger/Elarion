@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace Elarion.Sql.Generators;
 
 // The archive table of a record with [SqlArchive] (ADR-0155): the statement texts on the mapper, the explicit
-// ISqlArchivableRecord implementation, the archive statements on ISqlSession, the {Type}Archived record that reads the
+// ISqlArchivableRecord implementation, the archive statements on ISqlStatementSession, the {Type}Archived record that reads the
 // archive, and the drift check of the archive table against its live table in the schema snapshot.
 public sealed partial class SqlRecordMapperGenerator {
     private const string ArchivedAtColumn = "archived_at";
@@ -272,7 +272,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
         builder.AppendLine($$"""
                              /// <summary>
-                             /// The archive statements of <see cref="{{type}}"/> on <see cref="global::Elarion.Sql.ISqlSession"/> (ADR-0155): a row moves
+                             /// The archive statements of <see cref="{{type}}"/> on <see cref="global::Elarion.Sql.ISqlStatementSession"/> (ADR-0155): a row moves
                              /// into the archive table "{{model.ArchiveTable}}" and back by its key, in the session's transaction. Its child rows
                              /// move with <c>ArchiveWhereAsync&lt;T&gt;</c>, which the handler calls for them.
                              /// </summary>

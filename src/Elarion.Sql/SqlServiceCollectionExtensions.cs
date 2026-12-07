@@ -26,6 +26,9 @@ public static class SqlServiceCollectionExtensions {
 
         services.TryAddSingleton<ISqlDatabase>(
             sp => new DataSourceSqlDatabase(sp.GetRequiredService<DbDataSource>()));
+        // One database: it is also the catalog (ADR-0160).
+        services.TryAddSingleton<ISqlCatalogDatabase>(
+            sp => new DataSourceCatalogDatabase(sp.GetRequiredService<DbDataSource>()));
 
         return services.AddSession();
     }
@@ -59,12 +62,39 @@ public static class SqlServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddScoped<ISqlDatabase, TDatabase>();
+        // The catalog is the database the scope routes to, unless the host keeps it apart (ADR-0160).
+        services.TryAddScoped<ISqlCatalogDatabase>(sp => new RoutedCatalogDatabase(sp.GetRequiredService<ISqlDatabase>()));
         return services.AddSession();
     }
 
     /// <summary>
+    /// Keeps the <b>catalog</b>, the store that belongs to no tenant, in a database of its own (ADR-0160): the
+    /// <see cref="ISqlCatalogDatabase"/> hands out <paramref name="catalog"/>'s data source, and the scoped
+    /// <see cref="ISqlCatalogSession"/> becomes a session of its own on it, beside the scope's <see cref="ISqlSession"/>.
+    /// That session is not the unit of work: there is no transaction across two databases, so each of its statements
+    /// commits on its own. Replaces the catalog registrations an <c>AddElarionSqlDatabase</c> overload made, in either
+    /// order. A store per tenant (<c>Elarion.Sql.Tenancy</c>) calls it; a host with one database does not.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="catalog">The catalog's data source; the caller who registered it owns it.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionSqlCatalogDatabase(
+        this IServiceCollection services, Func<IServiceProvider, DbDataSource> catalog) {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        services.RemoveAll<ISqlCatalogDatabase>();
+        services.RemoveAll<ISqlCatalogSession>();
+        services.AddSingleton<ISqlCatalogDatabase>(sp => new DataSourceCatalogDatabase(catalog(sp)));
+        services.AddScoped<ISqlCatalogSession>(
+            sp => new SqlSession(new CatalogAsDatabase(sp.GetRequiredService<ISqlCatalogDatabase>())));
+        return services;
+    }
+
+    /// <summary>
     /// The scoped session over the registered <see cref="ISqlDatabase"/>: one instance per scope, resolved as the
-    /// <see cref="ISqlSession"/>, the <see cref="ISqlSessionEnlistment"/> and the <see cref="IUnitOfWork"/>. It
+    /// <see cref="ISqlSession"/>, the <see cref="ISqlSessionEnlistment"/>, the <see cref="IUnitOfWork"/> and, while the
+    /// catalog is not kept apart, the <see cref="ISqlCatalogSession"/>. It
     /// replaces any unit of work registered before (the in-memory no-op that <c>AddElarionIdempotency</c> adds), and
     /// one registered after it with <c>TryAdd</c> does not replace it.
     /// </summary>
@@ -72,8 +102,16 @@ public static class SqlServiceCollectionExtensions {
         services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>()));
         services.TryAddScoped<ISqlSession>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlSessionEnlistment>(sp => sp.GetRequiredService<SqlSession>());
+        services.TryAddScoped<ISqlCatalogSession>(sp => sp.GetRequiredService<SqlSession>());
         services.RemoveAll<IUnitOfWork>();
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<SqlSession>());
         return services;
+    }
+}
+
+/// <summary>The catalog as the <see cref="ISqlDatabase"/> its own session opens from.</summary>
+internal sealed class CatalogAsDatabase(ISqlCatalogDatabase catalog) : ISqlDatabase {
+    public DbDataSource GetDataSource() {
+        return catalog.GetDataSource();
     }
 }

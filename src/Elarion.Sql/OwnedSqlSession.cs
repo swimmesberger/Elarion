@@ -44,7 +44,7 @@ internal sealed class OwnedSqlSession(DbConnection connection) : ISqlOwnedSessio
     /// <summary>
     /// A deferred transaction begun on the owning session: it never owns the connection — commit, rollback, or
     /// dispose-without-commit ends only the transaction and detaches it from the session, which continues
-    /// autonomously. While open, it IS the session's <see cref="ISqlSession.CurrentTransaction"/>, so calls on
+    /// autonomously. While open, it IS the session's <see cref="ISqlStatementSession.CurrentTransaction"/>, so calls on
     /// either object run in the same transaction on the same connection.
     /// </summary>
     private sealed class SessionTransaction(OwnedSqlSession owner, DbTransaction transaction) : ISqlTransaction {

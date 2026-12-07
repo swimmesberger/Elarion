@@ -51,7 +51,7 @@ public static class SqlSessionLockExtensions {
     /// <exception cref="NotSupportedException">The database is neither PostgreSQL nor SQLite.</exception>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public static async ValueTask AdvisoryLockAsync(
-        this ISqlSession session, string scope, string key, CancellationToken cancellationToken = default) {
+        this ISqlStatementSession session, string scope, string key, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         var text = AdvisoryLockKey.Text(scope, key);
         if (SqlSessionLocking.EnsureLockable(session) != SqlLockDialect.PostgreSql) return;
@@ -80,7 +80,7 @@ public static class SqlSessionLockExtensions {
     /// <exception cref="NotSupportedException">The database is neither PostgreSQL nor SQLite.</exception>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public static async ValueTask AdvisoryLockAllAsync(
-        this ISqlSession session, string scope, IEnumerable<string> keys, CancellationToken cancellationToken = default) {
+        this ISqlStatementSession session, string scope, IEnumerable<string> keys, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(keys);
         // Every key shares the scope prefix, so ordering the texts orders the keys; an empty set still checks the scope.
@@ -107,7 +107,7 @@ public static class SqlSessionLockExtensions {
     /// <exception cref="NotSupportedException">The database is neither PostgreSQL nor SQLite.</exception>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<bool> TryAdvisoryLockAsync(
-        this ISqlSession session, string scope, string key, CancellationToken cancellationToken = default) {
+        this ISqlStatementSession session, string scope, string key, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         var text = AdvisoryLockKey.Text(scope, key);
         if (SqlSessionLocking.EnsureLockable(session) != SqlLockDialect.PostgreSql) return true;
@@ -120,7 +120,7 @@ public static class SqlSessionLockExtensions {
         }
     }
 
-    internal static async ValueTask LockAsync(ISqlSession session, string text, CancellationToken cancellationToken) {
+    internal static async ValueTask LockAsync(ISqlStatementSession session, string text, CancellationToken cancellationToken) {
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var command = SqlSessionLocking.AdvisoryCommand(
             connection, session.CurrentTransaction!, SqlSessionLocking.AdvisoryLock, text);

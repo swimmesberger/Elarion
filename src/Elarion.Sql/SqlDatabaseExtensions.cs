@@ -60,7 +60,15 @@ public static class SqlDatabaseExtensions {
         this ISqlDatabase database, System.Data.IsolationLevel? isolationLevel = null,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(database);
-        var connection = await database.GetDataSource().OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await BeginTransactionAsync(database.GetDataSource(), isolationLevel, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>A transaction on a fresh pooled connection of <paramref name="dataSource"/>, which it owns.</summary>
+    internal static async ValueTask<ISqlTransaction> BeginTransactionAsync(
+        System.Data.Common.DbDataSource dataSource, System.Data.IsolationLevel? isolationLevel,
+        CancellationToken cancellationToken) {
+        var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         try {
             var transaction = isolationLevel is { } level
                 ? await connection.BeginTransactionAsync(level, cancellationToken).ConfigureAwait(false)

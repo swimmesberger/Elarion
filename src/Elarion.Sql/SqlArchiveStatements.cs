@@ -38,7 +38,7 @@ public static class SqlArchiveStatements {
     /// </summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<bool> ArchiveAsync<T, TKey>(
-        ISqlSession session, TKey key, SqlArchiveStamp stamp, CancellationToken cancellationToken)
+        ISqlStatementSession session, TKey key, SqlArchiveStamp stamp, CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>, ISqlArchivableRecord<T>
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
@@ -67,7 +67,7 @@ public static class SqlArchiveStatements {
     /// </summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<Result> ArchiveAsync<T, TKey, TVersion>(
-        ISqlSession session, T row, SqlArchiveStamp stamp, CancellationToken cancellationToken)
+        ISqlStatementSession session, T row, SqlArchiveStamp stamp, CancellationToken cancellationToken)
         where T : ISqlVersionedRecord<T, TKey, TVersion>, ISqlArchivableRecord<T>
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
@@ -105,7 +105,7 @@ public static class SqlArchiveStatements {
     /// </summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<bool> RestoreAsync<T, TKey>(
-        ISqlSession session, TKey key, CancellationToken cancellationToken)
+        ISqlStatementSession session, TKey key, CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>, ISqlArchivableRecord<T>
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
@@ -130,7 +130,7 @@ public static class SqlArchiveStatements {
     /// <summary>The archived rows with <paramref name="key"/>, the newest first; empty when none has it.</summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<IReadOnlyList<TArchived>> FindArchivedAsync<T, TKey, TArchived>(
-        ISqlSession session, TKey key, CancellationToken cancellationToken)
+        ISqlStatementSession session, TKey key, CancellationToken cancellationToken)
         where T : ISqlKeyedRecord<T, TKey>, ISqlArchivableRecord<T>
         where TKey : struct
         where TArchived : ISqlRecord<TArchived> {
@@ -156,7 +156,7 @@ public static class SqlArchiveStatements {
     /// <summary>Deletes the rows of the archive table archived before <paramref name="archivedBefore"/>; answers how many.</summary>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public static async ValueTask<int> PurgeAsync<T>(
-        ISqlSession session, DateTimeOffset archivedBefore, CancellationToken cancellationToken)
+        ISqlStatementSession session, DateTimeOffset archivedBefore, CancellationToken cancellationToken)
         where T : ISqlArchivableRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -178,7 +178,7 @@ public static class SqlArchiveStatements {
 
     /// <summary>Moves the live rows <paramref name="predicate"/> selects into the archive table; answers how many.</summary>
     internal static async ValueTask<int> ArchiveWhereAsync<T>(
-        ISqlSession session, SqlStatement predicate, SqlArchiveStamp stamp, CancellationToken cancellationToken)
+        ISqlStatementSession session, SqlStatement predicate, SqlArchiveStamp stamp, CancellationToken cancellationToken)
         where T : ISqlArchivableRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         EnsurePredicate(predicate);
@@ -204,7 +204,7 @@ public static class SqlArchiveStatements {
 
     /// <summary>Moves the archived rows <paramref name="predicate"/> selects back into the live table; answers how many.</summary>
     internal static async ValueTask<int> RestoreWhereAsync<T>(
-        ISqlSession session, SqlStatement predicate, CancellationToken cancellationToken)
+        ISqlStatementSession session, SqlStatement predicate, CancellationToken cancellationToken)
         where T : ISqlArchivableRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         EnsurePredicate(predicate);
@@ -246,7 +246,7 @@ public static class SqlArchiveStatements {
     /// session's transaction or in one of their own. Answers how many rows the move or the copy wrote.
     /// </summary>
     private static async ValueTask<int> MoveAsync<TState>(
-        DbConnection connection, ISqlSession session, TState state, Action<DbCommand, TState, Step> prepare,
+        DbConnection connection, ISqlStatementSession session, TState state, Action<DbCommand, TState, Step> prepare,
         CancellationToken cancellationToken) {
         if (SqlProviderDetection.IsNpgsql(connection))
             return await RunAsync(connection, session.CurrentTransaction, state, prepare, Step.Move, cancellationToken)

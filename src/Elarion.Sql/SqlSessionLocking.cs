@@ -27,7 +27,7 @@ internal static class SqlSessionLocking {
     /// The provider is recognised by the transaction's connection type, as the rest of the tier does (it takes no driver
     /// dependency), and the check is an allow-list, so an unknown provider fails closed.
     /// </remarks>
-    internal static SqlLockDialect EnsureLockable(ISqlSession session) {
+    internal static SqlLockDialect EnsureLockable(ISqlStatementSession session) {
         ArgumentNullException.ThrowIfNull(session);
         if (session.CurrentTransaction is not { } transaction)
             throw new InvalidOperationException(

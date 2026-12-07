@@ -29,9 +29,20 @@ namespace Elarion.Sql;
 /// only (detected by connection type, because this package takes no Npgsql dependency); other providers have no
 /// such setting and ignore it.
 /// </para>
+/// <para>
+/// The same class is the scope's <see cref="ISqlCatalogSession"/>: on a host with one database the catalog is that
+/// database and the session is one instance; on a store per tenant the catalog's session is a second instance over the
+/// catalog's database, which no decorator drives, so its statements commit on their own (ADR-0160).
+/// </para>
+/// <para>
+/// The session asks the <see cref="ISqlDatabase"/> for its data source again on every use and refuses a different one:
+/// a database that routes per scope (the tenant in scope) is then asked each time, and a scope that changed its tenant
+/// after its first statement fails instead of running on the first tenant's store.
+/// </para>
 /// </remarks>
-internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlSessionEnlistment, IUnitOfWork {
+internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlCatalogSession, ISqlSessionEnlistment, IUnitOfWork {
     private DbConnection? _connection;
+    private DbDataSource? _dataSource;
     private List<ISqlSessionParticipant>? _participants;
 
     // Monotonic per-scope counter so nested savepoint names never collide when a command chain nests more than one
@@ -49,7 +60,21 @@ internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlSessi
     public bool SupportsRollback => true;
 
     /// <inheritdoc />
-    public DbConnection Connection => _connection ??= database.GetDataSource().CreateConnection();
+    public DbConnection Connection {
+        get {
+            var dataSource = database.GetDataSource();
+            if (_connection is null) {
+                _dataSource = dataSource;
+                return _connection = dataSource.CreateConnection();
+            }
+
+            if (!ReferenceEquals(dataSource, _dataSource))
+                throw new InvalidOperationException(
+                    "The database of the scope's SQL session changed after its first statement: a session belongs to one " +
+                    "database for the whole scope. Work in another tenant runs in a scope of its own.");
+            return _connection;
+        }
+    }
 
     /// <inheritdoc />
     public async ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {

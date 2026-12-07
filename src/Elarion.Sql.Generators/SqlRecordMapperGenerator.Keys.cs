@@ -6,10 +6,10 @@ namespace Elarion.Sql.Generators;
 
 // The key statements of a record with [SqlKey] (ADR-0137): the statement texts and binders on the mapper, the key
 // struct, the members of the record's partial (ByKey, Set, the explicit ISqlKeyedRecord implementation), and the
-// typed extension methods on ISqlSession. The only predicate written here is the key, with the version.
+// typed extension methods on ISqlStatementSession. The only predicate written here is the key, with the version.
 public sealed partial class SqlRecordMapperGenerator {
     private const string Ct = "global::System.Threading.CancellationToken";
-    private const string Session = "global::Elarion.Sql.ISqlSession";
+    private const string Session = "global::Elarion.Sql.ISqlStatementSession";
     private const string Command = "global::System.Data.Common.DbCommand";
 
     /// <summary>The facts about a keyed record that every part of the emission needs.</summary>
@@ -343,7 +343,7 @@ public sealed partial class SqlRecordMapperGenerator {
         builder.AppendLine($$"""
 
                              /// <summary>
-                             /// The key statements of <see cref="{{type}}"/> on <see cref="global::Elarion.Sql.ISqlSession"/> (ADR-0137): every one runs on
+                             /// The key statements of <see cref="{{type}}"/> on <see cref="global::Elarion.Sql.ISqlStatementSession"/> (ADR-0137): every one runs on
                              /// the session's connection and joins its transaction. The only predicate is the key, with the version.
                              /// </summary>
                              {{model.Accessibility}} static class {{model.TypeName}}SqlKeyStatements {

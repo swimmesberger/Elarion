@@ -150,8 +150,8 @@ public sealed class SqlKeyStatementsGeneratorTests {
         var record = GetGenerated(result, "Sample_Domain_Country.SqlRecord.g.cs");
         record.Should().Contain(
             "partial record Country : global::Elarion.Sql.ISqlKeyedRecord<Country, global::Sample.Domain.CountrySqlKey>");
-        record.Should().Contain("OverwriteAsync(this global::Elarion.Sql.ISqlSession session, global::Sample.Domain.Country row");
-        record.Should().Contain("UpsertAsync(this global::Elarion.Sql.ISqlSession session, global::Sample.Domain.Country row");
+        record.Should().Contain("OverwriteAsync(this global::Elarion.Sql.ISqlStatementSession session, global::Sample.Domain.Country row");
+        record.Should().Contain("UpsertAsync(this global::Elarion.Sql.ISqlStatementSession session, global::Sample.Domain.Country row");
     }
 
     [Fact]

@@ -5,7 +5,7 @@ namespace Elarion.Sql;
 /// softly moves into it with the time and the caller of the archiving, and the live table holds live rows only, so
 /// no query of it needs a "deleted" predicate. The generator emits <c>ArchiveAsync</c>, <c>RestoreAsync</c> and
 /// <c>FindArchivedAsync</c> by key on <see cref="ISqlSession"/>, the record <c>{Type}Archived</c> that reads the
-/// archive, and the record's part of <see cref="SqlArchiveExtensions.ArchiveWhereAsync{T}(ISqlSession, SqlStatement, SqlArchiveStamp, CancellationToken)"/>
+/// archive, and the record's part of <see cref="SqlArchiveExtensions.ArchiveWhereAsync{T}(ISqlStatementSession, SqlStatement, SqlArchiveStamp, CancellationToken)"/>
 /// for its child rows. <c>DeleteAsync</c> stays a real delete.
 /// </summary>
 /// <remarks>

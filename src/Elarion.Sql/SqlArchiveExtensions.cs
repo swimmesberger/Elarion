@@ -18,15 +18,15 @@ public static class SqlArchiveExtensions {
     /// </summary>
     /// <exception cref="ArgumentException">The predicate is empty; before anything is sent.</exception>
     public static ValueTask<int> ArchiveWhereAsync<T>(
-        this ISqlSession session, SqlStatement predicate, SqlArchiveStamp stamp,
+        this ISqlStatementSession session, SqlStatement predicate, SqlArchiveStamp stamp,
         CancellationToken cancellationToken = default)
         where T : ISqlArchivableRecord<T> {
         return SqlArchiveStatements.ArchiveWhereAsync<T>(session, predicate, stamp, cancellationToken);
     }
 
-    /// <inheritdoc cref="ArchiveWhereAsync{T}(ISqlSession, SqlStatement, SqlArchiveStamp, CancellationToken)"/>
+    /// <inheritdoc cref="ArchiveWhereAsync{T}(ISqlStatementSession, SqlStatement, SqlArchiveStamp, CancellationToken)"/>
     public static ValueTask<int> ArchiveWhereAsync<T>(
-        this ISqlSession session, SqlInterpolatedStringHandler predicate, SqlArchiveStamp stamp,
+        this ISqlStatementSession session, SqlInterpolatedStringHandler predicate, SqlArchiveStamp stamp,
         CancellationToken cancellationToken = default)
         where T : ISqlArchivableRecord<T> {
         return SqlArchiveStatements.ArchiveWhereAsync<T>(session, new SqlStatement(predicate), stamp, cancellationToken);
@@ -40,14 +40,14 @@ public static class SqlArchiveExtensions {
     /// </summary>
     /// <exception cref="ArgumentException">The predicate is empty; before anything is sent.</exception>
     public static ValueTask<int> RestoreWhereAsync<T>(
-        this ISqlSession session, SqlStatement predicate, CancellationToken cancellationToken = default)
+        this ISqlStatementSession session, SqlStatement predicate, CancellationToken cancellationToken = default)
         where T : ISqlArchivableRecord<T> {
         return SqlArchiveStatements.RestoreWhereAsync<T>(session, predicate, cancellationToken);
     }
 
-    /// <inheritdoc cref="RestoreWhereAsync{T}(ISqlSession, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="RestoreWhereAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static ValueTask<int> RestoreWhereAsync<T>(
-        this ISqlSession session, SqlInterpolatedStringHandler predicate, CancellationToken cancellationToken = default)
+        this ISqlStatementSession session, SqlInterpolatedStringHandler predicate, CancellationToken cancellationToken = default)
         where T : ISqlArchivableRecord<T> {
         return SqlArchiveStatements.RestoreWhereAsync<T>(session, new SqlStatement(predicate), cancellationToken);
     }
