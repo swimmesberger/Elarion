@@ -9,6 +9,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Scheduling;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,8 +20,13 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// invalidates the cache of <c>invoices</c>, both by default (ADR-0141).
 /// The <see cref="InvoiceCreated"/> integration event is recorded in the same unit of work — it commits
 /// with the invoice, or not at all. <c>[ProducesError]</c> declares the credit-limit refusal that Core's
-/// account-standing contract returns; the assembly-wide <c>not_found</c> default covers the unknown client.</summary>
+/// account-standing contract returns; the assembly-wide <c>not_found</c> default covers the unknown client.
+/// The invoice number is the count of the owner's invoices plus one: a read, then a write. <c>[Exclusive]</c> runs
+/// invoice creations one after another (ADR-0156), so two at once cannot read the same count and the second never
+/// fails on the unique number; a creation that waits longer than the lock timeout answers <c>concurrency.locked</c>.
+/// The owner is not a member of the request, so the scope is one constant key.</summary>
 [Handler("invoices.create")]
+[Exclusive("invoices.numbering")]
 [ProducesError(ErrorKind.BusinessRule)]
 [Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the invoices resource
 [Description("Creates a draft invoice and sends it to the client in the background.")]

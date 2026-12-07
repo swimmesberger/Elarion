@@ -210,6 +210,15 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         (await stale.Content.ReadAsStringAsync(Ct)).Should().Contain(ErrorCodes.ConcurrencyConflict);
 
         (await client.GetAsync("/devices/edge-unknown", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // Eight registrations of one device at once: [Exclusive] runs them one after another, so one registers it and
+        // the others see its row and answer the conflict, instead of failing on the key.
+        var registrations = await Task.WhenAll(Enumerable.Range(0, 8).Select(caller => client.PostAsJsonAsync(
+            "/devices", new RegisterDevice.Command("edge-8", "Gate " + caller), Json<RegisterDevice.Command>(), Ct)));
+        var statuses = registrations.Select(response => response.StatusCode).ToList();
+        foreach (var response in registrations) response.Dispose();
+        statuses.Should().ContainSingle(status => status == HttpStatusCode.OK);
+        statuses.Where(status => status != HttpStatusCode.OK).Should().AllBeEquivalentTo(HttpStatusCode.Conflict);
     }
 
     // Part of the test above: the registration published DeviceRegistered to the outbox in its transaction, with no EF
