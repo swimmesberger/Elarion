@@ -1,0 +1,304 @@
+{
+  "format": 1,
+  "provider": "postgresql",
+  "defaultSchema": "public",
+  "streams": [
+    {
+      "name": "Elarion.Idempotency",
+      "history": "elarion_idempotency_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "IdempotencyKeysTableMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Outbox",
+      "history": "elarion_outbox_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "OutboxTableMigration"
+        }
+      ]
+    },
+    {
+      "name": null,
+      "history": "elarion_schema_history",
+      "steps": [
+        {
+          "kind": "sql",
+          "version": "20260714090000",
+          "name": "V20260714090000__create_readings.sql",
+          "checksum": "e1f1d24b43b5a7a66f360a6a50aa26407b5ad89041875aabd4732490976b7f23"
+        },
+        {
+          "kind": "sql",
+          "version": "20261206090000",
+          "name": "V20261206090000__create_devices.sql",
+          "checksum": "240f4804fa04c8a03f6c1aac2450784dbc376de34b996f7508d3bcf3d3a4becc"
+        },
+        {
+          "kind": "sql",
+          "version": "20261206100000",
+          "name": "V20261206100000__create_device_provisioning.sql",
+          "checksum": "d6324c187607751fddc50d28772c7691f1cead1d8b42c25c8dcaa8c22592fd7b"
+        },
+        {
+          "kind": "sql",
+          "version": "20261206110000",
+          "name": "V20261206110000__add_device_kind.sql",
+          "checksum": "15dcb26e587e6d0b08b15856d1213a7a3029a3fe9151ae590d568d6bcd558bed"
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "schema": "public",
+      "name": "device_provisioning",
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "queued_at",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "device_id"
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "devices",
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "kind",
+          "type": "text",
+          "nullable": false,
+          "default": "'Sensor'::text"
+        }
+      ],
+      "primaryKey": [
+        "device_id"
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_idempotency_keys",
+      "stream": "Elarion.Idempotency",
+      "columns": [
+        {
+          "name": "operation",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "scope",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "owner",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "fingerprint",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "completed",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "is_failure",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "completed_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "expires_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "operation",
+        "scope",
+        "owner",
+        "key"
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_outbox_messages",
+      "stream": "Elarion.Outbox",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "message_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "occurred_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "event_type",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "correlation_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "trace_parent",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "consumer_ids",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "target_role",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "attempts",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "processed_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "lock_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "locked_until_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "readings",
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "metric",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "recorded_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "value",
+          "type": "float8",
+          "nullable": false
+        },
+        {
+          "name": "meta",
+          "type": "jsonb",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "device_id",
+        "metric",
+        "recorded_at"
+      ]
+    }
+  ]
+}

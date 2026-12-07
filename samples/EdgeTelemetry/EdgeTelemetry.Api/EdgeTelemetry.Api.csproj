@@ -66,4 +66,9 @@
     <EmbeddedResource Include="Migrations/**/*.sql"/>
   </ItemGroup>
 
+  <!-- The schema snapshot (ADR-0150): the db snapshot command writes elarion-sql-schema.json next to this file, and
+       the SQL generator checks every [SqlRecord] against it and writes the properties of ProvisioningRow from it. A
+       NuGet consumer gets these targets from Elarion.Sql's buildTransitive folder; a project reference does not. -->
+  <Import Project="..\..\..\src\Elarion.Sql\buildTransitive\Elarion.Sql.targets"/>
+
 </Project>

@@ -153,6 +153,14 @@ curl localhost:5217/devices/edge-1
   whose stale-version result the handler returns as it is (`409`, ADR-0137). Its `DeviceKind` enum is stored by
   its name in a `text` column, the generator's default for an enum
   ([mapped types](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping), spec 0017).
+  `ProvisioningRow` declares nothing: `[SqlRecord("device_provisioning", FromSchema = true)]` takes its properties
+  and its key from the table in the schema snapshot.
+- **`elarion-sql-schema.json`** — the schema snapshot (ADR-0150): every table the plan creates, the outbox's and the
+  idempotency store's streams included, written by `dotnet run -- db snapshot` on a throwaway database. The build
+  checks every `[SqlRecord]` against it (a wrong column or type is a compile error) and generates `ProvisioningRow`
+  from it. After a new script, run `db snapshot` against a TimescaleDB server and commit both files;
+  `dotnet run -- db status` tells a database's state, and `dotnet run -- migration add <Name>` names the next
+  script.
 - **`Program.cs`** — the slim builder plus `AddElarion(configuration)` (the generated bootstrapper:
   module-gated handler registrations + JSON contexts), `AddElarionHttpJson()` (canonical JSON onto
   minimal-API binding, ProblemDetails included), `AddElarionSqlMappers()`, and — after the single
@@ -166,7 +174,8 @@ curl localhost:5217/devices/edge-1
   Docker-gated skip): startup migrates (extension + hypertable included), ingest flows through the
   handler pipeline into the generated mapper, a retransmit writes zero rows, the rollup reads
   back through the projection mapper, and a spreadsheet export reads back while an import with a broken
-  row is refused with the cell named.
+  row is refused with the cell named. Last, the migrated database is compared with the committed schema snapshot
+  (`SchemaDrift.CheckAsync`), the check `db status` runs in CI.
 - **`EdgeTelemetry.AppHost`** — the one-click dev loop: Aspire provisions the TimescaleDB container
   (the same Postgres resource with a different image — the ADR-0056 posture in one line) and injects
   the connection string plus the OTLP endpoint. **Observability is composition too**: when

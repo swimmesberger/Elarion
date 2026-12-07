@@ -13,14 +13,8 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Events;
 [ConsumeEvent]
 public sealed class ProvisionDevice(ISqlSession db, TimeProvider time) : IHandler<DeviceRegistered> {
     public async ValueTask<Result> HandleAsync(DeviceRegistered e, CancellationToken ct) {
-        var queuedAt = time.GetUtcNow();
-        await db.ExecuteAsync(
-            $"""
-             INSERT INTO device_provisioning (device_id, name, queued_at)
-             VALUES ({e.DeviceId}, {e.Name}, {queuedAt})
-             ON CONFLICT (device_id) DO NOTHING
-             """,
-            ct);
+        var row = new ProvisioningRow { DeviceId = e.DeviceId, Name = e.Name, QueuedAt = time.GetUtcNow() };
+        await db.InsertManyAsync(new[] { row }, " ON CONFLICT (device_id) DO NOTHING", ct);
         return Result.Success();
     }
 }

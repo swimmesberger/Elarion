@@ -13,4 +13,9 @@
   <ItemGroup>
     <ProjectReference Include="../EdgeTelemetry.Api/EdgeTelemetry.Api.csproj"/>
   </ItemGroup>
+  <ItemGroup>
+    <!-- The checked-in schema snapshot, compared with the database the host migrated (ADR-0150). -->
+    <None Include="../EdgeTelemetry.Api/elarion-sql-schema.json" Link="elarion-sql-schema.json"
+          CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
 </Project>

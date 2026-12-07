@@ -7,6 +7,7 @@ using AwesomeAssertions;
 using EdgeTelemetry.Api.Modules.Telemetry;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Abstractions;
+using Elarion.Migrations;
 using Elarion.Spreadsheets;
 using Elarion.Sql;
 using Microsoft.AspNetCore.Hosting;
@@ -187,6 +188,19 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
 
         await SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow(client);
         await DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion(client);
+        await MigratedDatabase_MatchesTheCheckedInSchemaSnapshot();
+    }
+
+    // Part of the one test above: the schema the migration plan produced at startup is the one the checked-in snapshot
+    // describes (ADR-0150), the same check 'db status' runs in CI. The generator checked the records against that file
+    // at build time.
+    private async Task MigratedDatabase_MatchesTheCheckedInSchemaSnapshot() {
+        var snapshot = await SchemaSnapshot.ReadFileAsync(
+            Path.Combine(AppContext.BaseDirectory, "elarion-sql-schema.json"), Ct);
+        snapshot.Tables.Should().Contain(table => table.Name == "device_provisioning");
+
+        var differences = await SchemaDrift.CheckAsync(_factory!.Services, snapshot, Ct);
+        differences.Should().BeEmpty();
     }
 
     // Part of the one test above: the device registry runs on the generated key statements.

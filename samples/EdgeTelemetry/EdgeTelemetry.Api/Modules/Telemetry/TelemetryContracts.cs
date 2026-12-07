@@ -69,6 +69,14 @@ public sealed partial record DeviceRow {
     [SqlVersion] public int Version { get; init; }
 }
 
+/// <summary>
+/// A device waiting to be provisioned: a record from the schema (ADR-0150). It declares nothing; the generator writes
+/// <c>DeviceId</c>, <c>Name</c> and <c>QueuedAt</c> from the <c>device_provisioning</c> table in the schema snapshot
+/// (<c>elarion-sql-schema.json</c>, written by <c>dotnet run -- db snapshot</c>), and its primary key is the key.
+/// </summary>
+[SqlRecord("device_provisioning", FromSchema = true)]
+public sealed partial record ProvisioningRow;
+
 /// <summary>What a device is: written to the database and to JSON by its name.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<DeviceKind>))]
 public enum DeviceKind {

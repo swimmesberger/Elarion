@@ -127,6 +127,12 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
         .UseOtlpExporter();
 }
 
+// The database commands (ADR-0150): `dotnet run -- db status`, `db migrate`, `db snapshot`, `db dump`, `db reset` and
+// `migration add <name>` run here, with every registration above, and end the process with their exit code; any other
+// arguments start the host. `db snapshot` migrates a throwaway database with the plan, the outbox's and the idempotency
+// store's streams included, and writes elarion-sql-schema.json, which the build checks the [SqlRecord]s against.
+if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
+
 var app = builder.Build();
 
 app.MapGet("/healthz", () => Results.Text("ok"));
@@ -173,7 +179,8 @@ app.MapGet("/devices/{deviceId}/stats", static async (
         int hours = 24) =>
     ElarionHttpResults.ToResult(await stats.HandleAsync(new GetMetricStats.Query(deviceId, metric, hours), ct)));
 
-app.Run();
+await app.RunAsync();
+return 0;
 
 // Exposes the entry point to WebApplicationFactory-based tests.
 public partial class Program;
