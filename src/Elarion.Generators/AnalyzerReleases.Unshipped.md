@@ -166,3 +166,9 @@
  ELTX001    | Elarion.Generators                 | Error    | [Transaction] on a handler without a unit of work of its own
  ELTX002    | Elarion.Generators                 | Error    | [Transaction] lock timeout cannot be read
  ELTX003    | Elarion.Generators                 | Warning  | [Transaction] lock timeout has no effect under idempotency
+ ELTX004    | Elarion.Generators                 | Error    | [Exclusive] on a handler without a unit of work of its own
+ ELTX005    | Elarion.Generators                 | Error    | [Exclusive] scope cannot be used
+ ELTX006    | Elarion.Generators                 | Error    | [Exclusive] key member is not a member of the request
+ ELTX007    | Elarion.Generators                 | Error    | [Exclusive] key member cannot be a key
+ ELTX008    | Elarion.Generators                 | Warning  | [Exclusive] scope names a member of the request
+ ELTX009    | Elarion.Generators                 | Warning  | A lock in a handler without a unit of work of its own

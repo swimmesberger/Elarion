@@ -140,6 +140,32 @@ internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlSessi
         foreach (var participant in participants) await participant.ResetAsync(ct).ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// The locks of the exclusive stage (ADR-0156), with the checks and the statement of
+    /// <see cref="SqlSessionLockExtensions.AdvisoryLockAsync"/>: <c>pg_advisory_xact_lock</c> per key on PostgreSQL,
+    /// nothing on SQLite, whose write transaction holds the database. A <paramref name="lockTimeout"/> bounds these waits
+    /// only: the transaction's own <c>lock_timeout</c> is read first and set back afterwards. A wait that fails aborts
+    /// the transaction, so nothing is set back then.
+    /// </remarks>
+    async ValueTask IUnitOfWork.AdvisoryLockAsync(IReadOnlyList<string> keys, TimeSpan? lockTimeout, CancellationToken ct) {
+        ArgumentNullException.ThrowIfNull(keys);
+        if (SqlSessionLocking.EnsureLockable(this) != SqlLockDialect.PostgreSql) return;
+
+        var connection = await GetConnectionAsync(ct).ConfigureAwait(false);
+        var transaction = CurrentTransaction!;
+        string? restoreLockTimeout = null;
+        if (lockTimeout is { } timeout) {
+            restoreLockTimeout = await ReadLockTimeoutAsync(connection, transaction, ct).ConfigureAwait(false);
+            await ApplyLockTimeoutAsync(connection, transaction, timeout, ct).ConfigureAwait(false);
+        }
+
+        foreach (var key in keys) await SqlSessionLockExtensions.LockAsync(this, key, ct).ConfigureAwait(false);
+
+        if (restoreLockTimeout is not null)
+            await RestoreLockTimeoutAsync(connection, transaction, restoreLockTimeout, ct).ConfigureAwait(false);
+    }
+
     public async ValueTask DisposeAsync() {
         // A transaction still open when the scope ends dies with it (disposing it rolls back); the participants are
         // scoped too and are already gone.

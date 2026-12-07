@@ -55,6 +55,7 @@ public sealed partial class HandlerRegistrationGenerator {
         string handlerFqn,
         bool hasTransaction,
         bool hasIdempotency,
+        bool hasExclusive,
         System.Collections.Immutable.ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
         AttributeData? attribute = null;
         foreach (var candidate in classSymbol.GetAttributes())
@@ -98,7 +99,9 @@ public sealed partial class HandlerRegistrationGenerator {
                     break;
             }
 
-        if (hasIdempotency && lockTimeout is not null) {
+        // Under idempotency the lock timeout of an exclusive command bounds the wait of the exclusive stage (ADR-0156),
+        // which takes its locks after the claim; without [Exclusive] it would apply to nothing.
+        if (hasIdempotency && lockTimeout is not null && !hasExclusive) {
             diagnostics.Add(DiagnosticInfo.Create(TransactionLockTimeoutUnderIdempotencyDescriptor, location, handlerFqn));
             lockTimeout = null;
         }

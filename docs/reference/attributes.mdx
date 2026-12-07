@@ -597,8 +597,9 @@ See [Persistence & transactions](/docs/concepts/persistence-and-transactions#com
     unit of work that asks for a level other than the ambient transaction's throws.
   - **`LockTimeout`** (`string`): how long a statement waits for a lock before the command answers
     `concurrency.locked` — `"500ms"`, `"2s"`, `"1min"`, `"0"` for no limit. Default: the host's
-    (`ConfigureElarionTransactions`), five seconds. PostgreSQL applies it; other providers ignore it. Has no effect
-    under idempotency, where the claim sets its own (`ELTX003`).
+    (`ConfigureElarionTransactions`), five seconds. PostgreSQL applies it; other providers ignore it. Under
+    idempotency, where the claim sets its own, it bounds only the wait of an `[Exclusive]` command and otherwise has no
+    effect (`ELTX003`).
   - **`Retries`** (`int`): how often a transaction the database aborted (serialization failure, deadlock) runs again.
     Default: the host's, two (three runs); `0` for none — for a handler that calls another system inside its
     transaction.
@@ -606,6 +607,25 @@ See [Persistence & transactions](/docs/concepts/persistence-and-transactions#com
   `ELTX001`; an unreadable `LockTimeout` is `ELTX002`.
 
 See [Persistence & transactions](/docs/concepts/persistence-and-transactions#declaring-the-transaction).
+
+### `[Exclusive]`
+
+- **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (multiple, not inherited)
+- **Triggers:** names what excludes a command (ADR-0156): `[Exclusive(scope, keyMembers…)]`. Commands that name the
+  same scope and carry the same key values run one after another. The generator writes a function over the request
+  that returns the keys, and the exclusive stage takes their transaction-scoped advisory locks (`scope:key`, the key
+  scheme of `AdvisoryLockAsync`) as the first statement of the command's unit of work, directly inside the transaction
+  or idempotency stage; on SQLite the write transaction holds them, and the in-memory unit of work keeps a lock per key.
+  - **scope** (`string`): what is serialized; not empty, without `:`, not starting with `elarion.`.
+  - **key members** (`params string[]`): the request's members whose values are the keys, written with `nameof`; none
+    for one constant key. A `string`, `Guid`, integral type or enum, not nullable. Several members are several keys,
+    and every key of a command is taken once, in ordinal order of `scope:key`.
+- The wait ends with the lock timeout (`[Transaction(LockTimeout = …)]` or the host's), answered `concurrency.locked`.
+- `ELTX004` on a handler without a unit of work of its own; `ELTX005` for an unusable scope; `ELTX006` for a member the
+  request does not have; `ELTX007` for a member that cannot be a key; `ELTX008` (warning) for a lone argument that names
+  a member.
+
+See [Coordination](/docs/capabilities/coordination#a-command-that-names-what-excludes-it).
 
 ## Auditing
 

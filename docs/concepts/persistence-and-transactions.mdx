@@ -455,11 +455,35 @@ gives up, so the caller gets `concurrency.locked`, a code it can act on, instead
 The attribute also applies to the unit of work of an `[Idempotent]` command and of an inboxed integration-event
 consumer, which the idempotency stage owns: the level and the runs apply, but not the lock timeout. The claim of the
 key sets a short one of its own and then returns the transaction to the database's setting (`ELTX003` warns about a
-`LockTimeout` there). On a handler without a unit of work of its own — a query, a domain-event
+`LockTimeout` there, unless the command is [exclusive](#commands-that-exclude-each-other), whose wait it bounds). On a handler without a unit of work of its own — a query, a domain-event
 consumer, a `[NoTransaction]` command — it is the build error `ELTX001`; an unreadable `LockTimeout` is `ELTX002`.
 
 A nested handler joins the outer transaction with a savepoint and cannot change its level, so a nested unit of work that
 asks for a different level throws instead of running weaker than declared — declare the level on the outermost handler.
+
+### Commands that exclude each other
+
+A command that reads to keep a rule (the next invoice number from a count, no two bookings of one slot) or checks
+before it inserts is wrong when two run at once, at `READ COMMITTED` and at `REPEATABLE READ` alike. `[Exclusive]`
+names what excludes it, and commands that name the same scope and carry the same key values run one after another:
+
+```csharp
+[Handler("settlements.close")]
+[Transaction(LockTimeout = "2s")]
+[Exclusive("settlement", nameof(Command.SettlementId))]
+public sealed class CloseSettlement(ISqlSession sql) : IHandler<CloseSettlement.Command, Result<Unit>> { … }
+```
+
+The pipeline takes the transaction-scoped advisory lock on `settlement:<id>` as the first statement of the command's
+transaction, before the handler reads anything, and the lock ends with the transaction. A second command for the same
+settlement waits at most the lock timeout and then answers `concurrency.locked`; commands for other settlements do not
+wait. On SQLite every command already runs alone, and nothing more runs. The keys, the diagnostics and the details are
+on the [Coordination](/docs/capabilities/coordination#a-command-that-names-what-excludes-it) page.
+
+The exclusion fits `READ COMMITTED`: once the lock is taken, the handler's first read sees what the previous command
+committed. At a higher level the transaction's snapshot can be older than the end of the wait, a write then fails as a
+serialization failure, and the [repeated run](#an-aborted-transaction-runs-again) takes the lock again and reads
+afresh.
 
 ## What enlists, and how
 

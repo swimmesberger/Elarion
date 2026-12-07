@@ -30,6 +30,21 @@ minor releases may include breaking changes.
   table but the plan's histories and the kept tables, restarting identities; what a test reset uses.
 - **`SqlCommandListeners`** (`Elarion.Sql`): an `ISqlCommandListener` is told about every command the SQL tier
   creates; one field read while none listens.
+- **Exclusive commands** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`, ADR-0156, spec 0029).
+  `[Exclusive(scope, keyMembers…)]` on a command handler makes commands that name the same scope and carry the same
+  key values run one after another: `[Exclusive("settlement", nameof(Command.SettlementId))]`, or
+  `[Exclusive("invoices.numbering")]` for one constant key. A new exclusive stage takes the transaction-scoped advisory
+  locks on `scope:key` (the key scheme of `AdvisoryLockAsync`) as the first statement of the command's unit of work,
+  inside the transaction or idempotency stage, every key once in one stable order; on SQLite the write transaction
+  holds them, and the in-memory unit of work keeps a lock per key. The wait ends with the lock timeout and answers
+  `concurrency.locked`; on an `[Idempotent]` command a declared `LockTimeout` bounds that wait, so `ELTX003` is not
+  reported for one. The generator writes the key function, so nothing is read at run time; `ELTX004`–`ELTX008`
+  report misuse. `IUnitOfWork` gains `AdvisoryLockAsync(keys, lockTimeout, ct)`, whose default throws
+  `NotSupportedException`. The EdgeTelemetry sample registers a device exclusively per device id, and the Billing
+  sample numbers invoices exclusively. See
+  [A command that names what excludes it](https://elarion.wimmesberger.dev/docs/capabilities/coordination#a-command-that-names-what-excludes-it).
+- **A lock without a transaction is a build warning** (ADR-0156). A call of a lock API in the class of a query handler,
+  or of a `[NoTransaction]` command handler that opens no transaction, is `ELTX009`.
 - **Row and advisory locks on the SQL session** (`Elarion.Sql`, ADR-0151, spec 0024). A record with `[SqlKey]` gets a
   find by key with a `RowLockMode`, `sql.FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate, ct)`, which reads the row
   and holds it until the session's transaction ends, and, for a record with a version,

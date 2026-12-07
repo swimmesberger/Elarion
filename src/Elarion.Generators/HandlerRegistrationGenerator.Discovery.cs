@@ -240,7 +240,15 @@ public sealed partial class HandlerRegistrationGenerator {
                                  || RequestImplementsMarker(requestType, compilation, IntegrationEventMetadataName));
         // [Transaction] (ADR-0147): what the command declares about its unit of work, for whichever stage owns it.
         var transaction = ParseTransaction(
-            classDecl, classSymbol, handlerFqn, hasTransaction, idempotent is not null, diagnostics);
+            classDecl, classSymbol, handlerFqn, hasTransaction, idempotent is not null, HasExclusive(classSymbol),
+            diagnostics);
+        // [Exclusive] (ADR-0156): the advisory locks the exclusive stage takes inside the unit of work.
+        var exclusive = ParseExclusive(
+            classDecl, classSymbol, requestType, handlerFqn, hasTransaction || idempotent is not null, isEventConsumer,
+            diagnostics);
+        // Section 4.9 of the concurrency proposal: a lock taken where no transaction of the handler's own holds it.
+        if (!hasTransaction && idempotent is null && !isEventConsumer)
+            CheckLocksWithoutUnitOfWork(classSymbol, compilation, handlerFqn, diagnostics, ct);
 
         // Event consumers answer the event bus, not a caller, so there is nobody to hide a member from.
         var visibility = isEventConsumer
@@ -298,7 +306,8 @@ public sealed partial class HandlerRegistrationGenerator {
             runsAsApplicationCall,
             hasTransaction,
             !isHost,
-            transaction);
+            transaction,
+            exclusive);
     }
 
     private const string NoTransactionAttributeMetadataName = "Elarion.Abstractions.Pipeline.NoTransactionAttribute";

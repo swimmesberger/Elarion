@@ -56,6 +56,35 @@ public interface IUnitOfWork {
     /// transaction and the next run; the default holds nothing.
     /// </summary>
     ValueTask ResetAsync(CancellationToken ct) => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Takes the transaction-scoped advisory locks on <paramref name="keys"/>, in the order given, in the open unit of
+    /// work, and holds them until its transaction ends (ADR-0156). The exclusive stage of a command calls it as the
+    /// first statement of the command's unit of work; a handler locks through its session instead
+    /// (<c>sql.AdvisoryLockAsync</c>).
+    /// </summary>
+    /// <param name="keys">
+    /// The texts of the keys, as <c>AdvisoryLockKey.Text</c> builds them (<c>scope:key</c>); the caller orders them and
+    /// removes duplicates, so two units of work that share keys take them in the same order.
+    /// </param>
+    /// <param name="lockTimeout">
+    /// How long to wait for these locks only, after which the wait fails as <c>concurrency.locked</c>;
+    /// <see cref="TimeSpan.Zero"/> waits without a limit. <see langword="null"/> waits as long as the transaction's own
+    /// lock timeout allows. The transaction's own setting is unchanged afterwards.
+    /// </param>
+    /// <param name="ct">Cancels the wait.</param>
+    /// <remarks>
+    /// Fail-closed: the default throws <see cref="NotSupportedException"/>, so a unit of work that cannot exclude never
+    /// lets an exclusive command run unexcluded. The SQL session takes <c>pg_advisory_xact_lock</c> on PostgreSQL and
+    /// nothing more on SQLite, whose write transaction already holds the database; it refuses outside a transaction. The
+    /// in-memory unit of work keeps a lock per key for as long as its outermost scope is open.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">No unit of work is open.</exception>
+    /// <exception cref="NotSupportedException">The unit of work cannot take such locks.</exception>
+    ValueTask AdvisoryLockAsync(IReadOnlyList<string> keys, TimeSpan? lockTimeout, CancellationToken ct) =>
+        throw new NotSupportedException(
+            $"The unit of work '{GetType().FullName}' cannot take advisory locks, so it cannot run an [Exclusive] " +
+            "command. Register a database for the SQL session (AddElarionPostgreSql, AddElarionSqlite).");
 }
 
 /// <summary>

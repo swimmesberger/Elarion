@@ -120,7 +120,7 @@ public static class SqlSessionLockExtensions {
         }
     }
 
-    private static async ValueTask LockAsync(ISqlSession session, string text, CancellationToken cancellationToken) {
+    internal static async ValueTask LockAsync(ISqlSession session, string text, CancellationToken cancellationToken) {
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var command = SqlSessionLocking.AdvisoryCommand(
             connection, session.CurrentTransaction!, SqlSessionLocking.AdvisoryLock, text);

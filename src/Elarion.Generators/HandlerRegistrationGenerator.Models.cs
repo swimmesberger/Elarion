@@ -110,7 +110,10 @@ public sealed partial class HandlerRegistrationGenerator {
         bool AsksHostContributor = false,
         // What the handler declares about its unit of work with [Transaction] (ADR-0147), passed to the stage that owns
         // it (the transaction stage or the idempotency stage); null keeps the host's defaults.
-        TransactionDeclarationInfo? Transaction = null
+        TransactionDeclarationInfo? Transaction = null,
+        // The keys of the advisory locks the command names with [Exclusive] (ADR-0156), taken by the exclusive stage
+        // inside the stage that owns its unit of work; null when it names none.
+        ExclusiveInfo? Exclusive = null
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

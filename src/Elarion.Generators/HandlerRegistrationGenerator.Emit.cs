@@ -47,6 +47,7 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendBuildPipelineMethods(sb, handler);
         AppendVisibilityMembers(sb, handler);
         AppendUploadLimitsMembers(sb, handler);
+        AppendExclusiveKeys(sb, handler);
 
         if (handler.Cacheable is not null)
             AppendCachePolicy(sb, handler);
@@ -225,6 +226,9 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendAuditCommitDecorator(sb, handler);
         // Slot Inner: inside the unit of work, so what the decorators write commits and rolls back with the handler.
         AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotInner, "Inner");
+        // The exclusive stage (ADR-0156) takes the command's advisory locks as the first statement of its unit of work:
+        // directly inside the stage that owns it (transaction, preview or idempotency).
+        AppendExclusiveDecorator(sb, handler);
         // The transaction stage owns a command's unit of work, unless idempotency owns it (ADR-0146).
         AppendTransactionDecorator(sb, handler);
         // A previewable command's preview decorator (ADR-0104) owns the unit of work of a preview or a fingerprinted

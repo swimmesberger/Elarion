@@ -41,13 +41,15 @@ Outermost first. Each stage attaches only when its trigger applies; the three sl
     the unit of work of a preview or a fingerprinted commit; a savepoint under idempotency).
 14. [Transaction](#the-transaction-stage) — every command, unless idempotency owns its unit of work or it is
     `[NoTransaction]`.
-15. **`PipelineSlot.Inner`** — inside the unit of work: what the decorator writes commits and rolls back with the
+15. [Exclusive](/docs/capabilities/coordination#a-command-that-names-what-excludes-it) — `[Exclusive]` commands (takes
+    their advisory locks as the first statement of the unit of work, directly inside whichever stage owns it).
+16. **`PipelineSlot.Inner`** — inside the unit of work: what the decorator writes commits and rolls back with the
     handler.
-16. [Audit](/docs/concepts/auditing) success recorder — `[Auditable]`, inside the unit of work.
-17. [Cache](/docs/capabilities/caching) — `[Cacheable]`.
-18. [Upload limits](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) — a request with
+17. [Audit](/docs/concepts/auditing) success recorder — `[Auditable]`, inside the unit of work.
+18. [Cache](/docs/capabilities/caching) — `[Cacheable]`.
+19. [Upload limits](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) — a request with
     `[UploadLimits]` members (declares them for the request's files right before the handler reads them).
-19. The handler.
+20. The handler.
 
 So a denied, gated, or invalid request never reaches the `Admitted` or `Inner` slot or opens a transaction, a member
 only some callers may see is hidden from a cached or replayed answer too, a denied attempt is still audited, a

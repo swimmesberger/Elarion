@@ -47,6 +47,11 @@ The pipeline stage that wraps a command, or an `[AllowDuplicates]` integration-e
 It stays off for `[NoTransaction]`, and where an outer stage (idempotency, the inbox) already owns the unit of work.
 _Avoid_: transaction decorator (for the stage; `TransactionDecorator` is the class that implements it)
 
+**Exclusive stage**:
+The pipeline stage that takes the advisory locks of an exclusive command, directly inside the stage that owns the
+command's unit of work (the transaction or the idempotency stage), before the handler runs (ADR-0156).
+_Avoid_: lock decorator, mutex stage
+
 **Pipeline slot**:
 A named place between the pipeline stages where application decorators run: `Outer`, `Admitted` or `Inner`
 (`PipelineSlot`).
@@ -509,6 +514,12 @@ A transaction-scoped lock on a `(scope, key)` pair rather than a row, for what n
 (`AdvisoryLockKey`) for the framework and applications, on the session and on an EF Core context alike. On SQLite it
 is the transaction's write lock (ADR-0087, ADR-0151).
 _Avoid_: named lock, mutex, distributed lock (it ends with the transaction and spans one database)
+
+**Exclusive command**:
+A command whose handler declares `[Exclusive(scope, keyMembers…)]`: commands that name the same scope and carry the
+same key values run one after another, each holding the advisory locks on `scope:key` for its transaction; commands
+on other keys do not wait (ADR-0156).
+_Avoid_: serialized command, locked command, singleton command, critical section
 
 **Concurrent test call**:
 `ConcurrentCalls` in `Elarion.Testing`: sends a command, or runs any call, many times at once, each copy in its own

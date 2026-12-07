@@ -291,6 +291,14 @@ The lock is the first statement of the transaction, which is where PostgreSQL's 
 `Read Committed`. At a higher level the transaction's snapshot can be older than the end of the wait, and the
 write that follows fails as a serialization failure; the repeated run of 4.2 then covers it.
 
+Built (2026-12-07): [spec 0029](../specs/0029-exclusive-commands.md) and
+[ADR-0156](decisions/0156-a-command-may-name-what-excludes-it.md); the published page is
+[Coordination](capabilities/coordination.mdx#a-command-that-names-what-excludes-it). Built as proposed, with four
+details: several members are several keys of the scope, each locked, and a scope without members is one constant key;
+the lock is taken by a stage directly inside the owner of the unit of work, so an `[Idempotent]` command excludes too,
+after its claim, bounded by its declared or the host's lock timeout; the keys share the advisory key space with
+hand-written locks; a key is a string, a `Guid`, an integral type or an enum.
+
 ### 4.8 One declaration for the unit of work
 
 `[TransactionIsolation]` becomes `[Transaction]`, which carries what a command says about its unit of work:
@@ -307,7 +315,7 @@ The rule for nesting stays: the outermost handler declares, and a nested one tha
 `[NoTransaction]` stays.
 
 Built (2026-12-07, [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md)) without `[Exclusive]`,
-which is step 5. The build reports `[Transaction]` on a handler without a unit of work of its own (`ELTX001`), a
+which is step 5 and is built too ([ADR-0156](decisions/0156-a-command-may-name-what-excludes-it.md)). The build reports `[Transaction]` on a handler without a unit of work of its own (`ELTX001`), a
 lock timeout it cannot read (`ELTX002`), and a lock timeout on an `[Idempotent]` command, whose claim sets its own
 (`ELTX003`).
 
@@ -326,7 +334,10 @@ lock timeout it cannot read (`ELTX002`), and a lock timeout on an `[Idempotent]`
 The test call is built (2026-12-07): `ConcurrentCalls` in the new `Elarion.Testing` package
 ([spec 0024](../specs/0024-session-locks.md),
 [Persistence and transactions](concepts/persistence-and-transactions.mdx#concurrent-commands)). The build-time
-check waits for `[Transaction]` and `[Exclusive]`; until then the refusal at run time holds.
+checks are built: `[Exclusive]` on a handler without a transaction is `ELTX004`, `Retries` on one that joins another's
+transaction is `ELTX001` (ADR-0147), and a lock taken in the class of a query or of a `[NoTransaction]` command that
+opens no transaction is the warning `ELTX009` ([ADR-0156](decisions/0156-a-command-may-name-what-excludes-it.md)). The
+check sees the handler's own class, not the services it calls, so the refusal at run time stays.
 
 ## 5. What it does not do
 
@@ -344,7 +355,7 @@ check waits for `[Transaction]` and `[Exclusive]`; until then the refusal at run
 | 2 | Versions in the key statements, and the whole-row rule (4.4, 4.5) | Part of [spec 0010](../specs/0010-sql-key-statements.md), the first step of the SQL tier |
 | 3 | The default lock timeout, `[Transaction]`, and the repeated run (4.2, 4.3, 4.8): [spec 0020](../specs/0020-transaction-declaration-and-retry.md), built | Needs step 1's classification |
 | 4 | Locks on the SQL session and the SQLite semantics (4.6): built, [spec 0024](../specs/0024-session-locks.md) | Needs the key statements |
-| 5 | `[Exclusive]` (4.7) | Needs the advisory lock on both tiers |
+| 5 | `[Exclusive]` (4.7), and the build-time check of 4.9: built, [spec 0029](../specs/0029-exclusive-commands.md) | Needs the advisory lock on both tiers |
 | 6 | The concurrent test call (4.9): built, [spec 0024](../specs/0024-session-locks.md) | Can come at any point; best with step 2, whose acceptance tests need it |
 
 Each step changes a framework invariant or the public surface and gets its ADR and spec before code.
@@ -374,8 +385,9 @@ Each step changes a framework invariant or the public surface and gets its ADR a
   [ADR-0137](decisions/0137-the-sql-tier-generates-the-statements-by-key.md) (accepted, built),
   [ADR-0138](decisions/0138-a-concurrency-failure-has-a-default-answer.md),
   [ADR-0151](decisions/0151-locks-on-the-sql-session-and-on-sqlite.md),
+  [ADR-0156](decisions/0156-a-command-may-name-what-excludes-it.md),
   [spec 0010](../specs/0010-sql-key-statements.md), [spec 0011](../specs/0011-concurrency-failure-answers.md),
-  [spec 0024](../specs/0024-session-locks.md)
+  [spec 0024](../specs/0024-session-locks.md), [spec 0029](../specs/0029-exclusive-commands.md)
 - `docs/concepts/persistence-and-transactions.mdx`, `docs/capabilities/coordination.mdx`,
   `docs/capabilities/resilience.mdx`, `docs/concepts/idempotency.mdx`
 - `src/Elarion/Pipeline/TransactionDecorator.cs`, `src/Elarion.Sql/SqlSession.cs`,

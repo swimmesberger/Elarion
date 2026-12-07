@@ -28,6 +28,8 @@ public static class IdempotencyServiceCollectionExtensions {
             ServiceDescriptor.Singleton<IDispatchScopeInitializer, IdempotencyKeyScopeInitializer>());
 
         services.TryAddSingleton<IIdempotencyStore, InMemoryIdempotencyStore>();
+        // The in-memory unit of work's advisory locks are shared by every scope of the host (ADR-0156).
+        services.TryAddSingleton<InMemoryAdvisoryLocks>();
         services.TryAddScoped<IUnitOfWork, InMemoryUnitOfWork>();
 
         return services;

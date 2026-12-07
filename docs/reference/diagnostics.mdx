@@ -232,14 +232,21 @@ Decorator attachment in handler registration. See [Decorator pipelines](/docs/co
 
 ## ELTX — Transaction declarations
 
-`[Transaction]` in handler registration. See
-[Persistence & transactions](/docs/concepts/persistence-and-transactions#declaring-the-transaction).
+`[Transaction]`, `[Exclusive]` and the locks of a handler in handler registration. See
+[Persistence & transactions](/docs/concepts/persistence-and-transactions#declaring-the-transaction) and
+[Coordination](/docs/capabilities/coordination#a-command-that-names-what-excludes-it).
 
 | Id | Severity | Meaning | Fix |
 | --- | --- | --- | --- |
 | ELTX001 | Error | `[Transaction]` is on a handler without a unit of work of its own: a query, a domain-event consumer, a handler of a request that is no command, or a `[NoTransaction]` command. Nothing would apply the declaration. | Remove the attribute, or make the handler a command handler that owns its transaction. |
 | ELTX002 | Error | `LockTimeout` cannot be read. It is `0`, or a whole number followed by `ms`, `s` or `min`, at most `int.MaxValue` milliseconds. | Write the timeout as `"500ms"`, `"2s"`, `"1min"` or `"0"`. |
-| ELTX003 | Warning | `LockTimeout` is declared on an `[Idempotent]` command or an inboxed consumer. Its transaction begins with the claim of the key, which sets a short lock timeout of its own and then returns to the database's setting, so the declared one is dropped; the isolation level and the retries apply. | Remove `LockTimeout`. |
+| ELTX003 | Warning | `LockTimeout` is declared on an `[Idempotent]` command or an inboxed consumer. Its transaction begins with the claim of the key, which sets a short lock timeout of its own and then returns to the database's setting, so the declared one is dropped; the isolation level and the retries apply. Not reported for an `[Exclusive]` command, whose wait for its keys the declared lock timeout bounds. | Remove `LockTimeout`. |
+| ELTX004 | Error | `[Exclusive]` is on a handler without a unit of work of its own: a query, a domain-event consumer or a `[NoTransaction]` command. The lock would end with its own statement and exclude nothing. | Remove the attribute, or make the handler a command handler that owns its transaction. |
+| ELTX005 | Error | The scope of `[Exclusive]` is empty, contains `:` (which separates the scope from the key) or starts with the reserved `elarion.`. | Name what is serialized, such as `"settlement"`. |
+| ELTX006 | Error | A key member of `[Exclusive]` is not a readable instance property or field of the request, public or internal. | Name a member of the request with `nameof(Command.Member)`. |
+| ELTX007 | Error | A key member of `[Exclusive]` has a type that cannot be a key: anything but a non-nullable `string`, `Guid`, integral type or enum. | Key on an id, or add a computed property of a supported type to the request. |
+| ELTX008 | Warning | `[Exclusive]` has one argument, the scope, and it is the name of a member of the request. It is read as a constant scope, so every command of the handler runs alone. | To exclude per value, name a scope first: `[Exclusive("scope", nameof(Command.Member))]`; to keep the constant scope, rename it. |
+| ELTX009 | Warning | The class of a query handler, or of a `[NoTransaction]` command handler that opens no transaction, calls a lock API (`AdvisoryLockAsync`, `TryAdvisoryLockAsync`, `AdvisoryLockAllAsync`, `LockRowAsync`, `LockRowsAsync`, or a find with a `RowLockMode`). Outside a transaction the lock is refused at run time. A query reached in process from a command runs in that command's transaction, which is why this is a warning. | Make the handler a command with a transaction, open one around the lock, or declare `[Exclusive]` on the command instead. |
 
 ## ELRES — Resilience policies
 

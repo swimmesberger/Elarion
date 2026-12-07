@@ -431,7 +431,11 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   use `db.LockRowAsync<TEntity>(id, RowLockMode…)` or `db.AdvisoryLockAsync(scope, key)` inside that transaction,
   never hand-written `FOR UPDATE`/`pg_advisory_xact_lock` SQL (one key scheme, `elarion.` scopes reserved). Always
   write the mode (`NoKeyUpdate` before changing the row, `Update` before deleting it); the locks work on PostgreSQL
-  and SQLite.
+  and SQLite. A command that reads to keep a rule (the next number from a count, no overlap) or checks before it
+  inserts declares what excludes it instead of locking by hand: `[Exclusive("settlement", nameof(Command.SettlementId))]`
+  on the handler (several members are several keys; no member is one constant key). Commands with the same scope and
+  key run one after another, the lock is taken before the handler runs, and a wait past the lock timeout answers
+  `concurrency.locked`. Never `[Exclusive]` or a lock in a query or a `[NoTransaction]` handler (`ELTX004`, `ELTX009`).
   Don't catch `DbUpdateConcurrencyException`, a serialization failure, a deadlock or a lock timeout, and write no
   translator for them: the framework answers a command that lost to a concurrent one with a `Conflict` coded
   `concurrency.conflict` (reload first), `concurrency.contended` or `concurrency.locked` (send again), already in

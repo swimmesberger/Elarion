@@ -561,11 +561,62 @@ costs one statement (two for a row: the lookup through the entity's set, then th
 `IComparable<TKey>`. The SQL session locks several rows by key once it reads rows by several keys; until then, lock
 them one by one in ascending key order, or take an advisory lock on what they share.
 
+### A command that names what excludes it
+
+A handler that takes an advisory lock as its first statement so that commands on the same thing run one after another
+can say so instead. `[Exclusive]` (`Elarion.Abstractions.Pipeline`) on the handler class names a scope and the members
+of the request whose values are the keys; the pipeline takes the lock inside the command's transaction, before the
+handler runs:
+
+```csharp
+using Elarion.Abstractions.Pipeline;
+
+// Registrations of the same device run one after another, so the check and the insert cannot interleave.
+[Handler("telemetry.register_device")]
+[Exclusive("telemetry.device", nameof(Command.DeviceId))]
+public sealed class RegisterDevice(ISqlSession sql) : IHandler<RegisterDevice.Command, Result<DeviceRow>> { … }
+
+// Two accounts: both keys, taken in one order, so two opposite transfers wait instead of deadlocking.
+[Exclusive("account", nameof(Command.From), nameof(Command.To))]
+
+// No member: one constant key, every command of the scope runs alone.
+[Exclusive("invoices.numbering")]
+```
+
+- **What it locks.** Each key is the advisory lock on `scope:key` of the [one key scheme](#one-advisory-key-scheme), so a
+  job that takes `sql.AdvisoryLockAsync("telemetry.device", id)` by hand excludes the command too. A scope without
+  members is the key `""`. Several members are several keys of the scope, several attributes add theirs, and every key
+  of a command is taken once, in ordinal order of `scope:key`.
+- **Keys.** A member is a property or field of the request, public or internal, of type `string`, `Guid`, an integral
+  type or an enum, not nullable. A `Guid` is written in its `D` form, a number or an enum's underlying value in
+  invariant digits. A composite key is a computed property of the request. A string member that is null at run time
+  throws.
+- **Where it runs.** The exclusive stage sits directly inside the stage that owns the command's unit of work: the
+  transaction stage, or the idempotency stage of an `[Idempotent]` command, after the claim of the key. It runs again
+  when an [aborted transaction runs again](/docs/concepts/persistence-and-transactions#an-aborted-transaction-runs-again).
+- **How long it waits.** As long as the transaction's [lock timeout](/docs/concepts/persistence-and-transactions#declaring-the-transaction)
+  allows, five seconds by default; then the command answers `concurrency.locked`. Under idempotency, whose claim leaves
+  the database's own setting behind, the declared `LockTimeout` or the host's bounds this wait only.
+- **On SQLite** the command's write transaction already holds the database, so nothing more runs, and exclusive
+  commands run one after another whatever their keys, as every command there does.
+- **In a handler test without a database** the in-memory unit of work keeps a lock per key until its outermost scope
+  ends, and answers a wait past the lock timeout `concurrency.locked`.
+- **Refused where it cannot exclude.** A host without a unit of work fails when the handler is resolved, and a unit of
+  work of your own that does not implement `IUnitOfWork.AdvisoryLockAsync` throws `NotSupportedException`.
+
+The build checks the declaration: on a query, a domain-event consumer or a `[NoTransaction]` command it is `ELTX004`; a
+scope that is empty, contains `:` or starts with `elarion.` is `ELTX005`; a member the request does not have is
+`ELTX006`, one of a type that cannot be a key `ELTX007`. `[Exclusive(nameof(Command.Id))]`, a lone member name, is the
+warning `ELTX008`: the one argument is the scope, so every command of the handler runs alone. See the
+[diagnostics reference](/docs/reference/diagnostics#eltx--transaction-declarations).
+
 ### Refused where it would protect nothing
 
 Every lock refuses to run **outside a transaction** (PostgreSQL would release it at the end of its own statement) with
 `InvalidOperationException`, and on a database other than PostgreSQL and SQLite with `NotSupportedException`, before
-any statement is sent. On an EF Core context on PostgreSQL an ambient `TransactionScope` counts as a transaction
+any statement is sent. The build warns as well: a lock call in the class of a query handler or of a `[NoTransaction]`
+command handler that opens no transaction of its own is `ELTX009`. The check sees the handler's own class only, not the
+services it calls. On an EF Core context on PostgreSQL an ambient `TransactionScope` counts as a transaction
 because the connection enlists in it; a connection string with `Enlist=false` opts out of that, so lock inside an EF or
 pipeline transaction on such a connection. On SQLite only an EF Core transaction counts. Test locking against the
 database it runs on: PostgreSQL through [Testcontainers](/docs/concepts/persistence-and-transactions#testing-persistence),
