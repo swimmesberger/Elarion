@@ -66,7 +66,9 @@
  ELMOD013   | Elarion.Modules                    | Error    | A module part names a module the application does not compose
  ELMOD014   | Elarion.Modules                    | Warning  | [SwitchableModules] names a module the application does not compose
  ELMOD015   | Elarion.Modules                    | Error    | An assembly belongs to a module in more than one role
-   ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
+ ELMOD016   | Elarion.Modules                    | Error    | A port belongs to no module
+ ELMOD017   | Elarion.Modules                    | Error    | A port is not public
+ ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module
  ELAPI004   | Elarion.Modules                    | Error    | Duplicate module API method

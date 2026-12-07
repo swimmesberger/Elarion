@@ -3,6 +3,8 @@ using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace TimeTracking.Tests;
@@ -42,10 +44,20 @@ public sealed class TimeTrackingHost() : ElarionTestFixture(PostgreSqlTestServer
     /// <summary>A host of its own, for a test that switches modules: over <paramref name="connectionString"/>.</summary>
     public static WebApplicationFactory<Program> Factory(string connectionString,
         params (string Module, string Enabled)[] switches) {
+        return Factory(connectionString, static _ => { }, switches);
+    }
+
+    /// <summary>
+    /// A host of its own whose services <paramref name="configureServices"/> changes after the application registered
+    /// them, for a test that takes something away.
+    /// </summary>
+    public static WebApplicationFactory<Program> Factory(string connectionString,
+        Action<IServiceCollection> configureServices, params (string Module, string Enabled)[] switches) {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
             builder.UseSetting("ConnectionStrings:TimeTracking", connectionString);
             foreach (var (module, enabled) in switches)
                 builder.UseSetting($"Modules:{module}:Enabled", enabled);
+            builder.ConfigureTestServices(configureServices);
         });
     }
 }

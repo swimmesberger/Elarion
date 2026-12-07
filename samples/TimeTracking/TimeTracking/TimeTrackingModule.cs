@@ -50,12 +50,24 @@ internal sealed class Timesheet(ISqlSession db) : ITimesheet {
     }
 }
 
-/// <summary>Records a block of work.</summary>
+/// <summary>
+/// Records a block of work by a worker the host's directory knows (the module's required port), if every rule other
+/// modules contribute (the module's extension point) lets it.
+/// </summary>
 [Handler("timeTracking.record")]
 [HttpEndpoint("time-entries")]
-internal sealed class RecordTime(ITimesheet timesheet) : IHandler<RecordTimeCommand, Result<TimeEntry>> {
+[ProducesError(ErrorKind.NotFound)]
+internal sealed class RecordTime(ITimesheet timesheet, IWorkerDirectory workers, IEnumerable<ITimeEntryRule> rules)
+    : IHandler<RecordTimeCommand, Result<TimeEntry>> {
     public async ValueTask<Result<TimeEntry>> HandleAsync(RecordTimeCommand command, CancellationToken ct) {
         if (command.Hours <= 0) return AppError.Validation("Hours must be positive.");
+
+        if (await workers.FindAsync(command.Person, ct) is null)
+            return AppError.NotFound($"Nobody called '{command.Person}' works here.");
+
+        foreach (var rule in rules)
+            if (rule.Refuse(command) is { } reason)
+                return AppError.Validation(reason);
 
         return await timesheet.RecordAsync(command.Person, command.Project, command.Hours, ct);
     }

@@ -7,6 +7,7 @@ using Elarion.Migrations;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using TimeTracking.Api;
 using TimeTracking.Contract;
@@ -119,6 +120,53 @@ public sealed class ModuleCompositionTests(TimeTrackingHost host) : IClassFixtur
 
         start.Should().Throw<InvalidOperationException>()
             .WithMessage("*Module 'Payroll' depends on module 'TimeTracking'*");
+    }
+
+    [Fact]
+    public async Task AHostWithoutTheRequiredPort_RefusesToStart_NamingTheModuleAndThePort() {
+        // TimeTracking requires IWorkerDirectory, and the host implements it; without that implementation the host does
+        // not start, before anything opens the database (ADR-0153).
+        await using var factory = TimeTrackingHost.Factory("Host=unused",
+            static services => services.RemoveAll<IWorkerDirectory>());
+
+        var start = () => factory.CreateClient();
+
+        start.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Module TimeTracking requires IWorkerDirectory, and no implementation is registered.*");
+    }
+
+    [Fact]
+    public async Task TheRequiredPort_IsTheHostsImplementation() {
+        host.SkipWhenUnavailable();
+        using var client = host.CreateClient();
+
+        // StaffDirectory knows ada, not mallory.
+        (await client.PostAsJsonAsync("/time-entries", new RecordTimeCommand("mallory", "engine", 1),
+            Json.Default.RecordTimeCommand, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task PayrollsContributionToTheExtensionPoint_RefusesABlockBeyondADay() {
+        host.SkipWhenUnavailable();
+        using var client = host.CreateClient();
+
+        (await client.PostAsJsonAsync("/time-entries", new RecordTimeCommand("ada", "engine", 30),
+            Json.Default.RecordTimeCommand, Ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task WithPayrollOff_TheExtensionPointHasNoContribution_AndTheModuleRecordsOnItsOwnRules() {
+        host.SkipWhenUnavailable();
+        await using var lease = await PostgreSqlTestServer.Default.LeaseAsync(
+            nameof(WithPayrollOff_TheExtensionPointHasNoContribution_AndTheModuleRecordsOnItsOwnRules), Ct);
+        await using var payrollOff = TimeTrackingHost.Factory(lease.Database.ConnectionString, ("Payroll", "false"));
+        using var client = payrollOff.CreateClient();
+
+        // No rule is contributed: an extension point without contributions is a designed empty state, not a gap.
+        using (var scope = payrollOff.Services.CreateScope())
+            scope.ServiceProvider.GetServices<ITimeEntryRule>().Should().BeEmpty();
+        (await client.PostAsJsonAsync("/time-entries", new RecordTimeCommand("ada", "engine", 30),
+            Json.Default.RecordTimeCommand, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

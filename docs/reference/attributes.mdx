@@ -55,6 +55,25 @@ See [Modules](/docs/concepts/modules).
 | --- | --- | --- | --- |
 | `modules` | `params string[]` (ctor) | required | The names of the switchable modules. |
 
+### `[RequiredPort]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** interface
+- **Triggers:** declares an interface the module requires and does not implement: exactly one implementation, supplied by the host or another module. Declare it public in the module's contract assembly, its own assembly or one of its parts. When the service provider of a host is built, a composed module that is on and has a required port with no implementation, or with more than one, refuses the host with one sentence per gap: `Module TimeTracking requires IWorkerDirectory, and no implementation is registered.` A switched-off module requires nothing. Marker only — no parameters. Diagnostics `ELMOD016` (a port that belongs to no module) / `ELMOD017` (a port that is not public).
+
+```csharp
+[RequiredPort]
+public interface IWorkerDirectory {
+    ValueTask<Worker?> FindAsync(string person, CancellationToken ct = default);
+}
+```
+
+### `[ExtensionPoint]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** interface
+- **Triggers:** declares an interface other modules contribute to: any number of implementations, none included, which the declaring module consumes by injecting `IEnumerable<T>`. No contribution is a designed state, not a gap. Declared and checked like `[RequiredPort]` (`ELMOD016`, `ELMOD017`). Marker only — no parameters.
+
+See [Cross-module communication › Required ports and extension points](/docs/concepts/cross-module-communication#required-ports-and-extension-points) and [ADR-0153](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0153-required-ports-and-extension-points.md).
+
 ### `[Service]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class

@@ -15,7 +15,7 @@ How [spec 0025](0025-composition-entry.md) is built. The decision and its reject
 | Project | Change |
 |---|---|
 | `src/Elarion.Abstractions` | `Hosting/`: `IElarionBuilder`, `ElarionDatabase` and `ElarionDatabaseKind`, `ElarionCapability` and `ElarionCapabilityUse`, `IElarionPackageDefaults`; `UseElarionAttribute` and every `Generate…Attribute` removed |
-| `src/Elarion` | `Hosting/`: `ElarionComposition` (`Compose`, the framework defaults), `ElarionBuilderExtensions` (`UseInMemory`, `UseAuthorization`, `UseCurrentUser`), `ElarionStartCheck`, `ElarionServiceProviderFactory`; `AddElarionInMemoryStores`; `AddElarionIdempotency` no longer registers in-memory stores; `buildTransitive/Elarion.targets`; `AddElarionHandlerDispatcher` removed |
+| `src/Elarion` | `Hosting/`: `ElarionComposition` (`Compose`, the framework defaults, `RequirePort`, `DeclareExtensionPoint`), `ElarionBuilderExtensions` (`UseInMemory`, `UseAuthorization`, `UseCurrentUser`), `ElarionStartCheck`, `ElarionServiceProviderFactory`, `ElarionPort`; `AddElarionInMemoryStores`; `AddElarionIdempotency` no longer registers in-memory stores; `buildTransitive/Elarion.targets`; `AddElarionHandlerDispatcher` removed |
 | `src/Elarion.Generators` | `ElarionBuildProperties` (generation and bootstrapper rules), `HostReferences` (assembly services, package defaults and ports of every reference), `AssemblyServices` (the `ElarionAssemblyServices` class); the bootstrapper emits `Compose` and the entry, its other members internal; module registration emits capability uses; the resilience-policy generator fills the partial method; `ELSG021`–`023` removed; `ELVAL002` an error; `ELPIPE007` reworded |
 | package defaults | `ValidationPackageDefaults`, `CachingPackageDefaults`, `PostgreSqlCachingPackageDefaults`, `ResiliencePackageDefaults`, `OutboxPackageDefaults`, `PostgreSqlIdempotencyPackageDefaults`, `PostgreSqlAuditingPackageDefaults`, `PostgreSqlActorsPackageDefaults`, `AspNetCorePackageDefaults`, `McpPackageDefaults`, `OpenApiPackageDefaults` |
 | option methods | `UsePostgreSql` (`Elarion.Sql.PostgreSql`), `UseSqlite` (`Elarion.Sql.Sqlite`), `UseDbContext<T>` (`Elarion.EntityFrameworkCore.UnitOfWork`), `UseMcp` (`Elarion.AspNetCore.Mcp`), `UseOpenApi` (`Elarion.AspNetCore.OpenApi`), all in `Microsoft.Extensions.Hosting` |
@@ -24,7 +24,7 @@ How [spec 0025](0025-composition-entry.md) is built. The decision and its reject
 | `src/Elarion.AspNetCore.Mcp` | `AddElarionMcp(metadata, configure)`; references `Elarion.AspNetCore` for the endpoint contributor; the server name defaults to the application's |
 | `src/Elarion.Messaging.InMemory` | registers its own in-memory inbox store |
 | `samples/*` | every host rewritten to the entry; `samples/Directory.Build.targets` imports the package's targets, because the samples reference the generator as a project; Billing references `Elarion.Idempotency.PostgreSql` |
-| `tests/Elarion.Tests` | `Hosting/CompositionEntryTests.cs` and the generator tests moved from trigger attributes to build properties |
+| `tests/Elarion.Tests` | `Hosting/CompositionEntryTests.cs`, `Hosting/RequiredPortTests.cs`, and the generator tests moved from trigger attributes to build properties |
 
 ## The composition
 
@@ -42,7 +42,8 @@ How [spec 0025](0025-composition-entry.md) is built. The decision and its reject
 ## The checks
 
 - `ElarionStartCheck.CompositionGaps` reads the service collection only: the database, the providers of the
-  capabilities used (one gap per capability, naming the first handler and the count of the rest). A missing unit of work is the database gap's to say when no database is named.
+  capabilities used (one gap per capability, naming the first handler and the count of the rest), and the required
+  ports (ADR-0153). A missing unit of work is the database gap's to say when no database is named.
 - `ElarionServiceProviderFactory.CreateServiceProvider` refuses on any gap, then calls the `buildProvider` delegate
   the generated entry passes (`(services, validate) => services.BuildServiceProvider(new ServiceProviderOptions {
   ValidateScopes = validate, ValidateOnBuild = validate })`), with `validate` true in development.

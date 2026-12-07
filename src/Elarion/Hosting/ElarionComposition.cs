@@ -59,6 +59,37 @@ public static class ElarionComposition {
         return elarion;
     }
 
+    /// <summary>
+    /// Declares that <paramref name="module"/> requires <paramref name="port"/> (ADR-0153): the host refuses to start
+    /// unless exactly one implementation is registered. Called by the generated composition for every
+    /// <c>[RequiredPort]</c> of a composed module that is switched on.
+    /// </summary>
+    /// <param name="elarion">The composition.</param>
+    /// <param name="module">The module that requires the port.</param>
+    /// <param name="port">The port's interface.</param>
+    public static void RequirePort(this IElarionBuilder elarion, string module, Type port) {
+        ArgumentNullException.ThrowIfNull(elarion);
+        ArgumentException.ThrowIfNullOrWhiteSpace(module);
+        ArgumentNullException.ThrowIfNull(port);
+
+        elarion.Services.AddSingleton(new ElarionPort { Module = module, Type = port, IsRequired = true });
+    }
+
+    /// <summary>
+    /// Declares that <paramref name="module"/> owns the extension point <paramref name="point"/> (ADR-0153): any number
+    /// of contributions, consumed as a set; none is a designed empty state, not a gap. Called by the generated
+    /// composition for every <c>[ExtensionPoint]</c> of a composed module that is switched on.
+    /// </summary>
+    /// <param name="elarion">The composition.</param>
+    /// <param name="module">The module that owns the point.</param>
+    /// <param name="point">The point's interface.</param>
+    public static void DeclareExtensionPoint(this IElarionBuilder elarion, string module, Type point) {
+        ArgumentNullException.ThrowIfNull(elarion);
+        ArgumentException.ThrowIfNullOrWhiteSpace(module);
+        ArgumentNullException.ThrowIfNull(point);
+        elarion.Services.AddSingleton(new ElarionPort { Module = module, Type = point, IsRequired = false });
+    }
+
     // The framework's own defaults, after the modules and packages: every TryAdd defers to what the host or a package
     // registered first.
     private static void AddFrameworkDefaults(ElarionBuilder elarion) {
@@ -80,7 +111,8 @@ public static class ElarionComposition {
     }
 
     // The checks every composition runs (ADR-0152): the provider factory refuses to build a provider for a composition
-    // with a gap (no database, a capability without its provider), and the start check, the first hosted service, refuses to start without the database's connection string or with
+    // with a gap (no database, a capability without its provider, a required port without exactly one implementation),
+    // and the start check, the first hosted service, refuses to start without the database's connection string or with
     // a gap a package's check finds in the built provider.
     private static void AddChecks(
         IHostApplicationBuilder builder,

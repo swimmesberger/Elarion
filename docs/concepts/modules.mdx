@@ -235,6 +235,10 @@ So a domain-blind mechanism is a *platform capability* (a port); domain-aware al
 
 ## Dependencies and order
 
+A module that needs something the host or another module supplies, rather than a module it can name, declares a
+[required port or an extension point](/docs/concepts/cross-module-communication#required-ports-and-extension-points);
+the host refuses to start when a required port has no implementation.
+
 A module depends on another module when one of its types — or a type of one of its parts — injects a type of the
 other through a constructor parameter, generic arguments included: a [contract](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know)
 of the same assembly, or any type of the other module's contract assembly. Nothing declares it; the constructor that

@@ -103,8 +103,9 @@ One scenario per row of the table of forgotten calls in section 2 of the next-ge
   referenced package that publishes one, after the modules, in a deterministic order.
 - **FR-004**: The composition MUST call the kernel services and resilience policies of every referenced assembly,
   never gated by a module switch.
-- **FR-005**: Building the service provider MUST refuse a host that names no database, or a capability a composed
-  module uses without its provider, before the container's own validation, with every gap in one message.
+- **FR-005**: Building the service provider MUST refuse a host that names no database, a capability a composed
+  module uses without its provider, or a required port without exactly one implementation, before the container's
+  own validation, with every gap in one message.
 - **FR-006**: Starting the host MUST refuse a SQL database without a connection string, and every gap a package's
   start check reports, before any other hosted service starts.
 - **FR-007**: No default MUST register an in-memory stand-in for a store as a side effect; only `UseInMemory()`
@@ -138,11 +139,13 @@ One scenario per row of the table of forgotten calls in section 2 of the next-ge
 - The wire: one route per operation and the removal of the JSON-RPC endpoint (slice F).
 - Migrations as part of the entry; they stay a host call.
 - A container other than the default: such a host loses the build-time refusal and keeps the start-time one.
+- Required ports and extension points, which use the composition's check: [spec 0026](0026-required-ports-and-extension-points.md).
 
 ## Decisions
 
 - [ADR-0152](../docs/decisions/0152-one-composition-entry-and-generation-on-reference.md): the entry, package
   defaults, the checks, the three rules and generation on reference; supersedes
   [ADR-0135](../docs/decisions/0135-the-host-registers-the-kernel-services-with-one-generated-method.md).
+- [ADR-0153](../docs/decisions/0153-required-ports-and-extension-points.md): the port check run by the composition.
 - [ADR-0142](../docs/decisions/0142-the-sql-session-is-the-unit-of-work.md): the unit of work the database option
   registers.

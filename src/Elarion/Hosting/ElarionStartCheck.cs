@@ -5,10 +5,11 @@ using Microsoft.Extensions.Hosting;
 namespace Elarion.Hosting;
 
 /// <summary>
-/// The composition's checks (ADR-0152), one sentence per gap. Two run when the service provider is built, reading the
-/// service collection only, so they come before the container's own validation and before anything touches
-/// infrastructure: the host names a database, and every capability a composed module uses has its provider. The rest
-/// run when the host starts, as its first hosted service: the database's connection string, which a host that only builds (the schema export) may lack, and
+/// The composition's checks (ADR-0152, ADR-0153), one sentence per gap. Two run when the service provider is built,
+/// reading the service collection only, so they come before the container's own validation and before anything touches
+/// infrastructure: the host names a database, every capability a composed module uses has its provider, and every
+/// required port of a composed module has exactly one implementation. The rest run when the host starts, as its first
+/// hosted service: the database's connection string, which a host that only builds (the schema export) may lack, and
 /// the checks packages added that read the built provider.
 /// </summary>
 internal sealed class ElarionStartCheck(
@@ -42,6 +43,26 @@ internal sealed class ElarionStartCheck(
             gaps.Add(
                 $"Handler {first.Handler} of module {first.Module}{more} {ElarionComposition.Describe(group.Key)}, "
                 + $"and no {provider.Service.Name} is registered: {provider.Remedy}.");
+        }
+
+        // A required port needs exactly one implementation; an extension point takes any number, none included.
+        var ports = services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<ElarionPort>()
+            .Where(static port => port.IsRequired)
+            .Distinct();
+        foreach (var port in ports) {
+            var implementations = services
+                .Where(descriptor => descriptor.ServiceType == port.Type && !descriptor.IsKeyedService)
+                .Select(DescribeImplementation)
+                .ToList();
+            if (implementations.Count == 0)
+                gaps.Add($"Module {port.Module} requires {port.Type.Name}, and no implementation is registered.");
+            else if (implementations.Count > 1)
+                gaps.Add(
+                    $"Module {port.Module} requires exactly one {port.Type.Name}, and {implementations.Count} "
+                    + $"implementations are registered: {string.Join(", ", implementations)}.");
         }
 
         return gaps;
@@ -82,6 +103,12 @@ internal sealed class ElarionStartCheck(
                                           && (descriptor.ServiceType == service
                                               || (service.IsConstructedGenericType
                                                   && descriptor.ServiceType == service.GetGenericTypeDefinition())));
+    }
+
+    private static string DescribeImplementation(ServiceDescriptor descriptor) {
+        return descriptor.ImplementationType?.Name
+               ?? descriptor.ImplementationInstance?.GetType().Name
+               ?? "a factory";
     }
 }
 

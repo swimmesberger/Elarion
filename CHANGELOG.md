@@ -141,6 +141,16 @@ minor releases may include breaking changes.
   properties that does not match it, a JSON, array or unmapped property, an invalid name), and, with a current schema
   snapshot, a foreign-key column whose type differs from the parent's key column. `ByKeys` and `ForeignKeys` are
   reserved member names of every `[SqlRecord]` (`ELSQL011`).
+- **Required ports and extension points** (`Elarion.Abstractions`, ADR-0153, spec 0026). A module marks a public
+  interface `[RequiredPort]` when it needs exactly one implementation from the host or another module, and
+  `[ExtensionPoint]` when it consumes any number of contributions as `IEnumerable<T>`. The host refuses to start while a
+  composed module that is switched on has a required port with no implementation (`Module TimeTracking requires
+  IWorkerDirectory, and no implementation is registered.`) or with several, naming them; an extension point with no
+  contribution is no gap. A port belongs to the module of the assembly or namespace that declares it, is gated with
+  its module's switch, and is found at build time, from each assembly's manifest and from the symbols of a referenced
+  contract assembly. `ELMOD016` (Error) reports a port that belongs to no module, `ELMOD017` (Error) one that is not
+  public. See
+  [Cross-module communication](https://elarion.wimmesberger.dev/docs/concepts/cross-module-communication#required-ports-and-extension-points).
 - **Build properties `ElarionGeneration` and `ElarionBootstrapper`** (`Elarion`, ADR-0152, spec 0025):
   `ElarionGeneration=false` turns generation off for an assembly that references the package for its types only;
   `ElarionBootstrapper=true|false` overrides which assembly gets the bootstrapper. See

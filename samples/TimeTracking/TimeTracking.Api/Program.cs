@@ -17,8 +17,9 @@ builder.Services.AddElarionMigrations();
 
 // The composition entry: the application's one database, and its session as the unit of work (ADR-0142); every module
 // in dependency order (TimeTracking before Payroll), each with its parts, each behind its switch; the kernel services of
-// every assembly. Every handler requires a signed-in caller holding the permission named like its operation
-// (ADR-0141); the admin role holds them all.
+// every assembly, among them StaffDirectory, the host's implementation of TimeTracking's required port (ADR-0153). Every
+// handler requires a signed-in caller holding the permission named like its operation (ADR-0141); the admin role holds
+// them all.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("TimeTracking"))
     .UseCurrentUser(user => user.UserIdClaimType = "sub")

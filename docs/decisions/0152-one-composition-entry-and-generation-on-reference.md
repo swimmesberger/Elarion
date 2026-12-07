@@ -15,6 +15,7 @@ status: stable
   [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (the stores the database option
   brings), [ADR-0146](0146-pipeline-stages-and-slots.md) (the host pipeline contributor),
   [ADR-0141](0141-an-operation-requires-its-own-permission-by-default.md) (authorization by default),
+  [ADR-0153](0153-required-ports-and-extension-points.md) (required ports, checked by the same composition),
   [ADR-0018](0018-generated-infrastructure-is-framework-named.md), [ADR-0017](0017-dependency-light-core.md),
   [Next generation](../next-gen.md) (decision 7, slice C, section 6 decision 8),
   [spec 0025](../../specs/0025-composition-entry.md)
@@ -91,7 +92,8 @@ provider.
 
 - When the provider is built: `ElarionServiceProviderFactory` reads the service collection before the container's
   own `ValidateOnBuild`, so the message is Elarion's sentence and not the container's first missing service. It
-  refuses a host that names no database, and a capability a composed module uses without its provider.
+  refuses a host that names no database, a capability a composed module uses without its provider, and a required
+  port of a composed module without exactly one implementation (ADR-0153).
 - When the host starts, as the first hosted service: a SQL database without a connection string, and the checks
   packages add with `CheckAtStart` (a web host with an `IServer` that never called `MapElarion`). These read the
   built provider and touch no infrastructure.

@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Modules;
 
 namespace TimeTracking.Contract;
 
@@ -22,3 +23,26 @@ public sealed record ExportTimesheetQuery(string Person) : IQuery;
 
 /// <summary>A person's timesheet as CSV text.</summary>
 public sealed record TimesheetExport(string Person, string Csv);
+
+/// <summary>A person who may record time.</summary>
+public sealed record Worker(string Person, string Name);
+
+/// <summary>
+/// Who works here. TimeTracking requires it and does not implement it: the application knows its staff, so the host
+/// implements it, exactly once, and refuses to start without it (ADR-0153).
+/// </summary>
+[RequiredPort]
+public interface IWorkerDirectory {
+    /// <summary>The worker called <paramref name="person"/>, or <see langword="null"/> when nobody is.</summary>
+    ValueTask<Worker?> FindAsync(string person, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// A rule a block of work must satisfy before TimeTracking records it. Other modules contribute rules; TimeTracking
+/// checks every contribution, and with none it records whatever is valid on its own (ADR-0153).
+/// </summary>
+[ExtensionPoint]
+public interface ITimeEntryRule {
+    /// <summary>Why <paramref name="command"/> may not be recorded, or <see langword="null"/> when it may.</summary>
+    string? Refuse(RecordTimeCommand command);
+}

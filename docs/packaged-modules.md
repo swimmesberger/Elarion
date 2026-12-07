@@ -190,7 +190,7 @@ A packaged module meets its surroundings in four ways, each declared in its cont
 | Extension point | others add to it | a contract the module consumes as a set | a token from `defineExtensionPoint` | a designed empty state |
 | Required port | the host gives it | an interface with exactly one implementation | a service of the shell contract (section 8.5) | the host refuses to start and names the module and the port |
 
-The contract of time tracking, with the two attributes this concept proposes:
+The contract of time tracking, with the two attributes of [ADR-0153](decisions/0153-required-ports-and-extension-points.md):
 
 ```csharp
 namespace Acme.TimeTracking;
@@ -266,7 +266,7 @@ The application's host adds the package:
 - **Required ports.** The application implements each one in one of its modules; that implementation translates
   the application's model into the module's. At start the host checks the required ports of every composed
   module and refuses to start with one sentence per gap:
-  `Module TimeTracking requires IWorkerDirectory, and no implementation is registered.`
+  `Module TimeTracking requires IWorkerDirectory, and no implementation is registered.` Built: [ADR-0153](decisions/0153-required-ports-and-extension-points.md).
 - **Operation names.** A packaged module's JSON-RPC methods and HTTP routes start with its module name
   (`timeTracking.entries.list`; `/time-tracking/…` through `ConfigureEndpointGroup`), so modules written apart
   cannot collide. The composition test holds it (section 10).
@@ -489,8 +489,8 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | A module in several assemblies: a contract assembly, the implementation, parts (`[assembly: ModulePart]`) | shipped ([ADR-0140](decisions/0140-the-module-model.md)) |
 | A module owning entities by placing them in its namespace; a scoped `DbContext` per module | shipped |
 | A schema per module with its own migration history, on the application's connection | shipped: a module that declares its schema has a migration stream ([ADR-0143](decisions/0143-module-migration-streams.md)) |
-| Required ports checked at start | not built |
-| Extension points on the backend, declared and checked | partial: a module can consume `IEnumerable<T>` of a contract, and contract-set registration ([ADR-0070](decisions/0070-contract-set-registration.md)) composes a set for host assemblies; nothing declares or checks a point |
+| Required ports checked at start | shipped: `[RequiredPort]`, checked when the host builds its service provider ([ADR-0153](decisions/0153-required-ports-and-extension-points.md), [spec 0026](../specs/0026-required-ports-and-extension-points.md)) |
+| Extension points on the backend, declared and checked | shipped: `[ExtensionPoint]`, consumed as `IEnumerable<T>`, declared in the manifest; an empty set is no gap ([ADR-0153](decisions/0153-required-ports-and-extension-points.md)) |
 | A build error for a required module the host does not compose | shipped: dependencies are derived from injected types, `ELMOD012` ([ADR-0140](decisions/0140-the-module-model.md)) |
 | Permissions, flags, settings, constants and presets declared per module | shipped |
 | Contribution kit, typed vocabulary, `when` clauses, static capabilities | shipped (ADR-0032) |
@@ -518,7 +518,7 @@ short stack.
    TimeTracking sample's module migrates in its own stream.
 4. **Elarion: `[RequiredPort]` and `[ExtensionPoint]`** in Abstractions, the start check that names the module
    and the port. (The host build error for a required module that is not composed shipped with
-   [ADR-0140](decisions/0140-the-module-model.md).)
+   [ADR-0140](decisions/0140-the-module-model.md).) Built: [ADR-0153](decisions/0153-required-ports-and-extension-points.md), [spec 0026](../specs/0026-required-ports-and-extension-points.md).
 5. **Elarion: a schema export filtered to one module**, the client generator's output per module (operations and
    vocabulary), and operation names prefixed by module, with a diagnostic when two modules collide.
 6. **Elarion npm: the UI packages** ([ADR-0112](decisions/0112-elarion-ships-ui-components.md)), sample-first:

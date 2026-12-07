@@ -330,17 +330,24 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Select(static (source, _) => new CurrentModuleModel(source.Left.Left, source.Left.Right, source.Right))
             .WithTrackingName("BootstrapperModuleModel");
 
-        // The composition entry's inputs (ADR-0152): what the references contribute (assembly services and package
-        // defaults), and which framework types the host can call.
+        // The composition entry's inputs (ADR-0152, ADR-0153): what the references contribute (assembly services,
+        // package defaults, ports), the current compilation's own ports, and which framework types the host can call.
         var hostReferences = HostReferences.Collect(context);
+        var currentPorts = PortDiscovery.Collect(context);
+        var contractPorts = PortDiscovery.ReferencedContracts(context);
         var hostFeatures = context.CompilationProvider
             .Select(static (compilation, _) => new HostFeatures(
                 compilation.GetTypeByMetadataName(CompositionMetadataName) is not null,
                 compilation.GetTypeByMetadataName(EndpointMapMetadataName) is not null))
             .WithTrackingName("BootstrapperHostFeatures");
         var composition = hostReferences
+            .Combine(currentPorts)
+            .Combine(contractPorts)
             .Combine(hostFeatures)
-            .Select(static (source, _) => new CompositionInputs(source.Left, source.Right));
+            .Select(static (source, _) => new CompositionInputs(
+                source.Left.Left.Left,
+                source.Left.Left.Right.Ports.Concat(source.Left.Right).ToEquatableArray(),
+                source.Right));
 
         var model = manifestProvider
             .Combine(currentModules)
@@ -383,9 +390,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// <summary>The framework types the host can call: the composition entry (core) and the endpoint map (ASP.NET).</summary>
     private sealed record HostFeatures(bool HasComposition, bool HasEndpointMap);
 
-    /// <summary>The composition entry's inputs: the references' contributions and the host's features.</summary>
+    /// <summary>The composition entry's inputs: the references' contributions, the ports of the compilation and of the
+    /// referenced contract assemblies, the host's features.</summary>
     private sealed record CompositionInputs(
         HostReferences References,
+        EquatableArray<PortDiscovery.Port> OwnPorts,
         HostFeatures Features);
 
     private static BootstrapperOutput BuildBootstrapperOutput(
@@ -1326,10 +1335,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     private const string HandlerDispatcherFqn = "global::Elarion.Abstractions.Dispatch.HandlerDispatcher";
 
     /// <summary>
-    /// The rest of the composition entry (ADR-0152): the kernel services of the host and every referenced assembly,
-    /// never gated; the one handler dispatcher, built once; the session; the MCP metadata and the endpoint map when the
-    /// host has them; and last the default registration of every referenced package, which reads what the modules
-    /// above use.
+    /// The rest of the composition entry (ADR-0152, ADR-0153): the kernel services of the host and every referenced
+    /// assembly, never gated; the one handler dispatcher, built once; the session; the MCP metadata and the endpoint
+    /// map when the host has them; the ports of every composed module, gated with it; and last the default
+    /// registration of every referenced package, which reads what the modules above use.
     /// </summary>
     private static void AppendCompositionEntry(
         StringBuilder sb,
@@ -1365,6 +1374,19 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 EmitModuleCall(sb, module, CapabilityUse("JsonRpc", module.ModuleName, method.MethodName));
         if (transport.UnmatchedRpc.FirstOrDefault(static m => m.OnJsonRpc) is { } unmatched)
             sb.AppendLine($"        {CapabilityUse("JsonRpc", UnmatchedModuleName, unmatched.MethodName)}");
+
+        // The ports of every composed module (ADR-0153), gated with the module: a switched-off module requires nothing.
+        var modules = composition.Modules.ToDictionary(static m => m.ModuleName, StringComparer.Ordinal);
+        foreach (var port in inputs.References.Ports.Concat(inputs.OwnPorts).Distinct()
+                     .OrderBy(static p => p.Module, StringComparer.Ordinal)
+                     .ThenBy(static p => p.TypeFqn, StringComparer.Ordinal)) {
+            if (!modules.TryGetValue(port.Module, out var module))
+                continue;
+
+            var method = port.IsRequired ? "RequirePort" : "DeclareExtensionPoint";
+            EmitModuleCall(sb, module,
+                $"{CompositionFqn}.{method}(elarion, {SourceString(port.Module)}, typeof({port.TypeFqn}));");
+        }
 
         // The packages' defaults, after everything they read (ADR-0152).
         foreach (var defaults in inputs.References.PackageDefaults)

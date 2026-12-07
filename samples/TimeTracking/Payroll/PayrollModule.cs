@@ -31,3 +31,18 @@ public sealed class GetPayslip(ITimesheet timesheet) : IHandler<GetPayslip.Query
         return new Response(query.Person, hours, hours * HourlyRate);
     }
 }
+
+/// <summary>
+/// Payroll's contribution to TimeTracking's extension point: a day has 24 hours, so no block of work is paid beyond
+/// that. Registered with the module, so it applies only while Payroll is on.
+/// </summary>
+[Service(typeof(ITimeEntryRule))]
+internal sealed class NoBlockBeyondADay : ITimeEntryRule {
+    /// <summary>The most hours one block of work may record.</summary>
+    public const decimal MaxHours = 24m;
+
+    public string? Refuse(RecordTimeCommand command) {
+        return command.Hours > MaxHours ? $"Payroll pays at most {MaxHours} hours for one block of work." : null;
+    }
+}
+

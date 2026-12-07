@@ -20,7 +20,7 @@ These packages stay independent of ASP.NET Core, EF Core, and provider infrastru
 
 | Package | Add it when |
 | --- | --- |
-| `Elarion.Abstractions` | A contract-only assembly needs handlers (including request-driven `IStreamHandler<,>`), results, attributes, seams, canonical JSON, or the composition contracts (`IElarionBuilder`, `IElarionPackageDefaults`) without runtime behavior. |
+| `Elarion.Abstractions` | A contract-only assembly needs handlers (including request-driven `IStreamHandler<,>`), results, attributes, seams, canonical JSON, the composition contracts (`IElarionBuilder`, `IElarionPackageDefaults`), or the port attributes (`[RequiredPort]`, `[ExtensionPoint]`) without runtime behavior. |
 | `Elarion` | An application assembly needs modules, handlers, decorators, scheduling, streams, buffering, current user, rules composed into queries, or source generation. This is the normal starting package and bundles `Elarion.Generators`: generation runs in every assembly that references it, and an executable also gets the bootstrapper and the `builder.AddElarion(…)` entry. |
 | `Elarion.Validation` | DataAnnotations on requests must be enforced at runtime through `Microsoft.Extensions.Validation`. |
 | `Elarion.Resilience` | `[Resilient]` handlers or deferred scheduler retries need the Polly-backed default runner. |

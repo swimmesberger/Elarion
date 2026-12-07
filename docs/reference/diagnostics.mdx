@@ -115,6 +115,8 @@ App-module discovery and the `ModuleBoundaryAnalyzer`. See
 | ELMOD013 | Error | The host references a `[assembly: ModulePart("Name")]` assembly of a module the application does not compose, so nothing could register the part. | Reference the assembly that declares `[AppModule("Name")]`, or remove the reference to the part. |
 | ELMOD014 | Warning | `[assembly: SwitchableModules]` names a module the application does not compose (a typo, or a module the host does not reference). The name switches nothing. | Correct the name, reference the module's assembly, or remove it. |
 | ELMOD015 | Error | An assembly has more than one module role: it declares an `[AppModule]`, is a `[assembly: ModulePart]`, or is a `[assembly: ModuleContracts]` assembly — at most one applies. | Split the assembly, or drop the attribute of the role it does not have. |
+| ELMOD016 | Error | An interface marked `[RequiredPort]` or `[ExtensionPoint]` belongs to no module: it is declared outside every module's namespace, in an assembly that is neither a module's contract assembly nor a part. | Declare it in a module's namespace, a module part or a module's contract assembly. See [Cross-module communication](/docs/concepts/cross-module-communication#required-ports-and-extension-points). |
+| ELMOD017 | Error | An interface marked `[RequiredPort]` or `[ExtensionPoint]` is not public, though the host and other modules implement it. | Make the interface public. |
 
 ## ELAUTH — Authorization
 

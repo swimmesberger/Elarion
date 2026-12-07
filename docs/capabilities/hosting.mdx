@@ -123,6 +123,7 @@ names what needs it and how to supply it:
 ```text
 The host cannot start:
 - Handler invoicing.createInvoice of module Invoicing (and 1 more) is [Auditable], and no IAuditTrail is registered: reference Elarion.Auditing.PostgreSql.
+- Module TimeTracking requires IWorkerDirectory, and no implementation is registered.
 ```
 
 When the service provider is built, before the container's own validation, the composition refuses:
@@ -130,6 +131,8 @@ When the service provider is built, before the container's own validation, the c
 - a host that names no database (`UsePostgreSql`, `UseSqlite` or `UseInMemory`);
 - a capability a composed module uses without its provider: a handler that validates its request, caches its
   results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction;
+- a [required port](/docs/concepts/cross-module-communication#required-ports-and-extension-points) of a composed
+  module without exactly one implementation.
 
 When the host starts, as its first hosted service and before any other touches infrastructure, it refuses:
 
@@ -155,8 +158,8 @@ same at start.
 Migrations stay a host call. Register `AddElarionMigrations()` before `AddElarion`, so the migration plan starts before
 the outbox worker; hosted services start in registration order. See [Migrations](/docs/capabilities/migrations).
 
-Everything that is a choice beyond the options above stays a plain registration on `builder.Services`: change
-capture for the audit trail, an alternative store, options such as
+Everything that is a choice beyond the options above stays a plain registration on `builder.Services`: an
+implementation of a required port, change capture for the audit trail, an alternative store, options such as
 `builder.Services.Configure<JsonRpcOptions>(…)`.
 
 ## Modules are the only hosting path
@@ -185,6 +188,7 @@ for:
 - authentication and authorization policy setup,
 - cross-origin request protection when browsers authenticate with a cookie (see below),
 - naming the database, and migrations,
+- the implementation of every required port of the modules it composes,
 - concrete platform capability providers where it chooses another than the package default,
 - middleware order,
 - health checks, telemetry exporters, and deployment integration,

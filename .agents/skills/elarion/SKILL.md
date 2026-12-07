@@ -134,6 +134,10 @@ idempotency purge, audit retention) are set by calling that method *before* `Add
 the route group, so `.RequireAuthorization()` on it guards every Elarion route at once; routes of
 `[AllowAnonymous]` handlers carry `.AllowAnonymous()` and stay open — no path-prefix exception lists.
 
+When a module needs something the host or another module must supply, mark a public interface in its contract
+assembly (or its own assembly or a part) `[RequiredPort]` (exactly one implementation, or the host refuses to start)
+or `[ExtensionPoint]` (any number, injected as `IEnumerable<T>`), and register the implementation as a `[Service]`
+where it lives (ADR-0153; `ELMOD016`/`ELMOD017` report a port in no module or not public).
 
 ## Custom endpoints — the escape hatch
 
