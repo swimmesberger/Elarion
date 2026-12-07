@@ -11,10 +11,8 @@ namespace Elarion.Paging;
 /// access where a UI needs them.
 /// </summary>
 public static class QueryablePagingExtensions {
-    /// <summary>The default maximum page size applied when a caller does not specify one.</summary>
-    public const int DefaultMaxSize = 100;
-
-    private const int FallbackSize = 20;
+    /// <summary>The default maximum page size applied when a caller does not specify one (<see cref="PageSize.DefaultMax"/>).</summary>
+    public const int DefaultMaxSize = PageSize.DefaultMax;
 
     /// <summary>
     /// Reads one keyset page. The query is ordered by the keyset, optionally seeked past the request
@@ -120,10 +118,6 @@ public static class QueryablePagingExtensions {
     }
 
     private static int NormalizeSize(int requested, int maxSize) {
-        if (maxSize < 1) maxSize = 1;
-
-        if (requested < 1) return Math.Min(FallbackSize, maxSize);
-
-        return Math.Min(requested, maxSize);
+        return PageSize.Normalize(requested, maxSize);
     }
 }

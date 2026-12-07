@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.Linq.Expressions;
 
 namespace Elarion.Paging;
@@ -7,7 +6,7 @@ namespace Elarion.Paging;
 /// Mutable, fluent builder for <see cref="SortMap{T}"/>. Create one with
 /// <see cref="SortMap{T}.CreateBuilder{TKey}(string, Expression{Func{T, TKey}}, SortDirection)"/>, add
 /// the allowed sort keys (each optionally extended with <see cref="ThenBy{TKey}"/> tiebreakers), then
-/// call <see cref="Build"/> to produce an immutable, optimized map.
+/// call <see cref="Build"/> to produce an immutable map.
 /// </summary>
 /// <remarks>
 /// The builder is not thread-safe; populate it on a single thread (typically once at startup) and
@@ -30,7 +29,7 @@ public sealed class SortMapBuilder<T> {
     private Func<IQueryable<T>, bool, IOrderedQueryable<T>>? _currentPrimary;
     private Func<IOrderedQueryable<T>, bool, IOrderedQueryable<T>>? _currentThenBy;
     private bool _currentPrimaryDescending;
-    private int _maxLevels = SortMap<T>.DefaultMaxLevels;
+    private int _maxLevels = SortKeySet.DefaultMaxLevels;
 
     internal SortMapBuilder(string defaultKey) {
         ArgumentException.ThrowIfNullOrWhiteSpace(defaultKey);
@@ -64,7 +63,7 @@ public sealed class SortMapBuilder<T> {
 
     /// <summary>
     /// Sets the most keys one sort may combine (<c>+city,-name</c> is two); a longer sort is refused like an unknown
-    /// key. <see cref="SortMap{T}.DefaultMaxLevels"/> unless set; <c>1</c> allows a single key only.
+    /// key. <see cref="SortKeySet.DefaultMaxLevels"/> unless set; <c>1</c> allows a single key only.
     /// </summary>
     /// <param name="levels">The most keys per sort, at least 1.</param>
     public SortMapBuilder<T> MaxLevels(int levels) {
@@ -93,14 +92,15 @@ public sealed class SortMapBuilder<T> {
     }
 
     /// <summary>
-    /// Builds an immutable <see cref="SortMap{T}"/> backed by a
-    /// <see cref="FrozenDictionary{TKey, TValue}"/>. Further calls on this builder do not affect maps
-    /// already built.
+    /// Builds an immutable <see cref="SortMap{T}"/>. Further calls on this builder do not affect maps already built.
     /// </summary>
     public SortMap<T> Build() {
         Flush();
-        return new SortMap<T>(_defaultKey, _entries.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase),
-            _keys.ToArray(), _maxLevels);
+        var keys = _keys.ToArray();
+        var entries = new SortEntry<T>[keys.Length];
+        for (var i = 0; i < keys.Length; i++) entries[i] = _entries[keys[i].Key];
+
+        return new SortMap<T>(entries, keys, _maxLevels);
     }
 
     private void Flush() {

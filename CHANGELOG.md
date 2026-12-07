@@ -414,6 +414,10 @@ minor releases may include breaking changes.
 - **The scheduler claims, role leases, app passwords and device identity live in the catalog** (ADR-0160): their
   streams are the catalog's set, and they open their sessions on `ISqlCatalogDatabase`. On a host with one database
   that is the same database as before; nothing changes there.
+- **BREAKING: `Elarion.Paging` no longer depends on EF Core, and the `IQueryable` paging helpers move to
+  `Elarion.EntityFrameworkCore`** (ADR-0158). `ToKeysetPageAsync`, `ToOffsetPageAsync` and
+  `QueryablePagingExtensions.DefaultMaxSize` keep their namespace (`Elarion.Paging`); a project that used them through
+  `Elarion.Paging` alone references `Elarion.EntityFrameworkCore`. `Elarion.Paging` is now AOT-compatible.
 - **BREAKING: the caller who built a data source owns it** (`Elarion.Sql.PostgreSql`, ADR-0154).
   `AddElarionPostgreSql(dataSource)` no longer disposes the `NpgsqlDataSource` it was given when the service provider
   is disposed, so one source can serve several hosts. A host that relied on the container to dispose it disposes it

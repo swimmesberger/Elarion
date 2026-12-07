@@ -1,15 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Keyset and offset pagination primitives for Elarion Entity Framework Core applications.</Description>
+    <Description>Provider-neutral paging primitives shared by both Elarion persistence tiers: the sort maps and the grammar of a requested sort, keyset definitions, the opaque cursor codec and the page size rule. Paging over EF Core lives in Elarion.EntityFrameworkCore, paging on the SQL session in Elarion.Sql.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
   </ItemGroup>
 
 </Project>
