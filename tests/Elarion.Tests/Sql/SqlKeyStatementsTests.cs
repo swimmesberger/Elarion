@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
+using Elarion.Testing;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
@@ -273,10 +274,10 @@ public abstract class SqlKeyStatementsTests {
         var order = await StoreOrderAsync(3);
         const int callers = 8;
 
-        var results = await Task.WhenAll(Enumerable.Range(0, callers).Select(async caller => {
+        var results = await ConcurrentCalls.RunAsync(callers, async (caller, ct) => {
             await using var session = NewSession();
-            return await session.UpdateAsync(order with { Customer = "Caller " + caller }, Ct);
-        }));
+            return await session.UpdateAsync(order with { Customer = "Caller " + caller }, ct);
+        }, Ct);
 
         results.Count(result => result.IsSuccess).Should().Be(1);
         results.Where(result => !result.IsSuccess)

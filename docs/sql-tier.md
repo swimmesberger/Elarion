@@ -102,7 +102,7 @@ Core. An application that leaves EF therefore loses, beyond the stores that deci
 | Field-level auditing | a `SaveChanges` interceptor | `IAuditScope.AddChange`, as today for every write that goes past the change tracker. Nothing generated until an application needs it |
 | Soft delete | an application interceptor | an archive table per record, not a flag: 2.9 |
 | Created and updated timestamps | interceptors or conventions | the time is `TimeProvider`'s, taken once per unit of work; the key statements send it, and on PostgreSQL a trigger applies the same time to every statement that did not |
-| Row and advisory locks | `LockRowAsync`, `AdvisoryLockAsync` and their forms for several rows or keys, on the context | a row lock on the find by key, and the advisory locks on the session, with the same modes and the same refusal outside a transaction ([Concurrency control](concurrency.md), section 4.6) |
+| Row and advisory locks | `LockRowAsync`, `AdvisoryLockAsync` and their forms for several rows or keys, on the context | a row lock on the find by key, and the advisory locks on the session, with the same modes and the same refusal outside a transaction ([Concurrency control](concurrency.md), section 4.6; built, [spec 0024](../specs/0024-session-locks.md)) |
 
 Tenant scoping and soft delete are not carried over in the shape they have on EF Core. Both exist there as a
 predicate that every query must carry, and on a tier where every statement is hand-written a predicate protects

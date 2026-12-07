@@ -10,7 +10,12 @@ public sealed class SqliteKeyStatementsTests : SqlKeyStatementsTests, IDisposabl
         Path.GetTempPath(), "elarion_sqlite_keys_" + Guid.CreateVersion7().ToString("N") + ".db");
 
     public SqliteKeyStatementsTests() {
-        using var connection = new SqliteConnection(ConnectionString);
+        CreateSchema(ConnectionString);
+    }
+
+    /// <summary>Creates the tables of the key statement records in the database of <paramref name="connectionString"/>.</summary>
+    internal static void CreateSchema(string connectionString) {
+        using var connection = new SqliteConnection(connectionString);
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText =
@@ -43,6 +48,11 @@ public sealed class SqliteKeyStatementsTests : SqlKeyStatementsTests, IDisposabl
                 name TEXT NOT NULL,
                 source TEXT NOT NULL DEFAULT 'system',
                 name_length INTEGER GENERATED ALWAYS AS (length(name)) STORED
+            );
+
+            CREATE TABLE key_counters (
+                name TEXT PRIMARY KEY,
+                value INTEGER NOT NULL
             );
             """;
         command.ExecuteNonQuery();

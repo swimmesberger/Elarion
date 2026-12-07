@@ -461,6 +461,8 @@ bool deleted = await db.DeleteAsync(Order.ByKey(id), ct);
 | --- | --- | --- |
 | `FindAsync(Order.ByKey(id))` | every keyed record | the row, or `null` |
 | `FindAsync(Order.ByKey(id), expectedVersion)` | a record with a version | the row; `Conflict` (`concurrency.conflict`) when its version differs; `NotFound` |
+| `FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate)` | every keyed record, in a transaction | the row, held until the transaction ends, or `null` |
+| `FindAsync(Order.ByKey(id), expectedVersion, mode)` | a record with a version, in a transaction | as the find with a version, with the row held |
 | `DeleteAsync(Order.ByKey(id))` | every keyed record | whether a row was deleted; compares no version |
 | `UpdateAsync(Order.ByKey(id), Order.Set.X(v), …)` | every keyed record with an assignable column | whether the row existed; increments a numeric version, compares nothing |
 | `UpdateAsync(order)` | a record with a version | the row as stored; `Conflict` when the stored row has another version; `NotFound` when it is gone |
@@ -510,6 +512,23 @@ A numeric version runs on both PostgreSQL and SQLite; `xmin` exists on PostgreSQ
 `[SqlGenerated]`, nor the version. A partial update fails before anything is sent when it names no column or one
 column twice. An expression such as `count = count + 1` stays a hand-written statement. To pass a cancellation token,
 give the assignments as a collection: `db.UpdateAsync(Order.ByKey(id), [Order.Set.Status(s)], ct)`.
+
+**A row held while it changes.** A find with a `RowLockMode` reads the row and holds it until the session's
+transaction ends, so two commands that load, decide and write the same row run one after the other instead of both
+deciding on the same state:
+
+```csharp
+var order = await db.FindAsync(Order.ByKey(command.Id), RowLockMode.NoKeyUpdate, ct);
+if (order is null) return AppError.NotFound("No such order.");
+return await db.UpdateAsync(order with { Status = OrderStatus.Shipped }, ct);
+```
+
+The mode is always written: `NoKeyUpdate` for a row that is changed next, `Update` for one that is deleted or whose
+key changes, `Share` and `KeyShare` to keep writers out while reading. On PostgreSQL the find gets the mode's
+row-lock clause; on SQLite the command's write transaction already holds the database, so the find runs as it is.
+The find refuses to run without a transaction and on another database. The modes, the advisory locks
+(`db.AdvisoryLockAsync(scope, key)`) and what a lock means on SQLite are on the
+[Coordination](/docs/capabilities/coordination#row-and-advisory-locks) page.
 
 The generated members reserve two more names on every record, `ByKey` and `Set` (`ELSQL011`).
 
@@ -666,6 +685,9 @@ public sealed class PlaceOrder(ISqlSession db) {
   [declaring the transaction](/docs/concepts/persistence-and-transactions#declaring-the-transaction); how
   `[Idempotent]` fast-fails a concurrent duplicate to a 409 instead of blocking); other ADO.NET providers ignore it,
   the closest semantics they can offer.
+- **Locks.** A [row lock](#rows-by-key) and the advisory locks (`AdvisoryLockAsync`, `TryAdvisoryLockAsync`,
+  `AdvisoryLockAllAsync`) are held by the session's transaction until it ends, and are refused outside one
+  ([Coordination](/docs/capabilities/coordination#row-and-advisory-locks)).
 - **No change tracker.** The session buffers nothing — the handler's statements have already executed on
   the connection inside the transaction. Before it commits, it asks what enlisted in it to write what it holds back:
   an EF Core context saves its tracked changes.

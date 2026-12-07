@@ -475,7 +475,7 @@ asks for a different level throws instead of running weaker than declared — de
 | **Domain events** (`IDomainEventBus`) | dispatched inline in your scope | Yes — runs inside your transaction |
 | **Integration events** (in-memory) | buffered, flushed by EF interceptors **after commit**, discarded on rollback | Commit-gated (see below) |
 | **Outbox delivery** (`OutboxDeliveryService`) | runs on its own scope **after** commit | No — by design, post-commit |
-| **Row and advisory locks** (`LockRowAsync`, `AdvisoryLockAsync`) | `FOR UPDATE`/`pg_advisory_xact_lock` on the injected context; refused outside a transaction | Yes — held until your transaction ends ([Coordination](/docs/capabilities/coordination#row-and-advisory-locks)) |
+| **Row and advisory locks** (a find by key with a `RowLockMode`, `LockRowAsync`, `AdvisoryLockAsync`) | on PostgreSQL a row-lock clause or `pg_advisory_xact_lock` on the session or the injected context; on SQLite the write transaction itself; refused outside a transaction | Yes — held until your transaction ends ([Coordination](/docs/capabilities/coordination#row-and-advisory-locks)) |
 
 The blob store opens its *own* transaction only when you have not started one, so a
 standalone `SaveAsync` is still atomic. Deleting a blob removes its content row in the
@@ -584,6 +584,36 @@ The one legitimate use of InMemory is a **demo that must run without Docker** �
 [quickstart](/docs/getting-started/quickstart) uses it so you can try Elarion in five minutes. Anything that
 asserts database *behavior* uses a real database; the framework's own persistence tests are all
 Testcontainers-backed.
+
+### Concurrent commands
+
+A test that sends one command at a time passes whatever the handler does when two run together. `ConcurrentCalls`
+(the `Elarion.Testing` package, referenced by the test project) sends a command many times at once and returns every
+result, so "exactly one succeeds, the others conflict" is one assertion:
+
+```csharp
+using Elarion.Testing;
+
+// Eight people save the same order from the version their screen showed: one wins, seven are told to reload.
+var results = await ConcurrentCalls.SendAsync(host.Services, new EditOrder.Command(orderId, Version: 3, "New name"), count: 8);
+
+results.Should().ContainSingle(result => result.IsSuccess);
+results.Where(result => !result.IsSuccess)
+    .Should().AllSatisfy(result => result.Error.Code.Should().Be(ErrorCodes.ConcurrencyConflict));
+```
+
+- **Every copy is its own request.** Each runs in its own seeded dispatch scope (pass a `DispatchScopeContext` for
+  the caller's identity) through the handler's full pipeline, its transaction included. A factory overload,
+  `SendAsync<TRequest, TResponse>(services, index => request, count)`, gives each copy a request of its own.
+- **The copies are released together.** Each first prepares its scope and handler, then waits until every copy has
+  prepared, so none finishes before the last one starts. That makes the overlap as likely as a test can; it cannot
+  force an interleaving, so assert what holds for every one.
+- **The results come back in the order of the copies.** A copy that throws fails the call with its exception, after
+  every copy has ended.
+- **Run it against a database.** `SendAsync` refuses a host whose unit of work does not roll back (the in-memory one),
+  which serializes nothing and cannot prove such a test.
+- `ConcurrentCalls.RunAsync(services, count, (scope, index, ct) => …)` runs any call the same way, with a scope per
+  copy; `RunAsync(count, (index, ct) => …)` runs one without a provider.
 
 ### One database per test, and Npgsql's pool registry
 

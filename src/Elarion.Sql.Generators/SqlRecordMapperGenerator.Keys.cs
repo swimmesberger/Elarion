@@ -314,6 +314,7 @@ public sealed partial class SqlRecordMapperGenerator {
         var result = $"global::Elarion.Abstractions.Result<{type}>";
         var assignment = $"global::Elarion.Sql.SqlAssignment<{type}>";
         var assignments = $"global::System.Collections.Generic.IReadOnlyList<{assignment}>";
+        const string mode = "global::Elarion.Abstractions.Coordination.RowLockMode";
         string ValueTask(string t) => $"global::System.Threading.Tasks.ValueTask<{t}>";
 
         builder.AppendLine($$"""
@@ -326,6 +327,14 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// <summary>Loads the row with <paramref name="key"/>, or <see langword="null"/> when no row has it.</summary>
                                  public static {{ValueTask(type + "?")}} FindAsync(this {{Session}} session, {{key}} key, {{Ct}} cancellationToken = default) =>
                                      {{helper}}.{{(model.IsValueTypeRecord ? "FindValueAsync" : "FindAsync")}}<{{keyArgs}}>(session, key, {{mapperRef}}.FindByKey, cancellationToken);
+
+                                 /// <summary>
+                                 /// Loads the row with <paramref name="key"/> and holds it with <paramref name="mode"/> until the session's
+                                 /// transaction ends, or answers <see langword="null"/> when no row has it. Refused outside a transaction; on
+                                 /// SQLite the transaction's write lock holds the row (ADR-0151).
+                                 /// </summary>
+                                 public static {{ValueTask(type + "?")}} FindAsync(this {{Session}} session, {{key}} key, {{mode}} mode, {{Ct}} cancellationToken = default) =>
+                                     {{helper}}.{{(model.IsValueTypeRecord ? "FindValueLockedAsync" : "FindLockedAsync")}}<{{keyArgs}}>(session, key, mode, {{mapperRef}}.FindByKey, cancellationToken);
 
                                  /// <summary>
                                  /// Deletes the row with <paramref name="key"/>, whatever its version, and answers whether a row was deleted.
@@ -362,6 +371,15 @@ public sealed partial class SqlRecordMapperGenerator {
                                      /// </summary>
                                      public static {{ValueTask(result)}} FindAsync(this {{Session}} session, {{key}} key, {{version.PropertyTypeFqn}} expectedVersion, {{Ct}} cancellationToken = default) =>
                                          {{helper}}.FindAsync<{{versionArgs}}>(session, key, expectedVersion, {{mapperRef}}.FindByKey, cancellationToken);
+
+                                     /// <summary>
+                                     /// Loads the row with <paramref name="key"/>, holds it with <paramref name="mode"/> until the session's
+                                     /// transaction ends, and compares its version with <paramref name="expectedVersion"/>: the row, a conflict
+                                     /// error with the code <c>concurrency.conflict</c> when its version differs, a not-found error when no row
+                                     /// has the key. Refused outside a transaction.
+                                     /// </summary>
+                                     public static {{ValueTask(result)}} FindAsync(this {{Session}} session, {{key}} key, {{version.PropertyTypeFqn}} expectedVersion, {{mode}} mode, {{Ct}} cancellationToken = default) =>
+                                         {{helper}}.FindLockedAsync<{{versionArgs}}>(session, key, expectedVersion, mode, {{mapperRef}}.FindByKey, cancellationToken);
 
                                      /// <summary>
                                      /// Deletes the stored row when it is at the version of <paramref name="row"/>: a conflict error with the code

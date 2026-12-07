@@ -41,6 +41,9 @@ internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlSessi
     /// <inheritdoc />
     public DbTransaction? CurrentTransaction { get; private set; }
 
+    /// <summary>The SQLite transaction this session began deferred, without the write lock; see <see cref="BeginAsync"/>.</summary>
+    internal DbTransaction? DeferredSqliteTransaction { get; private set; }
+
     /// <inheritdoc />
     /// <remarks>A real database transaction: rolling back (or back to a savepoint) discards the scope's writes.</remarks>
     public bool SupportsRollback => true;
@@ -102,6 +105,12 @@ internal sealed class SqlSession(ISqlDatabase database) : ISqlSession, ISqlSessi
             ? await connection.BeginTransactionAsync(isolationLevel, ct).ConfigureAwait(false)
             : await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         CurrentTransaction = transaction;
+        // Microsoft.Data.Sqlite begins a transaction at ReadUncommitted deferred, and reports it as Serializable: it
+        // holds no write lock until its first write, so a lock on the session must not rely on it (ADR-0151).
+        DeferredSqliteTransaction =
+            options.IsolationLevel == IsolationLevel.ReadUncommitted && SqlProviderDetection.IsSqlite(connection)
+                ? transaction
+                : null;
 
         try {
             if (_participants is { } participants)

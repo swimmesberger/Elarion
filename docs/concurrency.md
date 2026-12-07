@@ -30,8 +30,8 @@ and [spec 0010](../specs/0010-sql-key-statements.md) carry the tier's part.
 | Isolation level | `[TransactionIsolation]` on the outermost handler | yes | yes |
 | Lock timeout | `UnitOfWorkOptions.LockTimeout`; only the idempotency decorator sets it | PostgreSQL | PostgreSQL |
 | Version (optimistic) | none | EF's concurrency tokens; a conflict is an exception | none ([spec 0010](../specs/0010-sql-key-statements.md) proposes `[SqlVersion]`) |
-| Row locks | none | `LockRowAsync`, `LockRowsAsync` on the context, PostgreSQL only | none; `FOR UPDATE` is written into the statement |
-| Advisory locks | none | `AdvisoryLockAsync`, `TryAdvisoryLockAsync`, `AdvisoryLockAllAsync`, PostgreSQL only | none |
+| Row locks | none | `LockRowAsync`, `LockRowsAsync` on the context, PostgreSQL and SQLite (built in step 4) | a find by key with a `RowLockMode` (built in step 4) |
+| Advisory locks | none | `AdvisoryLockAsync`, `TryAdvisoryLockAsync`, `AdvisoryLockAllAsync`, PostgreSQL and SQLite (built in step 4) | the same three on the session (built in step 4) |
 | Answer to a serialization failure, a deadlock, a lock timeout, a stale row | `IUnitOfWorkFailureTranslator`, written by each application | | |
 | Run again | `[Resilient]`, outside the transaction; on a command it wants `[Idempotent]` (`ELPIPE004`) | | |
 | The same request twice | `[Idempotent]` | yes | yes |
@@ -270,6 +270,12 @@ be stale. The form that takes the row (`UpdateAsync(row, assignments)`) checks i
 - `NOWAIT` and `SKIP LOCKED` are not offered on a find by key. The lock timeout bounds a wait, the try-form of
   the advisory lock answers at once, and taking items from a queue is what leased work rows are for.
 
+This step is built (2026-12-07): [spec 0024](../specs/0024-session-locks.md) and
+[ADR-0151](decisions/0151-locks-on-the-sql-session-and-on-sqlite.md); the published page is
+[Coordination](capabilities/coordination.mdx#row-and-advisory-locks). Built as proposed, with three details: a
+SQLite transaction the session began deferred (`ReadUncommitted`) refuses a lock, the database is recognised by its
+connection type and any other one is refused, and the several rows of the SQL tier still wait for rows by keys.
+
 ### 4.7 A command may name what excludes it
 
 Mistakes 3 and 4 have one cure that needs no isolation level: commands that touch the same thing run one after
@@ -317,6 +323,11 @@ lock timeout it cannot read (`ELTX002`), and a lock timeout on an `[Idempotent]`
 - **In operation**: per handler, counters for conflicts, repeated runs and lock timeouts, and the duration of the
   transaction. Contention is visible before it is an incident.
 
+The test call is built (2026-12-07): `ConcurrentCalls` in the new `Elarion.Testing` package
+([spec 0024](../specs/0024-session-locks.md),
+[Persistence and transactions](concepts/persistence-and-transactions.mdx#concurrent-commands)). The build-time
+check waits for `[Transaction]` and `[Exclusive]`; until then the refusal at run time holds.
+
 ## 5. What it does not do
 
 - It does not find write skew. No tool sees that a handler read rows to keep a rule. The table in section 3 and
@@ -332,9 +343,9 @@ lock timeout it cannot read (`ELTX002`), and a lock timeout on an `[Idempotent]`
 | 1 | The classification and the default answers (4.1), with the counters: [spec 0011](../specs/0011-concurrency-failure-answers.md) | Small, in the pipeline, for both tiers; removes four kinds of unexpected error |
 | 2 | Versions in the key statements, and the whole-row rule (4.4, 4.5) | Part of [spec 0010](../specs/0010-sql-key-statements.md), the first step of the SQL tier |
 | 3 | The default lock timeout, `[Transaction]`, and the repeated run (4.2, 4.3, 4.8): [spec 0020](../specs/0020-transaction-declaration-and-retry.md), built | Needs step 1's classification |
-| 4 | Locks on the SQL session and the SQLite semantics (4.6) | Needs the key statements |
+| 4 | Locks on the SQL session and the SQLite semantics (4.6): built, [spec 0024](../specs/0024-session-locks.md) | Needs the key statements |
 | 5 | `[Exclusive]` (4.7) | Needs the advisory lock on both tiers |
-| 6 | The concurrent test call (4.9) | Can come at any point; best with step 2, whose acceptance tests need it |
+| 6 | The concurrent test call (4.9): built, [spec 0024](../specs/0024-session-locks.md) | Can come at any point; best with step 2, whose acceptance tests need it |
 
 Each step changes a framework invariant or the public surface and gets its ADR and spec before code.
 
@@ -352,8 +363,8 @@ Each step changes a framework invariant or the public surface and gets its ADR a
 - **A coherent read for a query.** A query runs without a transaction, so each of its statements sees its own
   snapshot. A read-only `Repeatable Read` transaction for a query that needs one snapshot is cheap on PostgreSQL;
   no surveyed application asked for it.
-- **The EF helpers on SQLite.** They refuse every provider but PostgreSQL today. By the reasoning of 4.6 they
-  could accept SQLite.
+- ~~**The EF helpers on SQLite.**~~ Decided in [ADR-0151](decisions/0151-locks-on-the-sql-session-and-on-sqlite.md):
+  they accept SQLite inside an EF Core transaction, on the terms of 4.6, and refuse every other provider.
 
 ## Sources
 
@@ -362,7 +373,9 @@ Each step changes a framework invariant or the public surface and gets its ADR a
 - [ADR-0123](decisions/0123-after-commit-work.md),
   [ADR-0137](decisions/0137-the-sql-tier-generates-the-statements-by-key.md) (accepted, built),
   [ADR-0138](decisions/0138-a-concurrency-failure-has-a-default-answer.md),
-  [spec 0010](../specs/0010-sql-key-statements.md), [spec 0011](../specs/0011-concurrency-failure-answers.md)
+  [ADR-0151](decisions/0151-locks-on-the-sql-session-and-on-sqlite.md),
+  [spec 0010](../specs/0010-sql-key-statements.md), [spec 0011](../specs/0011-concurrency-failure-answers.md),
+  [spec 0024](../specs/0024-session-locks.md)
 - `docs/concepts/persistence-and-transactions.mdx`, `docs/capabilities/coordination.mdx`,
   `docs/capabilities/resilience.mdx`, `docs/concepts/idempotency.mdx`
 - `src/Elarion/Pipeline/TransactionDecorator.cs`, `src/Elarion.Sql/SqlSession.cs`,

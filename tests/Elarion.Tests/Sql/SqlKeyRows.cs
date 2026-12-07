@@ -62,3 +62,11 @@ public sealed partial record KeyDocument {
 
     [SqlColumn("xmin")] [SqlVersion] [SqlGenerated] public uint Version { get; init; }
 }
+
+/// <summary>A counter with a key and no version: written read-modify-write under a lock (spec 0024).</summary>
+[SqlRecord("key_counters")]
+public sealed partial record KeyCounter {
+    [SqlKey] public required string Name { get; init; }
+
+    public int Value { get; init; }
+}

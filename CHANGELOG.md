@@ -9,6 +9,20 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Row and advisory locks on the SQL session** (`Elarion.Sql`, ADR-0151, spec 0024). A record with `[SqlKey]` gets a
+  find by key with a `RowLockMode`, `sql.FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate, ct)`, which reads the row
+  and holds it until the session's transaction ends, and, for a record with a version,
+  `FindAsync(key, expectedVersion, mode, ct)`. `AdvisoryLockAsync`, `TryAdvisoryLockAsync` and `AdvisoryLockAllAsync`
+  lock keys no row holds, under the names and the key scheme of the EF Core helpers. Every lock refuses to run
+  without a transaction and on a database other than PostgreSQL and SQLite. On SQLite the lock is the write
+  transaction itself: the call checks for one and sends nothing, and a transaction the session began deferred
+  (`ReadUncommitted`) is refused. See
+  [Row and advisory locks](https://elarion.wimmesberger.dev/docs/capabilities/coordination#row-and-advisory-locks).
+- **`Elarion.Testing`, with the concurrent test call** (ADR-0151, spec 0024). `ConcurrentCalls.SendAsync(services,
+  command, count)` sends a command many times at once, each copy in its own dispatch scope through the full pipeline
+  and released together, and returns every result in order, so "one succeeds, the others conflict" is one
+  assertion; `RunAsync` does the same for any call. It refuses a host whose unit of work does not roll back. See
+  [Concurrent commands](https://elarion.wimmesberger.dev/docs/concepts/persistence-and-transactions#concurrent-commands).
 - **UI packages: `@swimmesberger/elarion-ui-headless` and `@swimmesberger/elarion-ui`** (npm, ADR-0112, ADR-0148,
   spec 0021). The headless package binds a generated client once (`defineElarionClient`) and holds the state of
   lists (offset, keyset or no paging; the method's sort keys, levels, presets and size limits), commands (decisions,
@@ -282,6 +296,16 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: `RowLockMode` moves to `Elarion.Abstractions.Coordination`, and the mode of a row lock is always
+  written** (`Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0151, spec 0024). Import
+  `Elarion.Abstractions.Coordination` where code names `RowLockMode`. `LockRowAsync<T>(id, ct)` without a mode, a
+  `RowLockOptions` without `Mode`, and `LockRowsAsync` without a mode or options no longer build: write
+  `RowLockMode.NoKeyUpdate` for a row that is changed next, `RowLockMode.Update` (the former default) for one that is
+  deleted or whose key changes. `LockRowsAsync(ids, mode, ct)` is new.
+- **The EF Core lock helpers accept SQLite** (`Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0151). Inside an EF Core
+  transaction on SQLite they hold through the transaction's write lock: `LockRowAsync` still answers whether a visible
+  row has the key, the advisory locks return and `TryAdvisoryLockAsync` answers `true`. Outside a transaction they are
+  refused, and every provider other than PostgreSQL and SQLite still is.
 - **BREAKING: an enum column of a `[SqlRecord]` is stored by its name** (`Elarion.Sql`, ADR-0144, spec 0017). The
   generated mapper writes the enum's first declared name for its value and reads any declared name; a `[Flags]` enum
   stays a number. An enum in a hand-written statement binds the same way. Migration: an application whose enum

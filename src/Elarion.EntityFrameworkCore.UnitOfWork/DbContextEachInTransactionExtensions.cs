@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Pipeline;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;

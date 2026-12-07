@@ -1,6 +1,7 @@
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Sql;
 using Npgsql;
 using Testcontainers.PostgreSql;
@@ -9,7 +10,9 @@ namespace Elarion.Benchmarks.SqlMapping;
 
 // The key statements of spec 0010 against the hand-written statement each replaces, on real PostgreSQL
 // (Testcontainers; requires a Docker-compatible runtime). The gate (ADR-0058, plan 0010): the generated call
-// allocates no more than the hand-written one on the same session surface, and is within noise in time.
+// allocates no more than the hand-written one on the same session surface, and is within noise in time. The locked
+// find of spec 0024 runs on a second connection in a transaction held for the whole run, so the lock is re-taken on a
+// row of its own that the transaction already holds, and the other categories run outside it.
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*SqlKeyStatement*"
 [MemoryDiagnoser]
@@ -20,8 +23,12 @@ public class PostgreSqlSqlKeyStatementBenchmarks {
     private PostgreSqlContainer _container = null!;
     private NpgsqlConnection _connection = null!;
     private ISqlSession _db = null!;
+    private NpgsqlConnection _lockingConnection = null!;
+    private NpgsqlTransaction _lockingTransaction = null!;
+    private ISqlSession _locking = null!;
     private Guid _id;
     private Guid _missingId;
+    private Guid _lockedId;
     private BenchKeyRow _handWrittenRow = null!;
     private BenchKeyRow _generatedRow = null!;
     private int _quantity;
@@ -51,10 +58,19 @@ public class PostgreSqlSqlKeyStatementBenchmarks {
         _generatedRow = _db.InsertAsync(new BenchKeyRow { Id = _id, Name = "row", Quantity = 1 }).GetAwaiter()
             .GetResult();
         _handWrittenRow = _generatedRow;
+
+        _lockedId = Guid.CreateVersion7();
+        _db.InsertAsync(new BenchKeyRow { Id = _lockedId, Name = "locked", Quantity = 1 }).GetAwaiter().GetResult();
+        _lockingConnection = new NpgsqlConnection(_container.GetConnectionString());
+        _lockingConnection.Open();
+        _lockingTransaction = _lockingConnection.BeginTransaction();
+        _locking = _lockingConnection.AsSqlSession(_lockingTransaction);
     }
 
     [GlobalCleanup]
     public void Cleanup() {
+        _lockingTransaction.Dispose();
+        _lockingConnection.Dispose();
         _connection.Dispose();
         _container.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
@@ -69,6 +85,19 @@ public class PostgreSqlSqlKeyStatementBenchmarks {
     [BenchmarkCategory("Find")]
     public async Task<BenchKeyRow?> FindByKey() {
         return await _db.FindAsync(BenchKeyRow.ByKey(_id));
+    }
+
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("FindLocked")]
+    public async Task<BenchKeyRow?> FindLockedHandWritten() {
+        return await _locking.QueryFirstOrDefaultAsync<BenchKeyRow>(
+            $"{BenchKeyRow.Select} WHERE id = {_lockedId} FOR NO KEY UPDATE");
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("FindLocked")]
+    public async Task<BenchKeyRow?> FindLockedByKey() {
+        return await _locking.FindAsync(BenchKeyRow.ByKey(_lockedId), RowLockMode.NoKeyUpdate);
     }
 
     [Benchmark(Baseline = true)]

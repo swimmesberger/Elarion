@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Coordination;
 
 namespace Elarion.Sql;
 
@@ -71,6 +72,58 @@ public static class SqlKeyStatements {
         where TKey : struct {
         ArgumentNullException.ThrowIfNull(session);
         var (found, row) = await FindCoreAsync<T, TKey>(session, key, commandText, cancellationToken)
+            .ConfigureAwait(false);
+        if (!found) return NotFound();
+
+        return T.HasVersion(row!, expectedVersion) ? Result<T>.Success(row!) : Conflict();
+    }
+
+    /// <summary>
+    /// Loads the row with <paramref name="key"/> and holds it with <paramref name="mode"/> until the session's
+    /// transaction ends, or answers <see langword="null"/> when no row has it (ADR-0151).
+    /// </summary>
+    /// <param name="session">The session; it must have a transaction.</param>
+    /// <param name="key">The key of the row.</param>
+    /// <param name="mode">The row lock strength.</param>
+    /// <param name="commandText">The find by key; PostgreSQL gets the mode's clause appended.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<T?> FindLockedAsync<T, TKey>(
+        ISqlSession session, TKey key, RowLockMode mode, string commandText, CancellationToken cancellationToken)
+        where T : class, ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        var lockedText = LockedFind<T>.Text(session, mode, commandText);
+        var (found, row) = await FindCoreAsync<T, TKey>(session, key, lockedText, cancellationToken)
+            .ConfigureAwait(false);
+        return found ? row : null;
+    }
+
+    /// <summary>The <see cref="FindLockedAsync{T, TKey}"/> of a record that is a struct.</summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<T?> FindValueLockedAsync<T, TKey>(
+        ISqlSession session, TKey key, RowLockMode mode, string commandText, CancellationToken cancellationToken)
+        where T : struct, ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        var lockedText = LockedFind<T>.Text(session, mode, commandText);
+        var (found, row) = await FindCoreAsync<T, TKey>(session, key, lockedText, cancellationToken)
+            .ConfigureAwait(false);
+        return found ? row : null;
+    }
+
+    /// <summary>
+    /// Loads the row with <paramref name="key"/>, holds it with <paramref name="mode"/> until the session's
+    /// transaction ends, and compares its version with <paramref name="expectedVersion"/>: the row, a conflict error
+    /// when its version differs, a not-found error when no row has the key. A row of another version stays locked
+    /// until the transaction ends.
+    /// </summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<Result<T>> FindLockedAsync<T, TKey, TVersion>(
+        ISqlSession session, TKey key, TVersion expectedVersion, RowLockMode mode, string commandText,
+        CancellationToken cancellationToken)
+        where T : ISqlVersionedRecord<T, TKey, TVersion>
+        where TKey : struct {
+        var lockedText = LockedFind<T>.Text(session, mode, commandText);
+        var (found, row) = await FindCoreAsync<T, TKey>(session, key, lockedText, cancellationToken)
             .ConfigureAwait(false);
         if (!found) return NotFound();
 
@@ -435,6 +488,22 @@ public static class SqlKeyStatements {
         }
 
         return builder.Append(suffix).ToString();
+    }
+
+    /// <summary>
+    /// The find by key of one record with a row lock clause, composed once per record and mode: the record's find by key
+    /// is one constant, so the cache needs no key but the record type.
+    /// </summary>
+    private static class LockedFind<T> {
+        private static readonly string?[] Texts = new string?[4];
+
+        public static string Text(ISqlSession session, RowLockMode mode, string commandText) {
+            var clause = SqlSessionLocking.Clause(mode);
+            if (SqlSessionLocking.EnsureLockable(session) == SqlLockDialect.Sqlite) return commandText;
+
+            // Two threads composing the same text at once store equal strings; the race is harmless.
+            return Texts[(int)mode] ??= commandText + clause;
+        }
     }
 
     private static void BindAssignments<T, TKey>(DbCommand command, IReadOnlyList<SqlAssignment<T>> assignments)

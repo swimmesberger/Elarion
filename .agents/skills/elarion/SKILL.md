@@ -429,7 +429,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `IEntityTypeConfiguration<T>` marked `[EntityConfiguration]` with `[GenerateDbSets]` on the
   DbContext. Commands already run in a framework transaction — don't open your own. When a rule needs a lock,
   use `db.LockRowAsync<TEntity>(id, RowLockMode…)` or `db.AdvisoryLockAsync(scope, key)` inside that transaction,
-  never hand-written `FOR UPDATE`/`pg_advisory_xact_lock` SQL (one key scheme, `elarion.` scopes reserved).
+  never hand-written `FOR UPDATE`/`pg_advisory_xact_lock` SQL (one key scheme, `elarion.` scopes reserved). Always
+  write the mode (`NoKeyUpdate` before changing the row, `Update` before deleting it); the locks work on PostgreSQL
+  and SQLite.
   Don't catch `DbUpdateConcurrencyException`, a serialization failure, a deadlock or a lock timeout, and write no
   translator for them: the framework answers a command that lost to a concurrent one with a `Conflict` coded
   `concurrency.conflict` (reload first), `concurrency.contended` or `concurrency.locked` (send again), already in
@@ -461,7 +463,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `concurrency.conflict` or not-found as it is) and `db.UpdateAsync(Order.ByKey(id), Order.Set.Status(s))` replace
   the statements. Carry the version a screen showed in the command and pass it to `FindAsync(key, version, ct)`. A
   record without a version has `OverwriteAsync`/`UpsertAsync`, not `UpdateAsync(row)`. Other predicates, joins and
-  set-based updates stay interpolated SQL.
+  set-based updates stay interpolated SQL. To hold a row while changing it, find it with a mode,
+  `db.FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate, ct)`; for a key no row holds, `db.AdvisoryLockAsync(scope,
+  key, ct)` — never `FOR UPDATE` written into a statement.
 - **The migration script is the schema's truth; the snapshot follows it.** The host calls
   `if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;` before `Build()`. A schema
   change is `dotnet run -- migration add <Name>`, the SQL, then `dotnet run -- db snapshot`, and the script and
@@ -471,6 +475,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   (an enum, a converter, `[SqlJson]` for `jsonb`) or its name. An `ELSQL021`–`ELSQL026` error is drift: fix the
   record or write a script, never suppress it. `ELSQL027` means the snapshot is stale: run `db snapshot`. CI runs
   `db status` against the migrated database.
+- **Test what concurrent commands get.** Reference `Elarion.Testing` in the test project and, against a real
+  database, `await ConcurrentCalls.SendAsync(host.Services, command, count: 8)`; assert that one result succeeds and
+  the others are `concurrency.conflict`. A test that sends one request at a time proves nothing about races.
 - **References between records stay in the database.** Modules share one schema, so data owned by one module (notes,
   files) keeps a real foreign key to another module's record and is removed by `ON DELETE CASCADE`. For data attached to
   several kinds of records, use an exclusive arc (one nullable FK per kind plus `CHECK (num_nonnulls(...) = 1)`) or a

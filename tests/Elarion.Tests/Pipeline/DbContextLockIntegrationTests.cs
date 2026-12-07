@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Elarion.Abstractions.Coordination;
 using Elarion.EntityFrameworkCore.UnitOfWork;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -182,7 +183,7 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
         await using var contender = fixture.CreateContext();
         await using var contending = await contender.Database.BeginTransactionAsync(Ct);
         var contenderPid = await BackendPidAsync(contender);
-        var locking = contender.LockRowsAsync<WidgetRow, string>([high, middle, low, high], ct: Ct);
+        var locking = contender.LockRowsAsync<WidgetRow, string>([high, middle, low, high], RowLockMode.Update, Ct);
         await WaitUntilWaitingAsync(contenderPid);
 
         (await IsRowLockedAsync(low)).Should().BeTrue();
@@ -278,7 +279,7 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
         var row = async () => await context.LockRowAsync<WidgetRow>("any", RowLockMode.Update, Ct);
         var advisory = async () => await context.AdvisoryLockAsync("billing-account", "1", Ct);
 
-        var rows = async () => await context.LockRowsAsync<WidgetRow, string>([], ct: Ct);
+        var rows = async () => await context.LockRowsAsync<WidgetRow, string>([], RowLockMode.Update, Ct);
         var advisories = async () => await context.AdvisoryLockAllAsync("billing-account", [], Ct);
 
         await row.Should().ThrowAsync<InvalidOperationException>().WithMessage("*needs a transaction*");

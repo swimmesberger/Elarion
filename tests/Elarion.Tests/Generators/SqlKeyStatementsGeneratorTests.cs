@@ -239,6 +239,9 @@ public sealed class SqlKeyStatementsGeneratorTests {
                         Event inserted = await sql.InsertAsync(new Event { Name = "e" }, ct);
                         Elarion.Abstractions.Result<Event> overwrittenEvent = await sql.OverwriteAsync(inserted, ct);
                         Widget widget = await sql.InsertAsync(new Widget { Id = id, Name = "w" }, ct);
+                        Order? held = await sql.FindAsync(Order.ByKey(id), Elarion.Abstractions.Coordination.RowLockMode.NoKeyUpdate, ct);
+                        Elarion.Abstractions.Result<Order> heldAtVersion = await sql.FindAsync(Order.ByKey(id), 3, Elarion.Abstractions.Coordination.RowLockMode.Update, ct);
+                        Country? heldCountry = await sql.FindAsync(Country.ByKey("AT"), Elarion.Abstractions.Coordination.RowLockMode.Share);
                     }
                 }
             }
@@ -246,6 +249,40 @@ public sealed class SqlKeyStatementsGeneratorTests {
 
         CompileErrors(Records, usage).Should().BeEmpty();
         CompileErrors(XminRecord, usage: null, NpgsqlAssemblyAttribute).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void StructRecord_FindsAndLocksByKey() {
+        const string source =
+            """
+            #nullable enable
+            namespace Sample.Domain {
+                using Elarion.Sql;
+
+                [SqlRecord("points")]
+                public partial record struct Point {
+                    [SqlKey] public System.Guid Id { get; init; }
+                    public int X { get; init; }
+                }
+            }
+            """;
+        const string usage =
+            """
+            #nullable enable
+            namespace Sample.App {
+                using Elarion.Sql;
+                using Sample.Domain;
+
+                public static class Calls {
+                    public static async System.Threading.Tasks.Task Run(ISqlSession sql, System.Guid id, System.Threading.CancellationToken ct) {
+                        Point? found = await sql.FindAsync(Point.ByKey(id), ct);
+                        Point? held = await sql.FindAsync(Point.ByKey(id), Elarion.Abstractions.Coordination.RowLockMode.NoKeyUpdate, ct);
+                    }
+                }
+            }
+            """;
+
+        CompileErrors(source, usage).Should().BeEmpty();
     }
 
     [Theory]
@@ -271,6 +308,7 @@ public sealed class SqlKeyStatementsGeneratorTests {
     [InlineData("await sql.UpdateAsync(country, Country.Set.Name(\"x\"));")]
     [InlineData("await sql.DeleteAsync(country, ct);")]
     [InlineData("await sql.FindAsync(Country.ByKey(\"AT\"), 3, ct);")]
+    [InlineData("await sql.FindAsync(Country.ByKey(\"AT\"), 3, Elarion.Abstractions.Coordination.RowLockMode.Update, ct);")]
     public void CheckedStatementForARecordWithoutAVersion_DoesNotBuild(string call) {
         AssertCallDoesNotBuild(call);
     }

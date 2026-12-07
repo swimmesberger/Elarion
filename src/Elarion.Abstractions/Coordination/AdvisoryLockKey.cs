@@ -17,8 +17,9 @@ namespace Elarion.Abstractions.Coordination;
 /// <see cref="ReservedScopePrefix"/>.
 /// </para>
 /// <para>
-/// A host on the EF-free SQL tier builds the same text with <see cref="Text"/> and runs
-/// <c>SELECT pg_advisory_xact_lock(hashtextextended($1, 0))</c> itself.
+/// The SQL session's <c>AdvisoryLockAsync</c> (<c>Elarion.Sql</c>) locks the same key as the EF Core context's;
+/// code outside both builds the text with <see cref="Text"/> and runs
+/// <c>SELECT pg_advisory_xact_lock(hashtextextended($1, 0))</c>.
 /// </para>
 /// </remarks>
 public static class AdvisoryLockKey {

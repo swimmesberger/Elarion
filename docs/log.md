@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **Update**: locks on the SQL session and on SQLite, and the concurrent test call: [ADR-0151](decisions/0151-locks-on-the-sql-session-and-on-sqlite.md) accepted and built with [spec 0024](../specs/0024-session-locks.md); steps 4 and 6 of [Concurrency control](concurrency.md) marked built and its question on the EF Core helpers and SQLite decided; [The SQL tier as the main path](sql-tier.md) points to the built locks
 * **Update**: [ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md) gains stage two of decision 11: Elarion's generator writes the JSON metadata of a module's contract types, ELRPC016 checks only what it cannot describe; next-gen row H marked built, the spike's findings in plan 0022
 * **Added**: [ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md), JSON metadata found and checked per module: a module's JSON contexts are found by the membership rule, the `GetJsonTypeInfoResolver()` hook goes, `ELRPC016` is an error with a code fix; next-gen row D marks decision 11's stage one built
 * **Creation**: [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md) — [Transaction] replaces [TransactionIsolation], every command's transaction has a five-second lock timeout by default, and a transaction aborted by a serialization failure or a deadlock runs again (three runs); [Concurrency control](concurrency.md) marks step 3 built and answers two open questions; the [glossary](../GLOSSARY.md) gained *repeated run* and *lock timeout*.

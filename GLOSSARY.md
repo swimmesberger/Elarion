@@ -485,6 +485,24 @@ How long a statement of a command's transaction waits for a lock before the comm
 five seconds by default, set by the host and by `[Transaction(LockTimeout = …)]` (ADR-0147).
 _Avoid_: statement timeout (that bounds a statement's whole run), command timeout
 
+**Row lock**:
+A lock on one row, held until the current transaction ends, with a `RowLockMode` that is always written: on the
+SQL session a mode of the find by key, on an EF Core context `LockRowAsync`. On SQLite it is the transaction's write
+lock (ADR-0087, ADR-0151).
+_Avoid_: pessimistic lock, select for update, row latch
+
+**Advisory lock**:
+A transaction-scoped lock on a `(scope, key)` pair rather than a row, for what no row holds yet; one key scheme
+(`AdvisoryLockKey`) for the framework and applications, on the session and on an EF Core context alike. On SQLite it
+is the transaction's write lock (ADR-0087, ADR-0151).
+_Avoid_: named lock, mutex, distributed lock (it ends with the transaction and spans one database)
+
+**Concurrent test call**:
+`ConcurrentCalls` in `Elarion.Testing`: sends a command, or runs any call, many times at once, each copy in its own
+scope and released together, and returns every result in order, so a test states what concurrent writers get in
+one assertion (ADR-0151).
+_Avoid_: load test, stress test, parallel test helper
+
 **Staged upload**:
 A blob written in parts through the protocol-neutral staged-upload seam and temporary (pending) until the
 caller's transaction commits it.

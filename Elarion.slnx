@@ -81,6 +81,7 @@
     <Project Path="src/Elarion.Generators.CodeFixes/Elarion.Generators.CodeFixes.csproj"/>
     <Project Path="src/Elarion.JsonRpc/Elarion.JsonRpc.csproj"/>
     <Project Path="src/Elarion.Validation/Elarion.Validation.csproj"/>
+    <Project Path="src/Elarion.Testing/Elarion.Testing.csproj"/>
     <Project Path="src/Elarion.Typst/Elarion.Typst.csproj"/>
     <Project Path="src/Elarion.CalDav/Elarion.CalDav.csproj"/>
     <Project Path="src/Elarion.CardDav/Elarion.CardDav.csproj"/>

@@ -19,12 +19,15 @@ public sealed class PostgreSqlKeyStatementsFixture : IAsyncLifetime {
 
     public NpgsqlDataSource DataSource => _dataSource ?? throw new InvalidOperationException("Fixture unavailable.");
 
+    public string ConnectionString { get; private set; } = "";
+
     public async ValueTask InitializeAsync() {
         try {
             var container = await TestContainerLifecycle.Shared.StartAsync(() =>
                 new PostgreSqlBuilder("postgres:17-alpine").Build());
             _container = container;
-            _dataSource = NpgsqlDataSource.Create(container.GetConnectionString());
+            ConnectionString = container.GetConnectionString();
+            _dataSource = NpgsqlDataSource.Create(ConnectionString);
 
             await using var command = _dataSource.CreateCommand(
                 """
@@ -59,6 +62,11 @@ public sealed class PostgreSqlKeyStatementsFixture : IAsyncLifetime {
                 CREATE TABLE key_documents (
                     id uuid PRIMARY KEY,
                     title text NOT NULL
+                );
+
+                CREATE TABLE key_counters (
+                    name text PRIMARY KEY,
+                    value int NOT NULL
                 );
                 """);
             await command.ExecuteNonQueryAsync();
