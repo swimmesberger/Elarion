@@ -232,6 +232,14 @@ ahead for one parent, and one query per level ahead for a whole set. A handler t
 lines is the first case, a list is the second. The documentation says so, with a measurement of the tier's own
 for a page of parents, which his does not have.
 
+Built as proposed (2026-12-07,
+[ADR-0157](decisions/0157-rows-and-children-are-loaded-by-keys.md), [spec 0030](../specs/0030-sql-related-rows.md)):
+a child declares its parent's key column with `[SqlForeignKey(typeof(Order))]`, and
+`db.FindChildrenAsync(OrderLine.ForeignKeys.Order, orders)` loads the children of a set of parents in one statement
+and groups them by parent. The same statement gives every keyed record rows by keys (`FindManyAsync`) and the
+locking of several rows in key order. The measurement for a page of parents against JSON aggregation is not
+written yet; the benchmark compares the calls with the statements a handler writes by hand.
+
 ### 2.6 There is no workflow
 
 The [migration plan](capabilities/migrations.mdx) itself holds up against the
@@ -460,7 +468,7 @@ until the unit of work has a time of its own (2.2).
 | 3 | The snapshot, the drift check, records from the schema, the commands and the baseline script (2.3, 2.6); built ([spec 0023](../specs/0023-sql-schema-workflow.md), [spec 0012](../specs/0012-baseline-scripts.md)) | The hub the later steps read, the workflow a new developer meets first (write the script, migrate, use the property), and the way an EF application leaves its migrations |
 | 4 | Test support and required data as a plan step (2.6); built ([spec 0027](../specs/0027-sql-test-support.md)) | Four frameworks ship the fixture; six of the nine surveyed applications wrote their own |
 | 5 | Archive tables (2.9); built ([spec 0028](../specs/0028-sql-archive-tables.md)) | Small once keys and the drift check exist; it removes a predicate from every query of an application that deletes softly |
-| 6 | Related rows, children by keys first (2.5) | The default of Rails and Laravel; five of the eight EF applications load related rows |
+| 6 | Related rows, children by keys first (2.5); built ([spec 0030](../specs/0030-sql-related-rows.md)) | The default of Rails and Laravel; five of the eight EF applications load related rows |
 | 7 | A store per tenant (2.8) | The catalog, provisioning and the plan per store; what the author wants the framework to be good at |
 | 8 | Pagination on the session (2.2) | What an application with lists needs to leave EF |
 | 9 | Described queries and `SqlOrderBy` (2.3, 2.7) | PostgreSQL first; fixed-text statements only |
@@ -638,8 +646,12 @@ flag (2.9).
   keeps values out of logged parameters, as jOOQ 3.21 does for redacted columns, concerns every statement and
   comes with its own decision when an application needs it.
 - **A key type that foreign keys share.** jOOQ can type `order_id` on a child record by the key of `Order`, so
-  that one record's key cannot be passed for another's. It needs foreign keys in the snapshot and meets the
-  strongly typed id of 2.4. Not proposed until both exist.
+  that one record's key cannot be passed for another's. Decided in
+  [ADR-0157](decisions/0157-rows-and-children-are-loaded-by-keys.md): a `[SqlForeignKey]` property must have the
+  type and storage of the parent's key, so the application's strongly typed id of 2.4 (`OrderId`, a converted type)
+  is the shared type, and the compiler keeps the keys apart. The generator generates no key types, and the check
+  needs no foreign keys in the snapshot: the attribute declares the reference, and the snapshot compares the two
+  columns' types.
 - **How far SQLite goes.** No tool read holds a parity rule: each documents at the feature what one database
   lacks. The proposal follows that. Key statements, the drift check, generated records and the test fixture work
   on both. On SQLite `[SqlVersion]` needs a column, no trigger applies the updated time (2.2), a schema change

@@ -383,6 +383,90 @@ public static class SqlKeyStatements {
         }
     }
 
+    /// <summary>
+    /// Loads the rows whose key columns hold one of <paramref name="keys"/>, ordered by the statement's <c>ORDER BY</c>
+    /// list; a key no row has is left out, a key given twice yields its row once. No key, no statement (ADR-0157).
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="keys">The keys.</param>
+    /// <param name="statement">The record's rows-by-keys statement, or a foreign key's children-by-keys statement.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<List<T>> FindManyAsync<T, TKey>(
+        ISqlSession session, IEnumerable<TKey> keys, SqlKeysStatement<TKey> statement,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(keys);
+        ArgumentNullException.ThrowIfNull(statement);
+        var set = keys as TKey[] ?? [.. keys];
+        if (set.Length == 0) return [];
+
+        return await FindManyCoreAsync<T, TKey>(session, set, statement, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Loads the rows whose key columns hold one of <paramref name="keys"/> and holds them with <paramref name="mode"/>
+    /// until the session's transaction ends, taking them in ascending key order, so that two commands that lock
+    /// overlapping sets never wait for each other (ADR-0157, closing ADR-0151's several rows). Refused outside a
+    /// transaction, also for no key; on SQLite the transaction's write lock holds the rows.
+    /// </summary>
+    /// <param name="session">The session; it must have a transaction.</param>
+    /// <param name="keys">The keys.</param>
+    /// <param name="mode">The row lock strength.</param>
+    /// <param name="statement">The record's rows-by-keys statement.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<List<T>> FindManyLockedAsync<T, TKey>(
+        ISqlSession session, IEnumerable<TKey> keys, RowLockMode mode, SqlKeysStatement<TKey> statement,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(keys);
+        ArgumentNullException.ThrowIfNull(statement);
+        // Checked up front, so that an empty set outside a transaction fails like a full one instead of passing.
+        SqlSessionLocking.Clause(mode);
+        SqlSessionLocking.EnsureLockable(session);
+        var set = keys as TKey[] ?? [.. keys];
+        if (set.Length == 0) return [];
+
+        return await FindManyCoreAsync<T, TKey>(session, set, statement, mode, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async ValueTask<List<T>> FindManyCoreAsync<T, TKey>(
+        ISqlSession session, TKey[] keys, SqlKeysStatement<TKey> statement, RowLockMode? mode,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T>
+        where TKey : struct {
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            // PostgreSQL takes one array per key column, so the text is one and its plan is cached; elsewhere the keys
+            // expand into an IN list. A row lock appends the mode's clause on PostgreSQL only; on SQLite the
+            // transaction's write lock holds every row (ADR-0151). The text is chosen before the command is created, so
+            // the command listeners see it.
+            var arrays = SqlProviderDetection.IsNpgsql(connection);
+            var commandText = arrays
+                ? mode is { } lockMode ? statement.LockedArrayCommandText(lockMode) : statement.ArrayCommandText
+                : statement.ListCommandText(keys.Length);
+            var command = CreateCommand(connection, session, commandText);
+            await using (command.ConfigureAwait(false)) {
+                if (arrays) statement.BindArrays(command, keys);
+                else statement.BindList(command, keys);
+
+                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                    .ConfigureAwait(false);
+                await using (reader.ConfigureAwait(false)) {
+                    return await T.SqlMapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
     internal static AppError NotFound() {
         return AppError.NotFound(NotFoundMessage);
     }

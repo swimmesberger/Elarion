@@ -188,6 +188,10 @@ await scope.SendAsync(new ListOrders.Query());
 host.Statements.Repeated().Should().BeEmpty("the orders and their lines load in two statements");
 ```
 
+The fix for a reported query per row is usually [children by keys](/docs/capabilities/sql-mapping#children-by-keys):
+one statement for the children of every parent. On PostgreSQL it has one text whatever the number of parents, so a
+loop that still calls it per parent is reported too.
+
 The tier's statements are parameterised, so equal text means equal statement. Statements an EF Core context sends
 are not seen. Another tool can listen too: `SqlCommandListeners.Add(listener)` in `Elarion.Sql` tells an
 `ISqlCommandListener` about every command the tier creates, at the cost of one field read while none listens.

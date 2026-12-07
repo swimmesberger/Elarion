@@ -953,8 +953,9 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 | `Omit` | `string[]?` | `null` | Columns a record from the schema leaves out, by column name. |
 
 With a schema snapshot in the project every record whose table is in it is checked against it at build time
-(`ELSQL021`–`ELSQL026`), and the archive table of a record with [`[SqlArchive]`](#sqlarchive) against its live
-table (`ELSQL032`–`ELSQL034`).
+(`ELSQL021`–`ELSQL026`), the archive table of a record with [`[SqlArchive]`](#sqlarchive) against its live
+table (`ELSQL032`–`ELSQL034`), and a [`[SqlForeignKey]`](#sqlforeignkey) column against its parent's key column
+(`ELSQL036`).
 
 ### `[SqlColumn]`
 
@@ -979,7 +980,17 @@ table (`ELSQL032`–`ELSQL034`).
 ### `[SqlKey]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** property
-- **Triggers:** marks the key of a `[SqlRecord]` (ADR-0137); several marked properties form one composite key in declaration order. The record gains `ByKey(…)`, the `{Type}SqlKey` struct, `Set.*` assignments and the key statements (`FindAsync`, `UpdateAsync`, `DeleteAsync`, and `OverwriteAsync`/`UpsertAsync` for a record without a version) as extension methods on `ISqlSession`. A key property is not nullable, `[SqlJson]`, an array, `[SqlEmbedded]` or `[SqlIgnore]` (`ELSQL013`); an enum or a converted type (a strongly typed id) is a key like any column. See [Rows by key](/docs/capabilities/sql-mapping#rows-by-key).
+- **Triggers:** marks the key of a `[SqlRecord]` (ADR-0137); several marked properties form one composite key in declaration order. The record gains `ByKey(…)`, the `{Type}SqlKey` struct, `Set.*` assignments and the key statements (`FindAsync`, `FindManyAsync`, `UpdateAsync`, `DeleteAsync`, and `OverwriteAsync`/`UpsertAsync` for a record without a version) as extension methods on `ISqlSession`, and `ByKeys(…)` when the key is one column (ADR-0157). A key property is not nullable, `[SqlJson]`, an array, `[SqlEmbedded]` or `[SqlIgnore]` (`ELSQL013`); an enum or a converted type (a strongly typed id) is a key like any column. See [Rows by key](/docs/capabilities/sql-mapping#rows-by-key) and [Rows by keys](/docs/capabilities/sql-mapping#rows-by-keys).
+
+### `[SqlForeignKey]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** declares that a property of a `[SqlRecord]` holds the key of a parent record (ADR-0157). The record gains a nested `ForeignKeys` class with one `SqlForeignKey<TChild, TParent, TParentKey>` per foreign key, which `db.FindChildrenAsync(foreignKey, parents)` uses to load the children of a set of parents in one statement and to group them by parent, and whose `Group(rows)` groups rows of a hand-written statement. The parent is a `[SqlRecord]` with `[SqlKey]` in the same project; the property has the type and storage of the parent's key property (nullable allowed); a composite parent key is several properties with one `Name`, in the order of the parent's key. Anything else is `ELSQL035`; with a schema snapshot, a column whose type differs from the parent's key column is `ELSQL036`. No navigation property, no lazy loading. See [Children by keys](/docs/capabilities/sql-mapping#children-by-keys).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `parent` | `Type` (ctor) | — | The parent record. |
+| `Name` | `string?` (init) | `null` | The foreign key's name, a member name; `null` for the parent's type name. Several properties with one name form a composite foreign key; two foreign keys to one parent need two names. |
 
 ### `[SqlVersion]`
 

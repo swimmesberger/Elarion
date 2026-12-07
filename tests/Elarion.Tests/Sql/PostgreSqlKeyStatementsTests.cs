@@ -68,6 +68,30 @@ public sealed class PostgreSqlKeyStatementsFixture : IAsyncLifetime {
                     name text PRIMARY KEY,
                     value int NOT NULL
                 );
+
+                CREATE TABLE key_line_notes (
+                    id uuid PRIMARY KEY,
+                    order_id uuid NOT NULL,
+                    line int NOT NULL,
+                    text text NOT NULL
+                );
+
+                CREATE TABLE key_categories (
+                    id uuid PRIMARY KEY,
+                    parent_id uuid NULL REFERENCES key_categories (id),
+                    name text NOT NULL
+                );
+
+                CREATE TABLE key_tickets (
+                    id uuid PRIMARY KEY,
+                    title text NOT NULL
+                );
+
+                CREATE TABLE key_ticket_comments (
+                    id uuid PRIMARY KEY,
+                    ticket_id uuid NOT NULL REFERENCES key_tickets (id),
+                    body text NOT NULL
+                );
                 """);
             await command.ExecuteNonQueryAsync();
 

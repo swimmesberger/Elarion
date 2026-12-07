@@ -73,6 +73,22 @@ minor releases may include breaking changes.
   stamp, its own table, a negative retention), and, with a current schema snapshot, an archive table the snapshot
   lacks, one that does not match its live table, and a live column the record does not map, which archiving would
   lose.
+- **Rows and children by keys on the SQL tier** (`Elarion.Sql`, ADR-0157, spec 0030). Every keyed `[SqlRecord]` gets
+  `db.FindManyAsync(Order.ByKeys(ids), ct)`, one statement that returns the rows of a set of keys in key order
+  (`ByKeys` for a key of one column; a composite key builds its keys with `ByKey`), and
+  `db.FindManyAsync(keys, RowLockMode.NoKeyUpdate, ct)`, which locks them in key order, so the SQL session locks
+  several rows as `LockRowsAsync` does on a context. `[SqlForeignKey(typeof(Order))]` on a child's property declares
+  the column that holds its parent's key; the generator writes `OrderLine.ForeignKeys.Order`, and
+  `db.FindChildrenAsync(OrderLine.ForeignKeys.Order, orders, ct)` loads the children of a set of parents in one
+  statement and returns them grouped (`children.Of(order)`); `Group(rows)` groups rows of a hand-written statement.
+  On PostgreSQL the statement binds one array per key column, so its text is the same for every number of keys; on
+  SQLite the keys expand into an `IN` list. No navigation property, no lazy loading. See
+  [Related rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#related-rows).
+- **`ELSQL035`–`ELSQL036`** (`Elarion.Sql`, Error): a `[SqlForeignKey]` that cannot be resolved (a parent that is not
+  a keyed record of the project, a property whose type or storage differs from the parent's key, a count of
+  properties that does not match it, a JSON, array or unmapped property, an invalid name), and, with a current schema
+  snapshot, a foreign-key column whose type differs from the parent's key column. `ByKeys` and `ForeignKeys` are
+  reserved member names of every `[SqlRecord]` (`ELSQL011`).
 - **UI packages: `@swimmesberger/elarion-ui-headless` and `@swimmesberger/elarion-ui`** (npm, ADR-0112, ADR-0148,
   spec 0021). The headless package binds a generated client once (`defineElarionClient`) and holds the state of
   lists (offset, keyset or no paging; the method's sort keys, levels, presets and size limits), commands (decisions,

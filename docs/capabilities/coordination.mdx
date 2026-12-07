@@ -539,15 +539,18 @@ A command that changes several records — a bulk edit, a merge — locks all of
 overlapping locks in different orders can each wait for the other, a deadlock PostgreSQL breaks by failing one of them
 (the framework runs the failed command again, and answers `concurrency.contended` when every run lost, see
 [concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures)).
-`AdvisoryLockAllAsync` (on the session and on a context) and `LockRowsAsync` (on a context) take a set and lock each
-member once, in one stable order, so every command that locks several members of the same set waits instead of
-deadlocking:
+`AdvisoryLockAllAsync` (on the session and on a context), `FindManyAsync` with a mode (on the session) and
+`LockRowsAsync` (on a context) take a set and lock each member once, in one stable order, so every command that locks
+several members of the same set waits instead of deadlocking:
 
 ```csharp
-// Rows: ascending key order (strings ordinally). The result holds the keys found and locked.
-var locked = await db.LockRowsAsync<Invoice, Guid>(command.Ids, RowLockMode.NoKeyUpdate, ct);
-if (locked.Count != command.Ids.Distinct().Count())
+// Rows on the SQL session: one statement, ascending key order, the rows found and held.
+List<Invoice> invoices = await sql.FindManyAsync(Invoice.ByKeys(command.Ids), RowLockMode.NoKeyUpdate, ct);
+if (invoices.Count != command.Ids.Distinct().Count())
     return AppError.NotFound("Some invoices do not exist.");
+
+// Rows on an EF Core context: ascending key order (strings ordinally). The result holds the keys found and locked.
+var locked = await db.LockRowsAsync<Invoice, Guid>(command.Ids, RowLockMode.NoKeyUpdate, ct);
 
 // Advisory keys of one scope: ordinal order of the key.
 await sql.AdvisoryLockAllAsync("invoice-family", familyIds.Select(id => id.ToString()), ct);
@@ -555,11 +558,14 @@ await sql.AdvisoryLockAllAsync("invoice-family", familyIds.Select(id => id.ToStr
 
 The order only protects callers that use it: lock every set of several rows of an entity, or several keys of a scope,
 through these methods rather than one at a time in the order a request lists them. A command that needs locks of
-several entities or scopes takes them in one fixed order of entities and scopes, the same in every command. Each member
-costs one statement (two for a row: the lookup through the entity's set, then the lock); `LockRowsAsync` applies
-`RowLockOptions` to every row, and orders keys with `Comparer<TKey>.Default`, so a strongly typed key implements
-`IComparable<TKey>`. The SQL session locks several rows by key once it reads rows by several keys; until then, lock
-them one by one in ascending key order, or take an advisory lock on what they share.
+several entities or scopes takes them in one fixed order of entities and scopes, the same in every command.
+
+On the SQL session the rows are [rows by keys](/docs/capabilities/sql-mapping#rows-by-keys): one statement with
+`ORDER BY` the key and the mode's clause, which PostgreSQL locks in the order it returns the rows; on SQLite the
+transaction's write lock holds them all. The order is the database's order of the key type (for `uuid`, its bytes).
+On a context each row costs two statements (the lookup through the entity's set, then the lock); `LockRowsAsync`
+applies `RowLockOptions` to every row, and orders keys with `Comparer<TKey>.Default`, so a strongly typed key
+implements `IComparable<TKey>`. The two orders can differ, so lock one set through one tier.
 
 ### A command that names what excludes it
 

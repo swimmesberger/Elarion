@@ -34,3 +34,5 @@
  ELSQL032 | Elarion.Sql | Error    | The archive table of a record with [SqlArchive] is not in the schema snapshot
  ELSQL033 | Elarion.Sql | Error    | The archive table does not match its live table in the schema snapshot
  ELSQL034 | Elarion.Sql | Error    | A record with [SqlArchive] does not map a column of its table, which archiving would lose
+ ELSQL035 | Elarion.Sql | Error    | [SqlForeignKey] references no keyed record of the project, or its columns do not match the parent's key
+ ELSQL036 | Elarion.Sql | Error    | A foreign-key column's type differs from the parent's key column in the schema snapshot

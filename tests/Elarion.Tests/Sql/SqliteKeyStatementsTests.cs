@@ -54,6 +54,30 @@ public sealed class SqliteKeyStatementsTests : SqlKeyStatementsTests, IDisposabl
                 name TEXT PRIMARY KEY,
                 value INTEGER NOT NULL
             );
+
+            CREATE TABLE key_line_notes (
+                id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL,
+                line INTEGER NOT NULL,
+                text TEXT NOT NULL
+            );
+
+            CREATE TABLE key_categories (
+                id TEXT PRIMARY KEY,
+                parent_id TEXT NULL REFERENCES key_categories (id),
+                name TEXT NOT NULL
+            );
+
+            CREATE TABLE key_tickets (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL
+            );
+
+            CREATE TABLE key_ticket_comments (
+                id TEXT PRIMARY KEY,
+                ticket_id TEXT NOT NULL REFERENCES key_tickets (id),
+                body TEXT NOT NULL
+            );
             """;
         command.ExecuteNonQuery();
     }

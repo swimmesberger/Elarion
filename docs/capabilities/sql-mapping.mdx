@@ -22,10 +22,10 @@ included), generated mappers, ~120–160 ms start to first response — is
 
 The core property: **if it builds, it maps**. A `[SqlRecord]` type gets an explicit generated mapper;
 a type without one has no mapper to call. There is no reflection twin to fall back to — an unmapped
-type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL020`, `ELSQL031`), never a
-runtime surprise. With a [schema snapshot](#the-schema-snapshot-in-the-build) in the project, so is a record that
-does not match its table, or an archive table that does not match its live table (`ELSQL021`–`ELSQL026`,
-`ELSQL032`–`ELSQL034`).
+type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL020`, `ELSQL031`,
+`ELSQL035`), never a runtime surprise. With a [schema snapshot](#the-schema-snapshot-in-the-build) in the project, so
+is a record that does not match its table, an archive table that does not match its live table, or a foreign key
+that does not match the key it references (`ELSQL021`–`ELSQL026`, `ELSQL032`–`ELSQL034`, `ELSQL036`).
 
 ## Quick start
 
@@ -94,7 +94,9 @@ Per `[SqlRecord]` type, a sealed `partial` `{Type}SqlMapper` **and** a self-mapp
 | `Order.Table`, `Order.Select` | **row** | Typed trusted `SqlStatement` fragments (`Verbatim`) — splice them into interpolations with no `:raw`; forgetting the marker is impossible. |
 | `Order.ByKey(…)`, `Order.Set.*`, `OrderSqlKey` | **row** (with `[SqlKey]`) | The key factory, one typed assignment per assignable column, and the key struct the key statements take — see [Rows by key](#rows-by-key). |
 | `FindByKey`, `DeleteByKey`, `UpdateByKeyAndVersion`, `OverwriteByKey`, `Upsert`, … | mapper (with `[SqlKey]`) | The key statements' text: the only generated statements with a predicate, and that predicate is the key, with the version. |
-| `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | `{Type}SqlKeyStatements` (with `[SqlKey]`) | Typed extension methods on `ISqlSession`; which exist depends on the record, so a call the record cannot make does not build. |
+| `FindAsync`, `FindManyAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | `{Type}SqlKeyStatements` (with `[SqlKey]`) | Typed extension methods on `ISqlSession`; which exist depends on the record, so a call the record cannot make does not build. |
+| `Order.ByKeys(…)`, `FindByKeys` | row, mapper (with `[SqlKey]`) | The keys of a set, for a key of one column, and the text of [rows by keys](#rows-by-keys). |
+| `OrderLine.ForeignKeys.Order` | **row** (with `[SqlForeignKey]`) | The foreign key that loads and groups the [children by keys](#children-by-keys). |
 
 One generated `AddElarionSqlMappers()` per assembly registers every mapper as an `ISqlRowMapper<T>`
 singleton — a mapper is still a *value you pass around* (the explicit-mapper overloads remain for
@@ -531,7 +533,98 @@ The find refuses to run without a transaction and on another database. The modes
 (`db.AdvisoryLockAsync(scope, key)`) and what a lock means on SQLite are on the
 [Coordination](/docs/capabilities/coordination#row-and-advisory-locks) page.
 
-The generated members reserve two more names on every record, `ByKey` and `Set` (`ELSQL011`).
+The generated members reserve four more names on every record, `ByKey`, `ByKeys`, `Set` and `ForeignKeys`
+(`ELSQL011`).
+
+## Related rows
+
+The tier maps rows and no relationships: a record holds the columns of its table, never the rows of another. A
+handler that needs an order with its lines, or a page of orders with theirs, loads the parents, then **the children
+by the parents' keys** in one statement, and reads them grouped by parent — the default of Rails `includes`, Laravel
+`with` and Django `prefetch_related`
+([ADR-0157](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0157-rows-and-children-are-loaded-by-keys.md)).
+No navigation property, no lazy loading, no join is generated.
+
+### Rows by keys
+
+Every keyed record loads several rows by their keys in one statement:
+
+```csharp
+List<Order> orders = await db.FindManyAsync(Order.ByKeys(command.Ids), ct);
+List<OrderLine> lines = await db.FindManyAsync([OrderLine.ByKey(orderId, 1), OrderLine.ByKey(orderId, 2)], ct);
+```
+
+The rows come in ascending key order. A key no row has is left out, a key given twice yields its row once, and no key
+sends no statement. `Order.ByKeys(ids)` exists for a key of one column; a composite key builds its keys with
+`ByKey`. On PostgreSQL the statement binds one array per key column, `WHERE id = ANY(@id)` or, for a composite key,
+`WHERE (order_id, line) IN (SELECT * FROM unnest(@order_id, @line))`, so its text is the same for every number of keys
+and its plan is cached. On SQLite the keys expand into an `IN` list of parameters, at most 32,766 per statement;
+the set is not split.
+
+With a `RowLockMode` the rows are held until the transaction ends, taken in key order so that two commands that lock
+overlapping sets wait instead of deadlocking (see
+[Several rows or keys](/docs/capabilities/coordination#several-rows-or-keys)):
+
+```csharp
+List<Invoice> invoices = await db.FindManyAsync(Invoice.ByKeys(command.Ids), RowLockMode.NoKeyUpdate, ct);
+```
+
+### Children by keys
+
+A child record declares the column that holds its parent's key:
+
+```csharp
+[SqlRecord("order_lines")]
+public sealed partial record OrderLine {
+    [SqlKey, SqlForeignKey(typeof(Order))] public required Guid OrderId { get; init; }
+    [SqlKey] public required int Line { get; init; }
+    public required string Sku { get; init; }
+}
+```
+
+The generator writes `OrderLine.ForeignKeys.Order`: the statement that loads the lines of a set of orders, and how a
+line names its order. A handler loads and groups with it:
+
+```csharp
+List<Order> orders = await db.QueryAsync<Order>($"{Order.Select} WHERE customer_id = {customerId} ORDER BY created_at", ct);
+SqlChildren<Order, OrderSqlKey, OrderLine> lines = await db.FindChildrenAsync(OrderLine.ForeignKeys.Order, orders, ct);
+
+return orders.Select(order => new OrderView(order, lines.Of(order))).ToList();
+```
+
+`lines.Of(order)` is the order's lines in the child's key order, empty when it has none; enumerating `lines` yields
+every line. `FindChildrenAsync` also takes the parents' keys (`Order.ByKeys(ids)`) when the parents are not loaded.
+The children of the children are a second call with the children as parents. A statement of your own that filters
+or orders the children differently groups its rows the same way:
+
+```csharp
+var open = await db.QueryAsync<OrderLine>(
+    $"{OrderLine.Select} WHERE order_id = ANY({SqlArray.Of(ids)}) AND quantity > 0 ORDER BY sku", ct);
+SqlChildren<Order, OrderSqlKey, OrderLine> byOrder = OrderLine.ForeignKeys.Order.Group(open);
+```
+
+| On the foreign key | Means |
+| --- | --- |
+| `[SqlForeignKey(typeof(Order))]` | The property holds the key of `Order`, a `[SqlRecord]` with `[SqlKey]` in the same project. The foreign key is named after the parent type: `ForeignKeys.Order`. |
+| `Name = "Customer"` | Names the foreign key, so a record with two foreign keys to one parent tells them apart: `ForeignKeys.Customer`. |
+| Several properties with one `Name` | A composite parent key, in the order of the parent's key properties. |
+| A nullable property | A child whose foreign key is null belongs to no parent and is in no group. |
+
+The property has the type of the parent's key and is stored the same way. A parent whose key is a strongly typed id
+(`OrderId`, a [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value)) makes its children's foreign
+key an `OrderId` too, so one record's key cannot be passed for another's. A record may reference itself (a category
+and its parent category). The database's own `REFERENCES` constraint is the migration's; the attribute neither needs
+nor creates one.
+
+`[SqlForeignKey]` that does not fit is the compile error `ELSQL035`: a property that is not a column of its own or is
+JSON or an array, a parent that is not a `[SqlRecord]` of this project or has no key, a count of properties that
+does not match the parent's key, a property whose type or storage differs from the parent's key, one name over two
+parents, or a name that is no member name. With a current [schema snapshot](#the-schema-snapshot-in-the-build), a
+foreign-key column whose type differs from the parent's key column is `ELSQL036`.
+
+**One statement or two.** A handler that shows one order with its lines can load both in one statement, a `json_agg`
+subquery into a [`[SqlJson]`](#json) `List<OrderLine>` property of a projection. For a page or a whole set of
+parents, one statement per level is the default: each row is sent once, and the children keep their own record.
 
 ## Archive tables
 
@@ -644,6 +737,7 @@ compile error at the property, or for an archive table at `[SqlArchive]`:
 | A record with [`[SqlArchive]`](#archive-tables): the archive table is not in the snapshot | `ELSQL032` |
 | The archive table lacks a column of the live table, has it with another type or nullability, has an identity or computed column, lacks `archived_at` (an instant, `NOT NULL`) or `archived_by` (text), has a column of its own that is `NOT NULL` without a default, has a primary or unique key, or is a view | `ELSQL033` |
 | The live table of a record with an archive has a column the record does not map, and so would lose it | `ELSQL034` |
+| A [foreign-key](#children-by-keys) column has another type than the parent's key column it references (on SQLite, another affinity) | `ELSQL036` |
 
 Types are compared by what the column holds: on PostgreSQL a `long` fits `bigint`, a `string` fits `text`,
 `varchar` and `citext`, a `[SqlJson]` value fits `jsonb`, `json` or `text`; on SQLite the declared type's affinity
@@ -868,10 +962,11 @@ host wires all of it (OTLP-gated) and its e2e test asserts the span nesting.
 No change tracking, no LINQ or query translation, no relationship/graph mapping, no query
 generation — SQL stays hand-written; the generated constants (columns and the clause-free
 `Insert`/`Select` statements) remove the boilerplate, not the SQL. The one predicate the generator writes is a
-record's key, with its version ([Rows by key](#rows-by-key)), and an archive's own time in its purge
-([Archive tables](#archive-tables)); a statement with any other predicate, a join, an ordering, a set-based update or
-a load of several rows by their keys stays hand-written. A set-based move into an archive takes the caller's
-predicate as written. No
+record's key, with its version ([Rows by key](#rows-by-key)), a set of keys or of a declared foreign key's values
+([Related rows](#related-rows)), and an archive's own time in its purge ([Archive tables](#archive-tables)); a
+statement with any other predicate, a join, another ordering or a set-based update stays hand-written. A set-based
+move into an archive takes the caller's predicate as written. No navigation property and no lazy loading: children
+are a second call and a grouping the handler reads. No
 query-builder DSL (rejected as LINQ-to-SQL-by-another-name, ADR-0058). The schema is checked, not generated
 from records: the [schema snapshot](#the-schema-snapshot-in-the-build) follows the migration scripts, never the
 other way round, and no migration is drafted from a record.

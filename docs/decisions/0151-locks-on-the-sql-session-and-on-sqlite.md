@@ -41,7 +41,9 @@ conflict" is one assertion. The framework had no test package.
 transaction ends, and, for a record with a version, `FindAsync(Order.ByKey(id), expectedVersion, mode, ct)`. They
 answer as the finds without a mode do. On PostgreSQL the find by key gets the mode's clause (`FOR NO KEY UPDATE`,
 …). `NOWAIT` and `SKIP LOCKED` are not offered: the lock timeout bounds a wait, the try-form of the advisory lock
-answers at once, and leased work rows take items from a queue. Several rows in key order come with rows by keys.
+answers at once, and leased work rows take items from a queue. Several rows in key order come with rows by keys
+(built by [ADR-0157](0157-rows-and-children-are-loaded-by-keys.md): `FindManyAsync(keys, mode)`, one statement in
+key order).
 
 **The mode is always written, on both tiers.** `RowLockMode` moves from `Elarion.EntityFrameworkCore.UnitOfWork` to
 `Elarion.Abstractions.Coordination`, beside `AdvisoryLockKey`. The EF Core helper loses its default of `Update`:

@@ -175,10 +175,12 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    // The static members the generated ISqlRecord<T> partial adds to the row type. ByKey and Set are added to
-    // a record with a key only, but are reserved on every record, so that adding a key never turns a member
-    // of the record into an error (ADR-0137).
-    private static readonly string[] ReservedMemberNames = ["SqlMapper", "Table", "Select", "ByKey", "Set"];
+    // The static members the generated ISqlRecord<T> partial adds to the row type. ByKey, ByKeys and Set are added to
+    // a record with a key only, and ForeignKeys to a record with a [SqlForeignKey], but all are reserved on every
+    // record, so that adding a key or a foreign key never turns a member of the record into an error (ADR-0137,
+    // ADR-0157).
+    private static readonly string[] ReservedMemberNames =
+        ["SqlMapper", "Table", "Select", "ByKey", "ByKeys", "Set", "ForeignKeys"];
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -228,6 +230,18 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
             if (model.EmitSelfMapping && model.ArchiveTable is not null) EmitArchive(spc, model);
         });
+
+        // The foreign keys (ADR-0157): resolved against every record of the project, because a parent's key may come
+        // from the snapshot, and only for the records that declare one, so the others stay cached on their own.
+        var foreignKeys = completed
+            .Where(static model => model is { EmitSelfMapping: true, ForeignKeys.Count: > 0 })
+            .Combine(completed.Collect())
+            .Combine(schema)
+            .Combine(provider)
+            .Select(static (pair, _) =>
+                ResolveForeignKeys(pair.Left.Left.Left!, pair.Left.Left.Right, pair.Left.Right, pair.Right))
+            .WithTrackingName("SqlForeignKeys");
+        context.RegisterSourceOutput(foreignKeys, static (spc, output) => EmitForeignKeys(spc, output));
 
         context.RegisterSourceOutput(schema, static (spc, input) => {
             foreach (var diagnostic in input.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
@@ -420,6 +434,10 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         public string? ArchiveTable { get; init; }
 
         public int ArchiveRetentionDays { get; init; }
+
+        // The properties marked [SqlForeignKey] (ADR-0157), resolved against their parents once every record is complete.
+        public EquatableArray<ForeignKeyDeclaration> ForeignKeys { get; init; } =
+            EquatableArray<ForeignKeyDeclaration>.Empty;
     }
 
     private static string TypeKeyword(INamedTypeSymbol type) {
@@ -554,7 +572,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             MemberNames = MemberNamesOf(type),
             Location = LocationInfo.From(type),
             ArchiveTable = archiveTable,
-            ArchiveRetentionDays = archiveRetentionDays
+            ArchiveRetentionDays = archiveRetentionDays,
+            ForeignKeys = ReadForeignKeys(type)
         };
 
         SqlRecordModel Invalid() {

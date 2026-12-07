@@ -234,7 +234,7 @@ A handler marks an order as shipped without loading it.
 ## Out of scope
 
 - A generated statement with any other predicate, a join or an ordering; these stay hand-written.
-- Loading several rows by their keys, and anything about related rows (gap 2.5 of the SQL tier page).
+- Loading several rows by their keys, and anything about related rows (gap 2.5 of the SQL tier page; built by [spec 0030](0030-sql-related-rows.md)).
 - Row locks on a find by key and advisory locks on the session. They are step 4 of
   [Concurrency control](../docs/concurrency.md) and get their own spec.
 - The answer to a serialization failure, a deadlock or a lock timeout, and the repeated run of an aborted

@@ -151,7 +151,7 @@ A handler loads an order by its key, decides and writes it back, while other com
 
 ## Out of scope
 
-- Locking several rows by their keys on the SQL session; it comes with rows by keys (gap 2.5 of the SQL tier page).
+- Locking several rows by their keys on the SQL session; it comes with rows by keys (gap 2.5 of the SQL tier page; built by [spec 0030](0030-sql-related-rows.md)).
 - `[Exclusive]`, the lock a command declares (step 5 of Concurrency control).
 - The default lock timeout, `[Transaction]` and the repeated run of an aborted transaction (step 3).
 - The build-time check that a lock is not taken in a handler without a transaction (section 4.9); at run time the

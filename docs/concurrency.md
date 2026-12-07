@@ -274,7 +274,9 @@ This step is built (2026-12-07): [spec 0024](../specs/0024-session-locks.md) and
 [ADR-0151](decisions/0151-locks-on-the-sql-session-and-on-sqlite.md); the published page is
 [Coordination](capabilities/coordination.mdx#row-and-advisory-locks). Built as proposed, with three details: a
 SQLite transaction the session began deferred (`ReadUncommitted`) refuses a lock, the database is recognised by its
-connection type and any other one is refused, and the several rows of the SQL tier still wait for rows by keys.
+connection type and any other one is refused, and the several rows of the SQL tier waited for rows by keys, which
+[ADR-0157](decisions/0157-rows-and-children-are-loaded-by-keys.md) built: `FindManyAsync(keys, mode)` locks them in
+one statement in key order.
 
 ### 4.7 A command may name what excludes it
 

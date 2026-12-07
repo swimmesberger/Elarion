@@ -449,6 +449,25 @@ The time and the caller of an archiving, written into `archived_at` and `archive
 `SqlArchiveStamp.Of`.
 _Avoid_: deletion timestamp, audit stamp, tombstone
 
+**Rows by keys**:
+The rows of a SQL record whose key is one of a set of keys, loaded in one statement in ascending key order with
+`FindManyAsync`; with a row lock mode, the same rows held in that order. A missing key is left out, no key sends no
+statement (ADR-0157).
+_Avoid_: batch find, bulk get, find all by ids, multi-get
+
+**Foreign key** (SQL tier):
+The column, or columns, of a child SQL record that hold the key of a parent record, declared with
+`[SqlForeignKey(typeof(Parent))]` and generated as `{Child}.ForeignKeys.{Name}`. It must store the parent key's
+type, and it loads and groups the children by keys; it is not a navigation, and the database's `REFERENCES`
+constraint is the migration's (ADR-0157).
+_Avoid_: relation, navigation, association, reference property
+
+**Children by keys**:
+The children of a set of parent rows, loaded in one statement by the parents' keys through a foreign key
+(`FindChildrenAsync`) and returned grouped by parent (`SqlChildren`, `Of(parent)`). The default of Rails
+`includes` and Django `prefetch_related`; never loaded lazily (ADR-0157).
+_Avoid_: eager loading, include, preload, lazy loading, join fetch
+
 **Row version**:
 The column of a SQL record, marked `[SqlVersion]`, that makes a lost update visible: a number the key statements
 increment, or a value the database maintains (`xmin` on PostgreSQL). Update and delete of a row compare it and

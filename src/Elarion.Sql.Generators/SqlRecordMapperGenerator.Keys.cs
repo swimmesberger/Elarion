@@ -99,6 +99,12 @@ public sealed partial class SqlRecordMapperGenerator {
         var deleteByKey = $"DELETE FROM {table} WHERE {shape.KeyPredicate}";
 
         Constant("The find by key (ADR-0137).", "FindByKey", $"{select} WHERE {shape.KeyPredicate}");
+        var (arrayText, listPrefix, listSuffix) =
+            KeysTexts(select, shape.Keys, string.Join(", ", shape.Keys.Select(static key => key.ColumnName)));
+        Constant("The rows by keys on PostgreSQL: one array parameter per key column, in key order (ADR-0157).",
+            "FindByKeys", arrayText);
+        Constant("The rows by keys elsewhere, up to the expanded list of keys.", "FindByKeysListPrefix", listPrefix);
+        Constant("The rows by keys elsewhere, after the expanded list of keys.", "FindByKeysListSuffix", listSuffix);
         Constant("Whether a row has the key: tells a changed row from a missing one, on the failure path only.",
             "ExistsByKey", $"SELECT 1 FROM {table} WHERE {shape.KeyPredicate}");
         Constant("The delete by key; compares no version.", "DeleteByKey", deleteByKey);
@@ -167,6 +173,20 @@ public sealed partial class SqlRecordMapperGenerator {
         EmitBindBody(builder, shape.Keys, provider, "key");
         builder.AppendLine("    }");
 
+        // The rows by keys (ADR-0157): a statement object the generated FindManyAsync passes to the shared helper.
+        builder.AppendLine($$"""
+
+                                 /// <summary>The rows-by-keys statement of <see cref="{{type}}"/> (ADR-0157), for <c>FindManyAsync</c>.</summary>
+                                 public static global::Elarion.Sql.SqlKeysStatement<{{shape.KeyTypeFqn}}> KeysStatement { get; } = new RowsByKeys();
+
+                                 private sealed class RowsByKeys : global::Elarion.Sql.SqlKeysStatement<{{shape.KeyTypeFqn}}> {
+                                     public RowsByKeys() : base(FindByKeys, FindByKeysListPrefix, FindByKeysListSuffix, {{shape.Keys.Count}}) {
+                                     }
+                             """);
+        EmitKeysBinders(builder, shape.KeyTypeFqn,
+            [.. shape.Keys.Select(static key => (key, key.PropertyName))], provider, "        ");
+        builder.AppendLine("    }");
+
         if (shape.Version is not null) {
             builder.AppendLine($$"""
 
@@ -217,6 +237,7 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// <summary>The key of the row with these values, for the key statements (<c>FindAsync</c>, <c>DeleteAsync</c>, <c>UpdateAsync</c>).</summary>
                                  public static {{shape.KeyTypeFqn}} ByKey({{parameters}}) => new({{arguments}});
 
+                                 {{(shape.Keys.Count == 1 ? ByKeysMember(shape) : "")}}
                                  static {{shape.KeyTypeFqn}} {{keyed}}.KeyOf({{self}} row) => new({{rowKey}});
 
                                  static void {{keyed}}.BindKey({{Command}} command, in {{shape.KeyTypeFqn}} key) =>
@@ -315,6 +336,8 @@ public sealed partial class SqlRecordMapperGenerator {
         var assignment = $"global::Elarion.Sql.SqlAssignment<{type}>";
         var assignments = $"global::System.Collections.Generic.IReadOnlyList<{assignment}>";
         const string mode = "global::Elarion.Abstractions.Coordination.RowLockMode";
+        var rows = $"global::System.Collections.Generic.List<{type}>";
+        var keys = $"global::System.Collections.Generic.IEnumerable<{key}>";
         string ValueTask(string t) => $"global::System.Threading.Tasks.ValueTask<{t}>";
 
         builder.AppendLine($$"""
@@ -342,6 +365,22 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// </summary>
                                  public static {{ValueTask("bool")}} DeleteAsync(this {{Session}} session, {{key}} key, {{Ct}} cancellationToken = default) =>
                                      {{helper}}.DeleteAsync<{{keyArgs}}>(session, key, {{mapperRef}}.DeleteByKey, cancellationToken);
+
+                                 /// <summary>
+                                 /// Loads the rows with <paramref name="keys"/> with one statement, in ascending key order; a key no row has is
+                                 /// left out, a key given twice yields its row once, and no key sends no statement (ADR-0157).
+                                 /// </summary>
+                                 public static {{ValueTask(rows)}} FindManyAsync(this {{Session}} session, {{keys}} keys, {{Ct}} cancellationToken = default) =>
+                                     {{helper}}.FindManyAsync<{{keyArgs}}>(session, keys, {{mapperRef}}.KeysStatement, cancellationToken);
+
+                                 /// <summary>
+                                 /// Loads the rows with <paramref name="keys"/> and holds them with <paramref name="mode"/> until the session's
+                                 /// transaction ends, taking them in ascending key order, so that two commands that lock overlapping sets never
+                                 /// wait for each other. Refused outside a transaction; on SQLite the transaction's write lock holds the rows
+                                 /// (ADR-0151, ADR-0157).
+                                 /// </summary>
+                                 public static {{ValueTask(rows)}} FindManyAsync(this {{Session}} session, {{keys}} keys, {{mode}} mode, {{Ct}} cancellationToken = default) =>
+                                     {{helper}}.FindManyLockedAsync<{{keyArgs}}>(session, keys, mode, {{mapperRef}}.KeysStatement, cancellationToken);
                              """);
 
         if (shape.Assignable.Count > 0)
@@ -444,6 +483,96 @@ public sealed partial class SqlRecordMapperGenerator {
                                  """);
 
         builder.AppendLine("}");
+    }
+
+    /// <summary>The key factory of a set of rows, for a record whose key is one column (ADR-0157).</summary>
+    private static string ByKeysMember(KeyShape shape) {
+        var key = shape.Keys[0];
+        return $$"""
+
+                     /// <summary>The keys of the rows with these values, for <c>FindManyAsync</c> and <c>FindChildrenAsync</c>.</summary>
+                     public static {{shape.KeyTypeFqn}}[] ByKeys(global::System.Collections.Generic.IEnumerable<{{key.PropertyTypeFqn}}> values) {
+                         global::System.ArgumentNullException.ThrowIfNull(values);
+                         return global::System.Linq.Enumerable.ToArray(global::System.Linq.Enumerable.Select(values, static value => new {{shape.KeyTypeFqn}}(value)));
+                     }
+
+                 """;
+    }
+
+    /// <summary>
+    /// The texts of a statement by a set of keys (ADR-0157): on PostgreSQL one array parameter per key column, named like
+    /// the column; elsewhere the text before and after an expanded list of keys. Ordered by <paramref name="orderBy"/>.
+    /// </summary>
+    private static (string Array, string ListPrefix, string ListSuffix) KeysTexts(
+        string select, IReadOnlyList<ColumnModel> columns, string? orderBy) {
+        var order = string.IsNullOrEmpty(orderBy) ? "" : " ORDER BY " + orderBy;
+        if (columns.Count == 1) {
+            var column = columns[0].ColumnName;
+            return ($"{select} WHERE {column} = ANY(@{column}){order}", $"{select} WHERE {column} IN (", ")" + order);
+        }
+
+        var names = string.Join(", ", columns.Select(static column => column.ColumnName));
+        var arrays = string.Join(", ", columns.Select(static column => "@" + column.ColumnName));
+        return ($"{select} WHERE ({names}) IN (SELECT * FROM unnest({arrays})){order}",
+            $"{select} WHERE ({names}) IN (VALUES ", ")" + order);
+    }
+
+    /// <summary>
+    /// The binders of a statement by a set of keys: <paramref name="columns"/> are the columns the statement compares,
+    /// each with the member of the key struct that holds its value, bound by the column's own conversion.
+    /// </summary>
+    private static void EmitKeysBinders(
+        StringBuilder builder, string keyTypeFqn, IReadOnlyList<(ColumnModel Column, string Member)> columns,
+        SqlProviderKind provider, string indent) {
+        builder.AppendLine();
+        builder.AppendLine($"{indent}public override void BindArrays({Command} command, global::System.ReadOnlySpan<{keyTypeFqn}> keys) {{");
+        for (var c = 0; c < columns.Count; c++) {
+            var (column, member) = columns[c];
+            builder.AppendLine($"{indent}    var values{c} = {NewArray(column.ReadTypeFqn, "keys.Length")};");
+            builder.AppendLine($"{indent}    for (var i = 0; i < keys.Length; i++) values{c}[i] = {ToProvider(column, "keys[i]." + member)};");
+            builder.AppendLine($"{indent}    var parameter{c} = command.CreateParameter();");
+            builder.AppendLine($"{indent}    parameter{c}.ParameterName = {SourceLiterals.String(column.ColumnName)};");
+            if (NpgsqlArrayParameterType(column, provider, "npgsql" + c) is { } assignment)
+                builder.AppendLine($"{indent}    if (parameter{c} is global::Npgsql.NpgsqlParameter npgsql{c}) {assignment}");
+            builder.AppendLine($"{indent}    parameter{c}.Value = values{c};");
+            builder.AppendLine($"{indent}    command.Parameters.Add(parameter{c});");
+        }
+
+        builder.AppendLine($"{indent}}}");
+        builder.AppendLine();
+        builder.AppendLine($"{indent}public override void BindList({Command} command, global::System.ReadOnlySpan<{keyTypeFqn}> keys) {{");
+        builder.AppendLine($"{indent}    for (var i = 0; i < keys.Length; i++) {{");
+        for (var c = 0; c < columns.Count; c++) {
+            var (column, member) = columns[c];
+            builder.AppendLine($"{indent}        var parameter{c} = command.CreateParameter();");
+            builder.AppendLine($"{indent}        parameter{c}.ParameterName = ListParameterName(i, {c});");
+            if (NpgsqlParameterType(column, provider, "npgsql" + c) is { } assignment)
+                builder.AppendLine($"{indent}        if (parameter{c} is global::Npgsql.NpgsqlParameter npgsql{c}) {assignment}");
+            builder.AppendLine($"{indent}        parameter{c}.Value = {ToProvider(column, "keys[i]." + member)};");
+            builder.AppendLine($"{indent}        command.Parameters.Add(parameter{c});");
+        }
+
+        builder.AppendLine($"{indent}    }}");
+        builder.AppendLine($"{indent}}}");
+    }
+
+    /// <summary><c>new T[length]</c>, also for an element type that is itself an array (<c>new byte[length][]</c>).</summary>
+    private static string NewArray(string elementTypeFqn, string length) {
+        return elementTypeFqn.EndsWith("[]", StringComparison.Ordinal)
+            ? $"new {elementTypeFqn.Substring(0, elementTypeFqn.Length - 2)}[{length}][]"
+            : $"new {elementTypeFqn}[{length}]";
+    }
+
+    /// <summary>The Npgsql type of an array parameter of a column's values: the column's own type, as an array.</summary>
+    private static string? NpgsqlArrayParameterType(ColumnModel column, SqlProviderKind provider, string parameter) {
+        if (provider != SqlProviderKind.Npgsql) return null;
+
+        if (column.DataTypeName is { } dataTypeName)
+            return $"{parameter}.DataTypeName = {SourceLiterals.String(dataTypeName + "[]")};";
+
+        return column.NpgsqlDbType is { } npgsqlDbType
+            ? $"{parameter}.NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.{npgsqlDbType};"
+            : null;
     }
 
     private static string ParameterName(string propertyName) {

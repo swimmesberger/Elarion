@@ -21,10 +21,10 @@ public sealed partial record KeyOrder {
     [SqlVersion] public int Version { get; init; }
 }
 
-/// <summary>A record whose key is two properties, without a version.</summary>
+/// <summary>A record whose key is two properties, without a version; a child of its order (spec 0030).</summary>
 [SqlRecord("key_order_lines")]
 public sealed partial record KeyOrderLine {
-    [SqlKey] public required Guid OrderId { get; init; }
+    [SqlKey] [SqlForeignKey(typeof(KeyOrder))] public required Guid OrderId { get; init; }
 
     [SqlKey] public required int Line { get; init; }
 
