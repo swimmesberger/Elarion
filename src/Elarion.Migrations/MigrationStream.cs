@@ -51,6 +51,27 @@ public sealed record MigrationStream {
     /// parts as a whole.
     /// </summary>
     public IReadOnlyList<MigrationStreamScope> Scopes { get; init; } = [];
+
+    /// <summary>
+    /// The set of steps the stream belongs to (ADR-0160): <see cref="MigrationStore.Tenant"/>, the default, runs on the
+    /// store the application's data lives in; <see cref="MigrationStore.Catalog"/> runs on the catalog, the store that
+    /// belongs to no tenant. On a host with one database both sets run there; on a store per tenant the catalog's set
+    /// runs on the catalog first, then the tenant's on every tenant store. The application's own stream is in the
+    /// tenant's set.
+    /// </summary>
+    public MigrationStore Store { get; init; } = MigrationStore.Tenant;
+}
+
+/// <summary>
+/// The two sets of steps of a migration plan (ADR-0160): which store a <see cref="MigrationStream"/> runs on when the host
+/// keeps a store per tenant. On a host with one database both run on it.
+/// </summary>
+public enum MigrationStore {
+    /// <summary>The store the application's data lives in: the one database, or every tenant's store.</summary>
+    Tenant,
+
+    /// <summary>The catalog, the store that belongs to no tenant.</summary>
+    Catalog
 }
 
 /// <summary>

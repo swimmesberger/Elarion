@@ -318,7 +318,11 @@ internal static class ElarionCommands {
 
         await using var scratch = await tools.CreateScratchDatabaseAsync(database, cancellationToken);
         await context.Output.WriteLineAsync($"Migrating {scratch.Name} with the migration plan…");
-        await using var provider = context.BuildProvider(scratch.Redirect);
+        // The whole plan on one database: a host with a store per tenant puts itself back on one (ADR-0160).
+        await using var provider = context.BuildProvider(services => {
+            scratch.Redirect(services);
+            OneDatabaseRegistration.ApplyAll(services);
+        });
         var runner = provider.GetRequiredService<IMigrationRunner>();
         var scratchTools = provider.GetRequiredService<IMigrationDatabaseTools>();
         var plan = runner.DescribePlan();

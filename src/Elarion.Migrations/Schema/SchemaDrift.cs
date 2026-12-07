@@ -22,9 +22,18 @@ public static class SchemaDrift {
         ArgumentNullException.ThrowIfNull(snapshot);
         var runner = services.GetRequiredService<IMigrationRunner>();
         var tools = services.GetRequiredService<IMigrationDatabaseTools>();
+        var plan = runner.DescribePlan();
         var live = await tools.DescribeAsync(
-            new SchemaDescribeOptions { ExcludedHistories = [.. runner.DescribePlan().Select(s => s.History)] },
+            new SchemaDescribeOptions { ExcludedHistories = [.. plan.Select(s => s.History)] },
             cancellationToken);
+
+        // On a store per tenant the configured database is the catalog, which holds the tables of the catalog's streams
+        // only; the snapshot describes both sets (ADR-0160).
+        if (runner is CatalogFirstMigrationRunner) {
+            var streams = plan.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+            snapshot = snapshot with { Tables = [.. snapshot.Tables.Where(t => streams.Contains(t.Stream))] };
+        }
+
         return Compare(snapshot, live);
     }
 

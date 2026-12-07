@@ -25,6 +25,7 @@ public class MigrationRunner : IMigrationRunner {
     private readonly IServiceProvider _services;
     private readonly IReadOnlyList<IMigrationStepSource> _sources;
     private readonly MigrationStreamSet _streams;
+    private readonly MigrationStore? _store;
 
     /// <summary>Creates a runner over the given database provider and options.</summary>
     /// <param name="database">The database-specific provider supplying locking, history SQL, and execution.</param>
@@ -39,14 +40,20 @@ public class MigrationRunner : IMigrationRunner {
     /// Migration streams beyond those carried by <paramref name="options"/> (the DI path adds the registered ones, which
     /// include the streams the generated bootstrapper registers for modules).
     /// </param>
+    /// <param name="store">
+    /// The one set of steps this runner runs (ADR-0160): the streams of <see cref="MigrationStore.Catalog"/> on a
+    /// catalog, those of <see cref="MigrationStore.Tenant"/> on a tenant's store. <see langword="null"/>, the default,
+    /// runs both on one database. Every stream still takes part in deciding which stream a step belongs to.
+    /// </param>
     /// <exception cref="InvalidOperationException">No step source and no stream is configured at all.</exception>
     /// <exception cref="MigrationException">A stream is malformed, named twice, or shares its history with another.</exception>
     public MigrationRunner(IMigrationDatabase database, MigrationOptions options, ILogger? logger = null,
         IServiceProvider? services = null, IEnumerable<IMigrationStepSource>? additionalSources = null,
-        IEnumerable<MigrationStream>? additionalStreams = null) {
+        IEnumerable<MigrationStream>? additionalStreams = null, MigrationStore? store = null) {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentNullException.ThrowIfNull(options);
         _database = database;
+        _store = store;
         _options = options;
         _logger = logger ?? NullLogger.Instance;
         _services = services ?? EmptyServiceProvider.Instance;
@@ -81,7 +88,7 @@ public class MigrationRunner : IMigrationRunner {
         // no stream runs ahead of a problem the operator has to see first. The histories are read after the lock is
         // held: an instance that waited behind another runner sees its records and no-ops.
         var runs = new List<(PlannedStream Stream, IMigrationHistory History, int NextRank, MigrationPlan Plan)>();
-        foreach (var stream in catalog.Streams) {
+        foreach (var stream in InSet(catalog)) {
             var history = session.GetHistory(stream.Definition.Location);
             await history.EnsureTableAsync(cancellationToken);
             var rows = await history.LoadAsync(cancellationToken);
@@ -126,7 +133,7 @@ public class MigrationRunner : IMigrationRunner {
 
         await using var session = await _database.ConnectAsync(true, cancellationToken);
         var runs = new List<(PlannedStream Stream, IMigrationHistory History, int NextRank)>();
-        foreach (var stream in catalog.Streams) {
+        foreach (var stream in InSet(catalog)) {
             var history = session.GetHistory(stream.Definition.Location);
             await history.EnsureTableAsync(cancellationToken);
             var rows = await history.LoadAsync(cancellationToken);
@@ -159,7 +166,7 @@ public class MigrationRunner : IMigrationRunner {
         await using var session = await _database.ConnectAsync(false, cancellationToken);
         var errors = new List<MigrationValidationError>(catalog.Errors);
         var pending = new List<MigrationStepInfo>();
-        foreach (var stream in catalog.Streams) {
+        foreach (var stream in InSet(catalog)) {
             var definition = stream.Definition;
             var rows = await LoadIfExistsAsync(session.GetHistory(definition.Location), cancellationToken);
             var plan = MigrationPlanner.Build(stream.Steps, rows);
@@ -191,7 +198,7 @@ public class MigrationRunner : IMigrationRunner {
 
         await using var session = await _database.ConnectAsync(false, cancellationToken);
         var pending = new List<MigrationStepInfo>();
-        foreach (var stream in catalog.Streams) {
+        foreach (var stream in InSet(catalog)) {
             var rows = await LoadIfExistsAsync(session.GetHistory(stream.Definition.Location), cancellationToken);
             pending.AddRange(MigrationPlanner.Build(stream.Steps, rows).Pending.Select(p => p.ToInfo()));
         }
@@ -207,7 +214,7 @@ public class MigrationRunner : IMigrationRunner {
             throw new MigrationException(
                 $"Baseline version '{version}' is malformed; expected numeric segments separated by '.' or '_'.");
 
-        var definition = _streams.Find(stream);
+        var definition = FindInSet(stream);
         await using var session = await _database.ConnectAsync(true, cancellationToken);
         var history = session.GetHistory(definition.Location);
         await history.EnsureTableAsync(cancellationToken);
@@ -242,7 +249,7 @@ public class MigrationRunner : IMigrationRunner {
             throw new MigrationException(
                 $"Version '{version}' is malformed; expected numeric segments separated by '.' or '_'.");
 
-        var definition = _streams.Find(stream);
+        var definition = FindInSet(stream);
         var steps = MigrationCatalog.Build(_sources, _streams, _services).Streams
             .First(s => s.Definition == definition).Steps;
 
@@ -278,10 +285,11 @@ public class MigrationRunner : IMigrationRunner {
     public IReadOnlyList<MigrationStreamInfo> DescribePlan() {
         var catalog = DiscoverOrThrow();
         return [
-            .. catalog.Streams.Select(stream => new MigrationStreamInfo {
+            .. InSet(catalog).Select(stream => new MigrationStreamInfo {
                 Name = stream.Definition.Name,
                 Schema = stream.Definition.Location.Schema,
                 History = stream.Definition.Location,
+                Store = stream.Definition.Store,
                 Steps = [
                     .. stream.Steps.Baselines
                         .Concat(stream.Steps.Versioned)
@@ -298,6 +306,28 @@ public class MigrationRunner : IMigrationRunner {
     /// to learn which stream created a table.
     /// </summary>
     internal Func<string?, CancellationToken, Task>? StreamCompleted { get; set; }
+
+    /// <summary>The set of steps this runner runs; <see langword="null"/> for both.</summary>
+    internal MigrationStore? Store => _store;
+
+    // The streams of the runner's set, in run order: every stream when it runs both.
+    private IEnumerable<PlannedStream> InSet(MigrationCatalog catalog) {
+        return _store is { } store ? catalog.Streams.Where(s => s.Definition.Store == store) : catalog.Streams;
+    }
+
+    private PlannedStreamDefinition FindInSet(string? name) {
+        var definition = _streams.Find(name);
+        if (_store is { } store && definition.Store != store)
+            throw new MigrationException(
+                $"{char.ToUpperInvariant(definition.DisplayName[0])}{definition.DisplayName[1..]} belongs to the "
+                + $"{Describe(definition.Store)}'s steps; this runner runs the {Describe(store)}'s.");
+
+        return definition;
+    }
+
+    private static string Describe(MigrationStore store) {
+        return store == MigrationStore.Catalog ? "catalog" : "tenant store";
+    }
 
     private static async Task<IReadOnlyList<AppliedMigrationRow>> LoadIfExistsAsync(IMigrationHistory history,
         CancellationToken cancellationToken) {

@@ -19,7 +19,10 @@ public static class MigrationServiceCollectionExtensions {
     /// migrations), into one version-ordered sequence per migration stream: the streams added through the options or
     /// registered as a service (<see cref="AddElarionMigrationStream"/>; the generated bootstrapper registers one per
     /// module that declares its schema) and the application's (ADR-0143). Applies pending migrations before the host
-    /// reports ready unless <see cref="MigrationOptions.ApplyOnStartup"/> is disabled.
+    /// reports ready unless <see cref="MigrationOptions.ApplyOnStartup"/> is disabled. On a host that keeps a store per
+    /// tenant (an <see cref="ITenantStoreMigrator"/> is registered) the configured database is the catalog: the runner
+    /// runs the catalog's steps there and then the tenant's on every tenant store (ADR-0160). Also registers the
+    /// <see cref="MigrationRunnerFactory"/>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">
@@ -42,21 +45,19 @@ public static class MigrationServiceCollectionExtensions {
         var options = new MigrationOptions();
         configure?.Invoke(options);
 
+        services.TryAddSingleton(provider => new MigrationRunnerFactory(options, provider));
         return services.AddElarionMigrationRunner(options, provider => {
             var logger = provider.GetService<ILogger<MigrationRunner>>();
-            var codeMigrations = provider.GetServices<ICodeMigration>().ToList();
-            var requiredData = provider.GetServices<IRequiredData>().ToList();
-            var sources = provider.GetServices<IMigrationStepSource>().ToList();
-            if (codeMigrations.Count > 0) sources.Add(new CodeMigrationStepSource(codeMigrations));
-            if (requiredData.Count > 0) sources.Add(new RequiredDataStepSource(requiredData));
+            var factory = provider.GetRequiredService<MigrationRunnerFactory>();
+            var database = provider.GetRequiredService<IMigrationDatabaseFactory>().Create(options, logger);
 
-            return new MigrationRunner(
-                provider.GetRequiredService<IMigrationDatabaseFactory>().Create(options, logger),
-                options,
-                logger,
-                provider,
-                sources,
-                provider.GetServices<MigrationStream>());
+            // A store per tenant (ADR-0160): the configured database is the catalog, and the tenant's steps run on every
+            // tenant store after the catalog's.
+            if (provider.GetService<ITenantStoreMigrator>() is { } tenants)
+                return new CatalogFirstMigrationRunner(
+                    (MigrationRunner)factory.Create(database, MigrationStore.Catalog), tenants);
+
+            return factory.Create(database);
         });
     }
 

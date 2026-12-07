@@ -133,6 +133,9 @@ public sealed record MigrationStreamInfo {
     /// <summary>Where the stream's history table lives.</summary>
     public required MigrationHistoryLocation History { get; init; }
 
+    /// <summary>The set of steps the stream belongs to (ADR-0160).</summary>
+    public MigrationStore Store { get; init; } = MigrationStore.Tenant;
+
     /// <summary>
     /// Every step of the stream, in the order of the plan: its baseline scripts, its versioned steps by version, then
     /// its repeatable scripts by name.

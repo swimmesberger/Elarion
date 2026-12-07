@@ -6,7 +6,8 @@ namespace Elarion.Migrations;
 internal sealed record PlannedStreamDefinition(
     string? Name,
     MigrationHistoryLocation Location,
-    IReadOnlyList<MigrationStreamScope> Scopes) {
+    IReadOnlyList<MigrationStreamScope> Scopes,
+    MigrationStore Store = MigrationStore.Tenant) {
     /// <summary>How logs and messages name the stream.</summary>
     public string DisplayName => Name is null ? "the application's stream" : $"stream '{Name}'";
 }
@@ -82,7 +83,8 @@ internal sealed class MigrationStreamSet {
                 new MigrationHistoryLocation {
                     Schema = stream.Schema, TableName = stream.HistoryTableName ?? historyTableName
                 },
-                stream.Scopes))
+                stream.Scopes,
+                stream.Store))
             .Append(application)
             .ToList();
         return new MigrationStreamSet(ordered);
