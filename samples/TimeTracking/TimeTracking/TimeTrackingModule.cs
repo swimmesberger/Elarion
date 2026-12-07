@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Modules;
 using Elarion.Sql;
@@ -63,9 +62,3 @@ internal sealed class RecordTime(ITimesheet timesheet) : IHandler<RecordTimeComm
         return await timesheet.RecordAsync(command.Person, command.Project, command.Hours, ct);
     }
 }
-
-// The contract types this assembly's operations take and return. The contract assembly holds no context: it bundles no
-// generator, so nothing would register one there (ADR-0149).
-[JsonSerializable(typeof(RecordTimeCommand))]
-[JsonSerializable(typeof(TimeEntry))]
-internal sealed partial class TimeTrackingJsonContext : JsonSerializerContext;

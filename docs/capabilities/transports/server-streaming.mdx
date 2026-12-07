@@ -97,7 +97,8 @@ public static partial class ReportsModule {
 
 The host still maps all module-owned routes through `MapElarionEndpoints`, and it calls
 `AddElarionHttpJson()` so minimal APIs use the same canonical, source-generated JSON resolver chain as
-the rest of Elarion. Register the item type in the module or host JSON context as usual.
+the rest of Elarion. The module's generated JSON metadata covers the item type, as it covers a handler's
+response.
 
 `ToStreamResult` starts the decorated handler only when ASP.NET executes the result:
 

@@ -45,7 +45,8 @@ public sealed class ClientDunningActorTests {
         services.AddSingleton<IActorSnapshotStore>(new InMemorySnapshotStore());
         services.AddSingleton<IActorStateReader, ActorStateReader>();
         services.AddElarionJson();
-        services.ConfigureElarionJson(options => options.TypeInfoResolvers.Add(InvoicingJsonContext.Default));
+        services.ConfigureElarionJson(
+            options => options.TypeInfoResolvers.Add(InvoicingModuleElarionJsonMetadata.Default));
 
         // The generated per-module registration: wires the actor system, the ClientDunningActor, and its
         // keyed InvoiceOverdue relay (+ the integration-subscription descriptor).

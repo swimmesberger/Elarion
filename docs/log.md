@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **Update**: [ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md) gains stage two of decision 11: Elarion's generator writes the JSON metadata of a module's contract types, ELRPC016 checks only what it cannot describe; next-gen row H marked built, the spike's findings in plan 0022
 * **Added**: [ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md), JSON metadata found and checked per module: a module's JSON contexts are found by the membership rule, the `GetJsonTypeInfoResolver()` hook goes, `ELRPC016` is an error with a code fix; next-gen row D marks decision 11's stage one built
 * **Creation**: [ADR-0147](decisions/0147-transaction-declaration-and-repeated-runs.md) — [Transaction] replaces [TransactionIsolation], every command's transaction has a five-second lock timeout by default, and a transaction aborted by a serialization failure or a deadlock runs again (three runs); [Concurrency control](concurrency.md) marks step 3 built and answers two open questions; the [glossary](../GLOSSARY.md) gained *repeated run* and *lock timeout*.
 * **Update**: slice G part 2 built — every remaining framework store (audit trail, settings, blobs, actor snapshots, role leases, app passwords, device identity, resource grants, Web Push, WebDAV) is written once against the SQL session; [ADR-0145](decisions/0145-framework-stores-are-written-once-against-the-sql-session.md) gains *Decided in part 2*, [Next generation](next-gen.md) marks slice G built

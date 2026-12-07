@@ -69,7 +69,7 @@ builder.Services.AddElarionCurrentUser(options => options.UserIdClaimType = "sub
 builder.Services.AddElarionAuthorization(grants => grants.GrantAll(DeviceKeyAuthenticationHandler.DeviceRole));
 
 // The generated bootstrapper: registers the Telemetry module's handlers as typed
-// IHandler<TRequest, Result<TResponse>> services and contributes the module's JSON context to the
+// IHandler<TRequest, Result<TResponse>> services and contributes the module's generated JSON metadata to the
 // canonical options (ADR-0023). Every handler gets the authorization decorator and the always-on
 // ObservabilityDecorator (ADR-0059: merged tracing + user-context enrichment — the Elarion.Handlers spans/metrics
 // below, near-zero cost with no listener); other gate decorators (validation, …) attach per attribute.

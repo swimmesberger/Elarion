@@ -162,7 +162,7 @@ curl localhost:5217/devices/edge-1
   `dotnet run -- db status` tells a database's state, and `dotnet run -- migration add <Name>` names the next
   script.
 - **`Program.cs`** — the slim builder plus `AddElarion(configuration)` (the generated bootstrapper:
-  module-gated handler registrations + JSON contexts), `AddElarionHttpJson()` (canonical JSON onto
+  module-gated handler registrations + generated JSON metadata), `AddElarionHttpJson()` (canonical JSON onto
   minimal-API binding, ProblemDetails included), `AddElarionSqlMappers()`, and — after the single
   `AddElarionPostgreSql(connectionString)` picks the provider and registers the SQL session, which is the unit of
   work — the neutral `AddElarionMigrations(…)` for schema-before-traffic. Each unary endpoint is one

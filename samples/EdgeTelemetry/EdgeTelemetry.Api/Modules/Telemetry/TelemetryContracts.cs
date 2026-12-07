@@ -1,6 +1,4 @@
 using System.Text.Json.Serialization;
-using EdgeTelemetry.Api.Modules.Telemetry.Events;
-using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Sql;
 
 namespace EdgeTelemetry.Api.Modules.Telemetry;
@@ -98,27 +96,3 @@ public sealed record ReadingInput {
 }
 
 public sealed record IngestResult(int Written);
-
-/// <summary>
-/// The module's source-generated JSON context — the bootstrapper collects it into the canonical
-/// options (ADR-0023), so minimal-API binding, the <c>Result&lt;T&gt;</c> error envelope, and the
-/// <c>[SqlJson]</c> column all read one configuration. Reflection stays off everywhere
-/// (<c>JsonSerializerIsReflectionEnabledByDefault=false</c>).
-/// </summary>
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
-[JsonSerializable(typeof(ReadingInput[]))]
-[JsonSerializable(typeof(ReadingRow))]
-[JsonSerializable(typeof(List<ReadingRow>))]
-[JsonSerializable(typeof(List<MetricBucket>))]
-[JsonSerializable(typeof(IngestResult))]
-[JsonSerializable(typeof(ImportReadingsSpreadsheet.Command), TypeInfoPropertyName = "ImportReadingsSpreadsheetCommand")]
-[JsonSerializable(typeof(DeviceRow))]
-[JsonSerializable(typeof(RegisterDevice.Command), TypeInfoPropertyName = "RegisterDeviceCommand")]
-[JsonSerializable(typeof(RenameDevice.Command), TypeInfoPropertyName = "RenameDeviceCommand")]
-[JsonSerializable(typeof(DeviceRegistered))]
-[JsonSerializable(typeof(GetDevice.Query), TypeInfoPropertyName = "GetDeviceQuery")]
-[JsonSerializable(typeof(GetLatestReading.Query), TypeInfoPropertyName = "GetLatestReadingQuery")]
-[JsonSerializable(typeof(GetMetricStats.Query), TypeInfoPropertyName = "GetMetricStatsQuery")]
-[JsonSerializable(typeof(GetReadingHistory.Query), TypeInfoPropertyName = "GetReadingHistoryQuery")]
-[JsonSerializable(typeof(IngestReadings.Command), TypeInfoPropertyName = "IngestReadingsCommand")]
-public sealed partial class TelemetryJsonContext : JsonSerializerContext;

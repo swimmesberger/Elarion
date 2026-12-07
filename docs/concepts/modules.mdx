@@ -40,9 +40,11 @@ public static partial class ClientsModule {
 }
 ```
 
-A `JsonSerializerContext` under the module's namespace (`ClientsJsonContext` beside the class above) is the
-module's: its generated registration contributes it to the canonical JSON options, so the module class names no
-context. See [serialization](/docs/capabilities/serialization#a-modules-json-contexts).
+The module needs no JSON code for its contract types: the generators write the metadata of its handlers' requests
+and responses, its events, its actors' state and its `[SqlJson]` properties into `ClientsModuleElarionJsonMetadata`.
+A `JsonSerializerContext` under the module's namespace, for a shape the generator does not describe, is the module's
+too. The generated registration contributes both to the canonical JSON options, so the module class names neither.
+See [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ## Generated default services
 
@@ -70,7 +72,7 @@ extra manifest metadata.
 | `AddModuleApi` | The module's generated [module API](/docs/concepts/cross-module-communication) facades. |
 | `AddActors` | The module's [actors](/docs/concepts/actors). |
 | `AddClientEvents` | The module's [client-event](/docs/capabilities/events/client-events) topics. |
-| `AddJsonTypeInfoResolver` | The `JsonSerializerContext` classes that belong to the module, each by its `.Default` instance, contributed through `ConfigureElarionJson` — see [serialization](/docs/capabilities/serialization#a-modules-json-contexts). |
+| `AddJsonTypeInfoResolver` | The `JsonSerializerContext` classes that belong to the module, then its generated `{ModuleClass}ElarionJsonMetadata`, each by its `.Default` instance, contributed through `ConfigureElarionJson` — see [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types). |
 
 The JSON hook is what makes module composition **self-contained**: registering a module brings its
 `System.Text.Json` metadata along, so a test host that cannot reference the host assembly's generated
@@ -126,7 +128,8 @@ public static partial class TimeTrackingModule;
 - The **contract assembly** holds the interfaces other modules inject and the request and response types of the
   module's operations, which the host names when it maps them. No generator runs there; the host's generators read
   the attribute from its metadata.
-- The **implementation assembly** declares the module and holds its handlers, services and JSON context.
+- The **implementation assembly** declares the module and holds its handlers and services; its generated JSON
+  metadata covers the contract types its handlers take and return.
 - A **module part** holds more of the module under a namespace of its own. Its generators register everything in it
   through a generated `{RootNamespace}.{Module}ModulePartElarionModuleServices`, which the host calls inside the
   module's switch, after the module's own registrations.

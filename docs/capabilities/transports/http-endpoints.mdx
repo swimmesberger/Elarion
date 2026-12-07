@@ -161,7 +161,7 @@ and the success value (`ElarionHttpResults` uses `TypedResults.Ok`) — through 
 your DTOs, so (de)serialization fails. Call `AddElarionHttpJson()` once to fix it:
 
 ```csharp
-builder.Services.AddElarion(builder.Configuration);   // contributes the module JSON contexts
+builder.Services.AddElarion(builder.Configuration);   // contributes the modules' JSON metadata
 builder.Services.AddElarionHttpJson();                // aligns ASP.NET's HTTP JSON options with the canonical config
 ```
 
@@ -277,10 +277,10 @@ keys — arrays of those. Anything else is a compile-time `ELHTTP005` diagnostic
 
 A request that fails to bind never reaches the handler: malformed or missing values produce the same RFC
 7807 `ValidationProblem` shape as handler-tier validation — status `400` with a field-keyed `errors` map —
-and a body with the wrong content type is rejected with `415`. The request DTO stays the host's
-responsibility to keep in a `JsonSerializerContext` (the same requirement as JSON-RPC, since
-reflection-based JSON is off by default); body binding reads the minimal-API `Http.Json` options, so
-`AddElarionHttpJson()` puts it on the canonical source-generated contexts.
+and a body with the wrong content type is rejected with `415`. The request DTO needs source-generated
+JSON metadata, as under JSON-RPC, since reflection-based JSON is off by default: the module's generated
+metadata covers it, or a module context for a shape the generator does not describe. Body binding reads
+the minimal-API `Http.Json` options, so `AddElarionHttpJson()` puts it on the canonical resolver chain.
 
 ### Customizing binding
 

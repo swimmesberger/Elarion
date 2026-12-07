@@ -83,10 +83,13 @@ jobs, and event consumers, and gate all of it per module (`Modules:{Name}:Enable
 "isn't found" at runtime, the cause is its namespace not being under a module, the module being
 disabled, or a build diagnostic you skipped — never a missing `AddScoped`.
 
-**JSON metadata comes from the module's context.** A `JsonSerializerContext` under the module's namespace is found and
-contributed by the module's registration; the module class names no resolver. List each handler's request and
-response type in it (`[JsonSerializable(typeof(GetClient.Query), TypeInfoPropertyName = "GetClientQuery")]`). A type
-you forget is build error `ELRPC016`, whose code fix adds the line or creates the context.
+**JSON metadata is generated per module.** Do not write a `JsonSerializerContext` for a module's contract types: the
+generators write the metadata of its handlers' requests and responses, stream items, events, actor state and
+`[SqlJson]` properties into `{ModuleClass}ElarionJsonMetadata`, and the module's registration contributes it. Records
+and classes over primitives, enums, collections and nested records are covered. Only a shape the generator does not
+describe (a struct, a generic object type, a field, extension data) needs a context under the module's namespace;
+build error `ELRPC016` names such a type and why, and its code fix adds the line or creates the context. A test or
+client that wants the module's wire format uses `{ModuleClass}ElarionJsonMetadata.Default` as its resolver.
 
 A `[Service]` that two modules share lives under no module (inside one it is module-internal,
 `ELMOD002`): it is a kernel service. Do not hand-register it; declare once per assembly
@@ -480,10 +483,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 - **Two event planes.** Same-transaction reaction → domain event (inline, a failure rolls the
   command back). After-commit side effect → integration event (outbox, retried, deduped). Pub/sub
   only — no request/reply over the bus.
-- **One canonical serializer.** JSON comes from source-generated contexts: a module's are found under its
-  namespace, anything else is composed via `ConfigureElarionJson`; never register a bare `JsonSerializerOptions` in DI. Reflection
-  serialization is off by default — a "type not supported" JSON error means a missing
-  `[JsonSerializable]` context entry, not a reason to enable reflection.
+- **One canonical serializer.** JSON comes from source-generated metadata: a module's is generated and its contexts are
+  found under its namespace, anything else is composed via `ConfigureElarionJson`; never register a bare `JsonSerializerOptions` in DI. Reflection
+  serialization is off by default — a "type not supported" JSON error means a type outside every module's contracts
+  that needs a `[JsonSerializable]` context entry, not a reason to enable reflection.
 - **Frontend calls the generated client.** `rpc-schema.json` (exported at build) →
   `@swimmesberger/elarion-jsonrpc-client-generator` → typed client with Zod validation. Don't
   hand-write fetch wrappers for RPC methods.

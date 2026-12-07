@@ -37,9 +37,9 @@ internal sealed class ElarionJsonSerialization : IElarionJsonSerialization {
             $"No JSON metadata for '{type}': it is in none of the resolvers composed into Elarion's canonical " +
             "JsonSerializerOptions, and the reflection fallback is off. Add the type to a source-generated " +
             "JsonSerializerContext and contribute that context with ConfigureElarionJson(o => " +
-            "o.TypeInfoResolvers.Add(MyJsonContext.Default)) — a module's context is contributed automatically by " +
-            "its generated ConfigureDefaultServices, so a container composed without that module's registration " +
-            "(or without AddElarion) never sees it.");
+            "o.TypeInfoResolvers.Add(MyJsonContext.Default)) — a module's generated metadata and its contexts are " +
+            "contributed automatically by its generated ConfigureDefaultServices, so a container composed without " +
+            "that module's registration (or without AddElarion) never sees them.");
     }
 
     private static JsonSerializerOptions Build(IEnumerable<ElarionJsonConfigurator> configurators) {

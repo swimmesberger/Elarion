@@ -36,8 +36,9 @@ public sealed class JsonContextCoverageAnalyzerTests {
         """
             [Handler("clients.get")]
             public sealed class GetClient : IHandler<GetClient.Query, Result<GetClient.Response>> {
-                public sealed record Query(int Id) : IQuery;
-                public sealed record Response(int Id, Address Address);
+                // A shape Elarion's generator does not describe, so the types are a context's to list.
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Query(int Id) : IQuery;
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Response(int Id, Address Address);
                 public sealed record Address(string City);
                 public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
             }
@@ -61,7 +62,8 @@ public sealed class JsonContextCoverageAnalyzerTests {
         reported.Select(d => d.GetMessage()).Should().Contain(m =>
                 m.Contains("'GetClient' has the request type 'GetClient.Query'")
                 && m.Contains("module 'Clients'")
-                && m.Contains("[JsonSerializable(typeof(GetClient.Query))]"))
+                && m.Contains("[JsonSerializable(typeof(GetClient.Query))]")
+                && m.Contains("does not describe ('GetClient.Query' has [JsonUnmappedMemberHandling])"))
             .And.Contain(m => m.Contains("response type 'GetClient.Response'"));
 
         // What the code fix needs: the type, the property name a nested type gets, and the context to add it to.
@@ -159,7 +161,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
                 [AppModule("Clients")]
                 public static class ClientsModule;
 
-                public sealed record Item(int Id);
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Item(int Id);
                 public sealed record Ping : IQuery;
 
                 [Handler("clients.items")]
@@ -235,7 +237,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
             [assembly: ModulePart("Clients")]
 
             namespace Clients.Export {
-                public sealed record Export(string Csv);
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Export(string Csv);
                 public sealed record ExportQuery(int Id) : IQuery;
 
                 [Handler("clients.export")]
@@ -262,6 +264,8 @@ public sealed class JsonContextCoverageAnalyzerTests {
             [assembly: Elarion.Abstractions.Modules.ModuleContracts("Clients")]
 
             namespace Clients.Contract {
+                [System.Text.Json.Serialization.JsonUnmappedMemberHandling(
+                    System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
                 public sealed record ClientRef(int Id) : Elarion.Abstractions.IQuery;
             }
             """,
@@ -294,6 +298,59 @@ public sealed class JsonContextCoverageAnalyzerTests {
 
         var reported = diagnostics.Should().ContainSingle(d => d.Id == "ELRPC016").Subject;
         reported.GetMessage().Should().Contain("request type 'ClientRef'");
+    }
+
+    [Fact]
+    public async Task ATypeTheGeneratorDescribes_NeedsNoContext() {
+        // Elarion's generator writes the metadata of these shapes into the module's registration (ADR-0149, stage two).
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+
+                public enum Tier { Free, Paid }
+
+                [Handler("clients.get")]
+                public sealed class GetClient : IHandler<GetClient.Query, Result<GetClient.Response>> {
+                    public sealed record Query : IQuery { public required int Id { get; init; } }
+                    public sealed record Response(int Id, string? Name, Tier Tier, IReadOnlyList<Line> Lines,
+                        Dictionary<string, decimal> Totals);
+                    public sealed record Line(string Sku, int? Count);
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """);
+
+        diagnostics.Should().NotContain(d => d.Id == "ELRPC016");
+    }
+
+    [Fact]
+    public async Task AnEventAndAnActorStateTheGeneratorCannotDescribe_AreReportedWhereTheyAreDeclared() {
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+
+                public readonly record struct ClientMoved(int Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+
+                public sealed class Standing {
+                    [JsonExtensionData] public Dictionary<string, object>? Rest { get; set; }
+                }
+
+                public sealed class StandingActor(Elarion.Actors.IActorState<Standing> state);
+            }
+            """);
+
+        var reported = diagnostics.Where(d => d.Id == "ELRPC016").ToList();
+        reported.Should().HaveCount(2);
+        reported.Should().Contain(d =>
+            d.GetMessage().Contains("'ClientMoved' has the event type 'ClientMoved'")
+            && d.GetMessage().Contains("'ClientMoved' is a struct"));
+        reported.Should().Contain(d =>
+            d.GetMessage().Contains("'StandingActor' has the actor state type 'Standing'")
+            && d.GetMessage().Contains("[JsonExtensionData]"));
     }
 
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(

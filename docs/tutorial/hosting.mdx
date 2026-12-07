@@ -161,7 +161,7 @@ builder.Services.AddElarionAuthorization(grants => grants.GrantAll("admin"));
 
 // Compose every module's services — handlers, services, validation metadata, scheduled jobs, and event
 // consumers — each gated by Modules:{Name}:Enabled. This also contributes every enabled module's
-// source-generated JSON context to the canonical serializer every subsystem reads.
+// source-generated JSON metadata to the canonical serializer every subsystem reads.
 builder.Services.AddElarion(builder.Configuration);
 
 // JSON-RPC: methods gated per module. Serialization comes from the canonical IElarionJsonSerialization

@@ -127,7 +127,7 @@ builder.Services.AddCors(o => o.AddPolicy(DevCorsPolicy, p =>
 
 // Compose every module's services — handlers, services, validators, scheduled jobs, and event
 // consumers — a module the host names switchable gated by Modules:{Name}:Enabled. This also contributes every enabled module's
-// source-generated JSON context to the canonical serializer options every subsystem reads.
+// generated JSON metadata to the canonical serializer options every subsystem reads.
 builder.Services.AddElarion(builder.Configuration);
 
 // Client-capability bootstrap (ADR-0030): a framework-shipped handler that returns module enablement, the

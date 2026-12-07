@@ -197,19 +197,103 @@ public sealed class ModuleDefaultServicesGeneratorTests {
             .Should().BeFalse();
     }
 
+    // A module whose contract types Elarion's generator describes: a request with a required member, a positional
+    // response reaching an enum, a list and a nullable value, an integration event, and an actor's state. Status has a
+    // shape the generator does not describe, so neither it nor its handler's request is written.
+    private const string Contracts =
+        """
+        namespace Sample.Modules {
+            [Elarion.Abstractions.Modules.AppModule("Billing")]
+            public static class BillingModule { }
+
+            public enum Tier { Free, Paid }
+
+            public sealed record GetInvoice : Elarion.Abstractions.IQuery {
+                public required System.Guid Id { get; init; }
+            }
+
+            public sealed record Invoice(System.Guid Id, Tier Tier, System.Collections.Generic.IReadOnlyList<Line> Lines);
+
+            public sealed record Line(string Sku, decimal? Amount);
+
+            public sealed record InvoiceSent(System.Guid Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+
+            public sealed record Standing(int Overdue) {
+                [System.Text.Json.Serialization.JsonInclude] public int Escalations { get; private set; }
+            }
+
+            public readonly record struct Status(int Code);
+
+            public sealed record GetStatus(string Key) : Elarion.Abstractions.IQuery;
+
+            [Elarion.Abstractions.Handler("invoices.get")]
+            public sealed class GetInvoiceHandler
+                : Elarion.Abstractions.IHandler<GetInvoice, Elarion.Abstractions.Result<Invoice>> {
+                public System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result<Invoice>> HandleAsync(
+                    GetInvoice request, System.Threading.CancellationToken ct) => default;
+            }
+
+            [Elarion.Abstractions.Handler("invoices.status")]
+            public sealed class GetStatusHandler
+                : Elarion.Abstractions.IHandler<GetStatus, Elarion.Abstractions.Result<Status>> {
+                public System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result<Status>> HandleAsync(
+                    GetStatus request, System.Threading.CancellationToken ct) => default;
+            }
+
+            public sealed class StandingActor(Elarion.Actors.IActorState<Standing> state);
+        }
+        """;
+
+    [Fact]
+    public void Metadata_DescribesTheModulesContractTypes_AndTheFillerContributesItAfterTheContexts() {
+        var source = Contracts + "\nnamespace Sample.Modules { " + Context("BillingJsonContext") + " }";
+        var result = Run(source);
+        var texts = result.GeneratedTrees.Select(tree => tree.GetText().ToString()).ToList();
+
+        var metadata = texts.Should().ContainSingle(text => text.Contains("class BillingModuleElarionJsonMetadata")).Subject;
+        metadata.Should().Contain(
+            "public sealed class BillingModuleElarionJsonMetadata : global::System.Text.Json.Serialization.JsonSerializerContext");
+        foreach (var type in new[] {
+                     "global::Sample.Modules.GetInvoice", "global::Sample.Modules.Invoice", "global::Sample.Modules.Line",
+                     "global::Sample.Modules.Tier", "global::Sample.Modules.InvoiceSent", "global::Sample.Modules.Standing",
+                     "global::System.Collections.Generic.IReadOnlyList<global::Sample.Modules.Line>", "decimal?",
+                 })
+            metadata.Should().Contain($"if (type == typeof({type}))");
+
+        // A root whose closure has a shape the generator does not describe is left out whole, its request is not.
+        metadata.Should().NotContain("typeof(global::Sample.Modules.Status)");
+        metadata.Should().Contain("if (type == typeof(global::Sample.Modules.GetStatus))");
+
+        // The required member is set in an object initializer, the init-only one through an UnsafeAccessor.
+        metadata.Should().Contain("static args => new global::Sample.Modules.GetInvoice(){ Id = (global::System.Guid)args[0] }");
+        metadata.Should().Contain("UnsafeAccessorKind.Method, Name = \"set_Id\")]");
+        metadata.Should().Contain("UnsafeAccessorKind.Method, Name = \"set_Escalations\")]");
+        metadata.Should().Contain("HasJsonInclude = true,");
+
+        var filler = texts.Single(text => text.Contains("ConfigureElarionJson"));
+        var context = filler.IndexOf("o.TypeInfoResolvers.Add(global::Sample.Modules.BillingJsonContext.Default);",
+            StringComparison.Ordinal);
+        var generated = filler.IndexOf(
+            "o.TypeInfoResolvers.Add(global::Sample.Modules.BillingModuleElarionJsonMetadata.Default);",
+            StringComparison.Ordinal);
+        context.Should().BeGreaterThan(0);
+        generated.Should().BeGreaterThan(context, "a hand-written context keeps the metadata its author wrote");
+    }
+
+    [Fact]
+    public void Metadata_AModuleWithOnlyGeneratedMetadata_StillGetsAFiller() {
+        var filler = GenerateFiller(Contracts);
+
+        filler.Should().Contain("o.TypeInfoResolvers.Add(global::Sample.Modules.BillingModuleElarionJsonMetadata.Default);");
+        filler.Should().NotContain("JsonContext.Default");
+    }
+
     [Theory]
     [InlineData("ModuleDefaultsModules")]
     [InlineData("ModuleDefaultsJsonFillers")]
+    [InlineData("ModuleDefaultsJsonMetadata")]
     public void Generator_ReusesOutputs_AfterIrrelevantEdit(string trackingName) {
-        var source =
-            $$"""
-              namespace Sample.Modules {
-                  [Elarion.Abstractions.Modules.AppModule("Billing")]
-                  public static class BillingModule { }
-
-                  {{Context("BillingJsonContext")}}
-              }
-              """;
+        var source = Contracts + "\nnamespace Sample.Modules { " + Context("BillingJsonContext") + " }";
 
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
             new ModuleDefaultServicesGenerator(), source, trackingName);

@@ -270,6 +270,16 @@ minor releases may include breaking changes.
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
+- **Generated JSON metadata for a module's contract types** (ADR-0149, spec 0022). The module defaults generator
+  writes `{ModuleClass}ElarionJsonMetadata`, a public `JsonSerializerContext` in the module's namespace, holding the
+  `JsonTypeInfo` metadata of the types the framework serializes for the module (handler and stream handler contracts,
+  `IIntegrationEvent` and `IClientEvent` types, actor state, `[SqlJson]` properties) and every type they reach,
+  through the same `JsonMetadataServices` calls System.Text.Json's generator writes: no reflection, NativeAOT-safe.
+  The module's registration contributes it after the module's contexts. Records and classes over primitives, enums,
+  collections and nested records, with the common System.Text.Json attributes, need no hand-written context any
+  more; a struct, a generic object type, a field or extension data still does. Every sample dropped its module
+  contexts, and an event one of them published, which no context listed, no longer fails on first publish. See
+  [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
 - **BREAKING: an enum column of a `[SqlRecord]` is stored by its name** (`Elarion.Sql`, ADR-0144, spec 0017). The
@@ -282,6 +292,15 @@ minor releases may include breaking changes.
 - **Npgsql parameter types are set only on an Npgsql parameter** (`Elarion.Sql`): the code generated under
   `[UseElarionSql(Provider = SqlProvider.Npgsql)]` (`jsonb`, `xid`, a data type name) no longer casts, so the assembly
   runs its portable records on SQLite too.
+- **BREAKING: `ELRPC016` checks every type the framework serializes for a module, and only what the generated
+  metadata does not describe** (ADR-0149, spec 0022). Besides a handler's request and response it now checks a
+  stream handler's request and item, the module's events, its actors' state and its `[SqlJson]` properties, and it
+  no longer asks for a context line for a type the generated metadata describes. Its message says why the generator
+  refused the type.
+
+  Migration: a module context whose types the generated metadata now describes can be deleted, along with a test's
+  references to it (use `{ModuleClass}ElarionJsonMetadata.Default` instead); where the build now fails on an event,
+  an actor state or a `[SqlJson]` type, apply the `ELRPC016` code fix.
 - **BREAKING: a module's JSON contexts are found by namespace, and every handler contract type must be in one**
   (ADR-0149, spec 0022). The module's generated registration contributes every `JsonSerializerContext` under the
   module's namespace (or in one of its module parts) to the canonical JSON options; the `GetJsonTypeInfoResolver()`

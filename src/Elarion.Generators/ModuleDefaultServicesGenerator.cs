@@ -39,14 +39,17 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         public const string Part = "ModuleDefaultsPart";
         public const string JsonContexts = "ModuleDefaultsJsonContexts";
         public const string JsonFillers = "ModuleDefaultsJsonFillers";
+        public const string JsonMetadata = "ModuleDefaultsJsonMetadata";
     }
 
     /// <param name="Namespace">The module type's namespace, or empty for the global namespace.</param>
     /// <param name="TypeName">The module's simple type name (the sibling class name is derived from it).</param>
     private sealed record ModuleTarget(string Namespace, string TypeName);
 
-    /// <summary>The JSON contexts one module (or the module part) contributes, sorted by name.</summary>
-    private sealed record JsonFiller(string Namespace, string TypeName, EquatableArray<string> ContextFqns);
+    /// <summary>The JSON contexts one module (or the module part) contributes, sorted by name, and the metadata class
+    /// Elarion generated for it, if any.</summary>
+    private sealed record JsonFiller(
+        string Namespace, string TypeName, EquatableArray<string> ContextFqns, string? MetadataFqn);
 
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -84,9 +87,28 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
             .Collect()
             .WithTrackingName(TrackingNames.JsonContexts);
 
-        var fillers = ModuleProviders.CollectModules(context)
+        var moduleList = ModuleProviders.CollectModules(context);
+
+        // The metadata Elarion writes itself (ADR-0149, stage two): every contract type of a module whose shape
+        // JsonMetadataPlanner describes. Planned from the whole compilation, because a root's closure reaches types
+        // declared anywhere; the output is the generated text, so an edit that changes no contract type changes
+        // nothing downstream.
+        var metadata = moduleList
+            .Combine(context.CompilationProvider)
+            .Select(static (pair, _) => JsonMetadataEmitter.Build(pair.Right, pair.Left))
+            .WithTrackingName(TrackingNames.JsonMetadata);
+
+        context.RegisterSourceOutput(metadata, static (spc, items) => {
+            foreach (var item in items)
+                spc.AddSource(
+                    ModuleDefaultsEmitter.HintName(item.Namespace, item.TypeName, "JsonMetadata"),
+                    SourceText.From(item.Source, Encoding.UTF8));
+        });
+
+        var fillers = moduleList
             .Combine(contexts)
-            .Select(static (pair, _) => AssignContexts(pair.Left, pair.Right))
+            .Combine(metadata)
+            .Select(static (pair, _) => AssignContexts(pair.Left.Left, pair.Left.Right, pair.Right))
             .WithTrackingName(TrackingNames.JsonFillers);
 
         context.RegisterSourceOutput(fillers, static (spc, items) => {
@@ -104,13 +126,20 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
 
     private static EquatableArray<JsonFiller> AssignContexts(
         EquatableArray<ModuleScanner.Module> modules,
-        System.Collections.Immutable.ImmutableArray<JsonContextDiscovery.Context> contexts) {
-        if (modules.Count == 0 || contexts.IsDefaultOrEmpty)
+        System.Collections.Immutable.ImmutableArray<JsonContextDiscovery.Context> contexts,
+        EquatableArray<JsonMetadataEmitter.Output> metadata) {
+        if (modules.Count == 0 || contexts.IsDefaultOrEmpty && metadata.Count == 0)
             return EquatableArray<JsonFiller>.Empty;
+
+        var generated = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in metadata)
+            generated[item.ModuleName] = item.ClassFqn;
 
         var byModule = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         var moduleList = modules.ToList();
-        foreach (var found in contexts) {
+        foreach (var found in contexts.IsDefault
+                     ? System.Collections.Immutable.ImmutableArray<JsonContextDiscovery.Context>.Empty
+                     : contexts) {
             // A partial context declared in several files is reported once per declaration; the set collapses them.
             if (ModuleScanner.FindBest(found.Namespace, moduleList) is not { } owner)
                 continue;
@@ -124,21 +153,31 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         }
 
         var result = new List<JsonFiller>();
-        foreach (var module in moduleList)
-            if (byModule.TryGetValue(module.Name, out var set))
-                result.Add(new JsonFiller(module.Namespace, module.TypeName, set.ToEquatableArray()));
+        foreach (var module in moduleList) {
+            var hasContexts = byModule.TryGetValue(module.Name, out var set);
+            var hasMetadata = generated.TryGetValue(module.Name, out var metadataFqn);
+            if (hasContexts || hasMetadata)
+                result.Add(new JsonFiller(
+                    module.Namespace,
+                    module.TypeName,
+                    hasContexts ? set!.ToEquatableArray() : EquatableArray<string>.Empty,
+                    metadataFqn));
+        }
 
         return result.ToEquatableArray();
     }
 
     private static void EmitJsonFiller(SourceProductionContext spc, JsonFiller filler) {
         // The same resolver instance composes into the chain once, so a module contributed twice (its own
-        // registration and a test host's) leaves the chain unchanged.
+        // registration and a test host's) leaves the chain unchanged. The hand-written contexts come first: a type
+        // one of them lists keeps the metadata its author wrote for it.
         var body = new StringBuilder();
         body.Append(JsonExtensionsFqn).AppendLine(".ConfigureElarionJson(services, static o =>");
         body.AppendLine("        {");
         foreach (var fqn in filler.ContextFqns)
             body.Append("            o.TypeInfoResolvers.Add(").Append(fqn).AppendLine(".Default);");
+        if (filler.MetadataFqn is not null)
+            body.Append("            o.TypeInfoResolvers.Add(").Append(filler.MetadataFqn).AppendLine(".Default);");
         body.Append("        });");
 
         ModuleDefaultsEmitter.EmitFiller(

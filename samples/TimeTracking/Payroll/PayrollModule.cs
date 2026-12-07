@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Modules;
 using TimeTracking.Contract;
@@ -34,8 +33,3 @@ public sealed class GetPayslip(ITimesheet timesheet) : IHandler<GetPayslip.Query
         return new Response(query.Person, hours, hours * HourlyRate);
     }
 }
-
-// Under the module's namespace, so the module's generated registration contributes it (ADR-0149).
-[JsonSerializable(typeof(GetPayslip.Query))]
-[JsonSerializable(typeof(GetPayslip.Response))]
-internal sealed partial class PayrollJsonContext : JsonSerializerContext;

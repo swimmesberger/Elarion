@@ -98,7 +98,7 @@ The `DbContext` maps nothing of the outbox: no attribute, no `OnModelCreating` c
 ```csharp title="Program.cs"
 builder.Services.AddElarionOutbox(o => {
     // Event payloads use the canonical IElarionJsonSerialization by default (contributed by AddElarion) —
-    // register your event DTOs in a module JSON context. Set o.SerializerOptions only to override.
+    // a module's generated JSON metadata covers its events. Set o.SerializerOptions only to override.
     // o.PollingInterval    = TimeSpan.FromSeconds(1);  // idle poll interval
     // o.BatchSize          = 100;                       // target groups claimed per poll
     // o.LeaseDuration      = TimeSpan.FromMinutes(2);   // group lease before another worker may reclaim
@@ -242,8 +242,8 @@ message's correlation id. Register `EventTelemetry` to collect the signals — s
 
 <Callout type="info">
   **Serializer options.** `OutboxOptions.SerializerOptions` is `null` by default, so event payloads use the
-  canonical [`IElarionJsonSerialization`](/docs/capabilities/serialization) — register each event DTO in a
-  module JSON context and it is trim/AOT-safe. Set `SerializerOptions` only to serialize the outbox
+  canonical [`IElarionJsonSerialization`](/docs/capabilities/serialization), where each module's generated
+  JSON metadata covers the events it declares, so they are trim/AOT-safe. Set `SerializerOptions` only to serialize the outbox
   differently from the rest of the app.
 </Callout>
 

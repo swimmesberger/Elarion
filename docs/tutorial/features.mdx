@@ -395,25 +395,13 @@ public sealed class ListClients(BillingDbContext db, ICurrentUser user)
 
 <Step>
 
-### Register the JSON metadata
+### JSON metadata: nothing to write
 
-Each module contributes [source-generated JSON metadata](/docs/capabilities/serialization) for its
-request/response types. Add an entry per type the module exposes.
-
-```csharp title="src/Billing.Application/Modules/Clients/ClientsJsonContext.cs"
-using System.Text.Json.Serialization;
-using Billing.Application.Modules.Clients.Handlers;
-
-namespace Billing.Application.Modules.Clients;
-
-[JsonSerializable(typeof(CreateClient.Command))]
-[JsonSerializable(typeof(CreateClient.Response))]
-[JsonSerializable(typeof(GetClient.Query))]
-[JsonSerializable(typeof(GetClient.Response))]
-[JsonSerializable(typeof(ListClients.Query))]
-[JsonSerializable(typeof(ListClients.Response))]
-public sealed partial class ClientsJsonContext : JsonSerializerContext;
-```
+The transports read and write the handlers' requests and responses through
+[source-generated JSON metadata](/docs/capabilities/serialization), and you write none of it. The generators describe
+every record the module's handlers take and return in `ClientsModuleElarionJsonMetadata`, and the module's
+registration contributes it. A shape they cannot describe (a struct, a field, extension data) fails the build with
+`ELRPC016`, whose code fix creates a `ClientsJsonContext` listing it.
 
 </Step>
 

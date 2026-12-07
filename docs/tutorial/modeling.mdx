@@ -213,9 +213,9 @@ namespace Billing.Application.Modules.Invoicing;
 public static partial class InvoicingModule;
 ```
 
-The `ClientsJsonContext` and `InvoicingJsonContext` are created in the next step, as you add handlers. Each lies
-under its module's namespace, which is all it takes for the module to contribute its
-[source-generated JSON metadata](/docs/capabilities/serialization#a-modules-json-contexts).
+Neither module needs JSON code: as you add handlers in the next step, the generators write the
+[JSON metadata](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types) of their requests
+and responses, and each module contributes its own.
 
 <Callout type="info">
   Because the host names Invoicing switchable, an operator can switch it off entirely with

@@ -53,8 +53,7 @@ module. A common per-module layout:
 
 ```text
 MyApp.Application/Modules/Clients/
-├─ ClientsModule.cs            # [AppModule("Clients")] + ConfigureServices / JSON resolver
-├─ ClientsJsonContext.cs       # [JsonSerializable(...)] per request/response type
+├─ ClientsModule.cs            # [AppModule("Clients")] + optional ConfigureServices
 ├─ Handlers/
 │  ├─ GetClient.cs             # [Handler] IHandler<Query, Result<Response>>
 │  └─ CreateClient.cs          # handler; its Command carries the DataAnnotations constraints
@@ -120,10 +119,11 @@ concrete infrastructure classes, or deployment-specific packages.
 
 1. Create a module namespace, e.g. `MyApp.Application.Modules.Billing`.
 2. Add `[AppModule("Billing")]` to a static partial `BillingModule` class.
-3. Add a source-generated `BillingJsonContext`.
-4. Add services under the namespace and annotate them with `[Service]`.
-5. Add handlers implementing `IHandler<TRequest, Result<TResponse>>`, with DataAnnotations
+3. Add services under the namespace and annotate them with `[Service]`.
+4. Add handlers implementing `IHandler<TRequest, Result<TResponse>>`, with DataAnnotations
    constraints on their request DTOs where the input has a shape to enforce.
-6. Mark handlers for a transport, e.g. `[Handler("billing.someAction")]` or `[HttpEndpoint("billing")]`.
-7. Build. The generators emit the module's `ConfigureDefaultServices`, which the host bootstrapper
-   calls automatically — there is no registration list to maintain.
+5. Mark handlers for a transport, e.g. `[Handler("billing.someAction")]` or `[HttpEndpoint("billing")]`.
+6. Build. The generators emit the module's `ConfigureDefaultServices`, which the host bootstrapper
+   calls automatically, and the JSON metadata of its contract types — there is no registration list to
+   maintain. A contract shape they cannot describe fails the build with `ELRPC016`, whose code fix
+   creates a `BillingJsonContext` for it.

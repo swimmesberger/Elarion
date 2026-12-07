@@ -204,8 +204,15 @@ _Avoid_: OpenAPI document (a different artefact), contract file, IDL
 
 **Module JSON context**:
 A `JsonSerializerContext` that belongs to a module by the membership rule (under its namespace, or in one of its
-parts). The module's generated registration contributes it to the canonical JSON options; nothing names it by hand.
+parts), written by hand for a contract shape the generated JSON metadata does not describe. The module's generated
+registration contributes it to the canonical JSON options; nothing names it by hand.
 _Avoid_: module resolver, JSON hook, `GetJsonTypeInfoResolver`
+
+**Generated JSON metadata**:
+`{ModuleClass}ElarionJsonMetadata`, the `JsonTypeInfo` metadata Elarion's generator writes for the types the
+framework serializes for a module (handler contracts, events, actor state, `[SqlJson]` properties) and every type
+they reach. Contributed after the module's JSON contexts.
+_Avoid_: generated context (System.Text.Json's generator writes contexts), module serializer, reflection metadata
 
 ### Authorization, gating and validation
 

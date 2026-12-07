@@ -51,7 +51,7 @@ namespace MyApp.Application.Modules.Clients;
 public static partial class ClientsModule;
 ```
 
-That is the whole module declaration. You don't register its handlers, services or JSON context by hand —
+That is the whole module declaration. You don't register its handlers, services or JSON metadata by hand —
 under `[GenerateModuleBootstrapper]` (added below) the generators emit a `ConfigureDefaultServices` that
 the host bootstrapper calls for you, gated by `Modules:Clients:Enabled`. The optional `ConfigureServices`
 hook is reserved for additional, non-generated wiring (options binding, third-party libraries):
@@ -171,26 +171,6 @@ they could equally be top-level; nesting carries no semantic weight. The handler
 
 <Step>
 
-### Add a JSON context
-
-Each module contributes source-generated JSON metadata for its request/response types. This keeps
-serialization AOT-friendly and scoped to the module.
-
-```csharp title="MyApp.Application/Modules/Clients/ClientsJsonContext.cs"
-using System.Text.Json.Serialization;
-using MyApp.Application.Modules.Clients.Handlers;
-
-namespace MyApp.Application.Modules.Clients;
-
-[JsonSerializable(typeof(GetClient.Query))]
-[JsonSerializable(typeof(GetClient.Response))]
-public sealed partial class ClientsJsonContext : JsonSerializerContext;
-```
-
-</Step>
-
-<Step>
-
 ### Add the host bootstrapper
 
 In the host, one small partial class tells the generator to emit the cross-module wiring — including the
@@ -223,7 +203,7 @@ var builder = WebApplication.CreateSlimBuilder(args);
 
 builder.Services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase("quickstart"));
 
-// Registers modules and contributes every enabled module's source-generated JSON context to the
+// Registers modules and contributes every enabled module's source-generated JSON metadata to the
 // canonical serializer every subsystem reads — no hand-built JsonSerializerOptions needed.
 builder.Services.AddElarion(builder.Configuration);
 

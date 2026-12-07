@@ -20,18 +20,20 @@ public sealed class JsonContextCoverageCodeFixTests {
     private const string Handler =
         """
         using System.Collections.Generic;
+        using System.Text.Json.Serialization;
         using System.Threading;
         using System.Threading.Tasks;
         using Elarion.Abstractions;
 
         namespace Sample.Clients.Handlers;
 
-        public sealed record Item(int Id);
+        // [JsonUnmappedMemberHandling] is a shape Elarion's generator does not describe, so these stay a context's to list.
+        [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Item(int Id);
 
         [Handler("clients.get")]
         public sealed class GetClient : IHandler<GetClient.Query, Result<GetClient.Response>> {
-            public sealed record Query(int Id) : IQuery;
-            public sealed record Response(int Id, string Name);
+            [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Query(int Id) : IQuery;
+            [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Response(int Id, string Name);
             public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
         }
 

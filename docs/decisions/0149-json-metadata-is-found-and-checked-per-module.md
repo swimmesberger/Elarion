@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0149: JSON metadata is found and checked per module"
-description: "A module's JsonSerializerContext classes are found by the membership rule and contributed by the module's generated registration, so the GetJsonTypeInfoResolver() hook goes; ELRPC016 is an error with a code fix that adds the missing line or creates the module's context."
+description: "A module's JsonSerializerContext classes are found by the membership rule and contributed by the module's generated registration, so the GetJsonTypeInfoResolver() hook goes; Elarion's generator writes the JSON metadata of the contract shapes it can describe, and ELRPC016 is an error with a code fix for the rest."
 status: stable
 ---
 # ADR-0149: JSON metadata is found and checked per module
@@ -27,9 +27,10 @@ that the generated registration and the bootstrapper's aggregate both called. Tw
   samples compiled with types missing; one handler type of a sample failed only when it was first called.
 
 Decision 11 of the next-generation plan keeps JSON metadata source-generated on every host tier and shrinks the
-hand-written list in two stages. This ADR is stage one: find the context, and make a missing line a build error.
+hand-written list in two stages. Stage one finds the context and makes a missing line a build error. Stage two has
+Elarion's generator write the metadata itself, so the list keeps only what it cannot describe.
 
-## Decision
+## Decision: stage one
 
 **A module's contexts are found by the membership rule.** A `JsonSerializerContext` belongs to a module the way any
 type does (ADR-0140): its namespace lies under the module's `[AppModule]` namespace in the module's assembly, the
@@ -60,12 +61,58 @@ reference). It adds `[JsonSerializable(typeof(T))]` to the module's first contex
 of the containing types' names for a nested type (`CreateInvoice.Command` gets `CreateInvoiceCommand`), or creates
 `internal sealed partial class {Module}JsonContext : JsonSerializerContext` in a new file beside the module class.
 
+## Decision: stage two
+
+**Elarion's generator writes the metadata of a module's contract types.** System.Text.Json's generator cannot be
+driven by another generator, but the API it writes against, `JsonMetadataServices`, is public and is the documented
+surface for generated metadata. The module defaults generator calls it directly: for each module it emits
+`public sealed class {ModuleClass}ElarionJsonMetadata : JsonSerializerContext` (`ClientsModuleElarionJsonMetadata` for
+`ClientsModule`), with a `Default` instance, in the module's namespace, and the module's registration contributes it
+after the module's contexts. A type a context lists keeps the context's metadata (first match wins); the generated
+class serves the rest.
+
+**The roots are the types the framework serializes for the module**: the request and response of each handler
+(`Result<T>` unwrapped), the request and item of each stream handler, every `IIntegrationEvent` and `IClientEvent` the
+module declares, the state type behind each `IActorState<T>` an actor of the module takes, and each `[SqlJson]`
+property of the module's `[SqlRecord]` types. The metadata covers each root and every type it reaches, the closure
+System.Text.Json's generator would walk.
+
+**It describes the shapes System.Text.Json's generator describes, in the same calls.** Classes and records with a
+public parameterless, single public or `[JsonConstructor]` constructor, `init` and `required` members, settable and
+read-only properties; enums and nullable value types; the primitives and framework value types System.Text.Json ships
+converters for; arrays, lists, sets, dictionaries keyed by a primitive or an enum, and their read-only and interface
+forms; `[JsonPropertyName]`, `[JsonIgnore]`, `[JsonRequired]`, `[JsonPropertyOrder]`, `[JsonNumberHandling]`,
+`[JsonInclude]`, `[JsonConverter]` on a type or a property, and `[JsonPolymorphic]` with `[JsonDerivedType]`; nullable
+annotations, recorded as System.Text.Json's generator records them. A non-public setter of an `init` or
+`[JsonInclude]` property is reached through an `[UnsafeAccessor]`, as System.Text.Json's generator does, so nothing
+reflects.
+
+**A root that reaches anything else is not described at all.** Structs, generic object types, interfaces, unions,
+public fields, `[JsonExtensionData]`, `[JsonUnmappedMemberHandling]`, `[JsonObjectCreationHandling]`, a type the module
+cannot name, a framework type System.Text.Json has no built-in converter for, and `[JsonInclude]` on a type from
+another assembly (whose non-public accessor metadata import hides) stay a hand-written context's to list. Describing a
+root partly would split its metadata across two resolvers, so the root goes whole to the context.
+
+**`ELRPC016` checks what the generator leaves.** One planner decides both what the generator describes and what the
+analyzer counts as covered, so they cannot disagree. The error now covers every checked root the generator cannot
+describe and no context of the module lists or reaches: handler and stream handler contracts on a transport, events,
+actor state and `[SqlJson]` properties. Its message says why the generator refused the type. The code fix is
+unchanged.
+
 ## Consequences
 
 - A module declaration is `[AppModule("X")] public static partial class XModule;` when it has no services of its
   own. A missing contract type fails the build where the handler is written, and the fix is one keystroke.
 - The samples gained the types the error found; their modules lost the hook.
-- A context still has to be written. Stage two of decision 11 is the next step.
+- After stage two, a module whose contract types are ordinary records, classes, enums and collections has no
+  hand-written context. Every sample lost its module contexts; the types the generated metadata found but no context
+  listed (an event a sample published) no longer fail on first use.
+- The generated metadata matches System.Text.Json's for the shapes both describe: the parity tests compare property
+  descriptors and round trips, and a benchmark through the canonical options measured the same time and allocation.
+  The metadata-driven path is the only one the canonical chain runs (it is a combined, modifier-wrapped resolver), so
+  the generated class carries no serialize fast path.
+- The generator now follows System.Text.Json's metadata API. A new shape System.Text.Json's generator learns is
+  unsupported here until Elarion's planner learns it; the type then goes to a context, which `ELRPC016` names.
 - A context moved out of the module's namespace stops being contributed; the host then contributes it with
   `ConfigureElarionJson`, as before for a shared kernel.
 
@@ -78,4 +125,12 @@ of the containing types' names for a nested type (`CreateInvoice.Command` gets `
 - **Generate the context.** System.Text.Json's generator does not see attributes another generator emits, so a
   generated `[JsonSerializable]` produces nothing. A build task that writes the context before compilation is a
   second discovery path beside the generators (rejected in decision 11).
+- **Describe every shape.** Structs, generic types, fields and extension data need converter paths
+  (`JsonMetadataServices` overloads for each struct shape, generic instantiation per closed type, field getters) that
+  none of the samples' contracts use. They stay a context's; the planner grows when a contract needs one.
+- **Describe a root partly.** A root whose closure holds one unsupported type could be described except for that type,
+  served by the next resolver. Its metadata would then come from two resolvers with two option snapshots; the root
+  goes whole to the context instead.
+- **One generated class for the assembly.** The class is per module so a test host that composes one module gets
+  that module's metadata, as with its contexts.
 - **Keep `ELRPC016` a warning.** A warning let the samples ship with types missing.

@@ -469,27 +469,6 @@ The schedule defaults to `0 0 8 * * *` (daily at 08:00 `Europe/Vienna`) and re-r
 
 </Step>
 
-<Step>
-
-### Register the JSON metadata
-
-```csharp title="src/Billing.Application/Modules/Invoicing/InvoicingJsonContext.cs"
-using System.Text.Json.Serialization;
-using Billing.Application.Modules.Invoicing.Handlers;
-
-namespace Billing.Application.Modules.Invoicing;
-
-[JsonSerializable(typeof(CreateInvoice.Command))]
-[JsonSerializable(typeof(CreateInvoice.Response))]
-[JsonSerializable(typeof(ListInvoices.Query))]
-[JsonSerializable(typeof(ListInvoices.Response))]
-[JsonSerializable(typeof(GetSendStatus.Query))]
-[JsonSerializable(typeof(GetSendStatus.Response))]
-public sealed partial class InvoicingJsonContext : JsonSerializerContext;
-```
-
-</Step>
-
 </Steps>
 
 ## What you have so far

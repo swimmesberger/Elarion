@@ -19,7 +19,7 @@ Elarion adds only the wiring Microsoft can't ([ADR-0026](https://github.com/swim
 ```
 
 ```csharp
-builder.Services.AddElarion(builder.Configuration);   // contributes the module JSON contexts
+builder.Services.AddElarion(builder.Configuration);   // contributes the modules' JSON metadata
 builder.Services.AddElarionOpenApi();                 // wires OpenAPI over the canonical JSON
 
 var app = builder.Build();

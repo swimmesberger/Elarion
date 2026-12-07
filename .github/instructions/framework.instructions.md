@@ -78,6 +78,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Resolver composition is ordered and first-match-wins. Transport envelope contexts, generated module
   contexts, and host contexts must use the established contributor seam; read the serialization capability
   page before changing resolver ordering or reflection behavior.
+- A module's contract JSON metadata is generated (ADR-0149). A new kind of type the framework serializes for a
+  module is a new root in `JsonMetadataPlanner.RootsOf`, so the generator describes it and `ELRPC016` checks it;
+  do not make applications list it in a context.
 
 ### Authorization, feature gates, and validation
 

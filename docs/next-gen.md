@@ -125,8 +125,9 @@ package turns generation on.
 public static partial class InvoicingModule;
 ```
 
-No `GetJsonTypeInfoResolver()`: a `JsonSerializerContext` under the module's namespace is found and registered.
-The context itself stays hand-written until decision 11's second stage.
+No `GetJsonTypeInfoResolver()` and no context: the generators write the JSON metadata of the module's contract types
+(decision 11, both stages built), and a `JsonSerializerContext` under the module's namespace is needed only for a
+shape they do not describe.
 
 **A handler.** Six attributes today.
 
@@ -268,7 +269,9 @@ Each is revisable and becomes an ADR when its slice begins. The slice that carri
     the outlier and the generated SQL tier is where applications should end up, so a reflection path would
     spare a list only on the tier the framework wants to leave, give the two tiers different serialization, and
     let an EF application collect types that block its move. Also rejected: a build task that writes the
-    contexts before compilation (a second discovery path beside the generators).
+    contexts before compilation (a second discovery path beside the generators). Both stages are built
+    ([ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md)); the spike's findings are in
+    [plan 0022](../specs/0022-json-metadata.plan.md).
 12. **The unit of work is the SQL session** [E]. One scoped `ISqlSession` owns the connection and the
     transaction on both host tiers. An EF host's contexts are created on that connection and enlist in that
     transaction, so a handler that uses a context, a handler that uses the session and every framework store
@@ -430,7 +433,7 @@ app.MapGroup("/api/v1").MapElarionOperations("");              // under a group 
 | C | The composition entry | the bootstrapper's emitted surface, a default-registration entry in the manifest, each package's registration, kernel services, the dispatcher's construction (today a delegate per transport, first registration wins), the start checks, the telemetry names | `Program.cs` of Billing and of EdgeTelemetry as in section 2; a test per row of the table in section 2 that the host now refuses to start | A, E |
 | G | Stores written once (**built**: part 1 the outbox, idempotency with the event inbox, and the scheduling claims; part 2 the audit trail, settings, the PostgreSQL blob and staged-upload stores, actor snapshots, role leases, app passwords, device identity, resource grants, Web Push and WebDAV — [ADR-0145](decisions/0145-framework-stores-are-written-once-against-the-sql-session.md), [spec 0018](../specs/0018-stores-on-the-sql-session.md)) | one store at a time onto `ISqlSession`, each with its migration steps: the outbox, idempotency and scheduling claims first, then auditing and settings, then the rest; the EF store package removed with each | each battery's existing test suite run against an EF host and an EF-free host; EdgeTelemetry gains the outbox | E |
 | F | The wire | the HTTP host's mapping (a route per operation; the JSON-RPC endpoint and its batch removed; `QUERY` beside `POST` for a query; `MapElarionOperations`), the OpenAPI document in 3.2, the schema, the TypeScript client generator (no `$batch`) | Billing.Web against the new routes, served over HTTP/2 | C |
-| H | Generated JSON metadata | a spike first (decision 11, stage two): which contract shapes Elarion can emit metadata for, measured against the contexts of both samples | both samples without a hand-written context, or the spike's reasons why not | D |
+| H | Generated JSON metadata (**built**: [ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md), [spec 0022](../specs/0022-json-metadata.md); every sample runs without a hand-written context) | a spike first (decision 11, stage two): which contract shapes Elarion can emit metadata for, measured against the contexts of both samples | both samples without a hand-written context, or the spike's reasons why not | D |
 
 A comes first because B and C need to know what a module is. D and E are independent of it and can run beside
 it. G is the long one and is cut per store, so it can run for as long as it takes without blocking the others.
