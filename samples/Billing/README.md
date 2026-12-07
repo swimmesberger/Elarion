@@ -13,9 +13,9 @@ real PostgreSQL database.
 | --- | --- |
 | `Billing.Application` | The shared-kernel `Billing.Application.Domain` namespace (the `Client`/`Invoice` entities + enums, under no `[AppModule]`); the shared `Billing.Application.Persistence` layer — the database is application logic, so it holds each entity's `[EntityConfiguration]`, the concrete `BillingDbContext` (the framework stores — outbox, audit trail, actor snapshots — write on the SQL session and their tables come from the migration plan), whose schema is created from the model at startup with `EnsureCreated` — a sample simplification, so there are no migration files (a production app keeps EF migrations; the [tutorial](../../docs/tutorial) shows that setup); the `Core`, `Clients`, and `Invoicing` modules with their handlers, services, jobs, events, and resilience policy — including the Core module's `IAccountStanding` `[ModuleContract]` (a cross-module credit policy `Invoicing` consults before raising an invoice) and the framework **audit trail** (`[Auditable]` handlers, `Elarion.Auditing.PostgreSql`, and change capture for `[Audited]` entities from `Elarion.Auditing.EntityFrameworkCore`); the application's logging decorator; and the `[GenerateDbSets]`-annotated `BillingDbContext` (handlers inject it directly — no context interface). |
 | `Billing.Infrastructure` | Intent-only mechanism adapters only: the SMTP email sender behind the module's port. The database is **not** here — it is application logic and lives in `Billing.Application.Persistence`. |
-| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and the EF Core context and registers what the modules use (JSON-RPC + MCP transports, the scheduler/resilience/cache runtimes, the outbox, the audit trail), `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
+| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and the EF Core context and registers what the modules use (the operation wire + MCP, the scheduler/resilience/cache runtimes, the outbox, the audit trail), `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
 | `Billing.AppHost` | The .NET Aspire app host: provisions PostgreSQL, runs the API and the web frontend, and wires them together. |
-| `Billing.Web` | A Vite + React 19 + Tailwind v4 + shadcn/ui + TanStack Query/Router frontend that calls the API through the **generated** JSON-RPC client (`rpc-schema.json` → `src/generated/`), structured as **frontend modules** with the ADR-0032 contribution model (see below). |
+| `Billing.Web` | A Vite + React 19 + Tailwind v4 + shadcn/ui + TanStack Query/Router frontend that calls the API through the **generated** client (`rpc-schema.json` → `src/generated/`), structured as **frontend modules** with the ADR-0032 contribution model (see below). |
 
 Entities live in a shared-kernel **namespace** and the whole persistence layer (configuration and the
 `BillingDbContext`) in a shared `Persistence` namespace (both under no `[AppModule]`), not
@@ -50,9 +50,9 @@ for when each would graduate to its own assembly.
   attribute saying so; a query's `[Cacheable]` caches under its resource. The host grants every permission
   to the `admin` role in one line inside `AddElarion`, `UseAuthorization(grants => grants.GrantAll("admin"))`.
 - **Every transport from one definition** — `[Handler]` handlers map onto one shared `HandlerDispatcher`,
-  with JSON-RPC **and** MCP as thin adapters over it (each surface chosen via the handler's `Transports` flag).
-- **Real persistence** — PostgreSQL via EF Core (snake_case tables), schema created on startup with `EnsureCreated`, all provisioned by Aspire.
-- **The full chain** — a C# handler becomes a JSON-RPC method, an exported `rpc-schema.json`, a generated
+  with the operation wire **and** MCP as thin adapters over it (each surface chosen via the handler's `Transports` flag).
+- **Real persistence** — PostgreSQL via EF Core (snake_case tables), schema created on startup with `EnsureCreated` (a hosted service, so the schema export never connects), all provisioned by Aspire.
+- **The full chain** — a C# handler becomes an operation at its own URL, an exported `rpc-schema.json`, a generated
   TypeScript client, and a typed React call, all driven by the same contract.
 - **Frontend modules with the contribution model (ADR-0032)** — the review-isolation property extended to
   the web app; see the next section.
@@ -111,28 +111,33 @@ The kernel's unit tests live with the package: `npm --prefix src/elarion-contrib
 
 Requires a container runtime (Docker or Podman) for PostgreSQL and Node.js for the frontend. Install the
 web dependencies once, then run the Aspire app host — it provisions the database, creates the schema,
-starts the API and the Vite dev server (injecting the API URL as `VITE_API_URL`), and opens the Aspire
+starts the API and the Vite dev server (injecting the API's https URL as `VITE_API_URL`), and opens the Aspire
 dashboard with traces and metrics:
 
 ```bash
+dotnet dev-certs https --trust                   # once per machine: the API serves https://localhost
 npm ci --prefix src/elarion-contributions        # builds the contribution package the web app links
 npm install --prefix samples/Billing/Billing.Web
 dotnet run --project samples/Billing/Billing.AppHost
 ```
 
+The API's launch profile serves `https://localhost:7100`, where Kestrel speaks HTTP/2, and `http://localhost:5000`.
 The dashboard lists the **api** and **web** resources with their URLs. In Development the host stamps a
 `dev-user` principal so the endpoints are callable without an external identity provider. Open the web
-URL to use the UI, or call a method directly over JSON-RPC (substitute the API URL the dashboard shows):
+URL to use the UI, or call an operation directly at its own URL (substitute the API URL the dashboard shows):
 
 ```bash
-curl -s http://localhost:5000/rpc \
+curl -s https://localhost:7100/rpc/clients.create \
   -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"clients.create",
-       "params":{"name":"Acme Inc.","email":"billing@acme.test"}}'
+  -d '{"name":"Acme Inc.","email":"billing@acme.test"}'
+
+# A query is served under QUERY as well as POST
+curl -s -X QUERY https://localhost:7100/rpc/clients.list \
+  -H 'content-type: application/json' -d '{}'
 ```
 
-A success returns `{ "id": "…", "number": "C-000001" }`; a duplicate email returns the JSON-RPC error
-mapped from `AppError.Conflict`. The MCP server is live at `/mcp`, exposing `clients.create`,
+A success returns `200` with `{ "id": "…", "number": "C-000001" }`; a duplicate email returns `409` with a problem
+details body whose `code` is the conflict's code. The MCP server is live at `/mcp`, exposing `clients.create`,
 `invoices.create`, and the rest as tools.
 
 ## Regenerating the contract

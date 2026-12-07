@@ -10,11 +10,17 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateSlimBuilder(args);
+// The slim builder leaves HTTPS out; the launch profile serves https://localhost, where Kestrel speaks HTTP/2.
+builder.WebHost.UseKestrelHttpsConfiguration();
+
+// The model's schema, created when the host starts (a demo shortcut; see DatabaseSchemaCreation), before the
+// migration plan below creates the framework stores' tables.
+builder.Services.AddHostedService<DatabaseSchemaCreation>();
 
 // The migration plan: the framework stores written on the SQL session ship their tables as migration streams of their
 // own (the outbox's, the audit trail's and the actor snapshots', ADR-0145), applied before the host reports ready.
 // Registered before AddElarion, so it starts before the outbox worker: hosted services start in registration order. The
-// EF Core model's tables come from EnsureCreated below.
+// EF Core model's tables come from DatabaseSchemaCreation above.
 builder.Services.AddElarionMigrations();
 
 // The composition entry (ADR-0152). The database is named once: PostgreSQL, whose scoped SQL session is the unit of work
@@ -32,8 +38,8 @@ builder.AddElarion(elarion => elarion
     .UseMcp(mcp => mcp.ServerName = "Billing")
     .UseOpenApi()
     // Who may call (ADR-0141): every handler requires a signed-in caller holding the permission named like its
-    // operation (clients.create, invoices.list, …) unless it declares otherwise — the same check under JSON-RPC, MCP
-    // and HTTP. Here every permission is granted to the admin role.
+    // operation (clients.create, invoices.list, …) unless it declares otherwise — the same check on the operation wire,
+    // MCP and HTTP. Here every permission is granted to the admin role.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     .UseAuthorization(grants => grants.GrantAll("admin")));
 
@@ -54,7 +60,8 @@ builder.Services.AddAuthentication("Bearer")
     });
 builder.Services.AddAuthorization();
 
-// CORS so the Vite dev server (a different origin) can call /rpc and /mcp from the browser.
+// CORS so the Vite dev server (a different origin) can call the operations under /rpc and /mcp from the browser; a
+// query is sent with the QUERY method, which the browser preflights.
 const string DevCorsPolicy = "dev-frontend";
 builder.Services.AddCors(o => o.AddPolicy(DevCorsPolicy, p =>
     p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
@@ -81,15 +88,6 @@ builder.Services.AddOpenTelemetry()
 
 var app = builder.Build();
 
-// Create the model's schema on startup. This sample is a demo against a fresh Aspire-provisioned database, so it
-// uses EnsureCreated rather than EF migrations — no migration files to maintain. A real application keeps EF
-// migrations as a step source of the migration plan (Elarion.Migrations.EntityFrameworkCore). EnsureCreated does
-// nothing once any table exists, so it runs here, before the migration plan creates the outbox table at host start.
-using (var scope = app.Services.CreateScope()) {
-    var db = scope.ServiceProvider.GetRequiredService<BillingDbContext>();
-    await db.Database.EnsureCreatedAsync();
-}
-
 app.UseCors(DevCorsPolicy);
 app.UseAuthentication();
 
@@ -112,8 +110,8 @@ if (app.Environment.IsDevelopment())
 app.UseElarion(); // snapshot claims into the scoped ICurrentUser
 app.UseAuthorization();
 
-// Every Elarion route: the generated [HttpEndpoint] REST routes (e.g. GET /clients/{id}), POST /rpc, /mcp, and the
-// OpenAPI document and GET /session, which stay anonymous.
+// Every Elarion route: the generated [HttpEndpoint] REST routes (e.g. GET /clients/{id}), each operation at
+// /rpc/{operation} (POST /rpc/clients.create), /mcp, and the OpenAPI document and GET /session, which stay anonymous.
 app.MapElarion().RequireAuthorization();
 
 app.Run();

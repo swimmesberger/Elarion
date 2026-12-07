@@ -12,9 +12,9 @@ export type RpcFetchInput = string | URL | Request
 export type RpcHeadersInit = Headers | Record<string, string> | readonly (readonly [string, string])[]
 export type RpcFetch = (input: RpcFetchInput, init?: RequestInit) => Promise<Response>
 
+// What a request is for: the operation a call sends (one per request), none for an upload to the blob endpoint.
 export interface RpcRequestContext {
   readonly methods: readonly RpcMethod[]
-  readonly batch: boolean
 }
 
 export type RpcHeaders =
@@ -22,8 +22,8 @@ export type RpcHeaders =
   | ((context: RpcRequestContext) => RpcHeadersInit | Promise<RpcHeadersInit>)
 
 // Optional client-side tracing hook. Supply an adapter (for example over @opentelemetry/api, or a
-// hand-rolled W3C `traceparent` generator) to start a span per request/batch, inject trace-context
-// headers, and record the outcome. Zero-dependency: the generated client never imports a tracing SDK.
+// hand-rolled W3C `traceparent` generator) to start a span per call, inject trace-context headers, and
+// record the outcome. Zero-dependency: the generated client never imports a tracing SDK.
 export interface RpcClientSpan {
   // Headers injected into the outgoing request (e.g. `{ traceparent }`); read before the fetch.
   readonly headers?: RpcHeadersInit
@@ -37,8 +37,8 @@ export interface RpcInstrumentation {
   startSpan(context: RpcRequestContext): RpcClientSpan | undefined
 }
 
-// Automatic idempotency-key attachment. For operations the server marked [Idempotent], the client puts a
-// generated key in `params._meta` so a retry is deduplicated server-side. On by default; note that any
+// Automatic idempotency-key attachment. For operations the server marked [Idempotent], the client sends a
+// generated key in the `Idempotency-Key` header so a retry is deduplicated server-side. On by default; note that any
 // retry layer above this client (e.g. TanStack Query) must own key stability — generate the key once at the
 // operation boundary and pass it via `RpcRequestOptions.idempotencyKey`, so all retries reuse the same key.
 export interface RpcIdempotencyOptions {
@@ -49,10 +49,16 @@ export interface RpcIdempotencyOptions {
 }
 
 export interface RpcClientOptions {
-  readonly url: string | URL
+  // Where the host maps the operations: each call goes to this URL plus "/" and the operation name
+  // (`/rpc/invoices.create`). Defaults to rpcPrefix, the path the schema was exported with; set it for a
+  // reverse proxy that adds a path, or for an absolute URL on another origin.
+  readonly url?: string | URL
   readonly fetch?: RpcFetch
   readonly headers?: RpcHeaders
-  readonly idGenerator?: () => string | number
+  // The HTTP method of a query (an operation the schema marks readOnly). Defaults to QUERY (RFC 10008), which
+  // a caller and an intermediary may repeat; POST for a deployment where something between browser and host
+  // refuses the method. A command is always sent with POST.
+  readonly queryMethod?: 'QUERY' | 'POST'
   // Validate request params against the generated Zod params schemas before sending. Defaults to true;
   // a failure throws RpcParamsValidationError locally without hitting the wire.
   readonly validateParams?: boolean
@@ -62,37 +68,26 @@ export interface RpcClientOptions {
   readonly idempotency?: RpcIdempotencyOptions
   // Bounds every request: one still unanswered after this many milliseconds is aborted and throws
   // RpcTimeoutError. A method's [ClientTag("timeout", "180s")] (rpcMethodInfo[m].tags.timeout, in ms, s or m)
-  // overrides it for that method, timeoutFor overrides both, and RpcRequestOptions.timeoutMs one call. A batch
-  // waits for the longest of its methods. Unset, a request waits as long as fetch does.
+  // overrides it for that method, timeoutFor overrides both, and RpcRequestOptions.timeoutMs one call.
+  // Unset, a request waits as long as fetch does.
   readonly timeoutMs?: number
   readonly timeoutFor?: (method: RpcMethod) => number | undefined
-  // Turns every error a call or batch throws (RpcError, RpcTransportError, RpcTimeoutError, a params or
-  // protocol error, a network failure) into the one the caller sees: a localized message, the application's
-  // error type. Keep the original as `cause`, so isRetryable and the decision helpers still recognise it.
-  // Returning undefined rethrows the original. The errors inside a batch's item results are not mapped.
+  // Turns every error a call throws (RpcError, RpcTransportError, RpcTimeoutError, a params or protocol error,
+  // a network failure) into the one the caller sees: a localized message, the application's error type. Keep
+  // the original as `cause`, so isRetryable and the decision helpers still recognise it. Returning undefined
+  // rethrows the original.
   readonly mapError?: (error: unknown, context: RpcRequestContext) => unknown
 }
 
 export interface RpcRequestOptions {
   readonly signal?: AbortSignal
   readonly headers?: RpcHeadersInit
-  // Override the idempotency key for this call: a fixed key (reuse across your own retries), or `false` to
-  // send no key. When omitted, an idempotent operation gets an auto-generated key.
+  // Override the idempotency key (the Idempotency-Key header) for this call: a fixed key (reuse across your own
+  // retries), or `false` to send no key. When omitted, an idempotent operation gets an auto-generated key.
   readonly idempotencyKey?: string | false
   // This call's timeout in milliseconds, instead of the client's; `false` sends it without one.
   readonly timeoutMs?: number | false
 }
-
-export interface BatchItem<M extends RpcMethod = RpcMethod> {
-  readonly method: M
-  readonly params: RpcParams<M>
-  // Per-item idempotency key override (see RpcRequestOptions.idempotencyKey).
-  readonly idempotencyKey?: string | false
-}
-
-export type BatchItemResult<M extends RpcMethod = RpcMethod> =
-  | { readonly ok: true; readonly result: RpcResult<M> }
-  | { readonly ok: false; readonly error: RpcError }
 
 // The declared error contract of a method (ADR-0080): a union of RpcError variants discriminated by the
 // stable `code`, each with its typed `data`. Narrow with `error.code === ...` or `isRpcMethodError`.
@@ -101,21 +96,13 @@ export type RpcMethodError<M extends RpcMethod> = {
   [C in RpcErrorCode<M>]: RpcError<C, RpcMethods[M]['errors'][C] extends { data: infer D } ? D : never>
 }[RpcErrorCode<M>]
 
-export type BatchResult<T extends readonly BatchItem[]> = {
-  readonly [K in keyof T]: T[K] extends BatchItem<infer M> ? BatchItemResult<M> : never
-}
-
 export type RpcEndpoint<M extends RpcMethod> = (
   params: RpcParams<M>,
   options?: RpcRequestOptions
 ) => Promise<RpcResult<M>>
 
-export type RpcBatchRequest<M extends RpcMethod> = (params: RpcParams<M>) => BatchItem<M>
-
 export interface RpcApi {
   readonly $client: RpcClient
-  readonly $batch: RpcClient['batch']
-  readonly $request: RpcRequestApi
   readonly "clients": {
     readonly "create": RpcEndpoint<"clients.create">
     readonly "get": RpcEndpoint<"clients.get">
@@ -132,34 +119,12 @@ export interface RpcApi {
   }
 }
 
-export interface RpcRequestApi {
-  readonly "clients": {
-    readonly "create": RpcBatchRequest<"clients.create">
-    readonly "get": RpcBatchRequest<"clients.get">
-    readonly "list": RpcBatchRequest<"clients.list">
-  }
-  readonly "elarion": {
-    readonly "session": RpcBatchRequest<"elarion.session">
-  }
-  readonly "invoices": {
-    readonly "clientDunning": RpcBatchRequest<"invoices.clientDunning">
-    readonly "create": RpcBatchRequest<"invoices.create">
-    readonly "list": RpcBatchRequest<"invoices.list">
-    readonly "sendStatus": RpcBatchRequest<"invoices.sendStatus">
-  }
-}
-
 export interface RpcClient {
   call<M extends RpcMethod>(
     method: M,
     params: RpcParams<M>,
     options?: RpcRequestOptions
   ): Promise<RpcResult<M>>
-
-  batch<const T extends readonly BatchItem[]>(
-    items: T,
-    options?: RpcRequestOptions
-  ): Promise<BatchResult<T>>
 }
 
 const rpcMethodNames = [
@@ -174,6 +139,12 @@ const rpcMethodNames = [
 ] as const satisfies readonly RpcMethod[]
 
 const rpcIdempotentMethods: ReadonlySet<RpcMethod> = new Set([])
+
+/**
+ * The path the host maps the operations under, as the schema was exported: the default of
+ * RpcClientOptions.url. A call goes to this path plus "/" and the operation name (`/rpc/invoices.create`).
+ */
+export const rpcPrefix: string = "/rpc"
 
 /**
  * One member-scoped permission ([RequirePermissionFor]): the params member (one wire name per segment) whose value
@@ -282,121 +253,103 @@ export function invalidationKeys(method: RpcMethod, options: RpcInvalidationOpti
   return [...keys, ...(options.also ?? [])]
 }
 
-const rpcErrorCodes: Partial<Record<RpcMethod, readonly string[]>> = {"clients.create":["concurrency.conflict","concurrency.contended","concurrency.locked","conflict","forbidden","not_found","unauthorized","validation"],"clients.get":["forbidden","not_found","unauthorized"],"clients.list":["forbidden","not_found","unauthorized"],"invoices.clientDunning":["forbidden","not_found","unauthorized"],"invoices.create":["business_rule","concurrency.conflict","concurrency.contended","concurrency.locked","forbidden","not_found","unauthorized","validation"],"invoices.list":["forbidden","not_found","unauthorized"],"invoices.sendStatus":["forbidden","not_found","unauthorized"]}
+// The error codes each method declares (ADR-0080), with the kind each fails with: an error's kind is read here
+// first, because the HTTP status alone does not tell it (409 answers a conflict and a decision alike).
+const rpcErrorKinds: Partial<Record<RpcMethod, Readonly<Record<string, RpcErrorKind>>>> = {"clients.create":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","conflict":"conflict","forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"clients.get":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"},"clients.list":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"},"invoices.clientDunning":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"},"invoices.create":{"business_rule":"business_rule","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"invoices.list":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"},"invoices.sendStatus":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"}}
 
 /** True when `error` is an RpcError carrying one of the error codes `method` declares. */
 export function isRpcMethodError<M extends RpcMethod>(method: M, error: unknown): error is RpcMethodError<M> {
-  return error instanceof RpcError && (rpcErrorCodes[method]?.includes(error.code) ?? false)
+  const declared = rpcErrorKinds[method]
+  return error instanceof RpcError && declared !== undefined && Object.prototype.hasOwnProperty.call(declared, error.code)
 }
 
-type JsonRpcId = string | number
+// The coarse kind of a server error: what failed, as a page or a retry policy branches on it. The HTTP status does
+// not tell it on its own (409 answers a conflict and a decision alike), so the client takes the kind the called
+// method declares for the code, else the kind of the status.
+export type RpcErrorKind =
+  | 'validation'
+  | 'not_found'
+  | 'conflict'
+  | 'forbidden'
+  | 'unauthorized'
+  | 'business_rule'
+  | 'decision_required'
+  | 'internal'
 
-interface JsonRpcRequestEnvelope<M extends RpcMethod = RpcMethod> {
-  readonly jsonrpc: '2.0'
-  readonly method: M
-  readonly params: RpcParams<M>
-  readonly id: JsonRpcId
-}
-
-interface JsonRpcErrorObject {
-  readonly code: number
-  readonly message: string
+// What an RpcError carries besides its status and message: the members of the problem details body.
+export interface RpcErrorDetails {
+  // The stable code; defaults to the code of the status ("not_found" for 404).
+  readonly code?: string
   readonly data?: unknown
+  readonly reference?: string | undefined
+  // The coarse kind; defaults to the kind of the status and code.
+  readonly kind?: RpcErrorKind | undefined
 }
 
-interface JsonRpcResponseEnvelope {
-  readonly id?: JsonRpcId | null
-  readonly result?: unknown
-  readonly error?: JsonRpcErrorObject
-}
-
-// Elarion maps its transport-agnostic AppError kinds onto the JSON-RPC server-reserved range
-// (-32000..-32099) via the framework default AppErrorMapper, so a frontend can branch on the kind
-// directly instead of re-wrapping RpcError. These codes are a wire contract mirrored from the server
-// (src/Elarion.JsonRpc/AppErrorMapper.cs) — keep both in sync. Validation reuses the standard -32602
-// (isInvalidParams) and Internal reuses -32603 (isInternalError), so they are not repeated here.
-export const ElarionErrorCodes = {
-  notFound: -32001,
-  conflict: -32002,
-  forbidden: -32003,
-  businessRule: -32004,
-  unauthorized: -32005,
-  decisionRequired: -32006,
-} as const
-
-// Every error carries a stable string `code` (the contract clients branch on) and `data` (its typed
-// payload). `rpcCode` is the numeric JSON-RPC code, which only encodes the coarse error kind.
+// The server's answer that a call failed: the HTTP status and the problem details body (RFC 9457) it came with.
+// Every error carries a stable string `code` (the contract clients branch on), `data` (its typed payload) and
+// `kind` (the coarse category, with a getter per kind).
 export class RpcError<TCode extends string = string, TData = unknown> extends Error {
   /** The stable machine-readable error code, for example "token.malformed" or "not_found". */
   readonly code: TCode
   /** The typed error payload declared for this code; undefined when the error carries none. */
   readonly data: TData
-  /** The numeric JSON-RPC error code (the coarse error kind, see ElarionErrorCodes). */
-  readonly rpcCode: number
+  /** The HTTP status the server answered with: 400, 401, 403, 404, 409, 422 or 500 for an Elarion host. */
+  readonly status: number
+  /** The coarse kind: the kind the called method declares for the code, else the kind of the status. */
+  readonly kind: RpcErrorKind
   /**
    * The support reference of an unexpected server error (code "internal"): show it next to the message so a
    * user can quote it. Undefined for every other error.
    */
   readonly reference: string | undefined
 
-  constructor(rpcCode: number, message: string, wireData?: unknown) {
+  constructor(status: number, message: string, details?: RpcErrorDetails) {
     super(message)
     this.name = 'RpcError'
-    this.rpcCode = rpcCode
-    const envelope = readErrorData(wireData)
-    this.code = (envelope?.code ?? defaultErrorCode(rpcCode)) as TCode
-    this.data = envelope?.data as TData
-    this.reference = envelope?.reference
+    this.status = status
+    this.code = (details?.code ?? defaultErrorCode(status)) as TCode
+    this.data = details?.data as TData
+    this.reference = details?.reference
+    this.kind = details?.kind ?? statusErrorKind(status, this.code)
   }
 
-  get isParseError() {
-    return this.rpcCode === -32700
+  get isValidation() {
+    return this.kind === 'validation'
   }
 
-  get isInvalidRequest() {
-    return this.rpcCode === -32600
-  }
-
-  get isMethodNotFound() {
-    return this.rpcCode === -32601
-  }
-
-  get isInvalidParams() {
-    return this.rpcCode === -32602
-  }
-
-  get isInternalError() {
-    return this.rpcCode === -32603
-  }
-
-  // Elarion application-error kinds (see ElarionErrorCodes). isInvalidParams also covers Validation;
-  // isInternalError also covers Internal.
   get isNotFound() {
-    return this.rpcCode === ElarionErrorCodes.notFound
+    return this.kind === 'not_found'
   }
 
   get isConflict() {
-    return this.rpcCode === ElarionErrorCodes.conflict
+    return this.kind === 'conflict'
   }
 
   get isForbidden() {
-    return this.rpcCode === ElarionErrorCodes.forbidden
-  }
-
-  get isBusinessRule() {
-    return this.rpcCode === ElarionErrorCodes.businessRule
+    return this.kind === 'forbidden'
   }
 
   get isUnauthorized() {
-    return this.rpcCode === ElarionErrorCodes.unauthorized
+    return this.kind === 'unauthorized'
+  }
+
+  get isBusinessRule() {
+    return this.kind === 'business_rule'
   }
 
   /** The server needs the caller's decision before it runs the call (ADR-0101); answer it and resend. */
   get isDecisionRequired() {
-    return this.rpcCode === ElarionErrorCodes.decisionRequired
+    return this.kind === 'decision_required'
+  }
+
+  /** An unexpected server error; `reference` names it for support. */
+  get isInternal() {
+    return this.kind === 'internal'
   }
 }
 
+// An error answer without a problem details body: a proxy's HTML page, a plain-text 502, an empty 503.
 export class RpcTransportError extends Error {
   readonly status: number
   readonly statusText: string
@@ -411,6 +364,8 @@ export class RpcTransportError extends Error {
   }
 }
 
+// An answer that breaks the wire contract: a success body that is not JSON, an error payload that does not match
+// its declared contract, an upload answered without a file reference.
 export class RpcProtocolError extends Error {
   constructor(message: string) {
     super(message)
@@ -422,13 +377,13 @@ export class RpcProtocolError extends Error {
 // aborted. A caller's own AbortSignal still throws the fetch abort error, so a cancel is never a timeout.
 export class RpcTimeoutError extends Error {
   readonly timeoutMs: number
-  readonly methods: readonly RpcMethod[]
+  readonly method: RpcMethod
 
-  constructor(timeoutMs: number, methods: readonly RpcMethod[]) {
-    super(`RPC request ${methods.join(', ')} timed out after ${timeoutMs} ms.`)
+  constructor(timeoutMs: number, method: RpcMethod) {
+    super(`RPC request ${method} timed out after ${timeoutMs} ms.`)
     this.name = 'RpcTimeoutError'
     this.timeoutMs = timeoutMs
-    this.methods = methods
+    this.method = method
   }
 }
 
@@ -436,23 +391,25 @@ export class RpcTimeoutError extends Error {
 // command that lost to a concurrent one and committed nothing (a serialization failure or deadlock, a busy lock).
 const rpcRetryableCodes: ReadonlySet<string> = new Set(['idempotency.in_progress', 'concurrency.contended', 'concurrency.locked'])
 
+// The statuses a retry can clear, whatever the body: a timeout, a rate limit, a server or gateway failure.
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500
+}
+
 /**
  * Whether sending the same call again can succeed — for a query client's retry policy. Retryable: a network
- * failure, a timeout, a 408, 429 or 5xx transport answer, an unexpected server error (code "internal"), a
- * request whose idempotency key is still in progress, and a command that lost to a concurrent one
- * ("concurrency.contended", "concurrency.locked"). Final: every answer the server decided (validation, not found,
- * conflict, among them "concurrency.conflict", which asks to reload first, forbidden, unauthorized, business rule, a
- * decision to make), a params or protocol error, and a call the caller aborted. An error mapError wrapped is
- * judged by its `cause`.
+ * failure, a timeout, a 408, 429 or 5xx answer, an unexpected server error (code "internal"), a request whose
+ * idempotency key is still in progress, and a command that lost to a concurrent one ("concurrency.contended",
+ * "concurrency.locked"). Final: every answer the server decided (validation, not found, conflict, among them
+ * "concurrency.conflict", which asks to reload first, forbidden, unauthorized, business rule, a decision to make), a
+ * params or protocol error, and a call the caller aborted. An error mapError wrapped is judged by its `cause`.
  */
 export function isRetryable(error: unknown): boolean {
   for (let current = error, depth = 0; current !== undefined && current !== null && depth < 8; depth++) {
     if (current instanceof RpcTimeoutError) return true
-    if (current instanceof RpcTransportError) {
-      return current.status === 408 || current.status === 429 || current.status >= 500
-    }
+    if (current instanceof RpcTransportError) return isRetryableStatus(current.status)
     if (current instanceof RpcError) {
-      return current.code === 'internal' || rpcRetryableCodes.has(current.code)
+      return current.code === 'internal' || rpcRetryableCodes.has(current.code) || isRetryableStatus(current.status)
     }
     if (current instanceof RpcProtocolError || current instanceof RpcParamsValidationError) return false
     if (current instanceof Error && current.name === 'AbortError') return false
@@ -466,13 +423,13 @@ export function isRetryable(error: unknown): boolean {
 
 /**
  * Whether the service is unavailable rather than the call refused: the server, or the platform or proxy in front
- * of it, answered 503 Service Unavailable — maintenance, a stopped or restarting installation, an overload. Show
- * a "back soon" state instead of an error; the call is retryable. An error mapError wrapped is judged by its
- * `cause`.
+ * of it, answered 503 Service Unavailable — maintenance, a stopped or restarting installation, an overload — with or
+ * without a problem details body. Show a "back soon" state instead of an error; the call is retryable. An error
+ * mapError wrapped is judged by its `cause`.
  */
 export function isServiceUnavailable(error: unknown): boolean {
   for (let current = error, depth = 0; current !== undefined && current !== null && depth < 8; depth++) {
-    if (current instanceof RpcTransportError) return current.status === 503
+    if (current instanceof RpcTransportError || current instanceof RpcError) return current.status === 503
     current = current instanceof Error ? current.cause : undefined
   }
   return false
@@ -522,36 +479,32 @@ function issueFieldErrors(cause: unknown): Record<string, string[]> {
   return Object.fromEntries(fieldErrors)
 }
 
-export function createRpcApi(options: RpcClientOptions): RpcApi {
+// The client as a tree of calls: `rpc.invoices.create(params)` for `client.call('invoices.create', params)`.
+export function createRpcApi(options: RpcClientOptions = {}): RpcApi {
   const client = createRpcClient(options)
   const calls: Record<string, unknown> = {}
-  const requests: Record<string, unknown> = {}
 
   for (const method of rpcMethodNames) {
     setApiPath(calls, method, (params: unknown, requestOptions?: RpcRequestOptions) =>
       client.call(method, params as RpcParams<typeof method>, requestOptions))
-    setApiPath(requests, method, (params: unknown) => ({
-      method,
-      params: params as RpcParams<typeof method>,
-    }))
   }
 
   return {
     ...calls,
     $client: client,
-    $batch: client.batch,
-    $request: requests,
   } as unknown as RpcApi
 }
 
-export function createRpcClient(options: RpcClientOptions): RpcClient {
+// One call is one request: the params as the JSON body, sent to the operation's own URL with POST (a query with
+// QUERY), answered by the result as the body, or by a problem details body with the status of the error.
+export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
   const fetchImpl = options.fetch ?? globalThis.fetch
   if (!fetchImpl) {
     throw new Error('No fetch implementation is available. Pass fetch in createRpcClient options.')
   }
 
-  let nextId = 1
-  const createId = options.idGenerator ?? (() => globalThis.crypto?.randomUUID?.() ?? String(nextId++))
+  const baseUrl = options.url ?? rpcPrefix
+  const queryMethod = options.queryMethod ?? 'QUERY'
   const validateParams = options.validateParams ?? true
   const validateResults = options.validateResults ?? true
   const idempotencyEnabled = options.idempotency?.enabled ?? true
@@ -566,30 +519,50 @@ export function createRpcClient(options: RpcClientOptions): RpcClient {
     return idempotencyEnabled && rpcIdempotentMethods.has(method) ? generateIdempotencyKey() : undefined
   }
 
-  async function post(
-    payload: unknown,
+  // Sends one call and resolves to the result as the body carried it. 200 carries the result; 204 (an operation
+  // without a value) none, which reads as {}. Any other status is an error: an RpcError when the body is a problem
+  // details object, an RpcTransportError when it is not (a proxy's page). A success body that is not JSON is an
+  // RpcProtocolError.
+  async function send(
+    method: RpcMethod,
+    params: unknown,
+    idempotencyKey: string | undefined,
     context: RpcRequestContext,
     requestOptions?: RpcRequestOptions,
     span?: RpcClientSpan
   ): Promise<unknown> {
-    const timeout = resolveTimeout(context, requestOptions)
+    const timeout = resolveTimeout(method, requestOptions)
     const timer = timeout === undefined ? undefined : new AbortController()
     const handle = timer === undefined
       ? undefined
-      : setTimeout(() => timer.abort(new RpcTimeoutError(timeout as number, context.methods)), timeout)
+      : setTimeout(() => timer.abort(new RpcTimeoutError(timeout as number, method)), timeout)
     try {
-      const response = await fetchImpl(options.url, {
-        method: 'POST',
-        headers: await buildHeaders(options.headers, context, requestOptions?.headers, span?.headers),
-        body: JSON.stringify(payload),
+      const headers = await buildHeaders(options.headers, context, requestOptions?.headers, span?.headers)
+      if (idempotencyKey !== undefined) headers.set('Idempotency-Key', idempotencyKey)
+      const response = await fetchImpl(operationUrl(baseUrl, method), {
+        method: rpcMethodInfo[method]?.readOnly ? queryMethod : 'POST',
+        headers,
+        body: JSON.stringify(params ?? {}),
         signal: anySignal(requestOptions?.signal, timer?.signal),
       })
+      const body = await response.text()
 
       if (!response.ok) {
-        throw new RpcTransportError(response.status, response.statusText, await response.text())
+        const problem = parseJsonObject(body)
+        if (problem === undefined) {
+          throw new RpcTransportError(response.status, response.statusText, body)
+        }
+        throw toRpcError(method, response.status, response.statusText, problem, validateResults)
       }
 
-      return await response.json()
+      if (response.status === 204 || body.trim() === '') {
+        return {}
+      }
+      try {
+        return JSON.parse(body) as unknown
+      } catch {
+        throw new RpcProtocolError(`The answer of ${JSON.stringify(method)} is not JSON.`)
+      }
     } catch (error) {
       // Our timer fired, not the caller's signal: the timeout, not the fetch abort error, is the failure.
       if (timer?.signal.aborted && !requestOptions?.signal?.aborted) throw timer.signal.reason
@@ -599,25 +572,19 @@ export function createRpcClient(options: RpcClientOptions): RpcClient {
     }
   }
 
-  // The per-call override, else the longest of the methods' timeouts (timeoutFor, the timeout tag, timeoutMs).
-  function resolveTimeout(context: RpcRequestContext, requestOptions?: RpcRequestOptions): number | undefined {
+  // The per-call override, else the method's timeout (timeoutFor, the timeout tag, timeoutMs).
+  function resolveTimeout(method: RpcMethod, requestOptions?: RpcRequestOptions): number | undefined {
     const override = requestOptions?.timeoutMs
     if (override === false) return undefined
     if (typeof override === 'number') return override
-    let timeout: number | undefined
-    for (const method of context.methods) {
-      const forMethod = options.timeoutFor?.(method)
-        ?? parseTimeoutTag(rpcMethodInfo[method]?.tags.timeout)
-        ?? options.timeoutMs
-      if (forMethod !== undefined && (timeout === undefined || forMethod > timeout)) timeout = forMethod
-    }
-    return timeout
+    return options.timeoutFor?.(method)
+      ?? parseTimeoutTag(rpcMethodInfo[method]?.tags.timeout)
+      ?? options.timeoutMs
   }
 
-  // Pre-flight params validation runs on the caller-supplied params, before the idempotency key is
-  // merged into params._meta (the params schema does not know _meta) and before any request is built,
-  // so a failure never reaches the wire. The original params object is sent unchanged — Zod object
-  // parsing strips unknown keys, so the parse output is deliberately discarded.
+  // Pre-flight params validation runs on the caller-supplied params, before any request is built, so a failure
+  // never reaches the wire. The original params object is sent unchanged — Zod object parsing strips unknown
+  // keys, so the parse output is deliberately discarded.
   function assertValidParams<M extends RpcMethod>(method: M, params: RpcParams<M>): void {
     if (!validateParams) {
       return
@@ -648,103 +615,11 @@ export function createRpcClient(options: RpcClientOptions): RpcClient {
     ): Promise<RpcResult<M>> {
       assertValidParams(method, params)
       const idempotencyKey = resolveIdempotencyKey(method, requestOptions?.idempotencyKey)
-      const request = createRequest(method, withIdempotencyKey(params, idempotencyKey), createId())
-      const context: RpcRequestContext = { methods: [method], batch: false }
+      const context: RpcRequestContext = { methods: [method] }
       const span = options.instrumentation?.startSpan(context)
       try {
-        const raw = await post(request, context, requestOptions, span)
-        const response = parseResponseEnvelope(raw)
-        // A spec-compliant server reports request-level failures (e.g. parse errors) with "id": null —
-        // surface the server error instead of a generic id-mismatch protocol error.
-        if (response.error && (response.id === null || response.id === undefined)) {
-          throw toRpcError(response.error, method, validateResults)
-        }
-
-        if (!idsEqual(response.id, request.id)) {
-          throw new RpcProtocolError('JSON-RPC response id does not match request id.')
-        }
-
-        if (response.error) {
-          throw toRpcError(response.error, method, validateResults)
-        }
-
-        return parseResult(method, response.result)
-      } catch (error) {
-        span?.setError(error)
-        throw error
-      } finally {
-        span?.end()
-      }
-    },
-
-    async batch<const T extends readonly BatchItem[]>(
-      items: T,
-      requestOptions?: RpcRequestOptions
-    ): Promise<BatchResult<T>> {
-      if (items.length === 0) {
-        return [] as unknown as BatchResult<T>
-      }
-
-      // Validate every item before building any request, so an invalid batch never partially sends.
-      for (const item of items) {
-        assertValidParams(item.method, item.params)
-      }
-
-      const requests = items.map((item) =>
-        createRequest(
-          item.method,
-          withIdempotencyKey(item.params, resolveIdempotencyKey(item.method, item.idempotencyKey)),
-          createId()
-        )
-      )
-      const context: RpcRequestContext = { methods: items.map((item) => item.method), batch: true }
-      const span = options.instrumentation?.startSpan(context)
-      try {
-        const raw = await post(requests, context, requestOptions, span)
-
-        if (!Array.isArray(raw)) {
-          // JSON-RPC 2.0: a whole-batch failure (invalid JSON, batch too large, ...) is a single error
-          // response object — surface the server error instead of a generic protocol error.
-          if (isRecord(raw) && isJsonRpcErrorObject(raw.error)) {
-            throw toRpcError(raw.error)
-          }
-          throw new RpcProtocolError('Expected JSON-RPC batch response array.')
-        }
-
-        const responsesById = new Map<string, JsonRpcResponseEnvelope>()
-        for (const item of raw) {
-          const response = parseResponseEnvelope(item)
-          if (response.id === undefined || response.id === null) {
-            throw new RpcProtocolError('JSON-RPC batch response item is missing an id.')
-          }
-          const responseKey = idKey(response.id)
-          if (responsesById.has(responseKey)) {
-            throw new RpcProtocolError('JSON-RPC batch response contains a duplicate id.')
-          }
-          responsesById.set(responseKey, response)
-        }
-
-        return requests.map((request, index) => {
-          const method = items[index].method
-          const response = responsesById.get(idKey(request.id))
-          if (!response) {
-            return { ok: false, error: new RpcError(-32603, 'Missing JSON-RPC batch response item.') }
-          }
-
-          if (response.error) {
-            try {
-              return { ok: false, error: toRpcError(response.error, method, validateResults) }
-            } catch (error) {
-              return { ok: false, error: new RpcError(-32603, 'Invalid RPC error payload.', { code: 'internal', data: error }) }
-            }
-          }
-
-          try {
-            return { ok: true, result: parseResult(method, response.result) }
-          } catch (error) {
-            return { ok: false, error: new RpcError(-32603, 'Invalid RPC result.', { code: 'internal', data: error }) }
-          }
-        }) as BatchResult<T>
+        const result = await send(method, params, idempotencyKey, context, requestOptions, span)
+        return parseResult(method, result)
       } catch (error) {
         span?.setError(error)
         throw error
@@ -760,10 +635,7 @@ export function createRpcClient(options: RpcClientOptions): RpcClient {
   return {
     ...client,
     call: (method, params, requestOptions) => client.call(method, params, requestOptions).catch((error: unknown) => {
-      throw mapped(error, { methods: [method], batch: false })
-    }),
-    batch: (items, requestOptions) => client.batch(items, requestOptions).catch((error: unknown) => {
-      throw mapped(error, { methods: items.map((item) => item.method), batch: true })
+      throw mapped(error, { methods: [method] })
     }),
   }
 }
@@ -795,30 +667,24 @@ function anySignal(first: AbortSignal | undefined, second: AbortSignal | undefin
   return controller.signal
 }
 
-function createRequest<M extends RpcMethod>(
-  method: M,
-  params: unknown,
-  id: JsonRpcId
-): JsonRpcRequestEnvelope<M> {
-  return { jsonrpc: '2.0', method, params: params as RpcParams<M>, id }
-}
-
 function defaultIdempotencyKey(): string {
   const uuid = globalThis.crypto?.randomUUID?.()
   if (uuid) return uuid
   return `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 }
 
-// Merges the idempotency key into params._meta without mutating the input object; no-op when no key.
-function withIdempotencyKey(params: unknown, key: string | undefined): unknown {
-  if (key === undefined) return params
-  const base = params && typeof params === 'object' && !Array.isArray(params)
-    ? (params as Record<string, unknown>)
-    : {}
-  const existingMeta = base['_meta'] && typeof base['_meta'] === 'object' && !Array.isArray(base['_meta'])
-    ? (base['_meta'] as Record<string, unknown>)
-    : {}
-  return { ...base, _meta: { ...existingMeta, ["dev.wimmesberger.elarion/idempotencyKey"]: key } }
+// The URL of one operation: the base with any trailing "/" removed, then "/" and the operation name, dot included
+// (`/rpc` and `invoices.create` give `/rpc/invoices.create`; a base of '' gives `/invoices.create`). A query string
+// or fragment of the base stays behind the path.
+function operationUrl(base: string | URL, method: string): string | URL {
+  if (base instanceof URL) {
+    const url = new URL(base)
+    url.pathname = `${url.pathname.replace(/\/+$/, '')}/${method}`
+    return url
+  }
+  const end = base.search(/[?#]/)
+  const path = end < 0 ? base : base.slice(0, end)
+  return `${path.replace(/\/+$/, '')}/${method}${end < 0 ? '' : base.slice(end)}`
 }
 
 function setApiPath(root: Record<string, unknown>, method: string, value: unknown): void {
@@ -849,6 +715,7 @@ async function buildHeaders(
 ): Promise<Headers> {
   const headers = new Headers()
   headers.set('Content-Type', 'application/json')
+  headers.set('Accept', 'application/json, application/problem+json')
 
   if (baseHeaders) {
     mergeHeaders(
@@ -889,48 +756,41 @@ function mergeHeaders(target: Headers, source: RpcHeadersInit): void {
   }
 }
 
-function idKey(id: JsonRpcId): string {
-  return `${typeof id}:${String(id)}`
-}
-
-function idsEqual(actual: JsonRpcId | null | undefined, expected: JsonRpcId): boolean {
-  return actual === expected && typeof actual === typeof expected
-}
-
-function parseResponseEnvelope(value: unknown): JsonRpcResponseEnvelope {
-  if (!isRecord(value)) {
-    throw new RpcProtocolError('Expected JSON-RPC response object.')
+// The body of an error answer when it is a JSON object (a problem details body); undefined for anything else.
+function parseJsonObject(body: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(body)
+    return isRecord(value) ? value : undefined
+  } catch {
+    return undefined
   }
-
-  const error = value.error
-  if (error !== undefined && !isJsonRpcErrorObject(error)) {
-    throw new RpcProtocolError('Invalid JSON-RPC error object.')
-  }
-
-  const id = value.id
-  if (id !== undefined && id !== null && typeof id !== 'string' && typeof id !== 'number') {
-    throw new RpcProtocolError('Invalid JSON-RPC response id.')
-  }
-
-  return { id, result: value.result, error }
-}
-
-function isJsonRpcErrorObject(value: unknown): value is JsonRpcErrorObject {
-  return (
-    isRecord(value) &&
-    typeof value.code === 'number' &&
-    typeof value.message === 'string'
-  )
 }
 
 interface RpcErrorDataSchema {
   safeParse(value: unknown): { success: true } | { success: false; error: { message: string } }
 }
 
-function toRpcError(error: JsonRpcErrorObject, method?: RpcMethod, validate = false): RpcError {
-  const rpcError = new RpcError(error.code, error.message, error.data)
+// A problem details body (RFC 9457) as an RpcError: the members `code`, `data` and `reference` Elarion adds, the
+// message from `detail` or `title`, and the kind the method declares for the code, else the kind of the status.
+function toRpcError(
+  method: RpcMethod,
+  status: number,
+  statusText: string,
+  problem: Record<string, unknown>,
+  validate: boolean
+): RpcError {
+  const code = typeof problem.code === 'string' ? problem.code : defaultErrorCode(status)
+  const message = [problem.detail, problem.title, statusText]
+    .find((text): text is string => typeof text === 'string' && text !== '') ?? `HTTP ${status}`
+  const declared = rpcErrorKinds[method]
+  const rpcError = new RpcError(status, message, {
+    code,
+    data: problem.data !== undefined ? problem.data : validationData(problem.errors),
+    reference: typeof problem.reference === 'string' ? problem.reference : undefined,
+    kind: declared !== undefined && Object.prototype.hasOwnProperty.call(declared, code) ? declared[code] : undefined,
+  })
   // A declared payload is part of the contract: validate it like a result so clients can trust the typing.
-  if (validate && method !== undefined) {
+  if (validate) {
     const schemas = rpcErrorDataSchemas as Partial<Record<string, Partial<Record<string, RpcErrorDataSchema>>>>
     const schema = schemas[method]?.[rpcError.code]
     if (schema !== undefined) {
@@ -945,26 +805,40 @@ function toRpcError(error: JsonRpcErrorObject, method?: RpcMethod, validate = fa
   return rpcError
 }
 
-// The wire shape of error.data is always { code, data?, reference? } (ADR-0080).
-function readErrorData(value: unknown): { code: string; data?: unknown; reference?: string | undefined } | undefined {
-  if (!isRecord(value) || typeof value.code !== 'string') return undefined
-  const reference = typeof value.reference === 'string' ? value.reference : undefined
-  return { code: value.code, data: value.data, reference }
+// A validation problem's `errors` (messages by field path, "" for the ones that belong to no field) as the data of a
+// validation error (ValidationErrorData): every message in order, and the map as `fieldErrors`.
+function validationData(errors: unknown): { errors: string[]; fieldErrors: Record<string, string[]> } | undefined {
+  if (!isRecord(errors)) return undefined
+  const fieldErrors: Record<string, string[]> = {}
+  for (const [path, messages] of Object.entries(errors)) {
+    fieldErrors[path] = Array.isArray(messages) ? messages.map(String) : [String(messages)]
+  }
+  return { errors: Object.values(fieldErrors).flat(), fieldErrors }
 }
 
-// Fallback for a server that sends no error.data: the default code of the numeric kind.
-function defaultErrorCode(rpcCode: number): string {
-  switch (rpcCode) {
-    case -32700: return 'parse_error'
-    case -32600: return 'invalid_request'
-    case -32601: return 'method_not_found'
-    case -32602: return 'invalid_params'
-    case ElarionErrorCodes.notFound: return 'not_found'
-    case ElarionErrorCodes.conflict: return 'conflict'
-    case ElarionErrorCodes.forbidden: return 'forbidden'
-    case ElarionErrorCodes.businessRule: return 'business_rule'
-    case ElarionErrorCodes.unauthorized: return 'unauthorized'
-    case ElarionErrorCodes.decisionRequired: return 'decision_required'
+// The code of an error whose body names none: the default code of the status's kind.
+function defaultErrorCode(status: number): string {
+  switch (status) {
+    case 400: return 'validation'
+    case 401: return 'unauthorized'
+    case 403: return 'forbidden'
+    case 404: return 'not_found'
+    case 409: return 'conflict'
+    case 422: return 'business_rule'
+    default: return 'internal'
+  }
+}
+
+// The kind of an error the called method does not declare: the status's, where 409 with the code
+// "decision_required" is a decision rather than a conflict.
+function statusErrorKind(status: number, code: string): RpcErrorKind {
+  switch (status) {
+    case 400: return 'validation'
+    case 401: return 'unauthorized'
+    case 403: return 'forbidden'
+    case 404: return 'not_found'
+    case 409: return code === 'decision_required' ? 'decision_required' : 'conflict'
+    case 422: return 'business_rule'
     default: return 'internal'
   }
 }

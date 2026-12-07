@@ -106,8 +106,8 @@ app.UseAuthentication();
 app.UseElarion(); // snapshot the device principal into the scoped ICurrentUser
 
 // The generated REST tier: GET /devices/{deviceId}/latest comes from GetLatestReading's [HttpEndpoint]
-// through the module bootstrapper — generator-owned binding, AOT-safe RequestDelegate (ADR-0071) — with /rpc and the
-// session.
+// through the module bootstrapper — generator-owned binding, AOT-safe RequestDelegate (ADR-0071) — with the operations at
+// /rpc/{operation} and the session.
 app.MapElarion();
 
 // Hand-authored unary endpoints (RDG-visible — RDG intercepts hand-written call sites only): each is one

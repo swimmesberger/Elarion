@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "JSON-RPC 2.0 Schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
   "methods": {
     "clients.create": {
       "params": {
@@ -40,6 +41,7 @@
           "number"
         ]
       },
+      "module": "Clients",
       "errors": {
         "concurrency.conflict": {
           "kind": "conflict"
@@ -136,6 +138,7 @@
           "email"
         ]
       },
+      "module": "Clients",
       "errors": {
         "forbidden": {
           "kind": "forbidden"
@@ -194,6 +197,7 @@
           "clients"
         ]
       },
+      "module": "Clients",
       "errors": {
         "forbidden": {
           "kind": "forbidden"
@@ -320,6 +324,7 @@
           "needsAttention"
         ]
       },
+      "module": "Invoicing",
       "errors": {
         "forbidden": {
           "kind": "forbidden"
@@ -390,6 +395,7 @@
           "sendJobId"
         ]
       },
+      "module": "Invoicing",
       "errors": {
         "business_rule": {
           "kind": "business_rule"
@@ -497,6 +503,7 @@
           "invoices"
         ]
       },
+      "module": "Invoicing",
       "errors": {
         "forbidden": {
           "kind": "forbidden"
@@ -561,6 +568,7 @@
           "maxAttempts"
         ]
       },
+      "module": "Invoicing",
       "errors": {
         "forbidden": {
           "kind": "forbidden"

@@ -59,7 +59,7 @@ app.UseElarionRoleHolderProxy("actors", "/quotes", "/events");
 app.UseDefaultFiles();
 app.UseStaticFiles(); // the demo dashboard (wwwroot/index.html)
 
-app.MapElarion(); // generated [HttpEndpoint] routes: GET /quotes, GET /quotes/{symbol}; /rpc and the session
+app.MapElarion(); // generated [HttpEndpoint] routes: GET /quotes, GET /quotes/{symbol}; the operations at /rpc/{operation} and the session
 app.MapElarionClientEvents("/events"); // the SSE stream: ?subscriptions=[{"topic":"market.quoteChanged","resource":"ELN"}]
 
 // The ordered tier (ADR-0052) next to the conflated hints above: every accepted tick for one symbol,
