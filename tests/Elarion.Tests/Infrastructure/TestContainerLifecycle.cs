@@ -1,4 +1,5 @@
 using DotNet.Testcontainers.Containers;
+using Npgsql;
 using Xunit;
 
 namespace Elarion.Tests.Infrastructure;
@@ -94,6 +95,12 @@ internal sealed class TestContainerLifecycle {
         finally {
             _gate.Release();
         }
+
+        // Npgsql's global pools are keyed by connection string, and the engine hands a freed host port to the next
+        // container. An idle connection pooled for this container would then be given to a test of another class,
+        // whose first statement reads the shutdown's 57P01 that the stopped server sent to it. Clearing drops idle
+        // connections and retires busy ones when they are returned; the hosts' own data sources are not affected.
+        NpgsqlConnection.ClearAllPools();
     }
 
     private async ValueTask DisposeWithRetryAsync(IAsyncDisposable container) {
