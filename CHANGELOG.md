@@ -450,6 +450,10 @@ minor releases may include breaking changes.
   transaction on SQLite they hold through the transaction's write lock: `LockRowAsync` still answers whether a visible
   row has the key, the advisory locks return and `TryAdvisoryLockAsync` answers `true`. Outside a transaction they are
   refused, and every provider other than PostgreSQL and SQLite still is.
+- **BREAKING: the JSON-RPC and MCP telemetry is named `Elarion.JsonRpc`** (`Elarion.JsonRpc`), not `JsonRpc`, so
+  `Elarion.*` covers every source and meter of the framework. Migration: a host that names the source or meter as a
+  string replaces `"JsonRpc"` with `"Elarion.JsonRpc"`; `JsonRpcTelemetry.ActivitySourceName` and `MeterName` follow
+  on their own.
 - **BREAKING: an enum column of a `[SqlRecord]` is stored by its name** (`Elarion.Sql`, ADR-0144, spec 0017). The
   generated mapper writes the enum's first declared name for its value and reads any declared name; a `[Flags]` enum
   stays a number. An enum in a hand-written statement binds the same way. Migration: an application whose enum

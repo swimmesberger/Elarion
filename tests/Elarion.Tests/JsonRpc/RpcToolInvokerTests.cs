@@ -209,6 +209,14 @@ public sealed class RpcToolInvokerTests {
         result.ErrorCode.Should().Be(-32601);
     }
 
+    // A host that listens to "Elarion.*" hears JSON-RPC and MCP too (ADR-0152): the source and the meter carry the prefix.
+    [Fact]
+    public void TheSourceAndTheMeter_CarryTheElarionPrefix() {
+        JsonRpcTelemetry.ActivitySourceName.Should().Be("Elarion.JsonRpc");
+        JsonRpcTelemetry.MeterName.Should().Be("Elarion.JsonRpc");
+        JsonRpcTelemetry.Source.Name.Should().StartWith("Elarion.");
+    }
+
     [Fact]
     public async Task InvokeAsync_Success_EmitsMcpSpanAndMetrics() {
         using var activities = new ActivityCollector(JsonRpcTelemetry.ActivitySourceName);

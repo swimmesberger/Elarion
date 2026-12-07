@@ -14,10 +14,10 @@ namespace Elarion.JsonRpc;
 /// </remarks>
 public static class JsonRpcTelemetry {
     /// <summary>The logical name used to register the trace source with OpenTelemetry.</summary>
-    public const string ActivitySourceName = "JsonRpc";
+    public const string ActivitySourceName = "Elarion.JsonRpc";
 
     /// <summary>The logical name used to register the meter with OpenTelemetry.</summary>
-    public const string MeterName = "JsonRpc";
+    public const string MeterName = "Elarion.JsonRpc";
 
     /// <summary>Shared <see cref="System.Diagnostics.ActivitySource"/> — thread-safe, singleton lifetime.</summary>
     public static readonly ActivitySource Source = new(ActivitySourceName);
