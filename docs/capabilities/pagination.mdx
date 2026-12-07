@@ -35,17 +35,19 @@ Keyset (seek) pagination is the default for feeds and large lists; offset pagina
 where a UI needs page numbers and a total count.
 
 <Callout type="info">
-  Pagination ships in a **separate package** (`Elarion.Paging`) so the EF Core marker package stays
-  dependency-free. The execution helpers depend on EF Core (`Microsoft.EntityFrameworkCore.Relational`),
-  while the provider-neutral `Page<T>` and `OffsetPage<T>` envelopes and the `IKeysetPageRequest`/`IOffsetPageRequest`
-  contracts live in `Elarion.Abstractions.Paging`. Reference `Elarion.Paging` (the runtime helpers) and
-  `Elarion.EntityFrameworkCore` (which bundles the generator that emits keyset definitions) in the
-  project that owns your entities and handlers:
+  The `Page<T>` and `OffsetPage<T>` envelopes and the `IKeysetPageRequest`/`IOffsetPageRequest` contracts live in
+  `Elarion.Abstractions.Paging`. `Elarion.Paging` holds what both data tiers share and depends on no provider: the sort
+  grammar (`SortKeySet`, `SortMap<T>`), the cursor codec, `[Keyset<T>]` and `PageSize`. The EF Core helpers below
+  (`ToKeysetPageAsync`, `ToOffsetPageAsync`) ship in `Elarion.EntityFrameworkCore`, which also bundles the generator
+  that emits keyset definitions; reference both in the project that owns your entities and handlers:
 
   ```xml
   <PackageReference Include="Elarion.Paging" Version="0.5.1" />
   <PackageReference Include="Elarion.EntityFrameworkCore" Version="0.5.1" />
   ```
+
+  On the SQL tier, `Elarion.Sql` pages a hand-written statement with the same envelopes, requests and sort grammar;
+  see [Pages on the SQL session](#pages-on-the-sql-session).
 </Callout>
 
 ## Keyset pagination
@@ -123,7 +125,7 @@ before paging: the cursor needs the key values your DTO does not carry.
 
 Pass `After` (an `EndCursor` from a prior page) to page forward, `Before` (a `StartCursor`) to page
 backward, or neither for the first page. `Size` is clamped to `maxSize` (defaulting to
-`QueryablePagingExtensions.DefaultMaxSize`, which is `100`).
+`QueryablePagingExtensions.DefaultMaxSize`, which is `PageSize.DefaultMax`, `100`).
 
 <Callout type="warn">
   Cursors are opaque but **not** a security boundary — they encode the boundary row's key values and
@@ -263,7 +265,7 @@ unknown or repeated key, or more keys than the cap) with a field-keyed validatio
 a silently re-sorted list:
 
 ```csharp
-[ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
+// on the handler class: [ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
 public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, CancellationToken ct) {
     if (Sort.Validate(query.Sort) is { } unknownSort) return unknownSort;
 
@@ -288,8 +290,8 @@ if (Sort.Validate(query.Sort, message: refusal => refusal.Reason switch {
 `Sort.Keys` lists every allowed key in declaration order with its declared direction and which one is the default —
 what a client needs to build sort parameters (a column header toggling between `+key` and `-key`) without mirroring
 the declarations by hand. The [JSON-RPC schema](/docs/capabilities/transports/schema-generation) exports them under the
-method's `sortKeys` when the handler declares one static `SortMap` field (with several it exports none and the build
-warns, `ELRPC012`), together with the map's cap as `maxSortLevels`. The generated TypeScript client gives them as
+method's `sortKeys` when the handler declares one static sort map field, a `SortMap` or a `SqlSortMap` (with several it
+exports none and the build warns, `ELRPC012`), together with the map's cap as `maxSortLevels`. The generated TypeScript client gives them as
 `rpcSortKeys['{method}']` and `rpcMaxSortLevels['{method}']`, so a frontend reads the allowed keys and how many it may
 combine instead of copying them.
 
@@ -379,6 +381,29 @@ public async ValueTask<Result<OffsetPage<Item>>> HandleAsync(Query query, Cancel
 ```
 
 The translation is three lines in one place, and the endpoint keeps the vocabulary its clients expect.
+
+## Pages on the SQL session
+
+A handler on the [SQL session](/docs/capabilities/sql-mapping#pages) pages its own statement with the same requests,
+envelopes and sort grammar: `QueryOffsetPageAsync` and `QueryKeysetPageAsync` take the statement the handler writes
+without paging, read it as a derived table, and order, seek, limit and count it. The sort map is a `SqlSortMap<T>`
+over the record's generated sortable columns instead of selectors, and needs no `[Keyset<T>]` declaration: the sort
+map's order is the keyset's.
+
+```csharp
+private static readonly SqlSortMap<Order> Sort = SqlSortMap<Order>
+    .CreateBuilder("createdAt", Order.SortBy.CreatedAt, SortDirection.Descending)
+    .ThenBy(Order.SortBy.Id, SortDirection.Descending)
+    .Add("status", Order.SortBy.Status).ThenBy(Order.SortBy.Id)
+    .Build();
+
+var page = await db.QueryKeysetPageAsync<Order>(
+    $"{Order.Select} WHERE customer_id = {query.CustomerId}", query, Sort, cancellationToken: ct);
+```
+
+`Validate`, the fallback to the default key, the size clamp, the flags and the schema export behave as described
+above. A keyset cursor carries the sort columns' values and is refused for another list or another sort with
+`MalformedCursorException`. Every sort key of a SQL list orders by a non-nullable column.
 
 <Cards>
   <Card title="Entity Framework Core" href="/docs/capabilities/entity-framework">

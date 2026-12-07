@@ -49,6 +49,18 @@ minor releases may include breaking changes.
 - **Two sets of migration steps** (`Elarion.Migrations`, ADR-0160): `MigrationStream.Store` puts a stream in the
   catalog's set (`MigrationStore.Catalog`) or the tenant's (the default); `MigrationRunnerFactory` builds a runner of one
   set over any database, `MigrationPosition` says where a store stands, and `MigrationStreamInfo.Store` reports the set.
+- **Pagination on the SQL session** (`Elarion.Sql`, ADR-0158, spec 0031). `db.QueryOffsetPageAsync<T>(sql, request,
+  sort, maxSize, ct)` and `db.QueryKeysetPageAsync<T>(sql, request, sort, requestedSort, maxSize, ct)` page the
+  statement a handler writes without paging: the session reads it as a derived table, orders it by the request's
+  sort, seeks past a cursor (a row-value comparison when every key runs one way), limits it and counts it
+  (`QueryCountAsync`). The pages are the EF tier's `OffsetPage<T>` and `Page<T>`, read from `IOffsetPageRequest` and
+  `IKeysetPageRequest` with the same size clamp, so the schema, the TypeScript client and `useList` work unchanged. A
+  `SqlSortMap<T>` maps sort keys to the record's sortable columns, which the generator now writes as
+  `Record.SortBy.Column` for every non-nullable column of a type a cursor carries; it shares `Validate`, the sort
+  grammar and the schema export (`sortKeys`, `maxSortLevels`, `ELRPC012`) with `SortMap<T>`. See
+  [Pages](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#pages).
+- **`SortKeySet` and `PageSize`** (`Elarion.Paging`): the sort grammar, the cap and `Validate` shared by `SortMap<T>`
+  and `SqlSortMap<T>`, and the page-size rule (`DefaultMax` 100, `Fallback` 20) of both tiers.
 - **Test support for applications on the SQL session: `Elarion.Testing.Sql` and `Elarion.Testing.PostgreSql`**
   (ADR-0154, spec 0027). Subclass `ElarionTestFixture` once per application and start the real host in
   `StartHostAsync` with the database it hands you; it leases a migrated database per parallel test worker from a pool
@@ -418,6 +430,8 @@ minor releases may include breaking changes.
   `Elarion.EntityFrameworkCore`** (ADR-0158). `ToKeysetPageAsync`, `ToOffsetPageAsync` and
   `QueryablePagingExtensions.DefaultMaxSize` keep their namespace (`Elarion.Paging`); a project that used them through
   `Elarion.Paging` alone references `Elarion.EntityFrameworkCore`. `Elarion.Paging` is now AOT-compatible.
+- **BREAKING: `SortBy` is a reserved member name of a `[SqlRecord]`** (`Elarion.Sql`, `ELSQL011`), for the generated
+  sortable columns. Rename a member called `SortBy`; a column can keep its SQL name with `[SqlColumn("sort_by")]`.
 - **BREAKING: the caller who built a data source owns it** (`Elarion.Sql.PostgreSql`, ADR-0154).
   `AddElarionPostgreSql(dataSource)` no longer disposes the `NpgsqlDataSource` it was given when the service provider
   is disposed, so one source can serve several hosts. A host that relied on the container to dispose it disposes it

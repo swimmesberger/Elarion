@@ -220,6 +220,54 @@ public sealed class UploadLimitsGeneratorTests {
         diagnostics[0].GetMessage().Should().Contain("declares 2 static SortMap fields");
     }
 
+    [Fact]
+    public void WarnsWhenAJsonRpcHandlerDeclaresASortMapOfEachTier() {
+        const string source = Preamble +
+                              """
+
+                              namespace Elarion.Paging {
+                                  public abstract class SortKeySet { }
+                                  public sealed class SortMap<T> : SortKeySet { }
+                              }
+
+                              namespace Elarion.Sql {
+                                  public sealed class SqlSortMap<T> : Elarion.Paging.SortKeySet { }
+                              }
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record Row(int Id);
+                                  public sealed record ListQuery(string? Sort = null) : IQuery;
+                                  public sealed record OtherQuery(string? Sort = null) : IQuery;
+
+                                  [Handler]
+                                  public sealed class ListRows : IHandler<ListQuery, Result<int>> {
+                                      private static readonly Elarion.Paging.SortMap<Row> ByDate = new();
+                                      private static readonly Elarion.Sql.SqlSortMap<Row> ByName = new();
+
+                                      public ValueTask<Result<int>> HandleAsync(ListQuery request, CancellationToken ct) =>
+                                          ValueTask.FromResult<Result<int>>(1);
+                                  }
+
+                                  // One SQL sort map is the one the schema exports.
+                                  [Handler]
+                                  public sealed class ListOther : IHandler<OtherQuery, Result<int>> {
+                                      private static readonly Elarion.Sql.SqlSortMap<Row> Sort = new();
+
+                                      public ValueTask<Result<int>> HandleAsync(OtherQuery request, CancellationToken ct) =>
+                                          ValueTask.FromResult<Result<int>>(1);
+                                  }
+                              }
+                              """;
+
+        var (_, diagnostics) = Run(source);
+
+        diagnostics.Select(static d => d.Id).Should().Equal("ELRPC012");
+        diagnostics[0].GetMessage().Should().Contain("ListRows").And.Contain("declares 2 static SortMap fields");
+    }
+
     private static (GeneratorDriverRunResult Result, IReadOnlyList<Diagnostic> Diagnostics) Run(string source) {
         var syntaxTree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview));
         var compilation = CSharpCompilation.Create(

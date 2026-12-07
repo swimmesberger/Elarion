@@ -96,7 +96,7 @@ Core. An application that leaves EF therefore loses, beyond the stores that deci
 
 | Feature | On EF Core today | Proposal for the SQL tier |
 |---|---|---|
-| Pagination (keyset and offset, validated sort) | over `IQueryable` | a page as fragments: `SqlOrderBy` over a generated list of the record's sortable columns, and a keyset or offset clause, composed like `SqlWhere` |
+| Pagination (keyset and offset, validated sort) | over `IQueryable` | the session pages the handler's statement, read as a derived table, by a sort map over a generated list of the record's sortable columns (built, [spec 0031](../specs/0031-sql-pagination.md); not as fragments, see below) |
 | Resource filters and rules | expressions over `IQueryable` | a resource filter returns a `SqlStatement` predicate for the caller; the list query splices it, the point check runs it for one key |
 | Tenant scoping | a query filter and a `SaveChanges` interceptor | a store per tenant, which no statement can leave: 2.8 |
 | Field-level auditing | a `SaveChanges` interceptor | `IAuditScope.AddChange`, as today for every write that goes past the change tracker. Nothing generated until an application needs it |
@@ -128,6 +128,15 @@ applies it.
 
 `migration add` writes the trigger with a table that has the two columns, and the drift check reports a table
 that has the columns and no trigger.
+
+Pagination is built (2026-12-07, [spec 0031](../specs/0031-sql-pagination.md),
+[ADR-0158](decisions/0158-a-page-of-a-hand-written-statement.md)), with one change to the proposal above: the
+handler does not compose the page from fragments. `QueryOffsetPageAsync` and `QueryKeysetPageAsync` take the
+statement the handler writes without paging and order, seek, limit and count it as a derived table, so no list can
+forget the seek or the extra row, and step 9's `SqlOrderBy` is not needed for it. The sort keys map to the generated
+sortable columns (`Order.SortBy`), the envelopes, request contracts, sort grammar and cursor codec are the EF tier's,
+and `Elarion.Paging` no longer depends on EF Core. Step 8 built pagination only: the unit of work's time and the
+updated-time trigger, resource filters as predicates and tenant scoping (2.8, step 7) are other rows of this table.
 
 Locks are the one row of this table that is about more than the tier. How a write behaves when another runs at
 the same time, and who answers a conflict, a deadlock or a serialization failure, is a concern of the pipeline
@@ -492,7 +501,7 @@ until the unit of work has a time of its own (2.2).
 | 5 | Archive tables (2.9); built ([spec 0028](../specs/0028-sql-archive-tables.md)) | Small once keys and the drift check exist; it removes a predicate from every query of an application that deletes softly |
 | 6 | Related rows, children by keys first (2.5); built ([spec 0030](../specs/0030-sql-related-rows.md)) | The default of Rails and Laravel; five of the eight EF applications load related rows |
 | 7 | A store per tenant (2.8); built ([spec 0033](../specs/0033-sql-store-per-tenant.md)) | The catalog, provisioning and the plan per store; what the author wants the framework to be good at |
-| 8 | Pagination on the session (2.2) | What an application with lists needs to leave EF |
+| 8 | Pagination on the session (2.2); built ([spec 0031](../specs/0031-sql-pagination.md)) | What an application with lists needs to leave EF |
 | 9 | Described queries and `SqlOrderBy` (2.3, 2.7); built ([spec 0032](../specs/0032-sql-described-queries.md)) | PostgreSQL first; fixed-text statements only |
 
 Steps 1 and 2 can start before slice E of [Next generation](next-gen.md); steps 7 and 8 need it. The steps of

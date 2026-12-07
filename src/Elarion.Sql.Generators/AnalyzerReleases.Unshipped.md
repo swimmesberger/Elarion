@@ -10,7 +10,7 @@
  ELSQL006 | Elarion.Sql | Error    | [SqlRecord] type has no usable constructor
  ELSQL007 | Elarion.Sql | Error    | Annotated property is not writable
  ELSQL010 | Elarion.Sql | Error    | [SqlRecord] type must be partial for self-mapping members
- ELSQL011 | Elarion.Sql | Error    | [SqlRecord] type declares a reserved member name (SqlMapper/Table/Select/ByKey/Set/SqlColumns)
+ ELSQL011 | Elarion.Sql | Error    | [SqlRecord] type declares a reserved member name (SqlMapper/Table/Select/SqlColumns/ByKey/ByKeys/Set/ForeignKeys/SortBy)
  ELSQL012 | Elarion.Sql | Warning  | Collection interpolated where SQL expects an array value (ANY/ALL, @>, <@, &&)
  ELSQL013 | Elarion.Sql | Error    | [SqlKey] property is nullable, stored as JSON or an array, flattened, or not mapped
  ELSQL014 | Elarion.Sql | Error    | [SqlVersion] on a record without a key, on more than one property, or on a key property

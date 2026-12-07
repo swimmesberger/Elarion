@@ -8,6 +8,7 @@ using AwesomeAssertions;
 using EdgeTelemetry.Api.Modules.Telemetry;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Paging;
 using Elarion.Migrations;
 using Elarion.Spreadsheets;
 using Elarion.Sql;
@@ -27,10 +28,13 @@ namespace EdgeTelemetry.Tests;
 public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<TelemetryHost> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // The client's side of the wire: the module's generated JSON metadata under the web defaults. The module declares
-    // no JSON context; the metadata Elarion writes for its contract types serves a client as well as the host.
+    // The client's side of the wire: the module's generated JSON metadata under the web defaults, which serves a client
+    // as well as the host, and the module's one context, for the generic page envelopes the generator does not describe.
     private static readonly JsonSerializerOptions Wire =
-        new(JsonSerializerDefaults.Web) { TypeInfoResolver = TelemetryModuleElarionJsonMetadata.Default };
+        new(JsonSerializerDefaults.Web) {
+            TypeInfoResolver = JsonTypeInfoResolver.Combine(
+                TelemetryJsonContext.Default, TelemetryModuleElarionJsonMetadata.Default)
+        };
 
     private static JsonTypeInfo<T> Json<T>() => (JsonTypeInfo<T>)Wire.GetTypeInfo(typeof(T));
 
@@ -242,6 +246,75 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
             DateTime.UtcNow.Should().BeBefore(deadline, "the outbox worker delivers the event within seconds");
             await Task.Delay(100, Ct);
         }
+    }
+
+    // Paging on the SQL session (spec 0031): a numbered list of the device registry and a feed of readings, both over a
+    // statement the handler wrote, through the generated HTTP endpoints.
+    [Fact]
+    public async Task DeviceList_PagesSortsAndFiltersOverTheSqlSession() {
+        using var client = await StartAsync();
+        foreach (var (id, name, kind) in new[] {
+                     ("dev-c", "Cellar", DeviceKind.Sensor), ("dev-a", "Attic", DeviceKind.Gateway),
+                     ("dev-e", "Entrance", DeviceKind.Sensor), ("dev-b", "Barn", DeviceKind.Gateway),
+                     ("dev-d", "Deck", DeviceKind.Sensor)
+                 })
+            (await client.PostAsJsonAsync(
+                    "/devices", new RegisterDevice.Command(id, name, kind), Json<RegisterDevice.Command>(), Ct))
+                .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var first = await client.GetFromJsonAsync("/devices?size=2", Json<OffsetPage<DeviceRow>>(), Ct);
+        first!.Items.Select(static d => d.Name).Should().Equal("Attic", "Barn");
+        (first.Total, first.HasNext, first.HasPrevious).Should().Be((5, true, false));
+
+        // Descending by name (a leading + would travel as %2B); the last page holds the one device left.
+        var last = await client.GetFromJsonAsync("/devices?page=3&size=2&sort=-name", Json<OffsetPage<DeviceRow>>(), Ct);
+        last!.Items.Select(static d => d.Name).Should().Equal("Attic");
+        (last.Total, last.HasNext, last.HasPrevious).Should().Be((5, false, true));
+
+        // Two keys: kind, then name descending; the filter counts only what it keeps.
+        var byKind = await client.GetFromJsonAsync(
+            "/devices?sort=kind,-name&size=10", Json<OffsetPage<DeviceRow>>(), Ct);
+        byKind!.Items.Select(static d => d.DeviceId).Should().Equal("dev-b", "dev-a", "dev-e", "dev-d", "dev-c");
+        var gateways = await client.GetFromJsonAsync("/devices?kind=Gateway", Json<OffsetPage<DeviceRow>>(), Ct);
+        gateways!.Items.Select(static d => d.DeviceId).Should().Equal("dev-a", "dev-b");
+        gateways.Total.Should().Be(2);
+
+        // A key the list does not declare is refused, and the text of it never reached a statement.
+        using var refused = await client.GetAsync("/devices?sort=name%3B%20DROP%20TABLE%20devices", Ct);
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain("paging.sort_key_unknown");
+    }
+
+    [Fact]
+    public async Task ReadingFeed_PagesNewestFirstByCursorOverTheSqlSession() {
+        using var client = await StartAsync();
+        var start = new DateTimeOffset(2026, 7, 16, 8, 0, 0, TimeSpan.Zero);
+        var readings = Enumerable.Range(0, 5)
+            .Select(i => new ReadingInput {
+                DeviceId = "feed-1", Metric = "temperature", Value = i, RecordedAt = start.AddMinutes(i)
+            })
+            .Append(new ReadingInput { DeviceId = "feed-1", Metric = "humidity", Value = 99, RecordedAt = start })
+            .ToArray();
+        (await client.PostAsJsonAsync("/readings", readings, Json<ReadingInput[]>(), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        const string feed = "/devices/feed-1/readings?metric=temperature&size=2";
+        var newest = await client.GetFromJsonAsync(feed, Json<Page<ReadingRow>>(), Ct);
+        newest!.Items.Select(static r => r.Value).Should().Equal(4, 3);
+        (newest.HasNext, newest.HasPrevious).Should().Be((true, false));
+
+        var older = await client.GetFromJsonAsync(
+            $"{feed}&after={Uri.EscapeDataString(newest.EndCursor!)}", Json<Page<ReadingRow>>(), Ct);
+        older!.Items.Select(static r => r.Value).Should().Equal(2, 1);
+        (older.HasNext, older.HasPrevious).Should().Be((true, true));
+
+        var back = await client.GetFromJsonAsync(
+            $"{feed}&before={Uri.EscapeDataString(older.StartCursor!)}", Json<Page<ReadingRow>>(), Ct);
+        back!.Items.Select(static r => r.Value).Should().Equal(4, 3);
+
+        // A cursor a client made up is a 400, not a silent first page.
+        using var forged = await client.GetAsync($"{feed}&after=bm90LWEtY3Vyc29y", Ct);
+        forged.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]

@@ -485,6 +485,16 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   it archives the children first, itself, with `db.ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp, ct)`.
   Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A scheduled job
   calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
+- **On the SQL tier, page a list with the session, never with `ORDER BY`/`LIMIT`/`OFFSET` written by hand.** The
+  request implements `IOffsetPageRequest` or `IKeysetPageRequest`; declare one `private static readonly
+  SqlSortMap<Order>` built from the generated columns (`SqlSortMap<Order>.CreateBuilder("createdAt",
+  Order.SortBy.CreatedAt, SortDirection.Descending).ThenBy(Order.SortBy.Id, SortDirection.Descending)…Build()`, ending
+  every key's tiebreakers with the key), and return `await db.QueryOffsetPageAsync<Order>($"{Order.Select} WHERE …",
+  query, Sort, maxSize: 100, ct)` or `QueryKeysetPageAsync` with the same statement. Put `[ProducesError(
+  PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]` on the class and `if (Sort.Validate(query.Sort) is { } bad)
+  return bad;` first; answer a `MalformedCursorException` of a keyset page as a validation error. A nullable column has
+  no `SortBy` member: select `coalesce(…)` into a record of its own. A generic page response needs a line in the
+  module's JSON context (`ELRPC016`).
 - **The migration script is the schema's truth; the snapshot follows it.** The host calls
   `if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;` before `Build()`. A schema
   change is `dotnet run -- migration add <Name>`, the SQL, then `dotnet run -- db snapshot`, and the script and

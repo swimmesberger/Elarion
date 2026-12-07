@@ -16,6 +16,12 @@
     <ProjectReference Include="../Elarion.Abstractions/Elarion.Abstractions.csproj"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Paging on the session (spec 0031, ADR-0158) shares the sort grammar, the cursor codec and the page size rule
+         with the EF Core tier; Elarion.Paging is provider-neutral and depends on Abstractions only. -->
+    <ProjectReference Include="../Elarion.Paging/Elarion.Paging.csproj"/>
+  </ItemGroup>
+
   <!-- Bundle the row-mapper source generator's analyzer into this package (single home, like Elarion core's
        bundled generators). NuGet analyzer assets are not transitive, so shipping the generator inside the
        package that declares [SqlRecord] makes the reference self-sufficient. ReferenceOutputAssembly=false

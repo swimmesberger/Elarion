@@ -502,6 +502,19 @@ The children of a set of parent rows, loaded in one statement by the parents' ke
 (`FindChildrenAsync`) and returned grouped by parent (`SqlChildren`, `Of(parent)`). The default of Rails
 `includes` and Django `prefetch_related`; never loaded lazily (ADR-0157).
 _Avoid_: eager loading, include, preload, lazy loading, join fetch
+**Sort map**:
+The fixed list of sort keys a list handler allows, each bound to what it orders by, with one default key and a cap
+on how many keys a sort may combine: `SortMap<T>` (typed selectors, EF tier) or `SqlSortMap<T>` (sortable columns,
+SQL tier), both a `SortKeySet` that parses and validates the request's sort the same way. The schema exports the keys
+of a handler's one static sort map (ADR-0100, ADR-0158).
+_Avoid_: sort whitelist, order map, sort config
+
+**Sortable column**:
+A column of a SQL record that can order a page and carry a keyset cursor, written by the generator as
+`Record.SortBy.Column` (`SqlSortColumn<Record>`): not nullable, not JSON or an array, of a type the cursor codec
+carries. A `SqlSortMap` is built from these only, so a sort key reaches a statement only as a column name the generator
+wrote (ADR-0158). Unlike a column token, it also reads the column's value from a row, which a keyset cursor carries.
+_Avoid_: sort column string, order-by fragment
 
 **Row version**:
 The column of a SQL record, marked `[SqlVersion]`, that makes a lost update visible: a number the key statements

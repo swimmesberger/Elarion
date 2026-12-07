@@ -273,6 +273,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         builder.AppendLine("    }");
 
+        EmitSortColumns(builder, model);
+
         if (model.HasKey) EmitKeyedRecordMembers(builder, model, mapperRef, provider);
 
         if (model.ArchiveTable is not null)

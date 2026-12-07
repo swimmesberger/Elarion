@@ -20,6 +20,8 @@ public sealed partial class HandlerRegistrationGenerator {
     private const string UploadConstraintsFqn = "global::Elarion.Abstractions.UploadConstraints";
     private const string DeclaredUploadConstraintsFqn = "global::Elarion.Abstractions.IDeclaredUploadConstraints";
     private const string SortMapMetadataName = "Elarion.Paging.SortMap<T>";
+    private const string SqlSortMapMetadataName = "Elarion.Sql.SqlSortMap<T>";
+    private const string SortKeySetMetadataName = "Elarion.Paging.SortKeySet";
 
     private static readonly DiagnosticDescriptor InvalidUploadLimitsDescriptor = new(
         "ELUPL001",
@@ -42,8 +44,8 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor AmbiguousSortMapDescriptor = new(
         "ELRPC012",
         "Handler declares more than one sort map",
-        "Handler '{0}' declares {1} static SortMap fields, so the schema cannot tell which one its sort parameter uses "
-        + "and exports no sort keys for it; keep one sort map per handler",
+        "Handler '{0}' declares {1} static SortMap fields (SortMap or SqlSortMap), so the schema cannot tell which one its "
+        + "sort parameter uses and exports no sort keys for it; keep one sort map per handler",
         "Elarion.JsonRpc",
         DiagnosticSeverity.Warning,
         true);
@@ -267,15 +269,15 @@ public sealed partial class HandlerRegistrationGenerator {
                    && SymbolEqualityComparer.Default.Equals(getter.ContainingAssembly, compilation.Assembly));
     }
 
-    // ELRPC012: the schema exports the keys of the one SortMap a handler declares; with several it cannot tell which.
+    // ELRPC012: the schema exports the keys of the one sort map a handler declares (a SortMap<T>, or the SQL tier's
+    // SqlSortMap<T>, both SortKeySets); with several it cannot tell which.
     private static void VerifySortMaps(
         ClassDeclarationSyntax classDecl,
         INamedTypeSymbol classSymbol,
         ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
         var count = 0;
         foreach (var member in classSymbol.GetMembers())
-            if (member is IFieldSymbol { IsStatic: true } field
-                && field.Type.OriginalDefinition.ToDisplayString() == SortMapMetadataName)
+            if (member is IFieldSymbol { IsStatic: true } field && IsSortMap(field.Type))
                 count++;
 
         if (count < 2) return;
@@ -290,6 +292,15 @@ public sealed partial class HandlerRegistrationGenerator {
                     count.ToString(CultureInfo.InvariantCulture)));
                 return;
             }
+    }
+
+    private static bool IsSortMap(ITypeSymbol type) {
+        for (var current = type; current is not null; current = current.BaseType) {
+            var name = current.OriginalDefinition.ToDisplayString();
+            if (name is SortMapMetadataName or SqlSortMapMetadataName or SortKeySetMetadataName) return true;
+        }
+
+        return false;
     }
 
     // The constraints of each upload member as static fields, and the function the decorator calls before the handler.

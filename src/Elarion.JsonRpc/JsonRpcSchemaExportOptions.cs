@@ -46,8 +46,9 @@ public sealed record JsonRpcSchemaExportOptions {
 
     /// <summary>
     /// The handler type of each method, keyed by its request type (the registered <c>HandlerMetadata</c>). The export
-    /// reads a method's <c>[RequestPreset]</c> fields and the sort keys of the <c>SortMap</c> its handler declares from
-    /// it (ADR-0100). Absent, or without an entry for a method, the method exports neither.
+    /// reads a method's <c>[RequestPreset]</c> fields and the sort keys of the sort map (<c>SortMap</c> or
+    /// <c>SqlSortMap</c>) its handler declares from it (ADR-0100). Absent, or without an entry for a method, the method
+    /// exports neither.
     /// </summary>
     public IReadOnlyDictionary<Type, Type>? HandlerTypes { get; init; }
 }

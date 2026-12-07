@@ -265,25 +265,29 @@ public static class JsonRpcSchemaExporter {
         return node;
     }
 
+    // The sort maps of both tiers: SortMap<T> over IQueryable and the SQL tier's SqlSortMap<T> (spec 0031), and the
+    // SortKeySet both derive from, which owns the keys this export reads.
+    private const string SortKeySetTypeName = "Elarion.Paging.SortKeySet";
     private const string SortMapTypeName = "Elarion.Paging.SortMap`1";
+    private const string SqlSortMapTypeName = "Elarion.Sql.SqlSortMap`1";
 
     /// <summary>
-    /// Builds a method's <c>sortKeys</c> array from the one <c>SortMap</c> static field its handler declares — each key
-    /// in declaration order with the direction a bare key applies and, on the default key, <c>default: true</c> — or
-    /// <see langword="null"/> when the handler declares none or more than one (the generator warns, ELRPC012).
-    /// <paramref name="maxLevels"/> is the map's <c>MaxLevels</c>: how many keys one sort may combine.
+    /// Builds a method's <c>sortKeys</c> array from the one sort map static field its handler declares (a
+    /// <c>SortMap&lt;T&gt;</c> or a <c>SqlSortMap&lt;T&gt;</c>) — each key in declaration order with the direction a bare
+    /// key applies and, on the default key, <c>default: true</c> — or <see langword="null"/> when the handler declares
+    /// none or more than one (the generator warns, ELRPC012). <paramref name="maxLevels"/> is the map's
+    /// <c>MaxLevels</c>: how many keys one sort may combine.
     /// </summary>
     /// <remarks>
     /// The map is read by reflection because this build-time export references no paging package; the shape read
-    /// (<c>Keys</c> with <c>Key</c>, <c>Direction</c>, <c>IsDefault</c>, and <c>MaxLevels</c>) is <c>SortMap&lt;T&gt;</c>'s.
+    /// (<c>Keys</c> with <c>Key</c>, <c>Direction</c>, <c>IsDefault</c>, and <c>MaxLevels</c>) is <c>SortKeySet</c>'s.
     /// </remarks>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     private static JsonArray? BuildSortKeysNode(Type handlerType, out int? maxLevels) {
         maxLevels = null;
         var maps = handlerType
             .GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
-            .Where(static field => field.FieldType is { IsGenericType: true } type
-                                   && type.GetGenericTypeDefinition().FullName == SortMapTypeName)
+            .Where(static field => IsSortMap(field.FieldType))
             .ToList();
         if (maps is not [var map] || map.GetValue(null) is not { } sortMap) return null;
 
@@ -305,6 +309,18 @@ public static class JsonRpcSchemaExporter {
         }
 
         return array.Count > 0 ? array : null;
+    }
+
+    private static bool IsSortMap(Type type) {
+        for (var current = type; current is not null; current = current.BaseType) {
+            if (current.FullName == SortKeySetTypeName) return true;
+
+            if (current.IsGenericType
+                && current.GetGenericTypeDefinition().FullName is SortMapTypeName or SqlSortMapTypeName)
+                return true;
+        }
+
+        return false;
     }
 
     // A module name as a method-name prefix ("Billing" -> "billing"); RpcMethodEmission.CamelCaseModule's counterpart.

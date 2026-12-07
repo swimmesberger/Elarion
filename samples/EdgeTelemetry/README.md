@@ -108,6 +108,12 @@ curl -X POST localhost:5217/devices -H 'Content-Type: application/json' -d '{"de
 curl -X POST localhost:5217/devices/rename -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","name":"Roof north","version":1}'
 # → {"deviceId":"edge-1","name":"Roof north","kind":"Gateway","version":2}; the same request again answers 409 (concurrency.conflict)
 curl localhost:5217/devices/edge-1
+
+# Lists on the SQL session (spec 0031): a numbered page with its total, and a feed paged by cursor
+curl "localhost:5217/devices?page=1&size=20&sort=kind,-name"              # {"items":[…],"total":…,"hasNext":…}
+curl "localhost:5217/devices?kind=Gateway"                                # the filter the "gateways" preset sends
+curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50"  # newest first, with endCursor
+curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<endCursor>"
 ```
 
 ## What to look at
@@ -153,6 +159,9 @@ curl localhost:5217/devices/edge-1
   whose stale-version result the handler returns as it is (`409`, ADR-0137). Its `DeviceKind` enum is stored by
   its name in a `text` column, the generator's default for an enum
   ([mapped types](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping), spec 0017).
+  `ListDevices` and `ListReadings` page a statement they write without paging (`db.QueryOffsetPageAsync`,
+  `db.QueryKeysetPageAsync`); their `SqlSortMap` names the generated sortable columns (`DeviceRow.SortBy.Name`), and
+  `TelemetryJsonContext` lists the two generic page envelopes the generator does not describe.
   `ProvisioningRow` declares nothing: `[SqlRecord("device_provisioning", FromSchema = true)]` takes its properties
   and its key from the table in the schema snapshot.
 - **`elarion-sql-schema.json`** — the schema snapshot (ADR-0150): every table the plan creates, the outbox's and the

@@ -104,7 +104,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         "ELSQL011",
         "[SqlRecord] type declares a reserved member name",
         "[SqlRecord] type '{0}' declares a member named '{1}', which collides with a generated "
-        + "self-mapping member; rename it (a mapped column can keep its SQL name via [SqlColumn])",
+        + "self-mapping member (SqlMapper, Table, Select, SqlColumns, ByKey, ByKeys, Set, ForeignKeys, SortBy); rename it "
+        + "(a mapped column can keep its SQL name via [SqlColumn])",
         "Elarion.Sql",
         DiagnosticSeverity.Error,
         true);
@@ -176,11 +177,11 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         true);
 
     // The static members the generated ISqlRecord<T> partial adds to the row type. ByKey, ByKeys and Set are added to
-    // a record with a key only, and ForeignKeys to a record with a [SqlForeignKey], but all are reserved on every
-    // record, so that adding a key or a foreign key never turns a member of the record into an error (ADR-0137,
-    // ADR-0157). SqlColumns holds the column tokens (ADR-0159).
+    // a record with a key only, ForeignKeys to a record with a [SqlForeignKey], and SortBy to a record with a sortable
+    // column (spec 0031), but all are reserved on every record, so that adding a key, a foreign key or a column never
+    // turns a member of the record into an error (ADR-0137, ADR-0157). SqlColumns holds the column tokens (ADR-0159).
     private static readonly string[] ReservedMemberNames =
-        ["SqlMapper", "Table", "Select", "ByKey", "ByKeys", "Set", "ForeignKeys", "SqlColumns"];
+        ["SqlMapper", "Table", "Select", "ByKey", "ByKeys", "Set", "ForeignKeys", "SqlColumns", "SortBy"];
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
