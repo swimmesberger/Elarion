@@ -93,10 +93,11 @@ The recommended authoritative shape uses the PostgreSQL-backed `"actors"` role l
 ```csharp
 [GenerateDbSets]
 [GenerateElarionActorSnapshots]
-[GenerateElarionRoleLeases]
 public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options);
 
-services.AddElarionPostgreSqlActorHome<AppDbContext>();
+services.AddElarionPostgreSql(connectionString);
+services.AddElarionMigrations();             // creates elarion_role_leases (stream Elarion.Coordination)
+services.AddElarionPostgreSqlActorHome();
 services.AddElarionOutbox();
 ```
 
@@ -114,7 +115,7 @@ up front or introducing activation rebalancing. Register the same role set on ev
 [Actor(Placement = ActorPlacementMode.VirtualShards)]
 public sealed class OrderActor(IActorContext<Guid> context) { /* ... */ }
 
-services.AddElarionPostgreSqlActorSharding<AppDbContext>(); // 16 shards by default
+services.AddElarionPostgreSqlActorSharding(); // 16 shards by default
 ```
 
 The PostgreSQL recipe creates `actors:partition-0` through `actors:partition-15` as ordinary role leases. A

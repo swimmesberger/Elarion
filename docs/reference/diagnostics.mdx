@@ -444,15 +444,6 @@ Snapshot-table generation for `[GenerateElarionActorSnapshots]`. See
 | --- | --- | --- | --- |
 | ELASN001 | Error | A context is annotated with `[GenerateElarionActorSnapshots]` but not `[GenerateDbSets]`, so the actor-snapshot `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionActorSnapshots]`. |
 
-## ELROLE — Role leases (PostgreSQL)
-
-Role-lease-table generation for `[GenerateElarionRoleLeases]` (ADR-0049). See
-[Actors — multiple instances and single-homing](/docs/concepts/actors/state-and-placement#multiple-instances-and-single-homing).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELROLE001 | Error | A context is annotated with `[GenerateElarionRoleLeases]` but not `[GenerateDbSets]`, so the role-lease `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionRoleLeases]`. |
-
 ## ELAPW — App passwords (EF Core)
 
 App-password table generation for `[GenerateElarionAppPasswords]` (ADR-0111). See

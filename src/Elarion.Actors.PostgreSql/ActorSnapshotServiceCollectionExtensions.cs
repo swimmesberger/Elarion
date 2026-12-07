@@ -31,19 +31,17 @@ public static class ActorSnapshotServiceCollectionExtensions {
     /// Registers the PostgreSQL actor home (ADR-0048): sugar over the generic role lease (ADR-0049)
     /// — one heartbeat-renewed <c>"actors"</c> role on the app's database elects exactly one
     /// instance as the actor home, enforcing <c>[Actor(Placement = ActorPlacementMode.SingleHome)]</c>.
-    /// <typeparamref name="TDbContext"/> must map the role lease table — annotate the context with
-    /// <c>[GenerateElarionRoleLeases]</c> or call <c>modelBuilder.UseElarionRoleLeases()</c>. To
-    /// Generated actor event consumers record this role on their outbox target group, so
+    /// The lease's table comes from the migration stream <c>Elarion.Coordination</c> (ADR-0145); the host runs the
+    /// plan with <c>AddElarionMigrations</c>. Generated actor event consumers record this role on their outbox target group, so
     /// only the current home can claim it (ADR-0062).
     /// </summary>
-    public static IServiceCollection AddElarionPostgreSqlActorHome<TDbContext>(
+    public static IServiceCollection AddElarionPostgreSqlActorHome(
         this IServiceCollection services,
-        Action<RoleLeaseOptions>? configure = null)
-        where TDbContext : DbContext {
+        Action<RoleLeaseOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
         var options = new RoleLeaseOptions { RoleName = "actors" };
         configure?.Invoke(options);
-        services.AddElarionPostgreSqlRoleLease<TDbContext>(options);
+        services.AddElarionPostgreSqlRoleLease(options);
         services.AddElarionActorHome(options.RoleName);
         return services;
     }

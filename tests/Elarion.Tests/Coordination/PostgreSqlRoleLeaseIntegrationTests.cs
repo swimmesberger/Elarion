@@ -1,7 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Coordination.PostgreSql;
-using Elarion.Tests.Actors;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -12,21 +11,23 @@ namespace Elarion.Tests.Coordination;
 /// <summary>
 /// The ADR-0049 role lease protocol against real PostgreSQL, driven deterministically: the lease
 /// methods take their clock from a shared <see cref="FakeTimeProvider"/> (the database clock is
-/// never consulted), so acquisition, blocking, expiry takeover, and release are all exact.
+/// never consulted), so acquisition, blocking, expiry takeover, and release are all exact. The lease is written
+/// once against the SQL session (ADR-0145), so every scenario runs in a host with EF Core and in one without it.
 /// </summary>
 [Trait("Category", "Integration")]
-public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlActorSnapshotStoreFixture fixture)
-    : IClassFixture<PostgreSqlActorSnapshotStoreFixture> {
+public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlRoleLeaseFixture fixture)
+    : IClassFixture<PostgreSqlRoleLeaseFixture> {
     private static CancellationToken TestToken => TestContext.Current.CancellationToken;
 
-    [Fact]
-    public async Task Acquire_Renew_Block_TakeoverAfterExpiry() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task Acquire_Renew_Block_TakeoverAfterExpiry(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
         var time = new FakeTimeProvider();
-        await using var provider = CreateProvider();
         var role = NewRole();
-        var first = CreateLease(provider, time, role, "instance-a");
-        var second = CreateLease(provider, time, role, "instance-b");
+        var first = CreateLease(host, time, role, "instance-a");
+        var second = CreateLease(host, time, role, "instance-b");
 
         // A acquires; B is blocked while the hold is fresh and learns who holds it.
         (await first.TryAcquireOrRenewAsync(TestToken)).Should().BeTrue();
@@ -50,14 +51,15 @@ public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlActorSnapshotS
         first.CurrentHolder.Should().Be("instance-b");
     }
 
-    [Fact]
-    public async Task Release_HandsTheRoleOverImmediately() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task Release_HandsTheRoleOverImmediately(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
         var time = new FakeTimeProvider();
-        await using var provider = CreateProvider();
         var role = NewRole();
-        var first = CreateLease(provider, time, role, "instance-a");
-        var second = CreateLease(provider, time, role, "instance-b");
+        var first = CreateLease(host, time, role, "instance-a");
+        var second = CreateLease(host, time, role, "instance-b");
 
         (await first.TryAcquireOrRenewAsync(TestToken)).Should().BeTrue();
         (await second.TryAcquireOrRenewAsync(TestToken)).Should().BeFalse();
@@ -70,14 +72,15 @@ public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlActorSnapshotS
         (await second.TryAcquireOrRenewAsync(TestToken)).Should().BeTrue();
     }
 
-    [Fact]
-    public async Task IsHeld_TurnsFalseBeforeAnotherInstanceCanTakeOver() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task IsHeld_TurnsFalseBeforeAnotherInstanceCanTakeOver(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
         var time = new FakeTimeProvider();
-        await using var provider = CreateProvider();
         var role = NewRole();
-        var first = CreateLease(provider, time, role, "instance-a");
-        var second = CreateLease(provider, time, role, "instance-b");
+        var first = CreateLease(host, time, role, "instance-a");
+        var second = CreateLease(host, time, role, "instance-b");
 
         (await first.TryAcquireOrRenewAsync(TestToken)).Should().BeTrue();
 
@@ -89,14 +92,15 @@ public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlActorSnapshotS
         (await second.TryAcquireOrRenewAsync(TestToken)).Should().BeFalse();
     }
 
-    [Fact]
-    public async Task HolderAddress_TravelsWithTheRow_AndFollowsTakeover() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task HolderAddress_TravelsWithTheRow_AndFollowsTakeover(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
         var time = new FakeTimeProvider();
-        await using var provider = CreateProvider();
         var role = NewRole();
-        var first = CreateLease(provider, time, role, "instance-a", "http://10.0.0.1:8080");
-        var second = CreateLease(provider, time, role, "instance-b", "http://10.0.0.2:8080");
+        var first = CreateLease(host, time, role, "instance-a", "http://10.0.0.1:8080");
+        var second = CreateLease(host, time, role, "instance-b", "http://10.0.0.2:8080");
 
         // The holder advertises; the blocked instance learns the holder's address from the row —
         // the whole "how do I reach the holder" story is this one column (ADR-0050).
@@ -112,15 +116,16 @@ public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlActorSnapshotS
         first.CurrentHolderAddress.Should().Be("http://10.0.0.2:8080");
     }
 
-    [Fact]
-    public async Task IndependentRoles_ElectIndependentHolders() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task IndependentRoles_ElectIndependentHolders(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
         var time = new FakeTimeProvider();
-        await using var provider = CreateProvider();
         var actorsRole = NewRole();
         var maintenanceRole = NewRole();
-        var instanceA = CreateLease(provider, time, actorsRole, "instance-a");
-        var instanceB = CreateLease(provider, time, maintenanceRole, "instance-b");
+        var instanceA = CreateLease(host, time, actorsRole, "instance-a");
+        var instanceB = CreateLease(host, time, maintenanceRole, "instance-b");
 
         // Two roles, two holders — one process can be the holder for one concern and not another.
         (await instanceA.TryAcquireOrRenewAsync(TestToken)).Should().BeTrue();
@@ -129,15 +134,35 @@ public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlActorSnapshotS
         instanceB.Role.Should().Be(maintenanceRole);
     }
 
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task ConcurrentAcquisition_OnTwoNodes_ElectsExactlyOneHolder(StoreHost kind) {
+        var nodeA = await fixture.GetHostAsync(kind);
+        await using var nodeB = fixture.CreatePeer(nodeA);
+        var time = new FakeTimeProvider();
+        var role = NewRole();
+        var first = CreateLease(nodeA, time, role, "instance-a");
+        var second = CreateLease(nodeB, time, role, "instance-b");
+
+        var results = await Task.WhenAll(
+            first.TryAcquireOrRenewAsync(TestToken).AsTask(),
+            second.TryAcquireOrRenewAsync(TestToken).AsTask());
+
+        results.Count(acquired => acquired).Should().Be(1);
+        (await nodeA.ScalarAsync<string>("SELECT owner FROM elarion_role_leases WHERE role = $1", role))
+            .Should().Be(results[0] ? "instance-a" : "instance-b");
+    }
+
     private static string NewRole() {
         return $"role-{Guid.CreateVersion7():N}";
     }
 
-    private PostgreSqlRoleLease<ActorSnapshotIntegrationDbContext> CreateLease(
-        ServiceProvider provider, FakeTimeProvider time, string role, string instanceId,
+    private static PostgreSqlRoleLease CreateLease(
+        StoreTestHost host, FakeTimeProvider time, string role, string instanceId,
         string? advertisedAddress = null) {
-        return new PostgreSqlRoleLease<ActorSnapshotIntegrationDbContext>(
-            provider.GetRequiredService<IServiceScopeFactory>(),
+        return new PostgreSqlRoleLease(
+            host.Services.GetRequiredService<IServiceScopeFactory>(),
             new RoleLeaseOptions {
                 RoleName = role,
                 InstanceId = instanceId,
@@ -147,13 +172,13 @@ public sealed class PostgreSqlRoleLeaseIntegrationTests(PostgreSqlActorSnapshotS
                 AdvertisedAddress = advertisedAddress
             },
             time,
-            NullLogger<PostgreSqlRoleLease<ActorSnapshotIntegrationDbContext>>.Instance);
+            NullLogger<PostgreSqlRoleLease>.Instance);
     }
+}
 
-    private ServiceProvider CreateProvider() {
-        var services = new ServiceCollection();
-        services.AddDbContext<ActorSnapshotIntegrationDbContext>(options =>
-            options.UseNpgsql(fixture.ConnectionString));
-        return services.BuildServiceProvider();
+/// <summary>A PostgreSQL store host per <see cref="StoreHost"/> whose migration plan created the role-lease table.</summary>
+public sealed class PostgreSqlRoleLeaseFixture : PostgreSqlStoreFixture {
+    protected override void AddStore(IServiceCollection services) {
+        services.AddElarionPostgreSqlRoleLease(options => options.RoleName = "fixture-role");
     }
 }

@@ -45,7 +45,7 @@ public static class ActorServiceCollectionExtensions {
     /// <c>[Actor(Placement = ActorPlacementMode.SingleHome)]</c> actors then only run on the instance
     /// holding that role.
     /// Provider packages call this from their sugar (e.g.
-    /// <c>AddElarionPostgreSqlActorHome&lt;TDbContext&gt;()</c>); call it directly to home actors on
+    /// <c>AddElarionPostgreSqlActorHome()</c>); call it directly to home actors on
     /// a lease registered some other way.
     /// </summary>
     public static IServiceCollection AddElarionActorHome(this IServiceCollection services, string role = "actors") {

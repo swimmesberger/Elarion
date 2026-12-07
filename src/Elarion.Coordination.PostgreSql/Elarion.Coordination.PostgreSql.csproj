@@ -1,42 +1,32 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>PostgreSQL role leases and fixed role partitions for Elarion (ADR-0049/0062): heartbeat-renewed single-holder election on the app's existing database, with locally cached ownership and advertised holder addresses.</Description>
+    <Description>PostgreSQL role leases and fixed role partitions for Elarion (ADR-0049/0062): heartbeat-renewed single-holder election on the app's existing database, with locally cached ownership and advertised holder addresses. Written once against the SQL session (ADR-0145), with or without EF Core; the lease table ships as a migration stream of its own.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- The store is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Its table is a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mapper is generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
-
-  <!-- Bundle the source generator's analyzer into this package. NuGet analyzer assets are not
-       transitive, so the generator lives in the package each annotated assembly references directly.
-       ReferenceOutputAssembly=false keeps it off the runtime surface; PrivateAssets=all keeps it from
-       becoming a downstream package dependency. -->
-  <ItemGroup>
-    <ProjectReference Include="..\Elarion.Coordination.PostgreSql.Generators\Elarion.Coordination.PostgreSql.Generators.csproj"
-                      ReferenceOutputAssembly="false"
-                      PrivateAssets="all"/>
-  </ItemGroup>
-
-  <Target Name="_BundleElarionRoleLeasesGenerator" BeforeTargets="_GetPackageFiles">
-    <MSBuild Projects="..\Elarion.Coordination.PostgreSql.Generators\Elarion.Coordination.PostgreSql.Generators.csproj"
-             Targets="GetTargetPath">
-      <Output TaskParameter="TargetOutputs" ItemName="_ElarionRoleLeasesGeneratorAnalyzer"/>
-    </MSBuild>
-    <ItemGroup>
-      <None Include="@(_ElarionRoleLeasesGeneratorAnalyzer)"
-            Pack="true"
-            PackagePath="analyzers/dotnet/cs/"
-            Visible="false"/>
-    </ItemGroup>
-  </Target>
 
 </Project>

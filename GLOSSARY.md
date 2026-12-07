@@ -331,8 +331,8 @@ fixed set of role-lease partitions).
 _Avoid_: single-homed flag, clustering, distribution mode
 
 **Role lease**:
-A PostgreSQL lease that makes exactly one instance hold a long-lived application role. It is not a
-distributed-lock API.
+A PostgreSQL lease that makes exactly one instance hold a long-lived application role: a row of
+`elarion_role_leases`, renewed on the SQL session with or without EF Core. It is not a distributed-lock API.
 _Avoid_: leader lock, distributed lock, mutex
 
 **Connection**:

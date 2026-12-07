@@ -1,5 +1,4 @@
 using Elarion.Actors.PostgreSql;
-using Elarion.Coordination.PostgreSql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Testcontainers.PostgreSql;
@@ -56,10 +55,7 @@ public sealed class ActorSnapshotIntegrationDbContext(DbContextOptions<ActorSnap
     : DbContext(options) {
     public DbSet<ActorSnapshotEntity> ActorSnapshots => Set<ActorSnapshotEntity>();
 
-    public DbSet<RoleLeaseEntity> RoleLeases => Set<RoleLeaseEntity>();
-
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         modelBuilder.UseElarionActorSnapshots();
-        modelBuilder.UseElarionRoleLeases();
     }
 }

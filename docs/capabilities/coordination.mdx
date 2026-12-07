@@ -30,35 +30,32 @@ This default targets Elarion's normal scale: roughly 1–10 application nodes on
 already runs. Beyond that tier, replace the coordination seam with dedicated infrastructure rather
 than growing a membership system inside the application.
 
-## Map the lease table
+## Register the database and the migration plan
 
-Add `Elarion.Coordination.PostgreSql` and opt the application's concrete `DbContext` into the model:
+Add `Elarion.Coordination.PostgreSql`. The leases are written on the
+[SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work), so they work the same in a host with EF Core and
+in an EF-free one: register the PostgreSQL database and the [migration plan](/docs/capabilities/migrations), and the
+first lease registration adds the stream `Elarion.Coordination`, which creates `elarion_role_leases` (history table
+`elarion_coordination_schema_history`) before any instance competes for a role:
 
 ```csharp
-using Elarion.Coordination.PostgreSql;
-using Elarion.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
-
-[GenerateDbSets]
-[GenerateElarionRoleLeases]
-public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options)
-    : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        base.OnModelCreating(modelBuilder);
-        ConfigureElarion(modelBuilder); // generated, including elarion_role_leases
-    }
-}
+builder.Services.AddElarionPostgreSql(connectionString);
+builder.Services.AddElarionMigrations();
 ```
 
-The hand-written model equivalent is `modelBuilder.UseElarionRoleLeases()`. Apply the resulting EF
-Core migration before any instance starts competing for a role.
+The table is not part of an EF Core model. A database whose EF migrations created it (from
+`[GenerateElarionRoleLeases]` or `modelBuilder.UseElarionRoleLeases()`, both removed) keeps it and its rows: the stream's
+first step creates the table only where it is missing. Delete the `DropTable("elarion_role_leases")` from the next
+migration EF scaffolds after you remove the attribute or the call, and rename a table with another name, schema or
+PascalCase columns to the defaults first. On a database other than PostgreSQL, the step refuses with a message that
+names the store.
 
 ## Register one lease per role
 
 Each registration adds a keyed `IRoleLease` and its heartbeat worker:
 
 ```csharp
-builder.Services.AddElarionPostgreSqlRoleLease<AppDbContext>(options => {
+builder.Services.AddElarionPostgreSqlRoleLease(options => {
     options.RoleName = "maintenance";
 });
 ```
@@ -85,7 +82,7 @@ When a stable key should select one of several coarse roles without configuring 
 a fixed partition. One process may hold several partitions; this does not add automatic balancing:
 
 ```csharp
-builder.Services.AddElarionPostgreSqlRolePartition<AppDbContext>(partition => {
+builder.Services.AddElarionPostgreSqlRolePartition(partition => {
     partition.Name = "devices";
     partition.PartitionCount = 16;
 });
@@ -148,7 +145,7 @@ only the holder may execute it. `Elarion.AspNetCore` ships a small role-holder p
 
 ```csharp
 builder.Services.AddElarionInstanceAddress();
-builder.Services.AddElarionPostgreSqlRoleLease<AppDbContext>(options => {
+builder.Services.AddElarionPostgreSqlRoleLease(options => {
     options.RoleName = "maintenance";
 });
 
@@ -202,7 +199,7 @@ app.UseElarionPartitionHolderProxy(
 
 ## Actor home is a specialized role
 
-`AddElarionPostgreSqlActorHome<TDbContext>()` composes the same mechanism under the reserved
+`AddElarionPostgreSqlActorHome()` composes the same mechanism under the reserved
 `"actors"` role for `[Actor(Placement = ActorPlacementMode.SingleHome)]` actors. Calls on other instances fail rather than
 forwarding through the actor runtime; host-owned HTTP prefixes can use
 `UseElarionRoleHolderProxy("actors", ...)` to reach a single home, or

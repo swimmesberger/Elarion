@@ -973,19 +973,6 @@ See [Blob uploads](/docs/capabilities/blob-uploads).
 
 See [Actor state and placement](/docs/concepts/actors/state-and-placement#durable-state-with-snapshots).
 
-### `[GenerateElarionRoleLeases]`
-
-- **Package:** `Elarion.Coordination.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<RoleLeaseEntity>` and applies the role-lease model configuration through the EF generator's model-config seam — the leader-election table behind `IRoleLease` (ADR-0049) and therefore behind `[Actor(Placement = ActorPlacementMode.SingleHome)]` (ADR-0048). The hand-written equivalent is `modelBuilder.UseElarionRoleLeases()`. Requires `[GenerateDbSets]` (else `ELROLE001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_role_leases` / `ElarionRoleLeases` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Actors — multiple instances and single-homing](/docs/concepts/actors/state-and-placement#multiple-instances-and-single-homing).
-
 ### `[GenerateElarionAppPasswords]`
 
 - **Package:** `Elarion.AppPasswords.EntityFrameworkCore` · **Applies to:** class

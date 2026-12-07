@@ -205,8 +205,9 @@ Use one or the other for a feature, not both.
 
 The stores that moved onto the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work) are not part
 of your model at all: the [outbox](/docs/capabilities/events/backends#transactional-outbox),
-[idempotency and the inbox](/docs/concepts/idempotency) and the
-[scheduling claims](/docs/capabilities/scheduling/multi-node) write on the session your context is enlisted in, and
+[idempotency and the inbox](/docs/concepts/idempotency), the
+[scheduling claims](/docs/capabilities/scheduling/multi-node) and the
+[role leases](/docs/capabilities/coordination) write on the session your context is enlisted in, and
 their tables come from migration streams of their own
 ([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)).
 If your EF migrations created one of those tables, delete its `DropTable` from the next migration EF scaffolds after
