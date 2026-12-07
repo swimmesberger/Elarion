@@ -89,6 +89,18 @@ public sealed class SqliteSchemaCommandTests(SqliteMigrationsFixture fixture)
     }
 
     [Fact]
+    public async Task Snapshot_DescribesNoStatement_BecauseSqliteDescribesNone() {
+        var connectionString = await CreateDatabaseAsync();
+
+        var (exitCode, output) = await RunAsync(Services(connectionString), "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        output.Should().NotContain("Described");
+        var snapshot = await SchemaSnapshot.ReadFileAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        snapshot.Statements.Should().BeNull("a provider that describes no statement leaves the list out");
+    }
+
+    [Fact]
     public async Task Dump_IsAScriptThatBuildsTheStreamsTables() {
         var connectionString = await CreateDatabaseAsync();
         (await RunAsync(Services(connectionString), "db", "dump", "--stream", "Contacts")).ExitCode.Should().Be(0);

@@ -57,7 +57,8 @@ dotnet run -- db migrate
 Lists, in this order:
 
 1. every invalid step (`invalid`) and every pending step (`pending`) of every stream;
-2. every planned step the snapshot does not record with its checksum (`stale`), with the advice to run
+2. every planned step the snapshot does not record with its checksum, and, when the snapshot describes statements,
+   every fixed-text statement of the application it does not describe (`stale`), with the advice to run
    `db snapshot`;
 3. once nothing is pending, every difference between the configured database and the snapshot (`drift`): a missing
    or extra table or column, another type, nullability, key, identity or allowed values, a missing enum label.
@@ -73,7 +74,10 @@ Exit code 1 when any line is printed. Without a snapshot file the comparison is 
 
 Creates a throwaway database, runs the whole plan there with the application's registrations (scripts, code steps,
 EF Core steps, every stream), describes it, writes the [schema snapshot](/docs/capabilities/migrations#the-schema-snapshot)
-and drops the database. The configured database is not touched.
+and drops the database. The configured database is not touched. On PostgreSQL it also describes the application's
+[fixed-text statements](/docs/capabilities/sql-mapping#described-statements) on that database before dropping it,
+without running them, and lists each statement the database refuses (`refused`, with the SQLSTATE); a refused
+statement does not fail the command, the build reports it (`ELSQL037`).
 
 - **PostgreSQL**: `CREATE DATABASE elarion_scratch_<random>` through the `postgres` database on the configured
   server, with the configured credentials; dropped `WITH (FORCE)` afterwards.

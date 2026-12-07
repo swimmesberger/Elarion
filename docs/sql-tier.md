@@ -144,8 +144,9 @@ The tier's migrations are SQL scripts, so the script is the truth and everything
 ADR-0058 already commits to the first step, a schema snapshot (`elarion-sql-schema.json`) written from a migrated
 database and read by the generator. It is built, with items 1, 2, 4 and 5 below
 ([spec 0023](../specs/0023-sql-schema-workflow.md),
-[ADR-0150](decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)); item 3 is
-step 9 of section 4. Four things follow from it:
+[ADR-0150](decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)), and item 3
+as step 9 of section 4 ([spec 0032](../specs/0032-sql-described-queries.md),
+[ADR-0159](decisions/0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)). Four things follow from it:
 
 1. **Drift check** (ADR-0058): a missing column, a wrong type or a nullability mismatch is a build error.
 2. **Records from the schema.** `[SqlRecord("orders")] public sealed partial record Order;` with no properties:
@@ -158,7 +159,9 @@ step 9 of section 4. Four things follow from it:
    database and its parameter and column types are recorded, as sqlx does with `cargo sqlx prepare` and checks in
    CI. A query whose table or column does not exist then fails the build, not production. sqlx, sqlc and Prisma
    all stop at fixed text and say so; a statement composed from fragments at run time is not described here
-   either.
+   either. Built on PostgreSQL (step 9): `db snapshot` describes the statements on its throwaway database and
+   writes the descriptions into the snapshot, and the build checks each statement and the record it reads
+   (`ELSQL037`–`ELSQL041`).
    Three things the snapshot knows are not declared again on a generated record: the key (the primary key), the
    columns the database assigns (identity and generated columns, never a mere default) and the version (a
    column named `version`). `[SqlKey]`, `[SqlGenerated]` and `[SqlVersion]` are for the properties a record
@@ -308,8 +311,8 @@ The tier is a library. Rails and Laravel are a library and a command line, and t
   and no parser is needed. jOOQ ships the same diagnostics. Built
   ([ADR-0154](decisions/0154-test-support-and-required-data.md),
   [spec 0027](../specs/0027-sql-test-support.md)) as `Elarion.Testing.Sql` and `Elarion.Testing.PostgreSql`, with
-  the repeated-statement counter; the unread-column counter waits for the described queries of step 9, which know a
-  statement's columns.
+  the repeated-statement counter. The unread-column counter is not built; the described queries of step 9, which know a
+  fixed-text statement's columns, are what it can now read.
 - **Migrations of a module**: a module's assembly contributes its steps without the host naming it. This is what
   [Packaged modules](packaged-modules.md) needs, and how Django keeps each application's migrations. Rails
   engines and Laravel packages do it the other way: they copy their migrations into the application, with new
@@ -350,6 +353,10 @@ six hundred statements. Two additions, and no query language:
 - `SqlOrderBy`, which accepts only the generated column constants, so that a sort column from a request can never
   be spliced as text.
 
+Both are built (step 9, [spec 0032](../specs/0032-sql-described-queries.md)). The constants `SqlOrderBy` takes are
+column tokens, `Order.SqlColumns.CreatedAt`, typed so that an interpolation splices them as the column's name where a
+`const string` would bind as a parameter.
+
 This is the answer to "why no query builder": the text stays SQL, and the build knows its columns.
 
 It is an incomplete answer, and jOOQ's manual says where: a statement composed from fragments at run time is
@@ -358,7 +365,9 @@ checked by neither addition, and a renamed column in it is found when it runs. A
 
 One more check costs little. `SqlStatement.Verbatim` is the one place where text that is not a compile-time
 literal can enter a statement. An analyzer reports a call with such text outside a scope that allows it, in the
-role of jOOQ's `@PlainSQL` checker.
+role of jOOQ's `@PlainSQL` checker. Built as `ELSQL042`; the scope that allows it is a suppression with a
+justification, not an attribute of its own
+([ADR-0159](decisions/0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)).
 
 ### 2.8 A tenant has no store of its own
 
@@ -471,7 +480,7 @@ until the unit of work has a time of its own (2.2).
 | 6 | Related rows, children by keys first (2.5); built ([spec 0030](../specs/0030-sql-related-rows.md)) | The default of Rails and Laravel; five of the eight EF applications load related rows |
 | 7 | A store per tenant (2.8) | The catalog, provisioning and the plan per store; what the author wants the framework to be good at |
 | 8 | Pagination on the session (2.2) | What an application with lists needs to leave EF |
-| 9 | Described queries and `SqlOrderBy` (2.3, 2.7) | PostgreSQL first; fixed-text statements only |
+| 9 | Described queries and `SqlOrderBy` (2.3, 2.7); built ([spec 0032](../specs/0032-sql-described-queries.md)) | PostgreSQL first; fixed-text statements only |
 
 Steps 1 and 2 can start before slice E of [Next generation](next-gen.md); steps 7 and 8 need it. The steps of
 [Concurrency control](concurrency.md) run beside these: its versions are part of step 1 here, and its locks on

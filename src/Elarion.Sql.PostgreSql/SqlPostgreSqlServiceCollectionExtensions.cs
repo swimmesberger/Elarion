@@ -141,6 +141,16 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
         services.TryAddSingleton<IMigrationDatabaseFactory>(
             sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey));
+        // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
+        // assemblies.
+        services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);
         return services;
     }
+}
+
+/// <summary>The statements the SQL generator registered in <see cref="SqlDescribedStatements"/> for the loaded assemblies.</summary>
+internal sealed class GeneratedStatementSource : ISchemaStatementSource {
+    public static readonly GeneratedStatementSource Instance = new();
+
+    public IReadOnlyCollection<string> Statements => SqlDescribedStatements.All;
 }

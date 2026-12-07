@@ -9,6 +9,10 @@
     three stay warnings under TreatWarningsAsErrors, because 'db snapshot', the command that writes the snapshot again,
     needs the build; 'db status' fails on a stale snapshot instead.
 
+    A project with a PostgreSQL snapshot also registers its fixed-text statements, which 'db snapshot' describes into the
+    snapshot (ADR-0159); the generator checks each statement against its description. A statement the snapshot does not
+    describe yet is ELSQL041, a warning for the same reason.
+
     Properties (optional):
       ElarionSqlSchemaSnapshot   The snapshot file. Default: elarion-sql-schema.json in the project directory. A
                                  library of records whose application holds the snapshot points at that file. The file
@@ -16,7 +20,7 @@
   -->
   <PropertyGroup>
     <ElarionSqlSchemaSnapshot Condition="'$(ElarionSqlSchemaSnapshot)' == ''">$(MSBuildProjectDirectory)/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELSQL027;ELSQL028;ELSQL030</WarningsNotAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELSQL027;ELSQL028;ELSQL030;ELSQL041</WarningsNotAsErrors>
   </PropertyGroup>
 
   <ItemGroup>

@@ -182,8 +182,24 @@ public sealed partial class SqlRecordMapperGenerator {
         return new ScriptFile(Path.GetFileName(file.Path), builder.ToString());
     }
 
-    private static SchemaInput ReadSchema(
+    /// <summary>The snapshot read once: the schema the records are checked against, and the statements it describes.</summary>
+    private sealed record SnapshotInput(SchemaInput Schema, StatementsInput Statements);
+
+    private static SnapshotInput ReadSnapshot(
         ImmutableArray<(string Path, string? Text)> files, ImmutableArray<ScriptFile> scripts) {
+        var schema = ReadSchema(files, scripts, out var document);
+        // A project with a snapshot registers its statements for 'db snapshot' to describe (ADR-0159), unless the snapshot
+        // says SQLite, which describes none; an unreadable snapshot still registers them, so that writing it again does.
+        var emit = files.Length > 0 && schema.Schema is not { Provider: "sqlite" };
+        var check = schema.Schema is { IsPostgreSql: true, Stale: false } && document is not null
+                                                                       && document.ContainsKey("statements");
+        return new SnapshotInput(schema, new StatementsInput(emit, check, check ? ReadStatements(document!) : EquatableArray<StatementDescriptionModel>.Empty));
+    }
+
+    private static SchemaInput ReadSchema(
+        ImmutableArray<(string Path, string? Text)> files, ImmutableArray<ScriptFile> scripts,
+        out Dictionary<string, object?>? snapshotDocument) {
+        snapshotDocument = null;
         if (files.Length == 0) return new SchemaInput(null, EquatableArray<DiagnosticInfo>.Empty);
 
         var path = files[0].Path;
@@ -205,6 +221,7 @@ public sealed partial class SqlRecordMapperGenerator {
         if (format != SnapshotFormat)
             return Unreadable("it has format " + format + ", this version of Elarion reads format " + SnapshotFormat);
 
+        snapshotDocument = document;
         var provider = Text(document, "provider") ?? "";
         var tables = Objects(document, "tables").Select(table => new SchemaTableModel(
             Text(table, "schema"),

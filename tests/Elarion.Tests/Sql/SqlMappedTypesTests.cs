@@ -77,6 +77,7 @@ public abstract class SqlMappedTypesTests {
         return await session.FindAsync(TypedOrder.ByKey(id), Ct);
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The tests pass the column names.")]
     private async Task<object?> ColumnAsync(string column, TypedOrderId id) {
         await using var session = NewSession();
         return await session.ExecuteScalarAsync<object>(

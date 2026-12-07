@@ -525,8 +525,8 @@ service provider from the builder's registrations and starts no hosted service.
 | Command | What it does |
 | --- | --- |
 | `db migrate` | Applies every pending step and lists them; what a pipeline runs when the application does not migrate at start (`ApplyOnStartup = false`) |
-| `db status` | Lists pending and invalid steps, checks that the [schema snapshot](#the-schema-snapshot) records every step, and compares the database with it; exit code 1 when anything is pending, invalid, stale or drifted |
-| `db snapshot` | Runs the whole plan on a throwaway database and writes `elarion-sql-schema.json` |
+| `db status` | Lists pending and invalid steps, checks that the [schema snapshot](#the-schema-snapshot) records every step and describes every fixed-text statement, and compares the database with it; exit code 1 when anything is pending, invalid, stale or drifted |
+| `db snapshot` | Runs the whole plan on a throwaway database and writes `elarion-sql-schema.json`, with the application's fixed-text statements described on it (PostgreSQL) |
 | `db dump` | Runs the whole plan on a throwaway database and writes a [baseline script](#starting-a-new-database-from-a-baseline-script) of one stream |
 | `db reset` | Drops and creates the configured database, then migrates it; with `--seed` also loads the seed data; Development only unless `--force` |
 | `db seed` | Loads the [seed data](#seed-data) into the migrated database; Development only unless `--force` |
@@ -547,7 +547,8 @@ dotnet run -- db status                          # in CI, against the migrated d
 `elarion-sql-schema.json` is the checked-in description of the schema the plan produces: every stream with its
 steps and their checksums, every table and view with its columns (type, nullability, default, identity, computed,
 comment, the values a `CHECK … IN (…)` allows), its primary key, its unique keys and the stream that created it,
-and on PostgreSQL every enum type with its labels. It is sorted and written with LF line endings, so a schema
+and on PostgreSQL every enum type with its labels and every
+[described statement](/docs/capabilities/sql-mapping#described-statements) of the application. It is sorted and written with LF line endings, so a schema
 change reads as a diff in review.
 
 `db snapshot` writes it from the **scripts and a throwaway database**, never from the configured one: it creates a
@@ -571,6 +572,9 @@ Things to know:
 
 - **Write it after every script.** A script not recorded in the snapshot with its checksum makes it stale: the
   build warns (`ELSQL027`) and stops checking records, and `db status` fails.
+- **And after a new statement.** On PostgreSQL a fixed-text statement the snapshot does not describe is the
+  warning `ELSQL041`, and `db status` names it and fails. The first snapshot of a project describes its statements
+  only on the second run, because the build registers them once the file exists.
 - **A merge conflict** in the file is resolved by taking either side and running `db snapshot` again.
 - **One file for the application.** Module and store streams are in it too; each table names its stream.
 - **A library of records** whose application holds the snapshot points `ElarionSqlSchemaSnapshot` at that file

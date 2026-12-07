@@ -178,9 +178,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
     // The static members the generated ISqlRecord<T> partial adds to the row type. ByKey, ByKeys and Set are added to
     // a record with a key only, and ForeignKeys to a record with a [SqlForeignKey], but all are reserved on every
     // record, so that adding a key or a foreign key never turns a member of the record into an error (ADR-0137,
-    // ADR-0157).
+    // ADR-0157). SqlColumns holds the column tokens (ADR-0159).
     private static readonly string[] ReservedMemberNames =
-        ["SqlMapper", "Table", "Select", "ByKey", "ByKeys", "Set", "ForeignKeys"];
+        ["SqlMapper", "Table", "Select", "ByKey", "ByKeys", "Set", "ForeignKeys", "SqlColumns"];
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -208,9 +208,14 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             .Where(static file => IsMigrationScript(file))
             .Select(static (file, cancellationToken) => ReadScript(file, cancellationToken))
             .Collect();
-        var schema = snapshotFiles.Combine(scripts)
-            .Select(static (pair, _) => ReadSchema(pair.Left, pair.Right))
+        var snapshot = snapshotFiles.Combine(scripts)
+            .Select(static (pair, _) => ReadSnapshot(pair.Left, pair.Right));
+        var schema = snapshot
+            .Select(static (input, _) => input.Schema)
             .WithTrackingName("SqlSchemaSnapshot");
+        var described = snapshot
+            .Select(static (input, _) => input.Statements)
+            .WithTrackingName("SqlDescribedStatements");
 
         // Each record with the schema applied: a record from the schema gets its properties, every record its check.
         var completed = records.Combine(schema).Combine(provider)
@@ -261,6 +266,10 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             .Where(static model => model is not null)
             .Collect()
             .WithTrackingName("SqlDeclaredEnums");
+
+        // The fixed-text statements (ADR-0159): each checked against its description in the snapshot, and all of them
+        // registered for 'db snapshot' to describe.
+        InitializeStatements(context, completed, schema, described);
 
         var registration = completed.Collect().WithTrackingName("SqlMapperRegistration");
         var assemblyName =

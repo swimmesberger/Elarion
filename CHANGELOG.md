@@ -9,6 +9,27 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Described statements on the SQL tier** (`Elarion.Sql`, `Elarion.Migrations`, `Elarion.Sql.PostgreSql`,
+  ADR-0159, spec 0032). On PostgreSQL, `db snapshot` now describes every fixed-text statement of the application on its
+  throwaway database, without running it, and writes the parameter and result column types into
+  `elarion-sql-schema.json` (a new optional `statements` list, format 1 unchanged). The build then fails on a statement
+  the database refuses (`ELSQL037`) and on a record read from a result that does not fit it (`ELSQL038` a missing
+  column, `ELSQL039` a type, `ELSQL040` nullability); a statement the snapshot does not describe is the warning
+  `ELSQL041`, and `db status` fails on it. A statement composed at run time (`SqlWhere`, `SqlOrderBy`, a fragment in a
+  variable) is not described. Run `db snapshot` once more after upgrading; the first run of a project without a
+  snapshot describes its statements on the second. See
+  [Described statements](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#described-statements).
+- **Column tokens and `SqlOrderBy`** (`Elarion.Sql`, ADR-0159, spec 0032). Every `[SqlRecord]` gains `SqlColumns`,
+  one `SqlColumn<TRecord>` per mapped column (`Order.SqlColumns.CreatedAt`, `.Qualified` for `orders.created_at`),
+  which splices into a statement as the column's name. `SqlOrderBy.Ascending(token)`, `Descending`, `By` and
+  `ThenAscending`, `ThenDescending`, `ThenBy` build an immutable order of tokens only that splices as
+  `ORDER BY a ASC, b DESC`, beside `SqlWhere`. See
+  [Sorting by a column a request names](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#sorting-by-a-column-a-request-names).
+- **`ELSQL042`** (`Elarion.Sql`, ADR-0159): text that is not a compile-time constant passed to
+  `SqlStatement.Verbatim` or to a hand-made `SqlColumn<TRecord>` is a warning; a justified
+  `[SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "…")]` allows it in its scope. Existing calls that
+  splice a variable report it, and fail a build with `TreatWarningsAsErrors`: sort with `SqlOrderBy`, or suppress
+  with the reason the text is trusted.
 - **Test support for applications on the SQL session: `Elarion.Testing.Sql` and `Elarion.Testing.PostgreSql`**
   (ADR-0154, spec 0027). Subclass `ElarionTestFixture` once per application and start the real host in
   `StartHostAsync` with the database it hands you; it leases a migrated database per parallel test worker from a pool
@@ -362,6 +383,9 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **`SqlColumns` is a reserved member name on a `[SqlRecord]`** (`ELSQL011`, ADR-0159): the generator writes the
+  record's column tokens there. Rename a member of that name; a mapped column keeps its SQL name with
+  `[SqlColumn("…")]`.
 - **BREAKING: the caller who built a data source owns it** (`Elarion.Sql.PostgreSql`, ADR-0154).
   `AddElarionPostgreSql(dataSource)` no longer disposes the `NpgsqlDataSource` it was given when the service provider
   is disposed, so one source can serve several hosts. A host that relied on the container to dispose it disposes it

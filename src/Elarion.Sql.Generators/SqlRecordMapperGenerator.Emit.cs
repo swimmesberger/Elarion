@@ -253,7 +253,25 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// <summary>The <c>SELECT</c>-list prefix over all mapped columns, as a trusted SQL fragment.</summary>
                                  public static global::Elarion.Sql.SqlStatement Select { get; } =
                                      global::Elarion.Sql.SqlStatement.Verbatim({{SourceLiterals.String(model.SelectSql)}});
+
+                                 /// <summary>
+                                 /// The mapped columns as column tokens: the columns a <c>SqlOrderBy</c> sorts by, and the name of a column
+                                 /// spliced into a statement (<c>{SqlColumns.Name}</c>).
+                                 /// </summary>
+                                 public static class SqlColumns {
                              """);
+        var firstToken = true;
+        foreach (var column in model.Columns) {
+            if (!firstToken) builder.AppendLine();
+            firstToken = false;
+            builder.AppendLine($$"""
+                                         /// <summary>The column <c>{{XmlText(column.ColumnName)}}</c>.</summary>
+                                         public static global::Elarion.Sql.SqlColumn<{{model.TypeName}}> {{column.Name}} { get; } =
+                                             new({{SourceLiterals.String(model.TableName)}}, {{SourceLiterals.String(column.ColumnName)}});
+                                 """);
+        }
+
+        builder.AppendLine("    }");
 
         if (model.HasKey) EmitKeyedRecordMembers(builder, model, mapperRef, provider);
 

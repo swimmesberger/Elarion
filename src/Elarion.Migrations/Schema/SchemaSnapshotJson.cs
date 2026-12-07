@@ -103,6 +103,40 @@ internal static class SchemaSnapshotJson {
                 writer.WriteEndArray();
             }
 
+            if (snapshot.Statements is not null) {
+                writer.WriteStartArray("statements");
+                foreach (var statement in snapshot.Statements) {
+                    writer.WriteStartObject();
+                    writer.WriteString("text", statement.Text);
+                    if (statement.Parameters.Count > 0) WriteStrings(writer, "parameters", statement.Parameters);
+                    if (statement.Columns.Count > 0) {
+                        writer.WriteStartArray("columns");
+                        foreach (var column in statement.Columns) {
+                            writer.WriteStartObject();
+                            writer.WriteString("name", column.Name);
+                            writer.WriteString("type", column.Type);
+                            if (column.Nullable is { } nullable) writer.WriteBoolean("nullable", nullable);
+                            if (column.Table is not null) writer.WriteString("table", column.Table);
+                            if (column.Column is not null) writer.WriteString("column", column.Column);
+                            writer.WriteEndObject();
+                        }
+
+                        writer.WriteEndArray();
+                    }
+
+                    if (statement.Error is { } error) {
+                        writer.WriteStartObject("error");
+                        writer.WriteString("code", error.Code);
+                        writer.WriteString("message", error.Message);
+                        writer.WriteEndObject();
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteEndObject();
         }
 
@@ -176,7 +210,28 @@ internal static class SchemaSnapshotJson {
                     Labels = type.TryGetProperty("labels", out var labels) && labels.ValueKind == JsonValueKind.Array
                         ? Strings(labels)
                         : []
-                }).ToList()
+                }).ToList(),
+                Statements = root.TryGetProperty("statements", out var statements) && statements.ValueKind == JsonValueKind.Array
+                    ? statements.EnumerateArray().Select(statement => new SchemaStatement {
+                        Text = RequiredString(statement, "text"),
+                        Parameters = statement.TryGetProperty("parameters", out var parameters) && parameters.ValueKind == JsonValueKind.Array
+                            ? Strings(parameters)
+                            : [],
+                        Columns = Array(statement, "columns").Select(column => new SchemaStatementColumn {
+                            Name = RequiredString(column, "name"),
+                            Type = RequiredString(column, "type"),
+                            Nullable = column.TryGetProperty("nullable", out var nullable)
+                                       && nullable.ValueKind is JsonValueKind.True or JsonValueKind.False
+                                ? nullable.ValueKind == JsonValueKind.True
+                                : null,
+                            Table = OptionalString(column, "table"),
+                            Column = OptionalString(column, "column")
+                        }).ToList(),
+                        Error = statement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object
+                            ? new SchemaStatementError(RequiredString(error, "code"), RequiredString(error, "message"))
+                            : null
+                    }).ToList()
+                    : null
             };
         }
     }

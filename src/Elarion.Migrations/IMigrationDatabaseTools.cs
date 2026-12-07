@@ -51,6 +51,31 @@ public interface IMigrationDatabaseTools {
     /// (ADR-0154); the fixture then runs the plan's repeatable steps again for the required data.
     /// </summary>
     Task EmptyTablesAsync(SchemaEmptyOptions options, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Describes each statement against the configured database without running it (ADR-0159): the types of its
+    /// parameters and of its result's columns, with the table column each result column reads, or the error the database
+    /// refuses it with. <c>db snapshot</c> describes the application's fixed-text statements on the throwaway database
+    /// and records them in the schema snapshot. Returns <see langword="null"/> when the provider does not describe
+    /// statements; PostgreSQL does, SQLite does not.
+    /// </summary>
+    /// <param name="statements">The statement texts, with <c>@p0, @p1, …</c> placeholders.</param>
+    /// <param name="cancellationToken">Cancels the description.</param>
+    /// <returns>One description per statement, in the order given; <see langword="null"/> when not supported.</returns>
+    Task<IReadOnlyList<SchemaStatement>?> DescribeStatementsAsync(IReadOnlyCollection<string> statements,
+        CancellationToken cancellationToken) {
+        return Task.FromResult<IReadOnlyList<SchemaStatement>?>(null);
+    }
+}
+
+/// <summary>
+/// The fixed-text statements <c>db snapshot</c> describes and <c>db status</c> looks for in the schema snapshot
+/// (ADR-0159). <c>AddElarionPostgreSql</c> registers one over the statements the SQL generator registered for the loaded
+/// assemblies; without one, no statement is described.
+/// </summary>
+public interface ISchemaStatementSource {
+    /// <summary>The statement texts, with <c>@p0, @p1, …</c> placeholders, distinct.</summary>
+    IReadOnlyCollection<string> Statements { get; }
 }
 
 /// <summary>What <see cref="IMigrationDatabaseTools.EmptyTablesAsync"/> leaves as it is.</summary>

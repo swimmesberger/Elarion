@@ -752,6 +752,25 @@ snapshot, together with its key, generated columns and version; a property the r
 written and is checked instead.
 _Avoid_: generated entity, scaffolded record, schema-first model, reverse-engineered record
 
+**Fixed-text statement**:
+A SQL statement whose text the build knows: an interpolated string passed directly to a query or execute method of
+the SQL tier whose holes are values, collections, array parameters, a record's `Table`, `Select` and column tokens, or
+constant fragments. Only a fixed-text statement is described; one with a `SqlWhere`, a `SqlOrderBy` or a fragment held
+in a variable is composed at run time (ADR-0159).
+_Avoid_: static query, constant query, prepared statement (which is a database's run-time concept)
+
+**Described statement**:
+A fixed-text statement as `db snapshot` recorded it in the schema snapshot, on PostgreSQL: its parameter types and
+its result columns, or the error the database answered. The build checks the statement and the record it reads
+against it (`ELSQL037`–`ELSQL041`, ADR-0159).
+_Avoid_: prepared query, checked query, typed query, query metadata
+
+**Column token**:
+A `SqlColumn<TRecord>` the generator writes for each mapped column of a SQL record (`Order.SqlColumns.CreatedAt`):
+it splices into a statement as the column's name, never as a parameter, and is the only thing a `SqlOrderBy` takes
+(ADR-0159).
+_Avoid_: column constant (that is the mapper's `const string`), column name string, column reference, field
+
 **Database commands**:
 The commands an application answers with `dotnet run --` once its host calls `RunElarionCommandAsync`: `db migrate`,
 `db status`, `db snapshot`, `db dump`, `db reset`, `db seed` and `migration add`. They live in the application, not

@@ -23,7 +23,8 @@ internal static class ElarionCommands {
                                          plan and the database; exit 1 when anything is pending, stale or drifted
           db snapshot [--output <file>] [--database <connection string>]
                                          migrate a throwaway database with the plan and write the schema
-                                         snapshot (elarion-sql-schema.json) from it
+                                         snapshot (elarion-sql-schema.json) from it, with the application's
+                                         fixed-text statements described on it (PostgreSQL)
           db dump [--stream <name>] [--version <v>] [--output <dir or file>] [--database <connection string>]
                   [--tool "<dump tool command line>"]
                                          migrate a throwaway database and write a baseline script of one stream
@@ -128,10 +129,11 @@ internal static class ElarionCommands {
 
         var snapshot = await SchemaSnapshot.ReadFileAsync(snapshotPath, cancellationToken);
         var stale = Stale(runner.DescribePlan(), snapshot);
+        stale = [.. stale, .. Undescribed(provider.GetService<ISchemaStatementSource>(), snapshot)];
         foreach (var message in stale) await output.WriteLineAsync($"stale     {message}");
 
         if (stale.Count > 0) {
-            await output.WriteLineAsync($"The schema snapshot {snapshotPath} is older than the plan; write it again with 'db snapshot'.");
+            await output.WriteLineAsync($"The schema snapshot {snapshotPath} is older than the plan or the application's statements; write it again with 'db snapshot'.");
             return Failure;
         }
 
@@ -160,6 +162,14 @@ internal static class ElarionCommands {
         await File.WriteAllTextAsync(outputPath, snapshot.ToJson(), new UTF8Encoding(false), cancellationToken);
         await context.Output.WriteLineAsync(
             $"Wrote {outputPath}: {snapshot.Tables.Count} table(s) and view(s) from {snapshot.Streams.Sum(s => s.Steps.Count)} step(s) in {snapshot.Streams.Count} stream(s), migrated on {built.DatabaseName}.");
+        if (snapshot.Statements is { } statements) {
+            var refused = statements.Where(s => s.Error is not null).ToList();
+            await context.Output.WriteLineAsync(
+                $"Described {statements.Count} statement(s){(refused.Count == 0 ? "." : $"; the database refuses {refused.Count}, which the build reports (ELSQL037):")}");
+            foreach (var statement in refused)
+                await context.Output.WriteLineAsync($"refused   {statement.Error!.Code} {statement.Error.Message}: {Shorten(statement.Text)}");
+        }
+
         return Success;
     }
 
@@ -331,7 +341,12 @@ internal static class ElarionCommands {
         }
 
         var schema = await scratchTools.DescribeAsync(options, cancellationToken);
+        // The application's fixed-text statements, described on the same database (ADR-0159): a description holds only
+        // against the schema it was made on, so it is written with that schema.
+        var source = provider.GetService<ISchemaStatementSource>()?.Statements ?? [];
+        var statements = await scratchTools.DescribeStatementsAsync(source, cancellationToken);
         var snapshot = schema with {
+            Statements = statements?.OrderBy(s => s.Text, StringComparer.Ordinal).ToList(),
             Streams = [
                 .. plan.Select(stream => new SchemaSnapshotStream {
                     Name = stream.Name,
@@ -369,6 +384,28 @@ internal static class ElarionCommands {
         }
 
         return messages;
+    }
+
+    /// <summary>
+    /// The application's fixed-text statements a snapshot that describes statements does not hold: added or changed since
+    /// it was written (ADR-0159). A snapshot of a provider that describes none is not asked.
+    /// </summary>
+    internal static IReadOnlyList<string> Undescribed(ISchemaStatementSource? source, SchemaSnapshot snapshot) {
+        if (source is null || snapshot.Statements is not { } described) return [];
+
+        var texts = described.Select(s => s.Text).ToHashSet(StringComparer.Ordinal);
+        return [
+            .. source.Statements
+                .Where(text => !texts.Contains(text))
+                .Order(StringComparer.Ordinal)
+                .Select(text => $"statement not described: {Shorten(text)}")
+        ];
+    }
+
+    /// <summary>A statement's text on one line, cut after 100 characters, for a message.</summary>
+    private static string Shorten(string text) {
+        var line = string.Join(' ', text.Split((char[]) ['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries));
+        return line.Length <= 100 ? line : line[..99] + "…";
     }
 
     private static bool IsBaselineScript(MigrationStepInfo step) {

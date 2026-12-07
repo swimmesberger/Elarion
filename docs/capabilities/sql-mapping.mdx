@@ -92,6 +92,7 @@ Per `[SqlRecord]` type, a sealed `partial` `{Type}SqlMapper` **and** a self-mapp
 | `Instance` | mapper | The cached singleton. |
 | `Order.SqlMapper`, `Order.InsertCommandText` | **row** | The self-mapping contract (`ISqlRecord<Order>`) the query extensions resolve `T.SqlMapper` through. |
 | `Order.Table`, `Order.Select` | **row** | Typed trusted `SqlStatement` fragments (`Verbatim`) — splice them into interpolations with no `:raw`; forgetting the marker is impossible. |
+| `Order.SqlColumns.*` | **row** | One column token (`SqlColumn<Order>`) per mapped column, with `.Qualified` for `orders.created_at`: it splices as the column's name, and is what [`SqlOrderBy`](#sorting-by-a-column-a-request-names) takes. |
 | `Order.ByKey(…)`, `Order.Set.*`, `OrderSqlKey` | **row** (with `[SqlKey]`) | The key factory, one typed assignment per assignable column, and the key struct the key statements take — see [Rows by key](#rows-by-key). |
 | `FindByKey`, `DeleteByKey`, `UpdateByKeyAndVersion`, `OverwriteByKey`, `Upsert`, … | mapper (with `[SqlKey]`) | The key statements' text: the only generated statements with a predicate, and that predicate is the key, with the version. |
 | `FindAsync`, `FindManyAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | `{Type}SqlKeyStatements` (with `[SqlKey]`) | Typed extension methods on `ISqlSession`; which exist depends on the record, so a call the record cannot make does not build. |
@@ -259,9 +260,14 @@ var page = await db.QueryAsync<Order>($"{Order.Select} {where} LIMIT {limit}", c
   [Array parameters](#array-parameters).
 - A **`SqlStatement`** hole splices as a fragment with its parameters renumbered — a reusable `WHERE`
   piece is just a value. A pure-literal fragment (`Verbatim`, `Order.Select`) inlines with no cost.
-- Trusted identifiers (a validated sort column) splice via **`SqlStatement.Verbatim(col)`** — never a
-  raw `string`. There is no `:raw` format and no `SqlStatement(string)` constructor: a plain string
-  interpolated into a query always binds as a parameter, so injection is structurally impossible.
+- A **column token** (`{Order.SqlColumns.CreatedAt}`) splices as the column's name. A sort column
+  from a request goes through [`SqlOrderBy`](#sorting-by-a-column-a-request-names), which takes tokens only.
+- Other trusted text (a schema name from configuration) splices via **`SqlStatement.Verbatim(text)`** —
+  never a raw `string`. There is no `:raw` format and no `SqlStatement(string)` constructor: a plain string
+  interpolated into a query always binds as a parameter, so injection is structurally impossible. Text that
+  is not a compile-time constant passed to `Verbatim` (or to a hand-made `SqlColumn<T>`) is the warning
+  `ELSQL042`; where it is trusted, suppress it on that member with a justification:
+  `[SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The schema comes from configuration.")]`.
 
 ### Array parameters
 
@@ -314,6 +320,33 @@ Each predicate's interpolated values become parameters — the obvious thing to 
 `SqlWhere` knows only the `WHERE`/`AND` joiners; `OR`, grouping, and joins are hand-written SQL inside
 a predicate fragment. Its build-path cost is a small per-call constant (~2.4 KB for three predicates,
 zero per row); there is no cheaper *safe* way to build a dynamic `WHERE`.
+
+### Sorting by a column a request names
+
+A list endpoint often lets the client choose the sort. The column must reach the statement as a column the record
+maps, never as the request's text: map the request's value to a column token in a `switch`, and build a
+`SqlOrderBy` from it. `SqlOrderBy` takes tokens only, is immutable (a default order can be a static field) and
+splices as `ORDER BY a ASC, b DESC`; a `null` order splices nothing.
+
+```csharp
+var orderBy = query.Sort switch {
+    "name"  => SqlOrderBy.Ascending(Device.SqlColumns.Name),
+    "-name" => SqlOrderBy.Descending(Device.SqlColumns.Name),
+    _       => SqlOrderBy.Descending(Device.SqlColumns.RegisteredAt)
+};
+var where = new SqlWhere();
+if (query.Kind is { } kind) where.And($"kind = {kind}");
+
+var page = await db.QueryAsync<Device>(
+    $"{Device.Select} {where} {orderBy.ThenAscending(Device.SqlColumns.DeviceId)} LIMIT {query.Limit}", ct);
+// … WHERE (kind = @p0) ORDER BY registered_at DESC, device_id ASC LIMIT @p1
+```
+
+End an order with a unique column (`ThenAscending(…Id)`), so that rows the sort ties come back in the same order on
+every page. `By(token, descending)` and `ThenBy` take the direction as a value; `Terms` lists the columns and
+directions. Name the columns a client may sort by in the `switch`: sorting by every column is rarely meant (an
+unindexed column, a column whose order says what it holds). In a join, `Order.SqlColumns.CreatedAt.Qualified` sorts by
+`orders.created_at`.
 
 ## Reads and writes
 
@@ -789,6 +822,49 @@ longer used. A column the generator cannot map (`jsonb`, a PostgreSQL enum type,
 counterpart) or whose property name collides with a member is `ELSQL029`: declare that property. A record from the
 schema whose table is not yet in the snapshot builds with the warning `ELSQL030` and only the properties it
 declares, so that the build `db snapshot` needs succeeds; a current snapshot that lacks the table is `ELSQL021`.
+
+### Described statements
+
+On PostgreSQL, `db snapshot` also describes the application's statements: it asks the throwaway database to prepare
+each one, without running it, and writes what it answers into the snapshot, beside the tables
+([ADR-0159](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)).
+A description holds the statement's text, the types of its parameters, and its result columns: each column's type,
+and for a column read straight from a table, that table, the column and whether it allows NULL. The build then checks
+every statement against its description:
+
+| Finding | Diagnostic |
+| --- | --- |
+| The database refuses the statement (a table or column that does not exist, a syntax error): the SQLSTATE and message | `ELSQL037` |
+| A statement read into a `[SqlRecord]` by its own mapper: a mapped column the result does not have | `ELSQL038` |
+| A result column whose type does not hold the property's type | `ELSQL039` |
+| A non-null property over a result column read from a nullable table column (select `COALESCE(…)` or make the property nullable) | `ELSQL040` |
+| The statement is not in the snapshot (new or changed since `db snapshot`) | `ELSQL041` (warning) |
+
+Only a **fixed-text statement** is described: an interpolated string passed directly to `QueryAsync`,
+`QueryFirstOrDefaultAsync`, `QuerySingleOrDefaultAsync`, `QueryUnbufferedAsync`, `ExecuteAsync` or
+`ExecuteScalarAsync`, whose holes are values, collections, `SqlArray`, a record's `Table`, `Select` and column tokens,
+`Verbatim` of a constant, or `SqlStatement.Empty`. Its text is the same on every call, so the build knows it:
+
+```csharp
+// Described: the text is fixed; the two values are parameters.
+var rows = await db.QueryAsync<ReadingRow>(
+    $"{ReadingRow.Select} WHERE device_id = {deviceId} AND metric = {metric} ORDER BY recorded_at", ct);
+```
+
+<Callout type="warn">
+  A statement composed at run time is **not described** and not checked: one with a `SqlWhere`, a `SqlOrderBy`, a
+  fragment held in a variable or returned by a method, or a hole typed `object`. Its text depends on the call, and
+  no build sees every combination; sqlx, sqlc and Prisma stop at fixed text for the same reason. A renamed column in
+  such a statement is found when it runs, so cover it with a test against a real database, or read through a view
+  with a generated record.
+</Callout>
+
+`ELSQL041` stays a warning under `TreatWarningsAsErrors`, because `db snapshot` needs the build; `db status` fails on
+an undescribed statement instead, so the pipeline stops. The first `db snapshot` of a project that had no snapshot
+can describe nothing yet (the build registers the statements only once the file exists): run it twice. Parameter
+types are recorded, not compared: PostgreSQL converts between the numeric types, and an enum or a converted value binds
+as its column stores it. Not checked: statements on SQLite, a write's or a hand-passed mapper's result against a record
+(only `ELSQL037` and `ELSQL041` apply), and the outer side of an outer join, whose `NOT NULL` column can still read NULL.
 
 ## Transactions (unit of work)
 

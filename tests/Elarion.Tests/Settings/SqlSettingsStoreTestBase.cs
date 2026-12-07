@@ -25,6 +25,7 @@ public abstract class SqlSettingsStoreTestBase(ISettingsStoreFixture fixture) {
         return (host, host.CreateScope().Get<ISettingsStore>());
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The tests pass the column names.")]
     private static async Task<object?> ColumnAsync(StoreHostView host, string column, SettingsScope scope, string key) {
         await using var verify = host.CreateScope();
         var value = await verify.Session.ExecuteScalarAsync<object>(

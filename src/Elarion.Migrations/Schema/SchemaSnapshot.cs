@@ -36,6 +36,13 @@ public sealed record SchemaSnapshot {
     /// <summary>PostgreSQL's enum types, ordered by schema and name.</summary>
     public IReadOnlyList<SchemaEnum> Enums { get; init; } = [];
 
+    /// <summary>
+    /// The application's fixed-text statements as the throwaway database described them, ordered by text (ADR-0159);
+    /// <see langword="null"/> when the snapshot's provider does not describe statements, or it was written before
+    /// statements were described. The SQL generator checks each statement and the record it reads against it.
+    /// </summary>
+    public IReadOnlyList<SchemaStatement>? Statements { get; init; }
+
     /// <summary>The table or view of that name: schema-qualified, or resolved against <see cref="DefaultSchema"/>.</summary>
     /// <param name="name">The name as a statement writes it: <c>orders</c>, <c>billing.invoices</c>, <c>"Orders"</c>.</param>
     public SchemaTable? FindTable(string name) {
@@ -183,6 +190,51 @@ public sealed record SchemaEnum {
     /// <summary>The labels, in the type's order.</summary>
     public IReadOnlyList<string> Labels { get; init; } = [];
 }
+
+/// <summary>
+/// A fixed-text statement of a <see cref="SchemaSnapshot"/> as the database described it (ADR-0159): the types of its
+/// parameters and of its result's columns, or the error the database refused it with.
+/// </summary>
+public sealed record SchemaStatement {
+    /// <summary>The statement's text, with the <c>@p0, @p1, …</c> placeholders the SQL tier binds.</summary>
+    public required string Text { get; init; }
+
+    /// <summary>The type of each parameter, in placeholder order, as <see cref="SchemaColumn.Type"/> spells a type.</summary>
+    public IReadOnlyList<string> Parameters { get; init; } = [];
+
+    /// <summary>The columns of the statement's result, in order; empty for a statement that returns no rows.</summary>
+    public IReadOnlyList<SchemaStatementColumn> Columns { get; init; } = [];
+
+    /// <summary>Why the database refused the statement (a missing table or column, a syntax error); null when it did not.</summary>
+    public SchemaStatementError? Error { get; init; }
+}
+
+/// <summary>A column of a <see cref="SchemaStatement"/>'s result.</summary>
+public sealed record SchemaStatementColumn {
+    /// <summary>The column's name in the result: the column's own, or its alias.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The type, as <see cref="SchemaColumn.Type"/> spells a type.</summary>
+    public required string Type { get; init; }
+
+    /// <summary>
+    /// Whether the column can be <c>NULL</c>, as its table declares it, known when the result reads a column of a table
+    /// as it is; <see langword="null"/> for an expression or a view's column. A <c>NOT NULL</c> column on the outer side
+    /// of an outer join is still <see langword="false"/>: the database reports the declaration, not the join.
+    /// </summary>
+    public bool? Nullable { get; init; }
+
+    /// <summary>The table the column is read from, <c>schema.table</c>; null for an expression.</summary>
+    public string? Table { get; init; }
+
+    /// <summary>The table's column; null for an expression.</summary>
+    public string? Column { get; init; }
+}
+
+/// <summary>The error a database refused a <see cref="SchemaStatement"/> with.</summary>
+/// <param name="Code">The database's error code (PostgreSQL's SQLSTATE, <c>42P01</c> for a missing table).</param>
+/// <param name="Message">The database's message.</param>
+public sealed record SchemaStatementError(string Code, string Message);
 
 /// <summary>Splitting and comparing names the way the databases compare unquoted identifiers.</summary>
 internal static class SchemaNames {

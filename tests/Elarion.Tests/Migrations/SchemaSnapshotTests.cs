@@ -57,6 +57,51 @@ public sealed class SchemaSnapshotTests {
         read.Enums[0].Labels.Should().Equal("sad", "happy");
         json.Should().StartWith("{\n  \"format\": 1,").And.EndWith("}\n").And.NotContain("\r");
         json.Should().NotContain("\"identity\": false").And.NotContain("\"generated\"");
+        json.Should().NotContain("\"statements\"", "a snapshot that describes no statement leaves the key out");
+        read.Statements.Should().BeNull();
+    }
+
+    [Fact]
+    public void ToJson_RoundTripsTheDescribedStatements() {
+        var snapshot = Sample with {
+            Statements = [
+                new SchemaStatement {
+                    Text = "SELECT id, email, count(*) OVER () AS total FROM contacts.people WHERE id = ANY(@p0)",
+                    Parameters = ["_int8"],
+                    Columns = [
+                        new SchemaStatementColumn { Name = "id", Type = "int8", Nullable = false, Table = "contacts.people", Column = "id" },
+                        new SchemaStatementColumn { Name = "email", Type = "text", Nullable = true, Table = "contacts.people", Column = "email" },
+                        new SchemaStatementColumn { Name = "total", Type = "int8" }
+                    ]
+                },
+                new SchemaStatement {
+                    Text = "SELECT phone FROM contacts.people",
+                    Error = new SchemaStatementError("42703", "column \"phone\" does not exist")
+                }
+            ]
+        };
+        var json = snapshot.ToJson();
+
+        var read = SchemaSnapshot.Parse(json);
+
+        read.ToJson().Should().Be(json);
+        read.Statements.Should().HaveCount(2);
+        read.Statements![0].Parameters.Should().Equal("_int8");
+        read.Statements[0].Columns[2].Should().BeEquivalentTo(
+            new SchemaStatementColumn { Name = "total", Type = "int8" }, "a computed column has no origin");
+        read.Statements[1].Error.Should().Be(new SchemaStatementError("42703", "column \"phone\" does not exist"));
+        SchemaSnapshot.Parse((Sample with { Statements = [] }).ToJson()).Statements.Should().NotBeNull().And.BeEmpty();
+    }
+
+    [Fact]
+    public void Undescribed_NamesTheStatementsTheSnapshotDoesNotHold() {
+        var snapshot = Sample with { Statements = [new SchemaStatement { Text = "SELECT 1" }] };
+
+        ElarionCommands.Undescribed(new Statements("SELECT 1", "SELECT\n  2"), snapshot)
+            .Should().Equal("statement not described: SELECT 2");
+        ElarionCommands.Undescribed(new Statements("SELECT 2"), Sample)
+            .Should().BeEmpty("a snapshot without statements comes from a provider that describes none");
+        ElarionCommands.Undescribed(null, snapshot).Should().BeEmpty();
     }
 
     [Fact]
@@ -181,5 +226,9 @@ public sealed class SchemaSnapshotTests {
         return new MigrationStepInfo {
             Kind = kind, Version = version, Name = name, Description = name, Checksum = checksum, Stream = stream
         };
+    }
+
+    private sealed class Statements(params string[] texts) : ISchemaStatementSource {
+        IReadOnlyCollection<string> ISchemaStatementSource.Statements => texts;
     }
 }

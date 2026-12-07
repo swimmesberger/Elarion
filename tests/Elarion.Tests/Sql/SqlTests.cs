@@ -62,6 +62,7 @@ public sealed class SqlTests {
     }
 
     [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The test splices a trusted identifier held in a local.")]
     public void VerbatimSplice_TrustedIdentifier() {
         // A dynamic trusted identifier (a validated table/column/sort name) splices via Verbatim;
         // there is no ':raw' format — a raw string interpolated into a query binds as a parameter.

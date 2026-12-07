@@ -25,6 +25,8 @@ internal sealed class OutboxStore(ISqlSession session, OutboxOptions options, Ti
     private const int PurgeBatchSize = 1_000;
 
     // RETURNING names every column through the updated table's alias: the claim CTE also has an "id".
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL042",
+        Justification = "The text is the generated column list, each name prefixed with the table's alias.")]
     private static readonly SqlStatement ClaimedColumns = SqlStatement.Verbatim(
         string.Join(", ", OutboxMessageSqlMapper.Columns.All.Split(", ").Select(static column => "m." + column)));
 

@@ -5,6 +5,7 @@ using Elarion.Migrations.EntityFrameworkCore;
 using Elarion.Sql.PostgreSql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using Xunit;
 
@@ -83,6 +84,83 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
     }
 
     [Fact]
+    public async Task Snapshot_DescribesTheApplicationsStatements_OnTheThrowawayDatabase() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements(
+            "SELECT id, name, email FROM contacts.people WHERE id = @p0",
+            "SELECT count(*) AS n FROM contacts.people WHERE id = ANY(@p0)",
+            "SELECT p.name, i.id AS invoice FROM billing.invoices i LEFT JOIN contacts.people p ON p.id = i.person_id",
+            "SELECT phone FROM contacts.people",
+            "SELECT id FROM nowhere")));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        output.Should().Contain("Described 5 statement(s); the database refuses 2")
+            .And.Contain("refused   42703").And.Contain("refused   42P01");
+        var snapshot = await SchemaSnapshot.ReadFileAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        var statements = snapshot.Statements.Should().NotBeNull().And.HaveCount(5).And.Subject!.ToDictionary(s => s.Text);
+
+        var byId = statements["SELECT id, name, email FROM contacts.people WHERE id = @p0"];
+        byId.Error.Should().BeNull();
+        byId.Parameters.Should().Equal("int8");
+        byId.Columns.Select(c => (c.Name, c.Type, c.Nullable, c.Table, c.Column)).Should().Equal(
+            ("id", "int8", false, "contacts.people", "id"),
+            ("name", "text", false, "contacts.people", "name"),
+            ("email", "text", true, "contacts.people", "email"));
+
+        var count = statements["SELECT count(*) AS n FROM contacts.people WHERE id = ANY(@p0)"];
+        count.Parameters.Should().Equal("_int8");
+        count.Columns.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new { Name = "n", Type = "int8", Nullable = (bool?)null, Table = (string?)null, Column = (string?)null },
+            "a computed column has no table column, so its nullability is not known");
+
+        var joined = statements[
+            "SELECT p.name, i.id AS invoice FROM billing.invoices i LEFT JOIN contacts.people p ON p.id = i.person_id"];
+        joined.Parameters.Should().BeEmpty();
+        joined.Columns.Select(c => (c.Name, c.Table, c.Column)).Should().Equal(
+            ("name", "contacts.people", "name"), ("invoice", "billing.invoices", "id"));
+
+        statements["SELECT phone FROM contacts.people"].Error!.Code.Should().Be("42703");
+        statements["SELECT id FROM nowhere"].Error!.Code.Should().Be("42P01");
+        (await CountScratchDatabasesAsync(connectionString, output)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Status_ExitsNonZero_WhenAStatementIsNotDescribedInTheSnapshot() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements("SELECT id FROM contacts.people")));
+        (await RunAsync(services, "db", "snapshot")).ExitCode.Should().Be(0);
+        (await RunAsync(services, "db", "migrate")).ExitCode.Should().Be(0);
+        (await RunAsync(services, "db", "status")).ExitCode.Should().Be(0);
+
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(
+            new Statements("SELECT id FROM contacts.people", "SELECT name\nFROM contacts.people")));
+        var (exitCode, output) = await RunAsync(services, "db", "status");
+
+        exitCode.Should().Be(1, output);
+        output.Should().Contain("stale     statement not described: SELECT name FROM contacts.people")
+            .And.Contain("write it again with 'db snapshot'");
+    }
+
+    [Fact]
+    public async Task Snapshot_DescribesNoStatement_WhenTheApplicationHasNone() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements()));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        output.Should().Contain("Described 0 statement(s).");
+        var snapshot = await SchemaSnapshot.ReadFileAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        snapshot.Statements.Should().NotBeNull().And.BeEmpty(
+            "an empty list says the statements were described, which lets the build report one that was not");
+    }
+
+    [Fact]
     public async Task Describe_ReadsTypesKeysChecksEnumsAndComments_AndLeavesOutWhatIsNotTheApplicationsSchema() {
         var connectionString = await CreateDatabaseAsync();
         await ExecuteAsync(connectionString,
@@ -135,5 +213,10 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         schema.Enums.Should().ContainSingle().Which.Labels.Should().Equal("sad", "happy");
 
         SchemaColumn Column(string name) => things.FindColumn(name)!;
+    }
+
+    /// <summary>The statements a test has <c>db snapshot</c> describe, in place of the generated list.</summary>
+    private sealed class Statements(params string[] texts) : ISchemaStatementSource {
+        IReadOnlyCollection<string> ISchemaStatementSource.Statements => texts;
     }
 }
