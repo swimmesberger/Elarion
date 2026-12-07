@@ -42,6 +42,18 @@ database's migration factory on an instance for one tenant), builds a runner of 
 `TenantScopedServices` as the step provider, runs it, and merges `MigrationPosition.Of(plan)` into the catalog row. The
 host's runner reaches it through `ITenantStoreMigrator`; `MigrateAllAsync` and the migrator share one parallel loop.
 
+## The composition entry
+
+Added after the three commits (FR-012). `UsePostgreSqlTenantStores` and `UseSqliteTenantStores` sit beside
+`UsePostgreSql` and `UseSqlite` and share `TenantStoreComposition.UseTenantCatalog` in `Elarion.Sql.Tenancy`, which names
+the database and adds the start check for the migration plan. The named database keeps its kind and carries
+`ElarionDatabase.IsTenantCatalog`: a flag rather than a kind of its own, because the kind says which database's SQL a
+default writes, and the PostgreSQL defaults go on registering on PostgreSQL under a store per tenant. The defaults that
+run on the SQL session (outbox, idempotency, audit trail, actor snapshots) need no change: the session is the tenant's
+store. The one default that opened the configured connection string itself, the handler cache's PostgreSQL second
+level, skips the catalog. A missing catalog or directory registers throwing factories so that the host builds, and the
+start check names it: the catalog through `ElarionStartCheck`, the directory through a check of the SQLite call.
+
 ## Tests
 
 | Spec scenario | Test |
@@ -54,5 +66,6 @@ host's runner reaches it through `ITenantStoreMigrator`; `MigrateAllAsync` and t
 | Record which tenants a login may enter | `TheCatalogRecordsWhichTenantsALoginMayEnter` |
 | Run as an instance per tenant | `AnInstanceForOneTenantRunsTheSameApplicationOnOneDatabase`, `OnOneDatabaseTheWholePlanRunsOnTheCatalog` |
 | FR-008, FR-009 | `TenantStoreUnitTests` |
+| Compose the host with a store per tenant (FR-012) | `TenantStoreCompositionTests`: `UseSqliteTenantStores_ComposesAHost_…`, `UsePostgreSqlTenantStores_ComposesAHost_…`, `ThePackageDefaults_PutEachStoreOnTheDatabaseItBelongsTo`, and the refusals without the catalog, the directory or the migration plan |
 
 The PostgreSQL tests run on the shared Testcontainers server and export with the `pg_dump` on the machine's path.

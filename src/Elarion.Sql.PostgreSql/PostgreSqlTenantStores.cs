@@ -6,6 +6,7 @@ using System.Text;
 using Elarion.Migrations;
 using Elarion.Sql.Tenancy;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
@@ -199,14 +200,38 @@ public static class PostgreSqlTenantStoreServiceCollectionExtensions {
         long advisoryLockKey = PostgreSqlMigrationRunner.DefaultAdvisoryLockKey) {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(catalogConnectionString);
+        return services.AddTenantStores(catalogConnectionString, configure, configurePostgreSql, advisoryLockKey);
+    }
 
+    /// <summary>
+    /// The registration behind <see cref="AddElarionPostgreSqlTenantStores"/> and the composition entry's
+    /// <c>UsePostgreSqlTenantStores</c>, which accepts a missing connection string: the host is then built and never
+    /// connected (the schema export), and the composition's start check refuses to start it.
+    /// </summary>
+    internal static IServiceCollection AddTenantStores(
+        this IServiceCollection services,
+        string? catalogConnectionString,
+        Action<TenantStoreOptions>? configure,
+        Action<PostgreSqlTenantStoreOptions>? configurePostgreSql,
+        long advisoryLockKey) {
         var options = new PostgreSqlTenantStoreOptions();
         configurePostgreSql?.Invoke(options);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxPoolSize, 1, nameof(options.MaxPoolSize));
+
+        if (catalogConnectionString is null) {
+            services.TryAddSingleton<NpgsqlDataSource>(static _ => throw MissingCatalog());
+            services.AddProviderOverDataSource(advisoryLockKey);
+            return services.AddElarionTenantStores(static _ => throw MissingCatalog(), configure);
+        }
 
         services.AddElarionPostgreSql(catalogConnectionString, options.ConfigureDataSource,
             advisoryLockKey: advisoryLockKey);
         return services.AddElarionTenantStores(
             sp => new PostgreSqlTenantStoreProvider(sp, catalogConnectionString, options, advisoryLockKey), configure);
+    }
+
+    private static InvalidOperationException MissingCatalog() {
+        return new InvalidOperationException(
+            "The host keeps a store per tenant on PostgreSQL without the tenant catalog's connection string.");
     }
 }

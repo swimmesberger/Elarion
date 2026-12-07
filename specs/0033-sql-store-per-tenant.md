@@ -92,6 +92,18 @@ A customer pauses, asks for their data, and leaves.
   writes there without entering a tenant, the catalog session is the scope's session, and provisioning another tenant
   or erasing this one is refused.
 
+### Compose the host with a store per tenant (P1)
+
+A host composes with the [composition entry](0025-composition-entry.md).
+
+- Given `builder.AddElarion(e => e.UseSqliteTenantStores(catalog, directory))` or
+  `e.UsePostgreSqlTenantStores(catalog)`, when the host is built, then it is not refused as naming no database, its
+  catalog session is the catalog, a scope inside a tenant has that tenant's store as its session, and the referenced
+  packages' stores are registered on the store ADR-0160 places them in.
+- Given the tenant-store form with a `null` catalog connection string, when the host is built, then it builds; when it
+  starts, then it refuses, naming the missing catalog connection string; likewise a missing SQLite directory and a
+  missing migration plan.
+
 ## Requirements
 
 - **FR-001**: The SQL tier MUST keep a tenant catalog on the configured database that records each tenant's id, state
@@ -116,6 +128,9 @@ A customer pauses, asks for their data, and leaves.
 - **FR-010**: The same application MUST run as an instance per tenant when one tenant is configured, without code
   changes.
 - **FR-011**: A scope that used one tenant's store MUST refuse a statement in another tenant.
+- **FR-012**: The composition entry MUST name a store per tenant as the host's database, MUST NOT register a package
+  default's store on a database ADR-0160 does not place it in, and MUST refuse to start without the catalog's
+  connection string, the SQLite directory or the migration plan.
 
 ## Success criteria
 

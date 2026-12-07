@@ -43,6 +43,16 @@ minor releases may include breaking changes.
   active tenant with bounded concurrency and one result each. Pools per tenant are small, opened on first use and
   closed when idle. `TenantStoreOptions.Tenant` runs the same application as an instance for one tenant. See
   [A store per tenant](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores).
+- **A store per tenant in the composition entry** (`Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, ADR-0152,
+  ADR-0160): `builder.AddElarion(e => e.UsePostgreSqlTenantStores(catalogConnectionString))` and
+  `e.UseSqliteTenantStores(catalogConnectionString, directory)` name the tenant catalog as the host's database, so a
+  host with a store per tenant composes with `AddElarion` instead of being refused as naming no database.
+  `ElarionDatabase.IsTenantCatalog` tells a package default that the database is the catalog. The package defaults put
+  the outbox, idempotency keys, the audit trail and actor snapshots on the tenant's store; the handler cache's
+  PostgreSQL second level is not registered under a store per tenant, so no tenant's cached results land in the
+  catalog. A `null` connection string still builds the host for the schema export; the start refuses a missing
+  catalog connection string, a missing SQLite directory and a missing migration plan (`AddElarionMigrations`). See
+  [Register it](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#1-register-it).
 - **The catalog session** (`Elarion.Sql`, ADR-0160): `ISqlCatalogSession` and `ISqlCatalogDatabase`, the session and
   handle on the database that belongs to no tenant, a type of their own beside `ISqlSession`. On a host with one
   database the catalog session is the scope's session; `AddElarionSqlCatalogDatabase(factory)` keeps it apart.

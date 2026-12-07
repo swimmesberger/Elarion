@@ -25,19 +25,33 @@ tenant by setting one option, and back. Moving to or from shared tables is a mig
 
 ## 1. Register it
 
-Use the provider's tenant-store call instead of `AddElarionPostgreSql` or `AddElarionSqlite`. The connection string
-names the **tenant catalog**, the database that belongs to no tenant.
+Name the **tenant catalog**, the database that belongs to no tenant, as the host's database in
+[`AddElarion`](/docs/capabilities/hosting), with the tenant-store form of `UsePostgreSql` or `UseSqlite`:
 
 ```csharp
+builder.Services.AddElarionMigrations();   // before AddElarion, as on any host
+
 // PostgreSQL: tenant "acme" lives in the database app_acme on the same server.
-builder.Services.AddElarionPostgreSqlTenantStores(
-    builder.Configuration.GetConnectionString("app")!);   // Database=app
+builder.AddElarion(elarion => elarion
+    .UsePostgreSqlTenantStores(builder.Configuration.GetConnectionString("app")));   // Database=app
 
 // SQLite: tenant "acme" lives in data/tenants/acme.db.
-builder.Services.AddElarionSqliteTenantStores("Data Source=data/catalog.db", "data/tenants");
-
-builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion
+    .UseSqliteTenantStores("Data Source=data/catalog.db", "data/tenants"));
 ```
+
+The referenced packages register their stores where [they belong](#3-data-that-belongs-to-no-tenant): a tenant's in its
+store, the others in the catalog. The handler cache's PostgreSQL second level is not registered: its one table would
+hold every tenant's cached results in the catalog, where erasing a tenant leaves them. The cache keeps its in-process
+level; a host that wants a second level registers one itself.
+
+The host refuses to start without the catalog's connection string, without the directory on SQLite, and without the
+migration plan, which makes and migrates every tenant's store. A `null` connection string still builds the host, so
+the [schema export](/docs/capabilities/transports/schema-generation) runs without it.
+
+A host that does not compose with `AddElarion` calls the provider's registration instead of `AddElarionPostgreSql` or
+`AddElarionSqlite`, with the same arguments: `builder.Services.AddElarionPostgreSqlTenantStores(connectionString)`,
+`builder.Services.AddElarionSqliteTenantStores(catalog, directory)`.
 
 Every tenant store gets the same schema: the application's migration steps, the steps of its
 [modules](/docs/capabilities/migrations#module-migration-streams) and the framework stores that belong to a tenant. The catalog
@@ -187,7 +201,7 @@ node that made it knows at once.
 Set one option, and the same application runs for one tenant on one database:
 
 ```csharp
-builder.Services.AddElarionPostgreSqlTenantStores(connectionString, options => options.Tenant = "acme");
+builder.AddElarion(elarion => elarion.UsePostgreSqlTenantStores(connectionString, options => options.Tenant = "acme"));
 ```
 
 The configured database is then the tenant's store and the catalog both, every scope is inside `acme` without a

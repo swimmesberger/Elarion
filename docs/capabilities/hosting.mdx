@@ -71,6 +71,8 @@ needs no `using`. It composes in this order, once (a second call throws):
 | --- | --- | --- |
 | `UsePostgreSql(connectionString, configure, schema, advisoryLockKey)` | `Elarion.Sql.PostgreSql` | The database: a data source and the scoped [SQL session](/docs/capabilities/sql-mapping) that is the unit of work of every request. The stores of referenced packages live in it. |
 | `UseSqlite(connectionString)` | `Elarion.Sql.Sqlite` | The same, on SQLite. |
+| `UsePostgreSqlTenantStores(catalogConnectionString, configure, configurePostgreSql, advisoryLockKey)` | `Elarion.Sql.PostgreSql` | The database is the tenant catalog of [a store per tenant](/docs/capabilities/tenant-stores): the scope's SQL session is its tenant's database, and the catalog session the catalog. The stores of referenced packages live where they belong, a tenant's in its store, the others in the catalog; the handler cache keeps no second level there. |
+| `UseSqliteTenantStores(catalogConnectionString, directory, configure)` | `Elarion.Sql.Sqlite` | The same, on SQLite: a file per tenant in `directory`. |
 | `UseInMemory()` | `Elarion` | No database: a unit of work that commits nothing and an idempotency store in process memory. |
 | `UseDbContext<T>((options, connection) => …)` | `Elarion.EntityFrameworkCore.UnitOfWork` | An EF Core context created on the session's connection and enlisted in its transaction. Name the database first. |
 | `UseCurrentUser(user => …)` | `Elarion` | How the current user is read from the caller's claims. |
@@ -128,7 +130,7 @@ The host cannot start:
 
 When the service provider is built, before the container's own validation, the composition refuses:
 
-- a host that names no database (`UsePostgreSql`, `UseSqlite` or `UseInMemory`);
+- a host that names no database (`UsePostgreSql`, `UseSqlite`, their tenant-store forms, or `UseInMemory`);
 - a capability a composed module uses without its provider: a handler that validates its request, caches its
   results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction;
 - a [required port](/docs/concepts/cross-module-communication#required-ports-and-extension-points) of a composed
@@ -136,7 +138,9 @@ When the service provider is built, before the container's own validation, the c
 
 When the host starts, as its first hosted service and before any other touches infrastructure, it refuses:
 
-- a SQL database without a connection string;
+- a SQL database without a connection string, or a store per tenant without the tenant catalog's connection string,
+  the directory of its tenants' files on SQLite, or the migration plan (`AddElarionMigrations`), which makes and
+  migrates every tenant's store;
 - a web host that serves HTTP and never called `app.MapElarion()`;
 - any other gap a package's start check finds.
 
@@ -146,7 +150,8 @@ Three rules hold for every default, and the checks enforce them:
   idempotency store; a host that names no database does not start.
 - **A declared capability is never skipped silently.** A handler that declares one has its provider, or the host does
   not start.
-- **Nothing touches infrastructure before the first request.** `UsePostgreSql(null)` builds, so the
+- **Nothing touches infrastructure before the first request.** `UsePostgreSql(null)` builds, and so does
+  `UsePostgreSqlTenantStores(null)`, so the
   [schema export](/docs/capabilities/transports/schema-generation) builds the host without the connection string and
   never connects; such a host refuses to start.
 

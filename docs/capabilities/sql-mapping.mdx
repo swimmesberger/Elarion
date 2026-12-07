@@ -977,7 +977,7 @@ source itself. Register it with one of:
 | `UseSqlite(connectionString)` (over `AddElarionSqlite`) | `Elarion.Sql.Sqlite` | a single-node / edge SQLite host — a `DbDataSource` over `Microsoft.Data.Sqlite` plus migrations, the same shape as PostgreSQL |
 | `AddElarionSqlDatabase(sp => …)` | `Elarion.Sql` | build and own a `DbDataSource` yourself (any provider); name its kind with `elarion.UseDatabase(new ElarionDatabase { Kind = …, ConnectionString = … })`, since a composed host that names no database refuses to start |
 | `AddElarionSqlDatabase()` | `Elarion.Sql` | a `DbDataSource` is already in the container (`AddNpgsqlDataSource`) |
-| `AddElarionPostgreSqlTenantStores(connectionString)`, `AddElarionSqliteTenantStores(connectionString, directory)` | `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite` | [a store per tenant](/docs/capabilities/tenant-stores): the connection string is the tenant catalog, and the session routes to the scope's tenant's database or file |
+| `UsePostgreSqlTenantStores(connectionString)`, `UseSqliteTenantStores(connectionString, directory)` (over `AddElarionPostgreSqlTenantStores`, `AddElarionSqliteTenantStores`) | `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite` | [a store per tenant](/docs/capabilities/tenant-stores): the connection string is the tenant catalog, and the session routes to the scope's tenant's database or file |
 | `AddElarionSqlDatabase<T>()` | `Elarion.Sql` | route per scope yourself — a read replica: `T.GetDataSource()` decides per scope |
 
 Beyond feeding the scoped session, the handle is directly usable: `db.OpenSessionAsync(ct)` opens an

@@ -3,6 +3,7 @@ using Elarion.Migrations;
 using Elarion.Sql.Tenancy;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.Sql.Sqlite;
@@ -93,9 +94,39 @@ public static class SqliteTenantStoreServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(catalogConnectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-
-        services.AddElarionSqlite(catalogConnectionString);
-        return services.AddElarionTenantStores(
-            _ => new SqliteTenantStoreProvider(catalogConnectionString, directory), configure);
+        return services.AddTenantStores(catalogConnectionString, directory, configure);
     }
+
+    /// <summary>
+    /// The registration behind <see cref="AddElarionSqliteTenantStores"/> and the composition entry's
+    /// <c>UseSqliteTenantStores</c>, which accepts a missing catalog or directory: the host is then built and never
+    /// opens a file (the schema export), and the composition's start check refuses to start it.
+    /// </summary>
+    internal static IServiceCollection AddTenantStores(
+        this IServiceCollection services,
+        string? catalogConnectionString,
+        string? directory,
+        Action<TenantStoreOptions>? configure) {
+        if (catalogConnectionString is null) {
+            services.TryAddSingleton<DbDataSource>(static _ => throw new InvalidOperationException(
+                "The host keeps a store per tenant on SQLite without the tenant catalog's connection string."));
+            services.AddElarionSqlDatabase(static sp => sp.GetRequiredService<DbDataSource>());
+        }
+        else {
+            services.AddElarionSqlite(catalogConnectionString);
+        }
+
+        return services.AddElarionTenantStores(
+            _ => catalogConnectionString is null
+                ? throw new InvalidOperationException(
+                    "The host keeps a store per tenant on SQLite without the tenant catalog's connection string.")
+                : directory is null
+                    ? throw new InvalidOperationException(MissingDirectory)
+                    : new SqliteTenantStoreProvider(catalogConnectionString, directory),
+            configure);
+    }
+
+    /// <summary>What the start check says when the directory of the tenants' files is missing.</summary>
+    internal const string MissingDirectory =
+        "The host keeps a store per tenant on SQLite without the directory its tenants' files are kept in.";
 }

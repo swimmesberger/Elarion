@@ -12,6 +12,13 @@ query and each `Add` has to remember.
 This page is the **rows per tenant** level: shared tables with a tenant column, on the Entity Framework Core tier.
 The level the framework recommends is [a store per tenant](/docs/capabilities/tenant-stores) on the SQL tier, a
 database or a file per tenant with no tenant column at all; the tenant context and its resolver below serve both.
+A host names it as its database, and registers the tenant context with it:
+
+```csharp
+builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion
+    .UsePostgreSqlTenantStores(builder.Configuration.GetConnectionString("app")));   // or UseSqliteTenantStores
+```
 
 <Callout type="info">
   Tenancy and [resource authorization](/docs/concepts/resource-authorization) compose. Tenant scoping

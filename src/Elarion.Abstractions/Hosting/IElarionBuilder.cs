@@ -21,7 +21,8 @@ public interface IElarionBuilder {
     IHostEnvironment Environment { get; }
 
     /// <summary>
-    /// The database the host named (<c>UsePostgreSql</c>, <c>UseSqlite</c>, <c>UseInMemory</c>), or
+    /// The database the host named (<c>UsePostgreSql</c>, <c>UseSqlite</c>, <c>UseInMemory</c>, or the tenant catalog of a
+    /// store per tenant with <c>UsePostgreSqlTenantStores</c>, <c>UseSqliteTenantStores</c>), or
     /// <see langword="null"/> while it named none. A host that names none does not start.
     /// </summary>
     ElarionDatabase? Database { get; }

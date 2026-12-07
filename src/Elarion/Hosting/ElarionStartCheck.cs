@@ -80,7 +80,9 @@ internal sealed class ElarionStartCheck(
     public List<string> Gaps() {
         var gaps = CompositionGaps(services, database);
         if (database is { IsSql: true, ConnectionString: null or "" })
-            gaps.Add($"The host names a {database.Kind} database without a connection string.");
+            gaps.Add(database.IsTenantCatalog
+                ? $"The host keeps a store per tenant on {database.Kind} without the tenant catalog's connection string."
+                : $"The host names a {database.Kind} database without a connection string.");
 
         foreach (var check in checks)
             if (check(provider) is { Length: > 0 } gap)
