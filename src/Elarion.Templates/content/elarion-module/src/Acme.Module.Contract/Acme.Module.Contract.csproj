@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>The contract of the TemplateModule module: every type that crosses its boundary. Other modules and the host reference this package, never the implementation.</Description>
+  </PropertyGroup>
+
+  <!-- A contract assembly references Elarion.Abstractions and nothing else: it holds types only, and the host's
+       generators read [assembly: ModuleContracts] from its metadata. -->
+  <ItemGroup>
+    <PackageReference Include="Elarion.Abstractions" Version="0.0.0-elarion" />
+  </ItemGroup>
+
+</Project>

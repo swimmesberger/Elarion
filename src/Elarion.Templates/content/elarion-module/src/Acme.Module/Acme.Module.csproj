@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Description>The TemplateModule module: its handlers, its data in the template_module schema and the migrations of that schema. A host references this package to compose the module; other modules reference its contract.</Description>
+  </PropertyGroup>
+
+  <!-- The module references its contract, Elarion core and one persistence tier (the SQL session); the generators come
+       inside the packages. Another module's implementation is never referenced, only its contract (ELMOD018). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Acme.Module.Contract\Acme.Module.Contract.csproj" />
+    <PackageReference Include="Elarion" Version="0.0.0-elarion" />
+    <PackageReference Include="Elarion.Sql" Version="0.0.0-elarion" />
+  </ItemGroup>
+
+  <!-- The module's migration scripts, embedded under the module's namespace (Acme.Module.Migrations.*): its migration
+       stream, with its own version sequence and its own history in its schema. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations/**/*.sql" />
+  </ItemGroup>
+
+</Project>

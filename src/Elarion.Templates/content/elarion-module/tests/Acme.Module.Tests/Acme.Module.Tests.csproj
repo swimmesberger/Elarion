@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- The test project is the module's reference host: it composes the module alone, so it gets the generated
+         bootstrapper and its AddElarion, which a test project does not get by default. -->
+    <ElarionBootstrapper>true</ElarionBootstrapper>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Acme.Module\Acme.Module.csproj" />
+    <PackageReference Include="Elarion.Sql.PostgreSql" Version="0.0.0-elarion" />
+    <PackageReference Include="Elarion.Migrations" Version="0.0.0-elarion" />
+    <PackageReference Include="Elarion.Testing.PostgreSql" Version="0.0.0-elarion" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+    <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.3" />
+  </ItemGroup>
+
+</Project>

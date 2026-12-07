@@ -1,0 +1,147 @@
+using System.Diagnostics;
+using AwesomeAssertions;
+using Xunit;
+
+namespace Elarion.Tests.Templates;
+
+/// <summary>
+/// The <c>elarion-module</c> template (ADR-0163, spec 0035): instantiated from the repository's template folder with
+/// <c>dotnet new</c> in a hive of its own, it creates a packaged module named after the last segment of the name. That
+/// the module it creates builds against the packed Elarion packages and passes its install test needs those packages
+/// and a container runtime: the CI's <c>module-template</c> job packs, instantiates, builds and tests it.
+/// </summary>
+public sealed class ModuleTemplateTests : IDisposable {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly string _directory = Directory.CreateTempSubdirectory("elarion-template-").FullName;
+
+    // What the template replaces: none of it may remain in what it creates.
+    private static readonly string[] Tokens = ["Acme", "TemplateModule", "templateModule", "template_module",
+        "template-module", "suite-scope", "0.0.0-elarion", "#if", "#endif"];
+
+    public void Dispose() {
+        Directory.Delete(_directory, recursive: true);
+    }
+
+    [Fact]
+    public async Task TheTemplate_CreatesTheContract_TheModuleWithItsSchema_AndItsReferenceHost() {
+        var module = await CreateAsync("Contoso.TimeTracking", "--elarion-version", "9.9.9");
+
+        Files(module).Should().BeEquivalentTo(
+            "Contoso.TimeTracking.slnx",
+            "README.md",
+            "global.json",
+            "src/Contoso.TimeTracking.Contract/Contoso.TimeTracking.Contract.csproj",
+            "src/Contoso.TimeTracking.Contract/ContractAssembly.cs",
+            "src/Contoso.TimeTracking.Contract/Items.cs",
+            "src/Contoso.TimeTracking/Contoso.TimeTracking.csproj",
+            "src/Contoso.TimeTracking/Migrations/V1__create_items.sql",
+            "src/Contoso.TimeTracking/TimeTrackingModule.cs",
+            "tests/Contoso.TimeTracking.Tests/Contoso.TimeTracking.Tests.csproj",
+            "tests/Contoso.TimeTracking.Tests/InstallTests.cs",
+            "tests/Contoso.TimeTracking.Tests/MissingPortTests.cs",
+            "tests/Contoso.TimeTracking.Tests/ReferenceHost.cs");
+
+        // The contract assembly: the module's export, on Elarion.Abstractions alone.
+        var contract = Read(module, "src/Contoso.TimeTracking.Contract/Contoso.TimeTracking.Contract.csproj");
+        contract.Should().Contain("<PackageReference Include=\"Elarion.Abstractions\" Version=\"9.9.9\" />");
+        contract.Should().NotContain("ProjectReference").And.NotContain("Include=\"Elarion\"");
+        Read(module, "src/Contoso.TimeTracking.Contract/ContractAssembly.cs")
+            .Should().Contain("[assembly: ModuleContracts(\"TimeTracking\")]");
+        Read(module, "src/Contoso.TimeTracking.Contract/Items.cs")
+            .Should().Contain("namespace Contoso.TimeTracking.Contract;")
+            .And.Contain("[RequiredPort]").And.Contain("[ExtensionPoint]");
+
+        // The implementation: its schema, its migration stream, its operations.
+        var implementation = Read(module, "src/Contoso.TimeTracking/TimeTrackingModule.cs");
+        implementation.Should().Contain("[AppModule(\"TimeTracking\", Schema = \"time_tracking\")]")
+            .And.Contain("public static partial class TimeTrackingModule;")
+            .And.Contain("[SqlRecord(\"time_tracking.items\")]")
+            .And.Contain("[Handler(\"timeTracking.addItem\")]")
+            .And.Contain("[HttpEndpoint(\"time-tracking/items\")]");
+        Read(module, "src/Contoso.TimeTracking/Contoso.TimeTracking.csproj")
+            .Should().Contain("<EmbeddedResource Include=\"Migrations/**/*.sql\" />")
+            .And.Contain("<ProjectReference Include=\"..\\Contoso.TimeTracking.Contract\\Contoso.TimeTracking.Contract.csproj\" />")
+            .And.Contain("<PackageReference Include=\"Elarion.Sql\" Version=\"9.9.9\" />");
+        Read(module, "src/Contoso.TimeTracking/Migrations/V1__create_items.sql")
+            .Should().Contain("CREATE TABLE time_tracking.items");
+
+        // The reference host: the module alone, with the bootstrapper, and the two tests of the install test.
+        Read(module, "tests/Contoso.TimeTracking.Tests/Contoso.TimeTracking.Tests.csproj")
+            .Should().Contain("<ElarionBootstrapper>true</ElarionBootstrapper>")
+            .And.Contain("<PackageReference Include=\"Elarion.Testing.PostgreSql\" Version=\"9.9.9\" />");
+        Read(module, "tests/Contoso.TimeTracking.Tests/MissingPortTests.cs")
+            .Should().Contain("Module TimeTracking requires IOwnerDirectory, and no implementation is registered.");
+
+        foreach (var file in Files(module))
+            Read(module, file).Should().NotContainAny(Tokens, "the template replaces its tokens in {0}", file);
+    }
+
+    [Fact]
+    public async Task WithUi_TheTemplate_AddsTheModulesUiPackage() {
+        var module = await CreateAsync("Contoso.TimeTracking", "--ui");
+
+        Files(module).Should().Contain(["web/package.json", "web/tsconfig.json", "web/src/index.ts"]);
+        Read(module, "web/package.json").Should().Contain("\"name\": \"@contoso/time-tracking\"");
+        Read(module, "web/src/index.ts").Should().Contain("when: { module: \"TimeTracking\" }")
+            .And.Contain("\"timeTracking.addItem\"");
+        Read(module, "README.md").Should().Contain("| `web` |");
+    }
+
+    [Fact]
+    public async Task WithoutUi_TheTemplate_AddsNoUiPackage() {
+        var module = await CreateAsync("Inventory");
+
+        Files(module).Should().NotContain(static file => file.StartsWith("web/", StringComparison.Ordinal));
+        Read(module, "README.md").Should().NotContain("| `web` |");
+        Read(module, "src/Inventory/InventoryModule.cs")
+            .Should().Contain("[AppModule(\"Inventory\", Schema = \"inventory\")]");
+    }
+
+    private async Task<string> CreateAsync(string name, params string[] options) {
+        var hive = Path.Combine(_directory, "hive");
+        var output = Path.Combine(_directory, name);
+        await DotnetAsync("new", "install", TemplatePath(), "--debug:custom-hive", hive);
+        await DotnetAsync(["new", "elarion-module", "--name", name, "--output", output, "--debug:custom-hive", hive, .. options]);
+        return output;
+    }
+
+    private async Task DotnetAsync(params string[] arguments) {
+        var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } hostPath ? hostPath : "dotnet";
+        var startInfo = new ProcessStartInfo(dotnet) {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = _directory
+        };
+        foreach (var argument in arguments)
+            startInfo.ArgumentList.Add(argument);
+        startInfo.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+        startInfo.Environment["DOTNET_NOLOGO"] = "1";
+        startInfo.Environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1";
+
+        using var process = Process.Start(startInfo)!;
+        var standardOutput = process.StandardOutput.ReadToEndAsync(Ct);
+        var standardError = process.StandardError.ReadToEndAsync(Ct);
+        await process.WaitForExitAsync(Ct);
+        process.ExitCode.Should().Be(0, "dotnet {0} wrote:\n{1}{2}", string.Join(' ', arguments),
+            await standardOutput, await standardError);
+    }
+
+    private static List<string> Files(string module) {
+        return Directory.EnumerateFiles(module, "*", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(module, file).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static string Read(string module, string file) {
+        return File.ReadAllText(Path.Combine(module, file));
+    }
+
+    private static string TemplatePath() {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent) {
+            if (File.Exists(Path.Combine(directory.FullName, "Elarion.slnx")))
+                return Path.Combine(directory.FullName, "src", "Elarion.Templates", "content", "elarion-module");
+        }
+
+        throw new InvalidOperationException("Could not find the repository root.");
+    }
+}

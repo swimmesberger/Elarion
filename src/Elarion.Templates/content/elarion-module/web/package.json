@@ -1,0 +1,26 @@
+{
+  "name": "@suite-scope/template-module",
+  "version": "0.1.0",
+  "description": "The UI module of TemplateModule: its manifest on the Elarion contribution kit.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@swimmesberger/elarion-contributions": "^0.0.0-elarion"
+  },
+  "devDependencies": {
+    "@swimmesberger/elarion-contributions": "^0.0.0-elarion",
+    "typescript": "^6.0.3"
+  }
+}

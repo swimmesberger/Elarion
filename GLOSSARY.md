@@ -955,9 +955,27 @@ looks (ADR-0112).
 _Avoid_: shell library, app context, host API
 
 **Install test**:
-The check that a packaged module, composed alone into the module suite's reference host with stub required
-ports, migrates a fresh database, starts and passes its own tests.
+The check that a packaged module, composed alone into a reference host with a stub of every required port, migrates a
+fresh PostgreSQL database in its own stream, starts and passes its own tests. The module template creates one with
+every module (ADR-0163).
 _Avoid_: move test, smoke test, integration test (which is broader)
+
+**Missing-port test**:
+The install test's counterpart: the same reference host with one required port taken away refuses to start, with one
+sentence that names the module and the port.
+_Avoid_: negative install test, port check (which is the start check itself)
+
+**Reference host**:
+A host that composes packaged modules with a stub of every required port, for their tests: the module suite's
+composes any set of its modules, and a module's own test project, with `ElarionBootstrapper` set, composes that module
+alone.
+_Avoid_: test host (any host a test starts), sample host, fake host
+
+**Module template**:
+The `dotnet new elarion-module` template of `Elarion.Templates`: a packaged module in the shape the framework checks,
+its contract assembly, its implementation with a schema and migration stream of its own, and a test project that is its
+reference host with the install test and the missing-port test, and optionally its UI package (ADR-0163).
+_Avoid_: scaffold, starter, boilerplate, project template (which names the kind, not this one)
 
 **Composition document**:
 The file `elarion-composition.json` an application writes with `dotnet run -- composition`: what its host composes, for

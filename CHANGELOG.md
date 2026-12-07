@@ -18,6 +18,12 @@ minor releases may include breaking changes.
   provider or opening a database, and the bootstrapper describes what the build knows through the new
   `ElarionComposition.Describe`; nothing to add to a host that already calls `RunElarionCommandAsync`. See
   [The composition document](https://elarion.wimmesberger.dev/docs/capabilities/hosting#the-composition-document).
+- **The module template: `Elarion.Templates`** (ADR-0163, spec 0035). `dotnet new install Elarion.Templates`, then
+  `dotnet new elarion-module --name Contoso.TimeTracking [--ui] [--elarion-version <version>]` creates a packaged
+  module: a contract assembly with a required port and an extension point, the implementation with a schema and a
+  migration stream of its own, a test project that is the module's reference host with the install test (a fresh
+  PostgreSQL in a container) and the missing-port test, and with `--ui` a UI package on the contribution kit. See
+  [A packaged module from the template](https://elarion.wimmesberger.dev/docs/concepts/modules#a-packaged-module-from-the-template).
 - **`ELMOD018`** (`Elarion`, ADR-0163): an assembly of a module that references an implementation assembly of another
   module (one that declares it, or one of its parts) is a warning, once per reference, at the module declaration;
   reference the other module's contract assembly instead. The host is exempt. A module that references another's

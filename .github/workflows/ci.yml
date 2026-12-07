@@ -63,6 +63,74 @@ jobs:
           name: dotnet-test-results
           path: tests/**/TestResults/*.trx
 
+  module-template:
+    # The elarion-module template (ADR-0163): the module it creates builds against the packages the .NET job packed and
+    # passes its install test (composed alone with stub ports, a fresh PostgreSQL in a container, started) and its
+    # missing-port test; its UI package type-checks against the repository's contribution kit.
+    name: Module template
+    needs: dotnet
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+          dotnet-quality: ga
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+
+      - name: Download the packed packages
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: nuget-packages
+          path: ${{ runner.temp }}/feed
+
+      - name: Create a module from the template
+        working-directory: ${{ runner.temp }}
+        run: |
+          dotnet new install feed/Elarion.Templates.*.nupkg
+          dotnet new elarion-module --name Contoso.TimeTracking --output module --ui
+          # The Elarion packages come from this build's feed, everything else from nuget.org.
+          cat > module/nuget.config <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="build" value="${{ runner.temp }}/feed" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+            <packageSourceMapping>
+              <packageSource key="build">
+                <package pattern="Elarion" />
+                <package pattern="Elarion.*" />
+              </packageSource>
+              <packageSource key="nuget.org">
+                <package pattern="*" />
+              </packageSource>
+            </packageSourceMapping>
+          </configuration>
+          EOF
+
+      - name: Build and run the install test
+        working-directory: ${{ runner.temp }}/module
+        run: dotnet test --configuration Release --output Detailed
+
+      - name: Type-check the UI package
+        run: |
+          (cd src/elarion-contributions && npm ci)
+          cd "${{ runner.temp }}/module/web"
+          npm install --no-save --no-package-lock typescript@^6.0.3 "$GITHUB_WORKSPACE/src/elarion-contributions"
+          npm run typecheck
+
   aot:
     name: NativeAOT sample
     runs-on: ubuntu-latest

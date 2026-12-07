@@ -152,6 +152,34 @@ reported (`ELMOD018`): every host that composes the first module would have to c
 assembly that gets the bootstrapper, references implementations. A contract assembly that references
 `Elarion.Abstractions` and other contracts only, as it should, runs no analyzer, so nothing checks its references.
 
+### A packaged module from the template
+
+`Elarion.Templates` creates a module in this shape, ready to ship as packages
+([ADR-0163](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0163-module-tooling.md)):
+
+```bash
+dotnet new install Elarion.Templates
+dotnet new elarion-module --name Contoso.TimeTracking          # add --ui for a UI package
+```
+
+The module is named after the last segment of the name, here `TimeTracking`, and owns a schema named after it in
+snake case, `time_tracking`:
+
+| Folder | Holds |
+| --- | --- |
+| `src/Contoso.TimeTracking.Contract` | `[assembly: ModuleContracts]`, the request and response types, a `[RequiredPort]` and an `[ExtensionPoint]`, on `Elarion.Abstractions` alone |
+| `src/Contoso.TimeTracking` | `[AppModule("TimeTracking", Schema = "time_tracking")]`, a SQL record, two handlers, and `Migrations/V1__create_items.sql`, the first step of the module's migration stream |
+| `tests/Contoso.TimeTracking.Tests` | the module's reference host and its install test |
+| `web` (with `--ui`) | the UI package: the module's manifest on the contribution kit, gated by the module |
+
+The test project is the module's **reference host**: it sets `<ElarionBootstrapper>true</ElarionBootstrapper>`,
+composes the module alone with `AddElarion`, and registers a stub of every required port. Its tests are the
+**install test**: the module migrates a fresh PostgreSQL database (Testcontainers, through `Elarion.Testing.PostgreSql`)
+in its own stream, the host starts, and the module's handlers pass their tests; and the **missing-port test**: without
+the stub, the host refuses to start with one sentence that names the module and the port. The tests that need the
+database skip when no container runtime runs. `--elarion-version` picks the version of the Elarion packages; it
+defaults to the version of the template package.
+
 ## Switching a module off
 
 A module is **always on** unless the host names it as switchable, on the host's assembly (the one that gets the
