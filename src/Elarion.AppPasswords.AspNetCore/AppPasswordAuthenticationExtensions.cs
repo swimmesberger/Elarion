@@ -23,7 +23,7 @@ public static class AppPasswordAuthenticationExtensions {
     /// <param name="configure">Configures the options and the events.</param>
     /// <example>
     /// <code>
-    /// builder.Services.AddElarionAppPasswordsEntityFrameworkCore&lt;AppDbContext&gt;(
+    /// builder.Services.AddElarionPostgreSqlAppPasswords(
     ///     builder.Configuration.GetSection(AppPasswordOptions.SectionName));
     /// builder.Services.AddElarionIdentityAppPasswordPrincipals&lt;AppUser&gt;();
     /// builder.Services.AddAuthentication().AddElarionAppPasswordAuthentication(o => o.Realm = "Example");

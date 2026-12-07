@@ -386,6 +386,7 @@ streams keep their tables in the application's schema and name their history tab
 | `AddElarionPostgreSqlSchedulerClaims()` | `Elarion.Scheduling` | `elarion_scheduler_schema_history` | `elarion_scheduler_claims` |
 | `AddElarionPostgreSqlRoleLease(…)`, `AddElarionPostgreSqlRolePartition(…)` | `Elarion.Coordination` | `elarion_coordination_schema_history` | `elarion_role_leases` |
 | `AddElarionPostgreSqlActorSnapshots()` | `Elarion.Actors` | `elarion_actor_schema_history` | `elarion_actor_snapshots` |
+| `AddElarionPostgreSqlAppPasswords()` | `Elarion.AppPasswords` | `elarion_app_passwords_schema_history` | `elarion_app_passwords` |
 
 Version 1 of each creates its tables and indexes only where they are missing, so a database whose EF Core migrations
 created them keeps them and their rows. Each refuses, by name, a database other than PostgreSQL.

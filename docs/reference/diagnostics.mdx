@@ -435,15 +435,6 @@ Blob-table generation for `[GenerateElarionBlobStorage]` and staged-upload-table
 | ELBLB001 | Error | A context is annotated with `[GenerateElarionBlobStorage]` but not `[GenerateDbSets]`, so the blob `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionBlobStorage]`. |
 | ELBLB002 | Error | A context is annotated with `[GenerateElarionStagedUploads]` but not `[GenerateDbSets]`, so the staged-upload `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionStagedUploads]`. |
 
-## ELAPW — App passwords (EF Core)
-
-App-password table generation for `[GenerateElarionAppPasswords]` (ADR-0111). See
-[App passwords](/docs/capabilities/app-passwords).
-
-| Id | Severity | Meaning | Fix |
-| --- | --- | --- | --- |
-| ELAPW001 | Error | A context is annotated with `[GenerateElarionAppPasswords]` but not `[GenerateDbSets]`, so the app-password `DbSet` and model-configuration seam are not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionAppPasswords]`. |
-
 ## ELDAV — DAV store (EF Core)
 
 Store-table generation for `[GenerateElarionDavStore]` (ADR-0111). See [CalDAV](/docs/capabilities/caldav).

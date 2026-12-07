@@ -15,7 +15,7 @@ public static class AppPasswordServiceCollectionExtensions {
     /// </summary>
     /// <remarks>
     /// Registers no store: app passwords are durable credentials, so a silent in-memory default would lose them on
-    /// restart. Add <c>AddElarionAppPasswordsEntityFrameworkCore&lt;TDbContext&gt;()</c> (production),
+    /// restart. Add <c>AddElarionPostgreSqlAppPasswords()</c> (production, <c>Elarion.AppPasswords.PostgreSql</c>),
     /// <see cref="AddElarionInMemoryAppPasswordStore"/> (tests, development) or an <see cref="IAppPasswordStore"/> of
     /// your own. Resolving <see cref="IAppPasswords"/> without a store throws.
     /// </remarks>
@@ -43,8 +43,8 @@ public static class AppPasswordServiceCollectionExtensions {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<IAppPasswords>(provider => new AppPasswordService(
             provider.GetService<IAppPasswordStore>() ?? throw new InvalidOperationException(
-                "No IAppPasswordStore is registered. Call AddElarionAppPasswordsEntityFrameworkCore<TDbContext>() "
-                + "(Elarion.AppPasswords.EntityFrameworkCore), AddElarionInMemoryAppPasswordStore() for tests, or "
+                "No IAppPasswordStore is registered. Call AddElarionPostgreSqlAppPasswords() "
+                + "(Elarion.AppPasswords.PostgreSql), AddElarionInMemoryAppPasswordStore() for tests, or "
                 + "register an IAppPasswordStore of your own."),
             provider.GetRequiredService<IOptions<AppPasswordOptions>>(),
             provider.GetRequiredService<TimeProvider>()));

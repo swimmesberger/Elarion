@@ -177,6 +177,11 @@ minor releases may include breaking changes.
   by the host's migration plan. Version 1 of each creates its tables only where they are missing, and refuses a
   database other than PostgreSQL with a message that names the store. See
   [Migrations](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-migration-streams).
+- **`Elarion.AppPasswords.PostgreSql`** (ADR-0145, spec 0018): the durable app-password store,
+  `AddElarionPostgreSqlAppPasswords(configuration, configure)`, written once against the SQL session, so it works in an
+  EF Core host and an EF-free host alike. Each call runs on a session of its own, outside the request's unit of work.
+  Its table is version 1 of the stream `Elarion.AppPasswords` (`elarion_app_passwords_schema_history`). See
+  [App passwords](https://elarion.wimmesberger.dev/docs/capabilities/app-passwords).
 - **`EventContextExtensions.AsTyped<TEvent>()`** (`Elarion.Abstractions`): the typed view of an `IEventContext`, the
   context itself when it is already typed. The generated event consumer registration uses it for an
   `IEventContext<TEvent>` parameter, so a transport no longer constructs a generic context type at run time.
@@ -245,6 +250,19 @@ minor releases may include breaking changes.
   `DropTable("elarion_actor_snapshots")` from the next migration EF scaffolds. At the next start the stream takes the
   table and its snapshots over. A table you had renamed, moved to another schema or created with PascalCase names is
   renamed to the defaults first.
+- **BREAKING: the app-password store is written once against the SQL session; `Elarion.AppPasswords.EntityFrameworkCore`
+  is gone** (ADR-0145, spec 0018). Removed, without an alias: the package and its bundled generator
+  `Elarion.AppPasswords.EntityFrameworkCore.Generators`, `[GenerateElarionAppPasswords]`, `UseElarionAppPasswords()`,
+  `AddElarionAppPasswordsEntityFrameworkCore<TDbContext>()`, `EfCoreAppPasswordStore<TDbContext>`,
+  `AppPasswordEntity`, `AppPasswordModelBuilderExtensions.MaxHashLength` and `ELAPW001`. The store keeps its table on
+  PostgreSQL.
+
+  Migration: replace `AddElarionAppPasswordsEntityFrameworkCore<AppDbContext>(section)` with
+  `AddElarionPostgreSqlAppPasswords(section)` (package `Elarion.AppPasswords.PostgreSql`), register
+  `AddElarionPostgreSql` and `AddElarionMigrations()`, remove `[GenerateElarionAppPasswords]` or
+  `UseElarionAppPasswords()` from your context, and delete the `DropTable` of `elarion_app_passwords` from the next
+  migration EF scaffolds. At the next start the stream takes the table and its rows over; a table with another name,
+  schema or PascalCase columns is renamed to the defaults first.
 - **No `AddElarionSqlMappers` for an assembly whose `[SqlRecord]`s are all internal** (`Elarion.Sql`): no other
   assembly can name those mappers, and the assembly reaches each through the record's static mapper. A package with
   internal records, such as the framework's stores, therefore no longer makes the host's own `AddElarionSqlMappers()`

@@ -30,14 +30,14 @@ dotnet add package Elarion.WebDav.EntityFrameworkCore
 
 ```bash
 dotnet add package Elarion.WebDav.AspNetCore
-dotnet add package Elarion.AppPasswords.EntityFrameworkCore
+dotnet add package Elarion.AppPasswords.PostgreSql
 dotnet add package Elarion.AppPasswords.AspNetCore
 ```
 
 ```csharp
 builder.Services.AddElarionWebDavEntityFrameworkCore<AppDbContext>(builder.Configuration.GetSection("WebDav"));
 builder.Services.AddElarionCalDav(builder.Configuration.GetSection("CalDav"));
-builder.Services.AddElarionAppPasswordsEntityFrameworkCore<AppDbContext>(builder.Configuration.GetSection("AppPasswords"));
+builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection("AppPasswords"));
 builder.Services.AddAuthentication()
     .AddElarionAppPasswordAuthentication();          // plus AddElarionIdentityAppPasswordPrincipals<TUser>() or OnCreatePrincipal
 

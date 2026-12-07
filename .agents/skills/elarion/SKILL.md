@@ -315,7 +315,7 @@ app-owned and must be rate-limited; sweep expired codes with a `[ScheduledJob]` 
 `IPairingCodeStore.DeleteExpiredAsync`.
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
-`AddElarionAppPasswordsEntityFrameworkCore<TDbContext>(section)` + `[GenerateElarionAppPasswords]` on the context, your own
+`AddElarionPostgreSqlAppPasswords(section)` (`Elarion.AppPasswords.PostgreSql`, on the SQL session; its table comes from its own migration stream), your own
 own-account handlers calling `IAppPasswords.CreateAsync(user.UserId, name, AppPasswordScope.Dav, ct)` (secret returned
 once), `ListAsync` and `RevokeAsync`, and `AddAuthentication().AddElarionAppPasswordAuthentication()` with
 `AddElarionIdentityAppPasswordPrincipals<TUser>()` or `o.Events.OnCreatePrincipal`. Name the scheme only on the DAV

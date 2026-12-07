@@ -1,9 +1,6 @@
 using AwesomeAssertions;
-using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
-using Elarion.AppPasswords.EntityFrameworkCore;
 using Elarion.WebDav.AspNetCore;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Elarion.Tests.AppPasswords;
@@ -15,15 +12,5 @@ public sealed class AppPasswordContractTests {
     public void TheDavHostsDefaultScheme_IsTheAppPasswordScheme() {
         WebDavHostOptions.AppPasswordScheme.Should().Be(AppPasswordAuthenticationDefaults.AuthenticationScheme);
         new WebDavHostOptions().AuthenticationSchemes.Should().Equal(AppPasswordAuthenticationDefaults.AuthenticationScheme);
-    }
-
-    [Fact]
-    public void TheStoredUserId_IsBoundedLikeIdentityKeys() {
-        using var context = new AppPasswordIntegrationDbContext(new DbContextOptionsBuilder<AppPasswordIntegrationDbContext>()
-            .UseNpgsql("Host=localhost;Database=unused").Options);
-
-        var userId = context.Model.FindEntityType(typeof(AppPasswordEntity))!.FindProperty(nameof(AppPasswordEntity.UserId))!;
-
-        userId.GetMaxLength().Should().Be(AppPasswordOptions.MaxUserIdLength).And.Be(256);
     }
 }

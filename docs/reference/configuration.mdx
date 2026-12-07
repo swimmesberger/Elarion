@@ -255,7 +255,7 @@ See [CardDAV](/docs/capabilities/carddav#configuration).
 
 ## App passwords
 
-`AddElarionAppPasswords(configuration)` (and `AddElarionAppPasswordsEntityFrameworkCore<TDbContext>(configuration)`)
+`AddElarionAppPasswords(configuration)` (and `AddElarionPostgreSqlAppPasswords(configuration)`)
 binds `AppPasswordOptions` (package `Elarion.AppPasswords`), conventionally from the `AppPasswords` section
 (`AppPasswordOptions.SectionName`), with the configuration-binding source generator. The values are validated when the
 host starts.
