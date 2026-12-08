@@ -144,6 +144,59 @@ public sealed class MigrationPlannerTests {
     }
 
     [Fact]
+    public void ARecordedVersionAboveEveryStepOfThePlan_IsAhead() {
+        var plan = MigrationPlanner.Build(Catalog("1", "2"),
+            [Row(1, "code", "1", "applied"), Row(2, "code", "2", "applied"), Row(3, "code", "3", "applied")]);
+
+        plan.Ahead!.Version.Should().Be("3");
+        plan.NewestKnown!.Text.Should().Be("2");
+        plan.Errors.Should().BeEmpty("the runner decides about a downgrade by its policy");
+    }
+
+    [Theory]
+    [InlineData("baseline")]
+    [InlineData("satisfied")]
+    public void ABaselineOrSatisfiedRowAboveThePlan_IsAheadToo(string outcome) {
+        var plan = MigrationPlanner.Build(Catalog("1"), [Row(1, "code", "1", "applied"), Row(2, "code", "5", outcome)]);
+
+        plan.Ahead!.Version.Should().Be("5");
+    }
+
+    [Fact]
+    public void AFailedRowAboveThePlan_IsNotAhead_ItBlocksAsAFailedRow() {
+        var plan = MigrationPlanner.Build(Catalog("1"), [Row(1, "code", "1", "applied"), Row(2, "sql", "2", "failed")]);
+
+        plan.Ahead.Should().BeNull();
+        plan.FailedRows.Should().ContainSingle().Which.Version.Should().Be("2");
+    }
+
+    [Fact]
+    public void DeletedOrSquashedStepsBelowTheNewestKnownVersion_AreNotAhead() {
+        MigrationPlanner.Build(Catalog("3"), [Row(1, "code", "1", "applied"), Row(2, "code", "2", "applied")])
+            .Ahead.Should().BeNull("versions 1 and 2 are steps the plan deleted");
+        MigrationPlanner.Build(ScriptCatalog("B2", "V3"), [Row(1, "sql", "1", "applied"), Row(2, "sql", "2", "applied")])
+            .Ahead.Should().BeNull("versions 1 and 2 were squashed into the baseline script");
+    }
+
+    [Fact]
+    public void ABaselineScriptCountsAsAVersionThePlanKnows() {
+        MigrationPlanner.Build(ScriptCatalog("B3"), [Row(1, "sql", "3", "applied")]).Ahead.Should().BeNull();
+
+        var plan = MigrationPlanner.Build(ScriptCatalog("B3"), [Row(1, "sql", "3", "applied"), Row(2, "sql", "4", "applied")]);
+        plan.Ahead!.Version.Should().Be("4");
+        plan.NewestKnown!.Text.Should().Be("3");
+    }
+
+    [Fact]
+    public void AStreamWithoutVersionedSteps_IsAheadOfAnyRecordedVersion_ButNotOfRepeatableRows() {
+        var ahead = MigrationPlanner.Build(Catalog(), [Row(1, "code", "1", "applied")]);
+        ahead.Ahead!.Version.Should().Be("1");
+        ahead.NewestKnown.Should().BeNull();
+
+        MigrationPlanner.Build(ScriptCatalog("R"), [Row(1, "sql", null, "applied", "cR")]).Ahead.Should().BeNull();
+    }
+
+    [Fact]
     public void CodeVersionsThatAreNotNumeric_AreCatalogErrors() {
         Catalog("v1").Errors.Should().ContainSingle().Which.Message.Should().Contain("invalid Version");
     }

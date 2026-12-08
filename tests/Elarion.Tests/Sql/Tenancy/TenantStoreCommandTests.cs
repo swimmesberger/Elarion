@@ -149,6 +149,27 @@ public sealed class TenantStoreCommandTests(SqliteMigrationsFixture fixture)
     }
 
     [Fact]
+    public async Task StatusReportsAnOrphanedStreamPerStoreAndDropStreamDropsItWhereverItIsRecorded() {
+        await ProvisionAsync();
+        await ExecuteAsync(Path.Combine(Directory, "acme.db"), "CREATE TABLE legacy_elarion_schema_history (id INTEGER)");
+        var services = Services();
+
+        var status = await RunAsync(services, "db", "status");
+        status.ExitCode.Should().Be(0, status.Output);
+        var acme = status.Output[status.Output.IndexOf("Tenant 'acme':", StringComparison.Ordinal)..status.Output.IndexOf("Tenant 'globex':", StringComparison.Ordinal)];
+        acme.Should().Contain("orphaned  legacy.elarion_schema_history").And.Contain("'db drop-stream legacy'");
+        status.Output.Split("orphaned").Should().HaveCount(2, "only acme's store records the stream");
+
+        var (exitCode, output) = await RunAsync(services, "db", "drop-stream", "legacy");
+
+        exitCode.Should().Be(0, output);
+        output.Should().Contain("Catalog:").And.Contain("No migration history is recorded in schema 'legacy' here")
+            .And.Contain("Dropped the migration history of the stream in schema 'legacy'");
+        (await RunAsync(services, "db", "status", "--tenant", "acme")).Output.Should().NotContain("orphaned");
+        (await RunAsync(services, "db", "drop-stream", "legacy", "--tenant", "acme")).ExitCode.Should().Be(1);
+    }
+
+    [Fact]
     public async Task AnInstancePerTenantTakesItsOneTenantAndKeepsTheConfiguredDatabase() {
         var instance = TenantHost.Register(
             s => s.AddElarionSqliteTenantStores(_catalog, Directory, options => options.Tenant = "acme"));

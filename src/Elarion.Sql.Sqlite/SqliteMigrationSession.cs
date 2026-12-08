@@ -31,6 +31,46 @@ internal sealed class SqliteMigrationSession(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// The table <paramref name="tableName"/> itself, without a schema, and every table <c>{schema}_{tableName}</c>,
+    /// with that schema: SQLite keeps a stream's history in a table whose name starts with the stream's schema.
+    /// </summary>
+    public async Task<IReadOnlyList<MigrationHistoryLocation>> FindHistoriesAsync(string tableName,
+        CancellationToken cancellationToken) {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
+        command.CommandTimeout = commandTimeoutSeconds;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var found = new List<MigrationHistoryLocation>();
+        var suffix = "_" + tableName;
+        while (await reader.ReadAsync(cancellationToken)) {
+            var name = reader.GetString(0);
+            if (string.Equals(name, tableName, StringComparison.OrdinalIgnoreCase))
+                found.Add(new MigrationHistoryLocation { TableName = tableName });
+            else if (name.Length > suffix.Length && name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                found.Add(new MigrationHistoryLocation { Schema = name[..^suffix.Length], TableName = tableName });
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// Drops the history table of an orphaned stream, and nothing else: SQLite has no schema that holds the stream's
+    /// tables, and a table's name does not say for certain which stream created it, so those tables stay.
+    /// </summary>
+    public async Task<bool> DropStreamAsync(MigrationHistoryLocation history, CancellationToken cancellationToken) {
+        if (history.Schema is null)
+            throw new MigrationException(
+                $"The history {history} is the application's stream's; it is never dropped as a stream.");
+
+        var table = SqliteSchemaHistory.TableNameOf(history).Replace("\"", "\"\"", StringComparison.Ordinal);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"DROP TABLE IF EXISTS \"{table}\"";
+        command.CommandTimeout = commandTimeoutSeconds;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        return false;
+    }
+
     public async ValueTask DisposeAsync() {
         try {
             await connection.DisposeAsync();

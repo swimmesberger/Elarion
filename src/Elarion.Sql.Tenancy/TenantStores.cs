@@ -371,5 +371,14 @@ internal sealed class TenantStores(
         public IReadOnlyList<MigrationStreamInfo> DescribePlan() {
             return store.DescribePlan();
         }
+
+        public Task<IReadOnlyList<MigrationHistoryLocation>> FindOrphanedStreamsAsync(
+            CancellationToken cancellationToken = default) {
+            return store.FindOrphanedStreamsAsync(cancellationToken);
+        }
+
+        public Task<bool> DropStreamAsync(string schema, CancellationToken cancellationToken = default) {
+            return store.DropStreamAsync(schema, cancellationToken);
+        }
     }
 }

@@ -12,7 +12,7 @@ public sealed record MigrationScriptSource(Assembly Assembly, string? ResourceNa
 
 /// <summary>
 /// The database-neutral migration options (ADR-0060, ADR-0081, ADR-0143) — step sources (embedded SQL scripts, code
-/// migrations, EF Core migrations), migration streams, history-table name, out-of-order policy, timeouts, and startup application. Used directly by the neutral <c>AddElarionMigrations</c>
+/// migrations, EF Core migrations), migration streams, history-table name, out-of-order and ahead-of-plan policies, timeouts, and startup application. Used directly by the neutral <c>AddElarionMigrations</c>
 /// registration; a provider may still extend it with engine-specific knobs where a separate options type
 /// is warranted (a PostgreSQL advisory-lock key is a provider-registration argument, not an option here).
 /// </summary>
@@ -45,6 +45,16 @@ public class MigrationOptions {
     /// <see cref="OutOfOrderPolicy.Warn"/>: apply, warn, record in true execution order.
     /// </summary>
     public OutOfOrderPolicy OutOfOrder { get; set; } = OutOfOrderPolicy.Warn;
+
+    /// <summary>
+    /// What to do with a stream whose history records a version above every version its plan knows: a database a newer
+    /// release migrated, which an older release would downgrade. Defaults to <see cref="AheadOfPlanPolicy.Deny"/>.
+    /// The one legitimate case is moving a module out of the application's stream (ADR-0143): its old steps leave the
+    /// application's stream, and when they were newer than every step that stays, the application's stream looks
+    /// ahead. <see cref="AheadOfPlanPolicy.Ignore"/> for that one deployment, or a new step of the application's own,
+    /// covers it.
+    /// </summary>
+    public AheadOfPlanPolicy AheadOfPlan { get; set; } = AheadOfPlanPolicy.Deny;
 
     /// <summary>
     /// The per-command timeout: a transactional script executes as one command, a

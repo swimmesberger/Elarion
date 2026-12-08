@@ -42,8 +42,9 @@ public interface IMigrationRunner {
     /// </summary>
     /// <returns>The steps recorded by this run, in execution order; empty when everything was up to date.</returns>
     /// <exception cref="MigrationException">
-    /// A script resource is invalid, an applied script's checksum changed, or out-of-order scripts were
-    /// found under <see cref="OutOfOrderPolicy.Deny"/>.
+    /// A script resource is invalid, an applied script's checksum changed, out-of-order scripts were
+    /// found under <see cref="OutOfOrderPolicy.Deny"/>, or a stream's history is ahead of its plan (a downgrade) under
+    /// <see cref="AheadOfPlanPolicy.Deny"/>.
     /// </exception>
     /// <exception cref="MigrationFailedStateException">A previous no-transaction migration failed and has not been resolved.</exception>
     /// <exception cref="MigrationExecutionException">A step failed while executing.</exception>
@@ -51,7 +52,8 @@ public interface IMigrationRunner {
 
     /// <summary>
     /// Reports, without writing anything: script-resource problems, checksum mismatches against applied
-    /// history, unresolved failed migrations, and the scripts a <see cref="MigrateAsync"/> would apply.
+    /// history, unresolved failed migrations, a history ahead of its plan, the scripts a <see cref="MigrateAsync"/> would
+    /// apply, and the orphaned streams (<see cref="MigrationValidationResult.Orphaned"/>).
     /// </summary>
     Task<MigrationValidationResult> ValidateAsync(CancellationToken cancellationToken = default);
 
@@ -119,6 +121,33 @@ public interface IMigrationRunner {
     /// <exception cref="NotSupportedException">The runner is not the framework's and does not describe its plan.</exception>
     IReadOnlyList<MigrationStreamInfo> DescribePlan() {
         throw new NotSupportedException($"{GetType().Name} does not describe its plan.");
+    }
+
+    /// <summary>
+    /// The history tables in the database that no stream of the plan keeps its history in, without writing anything:
+    /// the streams of modules the application no longer composes. An orphaned stream is not a problem; its schema and
+    /// data stay on purpose, so that a module composed again resumes from its recorded history. Every stream of the
+    /// plan counts as composed, both sets of steps on a store per tenant. The default finds none.
+    /// </summary>
+    Task<IReadOnlyList<MigrationHistoryLocation>> FindOrphanedStreamsAsync(CancellationToken cancellationToken = default) {
+        return Task.FromResult<IReadOnlyList<MigrationHistoryLocation>>([]);
+    }
+
+    /// <summary>
+    /// Drops the orphaned stream recorded in <paramref name="schema"/>, under the exclusive migration lock: the schema
+    /// with its tables, data and history where the database has schemas, the history table alone where it has none
+    /// (SQLite). The deliberate operator step behind <c>db drop-stream</c>; nothing drops an orphaned stream on its own.
+    /// </summary>
+    /// <param name="schema">The schema the orphaned stream's history is recorded in.</param>
+    /// <param name="cancellationToken">Cancels waiting for the lock or the drop.</param>
+    /// <returns>Whether the stream's tables and data were dropped with its history; <see langword="false"/> when only the history was.</returns>
+    /// <exception cref="MigrationException">
+    /// A stream of the plan keeps its history in <paramref name="schema"/> (the module is composed, switched off or
+    /// not), or no history is recorded there.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The runner is not the framework's.</exception>
+    Task<bool> DropStreamAsync(string schema, CancellationToken cancellationToken = default) {
+        throw new NotSupportedException($"{GetType().Name} does not drop orphaned migration streams.");
     }
 }
 

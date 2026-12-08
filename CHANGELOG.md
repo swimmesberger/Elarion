@@ -37,6 +37,17 @@ minor releases may include breaking changes.
   [Unique constraints as declared errors](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#unique-constraints-as-declared-errors).
 - **`InsertOrGetAsync(row)`** (`Elarion.Sql`, ADR-0173). A keyed record whose key is not generated inserts the row
   unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
+- **Orphaned migration streams are reported, and `db drop-stream` drops one** (`Elarion.Migrations`,
+  `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, `Elarion.Sql.Tenancy`). A history table that no stream of the plan
+  keeps its history in, left by a module the application no longer composes, is listed by `db status` and
+  `db migrate` as `orphaned` without failing either; its schema and data stay, so a module composed again resumes
+  from its recorded history. `db drop-stream <schema> [--force]` drops it deliberately: the schema with its tables,
+  data and history on PostgreSQL (`DROP SCHEMA … CASCADE`), the history table alone on SQLite. It refuses a stream of
+  the plan, switched off or not, a schema without history, and outside Development a call without `--force`; on a
+  store per tenant it takes `--tenant`, `--all-tenants` and `--catalog`. New API: `MigrationValidationResult.Orphaned`,
+  `IMigrationRunner.FindOrphanedStreamsAsync` and `DropStreamAsync`, and `IMigrationSession.FindHistoriesAsync` and
+  `DropStreamAsync` for a provider, each a default interface member. See
+  [When the composition changes](https://elarion.wimmesberger.dev/docs/capabilities/migrations#when-the-composition-changes).
 - **A test fixture for a store per tenant** (`Elarion.Testing.Sql`, `Elarion.Testing.PostgreSql`, ADR-0166, spec
   0037). `TenantStoreTestFixture` leases the tenant catalog per parallel test worker, provisions the tenants it
   declares, and keeps their stores beside the catalog: a database `{catalog}_{tenant}` on the PostgreSQL test server,
@@ -576,6 +587,14 @@ minor releases may include breaking changes.
   `db snapshot` and the other database commands refuse a server older than 16 before they lock or change anything, and
   the message names the version found. The schema snapshot's described statements use `EXPLAIN (GENERIC_PLAN)`, which
   PostgreSQL 16 introduced. Upgrade the server before upgrading Elarion.
+- **A database ahead of the migration plan is refused** (`Elarion.Migrations`). A stream whose history records a
+  version above every version its plan knows (its versioned steps and baseline scripts) was migrated by a newer
+  release; `ValidateAsync` now reports it and `MigrateAsync` refuses it before any step runs, naming the stream, the
+  newest recorded version and step, and the newest version the plan knows. Before, the older plan ran on it. Recorded
+  steps below the newest known version that the plan no longer holds are still ignored. The deployment that moves a
+  module out of the application's stream, when the module's old steps were that stream's newest, sets the new
+  `MigrationOptions.AheadOfPlan = AheadOfPlanPolicy.Ignore` once or adds a step of the application's own. See
+  [A downgrade is refused](https://elarion.wimmesberger.dev/docs/capabilities/migrations#a-downgrade-is-refused).
 - **BREAKING: `[ProducesError]` declares forwarded and decorator errors only** (`Elarion.Abstractions`, ADR-0170). The
   attribute applies to classes: `[assembly: ProducesError(...)]` no longer compiles, and on an `[AppModule]` class it is
   reported (`ELRPC022`) instead of declaring the error for the module's operations. Migrate a handler's own error to a

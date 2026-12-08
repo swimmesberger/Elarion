@@ -19,8 +19,9 @@ public sealed record MigrationValidationError {
 public sealed record MigrationValidationResult {
     /// <summary>
     /// Everything that would make <see cref="IMigrationRunner.MigrateAsync"/> fail before applying
-    /// anything: invalid steps or script resources, checksum mismatches, unresolved failed migrations, and
-    /// out-of-order scripts under <see cref="OutOfOrderPolicy.Deny"/>.
+    /// anything: invalid steps or script resources, checksum mismatches, unresolved failed migrations,
+    /// out-of-order scripts under <see cref="OutOfOrderPolicy.Deny"/>, and a history ahead of its plan under
+    /// <see cref="AheadOfPlanPolicy.Deny"/>.
     /// </summary>
     public required IReadOnlyList<MigrationValidationError> Errors { get; init; }
 
@@ -29,6 +30,13 @@ public sealed record MigrationValidationResult {
     /// stream's steps in its version order.
     /// </summary>
     public required IReadOnlyList<MigrationStepInfo> Pending { get; init; }
+
+    /// <summary>
+    /// The history tables in the database that no stream of the plan keeps its history in: the streams of modules the
+    /// application no longer composes. Not a problem and never in <see cref="Errors"/>: their schemas and data stay on
+    /// purpose until an operator drops them (<see cref="IMigrationRunner.DropStreamAsync"/>).
+    /// </summary>
+    public IReadOnlyList<MigrationHistoryLocation> Orphaned { get; init; } = [];
 
     /// <summary>Whether <see cref="Errors"/> is empty.</summary>
     public bool IsValid => Errors.Count == 0;

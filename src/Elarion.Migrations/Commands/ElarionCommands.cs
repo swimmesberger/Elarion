@@ -32,10 +32,13 @@ internal static class ElarionCommands {
                                          load the seed data (Development only, unless --force)
           db seed [--force]              load the seed data (ISeedData) into the configured database
                                          (Development only, unless --force)
+          db drop-stream <schema> [--force]
+                                         drop the schema of a stream the application no longer composes, with
+                                         its tables, data and history (Development only, unless --force)
           migration add <name> [--output <dir>]
                                          write an empty versioned script V{timestamp}__{name}.sql
 
-        On a store per tenant, db migrate, status, seed and reset take one of
+        On a store per tenant, db migrate, status, seed, reset and drop-stream take one of
           --tenant <id>    the store of one tenant
           --all-tenants    the store of every active tenant
           --catalog        the tenant catalog (not db reset)
@@ -66,6 +69,7 @@ internal static class ElarionCommands {
                 ("db", "dump") => await DumpAsync(context, cancellationToken),
                 ("db", "reset") => await ResetAsync(context, cancellationToken),
                 ("db", "seed") => await SeedAsync(context, cancellationToken),
+                ("db", "drop-stream") => await DropStreamAsync(context, cancellationToken),
                 ("migration", "add") => await AddMigrationAsync(context),
                 (_, "help" or "--help" or "-h") => await HelpAsync(output, Success),
                 _ => await HelpAsync(output, UsageError, $"Unknown command '{string.Join(' ', args)}'.")
@@ -103,14 +107,27 @@ internal static class ElarionCommands {
         var applied = await runner.MigrateAsync(cancellationToken);
         if (applied.Count == 0) {
             await context.Output.WriteLineAsync("The database is up to date; nothing to apply.");
-            return;
+        }
+        else {
+            foreach (var step in applied)
+                await context.Output.WriteLineAsync(
+                    $"{Outcome(step.Outcome),-9} {StreamLabel(step.Step.Stream)}{step.Step.Name} ({step.Duration.TotalMilliseconds:0} ms)");
+
+            await context.Output.WriteLineAsync($"Recorded {applied.Count} step(s).");
         }
 
-        foreach (var step in applied)
-            await context.Output.WriteLineAsync(
-                $"{Outcome(step.Outcome),-9} {StreamLabel(step.Step.Stream)}{step.Step.Name} ({step.Duration.TotalMilliseconds:0} ms)");
+        await WriteOrphanedAsync(context.Output, await runner.FindOrphanedStreamsAsync(cancellationToken));
+    }
 
-        await context.Output.WriteLineAsync($"Recorded {applied.Count} step(s).");
+    /// <summary>
+    /// Lists the orphaned streams of a database: informational, never a failure, since their schemas and data stay on
+    /// purpose until an operator drops them.
+    /// </summary>
+    private static async Task WriteOrphanedAsync(TextWriter output, IReadOnlyList<MigrationHistoryLocation> orphaned) {
+        foreach (var location in orphaned)
+            await output.WriteLineAsync(
+                $"orphaned  {location}: recorded by a stream the application no longer composes; its schema and data are kept."
+                + (location.Schema is null ? "" : $" Drop them with 'db drop-stream {location.Schema}'."));
     }
 
     private static async Task<int> StatusAsync(CommandContext context, CancellationToken cancellationToken) {
@@ -149,6 +166,8 @@ internal static class ElarionCommands {
                 await output.WriteLineAsync("The database is up to date with the migration plan.");
             else
                 pendingAnywhere = true;
+
+            await WriteOrphanedAsync(output, validation.Orphaned);
 
             if (snapshot is null || stale.Count > 0 || validation.Errors.Count > 0 || validation.Pending.Count > 0) return;
 
@@ -316,6 +335,57 @@ internal static class ElarionCommands {
 
         await ForEachDatabaseAsync(context, provider, target,
             database => RunSeedsAsync(context, database, cancellationToken), cancellationToken);
+        return Success;
+    }
+
+    /// <summary>
+    /// Drops the schema of a stream the application no longer composes, with its tables, data and history: the
+    /// deliberate step after <c>db status</c> reported it orphaned. A composed stream is refused, switched off or not,
+    /// because a composed module keeps its data on purpose. On a store per tenant it visits each database the target
+    /// names; one that records no history in the schema says so, and the command fails only when none did.
+    /// </summary>
+    private static async Task<int> DropStreamAsync(CommandContext context, CancellationToken cancellationToken) {
+        // The flags first: "--force billing" reads the schema as the flag's value until the flag gives it back.
+        var force = context.Line.Flag("force");
+        var target = CommandTarget.Read(context.Line);
+        var schema = context.Line.Argument(0)
+                     ?? throw new CommandException(
+                         "db drop-stream needs the schema of the stream to drop: db drop-stream <schema>.", UsageError);
+        context.Line.ExpectNoOther(arguments: 1);
+        RequireDevelopment(context, $"db drop-stream drops schema '{schema}' with its data", force);
+
+        await using var provider = context.BuildProvider();
+        var runner = provider.GetService<IMigrationRunner>()
+                     ?? throw new InvalidOperationException("No migration plan is registered; call AddElarionMigrations.");
+        var plan = runner is CatalogFirstMigrationRunner tenants ? tenants.DescribeWholePlan() : runner.DescribePlan();
+        if (plan.FirstOrDefault(s => string.Equals(s.Schema, schema, StringComparison.OrdinalIgnoreCase)) is { } composed)
+            throw new CommandException(
+                $"The plan's {StreamTitle(composed.Name)} keeps its history in schema '{schema}': the module is composed, "
+                + "and a composed module keeps its data even while it is switched off. db drop-stream drops only a stream "
+                + "the application no longer composes.",
+                UsageError);
+
+        var output = context.Output;
+        var dropped = 0;
+        await ForEachDatabaseAsync(context, provider, target, async database => {
+            var orphaned = await database.Runner.FindOrphanedStreamsAsync(cancellationToken);
+            if (!orphaned.Any(l => string.Equals(l.Schema, schema, StringComparison.OrdinalIgnoreCase))) {
+                await output.WriteLineAsync($"No migration history is recorded in schema '{schema}' here; nothing to drop.");
+                return;
+            }
+
+            var dataDropped = await database.Runner.DropStreamAsync(schema, cancellationToken);
+            dropped++;
+            await output.WriteLineAsync(dataDropped
+                ? $"Dropped schema '{schema}' with its tables, data and migration history."
+                : $"Dropped the migration history of the stream in schema '{schema}'. This database has no schemas, so "
+                  + "the stream's tables stay; drop them by hand.");
+        }, cancellationToken);
+
+        if (dropped == 0)
+            throw new CommandException(
+                $"db drop-stream dropped nothing: no database records a migration history in schema '{schema}'.", Failure);
+
         return Success;
     }
 

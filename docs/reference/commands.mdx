@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
+description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
 ---
 
 The commands run inside the application
@@ -49,8 +49,8 @@ without an option are relative to the content root (the project directory under 
 
 ## On a store per tenant
 
-On a host with a [store per tenant](/docs/capabilities/tenant-stores), `db migrate`, `db status`, `db seed` and
-`db reset` take one of three options that pick the databases they act on
+On a host with a [store per tenant](/docs/capabilities/tenant-stores), `db migrate`, `db status`, `db seed`,
+`db reset` and `db drop-stream` take one of three options that pick the databases they act on
 ([ADR-0166](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md)):
 
 | Option | Acts on |
@@ -61,7 +61,8 @@ On a host with a [store per tenant](/docs/capabilities/tenant-stores), `db migra
 
 Without one, a command acts on the host as a whole: `db migrate` and `db status` on the catalog and then every active
 tenant's store, each under a heading (`Catalog:`, `Tenant 'acme':`); `db seed` on scopes without a tenant, so a seed
-enters the tenants it fills itself; `db reset` drops every tenant store the catalog records, then the catalog. Two of
+enters the tenants it fills itself; `db reset` drops every tenant store the catalog records, then the catalog;
+`db drop-stream` visits the catalog and then every active tenant's store, as `db migrate` does. Two of
 the options together are a usage error (exit code 2), and so is any of them on a host with one database. A tenant the
 catalog does not know, or an erased one, is exit code 1, and so is the first tenant whose store fails; the heading
 names it. On an [instance per tenant](/docs/capabilities/tenant-stores#an-instance-per-tenant) `--tenant` takes the
@@ -104,6 +105,11 @@ the node's plan needs it.
 dotnet run -- db migrate
 ```
 
+A database migrated by a newer release than the one running the command is refused before any step runs (exit code
+1): a stream whose history records a version above every version its plan knows would be downgraded
+([A downgrade is refused](/docs/capabilities/migrations#a-downgrade-is-refused)). After migrating, the command lists each
+[orphaned stream](#orphaned-streams) of the database; that is information, not a failure.
+
 ## db status
 
 | Option | Default | Meaning |
@@ -113,15 +119,18 @@ dotnet run -- db migrate
 
 Lists, for each database:
 
-1. every invalid step (`invalid`) and every pending step (`pending`) of every stream;
-2. once nothing is pending there and the snapshot is current, every difference between the database and the snapshot
+1. every invalid step (`invalid`) and every pending step (`pending`) of every stream; a database ahead of the plan
+   is an invalid step that names the stream, its newest recorded version and step, and the newest version the plan
+   knows;
+2. every [orphaned stream](#orphaned-streams) (`orphaned`), which does not count as a problem;
+3. once nothing is pending there and the snapshot is current, every difference between the database and the snapshot
    (`drift`): a missing or extra table or column, another type, nullability, key, identity or allowed values, a missing
    enum label.
 
 Then every planned step the snapshot does not record with its checksum, and, when the snapshot describes statements,
 every fixed-text statement of the application it does not describe (`stale`), with the advice to run `db snapshot`.
 
-Exit code 1 when any line is printed. Without a snapshot file the comparison is skipped and said so. On a store per
+Exit code 1 when any line other than `orphaned` is printed. Without a snapshot file the comparison is skipped and said so. On a store per
 tenant the snapshot records the whole plan, and the catalog and each tenant's store are compared with the tables of
 their own set of steps.
 
@@ -198,6 +207,45 @@ Runs every registered [`ISeedData`](/docs/capabilities/migrations#seed-data) (`A
 its own, in registration order, and lists them. Refused with exit code 1 when a step of the plan is pending (run
 `db migrate` first), and outside the Development environment unless `--force` is given. Without seed data it says so
 and exits with 0. A seed runs again on every call, so write it to skip what it finds.
+
+## db drop-stream
+
+| Argument or option | Default | Meaning |
+| --- | --- | --- |
+| `<schema>` | required | The schema the orphaned stream's history is recorded in, as `db status` names it |
+| `--force` | off | Drop outside the Development environment |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the databases to drop it from |
+
+```bash
+dotnet run -- db status
+# orphaned  billing.elarion_schema_history: recorded by a stream the application no longer composes; its schema and data are kept. Drop them with 'db drop-stream billing'.
+dotnet run -- db drop-stream billing
+# Dropped schema 'billing' with its tables, data and migration history.
+```
+
+Drops the stream of a module the application no longer composes, under the migration lock: the deliberate operator
+step after `db status` reported it orphaned. Nothing else drops it.
+
+- **PostgreSQL**: `DROP SCHEMA "<schema>" CASCADE`, with the tables, the data and the history. Refused for `public`
+  and for the schema the application's stream lives in; drop such a stream's tables by hand.
+- **SQLite**: has no schemas, so only the history table `<schema>_elarion_schema_history` goes; the command says
+  that the stream's tables stay, and you drop them by hand.
+
+Refused with exit code 2 when a stream of the plan keeps its history in that schema: the module is composed, switched
+off or not, and a composed module keeps its data on purpose. Refused with exit code 1 when no database records a
+history there, and outside the Development environment unless `--force` is given. On a store per tenant, a database
+without that history says so and the command goes on to the next.
+
+### Orphaned streams
+
+A history table in the database that no stream of the plan keeps its history in was written by a stream the
+application no longer composes: a module that was removed. Its schema and data stay, so a module composed again
+resumes from its history ([When the composition changes](/docs/capabilities/migrations#when-the-composition-changes)).
+`db status` and `db migrate` list each one:
+
+```text
+orphaned  billing.elarion_schema_history: recorded by a stream the application no longer composes; its schema and data are kept. Drop them with 'db drop-stream billing'.
+```
 
 ## migration add
 

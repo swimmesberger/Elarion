@@ -419,7 +419,8 @@ TimeTracking/Migrations/V2__add_billable.sql
   transactions, and one migration lock serializes everything.
 - **A switched-off module still migrates.** The stream is registered outside the module's switch: its tables stay
   current for the day the module is switched on. A code step or EF context the module registers in its own
-  services is switched with it; scripts always run.
+  services is switched with it; scripts always run. What happens when a module is removed or comes back is
+  [below](#when-the-composition-changes).
 
 `GetPendingAsync`, `ValidateAsync` and `MigrateAsync` report the stream of each step (`MigrationStepInfo.Stream`,
 `MigrationValidationError.Stream`, `null` for the application's). `BaselineAsync` and `ResolveFailedAsync` take a
@@ -484,7 +485,10 @@ is the tenant's, because it commits with the tenant's data. `MigrationStreamInfo
 **Moving an existing module into a stream.** Until a module declares its schema, nothing changes. A module whose
 steps already ran in the application's stream moves in one release: declare the schema, delete its old steps (a
 deployed database keeps their rows, and the plan ignores a recorded step that is no longer planned), and start
-its stream with a step that moves its tables into the schema where they exist and creates them where they do not:
+its stream with a step that moves its tables into the schema where they exist and creates them where they do not.
+If the module's old steps were newer than every step the application's stream keeps, that stream is
+[ahead of its plan](#a-downgrade-is-refused) on a deployed database: add a step of the application's own in the same
+release, or set `AheadOfPlan = AheadOfPlanPolicy.Ignore` for that one deployment.
 
 ```sql
 -- TimeTracking/Migrations/V1__own_schema.sql
@@ -497,6 +501,50 @@ BEGIN
   END IF;
 END $$;
 ```
+
+## When the composition changes
+
+The modules an application composes change between deployments, never while it runs. A module may be absent at
+first, composed in one release, switched off by configuration, removed in a later release and composed again after
+that. Every one of these keeps the database's history:
+
+| The module is | Its stream | Its schema and data |
+| --- | --- | --- |
+| Absent | Not in the plan | None |
+| Composed | Runs with the plan | Created and kept current |
+| Switched off | Still runs | Kept current |
+| Removed | Orphaned: `db status` reports it | Kept until `db drop-stream` drops them |
+| Composed again | Resumes from its recorded history | As the module left them |
+
+- **Switched off keeps its steps and its data, on purpose.** A module switched off is still composed: its stream
+  runs and its tables stay. A module may be off for a while, for a user whose subscription plan leaves it out for
+  example, and it finds its data when it is switched on again. Switching off never drops anything.
+- **Removed leaves an orphaned stream.** A history table that no stream of the plan keeps its history in belongs to
+  a module the application no longer composes. Nothing drops it on its own: `db status` and `db migrate` list it as
+  `orphaned` and do not fail, `ValidateAsync` returns it in `MigrationValidationResult.Orphaned`, and
+  `IMigrationRunner.FindOrphanedStreamsAsync` finds it alone. Every stream of the plan counts as composed, both sets
+  of steps on a [store per tenant](#the-catalogs-steps-and-the-tenants).
+- **Dropping it is a deliberate step.** `db drop-stream <schema>` (`IMigrationRunner.DropStreamAsync`) drops the
+  schema with its tables, data and history on PostgreSQL; on SQLite, which has no schemas, it drops the history
+  table and leaves the stream's tables to you. It refuses a stream of the plan, switched off or not, a schema without
+  history, and, outside Development, a call without `--force`
+  ([Commands](/docs/reference/commands#db-drop-stream)).
+- **Composed again, it resumes.** Its history is still in the database, so only the steps it does not record run.
+  After `db drop-stream` it starts again from its first step.
+
+### A downgrade is refused
+
+A stream whose history records a version above every version its plan knows, its versioned steps and its baseline
+scripts, was migrated by a newer release of that module or of the application than the one deployed now. Running
+the older plan on it would be a downgrade. `ValidateAsync` reports it and `MigrateAsync` refuses before any step
+runs, naming the stream, the newest recorded version and its step, and the newest version the plan knows: deploy the
+release that wrote it, or a newer one. A recorded row below the newest known version that the plan no longer holds
+does not count: it is a step that was deleted or squashed into a [baseline
+script](#starting-a-new-database-from-a-baseline-script). A failed row blocks as a failed row.
+
+`AheadOfPlan = AheadOfPlanPolicy.Ignore` plans the stream as if the newer rows were not there. It has one legitimate
+use: the deployment that [moves a module out of the application's stream](#the-catalogs-steps-and-the-tenants),
+when the module's old steps were the newest of that stream.
 
 ## Out-of-order scripts
 
@@ -549,11 +597,12 @@ schema snapshot describes statements with `EXPLAIN (GENERIC_PLAN)`.
 | Command | What it does |
 | --- | --- |
 | `db migrate` | Applies every pending step and lists them; what a pipeline runs when the application does not migrate at start (`ApplyOnStartup = false`) |
-| `db status` | Lists pending and invalid steps, checks that the [schema snapshot](#the-schema-snapshot) records every step and describes every fixed-text statement, and compares the database with it; exit code 1 when anything is pending, invalid, stale or drifted |
+| `db status` | Lists pending and invalid steps and orphaned streams, checks that the [schema snapshot](#the-schema-snapshot) records every step and describes every fixed-text statement, and compares the database with it; exit code 1 when anything is pending, invalid, stale or drifted |
 | `db snapshot` | Runs the whole plan on a throwaway database and writes `elarion-sql-schema.json`, with the application's fixed-text statements described on it (PostgreSQL) |
 | `db dump` | Runs the whole plan on a throwaway database and writes a [baseline script](#starting-a-new-database-from-a-baseline-script) of one stream |
 | `db reset` | Drops and creates the configured database, then migrates it; with `--seed` also loads the seed data; Development only unless `--force` |
 | `db seed` | Loads the [seed data](#seed-data) into the migrated database; Development only unless `--force` |
+| `db drop-stream <schema>` | Drops the schema of a stream the application [no longer composes](#when-the-composition-changes), with its data and history; Development only unless `--force` |
 | `migration add <name>` | Writes an empty `Migrations/V{UTC yyyyMMddHHmmss}__{name}.sql` |
 
 Exit codes are 0 for done, 1 for something to act on or a failed step, 2 for a usage error; `db help` lists the
@@ -703,6 +752,7 @@ At least one step source is required. The neutral options apply to every provide
 | `AddStream(stream)` | — | A [migration stream](#module-migration-streams) declared by hand; a module's is registered by the bootstrapper |
 | `HistoryTableName` | `elarion_schema_history` | The runner-created history table, in every stream's place |
 | `OutOfOrder` | `Warn` | `Warn` (apply + log) or `Deny` (fail the run) |
+| `AheadOfPlan` | `Deny` | `Deny` (refuse [a downgrade](#a-downgrade-is-refused)) or `Ignore` (plan without the newer rows, for one deployment) |
 | `ApplyOnStartup` | `true` | Register the migrate-before-ready hosted service |
 | `CommandTimeout` | none | Per-command timeout; long DDL is normal, so unlimited by default. **PostgreSQL only** — SQLite has no server-side statement timeout, so it is ignored there |
 | `LockTimeout` | none | How long to wait for the migration lock (unlimited: serialize behind a long migration) |

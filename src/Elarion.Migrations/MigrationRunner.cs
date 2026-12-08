@@ -186,10 +186,92 @@ public class MigrationRunner : IMigrationRunner {
                         Message = OutOfOrderMessage(definition, planned)
                     });
 
+            if (_options.AheadOfPlan == AheadOfPlanPolicy.Deny && plan.Ahead is { } ahead)
+                errors.Add(new MigrationValidationError {
+                    StepName = ahead.StepName,
+                    Stream = definition.Name,
+                    Message = AheadMessage(definition, plan)
+                });
+
             pending.AddRange(plan.Pending.Select(p => p.ToInfo()));
         }
 
-        return new MigrationValidationResult { Errors = errors, Pending = pending };
+        var orphaned = await FindOrphansAsync(session, cancellationToken);
+        return new MigrationValidationResult { Errors = errors, Pending = pending, Orphaned = orphaned };
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<MigrationHistoryLocation>> FindOrphanedStreamsAsync(
+        CancellationToken cancellationToken = default) {
+        await using var session = await _database.ConnectAsync(false, cancellationToken);
+        return await FindOrphansAsync(session, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> DropStreamAsync(string schema, CancellationToken cancellationToken = default) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+
+        // Every stream of the plan, both sets on a store per tenant: a module that is composed keeps its data on
+        // purpose, switched off or not, so only a stream the application no longer composes is dropped.
+        if (_streams.Ordered.FirstOrDefault(s => SameSchema(s.Location.Schema, schema)) is { } composed)
+            throw new MigrationException(
+                $"{char.ToUpperInvariant(composed.DisplayName[0])}{composed.DisplayName[1..]} keeps its history in "
+                + $"schema '{schema}': the module is composed, and a composed module keeps its data even while it is "
+                + "switched off. Only a stream the application no longer composes can be dropped.");
+
+        await using var session = await _database.ConnectAsync(true, cancellationToken);
+        var histories = (await FindOrphansAsync(session, cancellationToken))
+            .Where(location => SameSchema(location.Schema, schema))
+            .ToList();
+        if (histories.Count == 0)
+            throw new MigrationException(
+                $"No migration history is recorded in schema '{schema}'; there is no stream to drop there.");
+
+        var dataDropped = true;
+        foreach (var history in histories)
+            dataDropped &= await DropOrphanedStreamAsync(session, history, cancellationToken);
+
+        return dataDropped;
+    }
+
+    /// <summary>
+    /// Drops one orphaned stream recorded at <paramref name="history"/>, under the plan's exclusive lock: everything
+    /// <c>db drop-stream</c> removes for a module the application no longer composes happens here, so that whatever
+    /// else such a module leaves on the server (its database role, once modules have one) is removed in this one place.
+    /// </summary>
+    /// <returns>Whether the stream's tables and data were dropped with its history.</returns>
+    private async Task<bool> DropOrphanedStreamAsync(IMigrationSession session, MigrationHistoryLocation history,
+        CancellationToken cancellationToken) {
+        var dataDropped = await session.DropStreamAsync(history, cancellationToken);
+        _logger.LogWarning(
+            dataDropped
+                ? "Dropped the orphaned migration stream recorded in {History} with its schema and data."
+                : "Dropped the history of the orphaned migration stream recorded in {History}; its tables stay.",
+            history.ToString());
+        return dataDropped;
+    }
+
+    // The history tables in the database that no stream of the plan keeps its history in: every stream counts, both
+    // sets on a store per tenant, since a stream of the other set is composed all the same.
+    private async Task<IReadOnlyList<MigrationHistoryLocation>> FindOrphansAsync(IMigrationSession session,
+        CancellationToken cancellationToken) {
+        var known = _streams.Ordered.Select(s => s.Location).ToList();
+        var orphans = new List<MigrationHistoryLocation>();
+        foreach (var table in known.Select(l => l.TableName).Distinct(StringComparer.OrdinalIgnoreCase)) {
+            foreach (var found in await session.FindHistoriesAsync(table, cancellationToken))
+                if (!known.Any(location => SameSchema(location.Schema, found.Schema)
+                                           && string.Equals(location.TableName, found.TableName,
+                                               StringComparison.OrdinalIgnoreCase)))
+                    orphans.Add(found);
+        }
+
+        return orphans;
+    }
+
+    // Case-insensitive on purpose: a match the database would tell apart only by case is treated as composed, the safe
+    // side for a command that drops data.
+    private static bool SameSchema(string? left, string? right) {
+        return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <inheritdoc />
@@ -358,6 +440,10 @@ public class MigrationRunner : IMigrationRunner {
                 "Migration validation failed:\n" +
                 string.Join("\n", plan.Errors.Select(e => "- " + Tag(stream, e).Message)));
 
+        if (_options.AheadOfPlan == AheadOfPlanPolicy.Deny && plan.Ahead is not null)
+            throw new MigrationException(
+                "Downgrade refused (AheadOfPlanPolicy.Deny):\n- " + AheadMessage(stream, plan));
+
         if (_options.OutOfOrder == OutOfOrderPolicy.Deny && plan.OutOfOrder.Count > 0)
             throw new MigrationException(
                 "Out-of-order migrations denied (OutOfOrderPolicy.Deny):\n"
@@ -506,6 +592,18 @@ public class MigrationRunner : IMigrationRunner {
         var where = stream.Name is null ? "" : $" of migration stream '{stream.Name}'";
         return
             $"Migration '{planned.Step.Name}' (version {planned.Version!.Text}){where} is versioned below an already-applied migration.";
+    }
+
+    private static string AheadMessage(PlannedStreamDefinition stream, MigrationPlan plan) {
+        var row = plan.Ahead!;
+        var name = $"{char.ToUpperInvariant(stream.DisplayName[0])}{stream.DisplayName[1..]}";
+        var known = plan.NewestKnown is { } newest
+            ? $"the newest version this release's plan knows is {newest.Text}"
+            : "this release's plan knows no version of it";
+        return $"{name} records version {row.Version} ('{row.StepName}'), and {known}: the database was migrated by a "
+               + "newer release of this module or application. A downgrade is refused; deploy the release that wrote "
+               + $"version {row.Version} or a newer one. (MigrationOptions.AheadOfPlan = AheadOfPlanPolicy.Ignore plans "
+               + "the stream without the newer rows, for the deployment that moves a module out of the application's stream.)";
     }
 
     /// <summary>

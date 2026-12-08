@@ -57,6 +57,31 @@ public interface IMigrationSession : IAsyncDisposable {
     Task ExecuteBaselineScriptAsync(string sql, DbTransaction transaction, CancellationToken cancellationToken) {
         return ExecuteSqlAsync(sql, transaction, cancellationToken);
     }
+
+    /// <summary>
+    /// Every history table named <paramref name="tableName"/> in the database, without writing anything: where the
+    /// connection points as a location without a schema, the way the application's stream names its own, and every
+    /// other one with the schema it is in (SQLite: a table <c>{schema}_{tableName}</c> gives that schema). The runner
+    /// finds the orphaned streams among them. The default finds none.
+    /// </summary>
+    /// <param name="tableName">The history table name, a plain identifier the runner has checked.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    Task<IReadOnlyList<MigrationHistoryLocation>> FindHistoriesAsync(string tableName,
+        CancellationToken cancellationToken) {
+        return Task.FromResult<IReadOnlyList<MigrationHistoryLocation>>([]);
+    }
+
+    /// <summary>
+    /// Drops the orphaned stream whose history is at <paramref name="history"/>, a location
+    /// <see cref="FindHistoriesAsync"/> found with a schema: the schema with everything in it where the database has
+    /// schemas, the history table alone where it has none. Called by an exclusive session only, once the runner has
+    /// checked that no stream of the plan keeps its history there.
+    /// </summary>
+    /// <returns>Whether the stream's tables and data were dropped with its history.</returns>
+    /// <exception cref="NotSupportedException">The provider does not drop migration streams.</exception>
+    Task<bool> DropStreamAsync(MigrationHistoryLocation history, CancellationToken cancellationToken) {
+        throw new NotSupportedException($"{GetType().Name} does not drop migration streams.");
+    }
 }
 
 /// <summary>

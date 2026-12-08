@@ -85,6 +85,70 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         await ExecuteSqlAsync("RESET ALL", transaction, cancellationToken);
     }
 
+    /// <summary>
+    /// Every table named <paramref name="tableName"/> outside the system schemas. The one in the schema the
+    /// application's stream keeps its history in (the connection's <c>Search Path</c> schema, or
+    /// <c>current_schema()</c> without one) comes back without a schema, the way that stream names its location.
+    /// </summary>
+    public async Task<IReadOnlyList<MigrationHistoryLocation>> FindHistoriesAsync(string tableName,
+        CancellationToken cancellationToken) {
+        const string sql = """
+                           SELECT n.nspname::text, n.nspname::text = coalesce($2::text, current_schema()::text)
+                           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                           WHERE c.relname = $1 AND c.relkind IN ('r', 'p')
+                             AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+                           ORDER BY n.nspname
+                           """;
+        await using var command = new NpgsqlCommand(sql, _connection) {
+            CommandTimeout = _commandTimeoutSeconds,
+            Parameters = {
+                new NpgsqlParameter<string> { TypedValue = tableName },
+                new NpgsqlParameter<string?> { TypedValue = _schema }
+            }
+        };
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var found = new List<MigrationHistoryLocation>();
+        while (await reader.ReadAsync(cancellationToken)) {
+            var isApplications = !reader.IsDBNull(1) && reader.GetBoolean(1);
+            found.Add(new MigrationHistoryLocation {
+                Schema = isApplications ? null : reader.GetString(0), TableName = tableName
+            });
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// Drops the schema of an orphaned stream with everything in it (<c>DROP SCHEMA … CASCADE</c>): its tables, its data
+    /// and its history. Refused for the schema the application's stream lives in and for <c>public</c>, whose objects
+    /// belong to whatever else uses the database: there the orphaned stream's tables are dropped by hand.
+    /// </summary>
+    public async Task<bool> DropStreamAsync(MigrationHistoryLocation history, CancellationToken cancellationToken) {
+        var schema = history.Schema
+                     ?? throw new MigrationException(
+                         $"The history {history} is the application's stream's; it is never dropped as a stream.");
+        string? current;
+        await using (var query = new NpgsqlCommand("SELECT coalesce($1::text, current_schema()::text)", _connection) {
+                         CommandTimeout = _commandTimeoutSeconds,
+                         Parameters = { new NpgsqlParameter<string?> { TypedValue = _schema } }
+                     }) {
+            current = await query.ExecuteScalarAsync(cancellationToken) as string;
+        }
+
+        if (schema == "public" || schema == current)
+            throw new MigrationException(
+                $"Schema '{schema}' is {(schema == current ? "where the application's stream lives" : "the database's default schema")}; "
+                + "it is not dropped as a stream's schema. Drop the orphaned stream's tables and its history table "
+                + $"{PostgreSqlMigrationDatabaseTools.Quote(schema)}.{PostgreSqlMigrationDatabaseTools.Quote(history.TableName)} by hand.");
+
+        await using var command = new NpgsqlCommand(
+            $"DROP SCHEMA IF EXISTS {PostgreSqlMigrationDatabaseTools.Quote(schema)} CASCADE", _connection) {
+            CommandTimeout = _commandTimeoutSeconds
+        };
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        return true;
+    }
+
     // Exactly pg_dump's line: CREATE SCHEMA, one (possibly quoted) name, a semicolon. Anything else is left alone.
     [GeneratedRegex("""^CREATE SCHEMA ("(?:[^"]|"")+"|[^\s;"]+);$""", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex PgDumpCreateSchema();

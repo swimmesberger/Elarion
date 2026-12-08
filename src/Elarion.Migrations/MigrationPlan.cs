@@ -149,6 +149,16 @@ internal sealed record MigrationPlan {
     /// <summary>Unresolved failed rows from earlier non-transactional steps — each blocks a migrate.</summary>
     public required IReadOnlyList<AppliedMigrationRow> FailedRows { get; init; }
 
+    /// <summary>
+    /// The newest recorded row (applied, baseline or satisfied) when its version is above every version the plan knows
+    /// (its versioned steps and its baseline scripts): the database ran steps of a newer release. A downgrade, which
+    /// <see cref="MigrationOptions.AheadOfPlan"/> decides about. <see langword="null"/> when the database is not ahead.
+    /// </summary>
+    public AppliedMigrationRow? Ahead { get; init; }
+
+    /// <summary>The newest version the plan knows, <see langword="null"/> when it knows none; set with <see cref="Ahead"/>.</summary>
+    public MigrationVersion? NewestKnown { get; init; }
+
     public IEnumerable<PlannedStep> Pending {
         get {
             if (PendingBaseline is not null) yield return PendingBaseline;
@@ -166,6 +176,7 @@ internal static class MigrationPlanner {
         var appliedVersions = new Dictionary<MigrationVersion, AppliedMigrationRow>();
         MigrationVersion? baseline = null;
         MigrationVersion? maxKnown = null;
+        (AppliedMigrationRow Row, MigrationVersion Version)? newestDone = null;
 
         foreach (var row in history) {
             if (row.Outcome == MigrationOutcomes.Failed) failedRows.Add(row);
@@ -185,7 +196,18 @@ internal static class MigrationPlanner {
                 baseline = version;
 
             if (maxKnown is null || version.CompareTo(maxKnown) > 0) maxKnown = version;
+            if (row.Outcome != MigrationOutcomes.Failed
+                && (newestDone is null || version.CompareTo(newestDone.Value.Version) > 0))
+                newestDone = (row, version);
         }
+
+        // A recorded version above everything the plan knows is a database a newer release migrated: running this
+        // older plan on it is a downgrade. Rows below the newest known version that the plan no longer holds are steps
+        // deleted or squashed into a baseline script (ADR-0139, ADR-0143), and are left alone.
+        var newestKnown = steps.Versioned.Concat(steps.Baselines).Select(p => p.Version!).Max();
+        var ahead = newestDone is { } done && (newestKnown is null || done.Version.CompareTo(newestKnown) > 0)
+            ? done.Row
+            : null;
 
         // A baseline script builds a new database and nothing else (ADR-0139): it runs on an empty history, and the
         // versions it stands for are then skipped like the versions below an explicit baseline.
@@ -262,7 +284,9 @@ internal static class MigrationPlanner {
             OutOfOrder = outOfOrder,
             PendingRepeatable = pendingRepeatable,
             Errors = errors,
-            FailedRows = failedRows
+            FailedRows = failedRows,
+            Ahead = ahead,
+            NewestKnown = newestKnown
         };
     }
 }

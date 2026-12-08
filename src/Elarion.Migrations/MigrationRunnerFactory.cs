@@ -190,4 +190,14 @@ internal sealed class CatalogFirstMigrationRunner(
     public IReadOnlyList<MigrationStreamInfo> DescribePlan() {
         return catalog.DescribePlan();
     }
+
+    // The catalog's database, like ValidateAsync; the database commands visit each tenant store with its own runner.
+    public Task<IReadOnlyList<MigrationHistoryLocation>> FindOrphanedStreamsAsync(
+        CancellationToken cancellationToken = default) {
+        return catalog.FindOrphanedStreamsAsync(cancellationToken);
+    }
+
+    public Task<bool> DropStreamAsync(string schema, CancellationToken cancellationToken = default) {
+        return catalog.DropStreamAsync(schema, cancellationToken);
+    }
 }
