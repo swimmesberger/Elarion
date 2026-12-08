@@ -10,9 +10,11 @@ namespace Elarion.Actors.PostgreSql;
 /// <see cref="ActorSnapshotRow"/> per activation identity in <c>elarion_actor_snapshots</c>.
 /// </summary>
 /// <remarks>
-/// A singleton that opens a session of its own per operation (<see cref="SqlDatabaseExtensions.OpenSessionAsync"/>):
-/// actor turns run outside any handler scope, so a snapshot write is its own commit and never joins a request's unit
-/// of work. Every write is one statement: create is an <c>INSERT … ON CONFLICT DO NOTHING</c> (zero rows = someone
+/// A singleton that opens a session of its own per operation on the tenant catalog
+/// (<see cref="SqlCatalogDatabaseExtensions.OpenSessionAsync"/>): actor turns run outside any handler scope, so a
+/// snapshot write is its own commit and never joins a request's unit of work, and an actor has no tenant, so under a
+/// store per tenant its snapshot is the application's and lives in the catalog (ADR-0166). On a host with one database
+/// the catalog is that database. Every write is one statement: create is an <c>INSERT … ON CONFLICT DO NOTHING</c> (zero rows = someone
 /// else created the snapshot), replace and clear are an <c>UPDATE</c> and a <c>DELETE</c> guarded by the version
 /// column, so a stale activation always surfaces as <see cref="ActorSnapshotConcurrencyException"/> instead of a
 /// silent lost write. The ETag is the version rendered as invariant text; create mints a lineage-unique random
@@ -100,9 +102,10 @@ internal sealed class PostgreSqlActorSnapshotStore(
         if (deleted == 0) throw new ActorSnapshotConcurrencyException(key, expectedETag);
     }
 
-    // The database is resolved per operation: a host may route it per scope (ISqlDatabase registered scoped).
+    // The catalog is resolved per operation: a host that routes its one database per scope registers it scoped. Never
+    // the scope's ISqlDatabase, which under a store per tenant has no database without a tenant.
     private static ValueTask<ISqlOwnedSession> OpenSessionAsync(AsyncServiceScope scope, CancellationToken ct) {
-        return scope.ServiceProvider.GetRequiredService<ISqlDatabase>().OpenSessionAsync(ct);
+        return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(ct);
     }
 
     // Create mints a lineage-unique starting version instead of 1: version values must never repeat

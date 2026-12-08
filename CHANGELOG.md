@@ -9,6 +9,12 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Actor snapshots under a store per tenant** (`Elarion.Actors.PostgreSql`, ADR-0166, spec 0037). The
+  `Elarion.Actors` stream belongs to the catalog's set of steps and the snapshot store opens its sessions on the
+  catalog, so an actor with `IActorState` activates and writes its state under a store per tenant; before, it failed
+  with `TenantStoreUnavailableException` (`NoTenant`). An actor has no tenant, so its snapshot is the application's; a
+  tenant's export and erasure do not include it. On a host with one database nothing moves. See
+  [Snapshots under a store per tenant](https://elarion.wimmesberger.dev/docs/concepts/actors/state-and-placement#snapshots-under-a-store-per-tenant).
 - **Packaged UI modules discovered from the dependencies** (`@swimmesberger/elarion-contributions`, ADR-0165, spec
   0036). `elarionUiModules()` from the new `/vite` entry is a Vite plugin: every dependency or development dependency
   whose `package.json` carries `"elarion": { "module": "<name>" }` is listed by `virtual:elarion-ui-modules`
@@ -116,7 +122,7 @@ minor releases may include breaking changes.
   `e.UseSqliteTenantStores(catalogConnectionString, directory)` name the tenant catalog as the host's database, so a
   host with a store per tenant composes with `AddElarion` instead of being refused as naming no database.
   `ElarionDatabase.IsTenantCatalog` tells a package default that the database is the catalog. The package defaults put
-  the outbox, idempotency keys, the audit trail and actor snapshots on the tenant's store; the handler cache's
+  the outbox, idempotency keys and the audit trail on the tenant's store, and actor snapshots in the catalog; the handler cache's
   PostgreSQL second level is not registered under a store per tenant, so no tenant's cached results land in the
   catalog. A `null` connection string still builds the host for the schema export; the start refuses a missing
   catalog connection string, a missing SQLite directory and a missing migration plan (`AddElarionMigrations`). See
@@ -131,7 +137,7 @@ minor releases may include breaking changes.
   "Outbox delivery cycle failed" on every poll. A tenant whose work fails is logged with its id and the others go on.
   The workers reach the stores through the new loop across stores, `IStoreLoop`, which `Elarion.Sql.Tenancy` registers;
   a host with one database registers none and its workers run as before. `TenantRunResult` moves to
-  `Elarion.Abstractions.MultiTenancy`. Actor snapshots stay refused under a store per tenant. See
+  `Elarion.Abstractions.MultiTenancy`. See
   [The framework's own background work](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#the-frameworks-own-background-work).
 - **The catalog session** (`Elarion.Sql`, ADR-0160): `ISqlCatalogSession` and `ISqlCatalogDatabase`, the session and
   handle on the database that belongs to no tenant, a type of their own beside `ISqlSession`. On a host with one

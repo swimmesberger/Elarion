@@ -6,13 +6,16 @@ namespace Elarion.Actors.PostgreSql.Migrations;
 /// <summary>
 /// The actor snapshots' migration stream (ADR-0143, ADR-0145): the steps that create and change the snapshot table,
 /// with a version sequence and a history of their own, <c>elarion_actor_schema_history</c>, where the connection
-/// points. The table sits beside it, in the application's schema.
+/// points. The table sits beside it, in the application's schema. It belongs to the catalog's set of steps
+/// (ADR-0166): an actor's identity has no tenant, so under a store per tenant its snapshot is the application's and
+/// lives in the tenant catalog; on a host with one database the catalog is that database.
 /// </summary>
 internal static class ActorSnapshotMigrations {
     /// <summary>The stream, registered once by <c>AddElarionPostgreSqlActorSnapshots</c>.</summary>
     public static readonly MigrationStream Stream = new() {
         Name = "Elarion.Actors",
         HistoryTableName = "elarion_actor_schema_history",
+        Store = MigrationStore.Catalog,
         Scopes = [new MigrationStreamScope(typeof(ActorSnapshotMigrations).Assembly, typeof(ActorSnapshotMigrations).Namespace)]
     };
 }

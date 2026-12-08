@@ -114,7 +114,12 @@ The framework's own stores say where they live:
 
 | In the catalog | In each tenant's store |
 |---|---|
-| scheduler claims, role leases, app passwords, device identity, the Web Push VAPID key pair, the tenant catalog | outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads, actor snapshots |
+| scheduler claims, role leases, app passwords, device identity, the Web Push VAPID key pair, actor snapshots, the tenant catalog | outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
+
+Actor snapshots are the catalog's because an actor has no tenant: one activation per key serves the callers of every
+tenant. A tenant's export and erasure leave them; an actor whose state is one tenant's carries the tenant in its key, and
+the application clears that state when it erases the tenant
+([actor state](/docs/concepts/actors/state-and-placement#snapshots-under-a-store-per-tenant)).
 
 ## 4. Provision a tenant
 
@@ -252,8 +257,6 @@ others, which still publish), or put the pooler in front.
 
 ## What is not built yet
 
-- Actor snapshots. An actor has no tenant, so under a store per tenant an actor with `IActorState` fails to activate
-  (`TenantStoreUnavailableException`, `NoTenant`); an actor without state works.
 - Settings change notifications across nodes do not reach a setting written in a tenant's store; each node learns of
   its own writes.
 - The in-memory integration bus delivers without the publisher's tenant; under a store per tenant the outbox is the
@@ -268,4 +271,5 @@ others, which still publish), or put the pooler in front.
 - [Migrations](/docs/capabilities/migrations) — streams, the catalog's and the tenant's sets of steps
 - [SQL mapping](/docs/capabilities/sql-mapping) — the session and the catalog session
 - [ADR-0160: A store per tenant on the SQL tier](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0160-a-store-per-tenant-on-the-sql-tier.md) — the design, the trade-offs and the alternatives rejected
-- [ADR-0164: The framework's background work runs in every store](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md) — the loop across stores, the outbox's cadence, and why actor snapshots stay refused
+- [ADR-0164: The framework's background work runs in every store](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md) — the loop across stores and the outbox's cadence
+- [ADR-0166: The gaps of a store per tenant are closed](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md) — actor snapshots in the catalog, and what else a store per tenant now covers

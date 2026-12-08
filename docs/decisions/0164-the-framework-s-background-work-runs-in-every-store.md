@@ -79,6 +79,9 @@ a store per tenant (`TenantStoreUnavailableException`, `NoTenant`); an actor wit
 tenant changes its identity, its placement and its facade, a decision of its own. Putting the snapshots in the catalog
 was rejected below.
 
+> **Note (2026-12-08):** superseded by [ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md): actor snapshots
+> live in the catalog, the alternative rejected below, because an actor's state is the application's by its identity.
+
 **Settings change notifications from a tenant store stay not built.** A watch token is keyed by scope and key, without a
 tenant; the PostgreSQL change source issues `pg_notify` on the write's session, which is the tenant's database, while
 the listener listens on the catalog. Making it work needs the tenant in the payload and in the watch's identity and a
@@ -115,7 +118,9 @@ The following are decided here as revisable:
 
 ## What is not built
 
-- **Actor snapshots under a store per tenant**, and with them a tenant identity for actors (above).
+- **Actor snapshots under a store per tenant**, and with them a tenant identity for actors (above). *Since built:*
+  the snapshots live in the catalog, and actors keep no tenant
+  ([ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md)).
 - **Settings change notifications across nodes from a tenant store** (above).
 - **The Web Push VAPID key** is one key per application in a stream of the tenant's set, read on a scope without a
   tenant: under a store per tenant its warm-up logs a warning and the provider is refused. Its placement is a
@@ -133,4 +138,6 @@ The following are decided here as revisable:
 - **A hosted service per tenant**, started and stopped as tenants come and go: a timer and a task per tenant per worker,
   and lifecycle code the loop does not need.
 - **Actor snapshots in the catalog**, where an actor without a tenant could keep its state: a tenant's data would sit
-  outside its store, where its export misses it and its erasure leaves it.
+  outside its store, where its export misses it and its erasure leaves it. *Reversed by
+  [ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md):* an actor's state is the application's by its
+  identity, and an actor that holds one tenant's state carries the tenant in its key.

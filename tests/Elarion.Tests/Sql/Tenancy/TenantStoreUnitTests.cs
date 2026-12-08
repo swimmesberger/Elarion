@@ -22,6 +22,8 @@ public sealed class TenantStoreUnitTests {
         Elarion.Devices.PostgreSql.Migrations.DeviceIdentityMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.WebPush.Sql.Migrations.Keys.VapidKeyMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.Sql.Tenancy.Migrations.TenantCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
+        // An actor's identity has no tenant: its snapshot is the application's (ADR-0166).
+        Elarion.Actors.PostgreSql.Migrations.ActorSnapshotMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
 
         // The tenant's store: what a request of the tenant writes in its unit of work.
         MigrationStream[] tenant = [
@@ -33,8 +35,7 @@ public sealed class TenantStoreUnitTests {
             Elarion.Authorization.PostgreSql.Migrations.ResourceGrantMigrations.Stream,
             Elarion.WebDav.PostgreSql.Migrations.WebDavMigrations.Stream,
             Elarion.Blobs.PostgreSql.Migrations.Blobs.BlobMigrations.Stream,
-            Elarion.Blobs.PostgreSql.Migrations.StagedUploads.StagedUploadMigrations.Stream,
-            Elarion.Actors.PostgreSql.Migrations.ActorSnapshotMigrations.Stream
+            Elarion.Blobs.PostgreSql.Migrations.StagedUploads.StagedUploadMigrations.Stream
         ];
         tenant.Should().OnlyContain(stream => stream.Store == MigrationStore.Tenant);
     }

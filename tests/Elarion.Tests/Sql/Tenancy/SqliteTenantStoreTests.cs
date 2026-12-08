@@ -1,5 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Actors;
+using Elarion.Actors.PostgreSql;
 using Elarion.Migrations;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
@@ -339,6 +341,30 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         provider.CreateScope().ServiceProvider.GetRequiredService<ISqlDatabase>().Should().NotBeOfType<TenantStoreDatabase>();
         await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
         (await TablesAsync(SqlitePath(_catalog))).Should().Contain("contacts").And.Contain("elarion_tenants");
+    }
+
+    // An actor has no tenant: its turn writes its snapshot on the catalog, where the scope's ISqlSession has no database
+    // (ADR-0166). The table is made by hand, as the snapshot store's own step runs on PostgreSQL only.
+    [Fact]
+    public async Task AnActorsSnapshotIsWrittenWithoutATenantAndLivesInTheCatalog() {
+        await using var host = Host();
+        await host.MigrateAsync(Ct);
+        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
+        await using (var scope = host.Services.CreateAsyncScope()) {
+            await scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>().ExecuteAsync(
+                $"CREATE TABLE elarion_actor_snapshots (actor_name TEXT NOT NULL, actor_key TEXT NOT NULL, state TEXT NOT NULL, updated_on_utc TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (actor_name, actor_key))",
+                Ct);
+        }
+
+        var store = new PostgreSqlActorSnapshotStore(host.Services.GetRequiredService<IServiceScopeFactory>(),
+            TimeProvider.System);
+        var key = new ActorSnapshotKey("Dunning", "acme/c1");
+
+        var etag = await store.WriteAsync(key, "1", null, Ct);
+
+        (await store.ReadAsync(key, Ct))!.ETag.Should().Be(etag);
+        (await ListAsync(SqlitePath(_catalog), "SELECT actor_key FROM elarion_actor_snapshots")).Should().Equal("acme/c1");
+        (await TablesAsync(FileOf("acme"))).Should().NotContain("elarion_actor_snapshots");
     }
 
     private static async Task AssertRefusedAsync(TenantHost host, string? tenantId, TenantStoreRefusal reason) {

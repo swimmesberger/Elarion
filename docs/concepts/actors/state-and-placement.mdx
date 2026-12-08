@@ -48,6 +48,18 @@ database whose EF Core model created it before keeps the table and every snapsho
 its own per operation: an actor turn is no request, so a snapshot write never joins a handler's unit of work. The
 stream's step refuses any database but PostgreSQL.
 
+### Snapshots under a store per tenant
+
+An actor's identity is its name and its key: one activation per key serves every caller, of whatever tenant, and its
+turn runs on no caller's scope. Its state is the application's, so the snapshot lives in the
+[tenant catalog](/docs/capabilities/tenant-stores#3-data-that-belongs-to-no-tenant): the `Elarion.Actors` stream
+belongs to the catalog's set of steps, and the store opens its sessions on the catalog. On a host with one database the
+catalog is that database; on an instance per tenant it is the tenant's own database.
+
+A tenant's export and erasure do not reach the catalog. An actor whose state is one tenant's, such as a coordinator per
+customer, carries the tenant in its key, and the application clears its state (`ClearStateAsync`) when it erases the
+tenant.
+
 ## The state record is the query contract
 
 Snapshot state is published state, not a private serialization detail:

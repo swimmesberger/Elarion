@@ -98,8 +98,9 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
             .Should().NotBeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
     }
 
-    // ADR-0160's table: the outbox, idempotency keys, the audit trail and actor snapshots are the tenant's; the cache's
-    // second level is no store of either, and its one table would put tenants' results in the catalog.
+    // ADR-0160's table: the outbox, idempotency keys and the audit trail are the tenant's, actor snapshots the catalog's
+    // (ADR-0166); the cache's second level is no store of either, and its one table would put tenants' results in the
+    // catalog.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -141,11 +142,12 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
             ["Elarion.Outbox"] = MigrationStore.Tenant,
             ["Elarion.Idempotency"] = MigrationStore.Tenant,
             ["Elarion.Auditing"] = MigrationStore.Tenant,
-            ["Elarion.Actors"] = MigrationStore.Tenant
+            ["Elarion.Actors"] = MigrationStore.Catalog
         });
         if (tenantStores) {
             streams.Where(static stream => stream.Value == MigrationStore.Catalog).Select(static stream => stream.Key)
-                .Should().Equal(["Elarion.Tenancy"], "only the tenant catalog belongs to no tenant here");
+                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Actors"],
+                    "only the tenant catalog and the actor snapshots belong to no tenant here");
             builder.Services.Should().NotContain(static d => d.ServiceType == typeof(IDistributedCache),
                 "a tenant's cached results do not belong in the catalog");
         }

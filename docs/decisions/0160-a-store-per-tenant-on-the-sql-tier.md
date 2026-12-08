@@ -115,6 +115,9 @@ database as before.
 is one pair per application, read without a tenant, so it now has a catalog stream of its own,
 `Elarion.WebPush.Keys` ([ADR-0164](0164-the-framework-s-background-work-runs-in-every-store.md) found it).
 
+*Note (2026-12-08):* actor snapshots moved from the tenant's set to the catalog's: an actor's identity has no tenant, so
+its snapshot is the application's ([ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md)).
+
 **An instance per tenant is configuration.** With `TenantStoreOptions.Tenant = "acme"` the configured database is that
 tenant's store and the catalog both, every scope is inside the tenant (the tenant resolver is fixed), the catalog
 session is the scope's session, the plan runs both sets on the one database and records the tenant as active on the

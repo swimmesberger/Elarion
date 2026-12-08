@@ -18,7 +18,8 @@ public static class ActorSnapshotServiceCollectionExtensions {
     /// The store is written once against the SQL session (ADR-0145): the host registers its PostgreSQL database
     /// (<c>AddElarionPostgreSql</c>), with or without EF Core contexts on it, and runs the migration plan
     /// (<c>AddElarionMigrations</c>), which creates <c>elarion_actor_snapshots</c>. Each snapshot read or write runs on
-    /// a session of its own, outside any request's unit of work.
+    /// a session of its own, outside any request's unit of work, on the tenant catalog: the stream belongs to the
+    /// catalog's set, because an actor has no tenant (ADR-0166). On a host with one database that is the database.
     /// </remarks>
     public static IServiceCollection AddElarionPostgreSqlActorSnapshots(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);

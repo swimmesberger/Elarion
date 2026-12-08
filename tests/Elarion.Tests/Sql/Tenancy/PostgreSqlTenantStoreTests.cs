@@ -1,8 +1,11 @@
 using System.Text;
 using AwesomeAssertions;
+using Elarion.Actors;
+using Elarion.Actors.PostgreSql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Tenancy;
 using Elarion.Tests.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
 
@@ -67,6 +70,42 @@ public sealed class PostgreSqlTenantStoreTests(PostgreSqlMigrationsFixture fixtu
             (await newer.Catalog.FindAsync(tenant, Ct))!.Position.Streams["Contacts"].Should().Be("3");
             (await newer.ContactsAsync(tenant, Ct)).Should().Equal("owner");
         }
+    }
+
+    // ADR-0166: the actor stream belongs to the catalog's set, and a snapshot is written on the catalog without a tenant.
+    [Fact]
+    public async Task AnActorsSnapshotLivesInTheCatalogAndNoTenantDatabaseHoldsItsTable() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var catalog = await fixture.CreateDatabaseAsync(Ct);
+        var catalogName = new NpgsqlConnectionStringBuilder(catalog).Database!;
+        await using var host = TenantHost.Create(services => {
+            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionPostgreSqlActorSnapshots();
+        });
+        await host.MigrateAsync(Ct);
+        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
+        var store = host.Services.GetRequiredService<IActorSnapshotStore>();
+        var key = new ActorSnapshotKey("Dunning", "acme/c1");
+
+        var etag = await store.WriteAsync(key, """{"overdue":2}""", null, Ct);
+
+        var snapshot = await store.ReadAsync(key, Ct);
+        snapshot!.ETag.Should().Be(etag);
+        snapshot.Payload.Should().Contain("\"overdue\"");
+        (await TablesAsync(catalog)).Should().Contain("elarion_actor_snapshots");
+        (await TablesAsync(new NpgsqlConnectionStringBuilder(catalog) { Database = catalogName + "_acme" }.ConnectionString))
+            .Should().NotContain("elarion_actor_snapshots").And.Contain("contacts");
+    }
+
+    private static async Task<List<string>> TablesAsync(string connectionString) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            "SELECT table_name::text FROM information_schema.tables WHERE table_schema = 'public'", connection);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var names = new List<string>();
+        while (await reader.ReadAsync(Ct)) names.Add(reader.GetString(0));
+        return names;
     }
 
     private async Task<List<string>> DatabasesAsync(string catalog) {
