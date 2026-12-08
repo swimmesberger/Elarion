@@ -16,12 +16,15 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddElarionMigrations();
 
 // The composition entry: the application's one database, and its session as the unit of work (ADR-0142); every module
-// in dependency order (TimeTracking before Payroll), each with its parts, each behind its switch; the kernel services of
-// every assembly, among them StaffDirectory, the host's implementation of TimeTracking's required port (ADR-0153). Every
-// handler requires a signed-in caller holding the permission named like its operation (ADR-0141); the admin role holds
-// them all.
+// in dependency order (TimeTracking, then Payroll, then Statistics, which reads both), each with its parts, each behind
+// its switch; the kernel services of every assembly, among them StaffDirectory, the host's implementation of
+// TimeTracking's required port (ADR-0153). The database enforces the module boundaries the build checks (ADR-0172):
+// each module with a schema gets a role of its own that may read the other modules' read surfaces and nothing else of
+// their schemas, and every handler's statements run under its module's role. Every handler requires a signed-in caller
+// holding the permission named like its operation (ADR-0141); the admin role holds them all.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("TimeTracking"))
+    .EnforceModuleBoundaries()
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     .UseAuthorization(grants => grants.GrantAll("admin")));
 

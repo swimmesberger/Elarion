@@ -5,12 +5,13 @@
   </PropertyGroup>
 
   <!-- The host adds a reference per assembly and nothing else: the TimeTracking module (contract, implementation and
-       CSV part) and the Payroll module that depends on it. -->
+       CSV part), the Payroll module that depends on it, and the Statistics module that reads both. -->
   <ItemGroup>
     <ProjectReference Include="..\TimeTracking.Contract\TimeTracking.Contract.csproj"/>
     <ProjectReference Include="..\TimeTracking\TimeTracking.csproj"/>
     <ProjectReference Include="..\TimeTracking.Csv\TimeTracking.Csv.csproj"/>
     <ProjectReference Include="..\Payroll\Payroll.csproj"/>
+    <ProjectReference Include="..\Statistics\Statistics.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
   </ItemGroup>

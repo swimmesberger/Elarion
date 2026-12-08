@@ -9,6 +9,8 @@ using Elarion.Testing.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
+using Payroll;
+using Statistics;
 using TimeTracking.Api;
 using TimeTracking.Contract;
 using Xunit;
@@ -28,7 +30,8 @@ public sealed class ModuleCompositionTests(TimeTrackingHost host) : IClassFixtur
     [Fact]
     public void TheModulesStartInDependencyOrder() {
         // By name Payroll would come first; it injects TimeTracking's contract, so TimeTracking starts before it.
-        ElarionBootstrapper.GetAllModuleNames().Should().Equal("TimeTracking", "Payroll");
+        // Statistics injects nothing of either: the SQL it reads of their read surfaces orders it after both (ADR-0171).
+        ElarionBootstrapper.GetAllModuleNames().Should().Equal("TimeTracking", "Payroll", "Statistics");
     }
 
     [Fact]
@@ -78,6 +81,25 @@ public sealed class ModuleCompositionTests(TimeTrackingHost host) : IClassFixtur
     }
 
     [Fact]
+    public async Task PayrollPaysAPersonsRate_FromItsOwnSchema_AndRefusesANegativeRate() {
+        host.SkipWhenUnavailable();
+        await host.ResetAsync(Ct);
+        using var client = host.CreateClient();
+        (await client.PostAsJsonAsync("/time-entries", new RecordTimeCommand("ada", "engine", 3),
+            Json.Default.RecordTimeCommand, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await client.PostAsJsonAsync("/rates", new SetRate.Command("ada", 60), Json.Default.Command, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync("/rates", new SetRate.Command("ada", -1), Json.Default.Command, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Payroll reads the hours through TimeTracking's contract, whose implementation runs as TimeTracking's code, and
+        // the rate from its own table.
+        (await client.GetFromJsonAsync("/payslips/ada", Json.Default.PayslipBody, Ct))
+            .Should().Be(new PayslipBody("ada", 3, 180m));
+    }
+
+    [Fact]
     public async Task TheHostWideDecorator_WrapsTheHandlersOfEveryReferencedAssembly() {
         host.SkipWhenUnavailable();
         await host.ResetAsync(Ct);
@@ -102,7 +124,7 @@ public sealed class ModuleCompositionTests(TimeTrackingHost host) : IClassFixtur
 
         // The host names no script: the module's stream brought its own, with its own history in its own schema.
         (await StepsAsync(connectionString, "time_tracking.elarion_schema_history"))
-            .Should().Equal("1:V1__create_time_entries.sql");
+            .Should().Equal("1:V1__create_time_entries.sql", "2:V2__publish_booked_hours.sql");
         (await StepsAsync(connectionString, "public.elarion_schema_history")).Should().BeEmpty();
 
         var runner = host.Services.GetRequiredService<IMigrationRunner>();
@@ -183,7 +205,7 @@ public sealed class ModuleCompositionTests(TimeTrackingHost host) : IClassFixtur
 
         // A switched-off module keeps its schema: its tables are there for the day it is switched on again.
         (await StepsAsync(lease.Database.ConnectionString, "time_tracking.elarion_schema_history"))
-            .Should().Equal("1:V1__create_time_entries.sql");
+            .Should().Equal("1:V1__create_time_entries.sql", "2:V2__publish_booked_hours.sql");
     }
 
     private static async Task<List<string>> StepsAsync(string connectionString, string history) {
@@ -205,4 +227,8 @@ internal sealed record PayslipBody(string Person, decimal Hours, decimal Amount)
 [JsonSerializable(typeof(RecordTimeCommand))]
 [JsonSerializable(typeof(PayslipBody))]
 [JsonSerializable(typeof(TimesheetExport))]
+[JsonSerializable(typeof(SetRate.Command))]
+[JsonSerializable(typeof(HoursByProject.Response), TypeInfoPropertyName = "HoursByProjectResponse")]
+[JsonSerializable(typeof(HoursByPerson.Response), TypeInfoPropertyName = "HoursByPersonResponse")]
+[JsonSerializable(typeof(Earnings.Response), TypeInfoPropertyName = "EarningsResponse")]
 internal sealed partial class Json : JsonSerializerContext;

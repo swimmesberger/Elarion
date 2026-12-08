@@ -1,0 +1,275 @@
+{
+  "format": 1,
+  "provider": "postgresql",
+  "defaultSchema": "public",
+  "streams": [
+    {
+      "name": "TimeTracking",
+      "schema": "time_tracking",
+      "history": "elarion_schema_history",
+      "steps": [
+        {
+          "kind": "sql",
+          "version": "1",
+          "name": "V1__create_time_entries.sql",
+          "checksum": "cf21bb74ce40e6b95f87243437dc4ea7aa2fe1e168304f543c8d7a0bf8a06ddc"
+        },
+        {
+          "kind": "sql",
+          "version": "2",
+          "name": "V2__publish_booked_hours.sql",
+          "checksum": "a669d426c8713f2b367dc84dd314d38003a61ef82976467743657b2f7e9edb9a"
+        }
+      ]
+    },
+    {
+      "name": "Payroll",
+      "schema": "payroll",
+      "history": "elarion_schema_history",
+      "steps": [
+        {
+          "kind": "sql",
+          "version": "1",
+          "name": "V1__create_rates.sql",
+          "checksum": "4dfcbd5523eb9ec2dc27dc3104437fd2b3e1c47766c94b339f5d73bf56dc2a97"
+        }
+      ]
+    },
+    {
+      "name": "Statistics",
+      "schema": "statistics",
+      "history": "elarion_schema_history",
+      "steps": [
+        {
+          "kind": "sql",
+          "version": "1",
+          "name": "V1__create_hours_by_person.sql",
+          "checksum": "d67c258400bcaf38fe292a2810d15a4f4a9e3cee5010b9df23edf62ee3342eca"
+        }
+      ]
+    },
+    {
+      "name": null,
+      "history": "elarion_schema_history",
+      "steps": []
+    }
+  ],
+  "tables": [
+    {
+      "schema": "payroll",
+      "name": "hourly_rates",
+      "kind": "view",
+      "stream": "Payroll",
+      "columns": [
+        {
+          "name": "person",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "hourly_rate",
+          "type": "numeric",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "schema": "payroll",
+      "name": "rates",
+      "stream": "Payroll",
+      "columns": [
+        {
+          "name": "person",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "hourly_rate",
+          "type": "numeric",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "person"
+      ]
+    },
+    {
+      "schema": "statistics",
+      "name": "hours_by_person",
+      "kind": "view",
+      "stream": "Statistics",
+      "columns": [
+        {
+          "name": "person",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "hours",
+          "type": "numeric",
+          "nullable": true
+        },
+        {
+          "name": "projects",
+          "type": "int8",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "schema": "time_tracking",
+      "name": "booked_hours",
+      "kind": "view",
+      "stream": "TimeTracking",
+      "columns": [
+        {
+          "name": "person",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "project",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "hours",
+          "type": "numeric",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "schema": "time_tracking",
+      "name": "time_entries",
+      "stream": "TimeTracking",
+      "columns": [
+        {
+          "name": "id",
+          "type": "int8",
+          "nullable": false,
+          "identity": true
+        },
+        {
+          "name": "person",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "project",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "hours",
+          "type": "numeric",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ]
+    }
+  ],
+  "statements": [
+    {
+      "text": "SELECT b.person, sum(b.hours) AS hours, r.hourly_rate, sum(b.hours) * r.hourly_rate AS amount\nFROM time_tracking.booked_hours b\nJOIN payroll.hourly_rates r ON r.person = b.person\nGROUP BY b.person, r.hourly_rate\nORDER BY b.person",
+      "columns": [
+        {
+          "name": "person",
+          "type": "text",
+          "table": "time_tracking.booked_hours",
+          "column": "person"
+        },
+        {
+          "name": "hours",
+          "type": "numeric"
+        },
+        {
+          "name": "hourly_rate",
+          "type": "numeric",
+          "table": "payroll.hourly_rates",
+          "column": "hourly_rate"
+        },
+        {
+          "name": "amount",
+          "type": "numeric"
+        }
+      ]
+    },
+    {
+      "text": "SELECT id, person, project, hours FROM time_tracking.time_entries WHERE person = @p0 ORDER BY id",
+      "parameters": [
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "id",
+          "type": "int8",
+          "nullable": false,
+          "table": "time_tracking.time_entries",
+          "column": "id"
+        },
+        {
+          "name": "person",
+          "type": "text",
+          "nullable": false,
+          "table": "time_tracking.time_entries",
+          "column": "person"
+        },
+        {
+          "name": "project",
+          "type": "text",
+          "nullable": false,
+          "table": "time_tracking.time_entries",
+          "column": "project"
+        },
+        {
+          "name": "hours",
+          "type": "numeric",
+          "nullable": false,
+          "table": "time_tracking.time_entries",
+          "column": "hours"
+        }
+      ]
+    },
+    {
+      "text": "SELECT person, hours, projects FROM statistics.hours_by_person ORDER BY person",
+      "columns": [
+        {
+          "name": "person",
+          "type": "text",
+          "table": "statistics.hours_by_person",
+          "column": "person"
+        },
+        {
+          "name": "hours",
+          "type": "numeric",
+          "table": "statistics.hours_by_person",
+          "column": "hours"
+        },
+        {
+          "name": "projects",
+          "type": "int8",
+          "table": "statistics.hours_by_person",
+          "column": "projects"
+        }
+      ]
+    },
+    {
+      "text": "SELECT project, sum(hours) AS hours FROM time_tracking.booked_hours GROUP BY project ORDER BY project",
+      "columns": [
+        {
+          "name": "project",
+          "type": "text",
+          "table": "time_tracking.booked_hours",
+          "column": "project"
+        },
+        {
+          "name": "hours",
+          "type": "numeric"
+        }
+      ]
+    }
+  ]
+}

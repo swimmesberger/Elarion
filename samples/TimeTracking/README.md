@@ -1,17 +1,24 @@
-# TimeTracking — one module in three assemblies
+# TimeTracking — one module in three assemblies, and a module that reads others
 
 The module model of [ADR-0140](../../docs/decisions/0140-the-module-model.md) end to end: a module split into a
-contract, an implementation and a provider part, a second module that depends on it through the contract, and a host
-that composes them with nothing but project references. The module keeps its tables in a schema of its own and brings
-its migrations as a stream of their own ([ADR-0143](../../docs/decisions/0143-module-migration-streams.md)).
+contract, an implementation and a provider part, a second module that depends on it through the contract, a third
+that reports over both through their read surfaces (ADR-0171), and a host that composes them with nothing but project
+references. Each module keeps its tables in a schema of its own and brings its migrations as a stream of their own
+([ADR-0143](../../docs/decisions/0143-module-migration-streams.md)); the database holds every module to its own schema
+and to the others' read surfaces (ADR-0172).
 
 ```
 TimeTracking.Contract   [assembly: ModuleContracts("TimeTracking")]   ITimesheet, the request and response types
+                        [assembly: ReadSurface("time_tracking.booked_hours")]
 TimeTracking            [AppModule("TimeTracking", Schema = "time_tracking")]
                                                                       the timesheet store, RecordTime, Migrations/
 TimeTracking.Csv        [assembly: ModulePart("TimeTracking")]        the CSV export, internal
-Payroll                 [AppModule("Payroll")]                        GetPayslip, which injects ITimesheet
+Payroll                 [AppModule("Payroll", Schema = "payroll")]    GetPayslip, which injects ITimesheet; SetRate
+                        [ReadSurface("payroll.hourly_rates")]
+Statistics              [AppModule("Statistics", Schema = "statistics")]
+                                                                      reports in SQL over both surfaces
 TimeTracking.Api        [assembly: SwitchableModules("Payroll", "TimeTracking")]
+                        UsePostgreSql(…).EnforceModuleBoundaries()
 ```
 
 - **Membership.** Everything in `TimeTracking.Csv` belongs to TimeTracking although its namespace is its own: its
@@ -28,15 +35,65 @@ TimeTracking.Api        [assembly: SwitchableModules("Payroll", "TimeTracking")]
   of the module's own stream, recorded in `time_tracking.elarion_schema_history`, apart from the application's
   `elarion_schema_history`. The host calls `AddElarionMigrations()` without naming a script: the generated
   `AddElarion` registers the module's stream. It does so outside the module's switch: a switched-off module keeps its
-  tables, and its migrations still run.
+  tables, and its migrations still run. Payroll and Statistics declare schemas too and bring streams of their own.
 - **Who may call.** Every handler requires its operation's permission (`timeTracking.record`, `payroll.payslip`, …;
   [ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)). The host signs every
   request in as a demo administrator and grants that role everything in one line:
   `UseAuthorization(grants => grants.GrantAll("admin"))` inside `AddElarion`.
 
+## Reading other modules: the Statistics module
+
+Statistics is a composing module in a project of its own, the shape of a module shipped as a package. It reports over
+data two other modules own, with plain SQL on the SQL session, and injects nothing of either.
+
+- **Read surfaces.** A module publishes the relations of its schema other modules may read and join; the rest of the
+  schema is private and may change without telling anyone. TimeTracking publishes the view
+  `time_tracking.booked_hours` (person, project, hours), created by its `Migrations/V2__publish_booked_hours.sql` and
+  declared with `[assembly: ReadSurface]` beside `[assembly: ModuleContracts]` in its contract assembly, so a reader
+  that references the contract sees it. Payroll publishes `payroll.hourly_rates`, a view over its private `rates`
+  table, with `[ReadSurface]` on its module class. A surface is read-only: a write goes through the owner's operations
+  (`POST /rates` sets a rate).
+- **Derived dependencies.** Nothing declares what Statistics reads. The build finds the schema-qualified names in the
+  module's SQL text: `statistics.hoursByProject` reads `time_tracking.booked_hours`, which makes TimeTracking a
+  required source; `statistics.earnings` joins it with `payroll.hourly_rates` and is marked
+  `[OptionalSource("Payroll")]`, which makes Payroll an optional source. The host starts Statistics after both, runs its
+  migration stream after theirs, and lists them in the composition description: Statistics `reads` TimeTracking and
+  `optionalReads` Payroll. A read is never a switch: Statistics does not depend on TimeTracking the way Payroll does,
+  because a switched-off module keeps its tables.
+- **A required source may carry views, an optional one may not.** Statistics's own
+  `Migrations/V1__create_hours_by_person.sql` creates `statistics.hours_by_person` over TimeTracking's surface, which
+  `statistics.hoursByPerson` reads. A script that named Payroll's surface would not build (`ELMOD022`): it would fail on
+  a database where Payroll never existed.
+- **Not composed versus switched off.** Statistics references TimeTracking's contract and nothing of Payroll: the
+  optional source is only SQL text, so the module builds and starts in an application that does not reference Payroll.
+  There `statistics.earnings` answers the generic not-found of a closed feature, and the client shows its empty state;
+  the other reports answer. The composition is fixed by the host's project references, so the sample's tests show it
+  by handing the host a composition description without Payroll. `Modules:Payroll:Enabled=false` is different: Payroll
+  is still composed and its tables stay, so `statistics.earnings` keeps reading the rates Payroll kept while Payroll's
+  own operations are off.
+- **Wrong reads do not build.** A read of a relation another module keeps private is `ELMOD020` (or `ELMOD025` when
+  only the host's build sees the owner's whole surface), a write to another module's relation `ELMOD021`, a read of a
+  module the application does not compose outside an `[OptionalSource]` handler `ELMOD024`.
+- **A schema snapshot for the readers.** The view a reader reads has no version suffix: TimeTracking changes it in a
+  migration, and every reader's build must notice. The host holds the application's snapshot,
+  `TimeTracking.Api/elarion-sql-schema.json`, and each module project points `ElarionSqlSchemaSnapshot` at it, as a
+  packaged module points at the snapshot of the application that composes it. Statistics's statements over
+  `time_tracking.booked_hours` are described there, so a change of the view breaks Statistics's build; without the
+  snapshot the build warns that it cannot check them (`ELSQL045`). After a script changes, write it again from the
+  scripts on a throwaway database:
+  `dotnet run --project samples/TimeTracking/TimeTracking.Api -p:ElarionSqlSnapshotBuild=true -- db snapshot --output samples/TimeTracking/TimeTracking.Api/elarion-sql-schema.json`.
+- **Module roles.** The host calls `EnforceModuleBoundaries()` after `UsePostgreSql`: `db migrate` gives each module
+  with a schema a role of its own (`{login}_time_tracking`, `{login}_payroll`, `{login}_statistics`) that owns its
+  objects and may read the other modules' surfaces and nothing else of their schemas, and every handler's statements
+  run under its module's role. A statement of Statistics on `time_tracking.time_entries` is refused by the database
+  (SQLSTATE 42501), whatever SQL text the build saw. A contract implementation that reaches the database itself, such
+  as TimeTracking's `Timesheet`, which Payroll calls, enters its own module code (`ModuleCode.Enter`), so it runs as
+  TimeTracking and not as its caller. The login that migrates needs `CREATEROLE`.
+
 ## Run it
 
-The host needs a PostgreSQL database; on start it creates the `time_tracking` schema and runs the module's stream.
+The host needs a PostgreSQL database and a login that may create roles; on start it creates the module roles and the
+`time_tracking`, `payroll` and `statistics` schemas, and runs the modules' streams.
 
 ```bash
 docker run -d --name time-tracking-db -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:17-alpine
@@ -44,12 +101,17 @@ ConnectionStrings__TimeTracking='Host=localhost;Username=postgres;Password=postg
   dotnet run --project samples/TimeTracking/TimeTracking.Api
 curl -X POST localhost:5000/time-entries -H 'content-type: application/json' \
   -d '{"person":"ada","project":"engine","hours":3}'
+curl -X POST localhost:5000/rates -H 'content-type: application/json' -d '{"person":"ada","hourlyRate":60}'
 curl localhost:5000/payslips/ada
 curl localhost:5000/time-entries/ada/csv
+curl localhost:5000/statistics/hours-by-project
+curl localhost:5000/statistics/earnings
 ```
 
 `samples/TimeTracking/TimeTracking.Tests` runs the same requests in process against PostgreSQL in a container (the
 tests that need it skip without Docker), the start check, and the module's stream with the module switched on and off.
+`StatisticsTests` covers the reports, the derived order of the modules and their streams, the composition description,
+the optional source not composed and switched off, and the database refusing a private read.
 
 ## What the host composes
 
@@ -63,5 +125,7 @@ dotnet run --project samples/TimeTracking/TimeTracking.Api -- composition --outp
 
 It lists TimeTracking with its contract assembly, its CSV part, its `time_tracking` schema, its required port
 `IWorkerDirectory` implemented by the host's `StaffDirectory`, and its extension point `ITimeEntryRule` with Payroll's
-`NoBlockBeyondADay` as the one contribution; then Payroll, which depends on TimeTracking; each with its version, its
-switch and its permissions. `Modules__Payroll__Enabled=false` lists Payroll as off and drops its contribution.
+`NoBlockBeyondADay` as the one contribution, and its read surface; then Payroll, which depends on TimeTracking, with its
+`payroll` schema and its read surface; then Statistics, which reads TimeTracking and optionally reads Payroll; each
+with its version, its switch and its permissions. `Modules__Payroll__Enabled=false` lists Payroll as off and drops its
+contribution.

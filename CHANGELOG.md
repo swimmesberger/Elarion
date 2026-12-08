@@ -86,6 +86,12 @@ minor releases may include breaking changes.
   answers the not-found a closed feature answers while the application does not compose the module (it fails closed
   without a composition description), at the feature gate's place inside authorization. A composed module that
   configuration switches off still counts as composed: its tables stay, so the handler keeps reading them.
+- **The TimeTracking sample reads across modules** (ADR-0171, ADR-0172). A new `Statistics` module, in a project of
+  its own, reports in SQL over TimeTracking's read surface `time_tracking.booked_hours` (a required source, with a view
+  of its own over it) and joins Payroll's `payroll.hourly_rates` in an `[OptionalSource("Payroll")]` handler, without
+  referencing Payroll. Payroll gains the `payroll` schema with a rates table and `payroll.setRate`; the host turns on
+  `EnforceModuleBoundaries()`, and the module projects check their statements against the host's schema snapshot. See
+  `samples/TimeTracking/README.md`.
 - **Orphaned migration streams are reported, and `db drop-stream` drops one** (`Elarion.Migrations`,
   `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, `Elarion.Sql.Tenancy`). A history table that no stream of the plan
   keeps its history in, left by a module the application no longer composes, is listed by `db status` and

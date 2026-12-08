@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>TimeTracking sample — the Payroll module, in one assembly, which depends on TimeTracking only through its contract assembly.</Description>
+    <Description>TimeTracking sample — the Payroll module, in one assembly, which depends on TimeTracking only through its contract assembly and keeps its rates in a schema of its own.</Description>
   </PropertyGroup>
 
   <!-- Payroll references TimeTracking's contract and nothing else of it: the dependency is derived from the injected
@@ -9,12 +9,31 @@
   <ItemGroup>
     <ProjectReference Include="..\TimeTracking.Contract\TimeTracking.Contract.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
   </ItemGroup>
+
+  <!-- The module's migration scripts, embedded under its namespace (Payroll.Migrations.*): the payroll schema's own
+       stream (ADR-0143). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations/**/*.sql"/>
+  </ItemGroup>
+
+  <!-- The application's schema snapshot (ADR-0150), which db snapshot writes next to the host: the build checks the
+       module's records and statements against it. A NuGet consumer gets Elarion.Sql's targets from the package's
+       buildTransitive folder; a project reference does not. -->
+  <PropertyGroup>
+    <ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../TimeTracking.Api/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
+  </PropertyGroup>
+  <Import Project="..\..\..\src\Elarion.Sql\buildTransitive\Elarion.Sql.targets"/>
 
 </Project>
