@@ -12,9 +12,14 @@ import { getMDXComponents } from '@/components/mdx';
 import type { Metadata } from 'next';
 import { createRelativeLink } from 'fumadocs-ui/mdx';
 import { gitConfig } from '@/lib/shared';
+import { docsRedirectFor, docsRedirectParams, withBasePath } from '@/lib/redirects';
+import Link from 'next/link';
 
 export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
   const params = await props.params;
+  const moved = docsRedirectFor(params.slug);
+  if (moved) return <MovedPage to={moved} />;
+
   const page = source.getPage(params.slug);
   if (!page) notFound();
 
@@ -41,12 +46,31 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
   );
 }
 
+// A page that moved: the static export has no server-side redirect, so the old route sends the browser on with a meta
+// refresh (React hoists the element into the head) and keeps a plain link for a client that ignores it.
+function MovedPage({ to }: { to: string }) {
+  return (
+    <DocsPage>
+      <meta httpEquiv="refresh" content={`0; url=${withBasePath(to)}`} />
+      <DocsTitle>This page moved</DocsTitle>
+      <DocsBody>
+        <p>
+          It is now at <Link href={to}>{to}</Link>.
+        </p>
+      </DocsBody>
+    </DocsPage>
+  );
+}
+
 export async function generateStaticParams() {
-  return source.generateParams();
+  return [...source.generateParams(), ...docsRedirectParams()];
 }
 
 export async function generateMetadata(props: PageProps<'/docs/[[...slug]]'>): Promise<Metadata> {
   const params = await props.params;
+  const moved = docsRedirectFor(params.slug);
+  if (moved) return { title: 'This page moved', alternates: { canonical: moved }, robots: { index: false } };
+
   const page = source.getPage(params.slug);
   if (!page) notFound();
 
