@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -134,6 +135,12 @@ internal sealed class EventDispatchPump : BackgroundService {
         }
 
         await using var scope = _scopeFactory.CreateAsyncScope();
+
+        // Enter the publisher's tenant, so a consumer reads and writes where the event was published (under a store
+        // per tenant, the tenant's store), as the outbox's delivery does (ADR-0166).
+        using var tenant = envelope.TenantId is { } tenantId
+            ? scope.ServiceProvider.GetService<ITenantContext>()?.Scope(tenantId)
+            : null;
 
         // Seed the delivered message id as the scope's idempotency key so the inbox decorator on handler-form
         // consumers (ADR-0022) claims per (consumer, message). Soft-resolved: without AddElarionIdempotency the

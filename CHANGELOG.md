@@ -9,6 +9,11 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The in-memory integration bus carries the publisher's tenant** (`Elarion.Messaging.InMemory`, ADR-0166, spec
+  0037). An integration event published in a scope inside a tenant is delivered to consumers in a scope inside the same
+  tenant, as the outbox delivers, so under a store per tenant a consumer reads and writes the tenant's store; before,
+  it ran without a tenant and was refused there. A system scope is not carried. See
+  [In-memory integration bus](https://elarion.wimmesberger.dev/docs/capabilities/events/backends#in-memory-integration-bus).
 - **Settings change notifications from a tenant store** (`Elarion.Settings.PostgreSql`, ADR-0166, spec 0037). Under a
   store per tenant, give `AddElarionPostgreSqlSettingsChanges` the catalog's connection string: a setting written in a
   tenant's store is announced on the catalog once the write's unit of work commits, so the matching watches fire on

@@ -205,6 +205,9 @@ The outbox's worker visits every tenant once per `PollingInterval` (one second) 
 keeps one connection per tenant open on each node that runs the worker; see
 [Connections on PostgreSQL](#connections-on-postgresql).
 
+The [in-memory integration bus](/docs/capabilities/events/backends#in-memory-integration-bus) has no worker in the
+stores: it carries the publisher's tenant with the event, and its consumers run in a scope inside that tenant.
+
 The scheduler's claims and the role leases are in the catalog, and their workers are unchanged. Your own
 [scheduled jobs](/docs/capabilities/scheduling) are unchanged too: a job that works in every tenant uses `ITenantLoop`.
 
@@ -275,8 +278,6 @@ others, which still publish), or put the pooler in front.
 
 ## What is not built yet
 
-- The in-memory integration bus delivers without the publisher's tenant; under a store per tenant the outbox is the
-  integration tier.
 - Every tenant's database is on the catalog's server.
 - The [test fixture](/docs/capabilities/testing) leases one database; a test of a tenant-aware host provisions its
   tenants itself.

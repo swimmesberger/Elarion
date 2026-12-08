@@ -45,6 +45,12 @@ builder.Services.AddElarionInMemoryEventBus<BillingDbContext>();   // domain pla
 `EventDispatchPump` after commit (and discard it on rollback). The pump drains a bounded channel and
 dispatches each event on an isolated scope.
 
+The publisher's tenant travels with the event: when the publishing scope is inside a tenant
+([`ITenantContext`](/docs/capabilities/multi-tenancy)), the consumers' scope enters the same tenant, so under a
+[store per tenant](/docs/capabilities/tenant-stores) a consumer reads and writes the store the event was published in,
+as the outbox's delivery does. A system scope is not carried: an event published across every tenant reaches consumers
+without a tenant.
+
 A configuration overload reads the `EventBus` section — `EventBus:Enabled` (default `true`) and
 `EventBus:DeliveryChannelCapacity` (default `1024`, the back-pressure bound on flushed-but-undelivered
 events) — and throws on a non-boolean/non-integer value:

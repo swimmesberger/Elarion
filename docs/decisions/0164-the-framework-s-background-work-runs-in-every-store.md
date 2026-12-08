@@ -132,6 +132,8 @@ The following are decided here as revisable:
   own, `Elarion.WebPush.Keys`, and is read on the catalog session.
 - **The in-memory integration bus** delivers after commit on a scope without the publisher's tenant. Under a store per
   tenant the outbox is the integration tier; a host that keeps the in-memory bus there has consumers without a tenant.
+  *Since built:* the bus carries the publisher's tenant, and its consumers run inside it
+  ([ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md)).
 
 ## Rejected alternatives
 
