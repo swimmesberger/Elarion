@@ -186,10 +186,12 @@ public sealed partial class SqlRecordMapperGenerator {
         builder.AppendLine($$"""
 
                                  /// <summary>The rows-by-keys statement of <see cref="{{type}}"/> (ADR-0157), for <c>FindManyAsync</c>.</summary>
-                                 public static global::Elarion.Sql.SqlKeysStatement<{{shape.KeyTypeFqn}}> KeysStatement { get; } = new RowsByKeys();
+                                 public static global::Elarion.Sql.SqlKeysStatement<{{shape.KeyTypeFqn}}> KeysStatement { get; } = new RowsByKeys(FindByKeys, FindByKeysListPrefix, FindByKeysListSuffix);
 
+                                 // The texts vary: the rows by keys, and the delete and the update of many rows by key (ADR-0175).
                                  private sealed class RowsByKeys : global::Elarion.Sql.SqlKeysStatement<{{shape.KeyTypeFqn}}> {
-                                     public RowsByKeys() : base(FindByKeys, FindByKeysListPrefix, FindByKeysListSuffix, {{shape.Keys.Count}}) {
+                                     public RowsByKeys(string arrayCommandText, string listPrefix, string listSuffix)
+                                         : base(arrayCommandText, listPrefix, listSuffix, {{shape.Keys.Count}}) {
                                      }
                              """);
         EmitKeysBinders(builder, shape.KeyTypeFqn,

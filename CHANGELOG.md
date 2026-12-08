@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Many rows by key in one statement** (`Elarion.Sql`, ADR-0175, spec 0040). A keyed `[SqlRecord]` gets
+  `DeleteManyAsync(keys)` and `UpdateManyAsync(keys, Order.Set.X(v))` over the rows-by-keys predicate, and
+  `OverwriteManyAsync(rows)` or, when versioned, `UpdateManyAsync(rows)`: one `UPDATE … FROM unnest(…)` on PostgreSQL,
+  a row at a time on SQLite and for records with an array column. The versioned write is all or none and answers
+  `concurrency.conflict` with `StaleRowsData { Changed, Missing }` (new in `Elarion.Abstractions`), the positions of the
+  stale rows; inside a unit of work it runs behind a savepoint. A key given twice is refused. See
+  [Many rows by key](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#many-rows-by-key).
 - **`CopyInAsync(rows)`: binary COPY on the SQL session** (`Elarion.Sql`, ADR-0174, spec 0040). Writes a record's
   rows with PostgreSQL's binary `COPY … FROM STDIN` in one statement, inside the session's transaction, through a writer
   the generator emits under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`: no reflection, NativeAOT-safe,

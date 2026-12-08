@@ -41,6 +41,13 @@ public abstract class SqlWritesTests {
             name text NOT NULL,
             source text NOT NULL DEFAULT 'db'
         );
+
+        CREATE TABLE write_seats (
+            row_name text NOT NULL,
+            number int NOT NULL,
+            label text NOT NULL,
+            PRIMARY KEY (row_name, number)
+        );
         """;
 
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -68,9 +75,13 @@ public abstract class SqlWritesTests {
         return ((Result<T, TError1>.IUnionMembers)result).Value!;
     }
 
-    private async Task<int> CountAsync(SqlStatement table) {
+    // The tables are shared by the tests of a class on PostgreSQL: a count names the rows of its own test.
+    private async Task<int> CountAsync<TRecord>(SqlStatement table, SqlColumn<TRecord> column, string[] values) {
         await using var session = NewSession();
-        return (int)await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM {table}", Ct);
+        var count = 0;
+        foreach (var value in values)
+            count += (int)await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM {table} WHERE {column} = {value}", Ct);
+        return count;
     }
 
     // ---- Unique constraints as declared errors (FR-001 to FR-006) -------------------------------------
@@ -94,7 +105,8 @@ public abstract class SqlWritesTests {
             await scope.CommitAsync(Ct);
         }
 
-        (await CountAsync(WriteClient.Table)).Should().Be(2);
+        (await CountAsync(WriteClient.Table, WriteClient.SqlColumns.Email, ["ann@example.com", "bob@example.com"]))
+            .Should().Be(2);
     }
 
     [Fact]
@@ -173,7 +185,7 @@ public abstract class SqlWritesTests {
 
         inserted.Should().Be(new SqlInsertOrGet<WriteSetting>(new WriteSetting { Name = "theme", Value = "dark" }, true));
         existing.Should().Be(new SqlInsertOrGet<WriteSetting>(new WriteSetting { Name = "theme", Value = "dark" }, false));
-        (await CountAsync(WriteSetting.Table)).Should().Be(1);
+        (await CountAsync(WriteSetting.Table, WriteSetting.SqlColumns.Name, ["theme"])).Should().Be(1);
     }
 
     [Fact]
@@ -247,5 +259,120 @@ public abstract class SqlWritesTests {
     private static async Task<long> CountInSessionAsync(SqlSession session, string pattern) {
         return await session.ExecuteScalarAsync<long>(
             $"SELECT count(*) FROM {WriteCopy.Table} WHERE name LIKE {pattern}", Ct);
+    }
+
+    // ---- Many rows by key (FR-011 to FR-013) ---------------------------------------------------------------
+
+    [Fact]
+    public async Task DeleteMany_DeletesTheRowsWithTheKeys_AndAKeyNoRowHasIsNoError() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        foreach (var name in new[] { "dm-a", "dm-b", "dm-c" })
+            await session.InsertAsync(new WriteSetting { Name = name, Value = "v" }, Ct);
+
+        var deleted = await session.DeleteManyAsync(WriteSetting.ByKeys(["dm-a", "dm-c", "dm-missing"]), Ct);
+
+        deleted.Should().Be(2);
+        (await session.FindManyAsync(WriteSetting.ByKeys(["dm-a", "dm-b", "dm-c"]), Ct))
+            .Select(row => row.Name).Should().Equal("dm-b");
+        (await session.DeleteManyAsync(WriteSetting.ByKeys([]), Ct)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task UpdateManyByKeys_AssignsTheValues_AndIncrementsTheVersion() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        var ann = (await session.InsertAsync(NewClient("um-ann@example.com", "um-ann"), Ct)).Value;
+        var bob = (await session.InsertAsync(NewClient("um-bob@example.com", "um-bob"), Ct)).Value;
+        var cid = (await session.InsertAsync(NewClient("um-cid@example.com", "um-cid"), Ct)).Value;
+
+        var changed = await session.UpdateManyAsync(WriteClient.ByKeys([ann.Id, bob.Id]), WriteClient.Set.Name("Renamed"));
+
+        changed.Should().Be(2);
+        var stored = await session.FindManyAsync(WriteClient.ByKeys([ann.Id, bob.Id, cid.Id]), Ct);
+        stored.Single(row => row.Id == ann.Id).Should().Be(ann with { Name = "Renamed", Version = ann.Version + 1 });
+        stored.Single(row => row.Id == bob.Id).Should().Be(bob with { Name = "Renamed", Version = bob.Version + 1 });
+        stored.Single(row => row.Id == cid.Id).Should().Be(cid);
+    }
+
+    [Fact]
+    public async Task OverwriteMany_WritesEveryRowWithItsKey_AndAnswersHowMany() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        await session.UpsertAsync(new WriteTag { Code = "om-a", Label = "om A" }, Ct);
+        await session.UpsertAsync(new WriteTag { Code = "om-b", Label = "om B" }, Ct);
+
+        var written = await session.OverwriteManyAsync([
+            new WriteTag { Code = "om-a", Label = "om A2" }, new WriteTag { Code = "om-b", Label = "om B2" },
+            new WriteTag { Code = "om-missing", Label = "om M" }
+        ], Ct);
+
+        written.Should().Be(2);
+        (await session.FindManyAsync(WriteTag.ByKeys(["om-a", "om-b", "om-missing"]), Ct)).Should().Equal(
+            new WriteTag { Code = "om-a", Label = "om A2" }, new WriteTag { Code = "om-b", Label = "om B2" });
+    }
+
+    [Fact]
+    public async Task UpdateManyRows_EveryRowAtItsVersion_WritesThemAll_AndAnswersThemInTheOrderGiven() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        var ann = (await session.InsertAsync(NewClient("ur-ann@example.com", "ur-ann"), Ct)).Value;
+        var bob = (await session.InsertAsync(NewClient("ur-bob@example.com", "ur-bob"), Ct)).Value;
+
+        var updated = await session.UpdateManyAsync([bob with { Name = "Bob" }, ann with { Name = "Ann" }], Ct);
+
+        updated.IsSuccess.Should().BeTrue();
+        updated.Value.Should().Equal(
+            bob with { Name = "Bob", Version = bob.Version + 1 }, ann with { Name = "Ann", Version = ann.Version + 1 });
+    }
+
+    [Fact]
+    public async Task UpdateManyRows_OneChangedAndOneGone_WritesNone_AndNamesTheirPositions() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        IUnitOfWork unitOfWork = session;
+        await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        var ann = (await session.InsertAsync(NewClient("us-ann@example.com", "us-ann"), Ct)).Value;
+        var bob = (await session.InsertAsync(NewClient("us-bob@example.com", "us-bob"), Ct)).Value;
+        var cid = (await session.InsertAsync(NewClient("us-cid@example.com", "us-cid"), Ct)).Value;
+        (await session.UpdateAsync(bob with { Name = "Changed" }, Ct)).IsSuccess.Should().BeTrue();
+        (await session.DeleteAsync(WriteClient.ByKey(cid.Id), Ct)).Should().BeTrue();
+
+        var updated = await session.UpdateManyAsync([ann with { Name = "A" }, bob with { Name = "B" }, cid with { Name = "C" }], Ct);
+
+        updated.IsSuccess.Should().BeFalse();
+        updated.Error!.Code.Should().Be(ErrorCodes.ConcurrencyConflict);
+        updated.Error.Data.Should().BeEquivalentTo(new StaleRowsData { Changed = [1], Missing = [2] });
+        // Nothing was written, and the unit of work goes on.
+        (await session.FindAsync(WriteClient.ByKey(ann.Id), Ct)).Should().Be(ann);
+        (await session.UpdateManyAsync([ann with { Name = "A" }], Ct)).IsSuccess.Should().BeTrue();
+        await scope.CommitAsync(Ct);
+    }
+
+    [Fact]
+    public async Task ManyRows_AKeyGivenTwice_IsRefusedBeforeAnyStatement() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        var tag = new WriteTag { Code = "twice", Label = "Twice" };
+
+        var overwrite = async () => await session.OverwriteManyAsync([tag, tag with { Label = "Again" }], Ct);
+
+        (await overwrite.Should().ThrowAsync<ArgumentException>()).WithMessage("*position 1 is given twice*");
+    }
+
+    [Fact]
+    public async Task CompositeKeys_DeleteUpdateAndOverwriteMany() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        foreach (var number in new[] { 1, 2, 3 })
+            await session.InsertAsync(new WriteSeat { Row = "A", Number = number, Label = "free" }, Ct);
+
+        (await session.UpdateManyAsync([WriteSeat.ByKey("A", 1), WriteSeat.ByKey("A", 2)], WriteSeat.Set.Label("held")))
+            .Should().Be(2);
+        (await session.OverwriteManyAsync([new WriteSeat { Row = "A", Number = 2, Label = "sold" }], Ct)).Should().Be(1);
+        (await session.DeleteManyAsync([WriteSeat.ByKey("A", 3), WriteSeat.ByKey("B", 3)], Ct)).Should().Be(1);
+
+        (await session.QueryAsync<WriteSeat>($"{WriteSeat.Select} ORDER BY number", Ct)).Should().Equal(
+            new WriteSeat { Row = "A", Number = 1, Label = "held" }, new WriteSeat { Row = "A", Number = 2, Label = "sold" });
     }
 }

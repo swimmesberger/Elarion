@@ -178,6 +178,22 @@ public sealed class PostgreSqlSqlMappedTypesTests(PostgreSqlSqlMappedTypesFixtur
     }
 
     [Fact]
+    public async Task OverwriteMany_ARecordWithArrayColumns_WritesRowByRow() {
+        // Spec 0040, FR-013: unnest would take the arrays apart, so the overwrite sends one update per row.
+        SkipUnlessAvailable();
+        var first = FullRow();
+        var second = FullRow();
+        await using var session = NewSession();
+        await session.CopyInAsync([first, second], Ct);
+
+        var written = await session.OverwriteManyAsync([first with { Tags = ["changed"] }, second with { Scores = null }], Ct);
+
+        written.Should().Be(2);
+        (await session.FindAsync(TypedPostgresRow.ByKey(first.Id), Ct))!.Tags.Should().Equal("changed");
+        (await session.FindAsync(TypedPostgresRow.ByKey(second.Id), Ct))!.Scores.Should().BeNull();
+    }
+
+    [Fact]
     public async Task InsertAndFind_NullAndEmptyArraysAndNullProviderTypes_RoundTrip() {
         SkipUnlessAvailable();
         var row = new TypedPostgresRow {

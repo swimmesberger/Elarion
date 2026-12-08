@@ -656,6 +656,31 @@ name and a primary key over the rowid has no index. The schema snapshot records 
 indexes by name: a mapped one the table does not have is the warning `ELSQL061`, one of another table the error
 `ELSQL062`, and a mapping the generator cannot build `ELSQL060`.
 
+### Many rows by key
+
+A keyed record writes a set of rows with one statement
+([ADR-0175](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0175-many-rows-by-key-are-one-statement.md)):
+
+```csharp
+int deleted = await db.DeleteManyAsync(Order.ByKeys(ids), ct);                          // whatever their version
+int changed = await db.UpdateManyAsync(Order.ByKeys(ids), Order.Set.Status(OrderStatus.Shipped)); // + version + 1
+int written = await db.OverwriteManyAsync(tags, ct);                                    // a record without a version
+Result<List<Order>> saved = await db.UpdateManyAsync(editedOrders, ct);                 // all at their version, or none
+```
+
+`DeleteManyAsync` and `UpdateManyAsync(keys, assignments)` take the keys as the [rows by keys](#rows-by-keys) do: one
+array per key column on PostgreSQL, composite keys through `unnest`, an expanded `IN` list on SQLite. Both answer the
+number of rows affected and compare no version; a key no row has is not an error.
+
+`OverwriteManyAsync(rows)` and the versioned `UpdateManyAsync(rows)` are one `UPDATE … FROM unnest(…)` on PostgreSQL,
+with one array per key, assigned and version column. The versioned write is all or none: when one row has another
+version or is gone, nothing is written and the answer is the `concurrency.conflict` error, whose data is
+`StaleRowsData { Changed, Missing }`, the zero-based positions of those rows in the list given. Inside a unit of work it
+runs behind a savepoint, so the transaction goes on. On success it answers the rows as stored, in the order given. On
+SQLite, and for a record with an array column (which `unnest` would take apart), the same writes send the one-row
+update once per row inside one savepoint or transaction, with the same answers. A key given twice is refused with
+`ArgumentException` before any statement.
+
 ## Related rows
 
 The tier maps rows and no relationships: a record holds the columns of its table, never the rows of another. A

@@ -128,6 +128,24 @@ public abstract class SqlMappedTypesTests {
     }
 
     [Fact]
+    public async Task UpdateManyRows_EveryMappedTypeAndTheirNullVariants_RoundTrip() {
+        // Spec 0040, FR-012 and FR-013: one statement over one array per column on PostgreSQL, a row at a time on SQLite.
+        SkipUnlessAvailable();
+        var full = await StoreAsync(FullOrder());
+        var sparse = await StoreAsync(SparseOrder());
+        var changedFull = SparseOrder() with { Id = full.Id, Version = full.Version };
+        var changedSparse = FullOrder() with { Id = sparse.Id, Version = sparse.Version };
+        await using var session = NewSession();
+
+        var updated = await session.UpdateManyAsync([changedFull, changedSparse], Ct);
+
+        updated.IsSuccess.Should().BeTrue();
+        updated.Value.Should().Equal(changedFull with { Version = 2 }, changedSparse with { Version = 2 });
+        (await LoadAsync(full.Id)).Should().Be(changedFull with { Version = 2 });
+        (await LoadAsync(sparse.Id)).Should().Be(changedSparse with { Version = 2 });
+    }
+
+    [Fact]
     public async Task Columns_StoreEnumsByNameOrNumber_AndConvertedValuesAsTheirProviderValue() {
         SkipUnlessAvailable();
         var order = await StoreAsync(FullOrder() with { Status = TypedOrderStatus.Canceled });

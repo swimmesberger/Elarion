@@ -207,6 +207,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         if (model.HasKey) EmitKeyBinders(builder, model, provider);
 
+        if (model.HasKey) EmitManyMembers(builder, model, provider);
+
         if (model.ArchiveTable is not null) EmitArchiveMapperMembers(builder, model, provider);
 
         EmitCopyMembers(builder, model, provider);
@@ -294,6 +296,8 @@ public sealed partial class SqlRecordMapperGenerator {
         if (model.HasKey) EmitKeyStatements(builder, model, mapperRef);
 
         EmitUniqueStatements(builder, model, mapperRef);
+
+        if (model.HasKey) EmitManyStatements(builder, model, mapperRef);
 
         context.AddSource($"{model.HintName}.SqlRecord.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
     }

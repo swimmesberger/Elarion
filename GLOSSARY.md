@@ -538,6 +538,12 @@ the SQL session, through a writer the generator emits under the Npgsql provider;
 insert (ADR-0174). It has no conflict handling: one violation fails the whole copy.
 _Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
 
+**Stale rows**:
+The rows of a versioned write of many rows that another writer changed or deleted since they were read:
+`UpdateManyAsync(rows)` then writes none and answers `concurrency.conflict` whose data, `StaleRowsData`, names their
+positions as `Changed` and `Missing` (ADR-0175).
+_Avoid_: conflicting rows, failed rows, partial update
+
 **Archive table**:
 The table a row of a SQL record moves into when it is deleted softly, declared with `[SqlArchive]`: the live table's
 columns, plus `archived_at` and `archived_by`, and no primary, unique or foreign key. The live table holds live rows

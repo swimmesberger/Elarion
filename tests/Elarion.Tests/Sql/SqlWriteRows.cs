@@ -52,6 +52,16 @@ public sealed partial record WriteCopy {
     [SqlGenerated] public string Source { get; init; } = "";
 }
 
+/// <summary>A record with a composite key, written many rows at a time (spec 0040, FR-011 to FR-013).</summary>
+[SqlRecord("write_seats")]
+public sealed partial record WriteSeat {
+    [SqlKey] [SqlColumn("row_name")] public required string Row { get; init; }
+
+    [SqlKey] public required int Number { get; init; }
+
+    public required string Label { get; init; }
+}
+
 /// <summary>A record without a mapped constraint, for the plain insert-or-get.</summary>
 [SqlRecord("write_settings")]
 public sealed partial record WriteSetting {

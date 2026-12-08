@@ -14,7 +14,7 @@ alternatives are in ADR-0173 to ADR-0176.
 
 - Unique constraints as declared errors (FR-001 to FR-007): built.
 - Binary COPY (FR-008 to FR-010): built.
-- Many rows by key (FR-011 to FR-013): planned.
+- Many rows by key (FR-011 to FR-013): built.
 - Row records from a described statement (FR-014 to FR-017): planned.
 
 ## Unique constraints as declared errors (FR-001 to FR-007)
@@ -45,9 +45,12 @@ type then differs, so the mistake does not compile silently.
 
 ## Many rows by key (FR-011 to FR-013)
 
-Planned: `DeleteManyAsync` and `UpdateManyAsync(keys, assignments)` over the rows-by-keys texts of ADR-0157 with a
-`DELETE`/`UPDATE` head; `OverwriteManyAsync` and the versioned `UpdateManyAsync(rows)` as `UPDATE … FROM unnest(…)`
-on PostgreSQL and a statement per row in one savepoint elsewhere; `StaleRowsData` in Abstractions.
+| Project | Change |
+|---|---|
+| `src/Elarion.Abstractions` | `StaleRowsData { Changed, Missing }`, registered in `ElarionFrameworkJsonContext` |
+| `src/Elarion.Sql` | `SqlManyRows<T>` (the one statement over arrays, or none, and the one-row text) and `SqlManyStatements`: the delete and partial update over a `SqlKeysStatement` with a `DELETE`/`UPDATE … SET` head, the overwrite, and the versioned update behind a savepoint (or a transaction of its own) that rolls back and classifies the stale rows with the rows-by-keys load |
+| `src/Elarion.Sql.Generators` | `SqlRecordMapperGenerator.Many.cs`: the delete and update-by-keys texts as `RowsByKeys` instances (its constructor now takes the texts), `PartialUpdateIncrement`, `UpdateManyRows` (`UPDATE … FROM unnest(…) AS elarion_v(p0, …)`) and `BindManyRows` under the Npgsql provider for a record without an array column, and `{Type}SqlManyStatements` |
+| `tests/Elarion.Tests` | `Sql/SqlWritesTests.cs` (counts, versions, stale positions in a unit of work, a key given twice, composite keys) and `Sql/SqlMappedTypesTests.cs` (every mapped type through the arrays; the row-by-row path of a record with array columns on PostgreSQL) |
 
 ## Row records from a described statement (FR-014 to FR-017)
 

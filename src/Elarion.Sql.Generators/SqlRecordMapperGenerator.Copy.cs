@@ -68,25 +68,7 @@ public sealed partial class SqlRecordMapperGenerator {
         string Write(string value) => $"await importer.WriteAsync({value}{typed}, cancellationToken){done}";
         const string writeNull = "await importer.WriteNullAsync(cancellationToken)" + done;
 
-        var property = "row." + column.PropertyName;
-        string access;
-        var nullChecks = new List<string>();
-        if (column.MemberName is null) {
-            access = property;
-        }
-        else if (column.GroupIsNullable) {
-            nullChecks.Add($"{property} is null");
-            access = column.GroupIsValueType ? $"{property}.Value.{column.MemberName}" : $"{property}!.{column.MemberName}";
-        }
-        else {
-            access = $"{property}.{column.MemberName}";
-        }
-
-        if (column.IsNullable) {
-            nullChecks.Add($"{access} is null");
-            if (column.IsValueType) access += ".Value";
-        }
-
+        var (access, nullChecks) = ValueAccess(column, "row");
         var write = Write(ToProvider(column, access));
         return nullChecks.Count == 0
             ? indent + write

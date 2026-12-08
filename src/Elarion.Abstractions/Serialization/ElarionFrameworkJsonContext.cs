@@ -33,6 +33,7 @@ namespace Elarion.Abstractions.Serialization;
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(ValidationErrorData))]
+[JsonSerializable(typeof(StaleRowsData))]
 [JsonSerializable(typeof(Idempotency.StoredResult))]
 [JsonSerializable(typeof(AppError))]
 [JsonSerializable(typeof(ElarionFile))]

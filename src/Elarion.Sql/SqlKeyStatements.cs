@@ -480,7 +480,7 @@ public static class SqlKeyStatements {
         return await FindManyCoreAsync<T, TKey>(session, set, statement, mode, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async ValueTask<List<T>> FindManyCoreAsync<T, TKey>(
+    internal static async ValueTask<List<T>> FindManyCoreAsync<T, TKey>(
         ISqlStatementSession session, TKey[] keys, SqlKeysStatement<TKey> statement, RowLockMode? mode,
         CancellationToken cancellationToken)
         where T : ISqlRecord<T>
@@ -582,7 +582,7 @@ public static class SqlKeyStatements {
         return command;
     }
 
-    private static string ComposeAssignments<T, TKey>(
+    internal static string ComposeAssignments<T, TKey>(
         IReadOnlyList<SqlAssignment<T>> assignments, string prefix, string suffix)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
@@ -637,7 +637,7 @@ public static class SqlKeyStatements {
         }
     }
 
-    private static void BindAssignments<T, TKey>(DbCommand command, IReadOnlyList<SqlAssignment<T>> assignments)
+    internal static void BindAssignments<T, TKey>(DbCommand command, IReadOnlyList<SqlAssignment<T>> assignments)
         where T : ISqlKeyedRecord<T, TKey>
         where TKey : struct {
         for (var i = 0; i < assignments.Count; i++) {
