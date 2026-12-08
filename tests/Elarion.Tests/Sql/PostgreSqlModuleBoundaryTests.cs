@@ -27,6 +27,10 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
     private readonly string _prefix = "boundary_" + Guid.CreateVersion7().ToString("N")[^10..];
     private readonly List<ServiceProvider> _providers = [];
 
+    // The migrated database's connection string with its password: the data source's own string drops the password once
+    // it has opened a connection.
+    private string? _connectionString;
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public async ValueTask DisposeAsync() {
@@ -92,7 +96,7 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
     [Fact]
     public async Task Migrate_GivesEachModuleItsObjects_AndASecondRunChangesNothing() {
         var services = await MigratedAsync();
-        var connectionString = services.GetRequiredService<NpgsqlDataSource>().ConnectionString;
+        var connectionString = _connectionString!;
         var before = await GrantsAsync(connectionString);
 
         var second = await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
@@ -113,7 +117,7 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
     [Fact]
     public async Task DropStream_DropsTheModulesRole() {
         var services = await MigratedAsync();
-        var connectionString = services.GetRequiredService<NpgsqlDataSource>().ConnectionString;
+        var connectionString = _connectionString!;
         var options = services.GetRequiredService<MigrationRunnerFactory>().Options;
         var database = services.GetRequiredService<IMigrationDatabaseFactory>().Create(options, null);
 
@@ -145,7 +149,8 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
 
     private async Task<ServiceProvider> MigratedAsync() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var services = Compose(await fixture.CreateDatabaseAsync(Ct));
+        _connectionString = await fixture.CreateDatabaseAsync(Ct);
+        var services = Compose(_connectionString);
         await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
         return services;
     }

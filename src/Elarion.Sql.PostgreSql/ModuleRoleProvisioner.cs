@@ -140,6 +140,11 @@ internal sealed class ModuleRoleProvisioner(
             await ExecuteAsync("RESET ROLE", cancellationToken);
         }
 
+        // DROP OWNED, run as the role, leaves the privileges the login granted it on schemas the login owns (USAGE on
+        // the default schema and on the other modules' schemas): the login, which granted them, takes them back.
+        foreach (var granted in await SchemasGrantedToAsync(role, cancellationToken))
+            await ExecuteAsync($"REVOKE ALL ON SCHEMA {ModuleRoleNames.Quote(granted)} FROM {quoted}", cancellationToken);
+
         try {
             await RoleStatementAsync("DROP ROLE IF EXISTS " + quoted, cancellationToken);
             return true;
@@ -276,6 +281,24 @@ internal sealed class ModuleRoleProvisioner(
             objects.Select(o => $"ALTER {o.Kind} {o.Name} OWNER TO {quoted}"), cancellationToken);
         logger.LogInformation("Handed {Count} object(s) of schema {Schema} to the database role {Role}.",
             objects.Count, schemaName, role);
+    }
+
+    // The schemas of this database on which the role holds a privilege.
+    private async Task<IReadOnlyList<string>> SchemasGrantedToAsync(string role, CancellationToken cancellationToken) {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT DISTINCT n.nspname::text FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
+            WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = $1)
+            ORDER BY 1
+            """, connection) {
+            CommandTimeout = commandTimeoutSeconds,
+            Parameters = { new NpgsqlParameter<string> { TypedValue = role } }
+        };
+        var schemas = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) schemas.Add(reader.GetString(0));
+
+        return schemas;
     }
 
     private async Task<IReadOnlyCollection<string>> ExistingRelationsAsync(string schemaName,
