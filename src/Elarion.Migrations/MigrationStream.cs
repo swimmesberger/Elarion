@@ -47,6 +47,13 @@ public sealed record MigrationStream {
     public IReadOnlyList<string> DependsOn { get; init; } = [];
 
     /// <summary>
+    /// The relations of the stream's schema that the module publishes as its read surface (ADR-0171), each
+    /// <c>schema.name</c>, as its <c>[ReadSurface]</c> declares them; other modules may read them and nothing else of the
+    /// schema. Empty for a module that publishes none and for the application's stream.
+    /// </summary>
+    public IReadOnlyList<string> ReadSurface { get; init; } = [];
+
+    /// <summary>
     /// Where the stream's steps come from. For a module: its own assembly under its namespace, and each of its
     /// parts as a whole.
     /// </summary>

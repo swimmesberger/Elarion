@@ -42,6 +42,7 @@ public sealed class CompositionDocumentTests : IDisposable {
                 Parts = [new ElarionComposedAssembly { Name = "Acme.TimeTracking.Csv", Version = "2.1.0" }],
                 IsSwitchable = true,
                 Schema = "time_tracking",
+                ReadSurface = ["time_tracking.weekly_hours"],
                 RequiredPorts = [typeof(IWorkerDirectory)],
                 ExtensionPoints = [typeof(ITimeEntryRule)],
                 Operations = ["timeTracking.record", "timeTracking.exportCsv"]
@@ -49,7 +50,9 @@ public sealed class CompositionDocumentTests : IDisposable {
             new ElarionComposedModule {
                 Name = "Payroll",
                 Assembly = new ElarionComposedAssembly { Name = "Acme.Payroll", Version = "2.1.0" },
-                DependsOn = ["TimeTracking"]
+                DependsOn = ["TimeTracking"],
+                Reads = ["TimeTracking"],
+                OptionalReads = ["Billing"]
             }
         ]
     };
@@ -97,6 +100,9 @@ public sealed class CompositionDocumentTests : IDisposable {
         timeTracking.GetProperty("switch").GetString().Should().Be("Modules:TimeTracking:Enabled");
         timeTracking.GetProperty("enabled").GetBoolean().Should().BeTrue();
         timeTracking.GetProperty("schema").GetString().Should().Be("time_tracking");
+        timeTracking.GetProperty("readSurface").EnumerateArray().Select(static r => r.GetString())
+            .Should().Equal("time_tracking.weekly_hours");
+        timeTracking.GetProperty("reads").GetArrayLength().Should().Be(0);
         var port = timeTracking.GetProperty("requiredPorts")[0];
         port.GetProperty("type").GetString().Should().Be(typeof(IWorkerDirectory).FullName!.Replace('+', '.'));
         port.GetProperty("implementations").EnumerateArray().Select(static i => i.GetString())
@@ -115,6 +121,9 @@ public sealed class CompositionDocumentTests : IDisposable {
         payroll.GetProperty("contracts").ValueKind.Should().Be(JsonValueKind.Null);
         payroll.GetProperty("switch").ValueKind.Should().Be(JsonValueKind.Null, "the host did not name it switchable");
         payroll.GetProperty("dependsOn").EnumerateArray().Select(static d => d.GetString()).Should().Equal("TimeTracking");
+        payroll.GetProperty("reads").EnumerateArray().Select(static d => d.GetString()).Should().Equal("TimeTracking");
+        payroll.GetProperty("optionalReads").EnumerateArray().Select(static d => d.GetString()).Should().Equal("Billing");
+        payroll.GetProperty("readSurface").GetArrayLength().Should().Be(0);
         payroll.GetProperty("permissions").GetArrayLength().Should().Be(0);
         payroll.GetProperty("operations").GetArrayLength().Should().Be(0);
     }

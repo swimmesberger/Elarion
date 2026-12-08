@@ -70,6 +70,13 @@
  ELMOD017   | Elarion.Modules                    | Error    | A port is not public
  ELMOD018   | Elarion.Modules                    | Warning  | A module references another module's implementation
  ELMOD019   | Elarion.Modules                    | Error    | Two modules declare the same operation name
+ ELMOD020   | Elarion.Modules                    | Error    | A module reads a private relation of another module
+ ELMOD021   | Elarion.Modules                    | Error    | A module writes a relation of another module
+ ELMOD022   | Elarion.Modules                    | Error    | A migration script names a relation of an optional source
+ ELMOD023   | Elarion.Modules                    | Error    | Invalid read surface
+ ELMOD024   | Elarion.Modules                    | Error    | A module reads a module the application does not compose
+ ELMOD025   | Elarion.Modules                    | Error    | A referenced module reads a private relation of another module
+ ELMOD026   | Elarion.Modules                    | Error    | Invalid [OptionalSource]
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module

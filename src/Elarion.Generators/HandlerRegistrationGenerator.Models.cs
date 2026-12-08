@@ -115,7 +115,10 @@ public sealed partial class HandlerRegistrationGenerator {
         ExclusiveInfo? Exclusive = null,
         // The handler's result with declared errors (ADR-0170), converted to and from Result<T> around the pipeline; null
         // for a handler that returns Result<T>.
-        ErrorUnionInfo? ErrorUnion = null
+        ErrorUnionInfo? ErrorUnion = null,
+        // The handler reads a module the application may not compose ([OptionalSource], ADR-0171): the optional-source
+        // gate turns it off while one of them is not composed. The decorator reads the names off the handler type.
+        bool HasOptionalSources = false
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

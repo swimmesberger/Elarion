@@ -254,6 +254,9 @@ public sealed partial class HandlerRegistrationGenerator {
         // or the handler, but authorization still runs first so an unauthenticated caller is never told whether a
         // gated feature exists.
         AppendFeatureGateDecorator(sb, handler);
+        // The optional-source gate sits with the feature gate (ADR-0171): a handler whose optional source the application
+        // does not compose is off like a closed feature, and authorization still runs first.
+        AppendOptionalSourceGateDecorator(sb, handler);
         // Members visible by permission are hidden just inside authorization (ADR-0103): outside the feature gate,
         // validation, caching, idempotency and the transaction, so a cached or replayed answer is stored whole and
         // hidden per caller, and nothing a caller may not see reaches the transport.
@@ -699,6 +702,18 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine(
             "                    sp.GetRequiredService<global::Elarion.Abstractions.Features.IFeatureFlagService>());");
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.FeatureGateDecorator<,>", false);
+    }
+
+    private static void AppendOptionalSourceGateDecorator(StringBuilder sb, HandlerInfo handler) {
+        if (!handler.HasOptionalSources)
+            return;
+
+        sb.AppendLine(
+            $"                handler = new global::Elarion.Pipeline.OptionalSourceGateDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+        sb.AppendLine("                    handler,");
+        sb.AppendLine("                    __handlerMetadata,");
+        sb.AppendLine("                    sp.GetService<global::Elarion.Hosting.ElarionCompositionDescription>());");
+        AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.OptionalSourceGateDecorator<,>", false);
     }
 
     // Both audit decorators attach softly (ADR-0045): a host without an IAuditTrail — no auditing package, a

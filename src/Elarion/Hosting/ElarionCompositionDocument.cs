@@ -101,6 +101,9 @@ public static class ElarionCompositionDocument {
         json.WriteString("switch", module.IsSwitchable ? $"Modules:{module.Name}:Enabled" : null);
         json.WriteBoolean("enabled", !module.IsSwitchable || ModuleSwitches.IsEnabled(configuration, module.Name));
         json.WriteString("schema", module.Schema);
+        WriteStrings(json, "reads", module.Reads);
+        WriteStrings(json, "optionalReads", module.OptionalReads);
+        WriteStrings(json, "readSurface", module.ReadSurface);
 
         json.WriteStartArray("requiredPorts");
         foreach (var port in module.RequiredPorts.OrderBy(Display, StringComparer.Ordinal))

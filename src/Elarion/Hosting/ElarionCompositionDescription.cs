@@ -55,6 +55,22 @@ public sealed record ElarionComposedModule {
     /// <summary>The schema it declares, which gives it a migration stream of its own (ADR-0143); otherwise <see langword="null"/>.</summary>
     public string? Schema { get; init; }
 
+    /// <summary>
+    /// The modules whose read surfaces it reads as required sources (ADR-0171), derived at build time from the
+    /// schema-qualified names its SQL text and its records name, sorted. They order its migration stream after theirs;
+    /// unlike <see cref="DependsOn"/>, switching one off does not stop it, since a switched-off module keeps its tables.
+    /// </summary>
+    public IReadOnlyList<string> Reads { get; init; } = [];
+
+    /// <summary>
+    /// The modules it reads as optional sources (<c>[OptionalSource]</c>, ADR-0171), composed or not, sorted. A handler
+    /// that reads one answers not-found while the application does not compose it.
+    /// </summary>
+    public IReadOnlyList<string> OptionalReads { get; init; } = [];
+
+    /// <summary>The relations of its schema it publishes as its read surface (<c>[ReadSurface]</c>, ADR-0171), sorted.</summary>
+    public IReadOnlyList<string> ReadSurface { get; init; } = [];
+
     /// <summary>Its required ports (<c>[RequiredPort]</c>), sorted by name.</summary>
     public IReadOnlyList<Type> RequiredPorts { get; init; } = [];
 

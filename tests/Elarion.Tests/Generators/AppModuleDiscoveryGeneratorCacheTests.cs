@@ -64,6 +64,7 @@ public sealed class AppModuleDiscoveryGeneratorCacheTests {
             "BootstrapperRpcErrorScopes",
             "BootstrapperResourceFilters",
             "BootstrapperSiblings",
+            "BootstrapperModuleReads",
             "Bootstrapper");
     }
 

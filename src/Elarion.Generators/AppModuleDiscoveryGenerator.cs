@@ -86,9 +86,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     private static readonly DiagnosticDescriptor DependencyCycle = new(
         "ELMOD009",
         "Modules depend on each other",
-        "The modules {0} inject types of each other, so no dependency orders them; they initialize together, by "
-        + "name: {1}. A mutual dependency is allowed when each module needs the other; neither may rely on the other "
-        + "having initialized first.",
+        "The modules {0} depend on each other, through the types they inject or the read surfaces they read, so no "
+        + "dependency orders them; they initialize together, by name: {1}. A mutual dependency is allowed when each "
+        + "module needs the other; neither may rely on the other having initialized first.",
         "Elarion.Modules",
         DiagnosticSeverity.Info,
         true);
@@ -355,9 +355,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Combine(contractPorts)
             .Combine(hostFeatures)
             .Combine(ComposedAssemblies.Collect(context))
+            .Combine(ModuleReadDiscovery.CollectForHost(context))
             .Select(static (source, _) => new CompositionInputs(
-                source.Left.Left.Left.Left,
-                source.Left.Left.Left.Right.Ports.Concat(source.Left.Left.Right).ToEquatableArray(),
+                source.Left.Left.Left.Left.Left,
+                source.Left.Left.Left.Left.Right.Ports.Concat(source.Left.Left.Left.Right).ToEquatableArray(),
+                source.Left.Left.Right,
                 source.Left.Right,
                 source.Right));
 
@@ -413,12 +415,13 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     private sealed record HostFeatures(bool HasComposition, bool HasEndpointMap, bool HasMcpMetadata);
 
     /// <summary>The composition entry's inputs: the references' contributions, the ports of the compilation and of the
-    /// referenced contract assemblies, the host's features.</summary>
+    /// referenced contract assemblies, the host's features, and what the modules read of each other (ADR-0171).</summary>
     private sealed record CompositionInputs(
         HostReferences References,
         EquatableArray<PortDiscovery.Port> OwnPorts,
         HostFeatures Features,
-        ComposedAssemblies Assemblies);
+        ComposedAssemblies Assemblies,
+        ModuleReadDiscovery.HostReads Reads);
 
     private static BootstrapperOutput BuildBootstrapperOutput(
         ImmutableArray<ManifestReadResult> manifests,
@@ -455,7 +458,15 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var parts = CollectModuleParts(manifest.ModuleParts, current, entries, diagnostics);
         var switchable = CollectSwitchable(current.Switchable, entries, diagnostics);
         var dependencies = CollectDependencies(entries, parts, diagnostics);
-        var sorted = TopologicalSort(entries, dependencies, diagnostics);
+        // The read dependencies (ADR-0171), derived from the SQL the modules name: they order the modules and their
+        // migration streams, but never the switches, since a switched-off source keeps its tables.
+        var reads = ModuleReadDiscovery.Compose(
+            inputs.Reads.Local,
+            inputs.Reads.Referenced,
+            entries.Select(static e => new ModuleReadDiscovery.KnownModule(e.ModuleName, e.Schema)).ToList(),
+            diagnostics);
+        var order = MergeReadDependencies(dependencies, reads);
+        var sorted = TopologicalSort(entries, order, diagnostics);
         ct.ThrowIfCancellationRequested();
 
         // A type of the current compilation belongs to the part it is, or to its own module whose namespace contains
@@ -474,7 +485,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var composed = sorted
             .Select(entry => entry with { Switchable = switchable.Contains(entry.ModuleName) })
             .ToList();
-        var composition = new Composition(composed, switchable, dependencies, parts, hasMigrationStreams);
+        var composition = new Composition(composed, switchable, dependencies, order, reads, parts, hasMigrationStreams);
         var target = new ClassTarget(rootNs.Length == 0 ? null : rootNs, BootstrapperTypeName);
         var code = BuildSource(target, composition, transport, contributors, hostPipeline, inputs);
         return new BootstrapperOutput(code, BuildEntry(target), diagnostics.ToEquatableArray());
@@ -488,14 +499,37 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     /// <summary>
     /// The composed modules in initialization order, which of them the host lets configuration switch off, the
-    /// modules each depends on, the parts each is extended by, and whether the host can register migration streams.
+    /// modules each depends on through the types it injects, the modules each comes after (those and the sources it
+    /// reads, ADR-0171), what each reads and publishes, the parts each is extended by, and whether the host can register
+    /// migration streams.
     /// </summary>
     private sealed record Composition(
         List<ModuleEntry> Modules,
         HashSet<string> Switchable,
         Dictionary<string, List<string>> Dependencies,
+        Dictionary<string, List<string>> Order,
+        ModuleReadDiscovery.ReadComposition Reads,
         Dictionary<string, List<ElarionManifest.ModulePart>> Parts,
         bool HasMigrationStreams);
+
+    // The modules each module comes after: those it injects, the sources it reads, and the optional sources it reads
+    // that the application composes.
+    private static Dictionary<string, List<string>> MergeReadDependencies(
+        Dictionary<string, List<string>> dependencies,
+        ModuleReadDiscovery.ReadComposition reads) {
+        var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var pair in dependencies) {
+            var names = new SortedSet<string>(pair.Value, StringComparer.Ordinal);
+            if (reads.Reads.TryGetValue(pair.Key, out var required))
+                names.UnionWith(required);
+            if (reads.OptionalReads.TryGetValue(pair.Key, out var optional))
+                names.UnionWith(optional.Where(dependencies.ContainsKey));
+            names.Remove(pair.Key);
+            result[pair.Key] = names.ToList();
+        }
+
+        return result;
+    }
 
     private static EquatableArray<string> ReadSwitchableModules(Compilation compilation) {
         var names = new SortedSet<string>(StringComparer.Ordinal);
@@ -1473,6 +1507,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 sb.AppendLine("                    IsSwitchable = true,");
             if (module.Schema is not null)
                 sb.AppendLine($"                    Schema = {SourceString(module.Schema)},");
+            AppendNames(sb, "                    ", "Reads", composition.Reads.Reads, module.ModuleName);
+            AppendNames(sb, "                    ", "OptionalReads", composition.Reads.OptionalReads, module.ModuleName);
+            AppendNames(sb, "                    ", "ReadSurface", composition.Reads.Surfaces, module.ModuleName);
             AppendPortTypes(sb, "RequiredPorts", ports, module.ModuleName, true);
             AppendPortTypes(sb, "ExtensionPoints", ports, module.ModuleName, false);
             AppendOperations(sb, transport, module.ModuleName);
@@ -1481,6 +1518,12 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         sb.AppendLine("            },");
         sb.AppendLine("        });");
+    }
+
+    private static void AppendNames(StringBuilder sb, string indent, string property,
+        Dictionary<string, List<string>> names, string module) {
+        if (names.TryGetValue(module, out var list) && list.Count > 0)
+            sb.AppendLine($"{indent}{property} = new string[] {{ {string.Join(", ", list.Select(SourceString))} }},");
     }
 
     private static void AppendPortTypes(StringBuilder sb, string property, List<PortDiscovery.Port> ports,
@@ -1572,8 +1615,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// Registers the migration stream of every composed module that declares its schema (ADR-0143), outside the
     /// module switches: a switched-off module's steps still run and its tables stay. A stream's scopes are the
     /// module's own assembly under its namespace and each of its parts as a whole (ADR-0140's membership); it depends
-    /// on the streams of the modules it depends on, directly or through modules without a stream. Emitted only when
-    /// the host references Elarion.Migrations.
+    /// on the streams of the modules it depends on or reads (ADR-0171), directly or through modules without a stream,
+    /// and carries the module's read surface. Emitted only when the host references Elarion.Migrations.
     /// </summary>
     private static void AppendMigrationStreams(StringBuilder sb, Composition composition) {
         if (!composition.HasMigrationStreams)
@@ -1591,10 +1634,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             sb.AppendLine("            {");
             sb.AppendLine($"                Name = {SourceString(module.ModuleName)},");
             sb.AppendLine($"                Schema = {SourceString(module.Schema!)},");
-            var dependsOn = StreamDependencies(module.ModuleName, composition.Dependencies, withStream);
+            var dependsOn = StreamDependencies(module.ModuleName, composition.Order, withStream);
             if (dependsOn.Count > 0)
                 sb.AppendLine(
                     $"                DependsOn = new string[] {{ {string.Join(", ", dependsOn.Select(SourceString))} }},");
+            AppendNames(sb, "                ", "ReadSurface", composition.Reads.Surfaces, module.ModuleName);
             sb.AppendLine($"                Scopes = new {MigrationStreamScopeFqn}[]");
             sb.AppendLine("                {");
             var ns = module.Namespace.Length == 0 ? "null" : SourceString(module.Namespace);

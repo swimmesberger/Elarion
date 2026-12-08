@@ -37,6 +37,26 @@ minor releases may include breaking changes.
   [Unique constraints as declared errors](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#unique-constraints-as-declared-errors).
 - **`InsertOrGetAsync(row)`** (`Elarion.Sql`, ADR-0173). A keyed record whose key is not generated inserts the row
   unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
+- **Read surfaces and derived read dependencies** (`Elarion.Abstractions`, `Elarion`, `Elarion.Migrations`,
+  ADR-0171). A module publishes the relations of its schema other modules may read with `[ReadSurface("schema.name", …)]`
+  on its `[AppModule]` class or `[assembly: ReadSurface]` in its contract assembly; every other relation of its schema
+  is private. The build finds the schema-qualified names a module's SQL text names (string literals, `[SqlRecord]`
+  tables, `.sql` files) and makes a module that reads another module's relation depend on it: the read dependency
+  orders the modules and their migration streams, and is never one of the switches, since a switched-off module keeps
+  its tables. `MigrationStream.ReadSurface` carries the published relations; `ElarionComposedModule` gains `Reads`,
+  `OptionalReads` and `ReadSurface`, and the composition document `reads`, `optionalReads` and `readSurface`. Reads
+  are recorded in each assembly's manifest (`Elarion.Manifest.Reads.v1`, `Elarion.Manifest.ReadSurface.v1`,
+  `Elarion.Manifest.OptionalSource.v1`), so the host checks what a module's own build could not.
+- **Diagnostics for cross-module reads** (`Elarion`, ADR-0171): `ELMOD020` (a read of a private relation), `ELMOD021`
+  (a write of another module's relation), `ELMOD022` (a migration script naming an optional source), `ELMOD023` (an
+  invalid read surface), `ELMOD024` (a read of a module the application does not compose), `ELMOD025` (a private read
+  only the host could check) and `ELMOD026` (an invalid `[OptionalSource]`), all errors. `ELMOD009` now names read
+  cycles too. See [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics).
+- **Optional sources** (`Elarion.Abstractions`, `Elarion`, ADR-0171). `[OptionalSource("Module")]` on a handler makes
+  its reads of that module an optional dependency: the generated pipeline gets `OptionalSourceGateDecorator`, which
+  answers the not-found a closed feature answers while the application does not compose the module (it fails closed
+  without a composition description), at the feature gate's place inside authorization. A composed module that
+  configuration switches off still counts as composed: its tables stay, so the handler keeps reading them.
 - **Orphaned migration streams are reported, and `db drop-stream` drops one** (`Elarion.Migrations`,
   `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, `Elarion.Sql.Tenancy`). A history table that no stream of the plan
   keeps its history in, left by a module the application no longer composes, is listed by `db status` and

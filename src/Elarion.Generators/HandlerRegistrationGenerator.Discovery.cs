@@ -184,6 +184,7 @@ public sealed partial class HandlerRegistrationGenerator {
                                     (isEventConsumer || OperationDefaults.IsAnonymous(classSymbol));
 
         var hasFeatureGates = ParseFeatureGates(classDecl, classSymbol, responseType, compilation, diagnostics);
+        var hasOptionalSources = HasOptionalSources(classSymbol, responseType, compilation);
 
         var hasValidation = ParseValidation(
             classDecl, classSymbol, requestType, responseType, compilation, validationWalk, diagnostics);
@@ -312,7 +313,22 @@ public sealed partial class HandlerRegistrationGenerator {
             !isHost,
             transaction,
             exclusive,
-            errorUnion);
+            errorUnion,
+            hasOptionalSources);
+    }
+
+    private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";
+
+    // Whether the optional-source gate attaches (ADR-0171): the handler names a module with [OptionalSource]. Like the
+    // feature gate it answers not-found, so the response must be able to carry a failure; ModuleReadManifestGenerator
+    // reports a handler whose response cannot (ELMOD026), which fails the build, so the gate is never silently skipped.
+    private static bool HasOptionalSources(INamedTypeSymbol classSymbol, ITypeSymbol responseType, Compilation compilation) {
+        var named = classSymbol.GetAttributes().Any(static attribute =>
+            attribute.AttributeClass?.ToDisplayString() == OptionalSourceAttributeMetadataName &&
+            attribute.ConstructorArguments.Length > 0 &&
+            attribute.ConstructorArguments[0].Value is string module &&
+            module.Trim().Length > 0);
+        return named && ResponseSupportsFailure(responseType, compilation);
     }
 
     private const string NoTransactionAttributeMetadataName = "Elarion.Abstractions.Pipeline.NoTransactionAttribute";
