@@ -27,11 +27,10 @@
   </ItemGroup>
 
   <!-- The application's schema snapshot (ADR-0150), which db snapshot writes next to the host: the build checks the
-       module's records and statements against it. A NuGet consumer gets Elarion.Sql's targets from the package's
-       buildTransitive folder; a project reference does not. -->
+       module's records and statements against it. Elarion.Sql's targets, which read the property, are imported by
+       samples/Directory.Build.targets. -->
   <PropertyGroup>
     <ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../TimeTracking.Api/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
   </PropertyGroup>
-  <Import Project="..\..\..\src\Elarion.Sql\buildTransitive\Elarion.Sql.targets"/>
 
 </Project>

@@ -31,11 +31,10 @@
   <!-- A packaged module that reads another module's read surface points at the snapshot of the application that
        composes both (ADR-0171): the build then checks every statement over time_tracking.booked_hours against the view
        as TimeTracking's migrations leave it, and fails when TimeTracking changes the surface (ELSQL043); without a
-       snapshot it could check nothing (ELSQL045). A NuGet consumer gets Elarion.Sql's targets from the package's
-       buildTransitive folder; a project reference does not. -->
+       snapshot it could check nothing (ELSQL045). Elarion.Sql's targets, which read the property, are imported by
+       samples/Directory.Build.targets. -->
   <PropertyGroup>
     <ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../TimeTracking.Api/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
   </PropertyGroup>
-  <Import Project="..\..\..\src\Elarion.Sql\buildTransitive\Elarion.Sql.targets"/>
 
 </Project>
