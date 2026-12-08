@@ -9,6 +9,8 @@
     <ProjectReference Include="..\Elarion.Testing\Elarion.Testing.csproj"/>
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
     <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <!-- TenantStoreTestFixture (ADR-0166): the catalog and the tenant stores of a store per tenant. -->
+    <ProjectReference Include="..\Elarion.Sql.Tenancy\Elarion.Sql.Tenancy.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

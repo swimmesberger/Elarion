@@ -175,7 +175,8 @@ The framework's workers keep the stores that live in each tenant's store
   there too, is now in the catalog; actor snapshots in the catalog, settings change notification from a tenant's
   store and the in-memory bus's tenant are built by [spec 0037](0037-tenant-store-gaps.md).)
 - A test fixture for a store per tenant, per-tenant database commands, and stores on more than one server; listed in
-  ADR-0160. (The per-tenant database commands are built by [spec 0037](0037-tenant-store-gaps.md).)
+  ADR-0160. (The test fixture and the per-tenant database commands are built by [spec 0037](0037-tenant-store-gaps.md);
+  stores on more than one server stay out of scope.)
 
 ## Decisions
 

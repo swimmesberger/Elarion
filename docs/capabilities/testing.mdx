@@ -138,6 +138,42 @@ protected override TestDatabaseResetOptions ResetOptions { get; } = new() {
 
 A kept table that references an emptied one fails the reset with the database's error, instead of losing its rows.
 
+## A store per tenant
+
+An application with a [store per tenant](/docs/capabilities/tenant-stores) derives its fixture from
+`TenantStoreTestFixture` and names the tenants every test starts with. The leased database is the tenant catalog; the
+tenants' stores live beside it, a database `{catalog}_{tenant}` on the PostgreSQL test server or files in
+`database.TenantDirectory` on SQLite, and go with it when it is dropped:
+
+```csharp
+public sealed class WorkspacesHost() : TenantStoreTestFixture(SqliteTestServer.Default, "acme", "globex"), IAsyncLifetime {
+    private WebApplicationFactory<Program>? _factory;
+
+    protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
+            .UseSetting("ConnectionStrings:Catalog", database.ConnectionString)
+            .UseSetting("Tenants:Directory", database.TenantDirectory));
+        return ValueTask.FromResult(_factory.Services);
+    }
+}
+
+[Fact]
+public async Task IssuesAnInvoice() {
+    await using var scope = await host.BeginScopeAsync("acme", Users.Admin);
+    (await scope.SendAsync(new IssueInvoice.Command(100))).IsSuccess.Should().BeTrue();
+}   // rolled back in acme's store
+```
+
+The host registers its store per tenant over the leased database (`AddElarionPostgreSqlTenantStores` with
+`database.ConnectionString`, or `AddElarionSqliteTenantStores` with it and `database.TenantDirectory`). After the plan
+ran, the fixture provisions the declared tenants. `BeginScopeAsync(tenantId, user)` opens a test scope inside one
+tenant, whose writes roll back; `RunInScopeAsync(tenantId, work, user)` commits.
+
+A reset returns the catalog to the declared tenants. It drops and forgets every tenant a test provisioned, so its id
+can be provisioned again; activates a declared tenant a test suspended; empties the catalog but for its tenants; and
+empties each declared tenant's store and writes its required data again. A database from the pool comes back the same
+way.
+
 ## Databases, servers and parallel tests
 
 Each fixture leases a database from its server, keyed by a pool name: the fixture type's name by default. xUnit

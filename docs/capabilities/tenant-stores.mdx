@@ -284,11 +284,16 @@ open: a hundred tenants on three nodes are three hundred connections. To hold fe
 `OutboxOptions.PollingInterval`, run the worker on a few nodes only (`OutboxOptions.RunDeliveryWorker = false` on the
 others, which still publish), or put the pooler in front.
 
-## What is not built yet
+## Tests
 
-- Every tenant's database is on the catalog's server.
-- The [test fixture](/docs/capabilities/testing) leases one database; a test of a tenant-aware host provisions its
-  tenants itself.
+`TenantStoreTestFixture` in `Elarion.Testing.Sql` leases a catalog per parallel test worker and keeps the declared
+tenants' stores beside it, each emptied between tests that commit; see
+[A store per tenant](/docs/capabilities/testing#a-store-per-tenant) on the testing page.
+
+## Out of scope
+
+Every tenant's database is on the catalog's server, and a location is a database name. Spreading tenants over several
+servers is beyond the scale tier of one PostgreSQL server; ADR-0166 says what an application that outgrows it does.
 
 ## Related
 

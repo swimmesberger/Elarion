@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Migrations;
 using Microsoft.Extensions.DependencyInjection;
@@ -117,7 +118,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
             _services = await StartHostAsync(_lease.Database, CancellationToken.None);
             _hostStarted = true;
             await _lease.Database.MigrateAsync(_services);
-            if (_lease.Reused) await _lease.Database.ResetAsync(_services, ResetOptions);
+            await PrepareDatabaseAsync(_lease.Reused, CancellationToken.None);
             _statements = SqlStatementLog.Start(_lease.Database);
         }
         catch {
@@ -150,7 +151,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     /// </summary>
     /// <param name="cancellationToken">Cancels the reset.</param>
     public async Task ResetAsync(CancellationToken cancellationToken = default) {
-        await Database.ResetAsync(Services, ResetOptions, cancellationToken);
+        await ResetDatabaseAsync(cancellationToken);
         Statements.Clear();
         // The test that asked for a reset commits from here on; the next test scope starts from a reset of its own.
         _committed = true;
@@ -164,15 +165,21 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     /// <param name="user">The caller, with the claims and roles the handlers' permissions ask for.</param>
     /// <param name="cancellationToken">Cancels the reset and the beginning of the transaction.</param>
     /// <exception cref="InvalidOperationException">The host's unit of work cannot roll back (no SQL session registered).</exception>
-    public async ValueTask<ElarionTestScope> BeginScopeAsync(ClaimsPrincipal? user = null,
+    public ValueTask<ElarionTestScope> BeginScopeAsync(ClaimsPrincipal? user = null,
         CancellationToken cancellationToken = default) {
+        return BeginScopeInAsync(user, null, cancellationToken);
+    }
+
+    /// <summary>A test scope, inside <paramref name="tenantId"/> when one is given (<see cref="TenantStoreTestFixture"/>).</summary>
+    private protected async ValueTask<ElarionTestScope> BeginScopeInAsync(ClaimsPrincipal? user, string? tenantId,
+        CancellationToken cancellationToken) {
         if (_committed) {
-            await Database.ResetAsync(Services, ResetOptions, cancellationToken);
+            await ResetDatabaseAsync(cancellationToken);
             _committed = false;
         }
 
         Statements.Clear();
-        var scope = CreateScope(user);
+        var scope = CreateScope(user, tenantId);
         try {
             var unitOfWork = scope.ServiceProvider.GetService<IUnitOfWork>();
             if (unitOfWork is not { SupportsRollback: true })
@@ -195,20 +202,27 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     /// <param name="work">What to run with the scope's services.</param>
     /// <param name="user">The caller the scope's handlers see; anonymous without one.</param>
     /// <param name="cancellationToken">Passed to <paramref name="work"/>.</param>
-    public async Task RunInScopeAsync(Func<IServiceProvider, CancellationToken, Task> work, ClaimsPrincipal? user = null,
+    public Task RunInScopeAsync(Func<IServiceProvider, CancellationToken, Task> work, ClaimsPrincipal? user = null,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(work);
-        _committed = true;
-        await using var scope = CreateScope(user);
-        await work(scope.ServiceProvider, cancellationToken);
+        return RunInScopeInAsync<bool>(async (services, token) => {
+            await work(services, token);
+            return true;
+        }, user, null, cancellationToken);
     }
 
     /// <inheritdoc cref="RunInScopeAsync(Func{IServiceProvider, CancellationToken, Task}, ClaimsPrincipal, CancellationToken)"/>
-    public async Task<T> RunInScopeAsync<T>(Func<IServiceProvider, CancellationToken, Task<T>> work,
+    public Task<T> RunInScopeAsync<T>(Func<IServiceProvider, CancellationToken, Task<T>> work,
         ClaimsPrincipal? user = null, CancellationToken cancellationToken = default) {
+        return RunInScopeInAsync(work, user, null, cancellationToken);
+    }
+
+    /// <summary>Runs work in a scope that commits, inside <paramref name="tenantId"/> when one is given.</summary>
+    private protected async Task<T> RunInScopeInAsync<T>(Func<IServiceProvider, CancellationToken, Task<T>> work,
+        ClaimsPrincipal? user, string? tenantId, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(work);
         _committed = true;
-        await using var scope = CreateScope(user);
+        await using var scope = CreateScope(user, tenantId);
         return await work(scope.ServiceProvider, cancellationToken);
     }
 
@@ -236,10 +250,37 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
         }
     }
 
-    private AsyncServiceScope CreateScope(ClaimsPrincipal? user) {
+    /// <summary>
+    /// Brings the database to the clean state after <see cref="InitializeAsync"/> migrated it: a database an earlier
+    /// fixture used is reset, a new one is left as the plan made it.
+    /// </summary>
+    /// <param name="reused">Whether an earlier fixture used the database.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    private protected virtual Task PrepareDatabaseAsync(bool reused, CancellationToken cancellationToken) {
+        return reused ? ResetDatabaseAsync(cancellationToken) : Task.CompletedTask;
+    }
+
+    /// <summary>The clean state of a test whose code commits: <see cref="ElarionTestDatabase.ResetAsync"/> by default.</summary>
+    /// <param name="cancellationToken">Cancels the reset.</param>
+    private protected virtual Task ResetDatabaseAsync(CancellationToken cancellationToken) {
+        return Database.ResetAsync(Services, ResetOptions, cancellationToken);
+    }
+
+    private AsyncServiceScope CreateScope(ClaimsPrincipal? user, string? tenantId) {
         var context = new DispatchScopeContext();
         if (user is not null) context.Set(user);
-        return Services.CreateDispatchScope(context);
+        var scope = Services.CreateDispatchScope(context);
+        if (tenantId is null) return scope;
+
+        try {
+            // The scope ends inside its tenant; the handle is not restored before the scope is disposed.
+            _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(tenantId);
+            return scope;
+        }
+        catch {
+            scope.Dispose();
+            throw;
+        }
     }
 
     private InvalidOperationException NotReady() {

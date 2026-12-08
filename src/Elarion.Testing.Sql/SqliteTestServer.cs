@@ -48,6 +48,8 @@ public sealed class SqliteTestServer : TestDatabaseServer {
             if (File.Exists(file))
                 File.Delete(file);
 
+        // The tenants' files of a host with a store per tenant go with their catalog (ADR-0166).
+        if (Directory.Exists(database.TenantDirectory)) Directory.Delete(database.TenantDirectory, true);
         return ValueTask.CompletedTask;
     }
 
@@ -70,6 +72,8 @@ public sealed class SqliteTestServer : TestDatabaseServer {
             Path = path;
             // Built without Microsoft.Data.Sqlite: the keywords are its own, and the builder quotes the path.
             ConnectionString = new DbConnectionStringBuilder { ["Data Source"] = path, ["Pooling"] = "False" }.ConnectionString;
+            TenantDirectory = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!,
+                System.IO.Path.GetFileNameWithoutExtension(path) + "_tenants");
         }
 
         public string Path { get; }
@@ -78,15 +82,21 @@ public sealed class SqliteTestServer : TestDatabaseServer {
 
         public override string ConnectionString { get; }
 
+        public override string TenantDirectory { get; }
+
         protected internal override bool IsConnectionTo(DbConnection connection) {
             var source = connection.DataSource;
             if (string.IsNullOrEmpty(source)) return false;
 
             // An open SQLite connection names its file with the links in its path resolved (macOS's /var is
             // /private/var), so the file and its folder, which is the server's own, are compared and not the whole path.
+            // A tenant's file in the tenant folder is this database's too.
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            return string.Equals(Tail(source), Tail(Path), comparison);
+            return string.Equals(Tail(source), Tail(Path), comparison)
+                   || string.Equals(Tail(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(source))!),
+                       Tail(TenantDirectory), comparison);
 
+            // A path's last two parts: a file and its folder, or a folder and the server's.
             static string Tail(string path) {
                 var full = System.IO.Path.GetFullPath(path);
                 return System.IO.Path.Combine(System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(full)) ?? "",

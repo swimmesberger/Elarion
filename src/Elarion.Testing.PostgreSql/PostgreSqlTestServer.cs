@@ -73,8 +73,22 @@ public sealed class PostgreSqlTestServer : TestDatabaseServer {
         // A container's databases go with the container.
         if (_container is not null || !_server.IsValueCreated || !_server.Value.IsCompletedSuccessfully) return;
 
-        await ExecuteAsync(_server.Value.Result, $"DROP DATABASE IF EXISTS \"{database.Name}\" WITH (FORCE)",
-            CancellationToken.None);
+        var server = _server.Value.Result;
+        await ExecuteAsync(server, $"DROP DATABASE IF EXISTS \"{database.Name}\" WITH (FORCE)", CancellationToken.None);
+        // The tenants' databases of a host with a store per tenant go with their catalog (ADR-0166).
+        foreach (var tenant in await TenantDatabasesAsync(server, database.Name))
+            await ExecuteAsync(server, $"DROP DATABASE IF EXISTS \"{tenant}\" WITH (FORCE)", CancellationToken.None);
+    }
+
+    private static async Task<List<string>> TenantDatabasesAsync(string connectionString, string catalog) {
+        await using var session = await UnpooledNpgsqlSession.OpenAsync(connectionString, CancellationToken.None);
+        await using var command = new NpgsqlCommand(
+            "SELECT datname FROM pg_database WHERE starts_with(datname, @prefix)", session.Connection);
+        command.Parameters.AddWithValue("prefix", catalog + "_");
+        await using var reader = await command.ExecuteReaderAsync(CancellationToken.None);
+        var names = new List<string>();
+        while (await reader.ReadAsync(CancellationToken.None)) names.Add(reader.GetString(0));
+        return names;
     }
 
     /// <inheritdoc />
@@ -139,8 +153,11 @@ public sealed class PostgreSqlTestServer : TestDatabaseServer {
 
         public override string ConnectionString => connectionString;
 
+        // A tenant's database of a store per tenant, {name}_{tenant}, is this database's too.
         protected override bool IsConnectionTo(DbConnection connection) {
-            return connection is NpgsqlConnection && string.Equals(connection.Database, name, StringComparison.Ordinal);
+            return connection is NpgsqlConnection
+                   && (string.Equals(connection.Database, name, StringComparison.Ordinal)
+                       || connection.Database.StartsWith(name + "_", StringComparison.Ordinal));
         }
     }
 }

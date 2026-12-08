@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A test fixture for a store per tenant** (`Elarion.Testing.Sql`, `Elarion.Testing.PostgreSql`, ADR-0166, spec
+  0037). `TenantStoreTestFixture` leases the tenant catalog per parallel test worker, provisions the tenants it
+  declares, and keeps their stores beside the catalog: a database `{catalog}_{tenant}` on the PostgreSQL test server,
+  files in the new `ElarionTestDatabase.TenantDirectory` on SQLite, dropped with the catalog. `BeginScopeAsync(tenantId,
+  user)` rolls back inside one tenant and `RunInScopeAsync(tenantId, …)` commits. A reset drops and forgets the tenants
+  a test provisioned, activates a declared tenant a test suspended, and empties each declared tenant's store and writes
+  its required data again. `Elarion.Testing.Sql` now depends on `Elarion.Sql.Tenancy`. See
+  [A store per tenant](https://elarion.wimmesberger.dev/docs/capabilities/testing#a-store-per-tenant).
 - **Database commands per tenant** (`Elarion.Migrations`, `Elarion.Sql.Tenancy`, ADR-0166, spec 0037). On a store per
   tenant, `db migrate`, `db status`, `db seed` and `db reset` take `--tenant <id>`, `--all-tenants` or `--catalog`.
   Without one, `db migrate` and `db status` act on the catalog and then every active tenant's store, each under a

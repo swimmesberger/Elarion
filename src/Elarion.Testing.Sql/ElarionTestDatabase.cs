@@ -25,6 +25,13 @@ public abstract class ElarionTestDatabase {
     public abstract string ConnectionString { get; }
 
     /// <summary>
+    /// Where a host with a store per tenant on SQLite keeps its tenants' files when this database is its catalog
+    /// (ADR-0166): a folder beside the file, deleted with it. <see langword="null"/> on PostgreSQL, where each tenant's
+    /// store is a database <c>{Name}_{tenant}</c> on the same server, dropped with this one.
+    /// </summary>
+    public virtual string? TenantDirectory => null;
+
+    /// <summary>
     /// Whether <paramref name="connection"/>, open or not, connects to this database. Decides which statements the
     /// <see cref="SqlStatementLog"/> counts, and guards <see cref="ResetAsync"/>.
     /// </summary>
@@ -103,7 +110,8 @@ public abstract class ElarionTestDatabase {
 
     /// <summary>
     /// Refuses a host whose SQL session connects to another database than this one: a reset there would empty the
-    /// wrong tables.
+    /// wrong tables. Under a store per tenant the host's configured database is the tenant catalog, which is the one
+    /// compared.
     /// </summary>
     /// <param name="services">The host's root service provider.</param>
     /// <param name="cancellationToken">Cancels the check.</param>
@@ -112,10 +120,12 @@ public abstract class ElarionTestDatabase {
         ArgumentNullException.ThrowIfNull(services);
         cancellationToken.ThrowIfCancellationRequested();
         await using var scope = services.CreateAsyncScope();
-        var database = scope.ServiceProvider.GetService<ISqlDatabase>()
-                       ?? throw new InvalidOperationException(
-                           "The host registers no SQL database; call AddElarionPostgreSql or AddElarionSqlite.");
-        await using var connection = database.GetDataSource().CreateConnection();
+        // The catalog is the configured database on every host; a scope without a tenant reaches no tenant's store.
+        var dataSource = scope.ServiceProvider.GetService<ISqlCatalogDatabase>()?.GetDataSource()
+                         ?? scope.ServiceProvider.GetService<ISqlDatabase>()?.GetDataSource()
+                         ?? throw new InvalidOperationException(
+                             "The host registers no SQL database; call AddElarionPostgreSql or AddElarionSqlite.");
+        await using var connection = dataSource.CreateConnection();
         if (!IsConnectionTo(connection))
             throw new InvalidOperationException(
                 $"The host's SQL session connects to '{Describe(connection)}', not to the test database '{Name}'. Give the host "
