@@ -42,6 +42,9 @@
  ELSQL040 | Elarion.Sql | Error    | A result column can be NULL and the record's property cannot
  ELSQL041 | Elarion.Sql | Warning  | A fixed-text statement is not described in the schema snapshot
  ELSQL042 | Elarion.Sql | Warning  | SqlStatement.Verbatim or a hand-made SqlColumn<TRecord> gets text that is not a compile-time constant
+ ELSQL043 | Elarion.Sql | Error    | A statement reads another module's read surface and the schema snapshot does not describe it
+ ELSQL044 | Elarion.Sql | Error    | A record maps another module's read surface and has no readable schema snapshot
+ ELSQL045 | Elarion.Sql | Warning  | The project reads another module's read surface without a schema snapshot
  ELSQL060 | Elarion.Sql | Error    | [SqlUnique] names no constraint, a type that is not a declared error, a constraint or error twice, more than six, or an error the row cannot build
  ELSQL061 | Elarion.Sql | Warning  | A constraint [SqlUnique] maps is not in the schema snapshot for the record's table
  ELSQL062 | Elarion.Sql | Error    | A constraint [SqlUnique] maps belongs to another table in the schema snapshot

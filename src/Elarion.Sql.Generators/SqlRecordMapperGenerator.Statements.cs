@@ -104,22 +104,37 @@ public sealed partial class SqlRecordMapperGenerator {
     /// paging call runs it inside (empty for any other call).
     /// </summary>
     private sealed record StatementSiteModel(
-        EquatableArray<StatementPart> Parts, string? RecordFqn, string Prefix, string Suffix, LocationInfo Location);
+        EquatableArray<StatementPart> Parts, string? RecordFqn, string Prefix, string Suffix, LocationInfo Location) {
+        // The namespace of the type the call is in: the module that reads (ADR-0171).
+        public string ReaderNamespace { get; init; } = "";
+    }
 
-    /// <summary>What the snapshot says about statements: whether to register them, whether to check them, and how.</summary>
-    private sealed record StatementsInput(bool EmitCatalog, bool Check, EquatableArray<StatementDescriptionModel> Descriptions);
+    /// <summary>
+    /// What the snapshot says about statements: whether to register them, whether to check them, and how; whether a read
+    /// of another module's read surface must be described (ADR-0171), and whether the snapshot cannot be read.
+    /// </summary>
+    private sealed record StatementsInput(bool EmitCatalog, bool Check, EquatableArray<StatementDescriptionModel> Descriptions) {
+        public bool Required { get; init; }
+
+        public bool Unreadable { get; init; }
+    }
 
     private sealed record StatementDescriptionModel(
         string Text, EquatableArray<ResultColumnModel> Columns, string? ErrorCode, string? ErrorMessage);
 
     private sealed record ResultColumnModel(string Name, string Type, bool? Nullable, string? Table, string? Column);
 
-    /// <summary>A statement's text, or null when it is not fixed after all, and what its check found.</summary>
-    private sealed record ResolvedStatement(string? Text, EquatableArray<DiagnosticInfo> Diagnostics);
+    /// <summary>
+    /// A statement's text, or null when it is not fixed after all, what its check found, and the relation of another
+    /// module's read surface it reads.
+    /// </summary>
+    private sealed record ResolvedStatement(string? Text, EquatableArray<DiagnosticInfo> Diagnostics) {
+        public SurfaceRelation? ReadSurface { get; init; }
+    }
 
     private static void InitializeStatements(IncrementalGeneratorInitializationContext context,
         IncrementalValuesProvider<SqlRecordModel?> completed, IncrementalValueProvider<SchemaInput> schema,
-        IncrementalValueProvider<StatementsInput> described) {
+        IncrementalValueProvider<StatementsInput> described, IncrementalValueProvider<ReadSurfaceInput> surfaces) {
         var sites = context.SyntaxProvider
             .CreateSyntaxProvider(
                 static (node, _) => IsStatementCall(node),
@@ -132,13 +147,29 @@ public sealed partial class SqlRecordMapperGenerator {
                 .OrderBy(static model => model.TypeFqn, StringComparer.Ordinal).ToImmutableArray().ToEquatableArray())
             .WithTrackingName("SqlStatementRecords");
 
-        var resolved = sites.Combine(records).Combine(described.Combine(schema))
-            .Select(static (pair, _) => Resolve(pair.Left.Left!, pair.Left.Right, pair.Right.Left, pair.Right.Right))
+        var resolved = sites.Combine(records).Combine(described.Combine(schema)).Combine(surfaces)
+            .Select(static (pair, _) =>
+                Resolve(pair.Left.Left.Left!, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right))
             .WithTrackingName("SqlStatementsChecked");
 
         context.RegisterSourceOutput(resolved, static (spc, statement) => {
             foreach (var diagnostic in statement.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
         });
+
+        // A project without a snapshot that reads another module's read surface, said once (ELSQL045).
+        var surfaceReads = completed.Collect()
+            .Select(static (models, _) => models
+                .Where(static model => model is { Emit: true, FromSchema: false, ReadSurface: not null })
+                .Select(static model => model!.ReadSurface!.Relation))
+            .Combine(resolved.Collect()
+                .Select(static (statements, _) => statements.Where(static s => s.ReadSurface is not null)
+                    .Select(static s => s.ReadSurface!.Relation)))
+            .Select(static (pair, _) => pair.Left.Concat(pair.Right).Distinct(StringComparer.Ordinal)
+                .OrderBy(static relation => relation, StringComparer.Ordinal).ToImmutableArray().ToEquatableArray())
+            .Combine(schema.Select(static (input, _) => input.Present))
+            .WithTrackingName("SqlReadSurfaceReads");
+        context.RegisterSourceOutput(surfaceReads,
+            static (spc, pair) => ReportSurfaceReadsWithoutSnapshot(spc, pair.Left, pair.Right));
 
         var catalog = resolved.Collect()
             .Select(static (statements, _) => statements.Select(static s => s.Text).OfType<string>()
@@ -217,7 +248,12 @@ public sealed partial class SqlRecordMapperGenerator {
                 _ => ("", "")
             };
             return new StatementSiteModel(parts.ToImmutableArray().ToEquatableArray(), RecordOf(invocation, method, model),
-                prefix, suffix, LocationInfo.From(argument.Expression.GetLocation()));
+                prefix, suffix, LocationInfo.From(argument.Expression.GetLocation())) {
+                ReaderNamespace = model.GetEnclosingSymbol(invocation.SpanStart, cancellationToken)?.ContainingNamespace
+                    is { IsGlobalNamespace: false } ns
+                    ? ns.ToDisplayString()
+                    : ""
+            };
         }
 
         return null;
@@ -458,7 +494,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
     /// <summary>The statement's text with every record part resolved, and its check against its description.</summary>
     private static ResolvedStatement Resolve(StatementSiteModel site, EquatableArray<SqlRecordModel> records,
-        StatementsInput described, SchemaInput schema) {
+        StatementsInput described, SchemaInput schema, ReadSurfaceInput surfaces) {
         var builder = new StringBuilder(site.Prefix);
         var parameter = 0;
         foreach (var part in site.Parts)
@@ -493,12 +529,24 @@ public sealed partial class SqlRecordMapperGenerator {
             }
 
         var text = builder.Append(site.Suffix).ToString();
-        if (!described.Check || schema.Schema is not { } snapshot)
-            return new ResolvedStatement(text, EquatableArray<DiagnosticInfo>.Empty);
+        // A read of another module's read surface the snapshot does not describe fails the build (ADR-0171), where any
+        // other statement warns; a stale snapshot, SQLite's or none switches the check off as for every statement.
+        var surface = surfaces.ForeignSurfaceIn(site.ReaderNamespace, text);
+        var strict = surface is not null && surfaces.Strict && described.Required;
+        if (!described.Check || schema.Schema is not { } snapshot) {
+            var reason = described.Unreadable ? "the schema snapshot cannot be read" : "the schema snapshot describes no statement";
+            return new ResolvedStatement(text, strict
+                ? ImmutableArray.Create(DiagnosticInfo.Create(SurfaceStatementNotChecked, site.Location, surface!.Relation,
+                    surface.Owner, reason)).ToEquatableArray()
+                : EquatableArray<DiagnosticInfo>.Empty) { ReadSurface = surface };
+        }
 
         var description = described.Descriptions.FirstOrDefault(d => d.Text == text);
         if (description is null)
-            return new ResolvedStatement(text, ImmutableArray.Create(DiagnosticInfo.Create(StatementNotDescribed, site.Location)).ToEquatableArray());
+            return new ResolvedStatement(text, ImmutableArray.Create(strict
+                ? DiagnosticInfo.Create(SurfaceStatementNotChecked, site.Location, surface!.Relation, surface.Owner,
+                    "the schema snapshot does not describe it")
+                : DiagnosticInfo.Create(StatementNotDescribed, site.Location)).ToEquatableArray()) { ReadSurface = surface };
 
         var diagnostics = new List<DiagnosticInfo>();
         if (description.ErrorCode is not null) {
@@ -508,7 +556,7 @@ public sealed partial class SqlRecordMapperGenerator {
             CheckResult(read, description, snapshot, site.Location, diagnostics);
         }
 
-        return new ResolvedStatement(text, diagnostics.ToImmutableArray().ToEquatableArray());
+        return new ResolvedStatement(text, diagnostics.ToImmutableArray().ToEquatableArray()) { ReadSurface = surface };
     }
 
     /// <summary>Every column the record maps against the statement's result: present, of a type it holds, and not NULL when the property cannot be.</summary>

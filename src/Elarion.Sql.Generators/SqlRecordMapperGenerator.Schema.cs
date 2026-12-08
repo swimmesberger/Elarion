@@ -105,7 +105,11 @@ public sealed partial class SqlRecordMapperGenerator {
 
     private static readonly Regex MigrationScriptName = new(@"^(?:[VB][0-9][0-9._]*|R)__.+\.sql$", RegexOptions.CultureInvariant);
 
-    private sealed record SchemaInput(SchemaModel? Schema, EquatableArray<DiagnosticInfo> Diagnostics);
+    private sealed record SchemaInput(SchemaModel? Schema, EquatableArray<DiagnosticInfo> Diagnostics) {
+        // Whether the project holds a snapshot file at all, readable or not: a read of another module's read surface then
+        // needs the snapshot to check it (ADR-0171).
+        public bool Present { get; init; }
+    }
 
     private sealed record SchemaModel(
         string Provider,
@@ -199,7 +203,14 @@ public sealed partial class SqlRecordMapperGenerator {
         var emit = files.Length > 0 && schema.Schema is not { Provider: "sqlite" };
         var check = schema.Schema is { IsPostgreSql: true, Stale: false } && document is not null
                                                                        && document.ContainsKey("statements");
-        return new SnapshotInput(schema, new StatementsInput(emit, check, check ? ReadStatements(document!) : EquatableArray<StatementDescriptionModel>.Empty));
+        // A statement that reads another module's read surface must be described by a snapshot that can describe it: an
+        // unreadable one, or a current PostgreSQL one; a stale one waits for 'db snapshot', which needs the build.
+        var required = files.Length > 0 && schema.Schema is null or { IsPostgreSql: true, Stale: false };
+        return new SnapshotInput(schema with { Present = files.Length > 0 },
+            new StatementsInput(emit, check, check ? ReadStatements(document!) : EquatableArray<StatementDescriptionModel>.Empty) {
+                Required = required,
+                Unreadable = files.Length > 0 && schema.Schema is null
+            });
     }
 
     private static SchemaInput ReadSchema(
@@ -315,11 +326,22 @@ public sealed partial class SqlRecordMapperGenerator {
     /// A record with the schema applied: the properties of a record from the schema written, its key, generated
     /// columns and version taken from the table, and every declared column checked against it.
     /// </summary>
-    private static SqlRecordModel Complete(SqlRecordModel model, SchemaInput input, SqlProviderKind provider) {
+    private static SqlRecordModel Complete(SqlRecordModel model, SchemaInput input, SqlProviderKind provider, bool strict) {
         if (!model.Emit) return model;
 
         var schema = input.Schema;
-        if (schema is null && !model.FromSchema) return model;
+        // A record over another module's read surface is checked or fails (ADR-0171): an unreadable snapshot, or none for
+        // a record from the schema, is ELSQL044. A stale snapshot stays a warning, and a project without a snapshot whose
+        // records name their own columns gets ELSQL045 once.
+        var notChecked = strict && model.ReadSurface is { } surface && schema is null && (input.Present || model.FromSchema)
+            ? DiagnosticInfo.Create(SurfaceRecordNotChecked, model.Location, model.TypeFqn, surface.Relation, surface.Owner,
+                input.Present
+                    ? "the schema snapshot cannot be read"
+                    : "the project has no schema snapshot (" + SnapshotFileName + "); write the application's with 'dotnet run "
+                      + "-p:ElarionSqlSnapshotBuild=true -- db snapshot', and point ElarionSqlSchemaSnapshot at it from a library")
+            : null;
+        if (schema is null && !model.FromSchema)
+            return notChecked is null ? model : model with { Diagnostics = model.Diagnostics.Append(notChecked).ToEquatableArray() };
 
         var diagnostics = model.Diagnostics.ToList();
         var table = schema?.FindTable(model.TableName);
@@ -334,9 +356,10 @@ public sealed partial class SqlRecordMapperGenerator {
             }
 
             // No snapshot, an unreadable one, or one older than the script that creates the table: a warning, and the
-            // record keeps the properties it declares, so that the build that 'db snapshot' needs succeeds.
+            // record keeps the properties it declares, so that the build that 'db snapshot' needs succeeds. Over another
+            // module's read surface, no readable snapshot is ELSQL044 instead.
             if (schema is null || table is null) {
-                diagnostics.Add(DiagnosticInfo.Create(RecordFromSchemaWaiting, model.Location, model.TypeFqn,
+                diagnostics.Add(notChecked ?? DiagnosticInfo.Create(RecordFromSchemaWaiting, model.Location, model.TypeFqn,
                     schema is null
                         ? "the project has no readable schema snapshot (" + SnapshotFileName + ")"
                         : "the schema snapshot, older than the scripts, has no table '" + model.TableName + "'"));

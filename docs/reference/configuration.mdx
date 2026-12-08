@@ -147,16 +147,17 @@ See [Schema generation](/docs/capabilities/transports/schema-generation).
 
 ## SQL schema snapshot (MSBuild)
 
-Property read by the `Elarion.Sql` build file (`buildTransitive`), which hands the
+Properties read by the `Elarion.Sql` build file (`buildTransitive`), which hands the
 [schema snapshot](/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build) and the embedded `.sql` migration
 scripts to the SQL generator:
 
 | Property | Default | Purpose |
 | --- | --- | --- |
 | `ElarionSqlSchemaSnapshot` | `$(MSBuildProjectDirectory)/elarion-sql-schema.json` | The snapshot file. A project without it is not checked. A library of records whose application holds the snapshot points at that file; the file name must stay `elarion-sql-schema.json`. |
+| `ElarionSqlSnapshotBuild` | `false` | `true` for the build `db snapshot` runs on (`dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`): a read of another module's read surface the snapshot cannot check yet is the warning `ELSQL041` or `ELSQL030` instead of the error `ELSQL043` or `ELSQL044`, so that the build that clears the error succeeds. |
 
-The build file also adds `ELSQL027`, `ELSQL028`, `ELSQL030` and `ELSQL041` to `WarningsNotAsErrors`: they must not
-fail the build that `db snapshot` needs. `ELSQL061` (a mapped unique constraint the snapshot does not record yet) is
+The build file also adds `ELSQL027`, `ELSQL028`, `ELSQL030`, `ELSQL041` and `ELSQL045` to `WarningsNotAsErrors`: they
+must not fail the build that `db snapshot` needs. `ELSQL061` (a mapped unique constraint the snapshot does not record yet) is
 added for the same reason. The database commands take no configuration of their own; they use the
 application's registrations and its content root ([Commands](/docs/reference/commands)).
 

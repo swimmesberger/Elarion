@@ -218,10 +218,18 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             .Select(static (input, _) => input.Statements)
             .WithTrackingName("SqlDescribedStatements");
 
+        // The read surfaces of other modules (ADR-0171): a read of one the drift check cannot see is an error.
+        var surfaces = CollectReadSurfaces(context);
+
         // Each record with the schema applied: a record from the schema gets its properties, every record its check.
-        var completed = records.Combine(schema).Combine(provider)
-            .Select(static (pair, _) =>
-                (SqlRecordModel?)CompleteArchive(Complete(pair.Left.Left!, pair.Left.Right, pair.Right), pair.Left.Right))
+        var completed = records.Combine(schema).Combine(provider).Combine(surfaces)
+            .Select(static (pair, _) => {
+                var (((model, input), sqlProvider), surface) = pair;
+                var record = model! with {
+                    ReadSurface = surface.ForeignSurface(model!.Namespace, SqlRelationScanner.ParseRelation(model.TableName))
+                };
+                return (SqlRecordModel?)CompleteArchive(Complete(record, input, sqlProvider, surface.Strict), input);
+            })
             .WithTrackingName("SqlRecordsChecked");
 
         context.RegisterSourceOutput(completed.Combine(provider), static (spc, pair) => {
@@ -270,7 +278,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         // The fixed-text statements (ADR-0159): each checked against its description in the snapshot, and all of them
         // registered for 'db snapshot' to describe.
-        InitializeStatements(context, completed, schema, described);
+        InitializeStatements(context, completed, schema, described, surfaces);
 
         var registration = completed.Collect().WithTrackingName("SqlMapperRegistration");
         var assemblyName =
@@ -455,6 +463,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         // The unique constraints [SqlUnique] maps to declared errors (ADR-0173), in the order of the result's cases.
         public EquatableArray<UniqueMappingModel> UniqueMappings { get; init; } =
             EquatableArray<UniqueMappingModel>.Empty;
+
+        // The relation the record maps when it is on another module's read surface (ADR-0171), and that module.
+        public SurfaceRelation? ReadSurface { get; init; }
     }
 
     private static string TypeKeyword(INamedTypeSymbol type) {

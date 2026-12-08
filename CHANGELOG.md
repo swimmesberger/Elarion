@@ -52,6 +52,16 @@ minor releases may include breaking changes.
   invalid read surface), `ELMOD024` (a read of a module the application does not compose), `ELMOD025` (a private read
   only the host could check) and `ELMOD026` (an invalid `[OptionalSource]`), all errors. `ELMOD009` now names read
   cycles too. See [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics).
+- **The drift check does not switch off for a read of another module's read surface** (`Elarion.Sql`, ADR-0171). A
+  record or a fixed-text statement over a relation another module publishes is checked against the schema snapshot
+  like any other, so a change of the view breaks its reader's build (`ELSQL021`–`ELSQL023`, `ELSQL037`–`ELSQL039`).
+  Where the check would switch off it is now an error: `ELSQL043` for such a statement that a current or unreadable
+  snapshot does not describe (any other stays the warning `ELSQL041`), `ELSQL044` for such a record without a readable
+  snapshot, or a record from the schema without any (any other stays `ELSQL028` or `ELSQL030`). A stale snapshot
+  stays the warning `ELSQL027`. A project without a snapshot that reads another module's surface gets the warning
+  `ELSQL045` once. The build `db snapshot` runs on sets the new MSBuild property `ElarionSqlSnapshotBuild=true`
+  (`dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`), which turns the two errors back into the warnings.
+  The nullability of a view's columns is still not checked: PostgreSQL keeps no NOT NULL for them.
 - **Optional sources** (`Elarion.Abstractions`, `Elarion`, ADR-0171). `[OptionalSource("Module")]` on a handler makes
   its reads of that module an optional dependency: the generated pipeline gets `OptionalSourceGateDecorator`, which
   answers the not-found a closed feature answers while the application does not compose the module (it fails closed

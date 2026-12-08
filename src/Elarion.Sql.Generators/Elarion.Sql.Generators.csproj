@@ -28,6 +28,9 @@
     <Compile Include="..\Elarion.Generators\SourceModels.cs" Link="SourceModels.cs"/>
     <Compile Include="..\Elarion.Generators\ElarionGeneratorConventions.cs" Link="ElarionGeneratorConventions.cs"/>
     <Compile Include="..\Elarion.Generators\SourceLiterals.cs" Link="SourceLiterals.cs"/>
+    <!-- The read surfaces of ADR-0171: the relations a statement names, and the manifests of referenced assemblies. -->
+    <Compile Include="..\Elarion.Generators\SqlRelationScanner.cs" Link="SqlRelationScanner.cs"/>
+    <Compile Include="..\Elarion.Generators\AssemblyMetadataReader.cs" Link="AssemblyMetadataReader.cs"/>
   </ItemGroup>
 
   <ItemGroup>
