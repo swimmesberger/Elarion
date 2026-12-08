@@ -65,17 +65,15 @@ internal sealed class ModuleRolePlan {
     }
 
     /// <summary>
-    /// The membership of the login in each role. On PostgreSQL 16 and later the login may <c>SET ROLE</c> to every role
-    /// and inherits only the application's, so a statement that sets no role runs with the application's privileges and
-    /// never with a module's. Before 16 a grant has no such options: the login inherits every role it is a member of.
+    /// The membership of the login in each role: the login may <c>SET ROLE</c> to every role and inherits only the
+    /// application's, so a statement that sets no role runs with the application's privileges and never with a module's.
+    /// The grant's <c>INHERIT</c> and <c>SET</c> options need PostgreSQL 16, the minimum (ADR-0177).
     /// </summary>
-    public IEnumerable<string> MembershipStatements(int serverVersion) {
+    public IEnumerable<string> MembershipStatements() {
         var login = ModuleRoleNames.Quote(Login);
         foreach (var role in AllRoles.Distinct(StringComparer.Ordinal)) {
             var inherit = role == ApplicationRole ? "TRUE" : "FALSE";
-            yield return serverVersion >= 160000
-                ? $"GRANT {ModuleRoleNames.Quote(role)} TO {login} WITH INHERIT {inherit}, SET TRUE"
-                : $"GRANT {ModuleRoleNames.Quote(role)} TO {login}";
+            yield return $"GRANT {ModuleRoleNames.Quote(role)} TO {login} WITH INHERIT {inherit}, SET TRUE";
         }
     }
 

@@ -387,9 +387,8 @@ builder.AddElarion(elarion => elarion
 | --- | --- |
 | `RolePrefix` | the login (`Username`) of the connection string — what the role names start with: `{prefix}_{schema}` for a module, `{prefix}$app` for the application. A name longer than 63 bytes keeps its start and ends in `_` and eight hex digits of a hash of the whole name. Set it when the connection string names no login, or when the login that migrates is not the login that serves |
 
-The login that migrates needs `CREATEROLE` (or is a superuser); without it `db migrate` stops and says so. On PostgreSQL
-16 and later the login may take on every role and inherits only the application's; on 14 and 15 it inherits every role,
-so only the statements of module code are held to a boundary, and `db migrate` warns.
+The login that migrates needs `CREATEROLE` (or is a superuser); without it `db migrate` stops and says so. The login may
+take on every role and inherits only the application's (PostgreSQL 16, the minimum, ADR-0177).
 
 ## Idempotency purge (options, not config)
 

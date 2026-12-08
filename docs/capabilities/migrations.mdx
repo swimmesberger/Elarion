@@ -582,10 +582,10 @@ eight hex digits of a hash of the whole name.
 **What `db migrate` does**, on every run, every statement idempotent:
 
 1. Checks that the login may create roles (`CREATEROLE`, or a superuser), and stops before any step when it may not.
-2. Creates the missing roles and grants the login membership in each. On PostgreSQL 16 and later the login may take on
-   every role (`SET TRUE`) and inherits only the application's, so a statement outside any module has the
-   application's rights and never a module's. On 14 and 15 a grant has no such options: the login inherits every role,
-   only module code is held to its boundary, and the run warns.
+2. Creates the missing roles and grants the login membership in each: the login may take on every role (`SET TRUE`)
+   and inherits only the application's, so a statement outside any module has the application's rights and never a
+   module's. The grant's options need PostgreSQL 16, Elarion's minimum
+   ([ADR-0177](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0177-postgresql-16-is-the-minimum.md)).
 3. Grants each module's role `USAGE` and `CREATE` on its schema and every other role `USAGE`, and hands the objects the login owns in a
    module's schema (created before enforcement was on) to the module's role.
 4. Runs each stream's steps under its role (`SET ROLE`), so the objects a module's migrations create are its own.

@@ -59,15 +59,12 @@ public sealed class ModuleRolePlanTests {
     }
 
     [Fact]
-    public void OnPostgreSql16_TheLoginInheritsOnlyTheApplicationRole_AndMaySetEveryRole() {
+    public void TheLoginInheritsOnlyTheApplicationRole_AndMaySetEveryRole() {
         var plan = Derive(Stream("billing", "billing"));
 
-        plan.MembershipStatements(170004).Should().Equal(
+        plan.MembershipStatements().Should().Equal(
             "GRANT \"shop$app\" TO \"app_login\" WITH INHERIT TRUE, SET TRUE",
             "GRANT \"shop_billing\" TO \"app_login\" WITH INHERIT FALSE, SET TRUE");
-        plan.MembershipStatements(150008).Should().Equal(
-            "GRANT \"shop$app\" TO \"app_login\"",
-            "GRANT \"shop_billing\" TO \"app_login\"");
     }
 
     [Fact]

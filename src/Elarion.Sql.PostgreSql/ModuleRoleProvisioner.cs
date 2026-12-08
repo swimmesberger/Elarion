@@ -41,20 +41,12 @@ internal sealed class ModuleRoleProvisioner(
         _plan = ModuleRolePlan.Derive(prefix, login, plan, defaultSchema, historyTableName);
         if (!exclusive) return;
 
-        var serverVersion = int.Parse(await ScalarAsync<string>("SHOW server_version_num", cancellationToken),
-            System.Globalization.CultureInfo.InvariantCulture);
         await EnsureMayCreateRolesAsync(login, cancellationToken);
 
         foreach (var role in _plan.AllRoles.Distinct(StringComparer.Ordinal))
             await CreateRoleAsync(role, cancellationToken);
-        foreach (var statement in _plan.MembershipStatements(serverVersion))
+        foreach (var statement in _plan.MembershipStatements())
             await RoleStatementAsync(statement, cancellationToken);
-        if (serverVersion < 160000)
-            logger.LogWarning(
-                "PostgreSQL {Version} grants a role without the INHERIT and SET options: the login {Login} inherits every " +
-                "module role, so a statement that sets no role (outside a handler's module) is not held to a module's " +
-                "boundary. A handler's statements are, since they set their module's role. PostgreSQL 16 or later keeps " +
-                "the login to the application's role.", serverVersion, login);
 
         foreach (var statement in _plan.ApplicationSchemaStatements())
             await ExecuteAsync(statement, cancellationToken);

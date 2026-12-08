@@ -44,11 +44,11 @@ hex digits of the SHA-256 of the whole name, so it stays unique and stable. Name
 
 1. It checks that the login may create roles (`CREATEROLE` or superuser) and stops with a `MigrationException` that says
    how to fix it.
-2. It creates the missing roles, each `NOLOGIN`, and grants the login membership. On PostgreSQL 16 and later the
-   membership is `WITH INHERIT FALSE, SET TRUE` for a module role and `INHERIT TRUE` for the application's: the login
-   may take on every role and inherits only the application's, so a statement outside any module runs with the
-   application's rights. PostgreSQL 14 and 15 have no such options: the grant is plain, the login inherits every role,
-   and only statements that set a module's role are held to a boundary; the run warns.
+2. It creates the missing roles, each `NOLOGIN`, and grants the login membership: `WITH INHERIT FALSE, SET TRUE` for a
+   module role and `INHERIT TRUE` for the application's. The login may take on every role and inherits only the
+   application's, so a statement outside any module runs with the application's rights. The grant's options exist
+   from PostgreSQL 16, the minimum (ADR-0177); an earlier draft granted plainly on 14 and 15, where the login inherits
+   every role, and is gone with them.
 3. Each module role gets `USAGE, CREATE` on its schema; every other role of the plan gets `USAGE`. Objects of the schema
    that the login owns (created before enforcement was on) are handed to the module's role, and the application schema's
    to the application's role.
@@ -112,7 +112,6 @@ function's `EXECUTE` is granted to `PUBLIC` by PostgreSQL's default: neither is 
   saw; the build-time checks of ADR-0171 remain the first line and the only one on SQLite.
 - Each module owns its objects in the database, so a migration of one module cannot alter another's tables either.
 - The login that migrates needs `CREATEROLE`; an operator who cannot grant it leaves enforcement off.
-- On PostgreSQL 14 and 15 only module code is held to its boundary; PostgreSQL 16 or later is the supported shape.
 - The forwarder in front of a contract implementation turns its registration into a factory
   (`ModuleContractServiceDescriptor`, which keeps the implementation's type for the composition document and the start
   check); code reading `ImplementationType` of such a contract sees `null`.
@@ -130,10 +129,8 @@ function's `EXECUTE` is granted to `PUBLIC` by PostgreSQL's default: neither is 
   gives the role more than its objects; handing over the objects, and `USAGE, CREATE` on the schema, is enough.
 - **Granting a surface only to its derived readers.** The grants would depend on the composition and change whenever a
   reader appears; the build checks who reads what (ADR-0171), so every role of the plan gets every surface.
-- **`ALTER ROLE login NOINHERIT` on PostgreSQL 14 and 15.** It changes the login for everything else that uses it,
-  outside the application's control.
 - **Contract interception with `DispatchProxy`.** Reflection emit, not trimming- or AOT-safe; the forwarder is
   generated.
 - **`SET LOCAL ROLE` of the application role in every application transaction.** A round trip per transaction for what
-  the login's inheritance already gives on PostgreSQL 16.
+  the login's inheritance already gives.
 - **`{prefix}_app` as the application's role name.** It collides with a module whose schema is `app`.
