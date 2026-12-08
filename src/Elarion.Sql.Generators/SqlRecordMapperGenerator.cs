@@ -221,14 +221,24 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         // The read surfaces of other modules (ADR-0171): a read of one the drift check cannot see is an error.
         var surfaces = CollectReadSurfaces(context);
 
-        // Each record with the schema applied: a record from the schema gets its properties, every record its check.
-        var completed = records.Combine(schema).Combine(provider).Combine(surfaces)
+        // The statements of the row records from a statement (ADR-0176), their texts resolved against every record.
+        var rowStatements = records.Collect()
+            .Select(static (models, _) => ResolveRowStatements(models!))
+            .WithTrackingName("SqlRowStatements");
+
+        // Each record with the schema applied: a record from the schema or a statement gets its properties, every record
+        // its check.
+        var completed = records.Combine(schema).Combine(provider).Combine(surfaces).Combine(rowStatements.Combine(described))
             .Select(static (pair, _) => {
-                var (((model, input), sqlProvider), surface) = pair;
+                var (((model, input), sqlProvider), surface) = pair.Left;
+                var (rows, statements) = pair.Right;
                 var record = model! with {
                     ReadSurface = surface.ForeignSurface(model!.Namespace, SqlRelationScanner.ParseRelation(model.TableName))
                 };
-                return (SqlRecordModel?)CompleteArchive(Complete(record, input, sqlProvider, surface.Strict), input);
+                var checkedRecord = record.FromStatement is null
+                    ? Complete(record, input, sqlProvider, surface.Strict)
+                    : CompleteFromStatement(record, input, rows, statements, sqlProvider);
+                return (SqlRecordModel?)CompleteArchive(checkedRecord, input);
             })
             .WithTrackingName("SqlRecordsChecked");
 
@@ -278,7 +288,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         // The fixed-text statements (ADR-0159): each checked against its description in the snapshot, and all of them
         // registered for 'db snapshot' to describe.
-        InitializeStatements(context, completed, schema, described, surfaces);
+        InitializeStatements(context, completed, schema, described, surfaces, rowStatements);
 
         var registration = completed.Collect().WithTrackingName("SqlMapperRegistration");
         var assemblyName =
@@ -441,6 +451,11 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         public bool FromSchema { get; init; }
 
+        // A row record from a statement (ADR-0176): the static member that builds the statement, and the statement's parts.
+        public string? FromStatement { get; init; }
+
+        public EquatableArray<StatementPart> StatementParts { get; init; } = EquatableArray<StatementPart>.Empty;
+
         public EquatableArray<string> Omit { get; init; } = EquatableArray<string>.Empty;
 
         public EquatableArray<string> MemberNames { get; init; } = EquatableArray<string>.Empty;
@@ -518,11 +533,14 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             tableName = explicitTable;
 
         var fromSchema = false;
+        string? fromStatement = null;
         var omit = ImmutableArray<string>.Empty;
         if (ctx.Attributes.Length > 0)
             foreach (var argument in ctx.Attributes[0].NamedArguments)
                 if (argument.Key == "FromSchema" && argument.Value.Value is true)
                     fromSchema = true;
+                else if (argument.Key == "FromStatement" && argument.Value.Value is string member)
+                    fromStatement = member;
                 else if (argument.Key == "Omit" && !argument.Value.IsNull)
                     omit = argument.Value.Values.Select(static value => value.Value as string).OfType<string>().ToImmutableArray();
 
@@ -539,11 +557,22 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         var rules = TypeRules.Read(ctx.SemanticModel.Compilation);
         var keyDiagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
         var columns = CollectColumns(type, rules, diagnostics, keyDiagnostics);
-        // A record from the schema may declare nothing: its columns come from the snapshot (ADR-0150).
-        if (columns.Count == 0 && diagnostics.Count == 0 && !fromSchema)
+        // A record from the schema or from a statement may declare nothing: its columns come from the snapshot
+        // (ADR-0150, ADR-0176).
+        if (columns.Count == 0 && diagnostics.Count == 0 && !fromSchema && fromStatement is null)
             diagnostics.Add(DiagnosticInfo.Create(NoMappedColumns, LocationInfo.From(type), typeFqn));
 
         if (diagnostics.Count > 0) return Invalid();
+
+        var statementParts = EquatableArray<StatementPart>.Empty;
+        if (fromStatement is not null) {
+            var problem = ReadRowStatement(type, fromStatement, tableName, fromSchema, columns, ctx.SemanticModel.Compilation,
+                out statementParts);
+            if (problem is not null) {
+                diagnostics.Add(DiagnosticInfo.Create(RowStatementInvalid, LocationInfo.From(type), typeFqn, problem));
+                return Invalid();
+            }
+        }
 
         var bound = BindConstructor(type, columns);
         if (bound is null) {
@@ -597,6 +626,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             TextEnums = rules.UsedTextEnums(),
             TableExplicit = tableName is not null,
             FromSchema = fromSchema,
+            FromStatement = fromStatement,
+            StatementParts = statementParts,
             Omit = omit.ToEquatableArray(),
             MemberNames = MemberNamesOf(type),
             Location = LocationInfo.From(type),

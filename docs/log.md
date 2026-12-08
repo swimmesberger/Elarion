@@ -2,7 +2,8 @@
 
 ## 2026-12-08
 
-* **Creation**: [ADR-0176](decisions/0176-the-outer-side-of-an-outer-join-is-nullable.md), outer-join nullability of described statements from the generic plan; the SQL mapping and diagnostics pages, [The SQL tier as the main path](sql-tier.md) and the plan of spec 0040 follow
+* **Update**: [ADR-0176](decisions/0176-a-row-record-is-written-from-its-statement-s-description.md), renamed from *The outer side of an outer join is nullable*, now also decides the row records from a statement (`FromStatement`, `ELSQL063`, `ELSQL064`); the SQL mapping, diagnostics and configuration pages, [The SQL tier as the main path](sql-tier.md), spec 0040 and its plan, the glossary (Row record from a statement) and the elarion skill follow, so nothing calls them missing
+* **Creation**: [ADR-0176](decisions/0176-a-row-record-is-written-from-its-statement-s-description.md), outer-join nullability of described statements from the generic plan; the SQL mapping and diagnostics pages, [The SQL tier as the main path](sql-tier.md) and the plan of spec 0040 follow
 * **Creation**: [ADR-0177](decisions/0177-postgresql-16-is-the-minimum.md), PostgreSQL 16 as the minimum; the installation, migrations and package pages state it
 * **Creation**: [ADR-0175](decisions/0175-many-rows-by-key-are-one-statement.md), the writes of many rows by key as one statement with stale rows named by position; the SQL mapping page, the plan of spec 0040 and the glossary (Stale rows) follow
 * **Creation**: [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md), binary COPY on the SQL session through a generated writer, supersedes [ADR-0068](decisions/0068-aot-sql-binary-copy.md)

@@ -469,8 +469,9 @@ Mapper generation for `[SqlRecord]` types (ADR-0058), checks on interpolated SQL
 (ADR-0077), the drift check and records from the schema against the schema snapshot (`ELSQL021`–`ELSQL030`,
 ADR-0150), archive tables (`ELSQL031`–`ELSQL034`, ADR-0155), foreign keys (`ELSQL035`–`ELSQL036`, ADR-0157), and
 described statements, column tokens and the text spliced into SQL (`ELSQL037`–`ELSQL042`, ADR-0159), reads of
-another module's read surface the drift check cannot see (`ELSQL043`–`ELSQL045`, ADR-0171), and unique constraints as
-declared errors (`ELSQL060`–`ELSQL062`, ADR-0173). See [SQL mapping](/docs/capabilities/sql-mapping). There is deliberately no runtime
+another module's read surface the drift check cannot see (`ELSQL043`–`ELSQL045`, ADR-0171), unique constraints as
+declared errors (`ELSQL060`–`ELSQL062`, ADR-0173), and row records from a statement (`ELSQL063`, `ELSQL064`, ADR-0176).
+See [SQL mapping](/docs/capabilities/sql-mapping). There is deliberately no runtime
 fallback behind the mapper errors: an unmapped type has no mapper to call, so every gap surfaces at
 build time.
 
@@ -522,3 +523,5 @@ build time.
 | ELSQL060 | Error | A `[SqlUnique]` cannot be used: the constraint name is empty; the error type is not marked `[DeclaredError]`; a constraint or an error type is mapped twice; the record maps more than six; or the error cannot be built from the row (a constructor parameter or required member without a property of the record of that name and a compatible, not more nullable, type). The message says which. The mapping is left out. | Name each constraint once with its own declared error, and give the error members the record's property names. |
 | ELSQL061 | Warning | With a current schema snapshot, a constraint `[SqlUnique]` maps is not among the unique constraints and indexes the snapshot records for the record's table; a snapshot written before constraint names were recorded says so. Not an error under `TreatWarningsAsErrors`, because `db snapshot` needs the build. | Correct the name, or write the script that creates the constraint and run `db snapshot`. |
 | ELSQL062 | Error | With a current schema snapshot, a constraint `[SqlUnique]` maps belongs to another table: a write to the record's table never violates it. | Map the constraint on the record of its table. |
+| ELSQL063 | Error | A row record from a statement (`FromStatement`) cannot be generated: the member is missing, not static, not of type `SqlStatement`, or not `new SqlStatement($"…")` of one fixed-text interpolated string; the statement uses the record's own generated members, or the `Select` or a column token of a record whose columns come from the snapshot; the record names a table, declares a key or is also `FromSchema`; the snapshot is SQLite's; or a result column has a type the generator does not map or a property name that collides. | Fix the member or the attribute; declare the property of a column it cannot map; alias a column whose name collides. |
+| ELSQL064 | Warning | A row record from a statement has no readable snapshot, a stale one, one that describes no statement yet, or one without its statement's description; it has only the properties it declares, and no mapper if it declares none. Not an error under `TreatWarningsAsErrors`, so that the build `db snapshot` needs succeeds. | Run `db snapshot`. |

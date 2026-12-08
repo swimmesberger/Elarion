@@ -11,7 +11,8 @@
 
     A project with a PostgreSQL snapshot also registers its fixed-text statements, which 'db snapshot' describes into the
     snapshot (ADR-0159); the generator checks each statement against its description. A statement the snapshot does not
-    describe yet is ELSQL041, a warning for the same reason.
+    describe yet is ELSQL041, a warning for the same reason, as is ELSQL064, a row record from a statement that waits
+    for its description.
 
     A read of another module's read surface (ADR-0171) does not leave the check silently: a statement over it that a
     current or unreadable snapshot does not describe is the error ELSQL043, a record over it without a readable snapshot
@@ -31,7 +32,7 @@
     <ElarionSqlSchemaSnapshot Condition="'$(ElarionSqlSchemaSnapshot)' == ''">$(MSBuildProjectDirectory)/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
     <WarningsNotAsErrors>$(WarningsNotAsErrors);ELSQL027;ELSQL028;ELSQL030;ELSQL041;ELSQL045</WarningsNotAsErrors>
     <!-- A mapped constraint the snapshot does not record yet (ADR-0173), and a row record that waits for its description (ADR-0176). -->
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELSQL061</WarningsNotAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELSQL061;ELSQL064</WarningsNotAsErrors>
   </PropertyGroup>
 
   <ItemGroup>

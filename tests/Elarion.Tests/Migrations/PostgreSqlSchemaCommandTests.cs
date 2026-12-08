@@ -254,6 +254,57 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         joined.Columns.Select(c => (c.Name, c.Nullable)).Should().Equal(("name", true), ("invoice", false));
     }
 
+    [Fact]
+    public async Task Snapshot_DescribesARowRecordsStatement_FromWhichTheGeneratorWritesItsProperties() {
+        // Spec 0040, FR-014 to FR-016 end to end: the generator registers the row record's statement, db snapshot
+        // describes it on PostgreSQL, and the generator writes the record's properties from that description.
+        const string record =
+            """"
+            #nullable enable
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Sql;
+
+            namespace Sample.Billing;
+
+            [SqlRecord(FromStatement = nameof(Query))]
+            public sealed partial record InvoicePayer {
+                public static SqlStatement Query(long minimum) => new(
+                    $"""
+                     SELECT i.id AS invoice, p.name AS payer_name, p.email FROM billing.invoices i
+                     LEFT JOIN contacts.people p ON p.id = i.person_id WHERE i.id >= {minimum}
+                     """);
+            }
+
+            public static class Payers {
+                public static async Task<string?> FirstAsync(ISqlSession db, CancellationToken ct) {
+                    var rows = await db.QueryAsync<InvoicePayer>(InvoicePayer.Query(1), ct);
+                    long invoice = rows[0].Invoice;
+                    return invoice + rows[0].PayerName + rows[0].Email;
+                }
+            }
+            """";
+        var connectionString = await CreateDatabaseAsync();
+        var registered = RowRecordGeneration.RegisteredStatements(record);
+        registered.Should().Equal(
+            "SELECT i.id AS invoice, p.name AS payer_name, p.email FROM billing.invoices i\n"
+            + "LEFT JOIN contacts.people p ON p.id = i.person_id WHERE i.id >= @p0");
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements([.. registered])));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        var snapshot = await File.ReadAllTextAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        var (errors, generated) = RowRecordGeneration.Compile(record, snapshot);
+        errors.Should().BeEmpty();
+        // name is NOT NULL in contacts.people, but the left join's inner side reads NULL without a match.
+        generated.Should().Contain("public required long Invoice { get; init; }")
+            .And.Contain("public string? PayerName { get; init; }")
+            .And.Contain("public string? Email { get; init; }");
+    }
+
     /// <summary>The statements a test has <c>db snapshot</c> describe, in place of the generated list.</summary>
     private sealed class Statements(params string[] texts) : ISchemaStatementSource {
         IReadOnlyCollection<string> ISchemaStatementSource.Statements => texts;

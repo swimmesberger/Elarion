@@ -48,3 +48,5 @@
  ELSQL060 | Elarion.Sql | Error    | [SqlUnique] names no constraint, a type that is not a declared error, a constraint or error twice, more than six, or an error the row cannot build
  ELSQL061 | Elarion.Sql | Warning  | A constraint [SqlUnique] maps is not in the schema snapshot for the record's table
  ELSQL062 | Elarion.Sql | Error    | A constraint [SqlUnique] maps belongs to another table in the schema snapshot
+ ELSQL063 | Elarion.Sql | Error    | A row record from a statement names no usable statement, or has a result column it cannot map or name
+ ELSQL064 | Elarion.Sql | Warning  | A row record from a statement has no readable snapshot, a stale one, or one without the statement's description

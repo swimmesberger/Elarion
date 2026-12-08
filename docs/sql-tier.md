@@ -581,9 +581,10 @@ into the source file. The [precedents](research/2026-12-05-data-layer-choices-in
 Every tool has one source of truth and either regenerates what nobody edits (jOOQ, sqlc, EF Core's repeated
 scaffolding with partial classes) or scaffolds once and maintains by hand. So: the script is the truth, the
 generator writes the properties, and a declared property is the place for what differs (2.3). A projection of a
-joined query stays a hand-written record for now, but the described queries check it against what the statement
-returns, the outer side of an outer join included ([ADR-0176](decisions/0176-the-outer-side-of-an-outer-join-is-nullable.md));
-writing its properties from the description is the open part of [spec 0040](../specs/0040-sql-tier-writes-and-rows.md).
+joined query is the same rule applied to a statement: a row record names its statement with `FromStatement`, and the
+generator writes its properties from the statement's description, the outer side of an outer join nullable
+([ADR-0176](decisions/0176-a-row-record-is-written-from-its-statement-s-description.md),
+[spec 0040](../specs/0040-sql-tier-writes-and-rows.md)).
 
 **The migration: written by hand, drafted from the command line.** Eight of nine applications hardly ever write
 DDL, and this page first answered that with a draft computed from the records. That kept a habit and made a

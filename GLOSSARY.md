@@ -917,6 +917,12 @@ snapshot, together with its key, generated columns and version; a property the r
 written and is checked instead.
 _Avoid_: generated entity, scaffolded record, schema-first model, reverse-engineered record
 
+**Row record from a statement**:
+A SQL record declared with `FromStatement = nameof(Member)`, whose member builds one fixed-text statement, and whose
+properties the generator writes from that statement's description in the schema snapshot; it maps no table and has no
+key, and a property it declares itself is not written and is checked instead (ADR-0176).
+_Avoid_: projection type, query result class, view model, DTO
+
 **Fixed-text statement**:
 A SQL statement whose text the build knows: an interpolated string passed directly to a query or execute method of
 the SQL tier whose holes are values, collections, array parameters, a record's `Table`, `Select` and column tokens, or

@@ -134,7 +134,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
     private static void InitializeStatements(IncrementalGeneratorInitializationContext context,
         IncrementalValuesProvider<SqlRecordModel?> completed, IncrementalValueProvider<SchemaInput> schema,
-        IncrementalValueProvider<StatementsInput> described, IncrementalValueProvider<ReadSurfaceInput> surfaces) {
+        IncrementalValueProvider<StatementsInput> described, IncrementalValueProvider<ReadSurfaceInput> surfaces,
+        IncrementalValueProvider<EquatableArray<RowStatementModel>> rowStatements) {
         var sites = context.SyntaxProvider
             .CreateSyntaxProvider(
                 static (node, _) => IsStatementCall(node),
@@ -171,8 +172,10 @@ public sealed partial class SqlRecordMapperGenerator {
         context.RegisterSourceOutput(surfaceReads,
             static (spc, pair) => ReportSurfaceReadsWithoutSnapshot(spc, pair.Left, pair.Right));
 
-        var catalog = resolved.Collect()
-            .Select(static (statements, _) => statements.Select(static s => s.Text).OfType<string>()
+        // The statements of the row records from a statement are registered with the others (ADR-0176).
+        var catalog = resolved.Collect().Combine(rowStatements)
+            .Select(static (pair, _) => pair.Left.Select(static s => s.Text).Concat(pair.Right.Select(static r => r.Text))
+                .OfType<string>()
                 .Distinct(StringComparer.Ordinal).OrderBy(static text => text, StringComparer.Ordinal)
                 .ToImmutableArray().ToEquatableArray())
             .Combine(described.Select(static (input, _) => input.EmitCatalog))

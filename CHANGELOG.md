@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Row records from a statement** (`Elarion.Sql`, ADR-0176): `[SqlRecord(FromStatement = nameof(Query))]` names a
+  static member of the record that returns `new SqlStatement($"…")` of fixed text. The build registers the statement
+  for `db snapshot`, and the generator writes one property per result column from its description: named from the
+  column, typed by it, and nullable unless the description says it cannot be NULL, so a column of the outer side of an
+  outer join is nullable. A declared property replaces the generated one and is checked against its column.
+  `ELSQL063` refuses an invalid `FromStatement` or a column it cannot map or name; `ELSQL064` warns while the snapshot
+  does not describe the statement and stays a warning under `TreatWarningsAsErrors`.
 - **The outer side of an outer join is nullable in the schema snapshot** (`Elarion.Sql.PostgreSql`, ADR-0176, spec
   0040). `db snapshot` plans each described statement with `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)` and records a
   column read from the nullable side of a left, right or full join as nullable, so `ELSQL040` reports a non-nullable

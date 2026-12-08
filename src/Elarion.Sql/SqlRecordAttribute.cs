@@ -55,6 +55,29 @@ public sealed class SqlRecordAttribute(string? tableName = null) : Attribute {
     public bool FromSchema { get; init; }
 
     /// <summary>
+    /// The static member of the record that builds the statement the record is a row of: a row record from a statement
+    /// (ADR-0176). The member is a property, a parameterless or parameterized method, or a field that returns
+    /// <c>new SqlStatement($"…")</c> of one fixed-text interpolated string. The generator registers that text for
+    /// <c>db snapshot</c> to describe, and writes a property for every result column of the description that the record
+    /// does not declare itself: named from the column, of the type the column holds, nullable unless the description
+    /// says the column cannot be NULL. A column of the nullable side of an outer join is nullable. A property the record
+    /// declares keeps its name, type and attributes and is checked against its result column instead. The record maps
+    /// no table: it is read, not written.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// [SqlRecord(FromStatement = nameof(Query))]
+    /// public sealed partial record InvoiceLine {
+    ///     public static SqlStatement Query(Guid customer) => new(
+    ///         $"SELECT i.id, i.total, p.name FROM invoices i LEFT JOIN people p ON p.id = i.payer WHERE i.customer = {customer}");
+    /// }
+    ///
+    /// var lines = await session.QueryAsync&lt;InvoiceLine&gt;(InvoiceLine.Query(customer), ct);
+    /// </code>
+    /// </example>
+    public string? FromStatement { get; init; }
+
+    /// <summary>
     /// Columns a record from the schema leaves out: a column still in the table and no longer read, for the phase of a
     /// rolling deployment before a script drops it. It must be nullable or have a default, or inserts fail.
     /// </summary>

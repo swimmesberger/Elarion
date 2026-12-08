@@ -157,8 +157,9 @@ scripts to the SQL generator:
 | `ElarionSqlSnapshotBuild` | `false` | `true` for the build `db snapshot` runs on (`dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`): a read of another module's read surface the snapshot cannot check yet is the warning `ELSQL041` or `ELSQL030` instead of the error `ELSQL043` or `ELSQL044`, so that the build that clears the error succeeds. |
 
 The build file also adds `ELSQL027`, `ELSQL028`, `ELSQL030`, `ELSQL041` and `ELSQL045` to `WarningsNotAsErrors`: they
-must not fail the build that `db snapshot` needs. `ELSQL061` (a mapped unique constraint the snapshot does not record yet) is
-added for the same reason. The database commands take no configuration of their own; they use the
+must not fail the build that `db snapshot` needs. `ELSQL061` (a mapped unique constraint the snapshot does not record yet) and
+`ELSQL064` (a row record from a statement that waits for its description) are added for the same reason. The database
+commands take no configuration of their own; they use the
 application's registrations and its content root ([Commands](/docs/reference/commands)).
 
 ## Typst PDF rendering (MSBuild and options)

@@ -572,7 +572,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `elarion-sql-schema.json` are committed together; only then does a record use the new column. Never edit the
   snapshot by hand or write it from your own database. A `[SqlRecord]` that only mirrors a table is
   `[SqlRecord("t", FromSchema = true)] public sealed partial record T;`; declare a property only to change its type
-  (an enum, a converter, `[SqlJson]` for `jsonb`) or its name. An `ELSQL021`–`ELSQL026` error is drift: fix the
+  (an enum, a converter, `[SqlJson]` for `jsonb`) or its name. A projection of a joined read is a row record from a
+  statement: `[SqlRecord(FromStatement = nameof(Query))] public sealed partial record Row { public static SqlStatement
+  Query(Id id) => new($"SELECT … LEFT JOIN … WHERE x = {id}"); }`, read with `QueryAsync<Row>(Row.Query(id), ct)`;
+  build, run `db snapshot`, and only then use its generated properties (`ELSQL064` until then). An `ELSQL021`–`ELSQL026` error is drift: fix the
   record or write a script, never suppress it. `ELSQL027` means the snapshot is stale: run `db snapshot`. CI runs
   `db status` against the migrated database.
 - **Test what concurrent commands get.** Reference `Elarion.Testing` in the test project and, against a real

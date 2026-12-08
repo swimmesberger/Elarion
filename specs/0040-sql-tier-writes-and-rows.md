@@ -13,7 +13,7 @@ It extends the key statements of [spec 0010](0010-sql-key-statements.md), the ro
 described statements of [spec 0032](0032-sql-described-queries.md). The decisions are
 [ADR-0173](../docs/decisions/0173-unique-constraints-are-declared-errors.md) (unique constraints),
 [ADR-0174](../docs/decisions/0174-binary-copy-on-the-sql-session.md) (COPY),
-[ADR-0175](../docs/decisions/0175-many-rows-are-updated-and-deleted-by-key.md) (many rows by key) and
+[ADR-0175](../docs/decisions/0175-many-rows-by-key-are-one-statement.md) (many rows by key) and
 [ADR-0176](../docs/decisions/0176-a-row-record-is-written-from-its-statement-s-description.md) (rows from described
 statements). How it is built is in the [plan](0040-sql-tier-writes-and-rows.plan.md).
 
@@ -157,7 +157,7 @@ typeof(EmailTaken))]`.
 
 - [ADR-0173](../docs/decisions/0173-unique-constraints-are-declared-errors.md): unique constraints are declared errors.
 - [ADR-0174](../docs/decisions/0174-binary-copy-on-the-sql-session.md): binary COPY on the SQL session.
-- [ADR-0175](../docs/decisions/0175-many-rows-are-updated-and-deleted-by-key.md): many rows are updated and deleted by
+- [ADR-0175](../docs/decisions/0175-many-rows-by-key-are-one-statement.md): many rows are updated and deleted by
   key.
 - [ADR-0176](../docs/decisions/0176-a-row-record-is-written-from-its-statement-s-description.md): a row record is
   written from its statement's description.

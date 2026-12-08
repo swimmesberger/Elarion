@@ -9,7 +9,7 @@ status: stable
 - Status: Accepted (implemented 2026-12-08)
 - Date: 2026-12-08
 - Related: [ADR-0150](0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md) (the snapshot
-  and the database commands), [ADR-0176](0176-the-outer-side-of-an-outer-join-is-nullable.md) (the described statements that
+  and the database commands), [ADR-0176](0176-a-row-record-is-written-from-its-statement-s-description.md) (the described statements that
   need `GENERIC_PLAN`), [spec 0040](../../specs/0040-sql-tier-writes-and-rows.md)
 
 ## Context

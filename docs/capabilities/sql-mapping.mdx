@@ -1066,7 +1066,7 @@ as its column stores it. Not checked: statements on SQLite, a write's or a hand-
 A column read from the nullable side of an outer join can be NULL whatever its table declares. `db snapshot` on
 PostgreSQL plans each statement with `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)` and records such a column as
 nullable: the inner side of a `LEFT JOIN`, the outer side of a `RIGHT JOIN`, both sides of a `FULL JOIN`
-([ADR-0176](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0176-the-outer-side-of-an-outer-join-is-nullable.md)).
+([ADR-0176](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0176-a-row-record-is-written-from-its-statement-s-description.md)).
 A non-nullable property for it is then `ELSQL040`. This needs PostgreSQL 16 or later.
 
 ### Reading another module's read surface
@@ -1123,6 +1123,53 @@ changes:
 **The nullability of a view's columns is not checked.** PostgreSQL keeps no `NOT NULL` for a view's columns, so the
 snapshot records every one as nullable: a record from the schema over a view gets nullable properties, and `ELSQL024`
 and `ELSQL040` never fire for a view. Declare a property non-null yourself where the view guarantees a value.
+
+### Row records from a statement
+
+A projection of a joined read takes its properties from its statement's description, as a record from the schema
+takes them from its table
+([ADR-0176](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0176-a-row-record-is-written-from-its-statement-s-description.md)).
+`FromStatement` names a static member of the record that returns `new SqlStatement($"…")` of one fixed-text
+interpolated string; a method's parameters are bound as values:
+
+```csharp
+[SqlRecord(FromStatement = nameof(Query))]
+public sealed partial record InvoiceLine {
+    public static SqlStatement Query(CustomerId customer) => new(
+        $"""
+         SELECT i.id, i.total, p.name AS payer_name, count(l.id) AS lines
+         FROM {Invoice.Table} i
+         LEFT JOIN people p ON p.id = i.payer
+         LEFT JOIN invoice_lines l ON l.invoice = i.id
+         WHERE i.customer = {customer}
+         GROUP BY i.id, i.total, p.name
+         """);
+}
+
+var lines = await db.QueryAsync<InvoiceLine>(InvoiceLine.Query(customer), ct);
+var payer = lines[0].PayerName; // string?: the outer side of the left join
+```
+
+The build registers the statement's text with the other fixed-text statements, and `db snapshot` describes it. The
+generator then writes one `init` property per result column into the record's partial half, in the same pass as the
+record's mapper:
+
+- named in PascalCase (`payer_name` → `PayerName`), documented with the column and the table column it reads;
+- typed by the result column as a record from the schema is (`int8` → `long`, `timestamptz` → `DateTimeOffset`);
+- nullable unless the description says the column cannot be NULL: a column of a `NOT NULL` table column is not, a
+  column of the outer side of an outer join is, and an expression (`count(l.id)`) is, because the description does
+  not know. A non-nullable property is `required`.
+
+A property the record declares is not generated and is checked against its result column (`ELSQL038` to `ELSQL040`):
+that is where an enum, a converted type, a JSON column, a narrower nullability or another name goes. A row record maps
+no table and has no key; it is read, not written.
+
+A new row record is written in two steps: declare it and build, which warns with `ELSQL064` until the snapshot
+describes the statement, run `db snapshot`, then write the code that reads its properties. Until then the record has
+the properties it declares, and no mapper if it declares none. A member that is not one fixed-text `SqlStatement`, a
+statement that uses the `Select` or a column token of a record whose columns come from the snapshot, a SQLite
+snapshot, a table name, a key, or a result column the generator cannot map or name (two columns `name`: alias one) is
+`ELSQL063`; a statement the database refuses is `ELSQL037`.
 
 ## Transactions (unit of work)
 
