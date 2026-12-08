@@ -145,7 +145,8 @@ a packaged module ships a client of its own operations only.
 ## Out of scope
 
 - Renaming `Elarion.JsonRpc`, `JsonRpcSchemaExporter`, the client generator package and the `ElarionJsonRpc*` MSBuild
-  properties.
+  properties. Done since, apart from `Elarion.JsonRpc`, which holds only MCP's format
+  ([ADR-0169](../docs/decisions/0169-what-serves-the-operation-wire-is-named-after-operations.md)).
 - A file sent as raw bytes on the wire.
 - Client-event topics with a module of their own.
 
