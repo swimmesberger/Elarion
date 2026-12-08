@@ -39,6 +39,11 @@ A module owns its tables; another module reports over them.
 - Given the same modules, when `Shipping` reads `billing.drafts`, which `Billing` does not publish, then the build
   reports `ELMOD020` (`ReadingARelationTheOwnerDoesNotPublish_IsReported`); a `[SqlRecord("billing.drafts")]` counts as
   the same read (`ARecordOfAnotherModulesRelation_IsARead`).
+- Given `EXTRACT(year FROM billing.payments)` in a statement, or a string of prose such as
+  `"Loaded the totals from billing.payments"`, when the module builds, then neither is a read; a subquery's
+  `(SELECT … FROM billing.payments)` and a fragment that starts with `FROM` are
+  (`ReadingThePublishedSurface_OrNoRelationOfAnotherModule_IsAllowed`,
+  `ReadingARelationTheOwnerDoesNotPublish_IsReported`).
 - Given the same modules, when `Shipping` inserts into, updates, deletes from, merges into or truncates
   `billing.invoices`, then the build reports `ELMOD021` (`WritingARelationOfAnotherModule_IsReported_PublishedOrNot`),
   and a write to its own schema builds (`WritingItsOwnSchema_IsAllowed`).
@@ -59,6 +64,19 @@ A module owns its tables; another module reports over them.
   `Billing`, then the host's build reports `ELMOD024`
   (`ARequiredSourceTheApplicationDoesNotCompose_IsReportedByTheHost`,
   `ARequiredSourceTheHostsOwnModuleReads_IsReportedByTheHost_WhenNotComposed`).
+- Given a packaged module that references nothing of `Payroll` and reads `payroll.hourly_rates` outside an
+  `[OptionalSource]` handler, when a host composes it without `Payroll`, so that no module the host knows owns the
+  schema `payroll`, then the host's build reports `ELMOD027`, for a referenced module and for the host's own
+  (`ARelationInASchemaNoComposedModuleOwns_IsReportedByTheHost`,
+  `ARelationInASchemaNoModuleOwns_IsReportedForTheHostsOwnModule`); the module's own build reports nothing
+  (`ReadingThePublishedSurface_OrNoRelationOfAnotherModule_IsAllowed`).
+- Given the same read in a handler marked `[OptionalSource("Payroll")]`, when the host does not compose `Payroll`, then
+  it builds (`AnUnknownSchemaReadUnderAnOptionalSourceTheApplicationDoesNotCompose_IsThatSourcesRead`); when every
+  source the handler names is composed with a schema, then the read is still `ELMOD027`
+  (`AnUnknownSchemaReadUnderAnOptionalSourceTheApplicationComposes_IsStillReported`).
+- Given a read of `public`, `pg_catalog` or `information_schema`, or of `cron` declared with
+  `[assembly: ExternalSchema("cron")]` on the host or on the reading module, when the host builds, then it builds
+  (`ASharedOrDeclaredExternalSchema_IsNotReported`).
 - Given a required source switched off by configuration, when the host starts, then it starts and the reader keeps
   reading the source's kept tables (`ReadDependencies_OrderTheModulesAndTheirStreams_AndDescribeTheComposition_ButNotTheSwitches`).
 
@@ -201,6 +219,12 @@ An operator deploys releases in which a module is absent, composed, switched off
   build checks what the module's own build could not.
 - **FR-011**: A host that composes a module reading a module it does not compose, outside an `[OptionalSource]` handler
   naming it, MUST fail to build (`ELMOD024`).
+- **FR-034**: A host that composes a module naming a relation in a schema that no module the host composes or
+  references owns MUST fail to build (`ELMOD027`), unless the schema is `public` or a system schema, is declared with
+  `[assembly: ExternalSchema]` on the host or a referenced assembly, or the name is read in the code of an
+  `[OptionalSource]` handler one of whose sources is not composed.
+- **FR-035**: The scan MUST NOT read a `FROM` inside a function call's parentheses, nor a C# string that does not start
+  like SQL text, as a relation.
 - **FR-012**: A cycle of read dependencies MUST be reported as `ELMOD009`.
 - **FR-013**: A handler marked `[OptionalSource("Name")]` MUST answer the generic not-found without running while the
   application does not compose the named module, MUST run while it is composed, switched off or not, and MUST fail

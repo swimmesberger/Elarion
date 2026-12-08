@@ -9,9 +9,9 @@ namespace Elarion.Generators;
 /// </summary>
 /// <remarks>
 /// What it cannot see: a name the code composes at run time, a name without a schema that relies on the
-/// <c>search_path</c>, and a relation named after a keyword it does not anchor on. A column written as
-/// <c>alias.column</c> after <c>FROM</c> (<c>EXTRACT(year FROM t.at)</c>) reads as a relation, which counts only when the
-/// alias is a module's schema.
+/// <c>search_path</c>, and a relation named after a keyword it does not anchor on. A <c>FROM</c> inside the parentheses
+/// of a function call (<c>EXTRACT(year FROM t.at)</c>, <c>TRIM(BOTH FROM t.name)</c>) names no relation and is skipped;
+/// a <c>FROM</c> inside parentheses that open a query (<c>(SELECT … FROM …)</c>) is read.
 /// </remarks>
 internal static class SqlRelationScanner {
     /// <summary>One relation the text names, with the span of its name in the text.</summary>
@@ -23,6 +23,7 @@ internal static class SqlRelationScanner {
         Dot,
         Comma,
         Open,
+        Close,
         Other
     }
 
@@ -35,15 +36,31 @@ internal static class SqlRelationScanner {
             return uses;
 
         var tokens = Tokenize(text);
+        // Whether each open parenthesis opens a query (a subquery, a CTE's body) or something else, a function's
+        // arguments or a column list, whose FROM names no relation.
+        var parentheses = new Stack<bool>();
         for (var i = 0; i < tokens.Count; i++) {
             var token = tokens[i];
+            if (token.Kind == Kind.Open) {
+                parentheses.Push(i + 1 < tokens.Count &&
+                                 (tokens[i + 1].Kind == Kind.Open ||
+                                  (tokens[i + 1].Kind == Kind.Word && QueryStarts.Contains(tokens[i + 1].Text))));
+                continue;
+            }
+
+            if (token.Kind == Kind.Close) {
+                if (parentheses.Count > 0)
+                    parentheses.Pop();
+                continue;
+            }
+
             if (token.Kind != Kind.Word)
                 continue;
 
             switch (token.Text) {
                 case "from":
-                    // "IS DISTINCT FROM x" compares; it names no relation.
-                    if (PreviousWord(tokens, i) == "distinct")
+                    // "IS DISTINCT FROM x" compares and "EXTRACT(year FROM t.at)" takes a field: neither names a relation.
+                    if (PreviousWord(tokens, i) == "distinct" || (parentheses.Count > 0 && !parentheses.Peek()))
                         break;
                     ReadList(tokens, i + 1, PreviousWord(tokens, i) == "delete", uses);
                     break;
@@ -72,6 +89,36 @@ internal static class SqlRelationScanner {
 
         return uses;
     }
+
+    /// <summary>
+    /// Whether a C# string is SQL text: its first word, after whitespace, comments and opening parentheses, is a keyword a
+    /// statement or a fragment of one starts with (<c>SELECT</c>, <c>WITH</c>, <c>INSERT</c>, <c>FROM</c>, <c>JOIN</c>,
+    /// <c>CREATE</c>, …). Prose such as <c>"Loaded from settings.json"</c> is not, so its <c>from settings.json</c> names
+    /// no relation; a <c>.sql</c> file is SQL whatever it starts with. A value the code computes at the start
+    /// (<paramref name="hole"/>, an interpolation hole or a concatenated expression) is skipped like a parenthesis.
+    /// </summary>
+    public static bool StartsLikeSql(string text, char hole) {
+        foreach (var token in Tokenize(text)) {
+            if (token.Kind == Kind.Open || (token is { Kind: Kind.Other, Length: 1 } && text[token.Start] == hole))
+                continue;
+
+            return token.Kind == Kind.Word && SqlStarts.Contains(token.Text);
+        }
+
+        return false;
+    }
+
+    // The words a parenthesis that opens a query starts with.
+    private static readonly HashSet<string> QueryStarts = new(StringComparer.Ordinal) {
+        "select", "with", "values", "table", "insert", "update", "delete", "merge"
+    };
+
+    // The words SQL text in a C# string starts with: a statement, or a fragment a statement is built from.
+    private static readonly HashSet<string> SqlStarts = new(StringComparer.Ordinal) {
+        "select", "with", "values", "table", "insert", "update", "delete", "merge", "truncate", "from", "join", "left",
+        "right", "inner", "full", "cross", "natural", "where", "union", "intersect", "except", "create", "alter", "drop",
+        "copy", "explain", "do", "declare", "set", "lock", "refresh", "grant", "revoke", "begin", "call"
+    };
 
     /// <summary>
     /// Parses one relation name (<c>schema.name</c>, either part quoted or not) into its normalized form, or returns
@@ -251,6 +298,7 @@ internal static class SqlRelationScanner {
                 '.' => Kind.Dot,
                 ',' => Kind.Comma,
                 '(' => Kind.Open,
+                ')' => Kind.Close,
                 _ => Kind.Other
             };
             tokens.Add(new Token(kind, string.Empty, i, 1));

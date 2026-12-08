@@ -162,7 +162,9 @@ module class or contract assembly, created by its own migrations, and the reader
 the SQL, orders the migration streams by it and never ties the switches. Write through the owner's operations or
 contract, never the view (`ELMOD021`); a private relation is `ELMOD020`/`ELMOD025`. A module the application may lack
 is read only in a handler marked `[OptionalSource("Payroll")]`, which answers not-found while it is absent, and never in
-a migration (`ELMOD022`); anything else reading an uncomposed module is `ELMOD024`. No `_v1` views: change the view, fix
+a migration (`ELMOD022`); anything else reading an uncomposed module is `ELMOD024`, or `ELMOD027` in the host when no
+module it references owns the schema. An extension's schema (`cron`) or a non-`public` application schema is declared
+with `[assembly: ExternalSchema("cron")]`. No `_v1` views: change the view, fix
 every reader in the same change, and write the snapshot with `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`
 (`ELSQL043`/`ELSQL044` until you do). On PostgreSQL `.EnforceModuleBoundaries()` after `UsePostgreSql(…)` makes the
 database refuse the rest (SQLSTATE 42501): handlers, streams, consumers, jobs, actors, connections, code migration

@@ -102,6 +102,19 @@ public static partial class BillingModule;
 | --- | --- | --- | --- |
 | `module` | `string` (ctor) | required | The name of the module, as its `[AppModule]` names it. |
 
+### `[ExternalSchema]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** assembly (the host, or a module's assembly)
+- **Triggers:** declares schemas of the application's database that no module owns and that modules may name in their SQL: an extension's (`cron`, `partman`, `timescaledb_information`), or the application's own when it is not `public`. The host's build reports a relation in a schema no module of the application owns (`ELMOD027`); a declared schema is not reported. On a module's assembly it is carried to every host that composes the module. `public` and the system schemas (`pg_catalog`, `information_schema`, `pg_*`) need no declaration. A schema a module owns stays that module's. May be repeated.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `schemas` | `params string[]` (ctor) | required | The schemas, as the SQL names them: unquoted names in lower case, quoted names as written. |
+
+```csharp
+[assembly: ExternalSchema("cron", "partman")]
+```
+
 See [Modules › Reading across modules](/docs/concepts/modules#reading-across-modules) and [ADR-0171](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0171-modules-read-each-other-through-read-surfaces.md).
 
 ### `[Service]`

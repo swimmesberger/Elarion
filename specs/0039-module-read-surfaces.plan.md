@@ -1,7 +1,7 @@
 ---
 type: Plan
 title: "Plan 0039: module read surfaces"
-description: "How spec 0039 is built: the lexical relation scanner and the read model in Elarion.Generators with their manifest keys and ELMOD020 to ELMOD026, read dependencies in the bootstrapper's module order and the streams' DependsOn, OptionalSourceGateDecorator, the cross-module drift errors of Elarion.Sql.Generators, the composition-change commands of Elarion.Migrations, the role plan and provisioner of Elarion.Sql.PostgreSql with ModuleCode and the session's role switch, and the generated contract forwarders."
+description: "How spec 0039 is built: the lexical relation scanner and the read model in Elarion.Generators with their manifest keys and ELMOD020 to ELMOD027, read dependencies in the bootstrapper's module order and the streams' DependsOn, OptionalSourceGateDecorator, the cross-module drift errors of Elarion.Sql.Generators, the composition-change commands of Elarion.Migrations, the role plan and provisioner of Elarion.Sql.PostgreSql with ModuleCode and the session's role switch, and the generated contract forwarders."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T22:00:00Z }
 status: stable
 ---
@@ -25,21 +25,25 @@ forwarders.
 - Tests: `MigrationPlannerTests` (ahead of the plan), `StreamCompositionScenarios` run by `SqliteStreamCompositionTests`
   and `PostgreSqlStreamCompositionTests`, `TenantStoreCommandTests`.
 
-## Read surfaces and derived reads (FR-001 to FR-015)
+## Read surfaces and derived reads (FR-001 to FR-015, FR-034, FR-035)
 
-- `Elarion.Abstractions`: `ReadSurfaceAttribute` (class or assembly, several), `OptionalSourceAttribute` (class).
+- `Elarion.Abstractions`: `ReadSurfaceAttribute` (class or assembly, several), `OptionalSourceAttribute` (class),
+  `ExternalSchemaAttribute` (assembly, several).
 - `Elarion.Generators`:
   - `SqlRelationScanner`: a tokenizer that skips comments and string literals, scans `$tag$` bodies, folds unquoted
-    identifiers and keeps quoted ones, and reports `schema.name` after the read and write keywords.
+    identifiers and keeps quoted ones, and reports `schema.name` after the read and write keywords; a `FROM` inside
+    parentheses that do not open a query (a function's arguments) is skipped, and `StartsLikeSql` tells SQL text in a
+    C# string from prose by its first word.
   - `ModuleReadDiscovery`: collects a module's SQL text (string literals, interpolated text parts, `+` concatenations,
     `[SqlRecord]` tables, `.sql` AdditionalFiles placed by their embedded resource name), attributes each relation to
     the module whose schema it is in, checks reads against the visible surface, and writes the manifest keys
     `Elarion.Manifest.ReadSurface.v1`, `Elarion.Manifest.Reads.v1` (module, relation, read or write, code or script,
     owner as seen, optional sources of the type) and `Elarion.Manifest.OptionalSource.v1`. `ModuleReadManifestGenerator`
     reports `ELMOD020`–`ELMOD023` and `ELMOD026` in the module's build.
-  - The bootstrapper (`AppModuleDiscoveryGenerator`) reads every composed assembly's manifest, reports `ELMOD024` and
-    `ELMOD025`, adds read dependencies to the module order and the cycle report (`ELMOD009`), to each stream's
-    `DependsOn` and `ReadSurface`, and to the composition description; it leaves `ModuleSwitch.DependsOn` alone.
+  - The bootstrapper (`AppModuleDiscoveryGenerator`) reads every composed assembly's manifest and the
+    `[assembly: ExternalSchema]` of the host and its references, reports `ELMOD024`, `ELMOD025` and `ELMOD027`, adds
+    read dependencies to the module order and the cycle report (`ELMOD009`), to each stream's `DependsOn` and
+    `ReadSurface`, and to the composition description; it leaves `ModuleSwitch.DependsOn` alone.
   - `HandlerRegistrationGenerator` emits `OptionalSourceGateDecorator<,>` for a handler with `[OptionalSource]`, at the
     feature gate's place.
 - `Elarion`: `OptionalSourceGateDecorator` decides once per chain from `ElarionCompositionDescription`;

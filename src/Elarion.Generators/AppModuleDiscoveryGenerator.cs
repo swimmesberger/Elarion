@@ -461,8 +461,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // The read dependencies (ADR-0171), derived from the SQL the modules name: they order the modules and their
         // migration streams, but never the switches, since a switched-off source keeps its tables.
         var reads = ModuleReadDiscovery.Compose(
-            inputs.Reads.Local,
-            inputs.Reads.Referenced,
+            inputs.Reads,
             entries.Select(static e => new ModuleReadDiscovery.KnownModule(e.ModuleName, e.Schema)).ToList(),
             diagnostics);
         var order = MergeReadDependencies(dependencies, reads);

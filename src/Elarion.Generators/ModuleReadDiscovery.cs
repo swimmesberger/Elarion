@@ -14,7 +14,8 @@ namespace Elarion.Generators;
 /// the assembly's own build can decide: a read of a private relation (<c>ELMOD020</c>), a write of another module's
 /// relation (<c>ELMOD021</c>), a migration script naming an optional source (<c>ELMOD022</c>), an invalid read surface
 /// (<c>ELMOD023</c>) and an invalid <c>[OptionalSource]</c> (<c>ELMOD026</c>). The host's bootstrapper checks the rest
-/// against the whole composition and derives the read dependencies from the manifests.
+/// against the whole composition (<c>ELMOD024</c>, <c>ELMOD025</c>, <c>ELMOD027</c>) and derives the read dependencies
+/// from the manifests.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ModuleReadManifestGenerator : IIncrementalGenerator {
@@ -51,8 +52,9 @@ public sealed class ModuleReadManifestGenerator : IIncrementalGenerator {
 /// </summary>
 /// <remarks>
 /// <para>
-/// A module's SQL text is every C# string literal of its types (regular, verbatim, raw, and the text parts of an
-/// interpolated string; a <c>+</c> concatenation is scanned as one text), the table of every <c>[SqlRecord]</c> (a read),
+/// A module's SQL text is every C# string literal of its types that starts like SQL (regular, verbatim, raw, and the text
+/// parts of an interpolated string; a <c>+</c> concatenation is scanned as one text; prose is not SQL text, see
+/// <see cref="SqlRelationScanner.StartsLikeSql"/>), the table of every <c>[SqlRecord]</c> (a read),
 /// and every <c>.sql</c> file the build hands the generators (Elarion.Sql's targets pass the embedded scripts), placed
 /// by the resource name it embeds under, as a migration stream places it. Membership is ADR-0140's: a type belongs to
 /// the module whose namespace contains it, or to the part its assembly is.
@@ -81,7 +83,11 @@ internal static class ModuleReadDiscovery {
     private const string ReadSurfaceAttribute = "Elarion.Abstractions.Modules.ReadSurfaceAttribute";
     private const string OptionalSourceAttribute = "Elarion.Abstractions.Modules.OptionalSourceAttribute";
     private const string SqlRecordAttribute = "Elarion.Sql.SqlRecordAttribute";
+    private const string ExternalSchemaAttribute = "Elarion.Abstractions.Modules.ExternalSchemaAttribute";
     private const string Category = "Elarion.Modules";
+
+    // What a value the code computes in a string (an interpolation hole, a concatenated expression) is scanned as.
+    private const char Hole = '\u0001';
 
     private static readonly DiagnosticDescriptor PrivateRead = new(
         "ELMOD020",
@@ -142,6 +148,17 @@ internal static class ModuleReadDiscovery {
         "ELMOD026",
         "Invalid [OptionalSource]",
         "[OptionalSource] on '{0}' {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor UnknownSchema = new(
+        "ELMOD027",
+        "A module names a relation in a schema no module of the application owns",
+        "Module '{0}' names '{1}', in schema '{2}', which no module of the application owns, so the statement fails at "
+        + "run time. Compose the module that owns '{2}', read it only in handlers marked [OptionalSource] naming that "
+        + "module, or, when the schema is an extension's or the application's own, declare "
+        + "[assembly: ExternalSchema(\"{2}\")].",
         Category,
         DiagnosticSeverity.Error,
         true);
@@ -222,8 +239,11 @@ internal static class ModuleReadDiscovery {
         EquatableArray<OptionalSource> OptionalSources,
         EquatableArray<DiagnosticInfo> Diagnostics);
 
-    /// <summary>The bootstrapper's inputs: the current compilation's reads and the references'.</summary>
-    internal sealed record HostReads(LocalReads Local, ReferencedReads Referenced);
+    /// <summary>
+    /// The bootstrapper's inputs: the current compilation's reads and the references', and the schemas the host and its
+    /// references declare with <c>[assembly: ExternalSchema]</c>.
+    /// </summary>
+    internal sealed record HostReads(LocalReads Local, ReferencedReads Referenced, EquatableArray<string> ExternalSchemas);
 
     /// <summary>
     /// The read dependencies of a composition: the modules each composed module reads as required sources, as optional
@@ -268,10 +288,32 @@ internal static class ModuleReadDiscovery {
     /// </summary>
     public static IncrementalValueProvider<HostReads> CollectForHost(IncrementalGeneratorInitializationContext context) {
         var referenced = Referenced(context);
+        // [assembly: ExternalSchema] on the host or on any assembly it references, a module's own among them.
+        var external = context.CompilationProvider
+            .Select(static (compilation, ct) => {
+                var schemas = new SortedSet<string>(StringComparer.Ordinal);
+                AddExternalSchemas(compilation.Assembly, schemas);
+                foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols) {
+                    ct.ThrowIfCancellationRequested();
+                    AddExternalSchemas(assembly, schemas);
+                }
+
+                return schemas.ToEquatableArray();
+            })
+            .WithTrackingName("ModuleReadsExternalSchemas");
         return Collect(context, referenced)
             .Combine(referenced)
-            .Select(static (source, _) => new HostReads(source.Left, source.Right))
+            .Combine(external)
+            .Select(static (source, _) => new HostReads(source.Left.Left, source.Left.Right, source.Right))
             .WithTrackingName("BootstrapperModuleReads");
+    }
+
+    private static void AddExternalSchemas(IAssemblySymbol assembly, SortedSet<string> schemas) {
+        foreach (var attribute in assembly.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == ExternalSchemaAttribute)
+                foreach (var schema in EntriesOf(ImmutableArray.Create(attribute)))
+                    if (schema.Trim().Length > 0)
+                        schemas.Add(schema.Trim());
     }
 
     private static IncrementalValueProvider<LocalReads> Collect(
@@ -406,7 +448,12 @@ internal static class ModuleReadDiscovery {
             if (TextOf(node) is not { } text)
                 continue;
 
-            foreach (var use in SqlRelationScanner.Scan(text))
+            // Only SQL text: a string that does not start like a statement is prose ("Loaded from settings.json").
+            var found = SqlRelationScanner.Scan(text);
+            if (found.Count == 0 || !SqlRelationScanner.StartsLikeSql(text, Hole))
+                continue;
+
+            foreach (var use in found)
                 (uses ??= []).Add(new SqlUse(use.Relation, use.IsWrite, LocationInfo.From(node.GetLocation())));
         }
 
@@ -456,7 +503,7 @@ internal static class ModuleReadDiscovery {
                 return;
             default:
                 // A value the code computes breaks the text: nothing is read across it.
-                sb.Append(" \u0001 ");
+                sb.Append(' ').Append(Hole).Append(' ');
                 return;
         }
     }
@@ -467,7 +514,7 @@ internal static class ModuleReadDiscovery {
             if (content is InterpolatedStringTextSyntax text)
                 sb.Append(text.TextToken.ValueText);
             else
-                sb.Append(" \u0001 ");
+                sb.Append(' ').Append(Hole).Append(' ');
 
         return sb.ToString();
     }
@@ -904,6 +951,12 @@ internal static class ModuleReadDiscovery {
         return schema.StartsWith("pg_", StringComparison.Ordinal) || schema == "information_schema";
     }
 
+    // A schema every database has, which no module owns and every module may name: the system's, and public, the
+    // application's schema by default (the framework stores' tables and the streams without a schema of their own).
+    private static bool IsSharedSchema(string schema) {
+        return IsSystemSchema(schema) || schema == "public";
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // The composition
     // ---------------------------------------------------------------------------------------------------------------
@@ -912,13 +965,15 @@ internal static class ModuleReadDiscovery {
     /// Derives the read dependencies of a composition (ADR-0171) and checks what only the host can: a required source
     /// the application does not compose (<c>ELMOD024</c>), and the reads of the referenced assemblies against the whole
     /// surfaces of the composed modules (<c>ELMOD020</c>-like as <c>ELMOD025</c>, <c>ELMOD021</c>, <c>ELMOD022</c>).
-    /// The current compilation's own reads were checked by its own build; only <c>ELMOD024</c> is reported for them.
+    /// The current compilation's own reads were checked by its own build; only <c>ELMOD024</c> and <c>ELMOD027</c> are
+    /// reported for them. <c>ELMOD027</c> is a read of a schema no module the host knows owns: only the host knows the
+    /// whole composition, so only its build can tell such a schema from one of a module the reader did not reference.
     /// </summary>
     public static ReadComposition Compose(
-        LocalReads local,
-        ReferencedReads referenced,
+        HostReads reads,
         IReadOnlyList<KnownModule> composed,
         List<DiagnosticInfo> diagnostics) {
+        var (local, referenced, external) = (reads.Local, reads.Referenced, reads.ExternalSchemas);
         var known = new Knowledge();
         foreach (var module in composed)
             known.AddModule(module.Name, module.Schema, true);
@@ -930,9 +985,10 @@ internal static class ModuleReadDiscovery {
 
         var composedNames = new HashSet<string>(composed.Select(static m => m.Name), StringComparer.Ordinal);
         var optional = local.OptionalSources.Concat(referenced.OptionalSources).Distinct().ToList();
-        var reads = local.Reads.Select(static read => (read, false))
+        var all = local.Reads.Select(static read => (read, false))
             .Concat(referenced.Reads.Select(static read => (read, true)));
-        var graph = Check(reads, optional, known, composedNames, diagnostics);
+        var host = new HostScope(composedNames, new HashSet<string>(external, StringComparer.Ordinal));
+        var graph = Check(all, optional, known, host, diagnostics);
 
         var result = ReadComposition.Empty;
         foreach (var module in composed) {
@@ -951,18 +1007,22 @@ internal static class ModuleReadDiscovery {
         Dictionary<string, SortedSet<string>> Required,
         Dictionary<string, SortedSet<string>> Optional);
 
+    /// <summary>What the host's build knows beyond the modules: which it composes, and the external schemas declared.</summary>
+    private sealed record HostScope(HashSet<string> Composed, HashSet<string> ExternalSchemas);
+
     /// <summary>
-    /// The checks on attributed reads, local (<paramref name="composed"/> is <see langword="null"/>: ELMOD020, ELMOD021,
+    /// The checks on attributed reads, local (<paramref name="host"/> is <see langword="null"/>: ELMOD020, ELMOD021,
     /// ELMOD022 for what the build knows) or at the host (ELMOD025, ELMOD021, ELMOD022 for the entries marked to report,
-    /// ELMOD024 for every entry), and the sources each module reads.
+    /// ELMOD024 and ELMOD027 for every entry), and the sources each module reads.
     /// </summary>
     private static Graph Check(
         IEnumerable<(ModuleRead Read, bool Report)> reads,
         IReadOnlyCollection<OptionalSource> declaredOptional,
         Knowledge known,
-        HashSet<string>? composed,
+        HostScope? host,
         List<DiagnosticInfo> diagnostics) {
-        var atHost = composed is not null;
+        var atHost = host is not null;
+        var composed = host?.Composed;
         var reported = new HashSet<string>(StringComparer.Ordinal);
         var required = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         var optional = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
@@ -986,8 +1046,19 @@ internal static class ModuleReadDiscovery {
         // Code first: a module's required sources are those its code reads outside an [OptionalSource]; its migration
         // scripts may then name them, and none other of its optional sources.
         foreach (var (read, report) in ordered) {
-            var owner = read.Owner ?? known.OwnerOf(SqlRelationScanner.SchemaOf(read.Relation));
-            if (owner is null || owner == read.Module)
+            var schema = SqlRelationScanner.SchemaOf(read.Relation);
+            var owner = read.Owner ?? known.OwnerOf(schema);
+            if (owner is null) {
+                // Only the host knows that no module owns the schema; a reader's build may just not reference it.
+                var unknown = host is not null && host.Composed.Contains(read.Module) && !IsSharedSchema(schema) &&
+                              !host.ExternalSchemas.Contains(schema) &&
+                              !MayBeAnAbsentOptionalSource(read, host.Composed, known);
+                if (unknown && reported.Add(string.Join("\u001f", UnknownSchema.Id, read.Module, read.Relation)))
+                    diagnostics.Add(DiagnosticInfo.Create(UnknownSchema, read.Location, read.Module, read.Relation, schema));
+                continue;
+            }
+
+            if (owner == read.Module)
                 continue;
 
             if (read.IsWrite) {
@@ -1019,6 +1090,21 @@ internal static class ModuleReadDiscovery {
 
         return new Graph(required, optional);
 
+        // A read in a handler's code under [OptionalSource] may be of a source the application does not compose, whose
+        // schema nobody here knows: it is the optional read the attribute declares, and the gate closes the handler. A
+        // source the application composes has a known schema, so it cannot be the one this read names; a migration
+        // script is never optional.
+        static bool MayBeAnAbsentOptionalSource(ModuleRead read, HashSet<string> composed, Knowledge known) {
+            if (read.InScript)
+                return false;
+
+            foreach (var source in read.OptionalSources)
+                if (!composed.Contains(source) || !known.HasSchema(source))
+                    return true;
+
+            return false;
+        }
+
         static void Add(Dictionary<string, SortedSet<string>> map, string key, string value) {
             if (!map.TryGetValue(key, out var set)) {
                 set = new SortedSet<string>(StringComparer.Ordinal);
@@ -1034,12 +1120,21 @@ internal static class ModuleReadDiscovery {
         private readonly Dictionary<string, string> _ownerBySchema = new(StringComparer.Ordinal);
         private readonly Dictionary<string, SortedSet<string>> _surfaces = new(StringComparer.Ordinal);
         private readonly HashSet<string> _whole = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _withSchema = new(StringComparer.Ordinal);
 
         public void AddModule(string module, string? schema, bool whole) {
-            if (schema is not null && !_ownerBySchema.ContainsKey(schema))
-                _ownerBySchema[schema] = module;
+            if (schema is not null) {
+                _withSchema.Add(module);
+                if (!_ownerBySchema.ContainsKey(schema))
+                    _ownerBySchema[schema] = module;
+            }
+
             if (whole)
                 _whole.Add(module);
+        }
+
+        public bool HasSchema(string module) {
+            return _withSchema.Contains(module);
         }
 
         // A surface names its owner's schema, which tells a build that sees only the owner's contract whose it is.

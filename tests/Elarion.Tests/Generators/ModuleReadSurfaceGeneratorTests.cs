@@ -12,9 +12,9 @@ namespace Elarion.Tests.Generators;
 /// <summary>
 /// Read surfaces and optional sources (ADR-0171) as the generators build them: the relations a module publishes, the
 /// reads and writes of other modules' relations found in its SQL text, the checks of one assembly's build
-/// (<c>ELMOD020</c>-<c>ELMOD023</c>, <c>ELMOD026</c>) and of the host's (<c>ELMOD024</c>, <c>ELMOD025</c>), the read
-/// dependencies the bootstrapper derives into the module order, the migration streams and the composition description,
-/// and the optional-source gate the handler pipeline gets.
+/// (<c>ELMOD020</c>-<c>ELMOD023</c>, <c>ELMOD026</c>) and of the host's (<c>ELMOD024</c>, <c>ELMOD025</c>,
+/// <c>ELMOD027</c>), the read dependencies the bootstrapper derives into the module order, the migration streams and the
+/// composition description, and the optional-source gate the handler pipeline gets.
 /// </summary>
 public sealed class ModuleReadSurfaceGeneratorTests {
     private const string Usings =
@@ -75,6 +75,12 @@ public sealed class ModuleReadSurfaceGeneratorTests {
     [InlineData("\"SELECT * FROM billing.invoices i, billing.payments p\"")]
     [InlineData("\"SELECT * FROM ONLY billing.payments\"")]
     [InlineData("\"MERGE INTO analytics.totals t USING billing.payments s ON t.id = s.id WHEN MATCHED THEN DELETE\"")]
+    [InlineData("\"FROM billing.payments WHERE id = 1\"")]
+    [InlineData("\"(SELECT * FROM billing.payments)\"")]
+    [InlineData("$\"{Schema} FROM billing.payments\"")]
+    [InlineData("\"SELECT * FROM billing.invoices i WHERE EXISTS (SELECT 1 FROM billing.payments p)\"")]
+    [InlineData("\"WITH p AS (SELECT * FROM billing.payments) SELECT * FROM p\"")]
+    [InlineData("\"SELECT EXTRACT(year FROM i.at), (SELECT max(id) FROM billing.payments) FROM billing.invoices i\"")]
     public void ReadingARelationTheOwnerDoesNotPublish_IsReported(string expression) {
         var run = RunLocal(Analytics(expression));
 
@@ -98,6 +104,13 @@ public sealed class ModuleReadSurfaceGeneratorTests {
     [InlineData("\"SELECT * FROM pg_catalog.pg_class\"")]
     [InlineData("\"SELECT 1 WHERE a IS DISTINCT FROM billing.payments\"")]
     [InlineData("\"SELECT * FROM billing.invoices FOR UPDATE\"")]
+    // A FROM inside a function's parentheses takes a field, not a relation.
+    [InlineData("\"SELECT EXTRACT(year FROM billing.payments), TRIM(BOTH FROM billing.payments) FROM billing.invoices\"")]
+    // Prose is not SQL text, whatever it says after "from".
+    [InlineData("\"Loaded the totals from billing.payments\"")]
+    [InlineData("$\"Imported {1} rows from billing.payments\"")]
+    // A schema no module this build knows owns is the host's to judge (ELMOD027).
+    [InlineData("\"SELECT * FROM reporting.totals\"")]
     public void ReadingThePublishedSurface_OrNoRelationOfAnotherModule_IsAllowed(string expression) {
         var run = RunLocal(Analytics(expression));
 
@@ -437,6 +450,92 @@ public sealed class ModuleReadSurfaceGeneratorTests {
         run.Diagnostics.Should().NotContain(d => d.Id == "ELMOD020");
     }
 
+    // --- ELMOD027: a relation in a schema no module of the application owns -----------------------------------------
+
+    // A packaged module that references nothing of Payroll: its build cannot know whose schema payroll is. The handler's
+    // attributes are C# source placed before it.
+    private static string ReportsModule(string sql, string handlerAttributes = "", string assemblyAttributes = "") {
+        return Usings + assemblyAttributes +
+               """
+
+               namespace Acme.Reports {
+                   [AppModule("Reports", Schema = "reports")]
+                   public static partial class ReportsModule { }
+
+                   public sealed record EarningsQuery : IQuery;
+
+                   [Handler("reports.earnings")]
+               """ +
+               "\n    " + handlerAttributes + "\n" +
+               "    public sealed class Earnings : IHandler<EarningsQuery, Result<int>> {\n" +
+               "        private const string Sql = \"" + sql + "\";\n" +
+               """
+
+                       public ValueTask<Result<int>> HandleAsync(EarningsQuery request, CancellationToken ct) =>
+                           ValueTask.FromResult(Result<int>.Success(0));
+                   }
+               }
+               """;
+    }
+
+    [Fact]
+    public void ARelationInASchemaNoComposedModuleOwns_IsReportedByTheHost() {
+        var reports = Image(ReportsModule("SELECT sum(amount) FROM payroll.earnings"), "Acme.Reports");
+
+        var run = RunBootstrapper(reports);
+
+        var diagnostic = run.Diagnostics.Should().ContainSingle(d => d.Id == "ELMOD027").Subject;
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should()
+            .Contain("Module 'Reports' names 'payroll.earnings', in schema 'payroll', which no module of the application owns");
+    }
+
+    [Fact]
+    public void ARelationInASchemaNoModuleOwns_IsReportedForTheHostsOwnModule() {
+        var run = RunBootstrapper(ReportsModule("SELECT sum(amount) FROM payroll.earnings"));
+
+        run.Diagnostics.Should().ContainSingle(d => d.Id == "ELMOD027")
+            .Which.Location.SourceSpan.Length.Should().BeGreaterThan(0, "it points at the SQL text");
+    }
+
+    [Fact]
+    public void AnUnknownSchemaReadUnderAnOptionalSourceTheApplicationDoesNotCompose_IsThatSourcesRead() {
+        var reports = Image(ReportsModule("SELECT sum(amount) FROM payroll.earnings", "[OptionalSource(\"Payroll\")]"),
+            "Acme.Reports");
+
+        var run = RunBootstrapper(reports);
+
+        run.Diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
+        Description(run.Source, "Reports").Should().Contain("OptionalReads = new string[] { \"Payroll\" },");
+    }
+
+    [Fact]
+    public void AnUnknownSchemaReadUnderAnOptionalSourceTheApplicationComposes_IsStillReported() {
+        // Billing is composed and its schema is billing, so payroll cannot be the schema of Reports's optional source.
+        var billingContract = Image(BillingContract, "Acme.Billing.Contract");
+        var billing = Image(BillingImplementation, "Acme.Billing", billingContract);
+        var reports = Image(ReportsModule("SELECT sum(amount) FROM payroll.earnings", "[OptionalSource(\"Billing\")]"),
+            "Acme.Reports");
+
+        var run = RunBootstrapper(billingContract, billing, reports);
+
+        run.Diagnostics.Should().ContainSingle(d => d.Id == "ELMOD027");
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM public.settings", "", "")]
+    [InlineData("SELECT * FROM pg_catalog.pg_class", "", "")]
+    [InlineData("SELECT * FROM information_schema.tables", "", "")]
+    [InlineData("SELECT * FROM cron.job", "[assembly: ExternalSchema(\"cron\")]", "")]
+    [InlineData("SELECT * FROM cron.job", "", "[assembly: Elarion.Abstractions.Modules.ExternalSchema(\"partman\", \"cron\")]")]
+    public void ASharedOrDeclaredExternalSchema_IsNotReported(string sql, string moduleAttribute, string hostAttribute) {
+        var reports = Image(ReportsModule(sql, assemblyAttributes: moduleAttribute), "Acme.Reports");
+
+        var run = RunBootstrapper(hostAttribute + "\nnamespace Host { internal static class Marker { } }", reports);
+
+        run.Diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
+    }
+
     // --- The optional-source gate in the handler pipeline -----------------------------------------------------------
 
     [Fact]
@@ -505,7 +604,8 @@ public sealed class ModuleReadSurfaceGeneratorTests {
     [Fact]
     public void TheBootstrapperReusesTheReads_AfterAnIrrelevantEdit() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
-            new AppModuleDiscoveryGenerator(), AnalyticsWithOptionalPayroll, "BootstrapperModuleReads", "Bootstrapper");
+            new AppModuleDiscoveryGenerator(), AnalyticsWithOptionalPayroll, "ModuleReadsExternalSchemas",
+            "BootstrapperModuleReads", "Bootstrapper");
     }
 
     // --- Helpers ----------------------------------------------------------------------------------------------------

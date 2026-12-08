@@ -288,8 +288,8 @@ its tables, so its readers keep reading them.
 The generated bootstrapper calls the modules' registrations and maps their endpoints in one order: a module comes
 after every module it depends on, and among modules that are free to go next, by ordinal name. A dependency on a
 module the application does not compose fails the build (`ELMOD012`), naming both modules; a read of a module the
-application does not compose fails it too (`ELMOD024`), unless the handler marks it as an
-[optional source](#optional-sources).
+application does not compose fails it too (`ELMOD024`), and so does a read of a schema no module of the application
+owns (`ELMOD027`), unless the handler marks it as an [optional source](#optional-sources).
 
 ### Modules that depend on each other
 
@@ -317,7 +317,7 @@ change, who authorizes a use of it, and what checks it.
 | Module contract | `[ModuleContract]`, or the module's contract assembly | other modules, in process | its callers change with it, in the application's build | none of its own: the calling handler's | the compiler; reaching past it is `ELMOD002` |
 | Integration events | event types of the contract | consumers, after the commit, through the outbox | its consumers change with it; a message still in the outbox was written by the release before | none: a consumer is no caller | the compiler |
 | Extension points and required ports | `[ExtensionPoint]`, `[RequiredPort]` | implementations and contributions of other modules or the host | its implementations change with it, in the application's build | none of its own | the compiler; a missing required port refuses the host |
-| Read surface | `[ReadSurface]` | other modules' SQL, in the same database | no version: the owner's migration changes it and its readers change in the same change | none of its own: the reading handler's permission | `ELMOD020`–`ELMOD026`, the schema snapshot's drift check, and on PostgreSQL a [role per module](/docs/capabilities/migrations#module-roles) |
+| Read surface | `[ReadSurface]` | other modules' SQL, in the same database | no version: the owner's migration changes it and its readers change in the same change | none of its own: the reading handler's permission | `ELMOD020`–`ELMOD027`, the schema snapshot's drift check, and on PostgreSQL a [role per module](/docs/capabilities/migrations#module-roles) |
 
 Inside one application every caller, consumer, implementation and reader is known to the build, so none of the five
 carries a version: a change and the code it breaks land together, and the build says where.
@@ -399,11 +399,24 @@ composition document lists `"reads": ["TimeTracking"]`, and a host that composes
 does not build (`ELMOD024`). A read of a relation `TimeTracking` keeps private is `ELMOD020` in the reader's build, or
 `ELMOD025` in the host's when the reader saw only the contract.
 
+A reader whose build references nothing of a source cannot know whose schema it names; the host's build can, since it
+knows every module it composes. A read of a schema that no module the host composes or references owns is `ELMOD027`:
+the statement would fail at run time with a missing relation. `public` and the system schemas (`pg_catalog`,
+`information_schema`, `pg_*`) are every database's. A schema no module owns but that the database has, an extension's
+or the application's own when it is not `public`, is declared once, on the host or on the module that relies on it:
+
+```csharp
+[assembly: ExternalSchema("cron")]
+```
+
 The scan reads text. It does not see a name composed at run time, a table named without its schema (relying on
 `search_path`), a statement that reaches a relation through `COPY` or a trigger, or a `.sql` file embedded under a
-custom `LogicalName`. On PostgreSQL, [module roles](#enforced-by-the-database) are the guard for those. It also
-counts what only looks like a read: an alias equal to a module's schema after `FROM` (`EXTRACT(year FROM billing.at)`),
-or prose in a string literal that reads like SQL. Rename the alias or reword the text.
+custom `LogicalName`. On PostgreSQL, [module roles](#enforced-by-the-database) are the guard for those. A C# string
+counts as SQL only when it starts like SQL (`SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `FROM`, `JOIN`, `CREATE`
+and the like, after whitespace, comments, parentheses and interpolated values), so prose such as
+`"Loaded from settings.json"` is no read, and neither is a fragment that starts with a column list; a `FROM` inside a
+function call's parentheses (`EXTRACT(year FROM t.at)`) is no read either. Prose that starts like SQL still counts:
+reword it.
 
 ### Composing modules and their own views
 
@@ -447,7 +460,8 @@ public sealed class Earnings(ISqlSession db) : IHandler<Earnings.Query, Result<E
 ```
 
 `Statistics` references nothing of `Payroll`; the name is SQL text. In an application that does not compose `Payroll`
-the build succeeds, nothing is ordered by it, and the handler answers the generic not-found a closed feature answers,
+the build succeeds (no module of that application owns `payroll`, and the handler's `[OptionalSource]` is what makes
+that no `ELMOD027`), nothing is ordered by it, and the handler answers the generic not-found a closed feature answers,
 without running, so the client shows its empty state. The gate sits where the feature gate sits, just inside
 authorization, and decides once, from the build's composition; without one it stays closed. A migration script of the
 composing module never names an optional source (`ELMOD022`): it would fail on a database where that module never
@@ -459,7 +473,7 @@ existed. Views over required sources are fine.
 | --- | --- | --- |
 | Composed and on | reads | reads |
 | Composed, switched off by configuration | reads the data the module kept; the reader stays on | reads the data the module kept |
-| Not composed | the host does not build (`ELMOD024`) | answers not-found |
+| Not composed | the host does not build (`ELMOD024`, or `ELMOD027` when nothing the host references knows the source) | answers not-found |
 
 A switched-off module's stream still runs and its tables stay, so switching it off never breaks its readers; the start
 check that refuses an enabled module whose dependency is off does not count read dependencies. What happens to the

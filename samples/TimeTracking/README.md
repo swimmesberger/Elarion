@@ -79,7 +79,11 @@ data two other modules own, with plain SQL on the SQL session, and injects nothi
   operations are off.
 - **Wrong reads do not build.** A read of a relation another module keeps private is `ELMOD020` (or `ELMOD025` when
   only the host's build sees the owner's whole surface), a write to another module's relation `ELMOD021`, a read of a
-  module the application does not compose outside an `[OptionalSource]` handler `ELMOD024`.
+  module the application does not compose outside an `[OptionalSource]` handler `ELMOD024`. When nothing the host
+  references knows the source, as `TimeTracking.Lite` knows nothing of Payroll, such a read names a schema no module of
+  the application owns, and the host's build reports `ELMOD027`: remove `[OptionalSource("Payroll")]` from
+  `statistics.earnings` and `TimeTracking.Lite` no longer builds, while `TimeTracking.Api`, which composes Payroll,
+  still does.
 - **A schema snapshot for the readers.** The view a reader reads has no version suffix: TimeTracking changes it in a
   migration, and every reader's build must notice. The host holds the application's snapshot,
   `TimeTracking.Api/elarion-sql-schema.json`, and each module project points `ElarionSqlSchemaSnapshot` at it, as a

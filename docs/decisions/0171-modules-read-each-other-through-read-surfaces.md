@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0171: Modules read each other through read surfaces"
-description: "A module publishes the relations of its schema other modules may read and join in the application's one database ([ReadSurface]), the read half of its public API: read-only, without a version suffix, without authorization of its own; the rest of its schema is private. Read dependencies are derived from the schema-qualified names in a module's SQL text, order the modules and their migration streams, never the switches, and are recorded in the manifest for the host to check; [OptionalSource] makes a handler's reads of a module the application may not compose optional, behind a gate that answers not-found; the drift check becomes an error for a read of another module's surface; ELMOD020 to ELMOD026, ELSQL043 to ELSQL045."
+description: "A module publishes the relations of its schema other modules may read and join in the application's one database ([ReadSurface]), the read half of its public API: read-only, without a version suffix, without authorization of its own; the rest of its schema is private. Read dependencies are derived from the schema-qualified names in a module's SQL text, order the modules and their migration streams, never the switches, and are recorded in the manifest for the host to check; [OptionalSource] makes a handler's reads of a module the application may not compose optional, behind a gate that answers not-found; the drift check becomes an error for a read of another module's surface; ELMOD020 to ELMOD027 ([assembly: ExternalSchema] for a schema no module owns), ELSQL043 to ELSQL045."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T22:00:00Z }
 status: stable
 ---
@@ -89,7 +89,8 @@ unqualified name that relies on `search_path`, a statement that reaches a relati
 `LogicalName`. On PostgreSQL the role per module of ADR-0172 is the guard for those: the database refuses the read. The
 scan has false positives, which an author can rename away: a column written as `alias.column` after `FROM` inside
 `EXTRACT(year FROM t.at)` reads as a relation when the alias equals a module's schema, and prose in a string literal
-that looks like SQL counts.
+that looks like SQL counts. *Amended 2026-12-08:* a `FROM` in a function call's parentheses is no longer read, and
+prose only when it starts like SQL; see the amendment under Diagnostics.
 
 **Diagnostics.** All errors, category `Elarion.Modules`:
 
@@ -105,6 +106,38 @@ that looks like SQL counts.
 
 The composition is fixed when the host builds, so "the host refuses to start without a required source" is realised
 as `ELMOD024`, a build error of the host, not a start check.
+
+*Amended 2026-12-08 (unknown schemas):* `ELMOD024` needs an owner, and an owner is known only from a module the build
+sees: composed, referenced, or published on a referenced contract assembly. A packaged module that references nothing
+of its source, as Statistics references nothing of Payroll, records the read without an owner, and a host that does
+not compose the source knew no module of that schema either, so a required read of it built and failed at run time
+with a missing relation. The host's build now reports such a read:
+
+| Id | Reported |
+| --- | --- |
+| `ELMOD027` | In the host's build: a composed module names a relation, read or written, in code or a migration script, in a schema no module the application composes or references owns, and that is neither `public`, a system schema (`pg_catalog`, `information_schema`, `pg_*`) nor declared with `[assembly: ExternalSchema]` |
+
+- **Only the host reports it.** A module's own build cannot tell the schema of a module it does not reference from one
+  no module owns, and the manifest's reads without an owner exist for that reason; the host's build knows the whole
+  composition.
+- **A read in an `[OptionalSource]` handler's code is that source's read** while one of the handler's sources is not
+  composed, or is composed without a schema: it is not reported, and the gate closes the handler. When every source
+  the handler names is composed with a schema, the unknown schema cannot be one of them, and the read is reported. A
+  migration script is never optional.
+- **An error with an explicit escape**, not a warning: a warning lets the host build what fails at run time, and
+  suppressing its id would silence every schema at once. `[assembly: ExternalSchema("cron", …)]` declares the schemas
+  no module owns that modules may name, an extension's (`cron`, `partman`, `timescaledb_information`) or the
+  application's own when it is not `public`; on the host, or on the module that relies on the schema, which carries
+  it to every application that composes the module. Rejected: a warning; an MSBuild property listing the schemas,
+  which a packaged module could not carry to its hosts; and listing well-known extension schemas in the generator,
+  which would always be incomplete and would let a module's typo of one through.
+- **The scan reads fewer false positives**, since a false positive is now an error for any word, not only a module's
+  schema: a `FROM` inside a function call's parentheses (`EXTRACT(year FROM t.at)`, `TRIM(BOTH FROM t.name)`) names
+  no relation, while one inside parentheses that open a query (`(SELECT …`, `(WITH …`) still does; and a C# string is
+  SQL text only when it starts like a statement or a fragment of one (`SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE`,
+  `FROM`, `JOIN`, `CREATE`, …, after whitespace, comments, parentheses and computed values), so prose such as
+  `"Loaded from settings.json"` is not read. A fragment that starts otherwise (a column list ending in `FROM x.y`) is
+  not read either; on PostgreSQL the role per module of ADR-0172 still guards it.
 
 **Optional sources.** `[OptionalSource("Payroll")]` on a handler makes its reads of that module optional. The
 generated pipeline gets `OptionalSourceGateDecorator` at the feature gate's place, just inside visibility and

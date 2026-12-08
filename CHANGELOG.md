@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A read of a schema no module of the application owns does not build** (`Elarion`, `Elarion.Abstractions`,
+  ADR-0171). A packaged module that references nothing of a module it reads records the read without an owner, so a
+  host that composed it without that module built, and the statement failed at run time. The host's build now reports
+  a composed module that names a relation in a schema no module it composes or references owns as `ELMOD027` (error),
+  unless the schema is `public` or a system schema, the read is in the code of an `[OptionalSource]` handler one of
+  whose sources is not composed, or the schema is declared with the new `[assembly: ExternalSchema("cron", …)]` on the
+  host or on the module that relies on it: an extension's schema, or the application's own when it is not `public`.
+  The read scan also stops reading a `FROM` inside a function call's parentheses (`EXTRACT(year FROM t.at)`) and a C#
+  string that does not start like SQL text (prose such as `"Loaded from settings.json"`). See
+  [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
 - **A view column's nullability is derived from the view's plan** (`Elarion.Sql.PostgreSql`, `Elarion.Migrations`,
   `Elarion.Sql.Generators`, ADR-0178). `db snapshot` plans each view and materialized view with `EXPLAIN (VERBOSE,
   FORMAT JSON)` and records a column as non-null only when the plan proves it: a `NOT NULL` column of a base table or

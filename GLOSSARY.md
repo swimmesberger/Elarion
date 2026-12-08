@@ -154,6 +154,13 @@ then the handler answers the generic not-found without running. A module that is
 as composed (ADR-0171).
 _Avoid_: optional dependency, optional module, soft dependency
 
+**External schema**:
+A schema of the application's database that no module owns and that modules may name in their SQL, an extension's
+(`cron`) or the application's own when it is not `public`, declared with `[assembly: ExternalSchema("cron")]` on the
+host or on the module that relies on it. A relation in a schema that no module owns and that is not declared, `public`
+or a system schema is a build error of the host (`ELMOD027`, ADR-0171).
+_Avoid_: shared schema, extension schema (for the declaration), unowned schema
+
 **Composing module**:
 A module that reads and joins other modules' read surfaces to answer what none of them owns alone, a report or a
 statistics page, with views of its own over its required sources at most.
