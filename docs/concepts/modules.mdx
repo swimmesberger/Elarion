@@ -1,6 +1,6 @@
 ---
 title: Modules
-description: A module is an application boundary marked with [AppModule], in one assembly or spread over a contract assembly, an implementation and parts. Its handlers, services, validation metadata, scheduled jobs, and event consumers are registered automatically, its dependencies are derived from what it injects, and the host decides whether configuration may switch it off.
+description: A module is an application boundary marked with [AppModule], in one assembly or spread over a contract assembly, an implementation and parts. Its handlers, services, validation metadata, scheduled jobs, and event consumers are registered automatically, its dependencies are derived from what it injects and what its SQL reads of other modules' read surfaces, and the host decides whether configuration may switch it off.
 ---
 
 A module is an application boundary: a static partial class marked with `[AppModule]`, sitting at the
@@ -237,7 +237,9 @@ naming every problem at once, when:
   ignored otherwise;
 - an enabled module depends on a module that is switched off — it would fail at its first resolution otherwise.
 
-Switching off a module together with every module that depends on it starts.
+Switching off a module together with every module that depends on it starts. A [read dependency](#reading-across-modules)
+does not count here: a module that only reads a switched-off module's read surface stays on and reads the data that
+module kept.
 
 ## Always-on modules
 
@@ -278,9 +280,16 @@ other through a constructor parameter, generic arguments included: a [contract](
 of the same assembly, or any type of the other module's contract assembly. Nothing declares it; the constructor that
 needs the other module is the declaration.
 
+A module also depends on another module when its SQL reads that module's [read surface](#reading-across-modules): a
+**read dependency**, derived from the schema-qualified names in its SQL text. It orders the modules and their
+migration streams like an injected dependency, but it never ties the switches together: a switched-off module keeps
+its tables, so its readers keep reading them.
+
 The generated bootstrapper calls the modules' registrations and maps their endpoints in one order: a module comes
 after every module it depends on, and among modules that are free to go next, by ordinal name. A dependency on a
-module the application does not compose fails the build (`ELMOD012`), naming both modules.
+module the application does not compose fails the build (`ELMOD012`), naming both modules; a read of a module the
+application does not compose fails it too (`ELMOD024`), unless the handler marks it as an
+[optional source](#optional-sources).
 
 ### Modules that depend on each other
 
@@ -296,6 +305,189 @@ everything that depends on any of them, and orders them among themselves by name
   contract), or when both use one piece that can move into a third module that both inject.
 - To keep cycles out of an application, raise the diagnostic in `.editorconfig`:
   `dotnet_diagnostic.ELMOD009.severity = warning`.
+
+## A module's public API
+
+Everything in a module is internal except five things, and each is held by the same three questions: how it may
+change, who authorizes a use of it, and what checks it.
+
+| Part | Declared with | Used by | How it changes | Authorization | Checked by |
+| --- | --- | --- | --- | --- | --- |
+| Operations | `[Handler]` with a transport | clients, over the operation wire, REST or MCP | the module's schema and the client generated from it change with it | the handler's permission, on every call | the schema export and the generated client's types |
+| Module contract | `[ModuleContract]`, or the module's contract assembly | other modules, in process | its callers change with it, in the application's build | none of its own: the calling handler's | the compiler; reaching past it is `ELMOD002` |
+| Integration events | event types of the contract | consumers, after the commit, through the outbox | its consumers change with it; a message still in the outbox was written by the release before | none: a consumer is no caller | the compiler |
+| Extension points and required ports | `[ExtensionPoint]`, `[RequiredPort]` | implementations and contributions of other modules or the host | its implementations change with it, in the application's build | none of its own | the compiler; a missing required port refuses the host |
+| Read surface | `[ReadSurface]` | other modules' SQL, in the same database | no version: the owner's migration changes it and its readers change in the same change | none of its own: the reading handler's permission | `ELMOD020`–`ELMOD026`, the schema snapshot's drift check, and on PostgreSQL a [role per module](/docs/capabilities/migrations#module-roles) |
+
+Inside one application every caller, consumer, implementation and reader is known to the build, so none of the five
+carries a version: a change and the code it breaks land together, and the build says where.
+
+## Reading across modules
+
+A module that declares its schema owns its tables, but every module of an application lives in one database. Some
+modules exist to join what others own: a statistics page, a report, a dashboard. Such a **composing module** reads the
+**read surfaces** of other modules in SQL, in its own transaction, without a contract call per row and without a copy
+of the data
+([ADR-0171](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0171-modules-read-each-other-through-read-surfaces.md)).
+
+### Publishing a read surface
+
+A module publishes the relations of its schema that others may read, usually views over its private tables, on its
+module class or, for a module with a contract assembly, beside `[assembly: ModuleContracts]`, where a reader that
+references only the contract sees it:
+
+```csharp title="TimeTracking.Contract/ContractAssembly.cs"
+[assembly: ModuleContracts("TimeTracking")]
+[assembly: ReadSurface("time_tracking.booked_hours")]
+```
+
+```sql title="TimeTracking/Migrations/V2__publish_booked_hours.sql"
+CREATE VIEW time_tracking.booked_hours AS
+SELECT person, project, sum(hours) AS hours
+FROM time_tracking.time_entries
+GROUP BY person, project;
+```
+
+Every other relation of the schema is private: `time_entries` may change as the module likes as long as the view keeps
+its columns. The surface is held like the rest of the public API:
+
+- **Read-only.** A write goes through the owner's operations or contract. `INSERT INTO`, `UPDATE`, `DELETE FROM`,
+  `MERGE INTO` or `TRUNCATE` against another module's relation is `ELMOD021`, published or not: PostgreSQL's simple
+  views are updatable, and the build catches what the database would allow.
+- **No version suffix.** `time_tracking.booked_hours`, never `booked_hours_v1`. The owner changes the view in a
+  migration, writes `db snapshot`, and the application's build fails at every reader the change breaks, which are
+  fixed in the same change.
+- **No authorization of its own.** The view exposes data to modules, never to callers: the handler that reads it is
+  guarded by its own permission, and a row-level rule stays in that handler.
+
+### Reading it
+
+A reader writes SQL that names the surface, with a schema:
+
+```csharp title="Statistics/StatisticsModule.cs"
+[AppModule("Statistics", Schema = "statistics")]
+public static partial class StatisticsModule;
+
+[Handler("statistics.hoursByProject")]
+public sealed class HoursByProject(ISqlSession db) : IHandler<HoursByProject.Query, Result<HoursByProject.Response>> {
+    public sealed record Query : IQuery;
+    public sealed record Response(IReadOnlyList<ProjectHoursRow> Projects);
+
+    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
+        var rows = await db.QueryAsync<ProjectHoursRow>(
+            $"SELECT project, sum(hours) AS hours FROM time_tracking.booked_hours GROUP BY project ORDER BY project", ct);
+        return new Response(rows);
+    }
+}
+
+[SqlRecord]
+public sealed partial record ProjectHoursRow {
+    public required string Project { get; init; }
+    public required decimal Hours { get; init; }
+}
+```
+
+A typed row over the surface is a `[SqlRecord("time_tracking.booked_hours")]`, or
+`[SqlRecord("time_tracking.booked_hours", FromSchema = true)]` to take its properties from the schema snapshot. The
+[schema snapshot](/docs/capabilities/sql-mapping#reading-another-modules-read-surface) checks every such statement and
+record, so a change of the view breaks the reader's build.
+
+Nothing declares that `Statistics` reads `TimeTracking`. The build finds the schema-qualified names after `FROM`,
+`JOIN`, `USING` and `REFERENCES` in the module's string literals, its `[SqlRecord]` tables and its `.sql` migration
+scripts, and derives a **read dependency**: `Statistics` and its migration stream come after `TimeTracking`, the
+composition document lists `"reads": ["TimeTracking"]`, and a host that composes `Statistics` without `TimeTracking`
+does not build (`ELMOD024`). A read of a relation `TimeTracking` keeps private is `ELMOD020` in the reader's build, or
+`ELMOD025` in the host's when the reader saw only the contract.
+
+The scan reads text. It does not see a name composed at run time, a table named without its schema (relying on
+`search_path`), a statement that reaches a relation through `COPY` or a trigger, or a `.sql` file embedded under a
+custom `LogicalName`. On PostgreSQL, [module roles](#enforced-by-the-database) are the guard for those. It also
+counts what only looks like a read: an alias equal to a module's schema after `FROM` (`EXTRACT(year FROM billing.at)`),
+or prose in a string literal that reads like SQL. Rename the alias or reword the text.
+
+### Composing modules and their own views
+
+A composing module may build views of its own over the surfaces of its required sources, in its own stream, which runs
+after theirs:
+
+```sql title="Statistics/Migrations/V1__create_hours_by_person.sql"
+CREATE VIEW statistics.hours_by_person AS
+SELECT person, sum(hours) AS hours, count(*) AS projects
+FROM time_tracking.booked_hours
+GROUP BY person;
+```
+
+For a report too slow to compute on every call, make it a materialized view and refresh it from a
+[scheduled job](/docs/capabilities/scheduling) of the module. That is a recipe, not framework machinery:
+
+```sql title="Statistics/Migrations/V2__monthly_hours.sql"
+CREATE MATERIALIZED VIEW statistics.monthly_hours AS
+SELECT person, project, sum(hours) AS hours FROM time_tracking.booked_hours GROUP BY person, project;
+```
+
+```csharp
+public sealed class MonthlyHoursRefresh(ISqlSession db) {
+    [ScheduledJob("statistics.refreshMonthlyHours", Cron = "0 3 * * *")]
+    public async ValueTask RunAsync(CancellationToken ct) =>
+        await db.ExecuteAsync($"REFRESH MATERIALIZED VIEW statistics.monthly_hours", ct);
+}
+```
+
+### Optional sources
+
+A composing module that should also work in applications without some module reads that module only in handlers
+marked `[OptionalSource]`:
+
+```csharp
+[Handler("statistics.earnings")]
+[OptionalSource("Payroll")]
+public sealed class Earnings(ISqlSession db) : IHandler<Earnings.Query, Result<Earnings.Response>> {
+    // SELECT … FROM time_tracking.booked_hours b JOIN payroll.hourly_rates r ON r.person = b.person …
+}
+```
+
+`Statistics` references nothing of `Payroll`; the name is SQL text. In an application that does not compose `Payroll`
+the build succeeds, nothing is ordered by it, and the handler answers the generic not-found a closed feature answers,
+without running, so the client shows its empty state. The gate sits where the feature gate sits, just inside
+authorization, and decides once, from the build's composition; without one it stays closed. A migration script of the
+composing module never names an optional source (`ELMOD022`): it would fail on a database where that module never
+existed. Views over required sources are fine.
+
+### Switched off is not absent
+
+| The source is | A required read | An optional read |
+| --- | --- | --- |
+| Composed and on | reads | reads |
+| Composed, switched off by configuration | reads the data the module kept; the reader stays on | reads the data the module kept |
+| Not composed | the host does not build (`ELMOD024`) | answers not-found |
+
+A switched-off module's stream still runs and its tables stay, so switching it off never breaks its readers; the start
+check that refuses an enabled module whose dependency is off does not count read dependencies. What happens to the
+data when a module is removed and composed again is in
+[Migrations › When the composition changes](/docs/capabilities/migrations#when-the-composition-changes).
+
+### Enforced by the database
+
+The build sees only the SQL text it can read. On PostgreSQL a host can make the database refuse the rest:
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .EnforceModuleBoundaries());
+```
+
+Every module with a schema then gets a database role that owns its objects and may read only the other modules' read
+surfaces; each handler, event consumer, scheduled job and call through another module's contract runs its statements
+under its module's role, and a read of a private table fails with SQLSTATE `42501`. See
+[Migrations › Module roles](/docs/capabilities/migrations#module-roles).
+
+### In data engineering terms
+
+A module's tables are owned, validated domain data; its read surface is a conformed layer over them; a composing module
+is what a data platform calls its gold layer. The closer comparison is a data mesh's output port rather than a
+medallion pipeline: a view is virtual, always current and read in the same transaction as the reader's own rows, with
+no copy, and module tables are validated domain data, not raw input. It all runs on the application's one database and
+one connection pool.
 
 ## Endpoints in modules
 

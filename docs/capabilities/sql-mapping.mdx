@@ -945,7 +945,9 @@ the two
 the embedded migration scripts. Nothing to configure when the file sits next to the project file; a project
 without it is not checked.
 
-The workflow for a new column: write the script, run `db snapshot`, commit both, then use the column in a record.
+The workflow for a new column: write the script, run `db snapshot`, commit both, then use the column in a record. An
+application that reads another module's read surface runs it as `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`
+([below](#reading-another-modules-read-surface)).
 
 ### The drift check
 
@@ -1066,6 +1068,61 @@ PostgreSQL plans each statement with `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSO
 nullable: the inner side of a `LEFT JOIN`, the outer side of a `RIGHT JOIN`, both sides of a `FULL JOIN`
 ([ADR-0176](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0176-the-outer-side-of-an-outer-join-is-nullable.md)).
 A non-nullable property for it is then `ELSQL040`. This needs PostgreSQL 16 or later.
+
+### Reading another module's read surface
+
+A module reads another module's data through the relations that module publishes as its
+[read surface](/docs/concepts/modules#reading-across-modules), usually views. The surface has no version: its owner
+changes the view in a migration and every reader must follow in the same change. The drift check is what finds the
+readers, so for a read of another module's surface it never switches itself off silently
+([ADR-0171](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0171-modules-read-each-other-through-read-surfaces.md)):
+
+```csharp
+// A typed row over TimeTracking's surface, declared in the reading module.
+[SqlRecord("time_tracking.booked_hours", FromSchema = true)]
+internal sealed partial record BookedHours;
+
+var rows = await db.QueryAsync<BookedHours>($"{BookedHours.Select} WHERE person = {person}", ct);
+```
+
+| The owner changes the view | The reader's build reports |
+| --- | --- |
+| The view is gone | `ELSQL021` for a record, `ELSQL037` for a statement |
+| A column is gone or renamed | `ELSQL022`, `ELSQL037` (SQLSTATE 42703) or `ELSQL038`; `CS1061` where C# uses a property of a record from the schema |
+| A column's type changed | `ELSQL023` or `ELSQL039`; `CS0029` where C# assigns a property of a record from the schema |
+
+Where the check would otherwise go quiet, a read of another module's surface is an error. Another module is any module
+other than the one whose namespace holds the calling type, and code in no module.
+
+| Case | Diagnostic |
+| --- | --- |
+| A fixed-text statement reads it, and a current or unreadable PostgreSQL snapshot does not describe the statement | `ELSQL043` (error); any other statement stays `ELSQL041` |
+| A record maps it and the snapshot cannot be read, or the record is from the schema and the project has no snapshot | `ELSQL044` (error); any other record stays `ELSQL028` or `ELSQL030` |
+| The project has no snapshot and reads it | `ELSQL045` (warning, once) |
+| The snapshot is stale | `ELSQL027` (warning), as for every record |
+
+Clear the errors by writing the snapshot. The build `db snapshot` runs on needs to succeed before the snapshot can
+describe the new statement, so pass the property that turns `ELSQL043` and `ELSQL044` back into the warnings `ELSQL041`
+and `ELSQL030` for that build:
+
+```bash
+dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot
+```
+
+**A packaged module** does not hold the migrations of the modules it reads, so a snapshot of its own cannot describe
+their views. Point `ElarionSqlSchemaSnapshot` at the snapshot of an application that composes it and its sources; its build then checks
+its statements and records against the views as that application's migrations leave them, and fails when one of them
+changes:
+
+```xml
+<PropertyGroup>
+  <ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../MyApp.Api/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
+</PropertyGroup>
+```
+
+**The nullability of a view's columns is not checked.** PostgreSQL keeps no `NOT NULL` for a view's columns, so the
+snapshot records every one as nullable: a record from the schema over a view gets nullable properties, and `ELSQL024`
+and `ELSQL040` never fire for a view. Declare a property non-null yourself where the view guarantees a value.
 
 ## Transactions (unit of work)
 

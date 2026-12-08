@@ -158,6 +158,17 @@ statement does not fail the command, the build reports it (`ELSQL037`).
   server, with the configured credentials; dropped `WITH (FORCE)` afterwards.
 - **SQLite**: a file in the temporary folder, deleted afterwards.
 
+An application whose modules read another module's [read surface](/docs/concepts/modules#reading-across-modules) runs
+it with the MSBuild property `ElarionSqlSnapshotBuild`:
+
+```bash
+dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot
+```
+
+A statement or record over another module's surface that the snapshot cannot check yet is an error in a normal build
+(`ELSQL043`, `ELSQL044`), and the command needs a build that succeeds; the property makes them the warnings `ELSQL041`
+and `ELSQL030` for that build ([SQL mapping](/docs/capabilities/sql-mapping#reading-another-modules-read-surface)).
+
 ## db dump
 
 | Option | Default | Meaning |

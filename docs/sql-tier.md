@@ -203,6 +203,15 @@ columns, and a non-null integer `version` column. A view gets a generated record
 types, not for nullability and keys. The drift check compares an enum stored by name with the column's
 `CHECK … IN (…)` or its PostgreSQL enum type, which closes the remainder of 2.4.
 
+A module that reads another module's read surface
+([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md)) depends on this check more than any
+other reader: the surface has no version, so the drift check is how the owner of a view finds every reader its change
+breaks. For such a read the check never switches off quietly. A fixed-text statement the snapshot does not describe is
+the error `ELSQL043`, a record without a readable snapshot (or from the schema without any) `ELSQL044`, and a project
+without a snapshot gets the warning `ELSQL045`; a packaged module points `ElarionSqlSchemaSnapshot` at an application's
+snapshot. A stale snapshot stays a warning, for the reason above, and the build `db snapshot` runs on passes
+`-p:ElarionSqlSnapshotBuild=true` to turn the two errors back into warnings.
+
 ### 2.4 The mapped types are too few
 
 A column maps to a primitive, an enum by its number, or JSON. Missing, in the order applications meet them:
@@ -701,6 +710,12 @@ flag (2.9).
   is the shared type, and the compiler keeps the keys apart. The generator generates no key types, and the check
   needs no foreign keys in the snapshot: the attribute declares the reference, and the snapshot compares the two
   columns' types.
+- **The nullability of a view's columns.** PostgreSQL keeps no `NOT NULL` for a view's columns, so the snapshot
+  records each one as nullable: a record from the schema over a view gets nullable properties, and `ELSQL024` and
+  `ELSQL040` never fire for a view, read surfaces included. Proposed in
+  [ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md): `db snapshot` describes each view's
+  definition (`pg_get_viewdef`) through the statement description it already runs, which knows the table and column
+  a result column is read from and so its nullability. Not built.
 - **How far SQLite goes.** No tool read holds a parity rule: each documents at the feature what one database
   lacks. The proposal follows that. Key statements, the drift check, generated records and the test fixture work
   on both. On SQLite `[SqlVersion]` needs a column, no trigger applies the updated time (2.2), a schema change

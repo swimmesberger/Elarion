@@ -52,7 +52,7 @@ minor releases may include breaking changes.
   of another module, and outside a transaction with `SET ROLE`, reset before the connection goes back to the pool; an
   EF Core context in the session switches before each command. A module that reads another module's private table is
   refused by the database (SQLSTATE 42501). Calling it on a SQLite host throws. The module template's reference host
-  turns it on. New API: `ModuleCode`, `ModuleCodeTracking`, `ISqlSessionRoles`, the `ISqlSessionEnlistment` members
+  turns it on. See [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles). New API: `ModuleCode`, `ModuleCodeTracking`, `ISqlSessionRoles`, the `ISqlSessionEnlistment` members
   `PrepareStatement[Async]` and `ReleaseConnection`, the `IMigrationSession` hooks `BeginPlanAsync`,
   `EnterStreamAsync`, `CompleteStreamAsync` and `EndPlanAsync` with `MigrationSessionPlan`, and an optional
   `PostgreSqlModuleBoundaryOptions` on the `PostgreSqlMigrationDatabase` constructors.
@@ -73,7 +73,8 @@ minor releases may include breaking changes.
   its tables. `MigrationStream.ReadSurface` carries the published relations; `ElarionComposedModule` gains `Reads`,
   `OptionalReads` and `ReadSurface`, and the composition document `reads`, `optionalReads` and `readSurface`. Reads
   are recorded in each assembly's manifest (`Elarion.Manifest.Reads.v1`, `Elarion.Manifest.ReadSurface.v1`,
-  `Elarion.Manifest.OptionalSource.v1`), so the host checks what a module's own build could not.
+  `Elarion.Manifest.OptionalSource.v1`), so the host checks what a module's own build could not. See
+  [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
 - **Diagnostics for cross-module reads** (`Elarion`, ADR-0171): `ELMOD020` (a read of a private relation), `ELMOD021`
   (a write of another module's relation), `ELMOD022` (a migration script naming an optional source), `ELMOD023` (an
   invalid read surface), `ELMOD024` (a read of a module the application does not compose), `ELMOD025` (a private read
@@ -650,6 +651,22 @@ minor releases may include breaking changes.
   `db snapshot` and the other database commands refuse a server older than 16 before they lock or change anything, and
   the message names the version found. The schema snapshot's described statements use `EXPLAIN (GENERIC_PLAN)`, which
   PostgreSQL 16 introduced. Upgrade the server before upgrading Elarion.
+- **BREAKING: a module reads another module's schema only through its read surface** (`Elarion`, ADR-0171). In an
+  application whose modules declare their schemas, a module's SQL that reads a relation of another module's schema
+  the owner does not publish with `[ReadSurface]` no longer builds (`ELMOD020`, or `ELMOD025` in the host), and one
+  that writes another module's relation, published or not, neither (`ELMOD021`). Publish the relations readers need,
+  usually as views, with `[ReadSurface("schema.name")]` on the owner's module class or contract assembly, and move
+  writes to the owner's operations or contract. Such reads now also order the modules and their migration streams
+  (`ELMOD009` reports a read cycle), and a host that composes the reader without the owner does not build
+  (`ELMOD024`). See
+  [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
+- **BREAKING (binary): `PostgreSqlMigrationDatabase`'s constructors take a trailing optional
+  `PostgreSqlModuleBoundaryOptions? boundaries`** (`Elarion.Sql.PostgreSql`, ADR-0172). Source that calls them compiles
+  unchanged; an assembly compiled against the previous signature must be rebuilt.
+- **A module's `[Service]` registered under a module contract is resolved through a factory** (`Elarion`, ADR-0172).
+  The registration puts the generated contract forwarder in front of the implementation while the host tracks module
+  code, so the composition document lists such an implementation of a required port or contribution to an extension
+  point as `a factory` instead of its type, with or without `EnforceModuleBoundaries()`.
 - **A database ahead of the migration plan is refused** (`Elarion.Migrations`). A stream whose history records a
   version above every version its plan knows (its versioned steps and baseline scripts) was migrated by a newer
   release; `ValidateAsync` now reports it and `MigrateAsync` refuses it before any step runs, naming the stream, the

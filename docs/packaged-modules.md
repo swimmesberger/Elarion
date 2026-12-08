@@ -167,8 +167,26 @@ application cannot reference that application's entities, and the module's table
 - It works on the application's connection, so a handler that calls a module contract writes both modules'
   rows in one transaction ([ADR-0015](decisions/0015-ef-core-transaction-participation.md)). The schema is
   therefore part of the module's model, not of the connection's search path.
-- References across the boundary are by ID: no foreign key, no navigation, no join. A module that needs
-  another's data asks that module's contract; a page that shows both composes two parts (section 8).
+- References across the boundary are by ID: no foreign key, no navigation. A module that needs a record of
+  another asks that module's contract; a page that shows both composes two parts (section 8).
+- **Reading across modules** goes through a **read surface**
+  ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md), built): the module publishes the
+  relations of its schema others may read and join, usually views, with `[ReadSurface]` in its contract assembly,
+  and every other relation stays private. The surface is the read half of its contract: read-only (`ELMOD021`), no
+  version suffix (the owner changes the view and the application's build fails at every reader, `ELSQL021`–`ELSQL023`,
+  `ELSQL037`–`ELSQL039`), no authorization of its own. A module that reads it has a read dependency on its owner,
+  derived from the SQL it names: its stream runs after the owner's, the composition document lists it, and a host
+  without the owner does not build (`ELMOD024`). A packaged module checks its reads against the snapshot of an
+  application that composes it (`ElarionSqlSchemaSnapshot`). A **composing module**, a report over several modules,
+  reads several surfaces in one statement and may define views of its own over its required sources.
+- **Optional sources** let a composing module work in applications that lack a module: its handlers that read that
+  module carry `[OptionalSource("Name")]` and answer not-found while the module is not composed; its migrations never
+  name it (`ELMOD022`).
+- **On PostgreSQL the database can hold the boundary**
+  ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md), built):
+  `EnforceModuleBoundaries()` gives each module a role that owns its schema's objects and may read only the other
+  modules' surfaces; `db migrate` provisions them and every handler runs under its module's role. The module
+  template's reference host turns it on, so a packaged module's install test runs inside its boundary.
 - A module that points at records of kinds it does not know (time booked on a project, a ticket, a building)
   stores the kind and the ID. Inside one context that pair is the last resort; between contexts it is the only
   option ([polymorphic references](concepts/polymorphic-references.mdx)). The owner's delete reaches the module
@@ -177,7 +195,9 @@ application cannot reference that application's entities, and the module's table
   any other module, so one package works in a single-tenant and a multi-tenant host. It never models tenants or
   users of its own.
 - **Presence changes visibility, never data.** Disabling a module hides it and keeps its data. Removing its
-  packages leaves its schema untouched; dropping the schema is a deliberate step of an operator.
+  packages leaves its schema untouched, reported as an orphaned stream; dropping the schema is a deliberate step of
+  an operator (`db drop-stream`), and a module composed again resumes from its history. A database migrated by a newer
+  release is refused (ADR-0171 lists the composition changes).
 
 ## 6. How modules meet
 
@@ -521,6 +541,9 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | Composition document | shipped: `dotnet run -- composition` writes `elarion-composition.json` ([ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md)) |
 | A template that creates a packaged module | shipped: `Elarion.Templates`, `dotnet new elarion-module`, with the install test and the missing-port test ([ADR-0163](decisions/0163-module-tooling.md)) |
 | A build warning for a reference to another module's implementation | shipped: `ELMOD018` ([ADR-0163](decisions/0163-module-tooling.md)) |
+| Reading across modules: read surfaces, derived read dependencies, optional sources, the drift check over another module's surface | shipped: `[ReadSurface]`, `[OptionalSource]`, `ELMOD020`–`ELMOD026`, `ELSQL043`–`ELSQL045` ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md), [spec 0039](../specs/0039-module-read-surfaces.md)) |
+| Module boundaries held by the database | shipped on PostgreSQL, opt-in: `EnforceModuleBoundaries()`, a role per module ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)) |
+| Composition changes between deployments | shipped: orphaned streams reported, `db drop-stream`, a downgrade refused ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md)) |
 | Shared kernel, reference host and shell | the suite's; not built |
 
 ## 13. The steps ahead, in order
@@ -567,7 +590,10 @@ Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 n
 ## 14. Open questions
 
 - Whether a module's UI entry is enough for pages that show several modules' data, or some page needs one query
-  across modules. Recommended: the UI entry; a page that needs a join belongs to one module.
+  across modules. Answered by [ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md) and
+  [ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md): a page that joins several
+  modules' data belongs to a composing module, which reads their read surfaces in SQL; on PostgreSQL the database
+  enforces that it reads nothing else.
 - How far TanStack Router's route types reach across a package boundary, and whether typed links into another
   module's pages are wanted. Answered for the application by ADR-0165: a route factory generic in the parent and the
   path carries the module's ids, paths and params into the application's tree. Between modules, links stay untyped,

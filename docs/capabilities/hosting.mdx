@@ -145,6 +145,9 @@ When the service provider is built, before the container's own validation, the c
 - a [required port](/docs/concepts/cross-module-communication#required-ports-and-extension-points) of a composed
   module without exactly one implementation.
 
+A composed module that reads the [read surface](/docs/concepts/modules#reading-across-modules) of a module the host
+does not compose is refused earlier, by the host's build (`ELMOD024`): the composition is fixed at build time.
+
 When the host starts, as its first hosted service and before any other touches infrastructure, it refuses:
 
 - a SQL database without a connection string, or a store per tenant without the tenant catalog's connection string,
@@ -205,27 +208,57 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 ```json
 {
   "format": 1,
-  "application": { "name": "TimeTracking.Api", "version": "0.5.2+3672690d" },
+  "application": { "name": "TimeTracking.Api", "version": "0.5.3+0f6e7a0a" },
   "database": "PostgreSql",
   "modules": [
     {
       "name": "TimeTracking",
-      "assembly": { "name": "TimeTracking", "version": "0.5.2+3672690d" },
-      "contracts": { "name": "TimeTracking.Contract", "version": "0.5.2+3672690d" },
-      "parts": [{ "name": "TimeTracking.Csv", "version": "0.5.2+3672690d" }],
+      "assembly": { "name": "TimeTracking", "version": "0.5.3+0f6e7a0a" },
+      "contracts": { "name": "TimeTracking.Contract", "version": "0.5.3+0f6e7a0a" },
+      "parts": [{ "name": "TimeTracking.Csv", "version": "0.5.3+0f6e7a0a" }],
       "dependsOn": [],
       "switchable": true,
       "switch": "Modules:TimeTracking:Enabled",
       "enabled": true,
       "schema": "time_tracking",
+      "reads": [],
+      "optionalReads": [],
+      "readSurface": ["time_tracking.booked_hours"],
       "requiredPorts": [
         { "type": "TimeTracking.Contract.IWorkerDirectory", "implementations": ["TimeTracking.Api.StaffDirectory"] }
       ],
       "extensionPoints": [
-        { "type": "TimeTracking.Contract.ITimeEntryRule", "contributions": ["Payroll.NoBlockBeyondADay"] }
+        { "type": "TimeTracking.Contract.ITimeEntryRule", "contributions": ["a factory"] }
       ],
       "operations": ["timeTracking.exportCsv", "timeTracking.record"],
       "permissions": ["timeTracking.exportCsv", "timeTracking.record"],
+      "roles": [],
+      "flags": []
+    },
+    {
+      "name": "Payroll",
+      "dependsOn": ["TimeTracking"],
+      "schema": "payroll",
+      "readSurface": ["payroll.hourly_rates"],
+      …
+    },
+    {
+      "name": "Statistics",
+      "assembly": { "name": "Statistics", "version": "0.5.3+0f6e7a0a" },
+      "contracts": null,
+      "parts": [],
+      "dependsOn": [],
+      "switchable": false,
+      "switch": null,
+      "enabled": true,
+      "schema": "statistics",
+      "reads": ["TimeTracking"],
+      "optionalReads": ["Payroll"],
+      "readSurface": [],
+      "requiredPorts": [],
+      "extensionPoints": [],
+      "operations": ["statistics.earnings", "statistics.hoursByPerson", "statistics.hoursByProject"],
+      "permissions": ["statistics.earnings", "statistics.hoursByPerson", "statistics.hoursByProject"],
       "roles": [],
       "flags": []
     }
@@ -242,9 +275,11 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 | `modules` | Every composed module in initialization order, dependencies first |
 | `assembly`, `contracts`, `parts` | The module's implementation assembly, its contract assembly (or `null`) and its parts, each with name and version |
 | `dependsOn` | The modules it depends on, derived from what it injects |
+| `reads`, `optionalReads` | The modules whose [read surfaces](/docs/concepts/modules#reading-across-modules) it reads, derived from its SQL: as required sources, which order it after them, and as optional sources (`[OptionalSource]`), composed or not |
+| `readSurface` | The relations of its schema it publishes for other modules to read (`[ReadSurface]`) |
 | `switchable`, `switch`, `enabled` | Whether configuration may switch it off, the key that does, and whether the configuration the command ran with leaves it on |
 | `schema` | The schema it owns, whose migration stream it brings, or `null` |
-| `requiredPorts` | Each required port and the types registered for it: exactly one when the host starts; a factory registration is shown as `a factory` |
+| `requiredPorts` | Each required port and the types registered for it: exactly one when the host starts; a factory registration is shown as `a factory`, and so is a module's `[Service]` registered under a module contract, which is resolved through its generated [contract forwarder](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know) |
 | `extensionPoints` | Each extension point and its contributions, any number |
 | `operations` | The names of its operations on the [operation wire](/docs/capabilities/transports/operations), each served at `{prefix}/{operation}`; an operation off the wire (MCP or a connection only) is not listed |
 | `permissions`, `roles`, `flags` | What the module declares in the permission catalog and its feature flags |

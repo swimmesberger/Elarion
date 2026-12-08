@@ -413,7 +413,9 @@ TimeTracking/Migrations/V2__add_billable.sql
   embed `Migrations/**/*.sql` in the module's project), anything in a part assembly
   (`[assembly: ModulePart]`), a code step by its type, an EF Core migration by its `DbContext`.
 - **In module order, the application last.** Streams run in the modules' dependency order, ties by name, one
-  stream after another, never interleaved; the application's own steps run after every module's. Every stream is
+  stream after another, never interleaved. A module that reads another module's
+  [read surface](/docs/concepts/modules#reading-across-modules) depends on it too (`MigrationStream.DependsOn`), so
+  a view over another module's view is created after it; the application's own steps run after every module's. Every stream is
   read and validated before any step runs; a failing step stops the run, and the streams before it stay complete.
 - **On the application's one connection, under one lock.** A module's handler and the application's share
   transactions, and one migration lock serializes everything.
@@ -531,6 +533,12 @@ that. Every one of these keeps the database's history:
   ([Commands](/docs/reference/commands#db-drop-stream)).
 - **Composed again, it resumes.** Its history is still in the database, so only the steps it does not record run.
   After `db drop-stream` it starts again from its first step.
+- **Its readers follow.** A module that reads a switched-off module's read surface keeps reading the data it kept; a
+  module that reads a removed one does not build unless it reads it as an
+  [optional source](/docs/concepts/modules#optional-sources), which then answers not-found
+  ([Switched off is not absent](/docs/concepts/modules#switched-off-is-not-absent)).
+- **Its role follows**, on a host that [enforces module boundaries](#module-roles): kept while the module is switched
+  off, dropped by `db drop-stream`, created again when the module comes back.
 
 ### A downgrade is refused
 
@@ -545,6 +553,76 @@ script](#starting-a-new-database-from-a-baseline-script). A failed row blocks as
 `AheadOfPlan = AheadOfPlanPolicy.Ignore` plans the stream as if the newer rows were not there. It has one legitimate
 use: the deployment that [moves a module out of the application's stream](#the-catalogs-steps-and-the-tenants),
 when the module's old steps were the newest of that stream.
+
+## Module roles
+
+The build checks what a module reads of another module's schema in the SQL text it can see
+([Reading across modules](/docs/concepts/modules#reading-across-modules)). On PostgreSQL a host can make the database
+refuse what it cannot see: a name composed at run time, a table named without its schema, a module built without
+Elarion's generators
+([ADR-0172](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)):
+
+```csharp
+builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)          // or UsePostgreSqlTenantStores(…)
+    .EnforceModuleBoundaries());              // o => o.RolePrefix = "shop" to name the roles yourself
+```
+
+It is opt-in, and a host without it runs as before. On SQLite it throws: SQLite has no roles, and the build-time
+checks are the guard there. The [module template](/docs/concepts/modules#a-packaged-module-from-the-template)'s
+reference host turns it on.
+
+**The roles.** Every module with a schema gets a `NOLOGIN` role, `{prefix}_{schema}`, that owns the module's objects;
+the application gets `{prefix}$app`, which owns the application's stream and the framework's stores. The prefix is the
+login of the connection string unless `RolePrefix` sets it: roles belong to the whole PostgreSQL server, so two
+applications with their own logins never share one. A name longer than 63 bytes keeps its start and ends in `_` and
+eight hex digits of a hash of the whole name.
+
+**What `db migrate` does**, on every run, every statement idempotent:
+
+1. Checks that the login may create roles (`CREATEROLE`, or a superuser), and stops before any step when it may not.
+2. Creates the missing roles and grants the login membership in each. On PostgreSQL 16 and later the login may take on
+   every role (`SET TRUE`) and inherits only the application's, so a statement outside any module has the
+   application's rights and never a module's. On 14 and 15 a grant has no such options: the login inherits every role,
+   only module code is held to its boundary, and the run warns.
+3. Grants each module's role `USAGE` and `CREATE` on its schema and every other role `USAGE`, and hands the objects the login owns in a
+   module's schema (created before enforcement was on) to the module's role.
+4. Runs each stream's steps under its role (`SET ROLE`), so the objects a module's migrations create are its own.
+5. After each module's stream, revokes whatever the other roles held on its tables and sequences and grants them
+   `SELECT` on the relations of its read surface that exist; a relation that left the surface is taken back, and one
+   the migrations did not create is a warning.
+6. At the end, lets every module role read and write the tables of the application's schema and use its sequences,
+   now and later, because the framework's stores (the outbox, idempotency records, the audit trail) are written inside
+   every module's transaction; the application's history table stays the application's.
+
+A view runs with its owner's rights, so a reader reads the surface view without any right on the tables under it.
+
+**At run time** every handler, event consumer and scheduled job runs as its module's code (`ModuleCode`), and so does
+a call through another module's contract, whose generated forwarder enters the implementation's module. The SQL
+session takes on that module's role before each statement: inside a transaction with `SET LOCAL ROLE`, so a rollback to
+a savepoint takes it back and a nested unit of work of another module puts the caller's role back when it commits;
+outside a transaction with `SET ROLE`, reset before the connection goes back to the pool. An EF Core context enlisted
+in the session follows. Every module shares one connection pool. A read of another module's private table fails with
+SQLSTATE `42501`.
+
+Code that none of these starts, a module's own `BackgroundService`, a stream handler, an actor, a connection, a code
+migration step that resolves its own session, runs as the login; enter the module's code by hand where it must run as
+its module:
+
+```csharp
+using var code = ModuleCode.Enter(typeof(DraftSweeper));
+```
+
+Not held to a boundary: a `SECURITY DEFINER` function, which runs with its owner's rights, and the `EXECUTE` right on
+functions, which PostgreSQL grants to `PUBLIC` by default.
+
+**When the composition changes**, the roles follow the streams: a module added gets its role and reads the others'
+surfaces; a module switched off keeps its role and grants, and its data stays readable; a module removed is no longer
+granted anything new, and `db drop-stream` drops its role after what the role owns and holds in the database
+(`DROP OWNED BY`). On a [store per tenant](#the-catalogs-steps-and-the-tenants) every tenant's database is provisioned,
+and the roles, which the server shares, serve all of them; `db drop-stream` keeps a role that another tenant's database
+still uses, with a warning, until the last one drops the stream.
 
 ## Out-of-order scripts
 
@@ -646,7 +724,10 @@ Things to know:
 - **Write it after every script.** A script not recorded in the snapshot with its checksum makes it stale: the
   build warns (`ELSQL027`) and stops checking records, and `db status` fails.
 - **And after a new statement.** On PostgreSQL a fixed-text statement the snapshot does not describe is the
-  warning `ELSQL041`, and `db status` names it and fails. The first snapshot of a project describes its statements
+  warning `ELSQL041`, and `db status` names it and fails. A statement that reads another module's
+  [read surface](/docs/capabilities/sql-mapping#reading-another-modules-read-surface) is the error `ELSQL043` instead,
+  so write the snapshot with `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`, which turns that error back
+  into the warning for the build the command needs. The first snapshot of a project describes its statements
   only on the second run, because the build registers them once the file exists. A paging call's statement is
   described too, as the derived-table read the call runs
   ([SQL mapping](/docs/capabilities/sql-mapping#pages)).

@@ -17,7 +17,7 @@ behavior behind each attribute see the linked capability or concept page.
 ### `[AppModule]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** groups handlers/services/jobs/consumers under a module boundary and emits the `{ModuleType}ElarionModuleServices.ConfigureDefaultServices` sibling plus host bootstrapping. Dependencies on other modules are derived from injected types; only modules the host names in `[assembly: SwitchableModules]` are gated by `Modules:{Name}:Enabled`.
+- **Triggers:** groups handlers/services/jobs/consumers under a module boundary and emits the `{ModuleType}ElarionModuleServices.ConfigureDefaultServices` sibling plus host bootstrapping. Dependencies on other modules are derived from injected types and from the [read surfaces](#readsurface) its SQL reads; only modules the host names in `[assembly: SwitchableModules]` are gated by `Modules:{Name}:Enabled`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -40,7 +40,7 @@ See [Modules](/docs/concepts/modules).
 ### `[assembly: ModulePart]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** assembly
-- **Triggers:** makes the assembly a part of the named module: everything in it belongs to the module whatever its namespace, its generated registrations go into `{RootNamespace}.{Module}ModulePartElarionModuleServices`, and the host calls that registrar inside the module's switch, after the module's own registrations. An assembly has one module role (`ELMOD015`); a part of a module the host does not compose is `ELMOD013`.
+- **Triggers:** makes the assembly a part of the named module: everything in it belongs to the module whatever its namespace, its generated registrations go into `{RootNamespace}.{Module}ModulePartElarionModuleServices`, and the host calls that registrar inside the module's switch, after the module's own registrations. An assembly belongs to a module in one role only (`ELMOD015`); a part of a module the host does not compose is `ELMOD013`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -73,6 +73,36 @@ public interface IWorkerDirectory {
 - **Triggers:** declares an interface other modules contribute to: any number of implementations, none included, which the declaring module consumes by injecting `IEnumerable<T>`. No contribution is a designed state, not a gap. Declared and checked like `[RequiredPort]` (`ELMOD016`, `ELMOD017`). Marker only — no parameters.
 
 See [Cross-module communication › Required ports and extension points](/docs/concepts/cross-module-communication#required-ports-and-extension-points) and [ADR-0153](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0153-required-ports-and-extension-points.md).
+
+### `[ReadSurface]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** class (the `[AppModule]` class), assembly (the module's contract assembly)
+- **Triggers:** publishes relations of the module's schema, usually views, as its read surface: other modules may read and join them, and every other relation of the schema is private. A module that reads one depends on its owner (a read dependency, derived from its SQL); its stream runs after the owner's. A read of a private relation is `ELMOD020` (or `ELMOD025` in the host), a write of any relation of another module `ELMOD021`, an invalid entry `ELMOD023`. On a PostgreSQL host with `EnforceModuleBoundaries()` the database grants `SELECT` on exactly these relations. May be repeated.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `relations` | `params string[]` (ctor) | required | Each `schema.name`, in the module's own schema (`[AppModule(…, Schema = "billing")]`). |
+
+```csharp
+[AppModule("Billing", Schema = "billing")]
+[ReadSurface("billing.invoices")]
+public static partial class BillingModule;
+
+// or, in Billing's contract assembly
+[assembly: ModuleContracts("Billing")]
+[assembly: ReadSurface("billing.invoices")]
+```
+
+### `[OptionalSource]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** class (a handler)
+- **Triggers:** makes the handler's reads of the named module's read surface optional: the application may not compose that module. The generated pipeline then gets a gate at the feature gate's place that answers the generic not-found without running the handler while the module is not composed; a composed module that configuration switches off counts as composed. A migration script of the module that names a relation of an optional source is `ELMOD022`; an attribute on a type that is no handler, on a handler whose response cannot carry a failure (not a `Result`), or naming the handler's own module is `ELMOD026`. May be repeated, one per module.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `module` | `string` (ctor) | required | The name of the module, as its `[AppModule]` names it. |
+
+See [Modules › Reading across modules](/docs/concepts/modules#reading-across-modules) and [ADR-0171](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0171-modules-read-each-other-through-read-surfaces.md).
 
 ### `[Service]`
 

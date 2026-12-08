@@ -155,6 +155,19 @@ assembly (or its own assembly or a part) `[RequiredPort]` (exactly one implement
 or `[ExtensionPoint]` (any number, injected as `IEnumerable<T>`), and register the implementation as a `[Service]`
 where it lives (ADR-0153; `ELMOD016`/`ELMOD017` report a port in no module or not public).
 
+When a module must read or join another module's data in SQL (a report, statistics), read the owner's **read
+surface** (ADR-0171): the owner publishes views over its private tables with `[ReadSurface("billing.invoices")]` on its
+module class or contract assembly, created by its own migrations, and the reader names them schema-qualified in its SQL
+(`[SqlRecord("billing.invoices", FromSchema = true)]` for a typed row). Declare no dependency: the build derives it from
+the SQL, orders the migration streams by it and never ties the switches. Write through the owner's operations or
+contract, never the view (`ELMOD021`); a private relation is `ELMOD020`/`ELMOD025`. A module the application may lack
+is read only in a handler marked `[OptionalSource("Payroll")]`, which answers not-found while it is absent, and never in
+a migration (`ELMOD022`); anything else reading an uncomposed module is `ELMOD024`. No `_v1` views: change the view, fix
+every reader in the same change, and write the snapshot with `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`
+(`ELSQL043`/`ELSQL044` until you do). On PostgreSQL `.EnforceModuleBoundaries()` after `UsePostgreSql(…)` makes the
+database refuse the rest (SQLSTATE 42501); code that no handler, job, consumer or contract call starts (a
+`BackgroundService`) runs as its module inside `using var code = ModuleCode.Enter(typeof(Self));`.
+
 ## Custom endpoints — the escape hatch
 
 For routes `[HttpEndpoint]` can't express (streaming, SSE, file download, third-party webhooks),
@@ -575,8 +588,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   reference data) are an `R__` script or an `IRequiredData` (`AddRequiredData<T>()`, bump `Revision` when the rows
   change), written to run again. Demo data is an `ISeedData` (`AddSeedData<T>()`), loaded by `dotnet run -- db seed`.
   Never seed in a start hook.
-- **References between records stay in the database.** Modules share one schema, so data owned by one module (notes,
-  files) keeps a real foreign key to another module's record and is removed by `ON DELETE CASCADE`. For data attached to
+- **References between records stay in the database.** Modules that share the application's schema (no `Schema` on
+  `[AppModule]`) keep a real foreign key from data owned by one module (notes, files) to another module's record,
+  removed by `ON DELETE CASCADE`; a module with a schema of its own is referenced by ID, read through its read surface
+  and announces deletions with an integration event. For data attached to
   several kinds of records, use an exclusive arc (one nullable FK per kind plus `CHECK (num_nonnulls(...) = 1)`) or a
   shared identity table, never an `(OwnerKind, OwnerId)` pair cleaned up in application code.
 - **In-process calls are typed.** Inject `IHandler<TReq, Result<TRes>>` (or `IHandlerSender`) so a
@@ -666,7 +681,9 @@ High-value pages (paths under `/docs/`, same layout in the repo's `docs/`):
 - FluentValidation just appeared in a `.csproj`;
 - a handler carries `[Authorize]` instead of `[RequirePermission]`;
 - a `try/catch` returns an error DTO instead of a failed `Result<T>`;
-- a migration script is committed without `elarion-sql-schema.json`, or a migration file is named by hand.
+- a migration script is committed without `elarion-sql-schema.json`, or a migration file is named by hand;
+- a module's SQL names another module's private table, writes through its view, or copies its rows through events
+  into a table of its own, instead of reading its read surface.
 
 Each of these has a framework-intended counterpart described above — use it, and check the docs
 page from the table when the exact signature matters.
