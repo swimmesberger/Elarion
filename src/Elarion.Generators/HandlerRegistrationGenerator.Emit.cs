@@ -48,6 +48,7 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendVisibilityMembers(sb, handler);
         AppendUploadLimitsMembers(sb, handler);
         AppendExclusiveKeys(sb, handler);
+        AppendErrorUnionConversions(sb, handler);
 
         if (handler.Cacheable is not null)
             AppendCachePolicy(sb, handler);
@@ -176,6 +177,8 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine("            __handlerLifetime));");
         }
 
+        AppendErrorUnionCallerRegistration(sb, handler);
+
         if (handler.EventConsumerKey is null) {
             // The pipeline metadata singleton, resolvable by request type without building the chain: the
             // per-connection dispatch scope mode reads it to warn once when a pipeline that assumes
@@ -201,7 +204,7 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"    private static {ifaceFqn} BuildPipeline(global::System.IServiceProvider sp)");
         sb.AppendLine("    {");
         sb.AppendLine($"                {ifaceFqn} handler =");
-        sb.AppendLine($"                    sp.GetRequiredService<{handler.HandlerFqn}>();");
+        sb.AppendLine($"                    {InnermostHandlerExpression(handler)};");
         // Collect the decorators actually attached, but only on the first resolution (the composition is constant
         // per process); after the cache is published every later resolution skips collection and allocates nothing.
         sb.AppendLine("                var __steps = __pipeline is null");

@@ -12,24 +12,22 @@ namespace Billing.Application.Modules.Clients.Handlers;
 /// under JSON-RPC, MCP, and HTTP. An <see cref="IQuery"/>, so the pipeline's transaction stage does not wrap it
 /// (ADR-0146); <c>[Cacheable]</c> caches per-user (the default scope) under its resource,
 /// <c>clients</c>, and the query is scoped to <c>OwnerId == user.UserId</c> so one account never sees another's
-/// data.</summary>
+/// data. An unknown id answers the declared error <see cref="ClientNotFound"/>, a case of the result (ADR-0170).</summary>
 [Handler("clients.get")]
 [HttpEndpoint("clients/{id}")]
 [Cacheable(DurationSeconds = 120)]
 public sealed class GetClient(BillingDbContext db, ICurrentUser user)
-    : IHandler<GetClient.Query, Result<GetClient.Response>> {
+    : IHandler<GetClient.Query, Result<GetClient.Response, ClientNotFound>> {
     public sealed record Query(Guid Id) : IQuery;
 
     public sealed record Response(Guid Id, string Number, string Name, string Email);
 
-    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
+    public async ValueTask<Result<Response, ClientNotFound>> HandleAsync(Query query, CancellationToken ct) {
         var client = await db.Clients
             .Where(c => c.OwnerId == user.UserId && c.Id == query.Id)
             .Select(c => new Response(c.Id, c.Number, c.Name, c.Email))
             .FirstOrDefaultAsync(ct);
 
-        return client is null
-            ? AppError.NotFound($"Client {query.Id} was not found.")
-            : client;
+        return client is null ? new ClientNotFound(query.Id) : client;
     }
 }

@@ -1,6 +1,6 @@
 ---
 title: Result & error model
-description: Lookup reference for Result<T>, Result, Unit, AppError, ErrorKind, error codes, and [ProducesError], with the shape of an error on every transport.
+description: Lookup reference for Result<T>, Result<T, TError…>, Result, Unit, AppError, ErrorKind, error codes, [DeclaredError] and [ProducesError], with the shape of an error on every transport.
 ---
 
 A lookup reference for the result and error types. For the conceptual model and how these flow
@@ -198,16 +198,84 @@ wire does not serve), `request.method_not_allowed` (`ErrorCodes.MethodNotAllowed
 Every framework answer carries its specific code, so a client never matches the message text.
 `ErrorCodes.IsValid(code)` checks the format.
 
-## `[ProducesError]` — the declared error contract
+## The declared error contract
 
-A handler declares the failures it can produce, so the schema export and the generated clients describe them
-([ADR-0080](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0080-errors-are-a-declared-contract-with-a-stable-code.md)).
+An operation declares the failures it can produce, so the schema export and the generated clients describe them
+([ADR-0080](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0080-errors-are-a-declared-contract-with-a-stable-code.md),
+[ADR-0170](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0170-declared-errors-are-the-cases-of-the-result.md)).
+Its contract is merged from three sources, sorted by code: the cases of the handler's result, the `[ProducesError]` of
+the handler and of the decorators that wrap it, and the failures the framework implies.
+
+### Declared errors: the cases of the result
+
+`Elarion.Abstractions.Result<T, TError1>` up to `Result<T, TError1, …, TError6>` — a `readonly struct` and a C# union
+whose cases are `T`, each `TError` and `AppError`. Each `TError` is a **declared error**: a type marked
+`[DeclaredError(code, kind)]`.
+
+```csharp title="Result<T, TError1>"
+[Union]
+public readonly struct Result<T, TError1> : Result<T, TError1>.IUnionMembers, IResultLike {
+    public bool IsSuccess { get; }
+    public T Value { get; }  // the success value; default when the result holds an error
+
+    // The union's members: the compiler converts each case to the result and reads it in a switch.
+    public interface IUnionMembers {
+        static Result<T, TError1> Create(T value);
+        static Result<T, TError1> Create(TError1 error);
+        static Result<T, TError1> Create(AppError error);
+        object Value { get; }
+        bool HasValue { get; }
+        bool TryGetValue(out T value);   // and one TryGetValue per case
+    }
+}
+```
+
+```csharp title="[DeclaredError]"
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
+public sealed class DeclaredErrorAttribute(string code, ErrorKind kind) : Attribute {
+    public string Code { get; }
+    public ErrorKind Kind { get; }
+    public string? Message { get; set; } // the message when the type has no Message property of its own
+}
+```
+
+```csharp
+[DeclaredError("clients.not_found", ErrorKind.NotFound, Message = "The client does not exist.")]
+public sealed record ClientNotFound(Guid ClientId);
+
+public async ValueTask<Result<Response, ClientNotFound>> HandleAsync(Query query, CancellationToken ct) {
+    var client = await db.FindAsync(ClientRow.ByKey(query.Id), ct);
+    return client is null ? new ClientNotFound(query.Id) : new Response(client.Id, client.Name);
+}
+```
+
+- **Contract.** Each case is published with its code, its kind and its own type as the payload. A case may live in a
+  contract assembly (`[ModuleContract]`, an assembly without the generator): the generator reads its attribute from
+  metadata.
+- **Pipeline.** The pipeline, the decorators and the transports see `Result<T>`. A declared error reaches them as an
+  `AppError` with the case's code and kind, the case as `Data`, and as `Message` the case's public `string Message`
+  property, else the attribute's `Message`, else a sentence for the kind. The conversion is generated per handler.
+- **Callers in process.** `IHandler<TRequest, Result<T, TError1, …>>` is registered as well: it runs the same pipeline
+  and turns an `AppError` whose `Data` is a case, under that case's code, back into the case. A `switch` over the
+  result that names `T`, every case and `AppError` is exhaustive. A `default` result holds an `Internal` `AppError`.
+- **The open case.** `AppError` holds what the handler does not own: validation, authorization, concurrency answers,
+  and errors it forwards from a service.
+
+Diagnostics, all errors: `ELRPC017` (a case without `[DeclaredError]`), `ELRPC018` (a case that repeats another case,
+the success type, or `AppError`), `ELRPC019` (two cases with one code), `ELRPC020` (an invalid code, or the kind
+`DecisionRequired`, which [`[RequiresDecision]`](/docs/concepts/results-and-errors#asking-the-caller-to-decide) declares), `ELRPC021` (a code declared
+both as a case and with `[ProducesError]`).
+
+### `[ProducesError]` — forwarded errors and decorators
+
+`[ProducesError]` declares what a case cannot name: an error a handler **forwards** by code from a service, whose
+payload type does not identify the code (`SortKeySet.Validate`'s `paging.sort_key_unknown`, a setting write refused with
+`settings.pinned`, an upload refused by `IUploadedFiles`), and the errors an application decorator adds.
 
 ```csharp
 [Handler]
-[ProducesError("token.malformed", ErrorKind.Validation, typeof(TokenProblem))] // specific code + typed payload
-[ProducesError(ErrorKind.NotFound)]                                            // kind-default code, no payload
-public sealed class RedeemToken(...) : IHandler<RedeemToken.Command, Result<RedeemToken.Response>> { ... }
+[ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)] // forwarded from SortKeySet.Validate
+public sealed class ListDevices(...) : IHandler<ListDevices.Query, Result<Page<DeviceRow>>> { ... }
 ```
 
 | Constructor | Declares |
@@ -217,36 +285,12 @@ public sealed class RedeemToken(...) : IHandler<RedeemToken.Command, Result<Rede
 | `ProducesError(string code, ErrorKind kind)` | a specific code, no payload |
 | `ProducesError(string code, ErrorKind kind, Type dataType)` | a specific code with a payload |
 
-The generator adds the failures the framework attaches where they are statically knowable and publishes the merged
-list (sorted by code) with the operation, in the assembly manifest and the `HandlerDispatcher` registration:
-
-| Handler has | Implied errors |
-| --- | --- |
-| validatable request (with `Elarion.Validation`) | `validation` with `ValidationErrorData` |
-| `[Require*]` attribute | `unauthorized`, `forbidden` |
-| `[FeatureGate]` | `not_found` |
-| `[Idempotent]` | `idempotency.key_required`, `idempotency.in_progress`, `idempotency.key_reused`, and the three `concurrency.*` codes |
-| an `ICommand` request without `[NoTransaction]` (the [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) wraps it) | `concurrency.conflict`, `concurrency.contended`, `concurrency.locked` |
-| an `IPreviewableRequest` with a `Result<T>`, `T : IPreviewOutcome<T>` | `preview.changed` with `T`, `preview.unsupported`, and the three `concurrency.*` codes |
-| a request member with [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) | `upload.not_found`, and per declared limit `upload.too_large` with `UploadTooLargeData`, `upload.content_type` with `UploadContentTypeData`, `upload.file_extension` with `UploadFileExtensionData` |
-
-### Declaring errors for many operations
-
-A failure that many handlers share does not need an attribute on each of them. `[ProducesError]` also goes on the
-places that cover a group of operations, and the generator merges those declarations into every operation in scope:
-
 | Placed on | Declares the error for |
 | --- | --- |
 | the handler class (or a base class) | that operation |
 | an [application decorator](/docs/concepts/decorator-pipelines#writing-a-decorator) (`[HandlerDecorator]`) | every operation the decorator wraps |
-| the `[AppModule]` class | every operation in the module |
-| the assembly (`[assembly: ProducesError(...)]`) | every operation declared in that assembly |
 
 ```csharp
-// Kind-default codes the handlers of this assembly return, declared once.
-[assembly: ProducesError(ErrorKind.NotFound)]
-[assembly: ProducesError(ErrorKind.Conflict)]
-
 // A failure the decorator adds to every command it wraps, with its payload.
 [HandlerDecorator(PipelineSlot.Inner)]
 [ProducesError("db.constraint", ErrorKind.Conflict, typeof(ConstraintViolation))]
@@ -254,29 +298,38 @@ public sealed class DbConstraintDecorator<TRequest, TResponse>(IHandler<TRequest
     : IHandler<TRequest, TResponse> where TRequest : ICommand { ... }
 ```
 
-- **Precedence.** When several places declare the same code, the one closest to the handler wins: the handler's own
-  declaration, then the framework's implied errors (the table above), then the application decorators in pipeline
-  order (outermost first), then the module, then the assembly. A default never changes a code the handler declares itself,
-  so a handler can add a typed payload to a kind-default code the assembly declares.
+A module or an assembly declares nothing: an operation's errors are what its handler returns and what wraps it. The
+attribute applies to classes only, and `ELRPC022` reports it on an `[AppModule]` class.
+
+- **Precedence.** When several places declare the same code, the one closest to the handler wins: the cases and the
+  handler's own `[ProducesError]`, then the framework's implied errors (the table below), then the application
+  decorators in pipeline order (outermost first).
 - **Decorators.** The generator finds the decorators that wrap a handler the same way the pipeline does (the
   decorators in its scope, then the host-wide ones), and skips a decorator whose generic constraints exclude the
   handler. A host-wide decorator's errors reach the operations of referenced assemblies in the host's manifest. An
   `AppliesTo` predicate is evaluated at runtime, so a conditional decorator's errors are declared for every operation
-  it can wrap. The framework's own decorators (validation, authorization, feature gates, idempotency, transaction) are
-  covered by the implied errors.
-- **Scope.** An assembly declaration covers the operations declared in that assembly only, not the operations of
-  referenced module assemblies. Each assembly publishes its merged contracts in its manifest, so a host sees them
-  without declaring anything again.
-- **Trade-off.** A default is a promise that an operation *may* fail with that code. An operation in scope that never
-  returns it carries a variant in the schema and the client union that its callers never see. Declare a default on
-  the narrowest scope that fits: the module rather than the assembly, a decorator rather than its handlers.
+  it can wrap.
 
-Diagnostics: `ELERR001` (invalid code), `ELERR002` (one code declared twice on the same handler, decorator, module or
-assembly with different kinds or payloads). Whether a handler *body* returns an undeclared code is not statically
-knowable, so it is checked at runtime in the Development environment: `IErrorContractMonitor` logs each distinct
-undeclared code (or kind mismatch) once as a warning. A code that a decorator, module or assembly declares counts as
-declared and is not reported. `internal` failures and the default `unauthorized`/`forbidden` codes (which
-authorization defaults can attach without a per-handler attribute) are always admitted. Production does no checking.
+### Implied errors
+
+The generator adds the failures the framework attaches where they are statically knowable:
+
+| Handler has | Implied errors |
+| --- | --- |
+| validatable request (with `Elarion.Validation`) | `validation` with `ValidationErrorData` |
+| `[Require*]` attribute, or the default requirement ([ADR-0141](/docs/concepts/authorization)) | `unauthorized`, `forbidden` |
+| `[FeatureGate]` | `not_found` |
+| `[Idempotent]` | `idempotency.key_required`, `idempotency.in_progress`, `idempotency.key_reused`, and the three `concurrency.*` codes |
+| an `ICommand` request without `[NoTransaction]` (the [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) wraps it) | `concurrency.conflict`, `concurrency.contended`, `concurrency.locked` |
+| an `IPreviewableRequest` with a `Result<T>`, `T : IPreviewOutcome<T>` | `preview.changed` with `T`, `preview.unsupported`, and the three `concurrency.*` codes |
+| a request member with [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) | `upload.not_found`, and per declared limit `upload.too_large` with `UploadTooLargeData`, `upload.content_type` with `UploadContentTypeData`, `upload.file_extension` with `UploadFileExtensionData` |
+
+Diagnostics: `ELERR001` (invalid code), `ELERR002` (one code declared twice on the same handler or decorator with
+different kinds or payloads). Whether a handler *body* returns an undeclared code is not statically knowable, so it is
+checked at runtime in the Development environment: `IErrorContractMonitor` logs each distinct undeclared code (or kind
+mismatch) once as a warning. A code a decorator declares counts as declared and is not reported. `internal` failures
+and the default `unauthorized`/`forbidden` codes (which authorization defaults can attach without a per-handler
+attribute) are always admitted. Production does no checking.
 
 ## Wire shape
 

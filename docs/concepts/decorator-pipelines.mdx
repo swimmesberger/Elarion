@@ -232,7 +232,7 @@ Prefer this over a reflection-based helper.
 ### Declaring the errors a decorator adds
 
 A decorator that fails a request returns an `AppError` that no handler can declare, because the handler does not
-know which decorators wrap it. Put [`[ProducesError]`](/docs/reference/result-and-errors#declaring-errors-for-many-operations)
+know which decorators wrap it. Put [`[ProducesError]`](/docs/reference/result-and-errors#produceserror--forwarded-errors-and-decorators)
 on the decorator instead: the generator adds the declaration to every operation the decorator wraps, so the schema and
 the generated client describe it and the development-time contract check does not report it.
 

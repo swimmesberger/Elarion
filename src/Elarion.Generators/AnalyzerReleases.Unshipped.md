@@ -164,6 +164,12 @@
  ELRPC014   | Elarion.Operations                 | Warning  | A written resource is read by no query
  ELRPC015   | Elarion.Operations                 | Warning  | [Reads] or [Writes] does not match the request kind
  ELRPC016   | Elarion.Operations                 | Error    | Handler request or response type is in no JSON context
+ ELRPC017   | Elarion.Operations                 | Error    | Error case is not a declared error
+ ELRPC018   | Elarion.Operations                 | Error    | Error case repeats another case of the result
+ ELRPC019   | Elarion.Operations                 | Error    | Two error cases declare the same code
+ ELRPC020   | Elarion.Operations                 | Error    | Declared error cannot be used
+ ELRPC021   | Elarion.Operations                 | Error    | Error code declared as a case and with [ProducesError]
+ ELRPC022   | Elarion.Operations                 | Error    | [ProducesError] on a module is not read
  ELTX001    | Elarion.Generators                 | Error    | [Transaction] on a handler without a unit of work of its own
  ELTX002    | Elarion.Generators                 | Error    | [Transaction] lock timeout cannot be read
  ELTX003    | Elarion.Generators                 | Warning  | [Transaction] lock timeout has no effect under idempotency

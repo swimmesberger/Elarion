@@ -89,12 +89,23 @@ export interface RpcRequestOptions {
   readonly timeoutMs?: number | false
 }
 
-// The declared error contract of a method (ADR-0080): a union of RpcError variants discriminated by the
+// The declared error contract of a method (ADR-0080, ADR-0170): a union of RpcError variants discriminated by the
 // stable `code`, each with its typed `data`. Narrow with `error.code === ...` or `isRpcMethodError`.
 export type RpcErrorCode<M extends RpcMethod> = keyof RpcMethods[M]['errors'] & string
 export type RpcMethodError<M extends RpcMethod> = {
-  [C in RpcErrorCode<M>]: RpcError<C, RpcMethods[M]['errors'][C] extends { data: infer D } ? D : never>
+  [C in RpcErrorCode<M>]: RpcError<C, RpcMethods[M]['errors'][C] extends { data: infer D } ? D : never> & {
+    readonly declared: true
+  }
 }[RpcErrorCode<M>]
+
+// An error a method does not declare: a code the schema did not know when the client was generated (a newer
+// server), or a failure of the transport. Its code is any string and its data unknown.
+export type RpcUndeclaredError = RpcError<string, unknown> & { readonly declared: false }
+
+// Every RpcError a call of `M` can fail with: an open union of its declared errors and the undeclared case,
+// discriminated by `declared`. Narrowed with `declared`, a switch over the code of a declared error is exhaustive,
+// and the undeclared case keeps a code a newer server adds from passing for one of them. `rpcCallError` gives it.
+export type RpcCallError<M extends RpcMethod> = RpcMethodError<M> | RpcUndeclaredError
 
 export type RpcEndpoint<M extends RpcMethod> = (
   params: RpcParams<M>,
@@ -255,12 +266,33 @@ export function invalidationKeys(method: RpcMethod, options: RpcInvalidationOpti
 
 // The error codes each method declares (ADR-0080), with the kind each fails with: an error's kind is read here
 // first, because the HTTP status alone does not tell it (409 answers a conflict and a decision alike).
-const rpcErrorKinds: Partial<Record<RpcMethod, Readonly<Record<string, RpcErrorKind>>>> = {"clients.create":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","conflict":"conflict","forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"clients.get":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"},"clients.list":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"},"invoices.clientDunning":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"},"invoices.create":{"business_rule":"business_rule","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"invoices.list":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"},"invoices.sendStatus":{"forbidden":"forbidden","not_found":"not_found","unauthorized":"unauthorized"}}
+const rpcErrorKinds: Partial<Record<RpcMethod, Readonly<Record<string, RpcErrorKind>>>> = {"clients.create":{"clients.email_taken":"conflict","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"clients.get":{"clients.not_found":"not_found","forbidden":"forbidden","unauthorized":"unauthorized"},"clients.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.clientDunning":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.create":{"accounts.credit_limit_exceeded":"business_rule","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"invoices.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.sendStatus":{"forbidden":"forbidden","invoices.send_job_not_tracked":"not_found","unauthorized":"unauthorized"}}
 
 /** True when `error` is an RpcError carrying one of the error codes `method` declares. */
 export function isRpcMethodError<M extends RpcMethod>(method: M, error: unknown): error is RpcMethodError<M> {
+  return error instanceof RpcError && declaresErrorCode(method, error.code)
+}
+
+/**
+ * `error` as an error of a call of `method`: a declared error (`declared: true`, narrowed by `code`) or the
+ * undeclared case. Undefined when `error` is no RpcError (a timeout, an aborted call, a protocol failure).
+ */
+export function rpcCallError<M extends RpcMethod>(method: M, error: unknown): RpcCallError<M> | undefined {
+  if (!(error instanceof RpcError)) return undefined
+  return withDeclared(error, declaresErrorCode(method, error.code)) as RpcCallError<M>
+}
+
+function declaresErrorCode(method: RpcMethod, code: string): boolean {
   const declared = rpcErrorKinds[method]
-  return error instanceof RpcError && declared !== undefined && Object.prototype.hasOwnProperty.call(declared, error.code)
+  return declared !== undefined && Object.prototype.hasOwnProperty.call(declared, code)
+}
+
+// An error raised for another method keeps its own `declared`; read for this one, the flag says what this one declares.
+function withDeclared(error: RpcError, declared: boolean): RpcError {
+  if (error.declared === declared) return error
+  const copy = Object.create(Object.getPrototypeOf(error) as object, Object.getOwnPropertyDescriptors(error)) as RpcError
+  Object.defineProperty(copy, 'declared', { value: declared, enumerable: true })
+  return copy
 }
 
 // The coarse kind of a server error: what failed, as a page or a retry policy branches on it. The HTTP status does
@@ -284,6 +316,8 @@ export interface RpcErrorDetails {
   readonly reference?: string | undefined
   // The coarse kind; defaults to the kind of the status and code.
   readonly kind?: RpcErrorKind | undefined
+  // Whether the called method declares the code; defaults to false.
+  readonly declared?: boolean
 }
 
 // The server's answer that a call failed: the HTTP status and the problem details body (RFC 9457) it came with.
@@ -303,6 +337,11 @@ export class RpcError<TCode extends string = string, TData = unknown> extends Er
    * user can quote it. Undefined for every other error.
    */
   readonly reference: string | undefined
+  /**
+   * Whether the called method declares the code in its contract (the schema the client was generated from): the
+   * discriminant of RpcCallError. False for a code a newer server added, and for an error built without a method.
+   */
+  readonly declared: boolean
 
   constructor(status: number, message: string, details?: RpcErrorDetails) {
     super(message)
@@ -312,6 +351,7 @@ export class RpcError<TCode extends string = string, TData = unknown> extends Er
     this.data = details?.data as TData
     this.reference = details?.reference
     this.kind = details?.kind ?? statusErrorKind(status, this.code)
+    this.declared = details?.declared ?? false
   }
 
   get isValidation() {
@@ -783,11 +823,13 @@ function toRpcError(
   const message = [problem.detail, problem.title, statusText]
     .find((text): text is string => typeof text === 'string' && text !== '') ?? `HTTP ${status}`
   const declared = rpcErrorKinds[method]
+  const isDeclared = declared !== undefined && Object.prototype.hasOwnProperty.call(declared, code)
   const rpcError = new RpcError(status, message, {
     code,
     data: problem.data !== undefined ? problem.data : validationData(problem.errors),
     reference: typeof problem.reference === 'string' ? problem.reference : undefined,
-    kind: declared !== undefined && Object.prototype.hasOwnProperty.call(declared, code) ? declared[code] : undefined,
+    kind: isDeclared ? declared[code] : undefined,
+    declared: isDeclared,
   })
   // A declared payload is part of the contract: validate it like a result so clients can trust the typing.
   if (validate) {

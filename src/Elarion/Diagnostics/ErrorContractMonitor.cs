@@ -10,8 +10,9 @@ namespace Elarion;
 /// <summary>Registration of the development-time error-contract check (ADR-0080).</summary>
 public static class ErrorContractMonitorServiceCollectionExtensions {
     /// <summary>
-    /// Registers the <see cref="IErrorContractMonitor"/> (idempotent). Whether a handler body returns a code its
-    /// <see cref="ProducesErrorAttribute"/> declarations do not cover is not statically knowable, so the contract is
+    /// Registers the <see cref="IErrorContractMonitor"/> (idempotent). Whether a handler body returns an
+    /// <see cref="AppError"/> code that neither the cases of its result (<see cref="DeclaredErrorAttribute"/>) nor its
+    /// <see cref="ProducesErrorAttribute"/> declarations cover is not statically knowable, so the contract is
     /// verified at runtime — only in the Development environment, where each distinct violation is logged once as a
     /// warning. In every other environment the monitor does nothing and costs one failed-result dictionary lookup.
     /// </summary>
@@ -43,8 +44,9 @@ internal sealed class LoggingErrorContractMonitor(ILogger logger) : IErrorContra
         if (declared is null)
             logger.LogWarning(
                 "Operation {Operation} failed with error code {Code} ({Kind}) that it does not declare. " +
-                "Declare it with [ProducesError] on the handler, on the decorator that returns it, or as a module or " +
-                "assembly default, so the schema and generated clients describe it.",
+                "Declare it as a case of the handler's result (a [DeclaredError] type), with [ProducesError] on the " +
+                "handler when it forwards the error from a service, or on the decorator that returns it, so the " +
+                "schema and generated clients describe it.",
                 operation, error.Code, error.Kind);
         else
             logger.LogWarning(

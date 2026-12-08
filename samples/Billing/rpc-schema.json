@@ -43,6 +43,20 @@
       },
       "module": "Clients",
       "errors": {
+        "clients.email_taken": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "email"
+            ]
+          }
+        },
         "concurrency.conflict": {
           "kind": "conflict"
         },
@@ -52,14 +66,8 @@
         "concurrency.locked": {
           "kind": "conflict"
         },
-        "conflict": {
-          "kind": "conflict"
-        },
         "forbidden": {
           "kind": "forbidden"
-        },
-        "not_found": {
-          "kind": "not_found"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -140,11 +148,23 @@
       },
       "module": "Clients",
       "errors": {
+        "clients.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
         "forbidden": {
           "kind": "forbidden"
-        },
-        "not_found": {
-          "kind": "not_found"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -201,9 +221,6 @@
       "errors": {
         "forbidden": {
           "kind": "forbidden"
-        },
-        "not_found": {
-          "kind": "not_found"
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -329,9 +346,6 @@
         "forbidden": {
           "kind": "forbidden"
         },
-        "not_found": {
-          "kind": "not_found"
-        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -397,8 +411,27 @@
       },
       "module": "Invoicing",
       "errors": {
-        "business_rule": {
-          "kind": "business_rule"
+        "accounts.credit_limit_exceeded": {
+          "kind": "business_rule",
+          "data": {
+            "type": "object",
+            "properties": {
+              "outstandingCents": {
+                "type": "integer"
+              },
+              "amountCents": {
+                "type": "integer"
+              },
+              "limitCents": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "outstandingCents",
+              "amountCents",
+              "limitCents"
+            ]
+          }
         },
         "concurrency.conflict": {
           "kind": "conflict"
@@ -412,8 +445,20 @@
         "forbidden": {
           "kind": "forbidden"
         },
-        "not_found": {
-          "kind": "not_found"
+        "invoices.client_not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
         },
         "unauthorized": {
           "kind": "unauthorized"
@@ -508,9 +553,6 @@
         "forbidden": {
           "kind": "forbidden"
         },
-        "not_found": {
-          "kind": "not_found"
-        },
         "unauthorized": {
           "kind": "unauthorized"
         }
@@ -573,8 +615,20 @@
         "forbidden": {
           "kind": "forbidden"
         },
-        "not_found": {
-          "kind": "not_found"
+        "invoices.send_job_not_tracked": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "jobId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "jobId"
+            ]
+          }
         },
         "unauthorized": {
           "kind": "unauthorized"

@@ -149,6 +149,24 @@ try {
 }
 ```
 
+`declared` tells whether the called method declares the error's code. `rpcCallError('method', error)` gives a caught
+error as `RpcCallError<'method'>`, an open union: the declared errors (`declared: true`), discriminated by `code`, and
+the undeclared case (`declared: false`, any code), which a newer server's code or a failure of the transport falls
+into. Narrowed by `declared`, a switch over the declared codes is exhaustive, so a handler that declares a new error
+(a new case of its result, ADR-0170) breaks the build of every page that does not handle it:
+
+```ts
+import { rpcCallError } from './generated/rpc-client'
+
+const error = rpcCallError('clients.get', caught)
+if (error === undefined || !error.declared) throw caught
+switch (error.code) {
+  case 'clients.not_found': return renderNotFound(error.data.clientId)
+  case 'unauthorized': case 'forbidden': return renderDenied()
+  default: return error satisfies never
+}
+```
+
 `timeoutMs` (with `timeoutFor(method)`, a handler's `[ClientTag("timeout", "180s")]` and a per-call `timeoutMs`) aborts
 a request that takes too long with `RpcTimeoutError`; `mapError(error, context)` turns every thrown error into the
 application's own (keep the original as `cause`); `isRetryable(error)` tells a failure a retry can clear (network,

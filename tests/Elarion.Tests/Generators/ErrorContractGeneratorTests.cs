@@ -393,13 +393,12 @@ public sealed class ErrorContractGeneratorTests {
     }
 
     // A multi-handler source for the scope tests: two modules, two application decorators of the assembly, and a
-    // command without a transaction. Each test fills in its own assembly, module, decorator and handler declarations.
-    // The scoped handlers are anonymous so their contracts hold only what each test declares; an operation that takes
-    // its own permission (ADR-0141) also lists unauthorized and forbidden.
+    // command without a transaction. Each test fills in its own module, decorator and handler declarations. The scoped
+    // handlers are anonymous so their contracts hold only what each test declares; an operation that takes its own
+    // permission (ADR-0141) also lists unauthorized and forbidden.
     private const string Anonymous = "[Elarion.Abstractions.Authorization.AllowAnonymous]";
 
     private static string Scoped(
-        string assemblyAttributes = "",
         string ordersModuleAttributes = "",
         string conflictDecoratorAttributes = "",
         string commandDecoratorAttributes = "",
@@ -411,8 +410,6 @@ public sealed class ErrorContractGeneratorTests {
           using Elarion.Abstractions;
           using Elarion.Abstractions.Modules;
           using Elarion.Abstractions.Pipeline;
-
-          {{assemblyAttributes}}
 
           namespace Sample.Scoped {
               public sealed record Conflicted(string Constraint);
@@ -485,46 +482,24 @@ public sealed class ErrorContractGeneratorTests {
           """;
 
     [Fact]
-    public void AssemblyDefaults_ApplyToEveryOperation_AndNeverOverrideTheHandlersOwnDeclaration() {
-        var generated = Run(Scoped(
-            assemblyAttributes:
-            """
-            [assembly: ProducesError(ErrorKind.NotFound)]
-            [assembly: ProducesError(ErrorKind.Conflict)]
-            """,
-            handlerAttributes: "[ProducesError(ErrorKind.NotFound, typeof(Sample.Scoped.Conflicted))]"), out var diagnostics);
+    public void ProducesErrorOnAModule_IsReported_AndDeclaresNothing() {
+        // A module used to declare defaults for its operations (ADR-0080); a handler's own errors are now the cases of
+        // its result (ADR-0170), so the attribute on a module is an error, not a silent no-op.
+        var generated = Run(Scoped(ordersModuleAttributes: "[ProducesError(ErrorKind.Conflict)]"), out var diagnostics);
 
-        diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        ContractOf(generated, "billing.get").Should().Equal("conflict:Conflict:", "not_found:NotFound:");
-        ContractOf(generated, "orders.ping").Should().Equal("conflict:Conflict:", "not_found:NotFound:");
-        ContractOf(generated, "orders.get").Should().Equal(
-            "conflict:Conflict:", "not_found:NotFound:global::Sample.Scoped.Conflicted");
-    }
-
-    [Fact]
-    public void ModuleDefaults_ApplyOnlyToTheModulesOperations_AndOverrideTheAssembly() {
-        var generated = Run(Scoped(
-            assemblyAttributes: "[assembly: ProducesError(ErrorKind.BusinessRule)]",
-            ordersModuleAttributes:
-            """
-            [ProducesError(ErrorKind.BusinessRule, typeof(Sample.Scoped.Conflicted))]
-            [ProducesError("order.closed", ErrorKind.Conflict)]
-            """), out _);
-
-        ContractOf(generated, "orders.get").Should().Equal(
-            "business_rule:BusinessRule:global::Sample.Scoped.Conflicted", "order.closed:Conflict:");
-        ContractOf(generated, "billing.get").Should().Equal("business_rule:BusinessRule:");
+        diagnostics.Should().ContainSingle(d => d.Id == "ELRPC022")
+            .Which.GetMessage().Should().Contain("Sample.Scoped.Orders.OrdersModule");
+        ContractOf(generated, "orders.get").Should().BeEmpty();
     }
 
     [Fact]
     public void DecoratorDeclarations_ApplyToTheOperationsTheDecoratorWraps() {
         var generated = Run(Scoped(
             conflictDecoratorAttributes: "[ProducesError(ErrorKind.Conflict, typeof(Conflicted))]",
-            commandDecoratorAttributes: "[ProducesError(\"order.throttled\", ErrorKind.BusinessRule)]",
-            ordersModuleAttributes: "[ProducesError(ErrorKind.Conflict)]"), out var diagnostics);
+            commandDecoratorAttributes: "[ProducesError(\"order.throttled\", ErrorKind.BusinessRule)]"),
+            out var diagnostics);
 
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        // The decorator's declaration (with its payload) beats the module's for the same code.
         ContractOf(generated, "orders.get").Should().Equal("conflict:Conflict:global::Sample.Scoped.Conflicted");
         // The command-only decorator is excluded from queries by its constraint, but wraps commands; a command's
         // transaction stage adds the concurrency answers (ADR-0146)...
@@ -538,9 +513,19 @@ public sealed class ErrorContractGeneratorTests {
     }
 
     [Fact]
-    public void ImpliedErrors_RankAboveDefaults() {
+    public void TheHandlersOwnDeclaration_RanksAboveADecorators() {
         var generated = Run(Scoped(
-            assemblyAttributes: "[assembly: ProducesError(ErrorKind.Unauthorized, typeof(Sample.Scoped.Conflicted))]",
+            conflictDecoratorAttributes: "[ProducesError(ErrorKind.Conflict, typeof(Conflicted))]",
+            handlerAttributes: "[ProducesError(ErrorKind.Conflict)]"), out _);
+
+        ContractOf(generated, "orders.get").Should().Equal("conflict:Conflict:");
+        ContractOf(generated, "billing.get").Should().Equal("conflict:Conflict:global::Sample.Scoped.Conflicted");
+    }
+
+    [Fact]
+    public void ImpliedErrors_RankAboveDecoratorDeclarations() {
+        var generated = Run(Scoped(
+            conflictDecoratorAttributes: "[ProducesError(ErrorKind.Unauthorized, typeof(Conflicted))]",
             handlerAttributes: "[Elarion.Abstractions.Authorization.RequirePermission(\"orders\", \"read\")]"), out _);
 
         ContractOf(generated, "orders.get").Should().Equal("forbidden:Forbidden:", "unauthorized:Unauthorized:");
@@ -549,43 +534,38 @@ public sealed class ErrorContractGeneratorTests {
     }
 
     [Fact]
-    public void InvalidOrConflictingScopeDeclarations_AreReportedOncePerScope() {
+    public void InvalidOrConflictingDecoratorDeclarations_AreReportedOncePerDecorator() {
         Run(Scoped(
-            assemblyAttributes: "[assembly: ProducesError(\"Bad.Code\", ErrorKind.Conflict)]",
-            ordersModuleAttributes:
+            conflictDecoratorAttributes:
             """
             [ProducesError("order.closed", ErrorKind.Conflict)]
             [ProducesError("order.closed", ErrorKind.BusinessRule)]
             """,
-            conflictDecoratorAttributes: "[ProducesError(\"also-bad\", ErrorKind.Conflict)]"), out var diagnostics);
+            commandDecoratorAttributes: "[ProducesError(\"also-bad\", ErrorKind.Conflict)]"), out var diagnostics);
 
-        diagnostics.Where(d => d.Id == "ELERR001").Select(d => d.GetMessage())
-            .Should().HaveCount(2)
-            .And.Contain(m => m.Contains("'ErrorContracts'") && m.Contains("'Bad.Code'"))
-            .And.Contain(m => m.Contains("ConflictDecorator") && m.Contains("'also-bad'"));
+        diagnostics.Should().ContainSingle(d => d.Id == "ELERR001")
+            .Which.GetMessage().Should().Contain("CommandDecorator").And.Contain("'also-bad'");
         diagnostics.Should().ContainSingle(d => d.Id == "ELERR002")
-            .Which.GetMessage().Should().Contain("OrdersModule").And.Contain("'order.closed'");
+            .Which.GetMessage().Should().Contain("ConflictDecorator").And.Contain("'order.closed'");
     }
 
     [Fact]
     public void ScopedContract_IsCachedAfterAnIrrelevantEdit() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
             new ElarionManifestGenerator(),
-            Scoped(
-                assemblyAttributes: "[assembly: ProducesError(ErrorKind.NotFound)]",
-                conflictDecoratorAttributes: "[ProducesError(ErrorKind.Conflict)]"),
+            Scoped(conflictDecoratorAttributes: "[ProducesError(ErrorKind.Conflict)]"),
             "ManifestRpcMethods", "ManifestRpcErrorScopes", "Manifest");
     }
 
     [Fact]
     public void ScopedContract_FollowsAnEditToAnotherFile() {
-        // The defaults live outside the handlers' file: the per-handler discovery stays cached while the scope stage
+        // The decorator lives outside the handlers' file: the per-handler discovery stays cached while the scope stage
         // re-reads the declarations from the current compilation.
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var ct = TestContext.Current.CancellationToken;
         var handlers = CSharpSyntaxTree.ParseText(Scoped(), parseOptions, cancellationToken: ct);
-        var defaults = CSharpSyntaxTree.ParseText("// no defaults yet", parseOptions, cancellationToken: ct);
-        var compilation = CreateCompilation([handlers, defaults]);
+        var decorator = CSharpSyntaxTree.ParseText(AuditDecorator(""), parseOptions, cancellationToken: ct);
+        var compilation = CreateCompilation([handlers, decorator]);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ElarionManifestGenerator().AsSourceGenerator()],
             parseOptions: parseOptions,
@@ -594,14 +574,153 @@ public sealed class ErrorContractGeneratorTests {
         ContractOf(Manifest(driver), "orders.get").Should().BeEmpty();
 
         var edited = CSharpSyntaxTree.ParseText(
-            "[assembly: Elarion.Abstractions.ProducesError(Elarion.Abstractions.ErrorKind.NotFound)]", parseOptions,
-            cancellationToken: ct);
-        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(defaults, edited), ct);
+            AuditDecorator("[ProducesError(ErrorKind.NotFound)]"), parseOptions, cancellationToken: ct);
+        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(decorator, edited), ct);
 
         ContractOf(Manifest(driver), "orders.get").Should().Equal("not_found:NotFound:");
         driver.GetRunResult().Results.Single().TrackedSteps["ManifestRpcMethods"]
             .SelectMany(step => step.Outputs)
             .Should().OnlyContain(output => output.Reason == IncrementalStepRunReason.Cached);
+    }
+
+    private static string AuditDecorator(string attributes) =>
+        $$"""
+          using System.Threading;
+          using System.Threading.Tasks;
+          using Elarion.Abstractions;
+          using Elarion.Abstractions.Pipeline;
+
+          namespace Sample.Scoped;
+
+          {{attributes}}
+          [HandlerDecorator(PipelineSlot.Outer, Order = 2)]
+          public sealed class AuditDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
+              : IHandler<TRequest, TResponse> {
+              public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
+                  inner.HandleAsync(request, ct);
+          }
+          """;
+
+    // A handler whose result declares its errors as cases (ADR-0170); the cases live next to it.
+    private static string UnionHandler(string cases, string errors, string attributes = "") =>
+        $$"""
+          using System.Threading;
+          using System.Threading.Tasks;
+          using Elarion.Abstractions;
+
+          namespace Sample.Union;
+
+          {{cases}}
+
+          {{attributes}}
+          {{Anonymous}}
+          [Handler("seats.book")]
+          public sealed class BookSeat : IHandler<BookSeat.Query, Result<BookSeat.Response, {{errors}}>> {
+              public sealed record Query(string Seat) : IQuery;
+              public sealed record Response(string Seat);
+              public ValueTask<Result<Response, {{errors}}>> HandleAsync(Query request, CancellationToken ct) =>
+                  ValueTask.FromResult(default(Result<Response, {{errors}}>));
+          }
+          """;
+
+    private const string SeatCases =
+        """
+        public sealed record Hold(string Holder);
+
+        [DeclaredError("seats.taken", ErrorKind.Conflict)]
+        public sealed record SeatTaken(Hold By);
+
+        [DeclaredError("seats.unknown", ErrorKind.NotFound, Message = "No such seat.")]
+        public sealed record SeatUnknown;
+        """;
+
+    [Fact]
+    public void TheCasesOfTheResult_AreTheOperationsDeclaredErrors_WithTheCaseAsPayload() {
+        var generated = Run(UnionHandler(SeatCases, "SeatTaken, SeatUnknown"), out var diagnostics);
+
+        diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        ContractOf(generated, "seats.book").Should().Equal(
+            "seats.taken:Conflict:global::Sample.Union.SeatTaken",
+            "seats.unknown:NotFound:global::Sample.Union.SeatUnknown");
+        // The operation's response is the success type, not the union.
+        generated.Should().Contain("global::Sample.Union.BookSeat.Response");
+    }
+
+    [Fact]
+    public void ACaseAndAForwardedError_ShareTheContract() {
+        var generated = Run(UnionHandler(
+            SeatCases, "SeatTaken", "[ProducesError(\"seats.sort_unknown\", ErrorKind.Validation)]"), out _);
+
+        ContractOf(generated, "seats.book").Should().Equal(
+            "seats.sort_unknown:Validation:", "seats.taken:Conflict:global::Sample.Union.SeatTaken");
+    }
+
+    [Fact]
+    public void ACaseFromAContractAssembly_IsReadFromMetadata() {
+        // The case lives in an assembly the generator never ran on, like a module's contract assembly.
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var ct = TestContext.Current.CancellationToken;
+        var contract = CSharpCompilation.Create(
+            "Sample.Contracts",
+            [CSharpSyntaxTree.ParseText(
+                """
+                using Elarion.Abstractions;
+                namespace Sample.Contracts;
+                [DeclaredError("seats.taken", ErrorKind.Conflict)]
+                public sealed record SeatTaken(int Row);
+                """, parseOptions, cancellationToken: ct)],
+            CreateCompilation([]).References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        contract.Emit(image, cancellationToken: ct).Success.Should().BeTrue();
+
+        var handlers = CreateCompilation([
+                CSharpSyntaxTree.ParseText(UnionHandler("using Sample.Contracts;", "SeatTaken"), parseOptions,
+                    cancellationToken: ct)
+            ])
+            .AddReferences(MetadataReference.CreateFromImage(image.ToArray()));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ElarionManifestGenerator().AsSourceGenerator()], parseOptions: parseOptions);
+        driver = driver.RunGenerators(handlers, ct);
+
+        ContractOf(Manifest(driver), "seats.book").Should().Equal("seats.taken:Conflict:global::Sample.Contracts.SeatTaken");
+    }
+
+    [Fact]
+    public void AHandlerWithDeclaredErrors_IsRegisteredBehindAConversionAndAsItsOwnResult() {
+        var generated = RunRegistration(UnionHandler(SeatCases, "SeatTaken, SeatUnknown"), out var diagnostics);
+
+        diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        generated.Should().Contain("new global::Elarion.Pipeline.ErrorUnionHandler<")
+            .And.Contain("new global::Elarion.Pipeline.ErrorUnionCaller<")
+            .And.Contain("\"seats.taken\"").And.Contain("\"No such seat.\"")
+            // A case without a message of its own or in its declaration gets its kind's sentence.
+            .And.Contain("\"The request conflicts with the current state.\"");
+    }
+
+    [Theory]
+    [InlineData("public sealed record Plain;", "Plain", "ELRPC017")]
+    [InlineData("", "AppError", "ELRPC018")]
+    [InlineData("[DeclaredError(\"seats.taken\", ErrorKind.Conflict)] public sealed record Taken;", "Taken, Taken", "ELRPC018")]
+    [InlineData(
+        "[DeclaredError(\"seats.taken\", ErrorKind.Conflict)] public sealed record A; "
+        + "[DeclaredError(\"seats.taken\", ErrorKind.Conflict)] public sealed record B;",
+        "A, B", "ELRPC019")]
+    [InlineData("[DeclaredError(\"Seats.Taken\", ErrorKind.Conflict)] public sealed record Taken;", "Taken", "ELRPC020")]
+    [InlineData("[DeclaredError(\"seats.ask\", ErrorKind.DecisionRequired)] public sealed record Ask;", "Ask", "ELRPC020")]
+    public void AnUnusableCase_IsReported(string cases, string errors, string id) {
+        RunRegistration(UnionHandler(cases, errors), out var diagnostics);
+
+        diagnostics.Should().Contain(d => d.Id == id && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void ACodeDeclaredAsACaseAndWithProducesError_IsReported() {
+        RunRegistration(UnionHandler(
+            SeatCases, "SeatTaken", "[ProducesError(\"seats.taken\", ErrorKind.Conflict)]"), out var diagnostics);
+
+        diagnostics.Should().ContainSingle(d => d.Id == "ELRPC021")
+            .Which.GetMessage().Should().Contain("'seats.taken'");
     }
 
     // One operation's published contract as "code:Kind:payload" entries, decoded from its manifest entry: a
@@ -661,6 +780,19 @@ public sealed class ErrorContractGeneratorTests {
         return driver.GetRunResult().GeneratedTrees
             .SingleOrDefault(t => Path.GetFileName(t.FilePath) == "ElarionManifest.g.cs")?.GetText().ToString()
             ?? string.Empty;
+    }
+
+    // The handler registration generator's output and diagnostics: it owns a result's cases (ELRPC017-ELRPC021).
+    private static string RunRegistration(string source, out IReadOnlyList<Diagnostic> diagnostics) {
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var compilation = CreateCompilation([CSharpSyntaxTree.ParseText(source, parseOptions)]);
+
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new HandlerRegistrationGenerator().AsSourceGenerator()], parseOptions: parseOptions);
+        var result = driver.RunGenerators(compilation, TestContext.Current.CancellationToken).GetRunResult();
+        diagnostics = result.Diagnostics;
+
+        return string.Join("\n", result.GeneratedTrees.Select(t => t.GetText().ToString()));
     }
 
     private static string Run(string source, out IReadOnlyList<Diagnostic> diagnostics) {

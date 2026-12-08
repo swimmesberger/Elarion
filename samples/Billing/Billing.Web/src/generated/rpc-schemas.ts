@@ -96,15 +96,36 @@ export type RpcResultSchemas = typeof rpcResultSchemas
 
 export const rpcErrorDataSchemas = {
   "clients.create": {
+    "clients.email_taken": z.object({
+      email: z.string(),
+    }),
     "validation": z.object({
       errors: z.array(z.string()),
       fieldErrors: z.unknown().optional(),
     }),
   },
+  "clients.get": {
+    "clients.not_found": z.object({
+      clientId: z.string().uuid(),
+    }),
+  },
   "invoices.create": {
+    "accounts.credit_limit_exceeded": z.object({
+      outstandingCents: z.number().int(),
+      amountCents: z.number().int(),
+      limitCents: z.number().int(),
+    }),
+    "invoices.client_not_found": z.object({
+      clientId: z.string().uuid(),
+    }),
     "validation": z.object({
       errors: z.array(z.string()),
       fieldErrors: z.unknown().optional(),
+    }),
+  },
+  "invoices.sendStatus": {
+    "invoices.send_job_not_tracked": z.object({
+      jobId: z.string().uuid(),
     }),
   },
 } as const

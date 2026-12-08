@@ -49,12 +49,48 @@ public sealed record AppError {
 
 `Message` is prose; clients branch on `Code`. Each kind has a default code (`not_found`, `conflict`, `validation`, ...)
 and any factory takes a specific one: `AppError.Conflict("Seat taken.", code: "seat.taken", data: new SeatTaken(4))`.
-A handler **declares** the failures it can produce with `[ProducesError("seat.taken", ErrorKind.Conflict, typeof(SeatTaken))]`;
-the declaration flows into the exported operation schema and the generated TypeScript client, which types `error.code` and
-`error.data` per method. See the [reference](/docs/reference/result-and-errors#produceserror--the-declared-error-contract).
-Failures that many handlers share are declared once: on the assembly or the `[AppModule]` class for kind-default
-codes such as `not_found`, or on the decorator that adds them (see
-[Declaring errors for many operations](/docs/reference/result-and-errors#declaring-errors-for-many-operations)).
+
+## Declared errors: the cases of the result
+
+A handler's own errors are part of its return type. `Result<T, TError1, …>` (up to six declared errors) is a C# union:
+the success value, each **declared error**, or an `AppError`. Each declared error is a type marked
+`[DeclaredError(code, kind)]`:
+
+```csharp
+[DeclaredError("seats.taken", ErrorKind.Conflict, Message = "The seat is taken.")]
+public sealed record SeatTaken(int Row, int Number);
+
+[Handler("seats.book")]
+public sealed class BookSeat(ISqlSession db) : IHandler<BookSeat.Command, Result<Booking, SeatTaken>> {
+    public async ValueTask<Result<Booking, SeatTaken>> HandleAsync(Command command, CancellationToken ct) {
+        if (await IsTakenAsync(command, ct)) return new SeatTaken(command.Row, command.Number);
+        return new Booking(command.Row, command.Number);
+    }
+}
+```
+
+A handler returns any case directly. A caller in process that resolves `IHandler<BookSeat.Command, Result<Booking,
+SeatTaken>>` switches over the cases, and the compiler checks that the switch is exhaustive:
+
+```csharp
+var text = await bookSeat.HandleAsync(command, ct) switch {
+    Booking booking => $"Booked {booking.Row}/{booking.Number}",
+    SeatTaken taken => $"Seat {taken.Row}/{taken.Number} is taken",
+    AppError error => error.Message,   // validation, authorization, concurrency, a forwarded error
+};
+```
+
+The `AppError` case stays open: it holds what the handler does not own, which the pipeline or a called service answers
+with. The generator derives the operation's error contract from the cases, so the exported schema and the generated
+TypeScript client name each code with the case as its typed `data`. Before the pipeline and the transports see a declared
+error, it becomes an `AppError` with the case's code and kind, the case as `Data`, and as `Message` the case's own
+`Message` property, else the attribute's `Message`, else a sentence for the kind. Nothing is looked up at run time: the
+conversions are generated per handler ([ADR-0170](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0170-declared-errors-are-the-cases-of-the-result.md)).
+
+`[ProducesError]` declares what a case cannot: an error a handler **forwards** by code from a service (the paging
+sort refusal, a setting write refused), whose payload type does not name the code, and the errors an application
+decorator adds to the operations it wraps. A module or an assembly declares nothing; the reference has
+[the whole contract](/docs/reference/result-and-errors#the-declared-error-contract).
 
 ### Error kinds
 

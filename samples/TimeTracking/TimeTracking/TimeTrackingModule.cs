@@ -56,18 +56,18 @@ internal sealed class Timesheet(ISqlSession db) : ITimesheet {
 /// </summary>
 [Handler("timeTracking.record")]
 [HttpEndpoint("time-entries")]
-[ProducesError(ErrorKind.NotFound)]
 internal sealed class RecordTime(ITimesheet timesheet, IWorkerDirectory workers, IEnumerable<ITimeEntryRule> rules)
-    : IHandler<RecordTimeCommand, Result<TimeEntry>> {
-    public async ValueTask<Result<TimeEntry>> HandleAsync(RecordTimeCommand command, CancellationToken ct) {
+    : IHandler<RecordTimeCommand, Result<TimeEntry, WorkerUnknown, EntryRefused>> {
+    public async ValueTask<Result<TimeEntry, WorkerUnknown, EntryRefused>> HandleAsync(
+        RecordTimeCommand command, CancellationToken ct) {
         if (command.Hours <= 0) return AppError.Validation("Hours must be positive.");
 
         if (await workers.FindAsync(command.Person, ct) is null)
-            return AppError.NotFound($"Nobody called '{command.Person}' works here.");
+            return new WorkerUnknown(command.Person);
 
         foreach (var rule in rules)
             if (rule.Refuse(command) is { } reason)
-                return AppError.Validation(reason);
+                return new EntryRefused(reason);
 
         return await timesheet.RecordAsync(command.Person, command.Project, command.Hours, ct);
     }

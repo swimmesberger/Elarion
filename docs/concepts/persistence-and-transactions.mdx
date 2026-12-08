@@ -195,7 +195,7 @@ decorator for a preview or a checked commit. They classify an exception from the
 from the commit. The database's code wins over the exception's type: EF Core may wrap a deadlock in a
 `DbUpdateConcurrencyException`, and that is still a deadlock. A failure counts once on
 `elarion.handler.concurrency_failures` and is logged as a warning after the rollback. The codes are part of every
-such command's [declared errors](/docs/reference/result-and-errors#produceserror--the-declared-error-contract), so the generated clients know
+such command's [declared errors](/docs/reference/result-and-errors#the-declared-error-contract), so the generated clients know
 them. A query, a handler whose response is not a `Result`, and an integration-event consumer keep the exception: a
 consumer's message is delivered again.
 
@@ -259,7 +259,8 @@ outside every `SaveChangesInterceptor`. The first error a translator returns bec
 and the unit of work rolls back; a cancellation is never translated. An exception no translator answers gets the
 [default answer](#concurrency-failures) when it is a concurrency failure, and propagates unchanged otherwise. Put no
 exception text in the message: it names tables, columns and values. Declare the codes on
-the handlers that can return them with `[ProducesError]`.
+the handlers that can return them with `[ProducesError]`: a translator's error reaches the handler's caller like a
+forwarded error, not as a case of its result.
 
 The context also carries `Handler`, the `HandlerMetadata` of the handler whose unit of work failed, and
 `ConcurrencyFailure`, the kind of a [concurrency failure](#concurrency-failures) (null for any other exception). A

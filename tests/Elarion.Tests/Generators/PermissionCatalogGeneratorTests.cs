@@ -220,9 +220,13 @@ public sealed class PermissionCatalogGeneratorTests {
                                                    public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) => default;
                                                }
 
+                                               [DeclaredError("invoices.credit_refused", ErrorKind.BusinessRule)]
+                                               public sealed record CreditRefused;
+
+                                               // A result with declared errors (ADR-0170) can refuse a call like Result<T>.
                                                [Handler("invoices.create")]
-                                               public sealed class CreateInvoice : IHandler<CreateInvoiceCommand, Result<int>> {
-                                                   public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
+                                               public sealed class CreateInvoice : IHandler<CreateInvoiceCommand, Result<int, CreditRefused>> {
+                                                   public ValueTask<Result<int, CreditRefused>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
                                                }
 
                                                [AllowAnonymous]

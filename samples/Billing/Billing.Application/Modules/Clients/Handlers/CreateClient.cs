@@ -15,10 +15,10 @@ namespace Billing.Application.Modules.Clients.Handlers;
 /// the cache of <c>clients</c>, and the audit record names <c>clients</c>. The DataAnnotations on
 /// <see cref="Command"/> auto-attach the framework validation decorator (ADR-0027) ahead of the default pipeline
 /// (logging → transaction), so a bad request never opens a transaction. The handler scopes the row to the current
-/// user and is exposed over JSON-RPC and as an MCP tool. The <c>[Description]</c> attributes flow through to the
-/// MCP tool surface. <c>[ProducesError]</c> declares the duplicate-email conflict, so the generated client types it.</summary>
+/// user and is exposed as an operation and as an MCP tool. The <c>[Description]</c> attributes flow through to the
+/// MCP tool surface. The duplicate email is the declared error <see cref="ClientEmailTaken"/>, a case of the result
+/// (ADR-0170), so the generated client types it.</summary>
 [Handler("clients.create")]
-[ProducesError(ErrorKind.Conflict)]
 [HttpEndpoint("clients")]
 [Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the clients resource
 [Description("Creates a new client for the current account.")]
@@ -28,7 +28,7 @@ public sealed class CreateClient(
     IClientNumberGenerator numbers,
     IAuditScope audit,
     TimeProvider clock
-) : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
+) : IHandler<CreateClient.Command, Result<CreateClient.Response, ClientEmailTaken>> {
     /// <summary>Wire-shape constraints are declarative DataAnnotations (ADR-0027): one source feeds the
     /// auto-attached validation decorator, <c>rpc-schema.json</c>, the OpenAPI document, and the generated
     /// Zod client. Requiredness comes from <c>required</c>/non-nullability — no <c>[Required]</c>.</summary>
@@ -45,10 +45,10 @@ public sealed class CreateClient(
 
     public sealed record Response(Guid Id, string Number);
 
-    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
+    public async ValueTask<Result<Response, ClientEmailTaken>> HandleAsync(Command command, CancellationToken ct) {
         var exists = await db.Clients
             .AnyAsync(c => c.OwnerId == user.UserId && c.Email == command.Email, ct);
-        if (exists) return AppError.Conflict($"A client with email {command.Email} already exists.");
+        if (exists) return new ClientEmailTaken(command.Email);
 
         var client = new Client {
             Id = Guid.CreateVersion7(),

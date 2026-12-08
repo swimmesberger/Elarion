@@ -6,11 +6,11 @@ using Microsoft.CodeAnalysis;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Collects a handler's declared error contract (ADR-0080): the <c>[ProducesError]</c> declarations on the handler
-/// plus the failures the framework pipeline adds where they are statically knowable (request validation,
-/// authorization requirements, feature gates, idempotency, previews, declared upload limits);
-/// <see cref="ErrorContractScopes"/> later adds the declarations the operation inherits from its pipeline decorators,
-/// its module and its assembly. The result is published with the operation, so the schema export and the generated
+/// Collects a handler's declared error contract (ADR-0080, ADR-0170): the cases of its result
+/// (<c>Result&lt;T, TError1, …&gt;</c>), the <c>[ProducesError]</c> declarations of the errors it forwards, plus the
+/// failures the framework pipeline adds where they are statically knowable (request validation, authorization
+/// requirements, feature gates, idempotency, previews, declared upload limits); <see cref="ErrorContractScopes"/> later
+/// adds the declarations the operation inherits from its pipeline decorators. The result is published with the operation, so the schema export and the generated
 /// clients describe every failure the operation can report. Also verifies that the response graph does not opt
 /// members out of the serializer contract (ADR-0082).
 /// </summary>
@@ -116,6 +116,13 @@ internal static class ErrorContractDiscovery {
         var location = handler.Locations.FirstOrDefault();
         for (var current = handler; current is not null; current = current.BaseType)
             ReadDeclarations(current.GetAttributes(), owner, _ => location, byCode, report);
+
+        // The handler's own errors, the cases of its result (ADR-0170). A case wins over a [ProducesError] of the same
+        // code, which the handler generator reports (ELRPC021); invalid cases are reported there too and skipped here.
+        if (HandlerShape.FindHandlerInterface(handler) is { } handlerInterface
+            && ErrorUnionShape.TryRead(handlerInterface.TypeArguments[1], out _, out var cases))
+            foreach (var declared in ErrorUnionShape.Declarations(cases))
+                byCode[declared.Code] = declared;
 
         // The handler's own declaration wins over an implied one, so an upload code declared with another payload than
         // the one IUploadedFiles answers with (typically none, as before the payloads existed) would hide the typed data.

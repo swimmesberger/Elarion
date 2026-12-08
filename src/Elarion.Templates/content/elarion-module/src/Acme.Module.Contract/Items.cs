@@ -14,6 +14,14 @@ public sealed record Item(long Id, string Name, string Owner);
 /// <param name="Owner">Who owns it.</param>
 public sealed record AddItemCommand(string Name, string Owner) : ICommand;
 
+/// <summary>
+/// The error of adding an item for an owner the host's directory does not know: a declared error, a case of the
+/// handler's result, so the operation's contract and the generated client name it.
+/// </summary>
+/// <param name="Owner">The unknown owner.</param>
+[DeclaredError("template_module.owner_unknown", ErrorKind.NotFound, Message = "Nobody of that name may own an item.")]
+public sealed record OwnerUnknown(string Owner);
+
 /// <summary>Lists the items of an owner (<c>GET /template-module/items/{owner}</c>).</summary>
 /// <param name="Owner">Whose items.</param>
 public sealed record ListItemsQuery(string Owner) : IQuery;

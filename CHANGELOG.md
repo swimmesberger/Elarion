@@ -45,6 +45,19 @@ minor releases may include breaking changes.
   with `TenantStoreUnavailableException` (`NoTenant`). An actor has no tenant, so its snapshot is the application's; a
   tenant's export and erasure do not include it. On a host with one database nothing moves. See
   [Snapshots under a store per tenant](https://elarion.wimmesberger.dev/docs/concepts/actors/state-and-placement#snapshots-under-a-store-per-tenant).
+- **Declared errors as the cases of the result** (`Elarion.Abstractions`, `Elarion`, ADR-0170, spec 0038). A handler
+  names its own errors in its return type: `Result<T, TError1>` up to `Result<T, TError1, …, TError6>` is a C# union of
+  the value, each declared error and `AppError`, and each declared error is a type marked
+  `[DeclaredError(code, kind, Message = …)]`. The handler returns a case directly; a caller in process that resolves
+  `IHandler<TRequest, Result<T, TError…>>` gets the case back and its `switch` is exhaustive. The pipeline and the
+  transports still see `Result<T>`: a case reaches them as an `AppError` with its code and kind and the case as `Data`.
+  The operation's error contract, the schema and the generated client take the cases with the case as typed `data`.
+  New diagnostics `ELRPC017` to `ELRPC022`. See
+  [Results & errors](https://elarion.wimmesberger.dev/docs/concepts/results-and-errors#declared-errors-the-cases-of-the-result).
+- **The generated client's call error is an open union** (`@swimmesberger/elarion-client-generator`, ADR-0170). Every
+  `RpcError` carries `declared`, whether the called method declares its code; `rpcCallError(method, error)` gives a
+  caught error as `RpcCallError<M>`, the method's declared errors (`declared: true`) or `RpcUndeclaredError`
+  (`declared: false`), so a switch over the declared codes is checked and an unknown code is never one of them.
 - **Packaged UI modules discovered from the dependencies** (`@swimmesberger/elarion-contributions`, ADR-0165, spec
   0036). `elarionUiModules()` from the new `/vite` entry is a Vite plugin: every dependency or development dependency
   whose `package.json` carries `"elarion": { "module": "<name>" }` is listed by `virtual:elarion-ui-modules`
@@ -531,6 +544,18 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: `[ProducesError]` declares forwarded and decorator errors only** (`Elarion.Abstractions`, ADR-0170). The
+  attribute applies to classes: `[assembly: ProducesError(...)]` no longer compiles, and on an `[AppModule]` class it is
+  reported (`ELRPC022`) instead of declaring the error for the module's operations. Migrate a handler's own error to a
+  case: write `[DeclaredError("clients.not_found", ErrorKind.NotFound)] record ClientNotFound(Guid ClientId)`, return
+  `Result<Response, ClientNotFound>` and `new ClientNotFound(id)` instead of `AppError.NotFound(...)`, and drop the
+  handler's, module's or assembly's `[ProducesError]` for it. The code on the wire becomes the case's own code: a client
+  that matched the kind-default code (`not_found`) matches the new code or the kind. Keep `[ProducesError]` on a handler
+  for an error it forwards by code (`paging.sort_key_unknown`, `settings.pinned`) and on a decorator.
+- **The samples and the module template declare their errors as cases** (ADR-0170). Billing, TimeTracking,
+  EdgeTelemetry and `dotnet new elarion-module` return `ClientNotFound`, `WorkerUnknown`, `DeviceNotFound`,
+  `OwnerUnknown` and the like; Billing's `IAccountStanding.EnsureCanInvoiceAsync` returns
+  `Result<Unit, CreditLimitExceeded>`, which `CreateInvoice` returns as its own case.
 - **BREAKING: what serves the operation wire is named after operations** (ADR-0169). The schema export moved from
   `Elarion.JsonRpc` to the new package `Elarion.Schema`: `JsonRpcSchemaExporter`, `JsonRpcSchemaExportOptions` and
   `JsonRpcSchemaGeneration` are `OperationSchemaExporter`, `OperationSchemaExportOptions` and

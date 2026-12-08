@@ -2,6 +2,7 @@ using Billing.Application.Domain;
 using Billing.Application.Modules.Core.Contracts;
 using Billing.Application.Persistence;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Results;
 using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Core.Services;
@@ -16,16 +17,15 @@ namespace Billing.Application.Modules.Core.Services;
 internal sealed class AccountStanding(BillingDbContext db) : IAccountStanding {
     private const long CreditLimitCents = 1_000_000; // €10,000 per customer, for the sample
 
-    public async ValueTask<Result> EnsureCanInvoiceAsync(Guid clientId, long amountCents,
+    public async ValueTask<Result<Unit, CreditLimitExceeded>> EnsureCanInvoiceAsync(Guid clientId, long amountCents,
         CancellationToken ct = default) {
         var outstanding = await db.Invoices
             .Where(i => i.ClientId == clientId && (i.Status == InvoiceStatus.Sent || i.Status == InvoiceStatus.Overdue))
             .SumAsync(i => i.AmountCents, ct);
 
         if (outstanding + amountCents > CreditLimitCents)
-            return AppError.BusinessRule(
-                $"Credit limit exceeded: outstanding {outstanding} + {amountCents} would pass {CreditLimitCents} (minor units).");
+            return new CreditLimitExceeded(outstanding, amountCents, CreditLimitCents);
 
-        return Result.Success();
+        return Unit.Value;
     }
 }

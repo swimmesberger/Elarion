@@ -5,9 +5,11 @@ using Microsoft.CodeAnalysis;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Adds the error declarations an operation inherits from outside its handler class (ADR-0080): <c>[ProducesError]</c>
-/// on the application decorators that wrap it (<c>[HandlerDecorator]</c>, ADR-0146), the answers of the transaction
-/// stage of a command, on its <c>[AppModule]</c> class and on its assembly. Those declarations live in other files, so
+/// Adds the error declarations an operation inherits from outside its handler class (ADR-0080, ADR-0170):
+/// <c>[ProducesError]</c> on the application decorators that wrap it (<c>[HandlerDecorator]</c>, ADR-0146) and the
+/// answers of the transaction stage of a command. A module or an assembly declares nothing: a handler's own errors are
+/// the cases of its result, and a <c>[ProducesError]</c> on an <c>[AppModule]</c> class is reported (<c>ELRPC022</c>).
+/// Those declarations live in other files, so
 /// this is a second stage over the discovered operations, combined with the shared module provider, the decorator
 /// declarations and the current compilation: each handler is re-resolved by metadata name (a symbol-table lookup, never
 /// a tree scan), and its decorators are selected by the same code the handler registration generator uses, so the
@@ -16,17 +18,15 @@ namespace Elarion.Generators;
 /// <remarks>
 /// A code declared closer to the handler wins: the handler's own declarations and the framework's implied failures
 /// (already in <see cref="RpcMethodEmission.Model.Errors"/>), then the decorators in pipeline order (outermost
-/// first), then the module, then the assembly. A decorator excluded by its generic constraints contributes nothing;
-/// an <c>AppliesTo</c> predicate runs at runtime, so a conditional decorator contributes to every operation it can
-/// wrap. Invalid or conflicting declarations on a decorator, module or assembly are reported once per pass.
+/// first). A decorator excluded by its generic constraints contributes nothing; an <c>AppliesTo</c> predicate runs at
+/// runtime, so a conditional decorator contributes to every operation it can wrap. Invalid or conflicting declarations
+/// on a decorator are reported once per pass.
 /// </remarks>
 internal sealed class ErrorContractScopes {
     private readonly Compilation _compilation;
     private readonly EquatableArray<ModuleScanner.Module> _modules;
     private readonly EquatableArray<HandlerDecoratorDiscovery.Declaration> _decorators;
     private readonly bool _isHost;
-    private readonly Dictionary<string, List<ErrorContractDiscovery.ErrorDeclaration>> _moduleDeclarations;
-    private readonly List<ErrorContractDiscovery.ErrorDeclaration> _assemblyDeclarations;
     private readonly Dictionary<INamedTypeSymbol, List<ErrorContractDiscovery.ErrorDeclaration>> _decoratorDeclarations =
         new(SymbolEqualityComparer.Default);
     private readonly Action<DiagnosticInfo>? _report;
@@ -44,23 +44,34 @@ internal sealed class ErrorContractScopes {
         _isHost = isHost;
         _report = report;
 
-        _assemblyDeclarations = Read(
-            compilation.Assembly.GetAttributes(),
-            compilation.Assembly.Name,
-            attribute => attribute.ApplicationSyntaxReference?.GetSyntax(ct).GetLocation());
+        // A module class used to declare errors for every operation in it; nothing reads that any more (ADR-0170).
+        if (report is null)
+            return;
 
-        _moduleDeclarations = new Dictionary<string, List<ErrorContractDiscovery.ErrorDeclaration>>(
-            StringComparer.Ordinal);
         foreach (var module in modules) {
             ct.ThrowIfCancellationRequested();
-            if (ModuleScanner.ResolveType(compilation, module) is not { } moduleSymbol)
+            if (ModuleScanner.ResolveType(compilation, module) is not { } moduleSymbol
+                || !SymbolEqualityComparer.Default.Equals(moduleSymbol.ContainingAssembly, compilation.Assembly))
                 continue;
 
-            var location = moduleSymbol.Locations.FirstOrDefault();
-            _moduleDeclarations[module.MetadataName] =
-                Read(moduleSymbol.GetAttributes(), moduleSymbol.ToDisplayString(), _ => location);
+            foreach (var attribute in moduleSymbol.GetAttributes())
+                if (attribute.AttributeClass?.ToDisplayString() == ErrorContractDiscovery.ProducesErrorAttributeMetadataName)
+                    report(DiagnosticInfo.Create(
+                        ProducesErrorOnModule,
+                        attribute.ApplicationSyntaxReference?.GetSyntax(ct).GetLocation()
+                        ?? moduleSymbol.Locations.FirstOrDefault(),
+                        moduleSymbol.ToDisplayString()));
         }
     }
+
+    public static readonly DiagnosticDescriptor ProducesErrorOnModule = new(
+        "ELRPC022",
+        "[ProducesError] on a module is not read",
+        "Module '{0}' carries [ProducesError], which declares nothing for its operations: declare a handler's own errors "
+        + "as cases of its result (Result<T, TError1, …>), and an error it forwards with [ProducesError] on the handler",
+        "Elarion.Operations",
+        DiagnosticSeverity.Error,
+        true);
 
     /// <summary>
     /// Returns <paramref name="models"/> with every current-compilation operation's inherited declarations merged
@@ -96,12 +107,6 @@ internal sealed class ErrorContractScopes {
 
         var inherited = new List<ErrorContractDiscovery.ErrorDeclaration>();
         AddPipelineDeclarations(handler, model.HandlerNamespace, inherited);
-
-        if (ModuleScanner.FindBest(model.HandlerNamespace, _modules) is { } module
-            && _moduleDeclarations.TryGetValue(module.MetadataName, out var moduleDeclarations))
-            inherited.AddRange(moduleDeclarations);
-
-        inherited.AddRange(_assemblyDeclarations);
         if (inherited.Count == 0)
             return model;
 
@@ -127,7 +132,8 @@ internal sealed class ErrorContractScopes {
             return;
 
         var requestType = handlerInterface.TypeArguments[0];
-        var responseType = handlerInterface.TypeArguments[1];
+        // The decorators wrap the pipeline, which answers Result<T> also for a handler with declared errors (ADR-0170).
+        var responseType = ErrorUnionShape.PipelineResponse(handlerInterface.TypeArguments[1], _compilation);
         foreach (var declaration in HandlerDecoratorDiscovery.Candidates(
                      _decorators, HandlerDecoratorDiscovery.DecoratorKind.Handler, handlerNamespace,
                      _modules.AsImmutableArray, _isHost)) {
@@ -167,10 +173,4 @@ internal sealed class ErrorContractScopes {
         return declarations;
     }
 
-    private List<ErrorContractDiscovery.ErrorDeclaration> Read(
-        IEnumerable<AttributeData> attributes, string owner, Func<AttributeData, Location?> locate) {
-        var byCode = new Dictionary<string, ErrorContractDiscovery.ErrorDeclaration>(StringComparer.Ordinal);
-        ErrorContractDiscovery.ReadDeclarations(attributes, owner, locate, byCode, _report);
-        return byCode.Values.ToList();
-    }
 }

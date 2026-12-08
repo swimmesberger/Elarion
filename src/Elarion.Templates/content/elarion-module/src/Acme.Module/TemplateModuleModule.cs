@@ -36,14 +36,13 @@ internal sealed partial record ItemRow {
 /// </summary>
 [Handler("templateModule.addItem")]
 [HttpEndpoint("template-module/items")]
-[ProducesError(ErrorKind.NotFound)]
 internal sealed class AddItem(ISqlSession db, IOwnerDirectory owners, IEnumerable<IItemRule> rules)
-    : IHandler<AddItemCommand, Result<Item>> {
-    public async ValueTask<Result<Item>> HandleAsync(AddItemCommand command, CancellationToken ct) {
+    : IHandler<AddItemCommand, Result<Item, OwnerUnknown>> {
+    public async ValueTask<Result<Item, OwnerUnknown>> HandleAsync(AddItemCommand command, CancellationToken ct) {
         if (string.IsNullOrWhiteSpace(command.Name)) return AppError.Validation("An item needs a name.");
 
         if (!await owners.ExistsAsync(command.Owner, ct))
-            return AppError.NotFound($"Nobody called '{command.Owner}' may own an item.");
+            return new OwnerUnknown(command.Owner);
 
         foreach (var rule in rules)
             if (rule.Refuse(command) is { } reason)

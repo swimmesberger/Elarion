@@ -1302,7 +1302,7 @@ describe('RPC client generator', () => {
     expect(generated.clientSource).toContain(
       'const rpcDecisions: Partial<Record<RpcMethod, Readonly<Record<string, { readonly options: readonly string[]; readonly perItem: boolean }>>>> = '
       + '{"math.add":{"math.big_sum":{"options":["confirm"],"perItem":false},"math.per_item":{"options":["keep","drop"],"perItem":true}}}')
-    for (const name of ['withDecisions', 'rpcDecisions', 'decisionQuestion', 'answerDecision', 'RpcCall']) {
+    for (const name of ['withDecisions', 'rpcDecisions', 'decisionQuestion', 'answerDecision', 'RpcCall<']) {
       expect(without.clientSource).not.toContain(name)
     }
   })
@@ -1672,6 +1672,76 @@ describe('RPC client generator', () => {
       "export const once = client.call('math.add', { left: 1, right: 2 }, { timeoutMs: false })",
       'export const retry = (count: number, error: unknown): boolean =>',
       '  count < 3 && (isRetryable(error) || error instanceof RpcTimeoutError)',
+      '',
+    ].join('\n')
+    const schemasStub = [
+      'export const rpcParamsSchemas: Record<string, any> = {}',
+      'export const rpcResultSchemas: Record<string, any> = {}',
+      'export const rpcErrorDataSchemas: Record<string, Record<string, any>> = {}',
+      '',
+    ].join('\n')
+
+    expect(typeCheck({
+      'rpc-types.ts': generated.typesSource,
+      'rpc-client.ts': generated.clientSource,
+      'rpc-schemas.ts': schemasStub,
+      'usage.ts': usage,
+    })).toEqual([])
+  })
+
+  it('marks an error the called method declares, and gives a call error as an open union (ADR-0170)', async () => {
+    const schema = rpcClientTestSchema()
+    schema.methods['math.add'].errors = {
+      'math.overflow': {kind: 'business_rule', data: {type: 'object', properties: {limit: {type: 'integer'}}, required: ['limit']}},
+    }
+    schema.methods['user.get'].errors = {'math.other': {kind: 'conflict'}}
+    const generated = generateRpcClientFiles(schema)
+    const clientModule = await loadGeneratedClient(generated.clientSource) as GeneratedClientModule & {
+      rpcCallError(method: string, error: unknown): (RpcErrorForTests & {declared: boolean}) | undefined
+    }
+    const respond = (problem: Record<string, unknown>) => clientModule.createRpcClient({
+      url: 'https://example.test/rpc',
+      fetch: async () => problemResponse(422, problem),
+    }).call('math.add', {left: 1, right: 2}).catch((error: unknown) => error as RpcErrorForTests & {declared: boolean})
+
+    const overflow = await respond({code: 'math.overflow', data: {limit: 5}})
+    expect(overflow.declared).toBe(true)
+    expect(clientModule.rpcCallError('math.add', overflow)).toBe(overflow)
+
+    // A code a newer server added is the undeclared case, never one of the declared errors.
+    const newer = await respond({code: 'math.newer'})
+    expect(newer).toMatchObject({code: 'math.newer', declared: false})
+    expect(clientModule.rpcCallError('math.add', newer)).toBe(newer)
+
+    // Read for another method, the flag says what that method declares; the error itself keeps its own.
+    const other = await respond({code: 'math.other'})
+    const asUserGet = clientModule.rpcCallError('user.get', other)!
+    expect(asUserGet).toMatchObject({code: 'math.other', declared: true, message: other.message, status: 422})
+    expect(asUserGet).toBeInstanceOf(clientModule.RpcError)
+    expect(other.declared).toBe(false)
+    expect(clientModule.rpcCallError('math.add', new Error('x'))).toBeUndefined()
+  })
+
+  it('type-checks an exhaustive switch over the declared errors of a call under NodeNext', () => {
+    const schema = rpcClientTestSchema()
+    schema.methods['math.add'].errors = {
+      'math.overflow': {kind: 'business_rule', data: {type: 'object', properties: {limit: {type: 'integer'}}, required: ['limit']}},
+      'math.stale': {kind: 'conflict'},
+    }
+    const generated = generateRpcClientFiles(schema)
+    const usage = [
+      "import { rpcCallError } from './rpc-client.js'",
+      '',
+      'export function describe(caught: unknown): string {',
+      "  const error = rpcCallError('math.add', caught)",
+      "  if (error === undefined) return 'not an RpcError'",
+      '  if (!error.declared) return `undeclared ${error.code}`',
+      '  switch (error.code) {',
+      "    case 'math.overflow': return `over ${error.data.limit}`",
+      "    case 'math.stale': return 'stale'",
+      '    default: return error satisfies never',
+      '  }',
+      '}',
       '',
     ].join('\n')
     const schemasStub = [

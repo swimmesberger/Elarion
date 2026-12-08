@@ -143,14 +143,18 @@ public sealed partial class HandlerRegistrationGenerator {
 
         var fmt = SymbolDisplayFormat.FullyQualifiedFormat;
         var requestType = handlerInterface.TypeArguments[0];
-        var responseType = handlerInterface.TypeArguments[1];
+        var handlerFqn = classSymbol.ToDisplayString(fmt);
+        var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
+        // A result with declared errors (ADR-0170) is converted to Result<T> around the handler, so every stage of the
+        // pipeline, every decorator and every transport sees Result<T>; only the innermost handler and the caller in
+        // process see the cases.
+        var errorUnion = ParseErrorUnion(
+            classDecl, classSymbol, handlerInterface.TypeArguments[1], handlerFqn, diagnostics);
+        var responseType = ErrorUnionShape.PipelineResponse(handlerInterface.TypeArguments[1], compilation);
         var requestFqn = requestType.ToDisplayString(fmt);
         var responseFqn = responseType.ToDisplayString(fmt);
-        var handlerFqn = classSymbol.ToDisplayString(fmt);
         var handlerName = classSymbol.Name;
         var ns = classSymbol.ContainingNamespace?.ToDisplayString() ?? "";
-
-        var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
 
         var decorators = ResolveDecorators(
             decoratorDeclarations, ns, modules, isHost, requestType, responseType, compilation, fmt);
@@ -307,7 +311,8 @@ public sealed partial class HandlerRegistrationGenerator {
             hasTransaction,
             !isHost,
             transaction,
-            exclusive);
+            exclusive,
+            errorUnion);
     }
 
     private const string NoTransactionAttributeMetadataName = "Elarion.Abstractions.Pipeline.NoTransactionAttribute";
@@ -985,6 +990,9 @@ public sealed partial class HandlerRegistrationGenerator {
         if (failureFactory is null)
             return false;
 
+        // A result with declared errors runs its pipeline as Result<T> (ADR-0170), which can fail; callers that read
+        // the handler interface directly (the permission catalog, the manifest) see the union.
+        responseType = ErrorUnionShape.PipelineResponse(responseType, compilation);
         var constructed = failureFactory.Construct(responseType);
         return SatisfiesType(responseType, constructed);
     }

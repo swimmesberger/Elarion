@@ -438,10 +438,12 @@ An error answer with a problem details body is thrown as a typed `RpcError`
 | `reference` | The support reference of an unexpected error (code `internal`). |
 | `kind` | The coarse category (`RpcErrorKind`). The status alone does not tell it, since `409` answers a conflict and a decision alike: the client takes the kind the called method declares for the code, else the kind of the status (`409` with the code `decision_required` is a decision). |
 
-Handlers declare the errors they produce with `[ProducesError]` (on the handler, or once on a decorator, module or
-assembly for errors that many operations share), and the generator emits them per method: each
-method's `errors` entry in `RpcMethods` maps a code to its kind and payload type, and the client exports
-`RpcMethodError<M>`, a union of `RpcError` variants discriminated by `code`, with `data` typed per variant:
+A handler declares its own errors as the cases of its result (`Result<T, TError1, …>`), an error it forwards with
+`[ProducesError]`, and a decorator the errors it adds ([the declared error
+contract](/docs/reference/result-and-errors#the-declared-error-contract)). The generator emits them per method: each
+method's `errors` entry in `RpcMethods` maps a code to its kind and payload type (a case's payload is the case itself),
+and the client exports `RpcMethodError<M>`, a union of `RpcError` variants discriminated by `code`, with `data` typed
+per variant:
 
 ```ts
 import { isRpcMethodError, type RpcMethodError } from './generated/rpc-client'
@@ -462,6 +464,29 @@ try {
   throw error
 }
 ```
+
+`RpcMethodError<M>` names only what the method declares. A caught error can also carry a code the client did not
+know when it was generated, from a newer server. `rpcCallError(method, error)` gives an `RpcError` as
+`RpcCallError<M>`, an **open union**: the declared errors (`declared: true`) and the undeclared case
+(`RpcUndeclaredError`, `declared: false`, any code). Narrowed by `declared`, a switch over the declared codes is
+exhaustive, so a handler that declares a new error breaks the build of each page that does not handle it, and a new
+code at run time lands in the undeclared case rather than in a branch of another code
+([ADR-0170](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0170-declared-errors-are-the-cases-of-the-result.md)):
+
+```ts
+import { rpcCallError } from './generated/rpc-client'
+
+const error = rpcCallError('tokens.redeem', caught) // undefined for no RpcError (a timeout, an aborted call)
+if (error === undefined) throw caught
+if (!error.declared) return `Something went wrong (${error.code})`
+switch (error.code) {
+  case 'token.malformed': return `Malformed: ${error.data.reason}`
+  case 'not_found': return 'Unknown token'
+  default: return error satisfies never // a newly declared code fails to compile here
+}
+```
+
+Every `RpcError` carries `declared`: whether the called method declares its code.
 
 A declared payload is validated against its generated Zod schema (`rpcErrorDataSchemas`) unless
 `validateResults: false`; a mismatch throws `RpcProtocolError` instead of surfacing a mistyped error. A problem

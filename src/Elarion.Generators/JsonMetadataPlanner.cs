@@ -85,6 +85,11 @@ internal sealed class JsonMetadataPlanner {
                     yield return new Root(contract.TypeArguments[0], "request", type, onTransport);
                     if (UnwrapResponse(contract.TypeArguments[1]) is { } response)
                         yield return new Root(response, "response", type, onTransport);
+                    // A declared error travels as the data of its AppError (ADR-0170).
+                    if (ErrorUnionShape.TryRead(contract.TypeArguments[1], out _, out var cases))
+                        foreach (var declared in cases)
+                            if (!ErrorUnionShape.IsAppError(declared))
+                                yield return new Root(declared, "declared error", type, onTransport);
                 } else if (Is(contract.OriginalDefinition, _streamHandler2)) {
                     yield return new Root(contract.TypeArguments[0], "request", type, onTransport);
                     yield return new Root(contract.TypeArguments[1], "item", type, onTransport);
@@ -115,6 +120,8 @@ internal sealed class JsonMetadataPlanner {
     private ITypeSymbol? UnwrapResponse(ITypeSymbol response) {
         if (response is INamedTypeSymbol { TypeArguments.Length: 1 } result && Is(result.OriginalDefinition, _result1))
             response = result.TypeArguments[0];
+        else if (ErrorUnionShape.TryRead(response, out var value, out _))
+            response = value;
         else if (response.ToDisplayString() == "Elarion.Abstractions.Result")
             return null;
 

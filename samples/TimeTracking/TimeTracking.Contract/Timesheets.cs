@@ -28,6 +28,21 @@ public sealed record TimesheetExport(string Person, string Csv);
 public sealed record Worker(string Person, string Name);
 
 /// <summary>
+/// The error of <c>timeTracking.record</c> for a person the host's directory does not know: a declared error (ADR-0170),
+/// so the operation's contract, the schema and the generated client name it, and a caller in process switches over it.
+/// It lives in the contract, beside the command, so callers of other modules can name it.
+/// </summary>
+[DeclaredError("time_tracking.worker_unknown", ErrorKind.NotFound, Message = "Nobody of that name works here.")]
+public sealed record WorkerUnknown(string Person);
+
+/// <summary>The error of <c>timeTracking.record</c> when a rule another module contributes refuses the work.</summary>
+[DeclaredError("time_tracking.entry_refused", ErrorKind.Validation)]
+public sealed record EntryRefused(string Reason) {
+    /// <summary>The rule's reason, which is the error's message as well.</summary>
+    public string Message => Reason;
+}
+
+/// <summary>
 /// Who works here. TimeTracking requires it and does not implement it: the application knows its staff, so the host
 /// implements it, exactly once, and refuses to start without it (ADR-0153).
 /// </summary>

@@ -12,12 +12,13 @@ export interface RpcMethods {
     number: string
   }
     errors: {
+      "clients.email_taken": { kind: "conflict"; data: {
+        email: string
+      } }
       "concurrency.conflict": { kind: "conflict"; data: undefined }
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
-      "conflict": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "not_found": { kind: "not_found"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "validation": { kind: "validation"; data: {
         errors: string[]
@@ -36,8 +37,10 @@ export interface RpcMethods {
     email: string
   }
     errors: {
+      "clients.not_found": { kind: "not_found"; data: {
+        clientId: string
+      } }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "not_found": { kind: "not_found"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -53,7 +56,6 @@ export interface RpcMethods {
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
-      "not_found": { kind: "not_found"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -85,7 +87,6 @@ export interface RpcMethods {
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
-      "not_found": { kind: "not_found"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -102,12 +103,18 @@ export interface RpcMethods {
     sendJobId: string
   }
     errors: {
-      "business_rule": { kind: "business_rule"; data: undefined }
+      "accounts.credit_limit_exceeded": { kind: "business_rule"; data: {
+        outstandingCents: number
+        amountCents: number
+        limitCents: number
+      } }
       "concurrency.conflict": { kind: "conflict"; data: undefined }
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
-      "not_found": { kind: "not_found"; data: undefined }
+      "invoices.client_not_found": { kind: "not_found"; data: {
+        clientId: string
+      } }
       "unauthorized": { kind: "unauthorized"; data: undefined }
       "validation": { kind: "validation"; data: {
         errors: string[]
@@ -129,7 +136,6 @@ export interface RpcMethods {
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
-      "not_found": { kind: "not_found"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
@@ -146,7 +152,9 @@ export interface RpcMethods {
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
-      "not_found": { kind: "not_found"; data: undefined }
+      "invoices.send_job_not_tracked": { kind: "not_found"; data: {
+        jobId: string
+      } }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }

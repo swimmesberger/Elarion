@@ -112,7 +112,10 @@ public sealed partial class HandlerRegistrationGenerator {
         TransactionDeclarationInfo? Transaction = null,
         // The keys of the advisory locks the command names with [Exclusive] (ADR-0156), taken by the exclusive stage
         // inside the stage that owns its unit of work; null when it names none.
-        ExclusiveInfo? Exclusive = null
+        ExclusiveInfo? Exclusive = null,
+        // The handler's result with declared errors (ADR-0170), converted to and from Result<T> around the pipeline; null
+        // for a handler that returns Result<T>.
+        ErrorUnionInfo? ErrorUnion = null
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

@@ -19,15 +19,14 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// the stable <c>JobId</c> so the caller can poll progress. Requires the <c>invoices.create</c> permission and
 /// invalidates the cache of <c>invoices</c>, both by default (ADR-0141).
 /// The <see cref="InvoiceCreated"/> integration event is recorded in the same unit of work — it commits
-/// with the invoice, or not at all. <c>[ProducesError]</c> declares the credit-limit refusal that Core's
-/// account-standing contract returns; the assembly-wide <c>not_found</c> default covers the unknown client.
+/// with the invoice, or not at all. The result names its declared errors (ADR-0170): the unknown client, and the
+/// credit-limit refusal that Core's account-standing contract returns.
 /// The invoice number is the count of the owner's invoices plus one: a read, then a write. <c>[Exclusive]</c> runs
 /// invoice creations one after another (ADR-0156), so two at once cannot read the same count and the second never
 /// fails on the unique number; a creation that waits longer than the lock timeout answers <c>concurrency.locked</c>.
 /// The owner is not a member of the request, so the scope is one constant key.</summary>
 [Handler("invoices.create")]
 [Exclusive("invoices.numbering")]
-[ProducesError(ErrorKind.BusinessRule)]
 [Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the invoices resource
 [Description("Creates a draft invoice and sends it to the client in the background.")]
 public sealed class CreateInvoice(
@@ -38,7 +37,7 @@ public sealed class CreateInvoice(
     IAccountStanding accountStanding,
     IAuditScope audit,
     TimeProvider clock
-) : IHandler<CreateInvoice.Command, Result<CreateInvoice.Response>> {
+) : IHandler<CreateInvoice.Command, Result<CreateInvoice.Response, InvoiceClientNotFound, CreditLimitExceeded>> {
     /// <summary>Tier-1 wire-shape constraints live here as DataAnnotations (ADR-0027); the "due date must be
     /// set" rule is not a static shape constraint, so it is a tier-2 check inside the handler.</summary>
     public sealed record Command : ICommand {
@@ -54,7 +53,8 @@ public sealed class CreateInvoice(
 
     public sealed record Response(Guid InvoiceId, string Number, Guid SendJobId);
 
-    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
+    public async ValueTask<Result<Response, InvoiceClientNotFound, CreditLimitExceeded>> HandleAsync(
+        Command command, CancellationToken ct) {
         // Tier-2 rule (ADR-0027): "the due date must be set" is not expressible as a static shape constraint
         // (a missing DateOnly deserializes to its default), so it lives in the handler, surfaced through the
         // same field-keyed validation channel the auto-attached decorator uses.
@@ -65,13 +65,15 @@ public sealed class CreateInvoice(
 
         var clientExists = await db.Clients
             .AnyAsync(c => c.OwnerId == user.UserId && c.Id == command.ClientId, ct);
-        if (!clientExists) return AppError.NotFound($"Client {command.ClientId} was not found.");
+        if (!clientExists) return new InvoiceClientNotFound(command.ClientId);
 
         // Cross-module domain call (ADR-0002): ask the Core module's published account-standing policy whether
         // this customer may be invoiced, through its [ModuleContract] — not by reaching into Core's internals
         // or reimplementing the credit rule here.
-        var standing = await accountStanding.EnsureCanInvoiceAsync(command.ClientId, command.AmountCents, ct);
-        if (!standing.IsSuccess) return standing.Error;
+        switch (await accountStanding.EnsureCanInvoiceAsync(command.ClientId, command.AmountCents, ct)) {
+            case CreditLimitExceeded refused: return refused;
+            case AppError error: return error;
+        }
 
         var count = await db.Invoices.CountAsync(i => i.OwnerId == user.UserId, ct);
         var invoice = new Invoice {
@@ -105,3 +107,7 @@ public sealed class CreateInvoice(
         return new Response(invoice.Id, invoice.Number, handle.JobId);
     }
 }
+
+/// <summary>No client of the current account has the id the invoice names.</summary>
+[DeclaredError("invoices.client_not_found", ErrorKind.NotFound, Message = "The invoice names a client that does not exist.")]
+public sealed record InvoiceClientNotFound(Guid ClientId);

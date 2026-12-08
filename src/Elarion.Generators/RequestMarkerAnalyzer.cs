@@ -147,8 +147,11 @@ public sealed class RequestMarkerAnalyzer : DiagnosticAnalyzer {
 
         // A request with several self-closures makes call-site inference ambiguous but each closure is a
         // valid contract, so the handler passes when it matches any of them.
+        // A result with declared errors (ADR-0170) is registered as Result<T> for the pipeline as well, so inferred
+        // dispatch finds it by its success type.
         var response = handlerClosure.TypeArguments[1];
-        if (response is INamedTypeSymbol { IsGenericType: true } named && IsMarker(named, markers.ResultType))
+        if (response is INamedTypeSymbol { IsGenericType: true } named
+            && (IsMarker(named, markers.ResultType) || ErrorUnionShape.IsErrorUnion(named)))
             foreach (var closure in declaredClosures)
                 if (SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], closure.TypeArguments[1]))
                     return;

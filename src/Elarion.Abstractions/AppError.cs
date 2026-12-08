@@ -60,7 +60,8 @@ public sealed record AppError {
     /// The stable machine-readable identifier of this failure (for example <c>"token.malformed"</c>); always
     /// present. An error created without a specific code carries its kind's default code
     /// (<see cref="ErrorCodes.ForKind"/>, for example <c>"not_found"</c>). A code is a public contract — see
-    /// <see cref="ErrorCodes"/> for the format. Handlers declare the codes they produce with
+    /// <see cref="ErrorCodes"/> for the format. A handler declares its own codes as the cases of its result
+    /// (<see cref="DeclaredErrorAttribute"/>), and the codes it forwards from a service with
     /// <see cref="ProducesErrorAttribute"/>.
     /// </summary>
     public string Code {
@@ -75,10 +76,11 @@ public sealed record AppError {
     /// transport as the error's <c>data</c>.
     /// </summary>
     /// <remarks>
-    /// A payload type that crosses a wire transport must be registered in a source-generated
-    /// <c>JsonSerializerContext</c> the host composes into the canonical JSON options; the payload is serialized by
-    /// its runtime type and an unregistered type fails on an AOT-strict host. Declare the payload type with
-    /// <see cref="ProducesErrorAttribute"/> so the schema and the generated clients describe it.
+    /// The payload is serialized by its runtime type, so its JSON metadata must be in the canonical options; an
+    /// unregistered type fails on an AOT-strict host. A declared error (<see cref="DeclaredErrorAttribute"/>) is its own
+    /// payload, and its metadata is generated with the module of the handler that declares it. A payload of a forwarded
+    /// error is declared with <see cref="ProducesErrorAttribute"/>, so the schema and the generated clients describe it,
+    /// and registered in a <c>JsonSerializerContext</c> under the module's namespace.
     /// </remarks>
     public object? Data { get; init; }
 

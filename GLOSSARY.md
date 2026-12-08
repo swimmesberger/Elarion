@@ -30,6 +30,13 @@ The value a handler returns, a success or an `AppError`. Unauthenticated, forbid
 conflict outcomes are results, not exceptions.
 _Avoid_: response wrapper, envelope, exception (for an expected outcome)
 
+**Declared error**:
+An error a handler owns, named in its result: a type marked `[DeclaredError(code, kind)]` and one of the cases of
+`Result<T, TError1, …>`, beside the value and `AppError`. The operation's error contract publishes it with the type as
+its payload; the pipeline sees it as an `AppError` carrying it (ADR-0170). An error the handler forwards by code, or a
+decorator adds, is declared with `[ProducesError]` instead.
+_Avoid_: error case (for the type), typed error, domain exception, produced error
+
 **Handler pipeline**:
 The ordered decorators a generated factory wraps around a handler: the framework's pipeline stages at fixed
 positions, with the application decorators in their pipeline slots between them. It is transport-neutral and lives

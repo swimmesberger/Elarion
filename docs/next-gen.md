@@ -514,6 +514,11 @@ more.
   the compiler checks), and it changes `Result<T>`. Union-typed DTO properties already work on `net11.0` (schema
   `anyOf`, TypeScript and Zod unions, validation of the active case); a union as a handler's return type is what
   the `elarion` skill forbids today. Wanted, and if so as a spike beside slice H?
+  *Answered* ([ADR-0170](decisions/0170-declared-errors-are-the-cases-of-the-result.md), spec 0038): built.
+  `Result<T, TError1, …>` carries up to six declared errors beside the value and `AppError`, each a type marked
+  `[DeclaredError(code, kind)]`; the pipeline stays on `Result<T>`, the contract is derived from the cases, and the
+  generated client's union keeps an undeclared case. `[ProducesError]` stays for errors a handler forwards by code
+  and for decorators; module and assembly declarations are gone.
 - **Decision 3.** Should a module be switchable by default, or only when the host says so? Fewer switchable
   modules mean fewer disabled states to keep consistent.
   *From the applications:* one switches a module per deployment and three mark exactly one module as not

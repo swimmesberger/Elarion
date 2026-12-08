@@ -154,10 +154,15 @@ See [Operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/c
 
 See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-allocation dispatch profile](/docs/capabilities/connections/low-allocation).
 
+### `[DeclaredError]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class, struct
+- **Triggers:** makes a type a declared error: a case of a handler's result (`Result<T, TError1, …>`) with a stable code and an `ErrorKind`. The generator publishes each case of a handler's result with the operation, the case itself as the typed payload, and converts the case into an `AppError` with that code and kind (and the case as `Data`) before the pipeline sees it. `Message` gives the error's message when the type has no public `string Message` property of its own; without either, the kind's sentence is used. The type may live in a contract assembly without the generator. Diagnostics `ELRPC017`–`ELRPC021`. See [Result & error model](/docs/reference/result-and-errors#declared-errors-the-cases-of-the-result).
+
 ### `[ProducesError]`
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** class, assembly (repeatable)
-- **Triggers:** declares a failure the handler can produce — a stable error code, its `ErrorKind`, and an optional typed payload. The generator publishes the declarations (plus the validation, authorization, feature-gate and idempotency failures the framework adds) with the operation; the schema export lists them under the method's `errors`, and the TypeScript client types `error.code`/`error.data` per method. On a pipeline decorator it declares the failure for every operation the decorator wraps, on an `[AppModule]` class for every operation in the module, and on the assembly for every operation declared in it; the declaration closest to the handler wins. Constructors: `(ErrorKind)`, `(ErrorKind, Type)`, `(string code, ErrorKind)`, `(string code, ErrorKind, Type)`. See [Result & error model](/docs/reference/result-and-errors#produceserror--the-declared-error-contract).
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (repeatable)
+- **Triggers:** declares a failure that is not a case of the handler's result — a stable error code, its `ErrorKind`, and an optional typed payload. On a handler it declares an error the handler forwards by code from a service (the paging sort refusal, a setting write refused), whose payload type does not name the code; on a pipeline decorator it declares the failure for every operation the decorator wraps; the declaration closest to the handler wins. The generator publishes the declarations (plus the cases of the result and the failures the framework adds) with the operation; the schema export lists them under the method's `errors`, and the TypeScript client types `error.code`/`error.data` per method. On an `[AppModule]` class it is an error (`ELRPC022`); a module or an assembly declares nothing. Constructors: `(ErrorKind)`, `(ErrorKind, Type)`, `(string code, ErrorKind)`, `(string code, ErrorKind, Type)`. See [Result & error model](/docs/reference/result-and-errors#produceserror--forwarded-errors-and-decorators).
 
 ### `[ClientTag]`
 

@@ -195,7 +195,7 @@ a response type with no member to write, as an [`[HttpEndpoint]`](/docs/capabili
 decides it.
 
 A failure is a problem details body (RFC 9457) with the extension members `code` (the stable error code), `data` (the
-typed payload the operation [declares](/docs/reference/result-and-errors#produceserror--the-declared-error-contract)
+typed payload the operation [declares](/docs/reference/result-and-errors#the-declared-error-contract)
 for the code, omitted when there is none) and `reference` (the support reference of an unexpected error). The status
 is the error kind's, from `HttpAppErrorMapper`, the mapping `[HttpEndpoint]` uses:
 
@@ -230,8 +230,8 @@ is logged with the support reference the answer carries (see
 }
 ```
 
-Handlers declare the codes and payloads they produce with
-[`[ProducesError]`](/docs/reference/result-and-errors#produceserror--the-declared-error-contract), and the schema
+Handlers declare the codes and payloads they produce as the cases of their result
+([the declared error contract](/docs/reference/result-and-errors#the-declared-error-contract)), and the schema
 export lists them per operation. Each operation in the exported schema also says what a client may know before calling
 it: `requires` (`anonymous`, or `authenticated` with its `permissions` and `roles`), `readOnly` for queries, and
 `[ClientTag]` hints under `tags`, which the generated client exposes as

@@ -1143,9 +1143,9 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     [Fact]
-    public void Bootstrapper_RegistersInheritedErrorDeclarations_WithEachOperation() {
-        // Assembly and module defaults plus a decorator's declaration reach the registered contract, so the
-        // runtime check admits those codes and the schema export lists them.
+    public void Bootstrapper_RegistersDeclaredAndInheritedErrors_WithEachOperation() {
+        // The cases of a handler's result (ADR-0170) and a decorator's declaration reach the registered contract, so the
+        // runtime check admits those codes and the schema export lists them; the generated conversions compile.
         const string hostSource =
             """
             using System;
@@ -1156,10 +1156,11 @@ public sealed class ModuleBootstrapperTransportTests {
             using Elarion.Abstractions.Pipeline;
             using Elarion.AspNetCore;
 
-            [assembly: ProducesError(ErrorKind.NotFound)]
-
             namespace Host.App {
                 public sealed record ConstraintProblem(string Constraint);
+
+                [DeclaredError("things.not_found", ErrorKind.NotFound, Message = "No such thing.")]
+                public sealed record ThingNotFound(Guid Id);
 
                 [HandlerDecorator(PipelineSlot.Outer)]
                 [ProducesError(ErrorKind.Conflict, typeof(ConstraintProblem))]
@@ -1170,15 +1171,18 @@ public sealed class ModuleBootstrapperTransportTests {
                 }
 
                 [AppModule("App")]
-                [ProducesError(ErrorKind.BusinessRule)]
                 public static class AppModule { }
 
                 [Handler("things.get")]
-                public sealed class GetThing : IHandler<GetThing.Query, Result<GetThing.Response>> {
+                public sealed class GetThing : IHandler<GetThing.Query, Result<GetThing.Response, ThingNotFound>> {
                     public sealed record Query : IQuery { public required Guid Id { get; init; } }
                     public sealed record Response(string Name);
-                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
-                        ValueTask.FromResult<Result<Response>>(new Response("thing"));
+                    public ValueTask<Result<Response, ThingNotFound>> HandleAsync(Query request, CancellationToken ct) =>
+                        // Through the union's members: the tests compile with the generators' Roslyn floor, which
+                        // predates the union conversions of C# 15.
+                        ValueTask.FromResult(request.Id == Guid.Empty
+                            ? Result<Response, ThingNotFound>.IUnionMembers.Create(new ThingNotFound(request.Id))
+                            : Result<Response, ThingNotFound>.IUnionMembers.Create(new Response("thing")));
                 }
 
                 [Handler("things.archive")]
@@ -1198,21 +1202,18 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain(
             "dispatcher.Map<global::Host.App.GetThing.Query, global::Host.App.GetThing.Response>(\"things.get\", "
             + "global::Elarion.Abstractions.HandlerTransports.All, errors: "
-            + $"new {contract}[] {{ new {contract} {{ Code = \"business_rule\", Kind = {kind}.BusinessRule }}, "
-            + $"new {contract} {{ Code = \"forbidden\", Kind = {kind}.Forbidden }}, "
-            + $"new {contract} {{ Code = \"not_found\", Kind = {kind}.NotFound }}, "
+            + $"new {contract}[] {{ new {contract} {{ Code = \"forbidden\", Kind = {kind}.Forbidden }}, "
+            + $"new {contract} {{ Code = \"things.not_found\", Kind = {kind}.NotFound, DataType = typeof(global::Host.App.ThingNotFound) }}, "
             + $"new {contract} {{ Code = \"unauthorized\", Kind = {kind}.Unauthorized }} }}, client: {Implicit("things.get", "App")});");
         generated.Should().Contain(
             "dispatcher.Map<global::Host.App.ArchiveThing.Command, global::Host.App.ArchiveThing.Response>(\"things.archive\", "
             + "global::Elarion.Abstractions.HandlerTransports.All, errors: "
-            + $"new {contract}[] {{ new {contract} {{ Code = \"business_rule\", Kind = {kind}.BusinessRule }}, "
             // The command's transaction stage answers its concurrency failures (ADR-0146).
-            + $"new {contract} {{ Code = \"concurrency.conflict\", Kind = {kind}.Conflict }}, "
+            + $"new {contract}[] {{ new {contract} {{ Code = \"concurrency.conflict\", Kind = {kind}.Conflict }}, "
             + $"new {contract} {{ Code = \"concurrency.contended\", Kind = {kind}.Conflict }}, "
             + $"new {contract} {{ Code = \"concurrency.locked\", Kind = {kind}.Conflict }}, "
             + $"new {contract} {{ Code = \"conflict\", Kind = {kind}.Conflict, DataType = typeof(global::Host.App.ConstraintProblem) }}, "
             + $"new {contract} {{ Code = \"forbidden\", Kind = {kind}.Forbidden }}, "
-            + $"new {contract} {{ Code = \"not_found\", Kind = {kind}.NotFound }}, "
             + $"new {contract} {{ Code = \"unauthorized\", Kind = {kind}.Unauthorized }} }}, client: {Implicit("things.archive", "App")});");
 
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
