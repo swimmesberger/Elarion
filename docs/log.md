@@ -3,6 +3,7 @@
 ## 2026-12-08
 
 * **Update**: [ADR-0168](decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md) describes a paging call's statement in the schema snapshot as the derived-table read the call runs and gives `SqlOrderBy` null orders and an exact reverse, keeping nullable columns out of keyset sort keys; ADR-0158, ADR-0159, [The SQL tier as the main path](sql-tier.md) and specs 0031 and 0032 updated so nothing calls these missing
+* **Creation**: [ADR-0166](decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md) and [spec 0037](../specs/0037-tenant-store-gaps.md) with its [plan](../specs/0037-tenant-store-gaps.plan.md) close what a store per tenant left out: actor snapshots in the catalog, settings change notifications from a tenant store, the in-memory bus's tenant, a test fixture with tenant stores and per-tenant database commands
 
 ## 2026-12-07
 
