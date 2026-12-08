@@ -15,6 +15,9 @@ client generation and frontend contributions. You only install the pieces you us
   `netstandard2.0`, which the compiler requires. The Entity Framework Core packages depend on EF Core 10 until the
   Npgsql EF Core 11 provider is released.
 - An **ASP.NET Core** host project if you want the operation wire or another HTTP transport (`Elarion.AspNetCore`).
+- **PostgreSQL 16** or later, if the application runs on PostgreSQL. `db migrate`, `db snapshot` and the other
+  database commands refuse an older server and name the version they found: the schema snapshot describes the
+  application's statements with `EXPLAIN (GENERIC_PLAN)`, which PostgreSQL 16 introduced.
 - **Node.js 20.11+** only if you use the npm packages (the TypeScript client generator or
   frontend contributions).
 

@@ -568,6 +568,10 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: PostgreSQL 16 or later** (`Elarion.Sql.PostgreSql`, ADR-0177). The migrations, `db migrate`,
+  `db snapshot` and the other database commands refuse a server older than 16 before they lock or change anything, and
+  the message names the version found. The schema snapshot's described statements use `EXPLAIN (GENERIC_PLAN)`, which
+  PostgreSQL 16 introduced. Upgrade the server before upgrading Elarion.
 - **BREAKING: `[ProducesError]` declares forwarded and decorator errors only** (`Elarion.Abstractions`, ADR-0170). The
   attribute applies to classes: `[assembly: ProducesError(...)]` no longer compiles, and on an `[AppModule]` class it is
   reported (`ELRPC022`) instead of declaring the error for the module's operations. Migrate a handler's own error to a

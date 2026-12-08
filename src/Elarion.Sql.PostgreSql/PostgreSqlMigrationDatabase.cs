@@ -54,6 +54,8 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     public async Task<IMigrationSession> ConnectAsync(bool exclusive, CancellationToken cancellationToken) {
         var (connection, lifetime) = await OpenConnectionAsync(cancellationToken);
         try {
+            // Before anything is locked or changed: a server older than 16 is refused (ADR-0177).
+            PostgreSqlServerVersion.EnsureSupported(connection);
             if (exclusive) {
                 await AcquireLockAsync(connection, cancellationToken);
                 if (_schema is not null) await EnsureSchemaAsync(connection, _schema, cancellationToken);

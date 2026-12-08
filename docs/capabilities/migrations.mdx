@@ -541,6 +541,11 @@ arguments start with `db` or `migration` (or `composition`) and returns its exit
 returns `null` and the application starts as usual. A command builds its own
 service provider from the builder's registrations and starts no hosted service.
 
+On PostgreSQL the commands and the migration at start need **PostgreSQL 16 or later**
+([ADR-0177](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0177-postgresql-16-is-the-minimum.md)):
+an older server is refused before anything is locked or changed, with the version found in the message, because the
+schema snapshot describes statements with `EXPLAIN (GENERIC_PLAN)`.
+
 | Command | What it does |
 | --- | --- |
 | `db migrate` | Applies every pending step and lists them; what a pipeline runs when the application does not migrate at start (`ApplyOnStartup = false`) |

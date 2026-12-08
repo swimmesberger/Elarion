@@ -29,6 +29,7 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
     public async Task<SchemaSnapshot> DescribeAsync(SchemaDescribeOptions options, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(options);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        PostgreSqlServerVersion.EnsureSupported(connection);
         var defaultSchema = await ScalarAsync<string?>(connection, "SELECT current_schema()", cancellationToken);
 
         var relations = new List<(uint Oid, string Schema, string Name, char Kind, string? Comment)>();
@@ -236,6 +237,7 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
     public async Task EmptyTablesAsync(SchemaEmptyOptions options, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(options);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        PostgreSqlServerVersion.EnsureSupported(connection);
         var defaultSchema = await ScalarAsync<string?>(connection, "SELECT current_schema()", cancellationToken);
 
         var tables = new List<string>();

@@ -2,6 +2,7 @@
 
 ## 2026-12-08
 
+* **Creation**: [ADR-0177](decisions/0177-postgresql-16-is-the-minimum.md), PostgreSQL 16 as the minimum; the installation, migrations and package pages state it
 * **Creation**: [ADR-0175](decisions/0175-many-rows-by-key-are-one-statement.md), the writes of many rows by key as one statement with stale rows named by position; the SQL mapping page, the plan of spec 0040 and the glossary (Stale rows) follow
 * **Creation**: [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md), binary COPY on the SQL session through a generated writer, supersedes [ADR-0068](decisions/0068-aot-sql-binary-copy.md)
 * **Creation**: [ADR-0173](decisions/0173-unique-constraints-are-declared-errors.md) and [spec 0040](../specs/0040-sql-tier-writes-and-rows.md) with its [plan](../specs/0040-sql-tier-writes-and-rows.plan.md): a unique constraint a SQL record maps with [SqlUnique] is a declared error its whole-row writes answer, the schema snapshot records constraints by name, and InsertOrGetAsync inserts or returns the row with the key; the SQL mapping and diagnostics pages and the glossary (Mapped constraint, Insert-or-get) follow
