@@ -63,7 +63,7 @@ namespace MyApp.Application.Modules.Clients.Handlers;
 [Handler("clients.get")]            // operation (QUERY|POST /rpc/clients.get) + MCP tool; requires the permission "clients.get"
 [HttpEndpoint("clients/{id}")]      // REST opt-in: GET inferred from IQuery, ICommand → POST
 public sealed class GetClient(ISqlSession db)
-    : IHandler<GetClient.Query, Result<GetClient.Response>> {
+    : IHandler<GetClient.Query, Result<GetClient.Response, ClientNotFound>> {   // its own error is in its type
 
     public sealed record Query : IQuery {
         public required Guid Id { get; init; }
@@ -71,13 +71,17 @@ public sealed class GetClient(ISqlSession db)
 
     public sealed record Response(Guid Id, string Name);
 
-    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
+    public async ValueTask<Result<Response, ClientNotFound>> HandleAsync(Query query, CancellationToken ct) {
         var client = await db.FindAsync(ClientRow.ByKey(query.Id), ct);   // generated find by [SqlKey]
         return client is null
-            ? AppError.NotFound($"Client {query.Id} not found.")   // implicit → Result<Response>
+            ? new ClientNotFound(query.Id)                 // a case of the result; AppError stays the open case
             : new Response(client.Id, client.Name);
     }
 }
+
+// A declared error: its code and kind; the type is the typed payload in the schema and the TS client (ADR-0170).
+[DeclaredError("clients.not_found", ErrorKind.NotFound, Message = "The client does not exist.")]
+public sealed record ClientNotFound(Guid ClientId);
 ```
 
 **Register nothing.** Source generators discover handlers, services (`[Service]`), validators,
@@ -397,12 +401,16 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 
 ## Rules that don't change
 
-- **Errors are values.** Return `Result<T>`; fail with `AppError.Validation / NotFound / Conflict /
-  Forbidden / Unauthorized / BusinessRule / Internal`. Implicit conversions accept both the response
-  and the error. Exceptions are for bugs; every transport translates `AppError` itself. Declare the codes a
-  handler returns with `[ProducesError]` so the schema and TS client type them (Development logs undeclared ones):
-  shared kind-default codes go once on the assembly or `[AppModule]` class, and a failure a decorator adds goes on
-  the decorator.
+- **Errors are values, and a handler's own errors are in its type** (ADR-0170). Return `Result<T>`, or
+  `Result<T, TError1, …>` (up to six) when the handler has errors of its own: each is a small type marked
+  `[DeclaredError("clients.not_found", ErrorKind.NotFound)]`, and the handler returns it directly
+  (`return new ClientNotFound(query.Id);`). The schema and the TS client take the cases as the operation's errors with
+  the case as typed `data`; a caller in process switches over the result exhaustively. `AppError.Validation /
+  NotFound / Conflict / Forbidden / Unauthorized / BusinessRule / Internal` stays the open case, for what the handler
+  does not own. Exceptions are for bugs; every transport translates `AppError` itself. `[ProducesError]` declares
+  only what a case cannot: an error the handler forwards by code from a service (`paging.sort_key_unknown`,
+  `settings.pinned`), on the handler, and a failure a decorator adds, on the decorator. Never on a module or the
+  assembly (`ELRPC022`). A decision is `[RequiresDecision]`, not a case.
 - **Validation is two-tier.** Standard `System.ComponentModel.DataAnnotations` on the request DTO
   (enforced at runtime *and* exported to OpenAPI, the operation schema and Zod). Cross-field, async, or DB
   checks belong in the handler, inside its transaction. No FluentValidation, no pre-handler async
@@ -413,7 +421,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   collection arguments, extension indexers, and labeled `break`/`continue` are newer than most training data;
   an application on Elarion targets `net11.0`, so they are available. Use `closed` records and unions for
   domain logic and actor state — prefer a `null` arm over `_` when switching on a union, since a `default` union
-  holds `null`. Do not use a union as a handler's return type instead of `Result<T>`. Union-typed DTO properties are
+  holds `null`. A handler's result with declared errors is the framework's union `Result<T, TError…>`, not a union
+  of your own (see *Errors are values*). Union-typed DTO properties are
   supported (schema `anyOf`, TypeScript/Zod unions, validation of the active case), but a union with two or more
   object cases needs `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]` and a distinguishing
   property per case, or System.Text.Json cannot deserialize it; no `ElarionFile` inside a union.
@@ -556,7 +565,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   several kinds of records, use an exclusive arc (one nullable FK per kind plus `CHECK (num_nonnulls(...) = 1)`) or a
   shared identity table, never an `(OwnerKind, OwnerId)` pair cleaned up in application code.
 - **In-process calls are typed.** Inject `IHandler<TReq, Result<TRes>>` (or `IHandlerSender`) so a
-  rename is a compile error; never dispatch by string name. A request declared with a self-typed marker
+  rename is a compile error; never dispatch by string name. For a handler with declared errors, inject its own result
+  type (`IHandler<TReq, Result<TRes, ClientNotFound>>`) to get the case back and switch over it exhaustively. A request declared with a self-typed marker
   (`Query : IQuery<Query, Response>`) gets fully inferred dispatch — `sender.SendAsync(new Query(id), ct)`
   with no generic arguments. Cross-module calls go through a
   `[ModuleContract]` — the analyzer (ELMOD002) flags reaching into another module's internals.
