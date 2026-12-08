@@ -79,7 +79,7 @@ tenants it fills itself), and `db reset` drops every tenant store the catalog re
 catalog. `db reset --catalog` is refused: it would forget the tenants and leave their stores. `db snapshot` and `db dump`
 stay on one throwaway database. `ITenantStoreMigrator` grows what the commands need: the active tenants, a
 `TenantStoreTarget` per tenant (its runner, which records the position, its scoped services, its database tools, and a
-reset of its store), and the drop of every store. `ITenantStoreProvider` grows `CreateTools(location)`.
+reset of its store), and the drop of every store. `ITenantStoreProvider` grows `CreateTools(location, dataSource)`.
 
 The following details are decided here as revisable:
 
@@ -96,6 +96,9 @@ The following details are decided here as revisable:
   exists to avoid.
 - **The option names** are `--tenant`, `--all-tenants` and `--catalog`, one at a time. Rejected: a repeatable
   `--tenant`, which no case asked for; and `--tenants`, which reads as a list.
+- **The commands visit the tenants one after the other and stop at the first failure**, which they name, so that the
+  output reads per database. Rejected: the host's concurrent run of the plan (`MigrationConcurrency`), whose output
+  interleaves; it stays the start's and `ITenantStores.MigrateAllAsync`'s.
 
 ## Consequences
 

@@ -30,8 +30,14 @@ internal sealed class TenantHost : IAsyncDisposable {
     /// <param name="register">The provider's registration of the store per tenant.</param>
     /// <param name="newer">Whether the node runs the newer plan, with the email column.</param>
     public static TenantHost Create(Action<IServiceCollection> register, bool newer = false) {
+        var services = Register(register, newer);
+        var provider = services.BuildServiceProvider();
+        return new TenantHost(provider, provider.GetRequiredService<StepProbe>());
+    }
+
+    /// <summary>The registrations of <see cref="Create"/>, for a test that builds its providers itself (the commands).</summary>
+    public static ServiceCollection Register(Action<IServiceCollection> register, bool newer = false) {
         var services = new ServiceCollection();
-        var probe = new StepProbe();
         // No resolver in a test: each scope enters its tenant itself.
         services.AddSingleton<ITenantResolver>(new NoTenant());
         register(services);
@@ -43,8 +49,8 @@ internal sealed class TenantHost : IAsyncDisposable {
         services.AddSingleton<ICodeMigration>(sp => new FlakyStep(sp.GetRequiredService<StepProbe>()));
         if (newer) services.AddCodeMigration<ContactsEmailStep>();
         services.AddRequiredData<OwnerContact>();
-        services.AddSingleton(probe);
-        return new TenantHost(services.BuildServiceProvider(), probe);
+        services.AddSingleton(new StepProbe());
+        return services;
     }
 
     /// <summary>Runs the host's migration plan: the catalog's steps, then every active tenant's.</summary>

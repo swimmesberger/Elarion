@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Database commands per tenant** (`Elarion.Migrations`, `Elarion.Sql.Tenancy`, ADR-0166, spec 0037). On a store per
+  tenant, `db migrate`, `db status`, `db seed` and `db reset` take `--tenant <id>`, `--all-tenants` or `--catalog`.
+  Without one, `db migrate` and `db status` act on the catalog and then every active tenant's store, each under a
+  heading; `db seed` runs on scopes without a tenant; `db reset` drops every tenant store the catalog records, then
+  the catalog. `db reset --tenant` rebuilds one tenant's store and `db reset --catalog` is refused. A tenant migrated
+  on its own is recorded in the catalog. **Breaking** for code written against the unreleased
+  `Elarion.Sql.Tenancy`: `ITenantStoreMigrator` gains `ListTenantsAsync`, `OpenAsync` (a `TenantStoreTarget`) and
+  `DropStoresAsync`, and `ITenantStoreProvider` gains `CreateTools`. `db status` on a store per tenant now checks every
+  active tenant's store as well as the catalog. See
+  [Commands on a store per tenant](https://elarion.wimmesberger.dev/docs/reference/commands#on-a-store-per-tenant).
 - **The in-memory integration bus carries the publisher's tenant** (`Elarion.Messaging.InMemory`, ADR-0166, spec
   0037). An integration event published in a scope inside a tenant is delivered to consumers in a scope inside the same
   tenant, as the outbox delivers, so under a store per tenant a consumer reads and writes the tenant's store; before,

@@ -44,7 +44,7 @@ How [spec 0037](0037-tenant-store-gaps.md) is built. The decisions and their rej
   `DropStoresAsync`. `ElarionCommands` reads the target options, refuses them without a migrator, and runs migrate,
   status (drift filtered to the target's streams), seed and reset per target. `SchemaDrift` gets an internal overload over
   a runner and tools.
-- `Elarion.Sql.Tenancy`: `ITenantStoreProvider.CreateTools(location)`; `TenantStores` implements the new members.
+- `Elarion.Sql.Tenancy`: `ITenantStoreProvider.CreateTools(location, dataSource)`; `TenantStores` implements the new members.
 - `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`: `CreateTools` over a tenant's database or file.
 - Tests: the commands on SQLite tenant stores (status, migrate per target, seed per tenant, reset per tenant, the
   refusals); the refusals on a host with one database.

@@ -158,6 +158,14 @@ plan keep serving the stores the newer node migrated. `ITenantStores.MigrateAsyn
 run the tenant's steps outside the host's start.
 
 `dotnet run -- db snapshot` and `db dump` run the whole plan, both sets of steps, on one throwaway database.
+`db migrate`, `db status`, `db seed` and `db reset` act on the catalog and every active tenant's store, or on the
+databases `--tenant <id>`, `--all-tenants` or `--catalog` names
+([commands on a store per tenant](/docs/reference/commands#on-a-store-per-tenant)):
+
+```bash
+dotnet run -- db status                  # the catalog, then each active tenant, each under a heading
+dotnet run -- db migrate --tenant acme   # acme's store alone, its position recorded in the catalog
+```
 
 ## 6. Work across tenants
 

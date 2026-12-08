@@ -105,6 +105,10 @@ public sealed class TenantStoreUnitTests {
             ILogger? logger) {
             throw new NotSupportedException();
         }
+
+        public IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource) {
+            throw new NotSupportedException();
+        }
     }
 
     private sealed class CountedDataSource(CountingProvider owner) : DbDataSource {

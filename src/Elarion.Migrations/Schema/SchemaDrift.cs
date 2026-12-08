@@ -22,14 +22,25 @@ public static class SchemaDrift {
         ArgumentNullException.ThrowIfNull(snapshot);
         var runner = services.GetRequiredService<IMigrationRunner>();
         var tools = services.GetRequiredService<IMigrationDatabaseTools>();
-        var plan = runner.DescribePlan();
-        var live = await tools.DescribeAsync(
-            new SchemaDescribeOptions { ExcludedHistories = [.. plan.Select(s => s.History)] },
-            cancellationToken);
-
         // On a store per tenant the configured database is the catalog, which holds the tables of the catalog's streams
         // only; the snapshot describes both sets (ADR-0160).
-        if (runner is CatalogFirstMigrationRunner) {
+        return await CheckDatabaseAsync(tools, runner.DescribePlan(), snapshot, runner is CatalogFirstMigrationRunner,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Describes the database <paramref name="tools"/> act on and compares it with <paramref name="snapshot"/>; with
+    /// <paramref name="onlyThePlansTables"/>, with the snapshot's tables of <paramref name="plan"/>'s streams only, for a
+    /// database that holds one set of steps (the catalog, a tenant's store; ADR-0166).
+    /// </summary>
+    internal static async Task<IReadOnlyList<SchemaDifference>> CheckDatabaseAsync(IMigrationDatabaseTools tools,
+        IReadOnlyList<MigrationStreamInfo> plan, SchemaSnapshot snapshot, bool onlyThePlansTables,
+        CancellationToken cancellationToken) {
+        var live = await tools.DescribeAsync(
+            new SchemaDescribeOptions { ExcludedHistories = [.. plan.Select(s => s.History)] },
+            cancellationToken).ConfigureAwait(false);
+
+        if (onlyThePlansTables) {
             var streams = plan.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
             snapshot = snapshot with { Tables = [.. snapshot.Tables.Where(t => streams.Contains(t.Stream))] };
         }

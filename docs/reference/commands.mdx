@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, migration add), their options and their exit codes.
+description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
 ---
 
 The commands run inside the application
@@ -47,6 +47,33 @@ without an option are relative to the content root (the project directory under 
 | `1` | Something to act on (a pending or invalid step, a stale snapshot, drift), a failed step, or a refused command |
 | `2` | A usage error: an unknown command, an unknown option, a missing argument |
 
+## On a store per tenant
+
+On a host with a [store per tenant](/docs/capabilities/tenant-stores), `db migrate`, `db status`, `db seed` and
+`db reset` take one of three options that pick the databases they act on
+([ADR-0166](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md)):
+
+| Option | Acts on |
+| --- | --- |
+| `--tenant <id>` | The store of one tenant, whatever its state, except an erased one |
+| `--all-tenants` | The store of every active tenant, one after the other |
+| `--catalog` | The tenant catalog; refused by `db reset` |
+
+Without one, a command acts on the host as a whole: `db migrate` and `db status` on the catalog and then every active
+tenant's store, each under a heading (`Catalog:`, `Tenant 'acme':`); `db seed` on scopes without a tenant, so a seed
+enters the tenants it fills itself; `db reset` drops every tenant store the catalog records, then the catalog. Two of
+the options together are a usage error (exit code 2), and so is any of them on a host with one database. A tenant the
+catalog does not know, or an erased one, is exit code 1, and so is the first tenant whose store fails; the heading
+names it. On an [instance per tenant](/docs/capabilities/tenant-stores#an-instance-per-tenant) `--tenant` takes the
+instance's tenant, whose store is the configured database. `db snapshot` and `db dump` take none: they run the whole plan
+on one throwaway database.
+
+```bash
+dotnet run -- db status                    # the catalog and every active tenant
+dotnet run -- db migrate --tenant acme     # acme's store alone; the catalog records where it stands
+dotnet run -- db reset --tenant acme --seed
+```
+
 ## composition
 
 | Option | Default | Meaning |
@@ -64,8 +91,14 @@ runs in a pipeline without infrastructure. Exit code 1 when the host is not comp
 
 ## db migrate
 
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the databases to migrate |
+
 Applies every pending step of the migration plan, every stream in order, and lists what it recorded. The same run
-as at start, under the same lock; use it in a pipeline with `ApplyOnStartup = false`.
+as at start, under the same lock; use it in a pipeline with `ApplyOnStartup = false`. A tenant's store migrated on its
+own is recorded in the catalog as the host's migration records it, so a node serves the tenant once its store is where
+the node's plan needs it.
 
 ```bash
 dotnet run -- db migrate
@@ -76,17 +109,21 @@ dotnet run -- db migrate
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--snapshot <file>` | `elarion-sql-schema.json` | The schema snapshot to compare with |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the databases to check |
 
-Lists, in this order:
+Lists, for each database:
 
 1. every invalid step (`invalid`) and every pending step (`pending`) of every stream;
-2. every planned step the snapshot does not record with its checksum, and, when the snapshot describes statements,
-   every fixed-text statement of the application it does not describe (`stale`), with the advice to run
-   `db snapshot`;
-3. once nothing is pending, every difference between the configured database and the snapshot (`drift`): a missing
-   or extra table or column, another type, nullability, key, identity or allowed values, a missing enum label.
+2. once nothing is pending there and the snapshot is current, every difference between the database and the snapshot
+   (`drift`): a missing or extra table or column, another type, nullability, key, identity or allowed values, a missing
+   enum label.
 
-Exit code 1 when any line is printed. Without a snapshot file the comparison is skipped and said so.
+Then every planned step the snapshot does not record with its checksum, and, when the snapshot describes statements,
+every fixed-text statement of the application it does not describe (`stale`), with the advice to run `db snapshot`.
+
+Exit code 1 when any line is printed. Without a snapshot file the comparison is skipped and said so. On a store per
+tenant the snapshot records the whole plan, and the catalog and each tenant's store are compared with the tables of
+their own set of steps.
 
 ## db snapshot
 
@@ -132,17 +169,24 @@ streams. Embed the file unchanged.
 | --- | --- | --- |
 | `--seed` | off | Load the seed data after migrating, as `db seed` does |
 | `--force` | off | Reset outside the Development environment |
+| `--tenant <id>`, `--all-tenants` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the tenant stores to reset; `--catalog` is refused |
 
 Drops and creates the configured database (deletes the SQLite file with its `-wal`, `-shm` and `-journal` files),
 then migrates it like `db migrate`, which writes the [required data](/docs/capabilities/migrations#required-data).
 With `--seed` it then loads the seed data. Refused with exit code 1 outside the Development environment unless
 `--force` is given.
 
+On a store per tenant it first drops the store of every tenant the catalog records, whatever its state, and then the
+catalog, which leaves no tenant. With `--tenant` or `--all-tenants` it drops and creates those tenants' stores only,
+migrates each, and with `--seed` seeds each inside its tenant; the catalog keeps the tenants. `--catalog` is refused: it
+would forget the tenants and leave their stores behind.
+
 ## db seed
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--force` | off | Seed outside the Development environment |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | scopes without a tenant | [On a store per tenant](#on-a-store-per-tenant), the stores to seed: each seed runs in scopes inside the tenant; `--catalog` is the default |
 
 ```bash
 dotnet run -- db seed

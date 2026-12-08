@@ -168,5 +168,17 @@ public sealed class MigrationStoreSetTests(SqliteMigrationsFixture fixture) : IC
             Calls++;
             return Task.FromResult<IReadOnlyList<MigrationStepResult>>([]);
         }
+
+        public Task<IReadOnlyList<string>> ListTenantsAsync(CancellationToken cancellationToken) {
+            return Task.FromResult<IReadOnlyList<string>>([]);
+        }
+
+        public Task<TenantStoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken) {
+            throw new NotSupportedException();
+        }
+
+        public Task DropStoresAsync(CancellationToken cancellationToken) {
+            return Task.CompletedTask;
+        }
     }
 }

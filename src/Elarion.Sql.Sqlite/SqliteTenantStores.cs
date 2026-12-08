@@ -66,6 +66,10 @@ internal sealed class SqliteTenantStoreProvider(string catalogConnectionString, 
         return new SqliteMigrationDatabase(dataSource.ConnectionString, options);
     }
 
+    public IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource) {
+        return new SqliteMigrationDatabaseTools(ConnectionString(location));
+    }
+
     // The catalog's settings (a password, a cache mode) with the tenant's file.
     private string ConnectionString(string location) {
         return new SqliteConnectionStringBuilder(catalogConnectionString) { DataSource = location }.ConnectionString;

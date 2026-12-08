@@ -34,6 +34,12 @@ internal static class ElarionCommands {
                                          (Development only, unless --force)
           migration add <name> [--output <dir>]
                                          write an empty versioned script V{timestamp}__{name}.sql
+
+        On a store per tenant, db migrate, status, seed and reset take one of
+          --tenant <id>    the store of one tenant
+          --all-tenants    the store of every active tenant
+          --catalog        the tenant catalog (not db reset)
+        and without one act on the catalog and every active tenant's store.
         """;
 
     public static async Task<int?> RunAsync(IServiceCollection services, IHostEnvironment environment,
@@ -84,12 +90,20 @@ internal static class ElarionCommands {
     }
 
     private static async Task<int> MigrateAsync(CommandContext context, CancellationToken cancellationToken) {
+        var target = CommandTarget.Read(context.Line);
         context.Line.ExpectNoOther();
         await using var provider = context.BuildProvider();
-        var applied = await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(cancellationToken);
+        await ForEachDatabaseAsync(context, provider, target,
+            database => MigrateAsync(context, database.Runner, cancellationToken), cancellationToken);
+        return Success;
+    }
+
+    private static async Task MigrateAsync(CommandContext context, IMigrationRunner runner,
+        CancellationToken cancellationToken) {
+        var applied = await runner.MigrateAsync(cancellationToken);
         if (applied.Count == 0) {
             await context.Output.WriteLineAsync("The database is up to date; nothing to apply.");
-            return Success;
+            return;
         }
 
         foreach (var step in applied)
@@ -97,58 +111,73 @@ internal static class ElarionCommands {
                 $"{Outcome(step.Outcome),-9} {StreamLabel(step.Step.Stream)}{step.Step.Name} ({step.Duration.TotalMilliseconds:0} ms)");
 
         await context.Output.WriteLineAsync($"Recorded {applied.Count} step(s).");
-        return Success;
     }
 
     private static async Task<int> StatusAsync(CommandContext context, CancellationToken cancellationToken) {
         var snapshotPath = context.Line.Option("snapshot") ?? context.DefaultSnapshotPath;
+        var target = CommandTarget.Read(context.Line);
         context.Line.ExpectNoOther();
         await using var provider = context.BuildProvider();
         var runner = provider.GetRequiredService<IMigrationRunner>();
         var output = context.Output;
+
+        // The snapshot records the whole plan, both sets of steps on a store per tenant; each database is compared with
+        // the tables of its own set (ADR-0166).
+        var snapshot = File.Exists(snapshotPath) ? await SchemaSnapshot.ReadFileAsync(snapshotPath, cancellationToken) : null;
+        IReadOnlyList<string> stale = snapshot is null
+            ? []
+            : [
+                .. Stale(runner is CatalogFirstMigrationRunner tenants ? tenants.DescribeWholePlan() : runner.DescribePlan(), snapshot),
+                .. Undescribed(provider.GetService<ISchemaStatementSource>(), snapshot)
+            ];
+
         var problems = 0;
+        var pendingAnywhere = false;
+        await ForEachDatabaseAsync(context, provider, target, async database => {
+            var validation = await database.Runner.ValidateAsync(cancellationToken);
+            foreach (var error in validation.Errors) {
+                await output.WriteLineAsync($"invalid   {StreamLabel(error.Stream)}{error.Message}");
+                problems++;
+            }
 
-        var validation = await runner.ValidateAsync(cancellationToken);
-        foreach (var error in validation.Errors) {
-            await output.WriteLineAsync($"invalid   {StreamLabel(error.Stream)}{error.Message}");
-            problems++;
-        }
+            foreach (var step in validation.Pending) {
+                await output.WriteLineAsync($"pending   {StreamLabel(step.Stream)}{step.Name} ({step.Kind}{(step.Version is null ? "" : ", " + step.Version)})");
+                problems++;
+            }
 
-        foreach (var step in validation.Pending) {
-            await output.WriteLineAsync($"pending   {StreamLabel(step.Stream)}{step.Name} ({step.Kind}{(step.Version is null ? "" : ", " + step.Version)})");
-            problems++;
-        }
+            if (validation.Errors.Count == 0 && validation.Pending.Count == 0)
+                await output.WriteLineAsync("The database is up to date with the migration plan.");
+            else
+                pendingAnywhere = true;
 
-        if (validation.Errors.Count == 0 && validation.Pending.Count == 0)
-            await output.WriteLineAsync("The database is up to date with the migration plan.");
+            if (snapshot is null || stale.Count > 0 || validation.Errors.Count > 0 || validation.Pending.Count > 0) return;
 
-        if (!File.Exists(snapshotPath)) {
+            var tools = database.Tools ?? throw new InvalidOperationException(
+                "No database provider with the database tools is registered; call AddElarionPostgreSql or AddElarionSqlite.");
+            var drift = await SchemaDrift.CheckDatabaseAsync(tools, database.Runner.DescribePlan(), snapshot,
+                database.OneSetOfSteps, cancellationToken);
+            foreach (var difference in drift) await output.WriteLineAsync($"drift     {difference.Message}");
+
+            if (drift.Count == 0)
+                await output.WriteLineAsync($"The database matches the schema snapshot {snapshotPath}.");
+            problems += drift.Count;
+        }, cancellationToken);
+
+        if (snapshot is null) {
             await output.WriteLineAsync($"No schema snapshot at {snapshotPath}; the drift check is skipped.");
             return problems == 0 ? Success : Failure;
         }
 
-        var snapshot = await SchemaSnapshot.ReadFileAsync(snapshotPath, cancellationToken);
-        var stale = Stale(runner.DescribePlan(), snapshot);
-        stale = [.. stale, .. Undescribed(provider.GetService<ISchemaStatementSource>(), snapshot)];
         foreach (var message in stale) await output.WriteLineAsync($"stale     {message}");
-
         if (stale.Count > 0) {
             await output.WriteLineAsync($"The schema snapshot {snapshotPath} is older than the plan or the application's statements; write it again with 'db snapshot'.");
             return Failure;
         }
 
-        if (validation.Pending.Count > 0 || validation.Errors.Count > 0) {
+        if (pendingAnywhere)
             await output.WriteLineAsync("The database is compared with the schema snapshot once nothing is pending.");
-            return Failure;
-        }
 
-        var drift = await SchemaDrift.CheckAsync(provider, snapshot, cancellationToken);
-        foreach (var difference in drift) await output.WriteLineAsync($"drift     {difference.Message}");
-
-        if (drift.Count == 0)
-            await output.WriteLineAsync($"The database matches the schema snapshot {snapshotPath}.");
-
-        return problems + drift.Count == 0 ? Success : Failure;
+        return problems == 0 ? Success : Failure;
     }
 
     private static async Task<int> SnapshotAsync(CommandContext context, CancellationToken cancellationToken) {
@@ -235,28 +264,65 @@ internal static class ElarionCommands {
     private static async Task<int> ResetAsync(CommandContext context, CancellationToken cancellationToken) {
         var force = context.Line.Flag("force");
         var seed = context.Line.Flag("seed");
+        var target = CommandTarget.Read(context.Line);
         context.Line.ExpectNoOther();
+        if (target.Catalog)
+            throw new CommandException(
+                "db reset --catalog would forget the tenants and leave their stores; reset every store with 'db reset', or one tenant's with 'db reset --tenant <id>'.",
+                UsageError);
         RequireDevelopment(context, "db reset drops the database", force);
 
-        await using (var provider = context.BuildProvider())
-            await provider.GetRequiredService<IMigrationDatabaseTools>().ResetAsync(cancellationToken);
+        await using var provider = context.BuildProvider();
+        if (target.Tenants) {
+            // One tenant's store, or each active tenant's: dropped, created, migrated, and seeded inside the tenant.
+            await ForEachDatabaseAsync(context, provider, target, async database => {
+                await database.Store!.ResetAsync(cancellationToken);
+                await context.Output.WriteLineAsync("Dropped and created the store.");
+                await MigrateAsync(context, database.Runner, cancellationToken);
+                if (seed) await RunSeedsAsync(context, database, cancellationToken);
+            }, cancellationToken);
+            return Success;
+        }
 
+        // The host as a whole: a store per tenant drops every tenant store the catalog records, then the catalog.
+        if (provider.GetService<IMigrationRunner>() is CatalogFirstMigrationRunner tenants) {
+            await tenants.Tenants.DropStoresAsync(cancellationToken);
+            await context.Output.WriteLineAsync("Dropped every tenant store.");
+        }
+
+        await provider.GetRequiredService<IMigrationDatabaseTools>().ResetAsync(cancellationToken);
         await context.Output.WriteLineAsync("Dropped and created the database.");
-        var migrated = await MigrateAsync(context, cancellationToken);
-        return migrated != Success || !seed ? migrated : await RunSeedsAsync(context, cancellationToken);
+
+        // A provider of its own: the pools of this one held connections to the database that was dropped.
+        await using var migrated = context.BuildProvider();
+        await MigrateAsync(context, migrated.GetRequiredService<IMigrationRunner>(), cancellationToken);
+        if (seed) await RunSeedsAsync(context, CommandDatabase.Host(migrated), cancellationToken);
+        return Success;
     }
 
     private static async Task<int> SeedAsync(CommandContext context, CancellationToken cancellationToken) {
         var force = context.Line.Flag("force");
+        var target = CommandTarget.Read(context.Line);
         context.Line.ExpectNoOther();
         RequireDevelopment(context, "db seed writes development data", force);
-        return await RunSeedsAsync(context, cancellationToken);
+
+        await using var provider = context.BuildProvider();
+        if (!target.Tenants) {
+            // The host as a whole, or the catalog: scopes without a tenant, from which a seed enters the tenants it fills.
+            RequireTenantStores(context, provider, target);
+            await RunSeedsAsync(context, CommandDatabase.Host(provider), cancellationToken);
+            return Success;
+        }
+
+        await ForEachDatabaseAsync(context, provider, target,
+            database => RunSeedsAsync(context, database, cancellationToken), cancellationToken);
+        return Success;
     }
 
-    /// <summary>Runs the seed data in a provider of its own; nothing is migrated first, so a pending step is refused.</summary>
-    private static async Task<int> RunSeedsAsync(CommandContext context, CancellationToken cancellationToken) {
-        await using var provider = context.BuildProvider();
-        if (provider.GetService<IMigrationRunner>() is { } runner) {
+    /// <summary>Runs the seed data in scopes of <paramref name="database"/>; nothing is migrated first, so a pending step is refused.</summary>
+    private static async Task RunSeedsAsync(CommandContext context, CommandDatabase database,
+        CancellationToken cancellationToken) {
+        if (database.RunnerOrNull is { } runner) {
             var pending = await runner.GetPendingAsync(cancellationToken);
             if (pending.Count > 0)
                 throw new CommandException(
@@ -264,15 +330,58 @@ internal static class ElarionCommands {
                     Failure);
         }
 
-        var seeds = await provider.SeedAsync(cancellationToken);
+        var seeds = await database.Services.SeedAsync(cancellationToken);
         if (seeds.Count == 0) {
             await context.Output.WriteLineAsync("No seed data is registered; register an ISeedData with AddSeedData<T>().");
-            return Success;
+            return;
         }
 
         foreach (var seed in seeds) await context.Output.WriteLineAsync($"seeded    {seed.Description}");
         await context.Output.WriteLineAsync($"Ran {seeds.Count} seed(s).");
-        return Success;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> on each database the command's target names (ADR-0166): on a host with one
+    /// database, that one; on a store per tenant, the catalog and every active tenant's store without a target, or the
+    /// one the target names, each under a heading. A tenant's failure stops the command and names the tenant.
+    /// </summary>
+    private static async Task ForEachDatabaseAsync(CommandContext context, ServiceProvider provider, CommandTarget target,
+        Func<CommandDatabase, Task> action, CancellationToken cancellationToken) {
+        RequireTenantStores(context, provider, target);
+        if (provider.GetService<ITenantStoreMigrator>() is null
+            || provider.GetRequiredService<IMigrationRunner>() is not CatalogFirstMigrationRunner tenants) {
+            await action(CommandDatabase.Host(provider));
+            return;
+        }
+
+        if (!target.Tenants) {
+            await context.Output.WriteLineAsync("Catalog:");
+            await action(new CommandDatabase(tenants.Catalog, provider.GetService<IMigrationDatabaseTools>(), provider, null, true));
+            if (target.Catalog) return;
+        }
+
+        IReadOnlyList<string> ids = target.TenantId is { } one
+            ? [one]
+            : await tenants.Tenants.ListTenantsAsync(cancellationToken);
+        foreach (var tenantId in ids) {
+            await context.Output.WriteLineAsync($"Tenant '{tenantId}':");
+            try {
+                await using var store = await tenants.Tenants.OpenAsync(tenantId, cancellationToken);
+                await action(new CommandDatabase(store.Runner, store.Tools, store.Services, store, true));
+            }
+            catch (Exception ex) when (ex is MigrationException or InvalidOperationException or IOException
+                                           or System.Data.Common.DbException) {
+                throw new CommandException(
+                    $"{context.Line.Group} {context.Line.Verb} failed on tenant '{tenantId}': {ex.Message}", Failure);
+            }
+        }
+    }
+
+    private static void RequireTenantStores(CommandContext context, IServiceProvider provider, CommandTarget target) {
+        if (target.Any && provider.GetService<ITenantStoreMigrator>() is null)
+            throw new CommandException(
+                $"{context.Line.Group} {context.Line.Verb} {target} acts on a store per tenant; this host keeps one database.",
+                UsageError);
     }
 
     private static void RequireDevelopment(CommandContext context, string what, bool force) {
@@ -449,6 +558,51 @@ internal static class ElarionCommands {
     private static string StreamTitle(string? stream) => stream is null ? "the application's stream" : $"stream '{stream}'";
 
     private sealed record ScratchResult(SchemaSnapshot Snapshot, string DatabaseName, (string Script, string Version)? Dump);
+
+    /// <summary>
+    /// Which of a store per tenant's databases a command acts on (ADR-0166): <c>--tenant &lt;id&gt;</c>,
+    /// <c>--all-tenants</c> (every active tenant) or <c>--catalog</c>, one at a time; none is the host as a whole.
+    /// </summary>
+    private sealed record CommandTarget(string? TenantId, bool AllTenants, bool Catalog) {
+        /// <summary>Whether a target was given at all.</summary>
+        public bool Any => TenantId is not null || AllTenants || Catalog;
+
+        /// <summary>Whether the target is tenant stores: one, or every active one.</summary>
+        public bool Tenants => TenantId is not null || AllTenants;
+
+        public static CommandTarget Read(CommandLine line) {
+            var target = new CommandTarget(line.Option("tenant"), line.Flag("all-tenants"), line.Flag("catalog"));
+            if ((target.TenantId is null ? 0 : 1) + (target.AllTenants ? 1 : 0) + (target.Catalog ? 1 : 0) > 1)
+                throw new CommandException(
+                    $"{line.Group} {line.Verb} takes one of --tenant, --all-tenants and --catalog.", UsageError);
+            return target;
+        }
+
+        public override string ToString() {
+            return TenantId is { } tenant ? $"--tenant {tenant}" : AllTenants ? "--all-tenants" : Catalog ? "--catalog" : "";
+        }
+    }
+
+    /// <summary>
+    /// One database a command acts on: its runner, its tools, the services whose scopes reach it, and the tenant's store
+    /// when it is one. <paramref name="OneSetOfSteps"/> marks the catalog or a tenant's store, which hold one set.
+    /// </summary>
+    private sealed record CommandDatabase(
+        IMigrationRunner? RunnerOrNull,
+        IMigrationDatabaseTools? Tools,
+        IServiceProvider Services,
+        TenantStoreTarget? Store,
+        bool OneSetOfSteps) {
+        public IMigrationRunner Runner => RunnerOrNull
+                                          ?? throw new InvalidOperationException(
+                                              "No migration plan is registered; call AddElarionMigrations.");
+
+        /// <summary>The host as a whole: its runner, its tools, its services.</summary>
+        public static CommandDatabase Host(IServiceProvider provider) {
+            return new CommandDatabase(provider.GetService<IMigrationRunner>(),
+                provider.GetService<IMigrationDatabaseTools>(), provider, null, false);
+        }
+    }
 
     private sealed record CommandContext(
         IServiceCollection Services,

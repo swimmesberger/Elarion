@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Migrations;
+using Elarion.Sql.Tenancy.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -23,6 +24,13 @@ internal sealed class TenantStores(
     TenantStoreOptions options,
     ILogger<TenantStores>? logger) : ITenantStores, ITenantStoreMigrator {
     private string? SingleTenant => options.Tenant;
+
+    // For the targets this opens.
+    private IServiceProvider Root => services;
+    private MigrationRunnerFactory Factory => factory;
+    private ITenantStoreProvider Provider => provider;
+    private TenantDataSources? DataSources => dataSources;
+    private ILogger? Logger => logger;
 
     /// <inheritdoc />
     public async Task<TenantInfo> ProvisionAsync(string tenantId, string? displayName = null,
@@ -154,6 +162,62 @@ internal sealed class TenantStores(
         logger?.LogInformation("Erased tenant {TenantId}.", tenantId);
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> ListTenantsAsync(CancellationToken cancellationToken) {
+        if (SingleTenant is { } single) return [single];
+
+        var tenants = await catalog.ListAsync(TenantState.Active, cancellationToken).ConfigureAwait(false);
+        return [.. tenants.Select(tenant => tenant.TenantId)];
+    }
+
+    /// <inheritdoc />
+    public async Task<TenantStoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        if (SingleTenant is { } single) {
+            if (single != tenantId)
+                throw new InvalidOperationException(
+                    $"This host is the instance of tenant '{single}'; it has no store of tenant '{tenantId}'.");
+            return new Target(this, tenantId, null);
+        }
+
+        var row = await catalog.GetAsync(tenantId, cancellationToken).ConfigureAwait(false);
+        if (row.State == TenantState.Erased || row.Location is null)
+            throw new InvalidOperationException($"Tenant '{tenantId}' is erased; it has no store.");
+
+        return new Target(this, tenantId, row.Location);
+    }
+
+    /// <inheritdoc />
+    public async Task DropStoresAsync(CancellationToken cancellationToken) {
+        if (SingleTenant is not null || !await CatalogRecordsTenantsAsync(cancellationToken).ConfigureAwait(false))
+            return;
+
+        foreach (var row in await catalog.ReadAllAsync(cancellationToken).ConfigureAwait(false)) {
+            if (row.Location is not { } store) continue;
+
+            dataSources?.Evict(store);
+            await provider.DropAsync(store, cancellationToken).ConfigureAwait(false);
+            logger?.LogInformation("Dropped the store of tenant {TenantId}.", row.TenantId);
+        }
+    }
+
+    // The catalog's table exists once the step that creates it ran; a catalog database that cannot be opened yet (the
+    // first reset creates it) records no tenant either.
+    private async Task<bool> CatalogRecordsTenantsAsync(CancellationToken cancellationToken) {
+        var database = services.GetRequiredService<IMigrationDatabaseFactory>().Create(factory.Options, logger);
+        IReadOnlyList<MigrationStepInfo> pending;
+        try {
+            pending = await factory.Create(database, MigrationStore.Catalog).GetPendingAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (DbException) {
+            return false;
+        }
+
+        return !pending.Any(step => step.Stream == TenantCatalogMigrations.Stream.Name
+                                    && step.Version == TenantCatalogTablesMigration.TablesVersion);
+    }
+
     private async Task<(IReadOnlyList<TenantRunResult> Results, IReadOnlyList<MigrationStepResult> Steps)>
         MigrateActiveAsync(CancellationToken cancellationToken) {
         var tenants = await catalog.ListAsync(TenantState.Active, cancellationToken).ConfigureAwait(false);
@@ -201,5 +265,111 @@ internal sealed class TenantStores(
 
     private void Remember(TenantRow row) {
         directory?.Put(TenantEntry.Of(row));
+    }
+
+    /// <summary>
+    /// One tenant's store (ADR-0166), on a data source of its own: the runner's <c>MigrateAsync</c> is the stores' own,
+    /// which records the position; its other members read the store through the target's database.
+    /// </summary>
+    private sealed class Target : TenantStoreTarget {
+        private readonly TenantStores _stores;
+        private readonly string? _location;
+        private DbDataSource? _dataSource;
+        private IMigrationRunner _runner = null!;
+        private IMigrationDatabaseTools _tools = null!;
+
+        public Target(TenantStores stores, string tenantId, string? location) : base(tenantId) {
+            _stores = stores;
+            _location = location;
+            Services = new TenantScopedServices(stores.Root, tenantId, location);
+            Open();
+        }
+
+        public override IMigrationRunner Runner => _runner;
+
+        public override IServiceProvider Services { get; }
+
+        public override IMigrationDatabaseTools Tools => _tools;
+
+        public override async Task ResetAsync(CancellationToken cancellationToken) {
+            if (_location is not { } store)
+                throw new InvalidOperationException(
+                    $"This host is the instance of tenant '{TenantId}': its store is the configured database; reset the " +
+                    "host's database instead.");
+
+            // The store goes with every connection to it, this target's included, which is opened again on the new one.
+            await CloseAsync().ConfigureAwait(false);
+            _stores.DataSources?.Evict(store);
+            await _stores.Provider.DropAsync(store, cancellationToken).ConfigureAwait(false);
+            await _stores.Provider.CreateAsync(store, cancellationToken).ConfigureAwait(false);
+            Open();
+        }
+
+        public override ValueTask DisposeAsync() {
+            return CloseAsync();
+        }
+
+        private void Open() {
+            IMigrationDatabase database;
+            if (_location is null) {
+                database = _stores.Root.GetRequiredService<IMigrationDatabaseFactory>()
+                    .Create(_stores.Factory.Options, _stores.Logger);
+                _tools = _stores.Root.GetRequiredService<IMigrationDatabaseTools>();
+            }
+            else {
+                _dataSource = _stores.Provider.CreateDataSource(_location);
+                database = _stores.Provider.CreateMigrationDatabase(_dataSource, _stores.Factory.Options, _stores.Logger);
+                _tools = _stores.Provider.CreateTools(_location, _dataSource);
+            }
+
+            _runner = new RecordingRunner(
+                _stores.Factory.Create(database, MigrationStore.Tenant, Services),
+                token => _stores.SingleTenant is null
+                    ? _stores.MigrateStoreAsync(TenantId, _location, token)
+                    : _stores.MigrateTenantStoresAsync(token));
+        }
+
+        private async ValueTask CloseAsync() {
+            if (_dataSource is null) return;
+
+            await _dataSource.DisposeAsync().ConfigureAwait(false);
+            _dataSource = null;
+        }
+    }
+
+    /// <summary>A runner whose <see cref="MigrateAsync"/> is the stores' migration of one store, which records its position.</summary>
+    private sealed class RecordingRunner(
+        IMigrationRunner store,
+        Func<CancellationToken, Task<IReadOnlyList<MigrationStepResult>>> migrate) : IMigrationRunner {
+        public Task<IReadOnlyList<MigrationStepResult>> MigrateAsync(CancellationToken cancellationToken = default) {
+            return migrate(cancellationToken);
+        }
+
+        public Task<MigrationValidationResult> ValidateAsync(CancellationToken cancellationToken = default) {
+            return store.ValidateAsync(cancellationToken);
+        }
+
+        public Task<IReadOnlyList<MigrationStepInfo>> GetPendingAsync(CancellationToken cancellationToken = default) {
+            return store.GetPendingAsync(cancellationToken);
+        }
+
+        public Task BaselineAsync(string version, string? description = null, string? stream = null,
+            CancellationToken cancellationToken = default) {
+            return store.BaselineAsync(version, description, stream, cancellationToken);
+        }
+
+        public Task ResolveFailedAsync(string version, ResolveAction action, string? stream = null,
+            CancellationToken cancellationToken = default) {
+            return store.ResolveFailedAsync(version, action, stream, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<MigrationStepResult>> RunRepeatableStepsAsync(
+            CancellationToken cancellationToken = default) {
+            return store.RunRepeatableStepsAsync(cancellationToken);
+        }
+
+        public IReadOnlyList<MigrationStreamInfo> DescribePlan() {
+            return store.DescribePlan();
+        }
     }
 }

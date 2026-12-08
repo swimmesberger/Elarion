@@ -59,7 +59,8 @@ public static class MigrationServiceCollectionExtensions {
             // tenant store after the catalog's.
             if (provider.GetService<ITenantStoreMigrator>() is { } tenants)
                 return new CatalogFirstMigrationRunner(
-                    (MigrationRunner)factory.Create(database, MigrationStore.Catalog), tenants);
+                    (MigrationRunner)factory.Create(database, MigrationStore.Catalog), tenants,
+                    () => factory.Create(database).DescribePlan());
 
             return factory.Create(database);
         });

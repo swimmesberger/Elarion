@@ -65,4 +65,10 @@ public interface ITenantStoreProvider {
 
     /// <summary>The migration plan's database over <paramref name="dataSource"/>, with the plan's options.</summary>
     IMigrationDatabase CreateMigrationDatabase(DbDataSource dataSource, MigrationOptions options, ILogger? logger);
+
+    /// <summary>
+    /// The database tools on the store at <paramref name="location"/>, over <paramref name="dataSource"/>, a data source
+    /// of that store (ADR-0166): the database commands check its drift, the test fixture empties its tables.
+    /// </summary>
+    IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource);
 }

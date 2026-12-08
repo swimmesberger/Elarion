@@ -25,8 +25,11 @@ internal static class TenantCatalogMigrations {
 /// <c>elarion_tenant_logins</c>, which tenants a login may enter; on PostgreSQL or SQLite.
 /// </summary>
 internal sealed class TenantCatalogTablesMigration : ICodeMigration {
+    /// <summary>The version of the step that creates the catalog's tables.</summary>
+    public const string TablesVersion = "1";
+
     /// <inheritdoc />
-    public string Version => "1";
+    public string Version => TablesVersion;
 
     /// <inheritdoc />
     public string Description => "Create the tenant catalog";

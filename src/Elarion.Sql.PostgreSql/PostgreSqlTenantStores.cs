@@ -153,6 +153,15 @@ internal sealed class PostgreSqlTenantStoreProvider(
         return new PostgreSqlMigrationDatabase((NpgsqlDataSource)dataSource, migrationOptions, advisoryLockKey, logger);
     }
 
+    public IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource) {
+        // The connection string keeps the password, which a data source's own string drops, for the tools that start
+        // a client program.
+        var connectionString = new NpgsqlConnectionStringBuilder(catalogConnectionString) { Database = location }
+            .ConnectionString;
+        return new PostgreSqlMigrationDatabaseTools((NpgsqlDataSource)dataSource, connectionString,
+            options.ConfigureDataSource);
+    }
+
     // CREATE DATABASE and DROP DATABASE run outside a transaction, on a database other than the one they act on.
     private async Task<NpgsqlConnection> OpenMaintenanceAsync(CancellationToken cancellationToken) {
         var builder = new NpgsqlConnectionStringBuilder(catalogConnectionString) {

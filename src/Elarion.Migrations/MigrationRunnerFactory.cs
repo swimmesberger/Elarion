@@ -58,6 +58,61 @@ public interface ITenantStoreMigrator {
     /// <returns>The steps recorded on every tenant store, in no particular order across tenants.</returns>
     /// <exception cref="MigrationException">The plan failed on at least one tenant store; the message names each.</exception>
     Task<IReadOnlyList<MigrationStepResult>> MigrateTenantStoresAsync(CancellationToken cancellationToken);
+
+    /// <summary>The ids of the active tenants, the ones <see cref="MigrateTenantStoresAsync"/> migrates (ADR-0166).</summary>
+    Task<IReadOnlyList<string>> ListTenantsAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One tenant's store, for the database commands and the test fixture to act on (ADR-0166): a runner of the tenant's
+    /// steps there, services whose scopes are inside the tenant, the store's database tools. The caller disposes it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The catalog knows no such tenant, or the tenant is erased.</exception>
+    Task<TenantStoreTarget> OpenAsync(string tenantId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Drops the store of every tenant the catalog records, whatever its state, and leaves the catalog as it is; the
+    /// catalog is dropped next by whoever calls this (<c>db reset</c>). A catalog that was never migrated records none.
+    /// </summary>
+    Task DropStoresAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// One tenant's store, opened by <see cref="ITenantStoreMigrator.OpenAsync"/> (ADR-0166): what the database commands and
+/// the test fixture need to act on that store and no other.
+/// </summary>
+public abstract class TenantStoreTarget : IAsyncDisposable {
+    /// <summary>Creates the target of <paramref name="tenantId"/>.</summary>
+    protected TenantStoreTarget(string tenantId) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        TenantId = tenantId;
+    }
+
+    /// <summary>The tenant.</summary>
+    public string TenantId { get; }
+
+    /// <summary>
+    /// A runner of the tenant's steps of the plan on the tenant's store. Its <see cref="IMigrationRunner.MigrateAsync"/>
+    /// records in the catalog where the store now stands, as the host's migration does.
+    /// </summary>
+    public abstract IMigrationRunner Runner { get; }
+
+    /// <summary>
+    /// The application's services, whose scopes are inside the tenant, so that a scope's <c>ISqlSession</c> is the
+    /// tenant's store even while the store is behind the plan.
+    /// </summary>
+    public abstract IServiceProvider Services { get; }
+
+    /// <summary>The database tools on the tenant's store: describe it, empty its tables.</summary>
+    public abstract IMigrationDatabaseTools Tools { get; }
+
+    /// <summary>
+    /// Drops the tenant's store and creates it again, empty; run <see cref="Runner"/> next. Refused on an instance per
+    /// tenant, whose store is the configured database.
+    /// </summary>
+    public abstract Task ResetAsync(CancellationToken cancellationToken);
+
+    /// <inheritdoc />
+    public abstract ValueTask DisposeAsync();
 }
 
 /// <summary>
@@ -89,9 +144,20 @@ public sealed class OneDatabaseRegistration(Action<IServiceCollection> apply) {
 /// The <see cref="IMigrationRunner"/> of a host with a store per tenant: everything on the catalog, and a
 /// <see cref="MigrateAsync"/> that goes on to every tenant store.
 /// </summary>
-internal sealed class CatalogFirstMigrationRunner(MigrationRunner catalog, ITenantStoreMigrator tenants) : IMigrationRunner {
+internal sealed class CatalogFirstMigrationRunner(
+    MigrationRunner catalog,
+    ITenantStoreMigrator tenants,
+    Func<IReadOnlyList<MigrationStreamInfo>> describeWholePlan) : IMigrationRunner {
     /// <summary>The catalog's runner.</summary>
     public MigrationRunner Catalog => catalog;
+
+    /// <summary>The tenant stores.</summary>
+    public ITenantStoreMigrator Tenants => tenants;
+
+    /// <summary>The whole plan, both sets of steps, as a schema snapshot records it.</summary>
+    public IReadOnlyList<MigrationStreamInfo> DescribeWholePlan() {
+        return describeWholePlan();
+    }
 
     public async Task<IReadOnlyList<MigrationStepResult>> MigrateAsync(CancellationToken cancellationToken = default) {
         var applied = await catalog.MigrateAsync(cancellationToken);

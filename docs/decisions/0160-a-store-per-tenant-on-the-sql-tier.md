@@ -179,7 +179,9 @@ application needs it:
 - **A test fixture for a store per tenant.** `Elarion.Testing.Sql` leases one database; tests of a tenant-aware host
   provision tenants themselves.
 - **`db status` and `db migrate` per tenant.** The commands run the host's runner, which migrates every tenant, and
-  report the catalog; a status per tenant is `ITenantCatalog.ListAsync` and each tenant's recorded position.
+  report the catalog; a status per tenant is `ITenantCatalog.ListAsync` and each tenant's recorded position. *Since
+  built:* the commands take `--tenant <id>`, `--all-tenants` and `--catalog`, and without one cover the catalog and
+  every active tenant ([ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md)).
 - **Stores on several servers.** Every tenant's database is on the catalog's server; a location is a database name. A
   location that names a server is the next step when an application must move a tenant.
 - **Identity in the catalog.** The catalog maps a login to tenants; where the login itself lives (ASP.NET Identity's
