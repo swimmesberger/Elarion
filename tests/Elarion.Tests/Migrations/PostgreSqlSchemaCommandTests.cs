@@ -236,6 +236,24 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         SchemaColumn Column(string name) => things.FindColumn(name)!;
     }
 
+    [Fact]
+    public async Task Snapshot_MarksTheOuterSideOfAJoinNullable_InAStatementWithParameters() {
+        // Regression: the generic plan was asked for the text with its @p0, which PostgreSQL refuses.
+        const string text = "SELECT p.name, i.id AS invoice FROM billing.invoices i LEFT JOIN contacts.people p "
+                            + "ON p.id = i.person_id WHERE i.id >= @p0 AND p.email IS DISTINCT FROM @p1";
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements(text)));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        var snapshot = await SchemaSnapshot.ReadFileAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        var joined = snapshot.Statements.Should().ContainSingle().Which;
+        joined.Parameters.Should().Equal("int8", "text");
+        joined.Columns.Select(c => (c.Name, c.Nullable)).Should().Equal(("name", true), ("invoice", false));
+    }
+
     /// <summary>The statements a test has <c>db snapshot</c> describe, in place of the generated list.</summary>
     private sealed class Statements(params string[] texts) : ISchemaStatementSource {
         IReadOnlyCollection<string> ISchemaStatementSource.Statements => texts;

@@ -54,6 +54,18 @@ public sealed class PostgreSqlOuterJoinNullabilityTests {
         PostgreSqlMigrationDatabaseTools.OuterJoinColumns(expression, 3).Should().BeEquivalentTo([2]);
     }
 
+    [Theory]
+    [InlineData("SELECT a FROM t WHERE x = @p0 AND y IN (@p1) LIMIT @p10", "SELECT a FROM t WHERE x = $1 AND y IN ($2) LIMIT $11")]
+    [InlineData("SELECT '@p0', \"@p1\", E'\\'@p2', $q$ @p3 $q$, $$@p4$$ FROM t WHERE x=@p5",
+        "SELECT '@p0', \"@p1\", E'\\'@p2', $q$ @p3 $q$, $$@p4$$ FROM t WHERE x=$6")]
+    [InlineData("SELECT 1 -- @p0\nFROM t /* @p1 /* @p2 */ */ WHERE x = @p3", "SELECT 1 -- @p0\nFROM t /* @p1 /* @p2 */ */ WHERE x = $4")]
+    [InlineData("SELECT a @> b, @pa, x@p0, @@p0, 'it''s @p0' FROM t", "SELECT a @> b, @pa, x@p0, @@p0, 'it''s @p0' FROM t")]
+    public void Parameters_AreWrittenAsPositionalPlaceholders_OutsideLiteralsAndComments(string text, string expected) {
+        // Regression: the plan was asked for the text with @p0 as it is, which PostgreSQL refuses, so a statement with
+        // a parameter never had its outer side marked.
+        PostgreSqlMigrationDatabaseTools.Positional(text).Should().Be(expected);
+    }
+
     [Fact]
     public void AResjunkSortColumnAfterTheResult_IsNotCounted() {
         var plan = Plan(Join("Left", "\"o.id\", \"c.name\"", Scan("Outer", "o", "\"o.id\""), Scan("Outer", "c", "\"c.name\"")));

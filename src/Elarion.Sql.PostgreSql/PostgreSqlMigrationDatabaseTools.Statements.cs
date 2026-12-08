@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Elarion.Migrations;
@@ -21,6 +22,9 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
 
         var described = new List<Described>(statements.Count);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using (var plan = new NpgsqlCommand(PlanFunction, connection))
+            await plan.ExecuteNonQueryAsync(cancellationToken);
+
         foreach (var text in statements) {
             cancellationToken.ThrowIfCancellationRequested();
             try {
@@ -162,7 +166,11 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
 
         string? plan;
         try {
-            await using var command = new NpgsqlCommand("EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON) " + text, connection);
+            // GENERIC_PLAN plans $n placeholders left unbound. The registered text names its parameters @p0, @p1, which
+            // Npgsql rewrites only for a command that binds them, and a bound value is planned as a constant; a command
+            // with $n and nothing to bind is refused at the protocol level. So the text goes in as a value, with $n.
+            await using var command = new NpgsqlCommand("SELECT pg_temp.elarion_plan(@statement)", connection);
+            command.Parameters.Add(new NpgsqlParameter<string>("statement", Positional(text)));
             plan = await command.ExecuteScalarAsync(cancellationToken) as string;
         }
         catch (PostgresException) {
@@ -220,6 +228,111 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
     }
 
     private static readonly IReadOnlySet<int> NoColumns = new HashSet<int>();
+
+    // Plans a statement given as text, its parameters as $n and unbound; a function of the describe's session only.
+    private const string PlanFunction =
+        """
+        CREATE FUNCTION pg_temp.elarion_plan(statement text) RETURNS SETOF json LANGUAGE plpgsql AS
+        $plan$ BEGIN RETURN QUERY EXECUTE 'EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON) ' || statement; END $plan$
+        """;
+
+    /// <summary>
+    /// The text with each parameter <c>@pN</c> of a fixed-text statement written as PostgreSQL's <c>$N+1</c>, outside
+    /// string literals, quoted identifiers, dollar-quoted strings and comments.
+    /// </summary>
+    internal static string Positional(string text) {
+        var builder = new StringBuilder(text.Length);
+        var i = 0;
+        while (i < text.Length) {
+            var c = text[i];
+            var next = i + 1 < text.Length ? text[i + 1] : '\0';
+            if (c is '\'' or '"') {
+                var escapes = c == '\'' && i > 0 && text[i - 1] is 'E' or 'e' && (i < 2 || !IsWord(text[i - 2]));
+                var end = i + 1;
+                while (end < text.Length) {
+                    if (escapes && text[end] == '\\') {
+                        end += 2;
+                        continue;
+                    }
+
+                    if (text[end] == c) {
+                        if (end + 1 < text.Length && text[end + 1] == c) {
+                            end += 2;
+                            continue;
+                        }
+
+                        break;
+                    }
+
+                    end++;
+                }
+
+                Copy(Math.Min(end + 1, text.Length));
+            }
+            else if (c == '-' && next == '-') {
+                var end = text.IndexOf('\n', i);
+                Copy(end < 0 ? text.Length : end);
+            }
+            else if (c == '/' && next == '*') {
+                var depth = 0;
+                var end = i;
+                while (end < text.Length) {
+                    if (text[end] == '/' && end + 1 < text.Length && text[end + 1] == '*') {
+                        depth++;
+                        end += 2;
+                    }
+                    else if (text[end] == '*' && end + 1 < text.Length && text[end + 1] == '/') {
+                        depth--;
+                        end += 2;
+                        if (depth == 0) break;
+                    }
+                    else {
+                        end++;
+                    }
+                }
+
+                Copy(Math.Min(end, text.Length));
+            }
+            else if (c == '$' && (i == 0 || !IsWord(text[i - 1])) && DollarTag(i) is { } tag) {
+                var close = text.IndexOf(tag, i + tag.Length, StringComparison.Ordinal);
+                Copy(close < 0 ? text.Length : close + tag.Length);
+            }
+            else if (c == '@' && next == 'p' && (i == 0 || (!IsWord(text[i - 1]) && text[i - 1] != '@'))) {
+                var end = i + 2;
+                while (end < text.Length && char.IsAsciiDigit(text[end])) end++;
+                if (end > i + 2 && (end == text.Length || !IsWord(text[end]))) {
+                    var number = int.Parse(text.AsSpan(i + 2, end - i - 2), System.Globalization.CultureInfo.InvariantCulture);
+                    builder.Append('$').Append(number + 1);
+                    i = end;
+                }
+                else {
+                    Copy(i + 1);
+                }
+            }
+            else {
+                Copy(i + 1);
+            }
+        }
+
+        return builder.ToString();
+
+        void Copy(int end) {
+            builder.Append(text, i, end - i);
+            i = end;
+        }
+
+        string? DollarTag(int start) {
+            var end = start + 1;
+            while (end < text.Length && (char.IsAsciiLetterOrDigit(text[end]) || text[end] == '_')) end++;
+            return end < text.Length && text[end] == '$' && (end == start + 1 || !char.IsAsciiDigit(text[start + 1]))
+                ? text.Substring(start, end - start + 1)
+                : null;
+        }
+
+        static bool IsWord(char c) {
+            return char.IsLetterOrDigit(c) || c is '_' or '$';
+        }
+    }
 
     // alias.column, each a plain or a quoted identifier: the plan's output of a column read as it is.
     [GeneratedRegex("""^((?:[A-Za-z_][A-Za-z0-9_$]*)|(?:"(?:[^"]|"")+"))\.(?:[A-Za-z_][A-Za-z0-9_$]*|"(?:[^"]|"")+")$""")]
