@@ -53,14 +53,16 @@ namespace MyApp.Application.Modules.Clients;
 public static partial class ClientsModule { }
 ```
 
-A handler is the unit of work. One class serves the operation wire, MCP, and (opt-in) REST:
+A handler is the unit of work. One class serves the operation wire, MCP, and (opt-in) REST. New code reads and
+writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers; an application that
+already uses EF Core injects its context instead, and both commit in the same transaction:
 
 ```csharp
 namespace MyApp.Application.Modules.Clients.Handlers;
 
-[Handler("clients.get")]            // operation (QUERY|POST /rpc/clients.get) + MCP tool (name optional: {module}.{operation})
+[Handler("clients.get")]            // operation (QUERY|POST /rpc/clients.get) + MCP tool; requires the permission "clients.get"
 [HttpEndpoint("clients/{id}")]      // REST opt-in: GET inferred from IQuery, ICommand → POST
-public sealed class GetClient(AppDbContext db)
+public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
 
     public sealed record Query : IQuery {
@@ -70,7 +72,7 @@ public sealed class GetClient(AppDbContext db)
     public sealed record Response(Guid Id, string Name);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var client = await db.Clients.FirstOrDefaultAsync(c => c.Id == query.Id, ct);
+        var client = await db.FindAsync(ClientRow.ByKey(query.Id), ct);   // generated find by [SqlKey]
         return client is null
             ? AppError.NotFound($"Client {query.Id} not found.")   // implicit → Result<Response>
             : new Response(client.Id, client.Name);
@@ -79,9 +81,18 @@ public sealed class GetClient(AppDbContext db)
 ```
 
 **Register nothing.** Source generators discover handlers, services (`[Service]`), validators,
-jobs, and event consumers, and gate all of it per module (`Modules:{Name}:Enabled`). If a handler
-"isn't found" at runtime, the cause is its namespace not being under a module, the module being
-disabled, or a build diagnostic you skipped — never a missing `AddScoped`.
+jobs, and event consumers, and gate all of it per module. If a handler "isn't found" at runtime, the cause is its
+namespace not being under a module, the module being switched off, or a build diagnostic you skipped — never a
+missing `AddScoped`. A module is always on unless the host names it in `[assembly: SwitchableModules("Clients")]`;
+only then does `Modules:{Name}:Enabled` switch it off.
+
+**Modules over assemblies.** A type belongs to the module whose `[AppModule]` namespace contains it, or to the module
+its assembly names: `[assembly: ModuleContracts("TimeTracking")]` on a contract assembly (every public type there is
+the module's contract; it references `Elarion.Abstractions` only) and `[assembly: ModulePart("TimeTracking")]` on a
+provider assembly (its services register and are switched with the module). The host adds a reference and nothing
+else (`samples/TimeTracking` is that shape; `dotnet new elarion-module` creates it). **Dependencies are derived**: a
+module that injects another module's contract depends on it; there is no `DependsOn`. The bootstrapper orders modules
+by what they inject, and the host refuses to start when an enabled module depends on one that is switched off.
 
 **JSON metadata is generated per module.** Do not write a `JsonSerializerContext` for a module's contract types: the
 generators write the metadata of its handlers' requests and responses, stream items, events, actor state and
@@ -117,7 +128,8 @@ host + application split (`samples/Billing`) as the app grows:
 builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("app"))   // or UseSqlite / UseInMemory()
-    .UseAuthorization(grants => grants.GrantAll("admin")));
+    .UseAuthorization(grants => grants.GrantAll("admin")));          // who holds the operations' permissions
+builder.Services.AddElarionSqlMappers();            // the generated [SqlRecord] mappers of this assembly
 
 var app = builder.Build();
 app.UseAuthentication();
@@ -215,8 +227,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   at-least-once); only sustained conflicts surface as `ActorSnapshotConcurrencyException`. Backend: reference
   `Elarion.Actors.PostgreSql` (the host's `builder.AddElarion(…)` registers the store when it names PostgreSQL) and
   register `AddElarionMigrations()` (written on the SQL session, its table in the migration stream `Elarion.Actors`, with or
-  without EF Core); register `TState` in the
-  module's `JsonSerializerContext`. Manual load/flush via `IActorLifecycle.OnActivateAsync/OnDeactivateAsync`
+  without EF Core); `TState`'s JSON metadata is generated with the module's, like every contract type. Manual load/flush via `IActorLifecycle.OnActivateAsync/OnDeactivateAsync`
   remains the escape hatch for storage the seam doesn't fit.
 - The generated facade is `I{ClassName-minus-Actor}`; methods must return
   `Task`/`Task<T>`/`ValueTask`/`ValueTask<T>`/`IAsyncEnumerable<T>` (ELACT002 otherwise). Actors are
@@ -406,9 +417,14 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   supported (schema `anyOf`, TypeScript/Zod unions, validation of the active case), but a union with two or more
   object cases needs `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]` and a distinguishing
   property per case, or System.Text.Json cannot deserialize it; no `ElarionFile` inside a union.
-- **Authorization sits on the handler.** `[RequirePermission("resource", "verb")]`,
-  `[RequireRole]`, `[RequirePolicy]`, `[FeatureGate]` — class-level, enforced identically on every
-  transport. When the permission depends on a request member (one handler serving several record kinds), use
+- **Authorization is on by default and sits on the handler** (ADR-0141). A handler that declares nothing requires a
+  signed-in caller holding the permission named like its operation (`[Handler("invoices.create")]` requires
+  `invoices.create`; a bare `[Handler]` its inferred name), and a permission nobody was granted refuses every caller.
+  The host says who holds permissions in one line (`UseAuthorization(grants => grants.GrantAll("admin"))`,
+  `GrantAllToAuthenticated()`, …). Annotate only what differs: `[AllowAnonymous]` opens a handler,
+  `[RequireAuthenticated]` is any signed-in caller, and `[RequirePermission("resource", "verb")]`, `[RequireRole]`,
+  `[RequirePolicy]`, `[FeatureGate]` replace the default — class-level, enforced identically on every
+  transport. There is no `[ElarionAuthorizationDefaults]`. When the permission depends on a request member (one handler serving several record kinds), use
   `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [...])]` with `[PermissionResource("…")]` on each enum
   member — never an unguarded handler that checks inside. A `[FeatureGate]` name must be a declared flag: `[FeatureFlag]` on an `IFeatureFlagResolver`
   class (code-defined) or `[BackendFeatureFlag]` (owned by the host's backend), with `ExposeToClient` for the
@@ -439,9 +455,11 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `code: "internal"` with a support `reference`; word it with `ConfigureElarionUnexpectedErrors`, never with an
   exception decorator or `IExceptionHandler`. "Not blank" is `[Required]` on the string (exported as a not-blank
   pattern), not a custom attribute.
-- **Inject the concrete `DbContext`.** No repository layer, no `IAppDbContext`. Entities pair an
-  `IEntityTypeConfiguration<T>` marked `[EntityConfiguration]` with `[GenerateDbSets]` on the
-  DbContext. Commands already run in a framework transaction — don't open your own. When a rule needs a lock,
+- **Inject the session or the concrete `DbContext`, nothing in between.** The SQL tier (`ISqlSession`, `[SqlRecord]`)
+  is where new code goes and is the only tier for NativeAOT; EF Core stays for an application built on it. No
+  repository layer, no `IAppDbContext`. On EF, entities pair an `IEntityTypeConfiguration<T>` marked
+  `[EntityConfiguration]` with `[GenerateDbSets]` on the DbContext. Commands already run in a framework transaction —
+  don't open your own. When a rule needs a lock,
   use `db.LockRowAsync<TEntity>(id, RowLockMode…)` or `db.AdvisoryLockAsync(scope, key)` inside that transaction,
   never hand-written `FOR UPDATE`/`pg_advisory_xact_lock` SQL (one key scheme, `elarion.` scopes reserved). Always
   write the mode (`NoKeyUpdate` before changing the row, `Update` before deleting it); the locks work on PostgreSQL
@@ -549,21 +567,24 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   found under its namespace, anything else is composed via `ConfigureElarionJson`; never register a bare `JsonSerializerOptions` in DI. Reflection
   serialization is off by default — a "type not supported" JSON error means a type outside every module's contracts
   that needs a `[JsonSerializable]` context entry, not a reason to enable reflection.
-- **Frontend calls the generated client.** `rpc-schema.json` (exported at build) →
-  `@swimmesberger/elarion-client-generator` → typed client with Zod validation. Don't
-  hand-write fetch wrappers for operations.
+- **Frontend calls the generated client.** `rpc-schema.json` (exported at build by `Elarion.AspNetCore.SchemaGeneration`
+  with `<ElarionGenerateSchema>true</ElarionGenerateSchema>`; in code `OperationSchemaExporter` from `Elarion.Schema`) →
+  `npx elarion-client-generator` (`@swimmesberger/elarion-client-generator`) → typed client with Zod validation. Don't
+  hand-write fetch wrappers for operations. The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
+  `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169).
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`HandlerTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served
   under `QUERY` as well as `POST`, never `GET`. The body is the request DTO with `Content-Type: application/json` (else
   `415`); the answer is `200` with the response DTO, `204` without a value, or problem details with `code`, `data` and
   `reference` and the status of the error kind (`operation.not_found` 404, `request.method_not_allowed` 405,
   `request.unsupported_media_type` 415 when no handler ran). An `[Idempotent]` call's key is the `Idempotency-Key`
-  header. There is no `POST /rpc` envelope, no batch, no `$batch`, no `params._meta`, no `MapElarionJsonRpc`/
-  `AddElarionJsonRpc`/`JsonRpcOptions`, and no numeric error code: send independent calls in parallel. `MapElarion()`
+  header. Send independent calls in parallel: the wire has no envelope, no batch and no numeric error code, so code
+  that posts to `/rpc` with a method name in the body, calls `$batch` or `MapElarionJsonRpc`, or reads `params._meta`
+  is written for an Elarion that no longer exists. `MapElarion()`
   maps the operations at `/rpc`; to move them or add a rate limit, call `app.MapElarionOperations("/api")` (it returns
   the route group) before `MapElarion()`. The generated client's `RpcError` has `status`, `kind`, `code`, `data`,
   `reference` and `isNotFound`/`isConflict`/`isValidation`/… getters — branch on `code` or a getter, never on a
-  number. JSON-RPC remains only as MCP's format and `JsonRpcDispatcher` for a custom transport.
+  number. JSON-RPC remains only in `Elarion.JsonRpc`, as MCP's format and `JsonRpcDispatcher` for a custom transport.
 
 ## Research the current API — don't guess
 
