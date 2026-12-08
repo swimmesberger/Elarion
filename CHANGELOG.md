@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`CopyInAsync(rows)`: binary COPY on the SQL session** (`Elarion.Sql`, ADR-0174, spec 0040). Writes a record's
+  rows with PostgreSQL's binary `COPY … FROM STDIN` in one statement, inside the session's transaction, through a writer
+  the generator emits under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`: no reflection, NativeAOT-safe,
+  every column that is not `[SqlGenerated]` with its provider conversion and its column's type (the parameter's, else
+  the schema snapshot's). On SQLite, or for a record without the Npgsql provider, it inserts as `InsertManyAsync` does.
+  Measured at parity with a hand-written `NpgsqlBinaryImporter`, about 150 times faster than `InsertManyAsync` at
+  10,000 rows. See [Copy many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#copy-many-rows).
 - **Unique constraints as declared errors** (`Elarion.Sql`, ADR-0173, spec 0040). `[SqlUnique("ux_clients_email",
   typeof(ClientEmailTaken))]` maps a unique constraint or index of a record's table to a `[DeclaredError]` type, built
   from the row by property name. `InsertAsync`, `UpsertAsync`, `UpdateAsync(row)`, `OverwriteAsync(row)` and

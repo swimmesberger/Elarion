@@ -2,6 +2,7 @@
 
 ## 2026-12-08
 
+* **Creation**: [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md), binary COPY on the SQL session through a generated writer, supersedes [ADR-0068](decisions/0068-aot-sql-binary-copy.md)
 * **Creation**: [ADR-0173](decisions/0173-unique-constraints-are-declared-errors.md) and [spec 0040](../specs/0040-sql-tier-writes-and-rows.md) with its [plan](../specs/0040-sql-tier-writes-and-rows.plan.md): a unique constraint a SQL record maps with [SqlUnique] is a declared error its whole-row writes answer, the schema snapshot records constraints by name, and InsertOrGetAsync inserts or returns the row with the key; the SQL mapping and diagnostics pages and the glossary (Mapped constraint, Insert-or-get) follow
 * **Update**: [ADR-0168](decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md) describes a paging call's statement in the schema snapshot as the derived-table read the call runs and gives `SqlOrderBy` null orders and an exact reverse, keeping nullable columns out of keyset sort keys; ADR-0158, ADR-0159, [The SQL tier as the main path](sql-tier.md) and specs 0031 and 0032 updated so nothing calls these missing
 * **Creation**: [ADR-0166](decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md) and [spec 0037](../specs/0037-tenant-store-gaps.md) with its [plan](../specs/0037-tenant-store-gaps.plan.md) close what a store per tenant left out: actor snapshots in the catalog, settings change notifications from a tenant store, the in-memory bus's tenant, a test fixture with tenant stores and per-tenant database commands

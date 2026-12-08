@@ -166,8 +166,7 @@ public static class SqlSessionExtensions {
     /// atomic on its own). <paramref name="sqlSuffix"/> is appended verbatim to the INSERT
     /// (e.g. <c>" ON CONFLICT DO NOTHING"</c>). A <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> column is
     /// not sent, and nothing is read back. Returns the total affected row count. A convenience batch,
-    /// not bulk COPY — for high-throughput bulk load use the binary-COPY path
-    /// (<c>Elarion.BulkOperations.PostgreSql</c>, ADR-0051).
+    /// not bulk COPY — for thousands of rows use <see cref="CopyInAsync{T}"/> (ADR-0174).
     /// </summary>
     public static async Task<int> InsertManyAsync<T>(
         this ISqlStatementSession session, IEnumerable<T> rows, string? sqlSuffix = null,
@@ -177,6 +176,38 @@ public static class SqlSessionExtensions {
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await connection.InsertManyAsync(rows, sqlSuffix, session.CurrentTransaction, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes every row with PostgreSQL's binary <c>COPY … FROM STDIN</c> (ADR-0174): one statement on the session's
+    /// connection, inside its transaction when one is active, streaming the rows as they are enumerated. Every column
+    /// that is not <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> is written with the provider conversion its
+    /// parameter uses; nothing is read back, and a row that violates a constraint fails the whole copy. Returns the
+    /// number of rows written.
+    /// </summary>
+    /// <remarks>
+    /// The writer is generated under <c>[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]</c>. A record
+    /// generated without it, or a connection that is not PostgreSQL's (SQLite), gets
+    /// <see cref="InsertManyAsync{T}"/>'s behavior instead: one command per row in one transaction.
+    /// </remarks>
+    public static async Task<long> CopyInAsync<T>(
+        this ISqlStatementSession session, IEnumerable<T> rows, CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(rows);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) {
+            return await connection.InsertManyAsync(rows, null, session.CurrentTransaction, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            return await copy.CopyAsync(connection, rows, cancellationToken).ConfigureAwait(false);
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>

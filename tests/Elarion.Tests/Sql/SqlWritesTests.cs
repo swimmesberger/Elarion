@@ -35,6 +35,12 @@ public abstract class SqlWritesTests {
             name text PRIMARY KEY,
             value text NOT NULL
         );
+
+        CREATE TABLE write_copies (
+            id uuid PRIMARY KEY,
+            name text NOT NULL,
+            source text NOT NULL DEFAULT 'db'
+        );
         """;
 
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -185,5 +191,61 @@ public abstract class SqlWritesTests {
         existing.Value.Should().Be(new SqlInsertOrGet<WriteTag>(new WriteTag { Code = "x", Label = "Ex" }, false));
         Case(taken).Should().Be(new WriteTagLabelTaken("y", "Ex"));
         await scope.CommitAsync(Ct);
+    }
+
+    // ---- Binary COPY (FR-008 to FR-010) ------------------------------------------------------------------
+
+    private static WriteCopy[] NewCopies(string prefix, int count) {
+        return [.. Enumerable.Range(0, count).Select(i => new WriteCopy { Id = Guid.CreateVersion7(), Name = prefix + i })];
+    }
+
+    private async Task<int> CopiesNamedAsync(string prefix) {
+        await using var session = NewSession();
+        var rows = await session.QueryAsync<WriteCopy>(
+            $"{WriteCopy.Select} WHERE name LIKE {prefix + "%"}", Ct);
+        rows.Should().OnlyContain(row => row.Source == "db");
+        return rows.Count;
+    }
+
+    [Fact]
+    public async Task CopyIn_WritesEveryRow_AndLeavesAGeneratedColumnToTheDatabase() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+
+        var written = await session.CopyInAsync(NewCopies("plain-", 250), Ct);
+
+        written.Should().Be(250);
+        (await CopiesNamedAsync("plain-")).Should().Be(250);
+    }
+
+    [Fact]
+    public async Task CopyIn_InsideAUnitOfWork_JoinsItsTransaction() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        IUnitOfWork unitOfWork = session;
+        await using (await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            (await session.CopyInAsync(NewCopies("rolled-", 3), Ct)).Should().Be(3);
+            (await CountInSessionAsync(session, "rolled-%")).Should().Be(3);
+            // Disposed without a commit: the copy is rolled back with the rest of the unit of work.
+        }
+
+        (await CopiesNamedAsync("rolled-")).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CopyIn_ARowViolatingAConstraint_FailsTheWholeCopy() {
+        SkipUnlessAvailable();
+        var rows = NewCopies("dup-", 3);
+        await using var session = NewSession();
+
+        var copy = async () => await session.CopyInAsync([.. rows, rows[0]], Ct);
+
+        await copy.Should().ThrowAsync<DbException>();
+        (await CopiesNamedAsync("dup-")).Should().Be(0);
+    }
+
+    private static async Task<long> CountInSessionAsync(SqlSession session, string pattern) {
+        return await session.ExecuteScalarAsync<long>(
+            $"SELECT count(*) FROM {WriteCopy.Table} WHERE name LIKE {pattern}", Ct);
     }
 }

@@ -375,6 +375,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         // Whether the property is declared nullable (an annotated reference type or Nullable<T>), not merely oblivious.
         public bool IsDeclaredNullable { get; init; }
+
+        // The column's type in a PostgreSQL schema snapshot, which the COPY writer writes the value as (ADR-0174).
+        public string? SnapshotType { get; init; }
     }
 
     /// <summary>

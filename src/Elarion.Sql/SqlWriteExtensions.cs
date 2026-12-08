@@ -8,7 +8,7 @@ namespace Elarion.Sql;
 /// <c>BindInsertParameters</c>, behind the single public surface (<see cref="SqlSessionExtensions"/>), which passes
 /// the session's ambient transaction through. <c>InsertManyAsync</c> is a batched convenience (one command
 /// per row inside one transaction, all running the provider's auto-prepared statement), not bulk COPY — for
-/// high-throughput bulk load use the binary-COPY path (<c>Elarion.BulkOperations.PostgreSql</c>, ADR-0051). Not public: the per-call
+/// high-throughput bulk load use <c>CopyInAsync</c> on the session (binary COPY, ADR-0174). Not public: the per-call
 /// <see cref="DbTransaction"/> parameter is exactly the forget-to-thread-it footgun the session surface
 /// exists to remove.
 /// </summary>

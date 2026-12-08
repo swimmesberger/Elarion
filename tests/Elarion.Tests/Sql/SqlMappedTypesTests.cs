@@ -113,6 +113,21 @@ public abstract class SqlMappedTypesTests {
     }
 
     [Fact]
+    public async Task CopyIn_EveryMappedTypeAndTheirNullVariants_RoundTrip() {
+        // Spec 0040, FR-008 to FR-010: binary COPY on PostgreSQL, the batched insert on SQLite, the same call on both.
+        SkipUnlessAvailable();
+        TypedOrder[] orders = [FullOrder(), SparseOrder()];
+        await using (var session = NewSession()) {
+            (await session.CopyInAsync(orders, Ct)).Should().Be(2);
+        }
+
+        (await LoadAsync(orders[0].Id)).Should().Be(orders[0]);
+        (await LoadAsync(orders[1].Id)).Should().Be(orders[1]);
+        (await ColumnAsync("status", orders[0].Id)).Should().Be("Shipped");
+        (await ColumnAsync("code", orders[0].Id)).Should().Be("4321");
+    }
+
+    [Fact]
     public async Task Columns_StoreEnumsByNameOrNumber_AndConvertedValuesAsTheirProviderValue() {
         SkipUnlessAvailable();
         var order = await StoreAsync(FullOrder() with { Status = TypedOrderStatus.Canceled });

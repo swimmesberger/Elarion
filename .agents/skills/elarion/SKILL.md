@@ -518,6 +518,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `Result<Client, ClientEmailTaken>` and the handler returns it. On SQLite declare the index with
   `CREATE UNIQUE INDEX name`. To insert a row unless its key exists, `db.InsertOrGetAsync(row, ct)` answers the row as
   stored and whether it was inserted.
+- **On the SQL tier, write many rows with `db.CopyInAsync(rows, ct)`, not a loop of inserts.** It is one binary
+  `COPY` on PostgreSQL inside the unit of work (the batched insert on SQLite), written by the generator under
+  `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; keep the schema snapshot current so each value goes out
+  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict.
 - **On the SQL tier, load related rows by keys, never one query per parent.** Several rows by key:
   `db.FindManyAsync(Order.ByKeys(ids), ct)`, and with a `RowLockMode` to lock a set (in key order, so never lock
   rows one by one in request order). For children, put `[SqlForeignKey(typeof(Order))]` on the child's column of the

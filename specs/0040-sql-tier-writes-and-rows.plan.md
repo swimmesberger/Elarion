@@ -13,7 +13,7 @@ alternatives are in ADR-0173 to ADR-0176.
 ## State
 
 - Unique constraints as declared errors (FR-001 to FR-007): built.
-- Binary COPY (FR-008 to FR-010): planned.
+- Binary COPY (FR-008 to FR-010): built.
 - Many rows by key (FR-011 to FR-013): planned.
 - Row records from a described statement (FR-014 to FR-017): planned.
 
@@ -36,9 +36,12 @@ type then differs, so the mistake does not compile silently.
 
 ## Binary COPY (FR-008 to FR-010)
 
-Planned: `SqlCopyIn<T>` in `Elarion.Sql` (an abstract writer over `DbConnection`), a static virtual `CopyIn` on
-`ISqlRecord<T>` that is `null` by default, the generated writer under the Npgsql provider, `CopyInAsync` on
-`SqlSessionExtensions`, and a benchmark in `tests/Elarion.Benchmarks`.
+| Project | Change |
+|---|---|
+| `src/Elarion.Sql` | `SqlCopyIn<T>` (an abstract writer over `DbConnection`: `CanCopy`, `CopyAsync`), `ISqlRecord<T>.CopyIn` as a static virtual that is `null` by default, and `CopyInAsync` on `SqlSessionExtensions`: the writer when it can copy on the connection, opening a closed one; `InsertManyAsync`'s path otherwise |
+| `src/Elarion.Sql.Generators` | `SqlRecordMapperGenerator.Copy.cs`: under the Npgsql provider the mapper gets the `CopyIn` text, a nested `CopyWriter` and `CopyRowsAsync`, one typed `WriteAsync` per column that is not `[SqlGenerated]` with the provider value the parameter binds (null checks for nullable values and flattened groups); `ColumnModel.SnapshotType` carries the column's type from a PostgreSQL snapshot when the parameter declares none |
+| `tests/Elarion.Tests` | `Generators/SqlWritesGeneratorTests.cs` (the text, the snapshot type, the Portable provider without a writer); `Sql/SqlWritesTests.cs` (generated columns, the unit of work, a violation fails the copy); `Sql/SqlMappedTypesTests.cs` and the PostgreSQL class (every mapped type, arrays, ranges, an enum type, nulls) |
+| `tests/Elarion.Benchmarks` | `SqlMapping/PostgreSqlSqlCopyInBenchmarks.cs`: `InsertManyAsync`, `CopyInAsync` and a hand-written importer, 1k and 10k rows |
 
 ## Many rows by key (FR-011 to FR-013)
 

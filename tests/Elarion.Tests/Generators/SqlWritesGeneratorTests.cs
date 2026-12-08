@@ -166,6 +166,85 @@ public sealed class SqlWritesGeneratorTests {
         result.Diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain("run 'db snapshot' to write them");
     }
 
+    // ---- Binary COPY (FR-008 to FR-010) ------------------------------------------------------------------
+
+    private static readonly SchemaSnapshot CopySnapshot = Snapshot with {
+        Tables = [
+            .. Snapshot.Tables,
+            new SchemaTable {
+                Schema = "public", Name = "copies",
+                Columns = [
+                    new SchemaColumn { Name = "id", Type = "uuid" },
+                    new SchemaColumn { Name = "quantity", Type = "int4" },
+                    new SchemaColumn { Name = "discount_amount", Type = "numeric" },
+                    new SchemaColumn { Name = "discount_currency", Type = "text" },
+                    new SchemaColumn { Name = "note", Type = "jsonb", Nullable = true },
+                    new SchemaColumn { Name = "created", Type = "timestamptz" }
+                ],
+                PrimaryKey = ["id"],
+                UniqueConstraints = [new SchemaUniqueConstraint { Name = "copies_pkey", Columns = ["id"], Primary = true }]
+            }
+        ]
+    };
+
+    private const string Copy =
+        """
+        public readonly record struct Money(decimal Amount, string Currency);
+
+        public sealed record Note(string Text);
+
+        [SqlRecord("copies")]
+        public sealed partial record CopyRow {
+            [SqlKey] public required Guid Id { get; init; }
+            // A long the int4 column holds: binary COPY must send it as an int4, which only the snapshot says.
+            public long Quantity { get; init; }
+            [SqlEmbedded] public Money? Discount { get; init; }
+            [SqlJson] public Note? Note { get; init; }
+            [SqlGenerated] public DateTimeOffset Created { get; init; }
+        }
+        """;
+
+    [Fact]
+    public void CopyIn_WritesEveryColumnThatIsNotGenerated_WithTheParameterOrTheSnapshotType() {
+        var result = Generate(Record(Copy), CopySnapshot);
+
+        result.Diagnostics.Should().BeEmpty();
+        var mapper = Generated(result, "Sample_Domain_CopyRow.SqlMapper.g.cs");
+        mapper.Should()
+            .Contain("CopyIn = \"COPY copies (id, quantity, discount_amount, discount_currency, note) FROM STDIN (FORMAT BINARY)\"")
+            .And.Contain("WriteAsync(row.Quantity, \"int4\", cancellationToken)")
+            .And.Contain("if (row.Discount is null) await importer.WriteNullAsync(cancellationToken)")
+            .And.Contain("WriteAsync(row.Discount.Value.Amount, \"numeric\", cancellationToken)")
+            .And.Contain("NpgsqlDbType.Jsonb");
+        mapper.Substring(mapper.IndexOf("CopyRowsAsync(", StringComparison.Ordinal)).Should().NotContain("row.Created");
+        Generated(result, "Sample_Domain_CopyRow.SqlRecord.g.cs").Should()
+            .Contain("ISqlRecord<CopyRow>.CopyIn => global::Sample.Domain.CopyRowSqlMapper.Copy;");
+    }
+
+    [Fact]
+    public void CopyIn_CompilesOnTheSession_AndThePortableProviderWritesNoWriter() {
+        var errors = CompileErrors(Record(Copy),
+            """
+            namespace Sample.Domain {
+                using Elarion.Sql;
+
+                public static class Usage {
+                    public static async System.Threading.Tasks.Task<long> Run(ISqlStatementSession db, CopyRow[] rows) =>
+                        await db.CopyInAsync(rows);
+                }
+            }
+            """, CopySnapshot);
+        var portable = Driver(CopySnapshot)
+            .RunGenerators(CreateCompilation(Record(Copy), null,
+                "[assembly: Elarion.Sql.UseElarionSql(Provider = Elarion.Sql.SqlProvider.Portable)]"),
+                TestContext.Current.CancellationToken)
+            .GetRunResult();
+
+        errors.Should().BeEmpty();
+        portable.GeneratedTrees.Select(tree => tree.GetText().ToString()).Should()
+            .NotContain(text => text.Contains("CopyIn", StringComparison.Ordinal));
+    }
+
     private static string Record(string body) {
         return $$"""
                  #nullable enable
@@ -183,8 +262,8 @@ public sealed class SqlWritesGeneratorTests {
         return Driver(snapshot ?? Snapshot).RunGenerators(CreateCompilation(source, null)).GetRunResult();
     }
 
-    private static IReadOnlyList<Diagnostic> CompileErrors(string source, string usage) {
-        Driver(Snapshot).RunGeneratorsAndUpdateCompilation(
+    private static IReadOnlyList<Diagnostic> CompileErrors(string source, string usage, SchemaSnapshot? snapshot = null) {
+        Driver(snapshot ?? Snapshot).RunGeneratorsAndUpdateCompilation(
             CreateCompilation(source, usage), out var output, out var generatorDiagnostics);
         generatorDiagnostics.Should().BeEmpty();
         return [.. output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)];
@@ -203,9 +282,10 @@ public sealed class SqlWritesGeneratorTests {
             .ToString();
     }
 
-    private static CSharpCompilation CreateCompilation(string source, string? usage) {
+    private static CSharpCompilation CreateCompilation(string source, string? usage,
+        string providerAttribute = NpgsqlAssemblyAttribute) {
         var trees = new List<SyntaxTree> {
-            CSharpSyntaxTree.ParseText(source, ParseOptions), CSharpSyntaxTree.ParseText(NpgsqlAssemblyAttribute, ParseOptions)
+            CSharpSyntaxTree.ParseText(source, ParseOptions), CSharpSyntaxTree.ParseText(providerAttribute, ParseOptions)
         };
         if (usage is not null) trees.Add(CSharpSyntaxTree.ParseText(usage, ParseOptions));
 

@@ -73,6 +73,7 @@ command/transaction/`BindParameters` ceremony:
 ```csharp
 Order stored = await db.InsertAsync(order, ct);                    // one row, returned as stored
 await db.InsertManyAsync(orders, " ON CONFLICT DO NOTHING", ct);   // batch, one transaction
+await db.CopyInAsync(imported, ct);                                // binary COPY on PostgreSQL
 long open = await db.ExecuteScalarAsync<long>($"SELECT count(*) FROM {Order.Table} WHERE status = {OrderStatus.Open}", ct);
 ```
 
@@ -443,16 +444,11 @@ decorator.
 | `ExecuteAsync($"…")` / `ExecuteScalarAsync<T>($"…")` | affected rows / first scalar |
 | `InsertAsync(row)` | one full-row insert → the row as stored (`[SqlGenerated]` columns read back with `RETURNING`) |
 | `InsertManyAsync(rows, sqlSuffix?)` | batch insert in one transaction (one command per row on the auto-prepared statement; `sqlSuffix` appends `ON CONFLICT …`) → affected rows |
+| `CopyInAsync(rows)` | binary `COPY` on PostgreSQL, one statement in the session's transaction; the batched insert elsewhere → rows written — [Copy many rows](#copy-many-rows) |
 | `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | the key statements of a record with `[SqlKey]` — [Rows by key](#rows-by-key) |
 
-`InsertManyAsync` is a *convenience* batch (Npgsql auto-prepare), not bulk COPY — for high-throughput
-bulk load on the **EF tier**, use the binary-COPY path ([bulk operations](/docs/capabilities/bulk-operations),
-ADR-0051). That path is EF-only (its entry is `DbSet<T>`, its metadata comes from the EF model) and is
-**not** AOT-compatible (it compiles per-column writers at runtime via `System.Linq.Expressions`), so the
-EF-free/AOT tier has no binary-COPY path today. A **source-generated** COPY for this tier — the
-`[SqlRecord]` generator emitting per-column `NpgsqlBinaryImporter` writes the same way it emits
-`BindParameters`, AOT-clean and reflection-free, with the EF tier's upsert vocabulary — is proposed in
-[ADR-0068](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0068-aot-sql-binary-copy.md).
+`InsertManyAsync` is a *convenience* batch (Npgsql auto-prepare), not bulk COPY: for hundreds of rows and more, use
+`CopyInAsync`.
 
 `QueryUnbufferedAsync` streams **client-side**: Npgsql reads rows off the socket incrementally, so
 client memory stays bounded (roughly one row at a time) regardless of result size — there is no
@@ -465,6 +461,42 @@ The explicit-mapper overloads (`db.QueryAsync(mapper, $"…")`, `db.QueryFirstOr
 remain the escape hatch for hand-written mappers of non-`[SqlRecord]` shapes. Under the hood a closed
 connection is opened for the call and closed afterwards (Dapper semantics); an already-open connection —
 the scoped session's, or one you wrapped — is left open.
+
+### Copy many rows
+
+`CopyInAsync(rows)` writes a record's rows with PostgreSQL's binary `COPY … FROM STDIN`
+([ADR-0174](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0174-binary-copy-on-the-sql-session.md)):
+one statement on the session's connection, inside its transaction when a unit of work is open, streaming the rows as
+they are enumerated. It answers the number of rows written.
+
+```csharp
+// One statement for the whole import; rolled back with the unit of work like any other write.
+var written = await db.CopyInAsync(readings, ct);
+```
+
+Under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]` the generator writes the copy of each record: every
+column that is not `[SqlGenerated]`, each value converted as its parameter is (enums, converters, JSON, arrays,
+flattened value objects) and written with a PostgreSQL type. Binary COPY sends a value's bytes as they are, so the type
+must be the column's own: the one the parameter binds with (`[SqlColumn(TypeName = "…")]`, `jsonb`), else the column's
+type in the [schema snapshot](#the-schema-snapshot-in-the-build), else the value's default. A `long` property of an
+`int4` column, which the drift check accepts, needs the snapshot; without one the copy fails at the first row.
+
+On SQLite, or for a record generated without the Npgsql provider, `CopyInAsync` inserts the rows as `InsertManyAsync`
+does, one command per row in one transaction, so a handler writes the same call on both databases. A copy has no
+conflict handling: a row that violates a constraint fails the whole copy, and a unique violation is never a declared
+error here. A command listener does not see the copy, which is not a `DbCommand`.
+
+The benchmark (`tests/Elarion.Benchmarks`, `--filter "*SqlCopyIn*"`) loads rows of six columns into an empty table,
+against `InsertManyAsync` and a hand-written `NpgsqlBinaryImporter` loop. Medians of ten loads (Apple M4 Pro, .NET 11,
+PostgreSQL 18 on the same machine; 2026-12):
+
+| Rows | `InsertManyAsync` | `CopyInAsync` | Hand-written importer | Allocated (`InsertManyAsync` → `CopyInAsync`) |
+| --- | --- | --- | --- | --- |
+| 1,000 | 430 ms | 9.3 ms | 12.9 ms | 2,392 KB → 51 KB |
+| 10,000 | 1,559 ms | 10.2 ms | 11.3 ms | 23,908 KB → 473 KB |
+
+The copy is at parity with the hand-written importer, and the batched insert pays a round trip and a commit wait
+per row. A run in a container runtime measured the same order (10,000 rows: 2.7 s against 62 ms for the importer).
 
 ## Rows by key
 
@@ -615,7 +647,7 @@ its own error type. The generator builds the error from the row: each constructo
 the record's property of the same name. `InsertAsync`, `UpsertAsync`, `UpdateAsync(row)`, `OverwriteAsync(row)` and
 `InsertOrGetAsync(row)` of such a record answer `Result<T, TError…>`: the row, a mapped error, or the `AppError` case
 (the conflict and not-found errors as before). A violation of a constraint the record does not map still throws, as do
-the partial update and `InsertManyAsync`, which have no whole row to build the error from.
+the partial update, `InsertManyAsync` and `CopyInAsync`, which have no whole row to build the error from.
 
 Inside a unit of work on PostgreSQL the statement runs behind a savepoint sent in the same round trip, so the
 transaction goes on after a mapped violation; SQLite rolls back only the failed statement. On SQLite the constraint is

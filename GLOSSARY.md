@@ -532,6 +532,12 @@ was inserted: `InsertOrGetAsync`, `ON CONFLICT (key) DO NOTHING` and then the fi
 upsert, it never changes the existing row.
 _Avoid_: get-or-create, find-or-insert, insert-ignore
 
+**Copy-in**:
+The write of many rows of a SQL record as one PostgreSQL binary `COPY … FROM STDIN` statement, `CopyInAsync(rows)` on
+the SQL session, through a writer the generator emits under the Npgsql provider; on another database it is the batched
+insert (ADR-0174). It has no conflict handling: one violation fails the whole copy.
+_Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
+
 **Archive table**:
 The table a row of a SQL record moves into when it is deleted softly, declared with `[SqlArchive]`: the live table's
 columns, plus `archived_at` and `archived_by`, and no primary, unique or foreign key. The live table holds live rows

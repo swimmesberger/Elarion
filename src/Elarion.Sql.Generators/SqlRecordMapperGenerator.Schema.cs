@@ -361,6 +361,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         if (checking && table is not null) CheckUnique(model, schema!, table, diagnostics);
 
+        if (table is not null) columns = WithSnapshotTypes(columns, schema!, table, provider);
+
         if (columns.Count == 0) {
             diagnostics.Add(DiagnosticInfo.Create(NoMappedColumns, model.Location, model.TypeFqn));
             return model with { Emit = false, EmitSelfMapping = false, Diagnostics = diagnostics.ToEquatableArray() };

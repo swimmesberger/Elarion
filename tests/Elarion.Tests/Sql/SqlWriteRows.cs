@@ -42,6 +42,16 @@ public sealed partial record WriteTag {
     public required string Label { get; init; }
 }
 
+/// <summary>A record copied in bulk, with a column the database assigns (spec 0040, FR-008).</summary>
+[SqlRecord("write_copies")]
+public sealed partial record WriteCopy {
+    [SqlKey] public required Guid Id { get; init; }
+
+    public required string Name { get; init; }
+
+    [SqlGenerated] public string Source { get; init; } = "";
+}
+
 /// <summary>A record without a mapped constraint, for the plain insert-or-get.</summary>
 [SqlRecord("write_settings")]
 public sealed partial record WriteSetting {

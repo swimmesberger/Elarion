@@ -18,6 +18,9 @@ ingestion path. Measured against comparable libraries (see
 for the full table): ~12× faster than `SaveChanges` at 100k rows with ~0.5% of its allocations, at
 parity with a hand-written `NpgsqlBinaryImporter` loop.
 
+This page is the EF tier's. A `[SqlRecord]` on the SQL tier copies with `CopyInAsync(rows)` on the SQL session, a
+generated writer that also runs under NativeAOT: see [Copy many rows](/docs/capabilities/sql-mapping#copy-many-rows).
+
 The API deliberately follows the design sketched for EF Core itself
 ([dotnet/efcore#27333](https://github.com/dotnet/efcore/issues/27333),
 [#29897](https://github.com/dotnet/efcore/issues/29897)): it joins the `ExecuteUpdateAsync` /

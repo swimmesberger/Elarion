@@ -162,6 +162,22 @@ public sealed class PostgreSqlSqlMappedTypesTests(PostgreSqlSqlMappedTypesFixtur
     }
 
     [Fact]
+    public async Task CopyIn_ArraysNetworkRangesAnEnumTypeAndNulls_RoundTrip() {
+        // Spec 0040, FR-009: each value is written with its column's type, here from the parameter types.
+        SkipUnlessAvailable();
+        var full = FullRow();
+        var sparse = new TypedPostgresRow { Id = TypedOrderId.New(), Tags = [], Seats = NpgsqlRange<int>.Empty };
+        await using var session = NewSession();
+
+        (await session.CopyInAsync([full, sparse], Ct)).Should().Be(2);
+
+        (await session.FindAsync(TypedPostgresRow.ByKey(full.Id), Ct)).Should().BeEquivalentTo(full with {
+            Instants = [new DateTimeOffset(2026, 7, 1, 8, 0, 0, TimeSpan.Zero)]
+        });
+        (await session.FindAsync(TypedPostgresRow.ByKey(sparse.Id), Ct)).Should().BeEquivalentTo(sparse);
+    }
+
+    [Fact]
     public async Task InsertAndFind_NullAndEmptyArraysAndNullProviderTypes_RoundTrip() {
         SkipUnlessAvailable();
         var row = new TypedPostgresRow {

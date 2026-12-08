@@ -40,4 +40,10 @@ public interface ISqlRecord<TSelf> where TSelf : ISqlRecord<TSelf> {
     /// named like the column, so a value the database assigns is never sent.
     /// </summary>
     static abstract void BindInsertParameters(DbCommand command, TSelf row);
+
+    /// <summary>
+    /// The record's binary COPY writer (ADR-0174), generated under the Npgsql provider; <see langword="null"/> when the
+    /// record has none, and <c>CopyInAsync</c> then inserts the rows one command each.
+    /// </summary>
+    static virtual SqlCopyIn<TSelf>? CopyIn => null;
 }
