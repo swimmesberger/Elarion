@@ -126,6 +126,13 @@ public sealed record SchemaTable {
     /// <summary>The column sets of the unique constraints and plain unique indexes, each in its order.</summary>
     public IReadOnlyList<IReadOnlyList<string>> UniqueKeys { get; init; } = [];
 
+    /// <summary>
+    /// Every constraint and index that refuses a duplicate, by name: the primary key, the unique constraints and the
+    /// unique indexes, partial and over expressions included, ordered by name. A SQL record maps a name to a declared
+    /// error (<c>[SqlUnique]</c>), and the build checks that the name is a constraint of the record's table.
+    /// </summary>
+    public IReadOnlyList<SchemaUniqueConstraint> UniqueConstraints { get; init; } = [];
+
     /// <summary>The name as a statement writes it: <c>schema.name</c>, or the name alone.</summary>
     public string QualifiedName => Schema is null ? Name : Schema + "." + Name;
 
@@ -134,6 +141,21 @@ public sealed record SchemaTable {
         var (_, column) = SchemaNames.Split(name);
         return Columns.FirstOrDefault(c => SchemaNames.Same(c.Name, column));
     }
+}
+
+/// <summary>A constraint or index of a <see cref="SchemaTable"/> that refuses a duplicate.</summary>
+public sealed record SchemaUniqueConstraint {
+    /// <summary>The name: the constraint's, or the index's when no constraint owns it.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The columns, in the index's order; empty when a key part is an expression.</summary>
+    public IReadOnlyList<string> Columns { get; init; } = [];
+
+    /// <summary>Whether it is the primary key.</summary>
+    public bool Primary { get; init; }
+
+    /// <summary>Whether it applies to the rows of a predicate only (a partial index).</summary>
+    public bool Partial { get; init; }
 }
 
 /// <summary>What a <see cref="SchemaTable"/> is.</summary>

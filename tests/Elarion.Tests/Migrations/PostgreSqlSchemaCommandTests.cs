@@ -216,6 +216,12 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         things.Comment.Should().Be("A thing.");
         things.PrimaryKey.Should().Equal("id");
         things.UniqueKeys.Select(k => string.Join(",", k)).Should().Equal("b,a", "code");
+        things.UniqueConstraints.Should().BeEquivalentTo(new[] {
+            new SchemaUniqueConstraint { Name = "things_code_key", Columns = ["code"] },
+            new SchemaUniqueConstraint { Name = "things_pkey", Columns = ["id"], Primary = true },
+            new SchemaUniqueConstraint { Name = "ux_things_ab", Columns = ["b", "a"] },
+            new SchemaUniqueConstraint { Name = "ux_things_partial", Columns = ["a"], Partial = true }
+        }, options => options.WithStrictOrdering());
         Column("id").Should().BeEquivalentTo(new { Type = "int8", Nullable = false, Identity = true });
         Column("serial_no").Should().BeEquivalentTo(new { Type = "int4", Identity = true });
         Column("code").Should().BeEquivalentTo(new { Type = "varchar", Comment = "The code." });

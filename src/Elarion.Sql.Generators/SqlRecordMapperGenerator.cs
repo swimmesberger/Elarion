@@ -448,6 +448,10 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         // The properties marked [SqlForeignKey] (ADR-0157), resolved against their parents once every record is complete.
         public EquatableArray<ForeignKeyDeclaration> ForeignKeys { get; init; } =
             EquatableArray<ForeignKeyDeclaration>.Empty;
+
+        // The unique constraints [SqlUnique] maps to declared errors (ADR-0173), in the order of the result's cases.
+        public EquatableArray<UniqueMappingModel> UniqueMappings { get; init; } =
+            EquatableArray<UniqueMappingModel>.Empty;
     }
 
     private static string TypeKeyword(INamedTypeSymbol type) {
@@ -537,6 +541,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         // statements, so the rest of the code that uses it keeps compiling while the author fixes the attribute.
         CheckVersion(type, bound, keyDiagnostics);
         diagnostics.AddRange(keyDiagnostics);
+        var uniqueMappings = ReadUniqueMappings(type, ctx.SemanticModel.Compilation, diagnostics);
         var hasKey = keyDiagnostics.Count == 0 && bound.Any(static column => column.IsKey);
 
         var resolvedTable = tableName ?? ToSnakeCase(typeName);
@@ -583,7 +588,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             Location = LocationInfo.From(type),
             ArchiveTable = archiveTable,
             ArchiveRetentionDays = archiveRetentionDays,
-            ForeignKeys = ReadForeignKeys(type)
+            ForeignKeys = ReadForeignKeys(type),
+            UniqueMappings = uniqueMappings
         };
 
         SqlRecordModel Invalid() {

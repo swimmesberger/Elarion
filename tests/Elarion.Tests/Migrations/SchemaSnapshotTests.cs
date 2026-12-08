@@ -34,7 +34,12 @@ public sealed class SchemaSnapshotTests {
                     new SchemaColumn { Name = "email", Type = "text", Nullable = true }
                 ],
                 PrimaryKey = ["id"],
-                UniqueKeys = [["email"]]
+                UniqueKeys = [["email"]],
+                UniqueConstraints = [
+                    new SchemaUniqueConstraint { Name = "people_pkey", Columns = ["id"], Primary = true },
+                    new SchemaUniqueConstraint { Name = "ux_people_email", Columns = ["email"] },
+                    new SchemaUniqueConstraint { Name = "ux_people_name", Partial = true }
+                ]
             },
             new SchemaTable {
                 Schema = "public", Name = "people_view", Kind = SchemaTableKind.View,
@@ -55,6 +60,8 @@ public sealed class SchemaSnapshotTests {
         read.Tables[1].Kind.Should().Be(SchemaTableKind.View);
         read.Streams[1].Name.Should().BeNull();
         read.Enums[0].Labels.Should().Equal("sad", "happy");
+        read.Tables[0].UniqueConstraints.Should().BeEquivalentTo(Sample.Tables[0].UniqueConstraints, options => options.WithStrictOrdering());
+        read.Tables[1].UniqueConstraints.Should().BeEmpty();
         json.Should().StartWith("{\n  \"format\": 1,").And.EndWith("}\n").And.NotContain("\r");
         json.Should().NotContain("\"identity\": false").And.NotContain("\"generated\"");
         json.Should().NotContain("\"statements\"", "a snapshot that describes no statement leaves the key out");

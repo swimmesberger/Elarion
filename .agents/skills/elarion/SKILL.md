@@ -511,6 +511,13 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   set-based updates stay interpolated SQL. To hold a row while changing it, find it with a mode,
   `db.FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate, ct)`; for a key no row holds, `db.AdvisoryLockAsync(scope,
   key, ct)` — never `FOR UPDATE` written into a statement.
+- **On the SQL tier, answer a unique violation as a declared error, never by catching the exception.** Map the
+  constraint or unique index on the record, `[SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]`, where
+  `ClientEmailTaken` is a `[DeclaredError]` whose members are named like the record's properties; then
+  `db.InsertAsync(row, ct)` (and `UpsertAsync`, `UpdateAsync(row)`, `OverwriteAsync(row)`) answers
+  `Result<Client, ClientEmailTaken>` and the handler returns it. On SQLite declare the index with
+  `CREATE UNIQUE INDEX name`. To insert a row unless its key exists, `db.InsertOrGetAsync(row, ct)` answers the row as
+  stored and whether it was inserted.
 - **On the SQL tier, load related rows by keys, never one query per parent.** Several rows by key:
   `db.FindManyAsync(Order.ByKeys(ids), ct)`, and with a `RowLockMode` to lock a set (in key order, so never lock
   rows one by one in request order). For children, put `[SqlForeignKey(typeof(Order))]` on the child's column of the

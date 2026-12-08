@@ -141,7 +141,13 @@ public sealed partial class SqlRecordMapperGenerator {
             var (_, column) = SplitName(name);
             return Columns.FirstOrDefault(c => SameName(c.Name, column));
         }
+
+        // The unique constraints and unique indexes by name (ADR-0173); empty in a snapshot written before they were recorded.
+        public EquatableArray<SchemaUniqueModel> UniqueConstraints { get; init; } = EquatableArray<SchemaUniqueModel>.Empty;
     }
+
+    /// <summary>A unique constraint or unique index of a table, by name; its columns joined by commas, empty over an expression.</summary>
+    private sealed record SchemaUniqueModel(string Name, string Columns, bool Primary, bool Partial);
 
     private sealed record SchemaColumnModel(
         string Name,
@@ -241,7 +247,13 @@ public sealed partial class SqlRecordMapperGenerator {
             Strings(table, "primaryKey").ToEquatableArray(),
             (table.TryGetValue("uniqueKeys", out var keys) && keys is List<object?> keyList
                 ? keyList.OfType<List<object?>>().Select(key => string.Join(",", key.OfType<string>())).ToImmutableArray()
-                : ImmutableArray<string>.Empty).ToEquatableArray())).ToImmutableArray();
+                : ImmutableArray<string>.Empty).ToEquatableArray()) {
+            UniqueConstraints = Objects(table, "uniqueConstraints").Select(constraint => new SchemaUniqueModel(
+                Text(constraint, "name") ?? "",
+                string.Join(",", Strings(constraint, "columns")),
+                Flag(constraint, "primary"),
+                Flag(constraint, "partial"))).ToImmutableArray().ToEquatableArray()
+        }).ToImmutableArray();
         var enums = Objects(document, "enums").Select(type => new SchemaEnumModel(
             Text(type, "schema"), Text(type, "name") ?? "", Strings(type, "labels").ToEquatableArray())).ToImmutableArray();
 
@@ -346,6 +358,8 @@ public sealed partial class SqlRecordMapperGenerator {
             diagnostics.Add(DiagnosticInfo.Create(TableNotInSnapshot, model.Location, model.TypeFqn, model.TableName));
 
         if (checking && table is not null) Check(model, schema!, table, diagnostics);
+
+        if (checking && table is not null) CheckUnique(model, schema!, table, diagnostics);
 
         if (columns.Count == 0) {
             diagnostics.Add(DiagnosticInfo.Create(NoMappedColumns, model.Location, model.TypeFqn));

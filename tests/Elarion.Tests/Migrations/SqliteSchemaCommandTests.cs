@@ -82,7 +82,14 @@ public sealed class SqliteSchemaCommandTests(SqliteMigrationsFixture fixture)
         things.FindColumn("kind")!.Values.Should().Equal("a", "b");
         things.FindColumn("total")!.Generated.Should().BeTrue();
         things.UniqueKeys.Select(k => string.Join(",", k)).Should().Equal("b,a", "code");
+        things.UniqueConstraints.Should().BeEquivalentTo(new[] {
+            new SchemaUniqueConstraint { Name = "sqlite_autoindex_things_1", Columns = ["code"] },
+            new SchemaUniqueConstraint { Name = "ux_things_ab", Columns = ["b", "a"] },
+            new SchemaUniqueConstraint { Name = "ux_things_partial", Columns = ["a"], Partial = true }
+        }, options => options.WithStrictOrdering(), "a rowid key has no index to name");
         var pairs = schema.FindTable("pairs")!;
+        pairs.UniqueConstraints.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new { Name = "sqlite_autoindex_pairs_1", Primary = true });
         pairs.PrimaryKey.Should().Equal("left_id", "right_id");
         pairs.Columns.Should().OnlyContain(c => !c.Identity);
         schema.FindTable("thing_codes")!.Kind.Should().Be(SchemaTableKind.View);

@@ -62,6 +62,11 @@ public sealed partial class SqlRecordMapperGenerator {
         // An upsert inserts the key, so a key the database assigns has none (FR-024); a version has none either.
         public bool HasUpsert => Version is null && !Keys.Any(static key => key.IsGenerated);
 
+        // InsertOrGetAsync inserts the key, so a key the database assigns has none (ADR-0173).
+        public bool HasInsertOrGet => !Keys.Any(static key => key.IsGenerated);
+
+        public string ConflictTarget => string.Join(", ", Keys.Select(static key => key.ColumnName));
+
         public string AssignmentList(IEnumerable<ColumnModel> columns) {
             var assignments = columns.Select(static column => column.ColumnName + " = @" + column.ColumnName).ToList();
             if (Increment is not null) assignments.Add(Increment);
@@ -123,6 +128,10 @@ public sealed partial class SqlRecordMapperGenerator {
                 $"UPDATE {table} SET {shape.AssignmentList(shape.Assignable)} WHERE {shape.KeyPredicate}"
                 + (shape.HasGenerated ? shape.Returning : ""));
         }
+
+        if (shape.HasInsertOrGet)
+            Constant("The insert that leaves a row with the same key as it is, reading the inserted row back (ADR-0173).",
+                "InsertOrGet", InsertSql(model) + $" ON CONFLICT ({shape.ConflictTarget}) DO NOTHING" + shape.Returning);
 
         if (shape.HasUpsert) {
             var conflict = $" ON CONFLICT ({string.Join(", ", shape.Keys.Select(static key => key.ColumnName))}) ";
@@ -339,6 +348,24 @@ public sealed partial class SqlRecordMapperGenerator {
         var rows = $"global::System.Collections.Generic.List<{type}>";
         var keys = $"global::System.Collections.Generic.IEnumerable<{key}>";
         string ValueTask(string t) => $"global::System.Threading.Tasks.ValueTask<{t}>";
+        var unique = model.UniqueMappings.Count > 0;
+
+        // A write of a record with [SqlUnique] answers a mapped violation as the declared error built from the row.
+        string UniqueFromValue(string name, string valueFqn, string parameters, string call) {
+            var union = UniqueResult(model, valueFqn);
+            return $"public static async {ValueTask(union)} {name}(this {parameters}) {{\n"
+                   + $"        var (value, violated) = await {call}.ConfigureAwait(false);\n"
+                   + UniqueSwitch(model, union, $"{union}.IUnionMembers.Create(value)") + "\n    }";
+        }
+
+        string UniqueFromResult(string name, string parameters, string call) {
+            var union = UniqueResult(model, type);
+            return $"public static async {ValueTask(union)} {name}(this {parameters}) {{\n"
+                   + $"        var (value, violated) = await {call}.ConfigureAwait(false);\n"
+                   + UniqueSwitch(model, union,
+                       $"value.IsSuccess ? {union}.IUnionMembers.Create(value.Value) : {union}.IUnionMembers.Create(value.Error)")
+                   + "\n    }";
+        }
 
         builder.AppendLine($$"""
 
@@ -437,8 +464,10 @@ public sealed partial class SqlRecordMapperGenerator {
                                          /// conflict error with the code <c>concurrency.conflict</c> when the stored row has another version, a not-found
                                          /// error when no row has the key.
                                          /// </summary>
-                                         public static {{ValueTask(result)}} UpdateAsync(this {{Session}} session, {{type}} row, {{Ct}} cancellationToken = default) =>
-                                             {{helper}}.UpdateAsync<{{versionArgs}}>(session, row, {{mapperRef}}.UpdateByKeyAndVersion, {{mapperRef}}.ExistsByKey, cancellationToken);
+                                         {{(unique
+                                             ? UniqueFromResult("UpdateAsync", $"{Session} session, {type} row, {Ct} cancellationToken = default",
+                                                 $"global::Elarion.Sql.SqlUniqueStatements.UpdateAsync<{versionArgs}>(session, row, {mapperRef}.UpdateByKeyAndVersion, {mapperRef}.ExistsByKey, {mapperRef}.UniqueConstraintNames, cancellationToken)")
+                                             : $"public static {ValueTask(result)} UpdateAsync(this {Session} session, {type} row, {Ct} cancellationToken = default) =>\n        {helper}.UpdateAsync<{versionArgs}>(session, row, {mapperRef}.UpdateByKeyAndVersion, {mapperRef}.ExistsByKey, cancellationToken);")}}
                                      """);
 
             if (shape.Assignable.Count > 0)
@@ -466,8 +495,10 @@ public sealed partial class SqlRecordMapperGenerator {
                                      /// whatever was written since the row was read, and returns the row as stored; a not-found error when no row
                                      /// has the key. The record has no [SqlVersion], so nothing can tell that the row changed in between.
                                      /// </summary>
-                                     public static {{ValueTask(result)}} OverwriteAsync(this {{Session}} session, {{type}} row, {{Ct}} cancellationToken = default) =>
-                                         {{helper}}.OverwriteAsync<{{keyArgs}}>(session, row, {{mapperRef}}.OverwriteByKey, {{(shape.HasGenerated ? "true" : "false")}}, cancellationToken);
+                                     {{(unique
+                                         ? UniqueFromResult("OverwriteAsync", $"{Session} session, {type} row, {Ct} cancellationToken = default",
+                                             $"global::Elarion.Sql.SqlUniqueStatements.OverwriteAsync<{keyArgs}>(session, row, {mapperRef}.OverwriteByKey, {(shape.HasGenerated ? "true" : "false")}, {mapperRef}.UniqueConstraintNames, cancellationToken)")
+                                         : $"public static {ValueTask(result)} OverwriteAsync(this {Session} session, {type} row, {Ct} cancellationToken = default) =>\n        {helper}.OverwriteAsync<{keyArgs}>(session, row, {mapperRef}.OverwriteByKey, {(shape.HasGenerated ? "true" : "false")}, cancellationToken);")}}
                                  """);
         }
 
@@ -478,9 +509,27 @@ public sealed partial class SqlRecordMapperGenerator {
                                      /// Inserts <paramref name="row"/>, or, when a row with its key exists, writes every column that is not part of
                                      /// the key to it; returns the row as stored.
                                      /// </summary>
-                                     public static {{ValueTask(type)}} UpsertAsync(this {{Session}} session, {{type}} row, {{Ct}} cancellationToken = default) =>
-                                         {{helper}}.UpsertAsync<{{keyArgs}}>(session, row, {{mapperRef}}.Upsert, {{(shape.HasGenerated ? "true" : "false")}}, cancellationToken);
+                                     {{(unique
+                                         ? UniqueFromValue("UpsertAsync", type, $"{Session} session, {type} row, {Ct} cancellationToken = default",
+                                             $"global::Elarion.Sql.SqlUniqueStatements.UpsertAsync<{keyArgs}>(session, row, {mapperRef}.Upsert, {(shape.HasGenerated ? "true" : "false")}, {mapperRef}.UniqueConstraintNames, cancellationToken)")
+                                         : $"public static {ValueTask(type)} UpsertAsync(this {Session} session, {type} row, {Ct} cancellationToken = default) =>\n        {helper}.UpsertAsync<{keyArgs}>(session, row, {mapperRef}.Upsert, {(shape.HasGenerated ? "true" : "false")}, cancellationToken);")}}
                                  """);
+
+        if (shape.HasInsertOrGet) {
+            var insertOrGet = $"global::Elarion.Sql.SqlInsertOrGet<{type}>";
+            builder.AppendLine($$"""
+
+                                     /// <summary>
+                                     /// Inserts <paramref name="row"/> unless a row with its key exists, and returns the row as stored with whether
+                                     /// this call inserted it: <c>ON CONFLICT (key) DO NOTHING</c>, then the find by key when nothing was inserted
+                                     /// (ADR-0173). A row with the same key is left as it is.
+                                     /// </summary>
+                                     {{(unique
+                                         ? UniqueFromValue("InsertOrGetAsync", insertOrGet, $"{Session} session, {type} row, {Ct} cancellationToken = default",
+                                             $"global::Elarion.Sql.SqlUniqueStatements.InsertOrGetAsync<{keyArgs}>(session, row, {mapperRef}.InsertOrGet, {mapperRef}.FindByKey, {mapperRef}.UniqueConstraintNames, cancellationToken)")
+                                         : $"public static {ValueTask(insertOrGet)} InsertOrGetAsync(this {Session} session, {type} row, {Ct} cancellationToken = default) =>\n        {helper}.InsertOrGetAsync<{keyArgs}>(session, row, {mapperRef}.InsertOrGet, {mapperRef}.FindByKey, cancellationToken);")}}
+                                 """);
+        }
 
         builder.AppendLine("}");
     }

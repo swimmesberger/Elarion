@@ -67,6 +67,9 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
                         && columns.First(c => c.Key == 1).Column.Type == "INTEGER" ? primaryKey[0] : null;
             var kind = type == "view" ? SchemaTableKind.View : SchemaTableKind.Table;
 
+            var (uniqueKeys, uniqueConstraints) = kind == SchemaTableKind.View
+                ? ([], [])
+                : await UniqueKeysAsync(connection, name, cancellationToken);
             tables.Add(new SchemaTable {
                 Name = name,
                 Kind = kind,
@@ -76,31 +79,36 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
                         : c.Column)
                 ],
                 PrimaryKey = primaryKey,
-                UniqueKeys = kind == SchemaTableKind.View ? [] : await UniqueKeysAsync(connection, name, cancellationToken)
+                UniqueKeys = uniqueKeys,
+                UniqueConstraints = uniqueConstraints
             });
         }
 
         return new SchemaSnapshot { Provider = Provider, Tables = tables };
     }
 
-    private static async Task<IReadOnlyList<IReadOnlyList<string>>> UniqueKeysAsync(SqliteConnection connection,
-        string table, CancellationToken cancellationToken) {
-        var indexes = new List<string>();
+    /// <summary>
+    /// The column sets of the unique keys (not the primary key's, not partial, not over an expression), and every index
+    /// that refuses a duplicate by name. SQLite's rowid key has no index, so it is in neither.
+    /// </summary>
+    private static async Task<(IReadOnlyList<IReadOnlyList<string>> Keys, IReadOnlyList<SchemaUniqueConstraint> Constraints)>
+        UniqueKeysAsync(SqliteConnection connection, string table, CancellationToken cancellationToken) {
+        var indexes = new List<(string Name, bool Primary, bool Partial)>();
         await using (var command = connection.CreateCommand()) {
             command.CommandText = $"PRAGMA index_list({Quote(table)})";
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
-                // unique, not the primary key's, not partial
-                if (reader.GetInt32(2) == 1 && reader.GetString(3) != "pk" && reader.GetInt32(4) == 0)
-                    indexes.Add(reader.GetString(1));
+                if (reader.GetInt32(2) == 1)
+                    indexes.Add((reader.GetString(1), reader.GetString(3) == "pk", reader.GetInt32(4) == 1));
         }
 
         var keys = new List<IReadOnlyList<string>>();
+        var constraints = new List<SchemaUniqueConstraint>();
         foreach (var index in indexes) {
             var columns = new List<string>();
             var expression = false;
             await using (var command = connection.CreateCommand()) {
-                command.CommandText = $"PRAGMA index_info({Quote(index)})";
+                command.CommandText = $"PRAGMA index_info({Quote(index.Name)})";
                 await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken)) {
                     if (reader.IsDBNull(2)) expression = true;
@@ -108,11 +116,16 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
                 }
             }
 
-            if (!expression && columns.Count > 0 && !keys.Any(k => k.SequenceEqual(columns, StringComparer.Ordinal)))
+            constraints.Add(new SchemaUniqueConstraint {
+                Name = index.Name, Columns = expression ? [] : columns, Primary = index.Primary, Partial = index.Partial
+            });
+            if (!index.Primary && !index.Partial && !expression && columns.Count > 0
+                && !keys.Any(k => k.SequenceEqual(columns, StringComparer.Ordinal)))
                 keys.Add(columns);
         }
 
-        return [.. keys.OrderBy(k => string.Join(",", k), StringComparer.Ordinal)];
+        return ([.. keys.OrderBy(k => string.Join(",", k), StringComparer.Ordinal)],
+            [.. constraints.OrderBy(c => c.Name, StringComparer.Ordinal)]);
     }
 
     public Task<IMigrationScratchDatabase> CreateScratchDatabaseAsync(string? connectionString,

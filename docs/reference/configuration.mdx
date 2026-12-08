@@ -156,7 +156,8 @@ scripts to the SQL generator:
 | `ElarionSqlSchemaSnapshot` | `$(MSBuildProjectDirectory)/elarion-sql-schema.json` | The snapshot file. A project without it is not checked. A library of records whose application holds the snapshot points at that file; the file name must stay `elarion-sql-schema.json`. |
 
 The build file also adds `ELSQL027`, `ELSQL028`, `ELSQL030` and `ELSQL041` to `WarningsNotAsErrors`: they must not
-fail the build that `db snapshot` needs. The database commands take no configuration of their own; they use the
+fail the build that `db snapshot` needs. `ELSQL061` (a mapped unique constraint the snapshot does not record yet) is
+added for the same reason. The database commands take no configuration of their own; they use the
 application's registrations and its content root ([Commands](/docs/reference/commands)).
 
 ## Typst PDF rendering (MSBuild and options)

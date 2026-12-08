@@ -521,6 +521,17 @@ typed extension methods, one set per record with a `[SqlKey]`. Every other state
 (ADR-0137).
 _Avoid_: CRUD method, repository method, generated query
 
+**Mapped constraint**:
+A unique constraint or unique index of a SQL record's table that `[SqlUnique]` maps to a declared error: the writes
+that send the whole row answer its violation as that error's case, built from the row, instead of throwing (ADR-0173).
+_Avoid_: unique error mapping, constraint handler, duplicate-key exception
+
+**Insert-or-get**:
+The key statement that inserts a row unless one with its key exists and answers the row as stored with whether it
+was inserted: `InsertOrGetAsync`, `ON CONFLICT (key) DO NOTHING` and then the find by key (ADR-0173). Unlike an
+upsert, it never changes the existing row.
+_Avoid_: get-or-create, find-or-insert, insert-ignore
+
 **Archive table**:
 The table a row of a SQL record moves into when it is deleted softly, declared with `[SqlArchive]`: the live table's
 columns, plus `archived_at` and `archived_by`, and no primary, unique or foreign key. The live table holds live rows

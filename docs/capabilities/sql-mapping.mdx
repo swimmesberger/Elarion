@@ -523,6 +523,7 @@ bool deleted = await db.DeleteAsync(Order.ByKey(id), ct);
 | `DeleteAsync(order)` | a record with a version | success; `Conflict`; `NotFound` |
 | `OverwriteAsync(country)` | a keyed record **without** a version | the row as stored, whatever was written since it was read; `NotFound` |
 | `UpsertAsync(country)` | a keyed record without a version whose key is not `[SqlGenerated]` | the row as stored (`INSERT … ON CONFLICT (key) DO UPDATE`) |
+| `InsertOrGetAsync(country)` | a keyed record whose key is not `[SqlGenerated]` | `SqlInsertOrGet<T>(Row, Inserted)`: the inserted row, or the row that already had the key, unchanged (`ON CONFLICT (key) DO NOTHING`, then the find by key) |
 
 **A lost update is a value.** A statement by row of a versioned record that affects no row runs one more
 statement on the same connection and transaction to tell the two failures apart: a row with the key means
@@ -585,6 +586,43 @@ The find refuses to run without a transaction and on another database. The modes
 
 The generated members reserve five more names on every record, `ByKey`, `ByKeys`, `Set`, `ForeignKeys` and
 `SortBy` (`ELSQL011`).
+
+### Unique constraints as declared errors
+
+A unique violation is a failure a caller should see, so a record maps the constraint to a
+[declared error](/docs/concepts/results-and-errors#declared-errors-the-cases-of-the-result) and the writes answer it as a case of their result
+([ADR-0173](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0173-unique-constraints-are-declared-errors.md)):
+
+```csharp
+[DeclaredError("clients.email_taken", ErrorKind.Conflict, Message = "The e-mail address is taken.")]
+public sealed record ClientEmailTaken(string Email);
+
+[SqlRecord("clients")]
+[SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]
+public sealed partial record Client {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string Email { get; init; }
+    [SqlVersion] public int Version { get; init; }
+}
+
+// No try/catch: the violation is the ClientEmailTaken case, built from the row.
+public async ValueTask<Result<Client, ClientEmailTaken>> HandleAsync(CreateClient command, CancellationToken ct) =>
+    await db.InsertAsync(new Client { Id = Guid.CreateVersion7(), Email = command.Email }, ct);
+```
+
+`[SqlUnique]` names the constraint or unique index as the database knows it, once per constraint, up to six, each with
+its own error type. The generator builds the error from the row: each constructor parameter and required member takes
+the record's property of the same name. `InsertAsync`, `UpsertAsync`, `UpdateAsync(row)`, `OverwriteAsync(row)` and
+`InsertOrGetAsync(row)` of such a record answer `Result<T, TError…>`: the row, a mapped error, or the `AppError` case
+(the conflict and not-found errors as before). A violation of a constraint the record does not map still throws, as do
+the partial update and `InsertManyAsync`, which have no whole row to build the error from.
+
+Inside a unit of work on PostgreSQL the statement runs behind a savepoint sent in the same round trip, so the
+transaction goes on after a mapped violation; SQLite rolls back only the failed statement. On SQLite the constraint is
+named by its index: declare it with `CREATE UNIQUE INDEX name …`, since a `UNIQUE` table constraint gets an automatic
+name and a primary key over the rowid has no index. The schema snapshot records every table's unique constraints and
+indexes by name: a mapped one the table does not have is the warning `ELSQL061`, one of another table the error
+`ELSQL062`, and a mapping the generator cannot build `ELSQL060`.
 
 ## Related rows
 

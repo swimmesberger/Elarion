@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Unique constraints as declared errors** (`Elarion.Sql`, ADR-0173, spec 0040). `[SqlUnique("ux_clients_email",
+  typeof(ClientEmailTaken))]` maps a unique constraint or index of a record's table to a `[DeclaredError]` type, built
+  from the row by property name. `InsertAsync`, `UpsertAsync`, `UpdateAsync(row)`, `OverwriteAsync(row)` and
+  `InsertOrGetAsync(row)` of such a record answer `Result<T, TError…>` instead of throwing on the violation; on
+  PostgreSQL inside a transaction the statement runs behind a savepoint sent in the same round trip, so the unit of work
+  goes on. An unmapped violation still throws. The schema snapshot records each table's unique constraints and indexes
+  by name (`uniqueConstraints`), checked by `ELSQL060` to `ELSQL062`; run `db snapshot` to write them. See
+  [Unique constraints as declared errors](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#unique-constraints-as-declared-errors).
+- **`InsertOrGetAsync(row)`** (`Elarion.Sql`, ADR-0173). A keyed record whose key is not generated inserts the row
+  unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
 - **A test fixture for a store per tenant** (`Elarion.Testing.Sql`, `Elarion.Testing.PostgreSql`, ADR-0166, spec
   0037). `TenantStoreTestFixture` leases the tenant catalog per parallel test worker, provisions the tenants it
   declares, and keeps their stores beside the catalog: a database `{catalog}_{tenant}` on the PostgreSQL test server,

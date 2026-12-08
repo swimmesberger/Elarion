@@ -304,6 +304,52 @@ public static class SqlKeyStatements {
     }
 
     /// <summary>
+    /// Inserts <paramref name="row"/> unless a row with its key exists, and returns the row as stored with whether
+    /// this call inserted it (ADR-0173): <c>INSERT … ON CONFLICT (key) DO NOTHING RETURNING</c>, then, when nothing was
+    /// inserted, the find by key. A row that conflicts and is gone before the find is tried once more; a second miss
+    /// throws, because only a row deleted twice in between, or a snapshot that cannot see a committed row (repeatable
+    /// read), gets there.
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="row">The row to insert.</param>
+    /// <param name="insertText">The insert with <c>ON CONFLICT (key) DO NOTHING RETURNING</c> every column.</param>
+    /// <param name="findText">The find by key.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="InvalidOperationException">The row conflicted twice and could not be read either time.</exception>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    public static async ValueTask<SqlInsertOrGet<T>> InsertOrGetAsync<T, TKey>(
+        ISqlStatementSession session, T row, string insertText, string findText, CancellationToken cancellationToken)
+        where T : ISqlKeyedRecord<T, TKey>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(row);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var wasClosed = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            var key = T.KeyOf(row);
+            for (var attempt = 0; attempt < 2; attempt++) {
+                var command = CreateCommand(connection, session, insertText);
+                await using (command.ConfigureAwait(false)) {
+                    T.BindInsertParameters(command, row);
+                    var (inserted, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                    if (inserted) return new SqlInsertOrGet<T>(stored!, true);
+                }
+
+                var (found, existing) = await FindCoreAsync<T, TKey>(session, key, findText, cancellationToken)
+                    .ConfigureAwait(false);
+                if (found) return new SqlInsertOrGet<T>(existing!, false);
+            }
+
+            throw new InvalidOperationException(
+                "InsertOrGetAsync found a row with the key when it inserted, and none when it read, twice; the row is "
+                + "deleted concurrently, or the transaction's snapshot cannot see it (repeatable read).");
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// Assigns the values of <paramref name="assignments"/> to the row with <paramref name="key"/>, increments a
     /// numeric version, and answers whether the row existed. Nothing is compared: the key alone was given.
     /// </summary>
@@ -493,7 +539,7 @@ public static class SqlKeyStatements {
         }
     }
 
-    private static async ValueTask<(bool Found, T? Row)> ReadSingleAsync<T>(
+    internal static async ValueTask<(bool Found, T? Row)> ReadSingleAsync<T>(
         DbCommand command, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
         var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)

@@ -1,0 +1,53 @@
+---
+type: Plan
+title: "Plan 0040: writes and rows of the SQL tier"
+description: "How spec 0040 is built: the unique constraints in the snapshot and the guarded writes in Elarion.Sql, the generated COPY writer, the many-rows statements over unnest arrays, and the row records written from a described statement, with the tests of each."
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T12:00:00Z }
+status: stable
+---
+# Plan 0040: writes and rows of the SQL tier
+
+How [spec 0040](0040-sql-tier-writes-and-rows.md) is built, one commit per part. The decisions and their rejected
+alternatives are in ADR-0173 to ADR-0176.
+
+## State
+
+- Unique constraints as declared errors (FR-001 to FR-007): built.
+- Binary COPY (FR-008 to FR-010): planned.
+- Many rows by key (FR-011 to FR-013): planned.
+- Row records from a described statement (FR-014 to FR-017): planned.
+
+## Unique constraints as declared errors (FR-001 to FR-007)
+
+| Project | Change |
+|---|---|
+| `src/Elarion.Migrations` | `SchemaTable.UniqueConstraints` of `SchemaUniqueConstraint` (name, columns, primary, partial), written as `uniqueConstraints` only when there is one |
+| `src/Elarion.Sql.PostgreSql` | The describe reads every unique index from `pg_index`, named by its constraint when it backs one; an index over an expression has no columns |
+| `src/Elarion.Sql.Sqlite` | The describe lists every unique index of `PRAGMA index_list`, the primary key's and partial ones included; a rowid key has no index |
+| `src/Elarion.Sql` | `SqlUniqueAttribute`, `SqlInsertOrGet<T>`, `SqlKeyStatements.InsertOrGetAsync`, and `SqlUniqueStatements`: the guard that sends `SAVEPOINT; statement; RELEASE` in one round trip on PostgreSQL in a transaction, matches the violation (`23505` and `ConstraintName` on PostgreSQL; the `UNIQUE constraint failed` message on SQLite, by index name or by comparing the table and columns with `pragma_index_info`), and rolls back to the savepoint |
+| `src/Elarion.Sql.Generators` | `SqlRecordMapperGenerator.Unique.cs`: reads `[SqlUnique]`, builds the error's factory from the row (the widest constructor whose parameters match properties by name and type, and the required members), `ELSQL060` to `ELSQL062`; the mapper gets `UniqueConstraintNames` and the `InsertOrGet` text; the key statements of a record with a mapping answer the union, and `{Type}SqlUniqueStatements.InsertAsync` beats the generic one by overload resolution |
+| `tests/Elarion.Tests` | `Generators/SqlWritesGeneratorTests.cs`; `Sql/SqlWritesTests.cs` with `SqliteWritesTests` and `PostgreSqlWritesTests`; the snapshot JSON and both describe tests |
+
+The generated `InsertAsync(this ISqlStatementSession, Row, CancellationToken)` and the generic
+`InsertAsync<T>(this ISqlStatementSession, T, CancellationToken)` are both applicable; C# prefers the non-generic one
+when both are found in the same scope, and finds the generated one first when the caller's namespace contains the
+record's. The record's namespace imported in a narrower scope than `Elarion.Sql` keeps the generic one; the result
+type then differs, so the mistake does not compile silently.
+
+## Binary COPY (FR-008 to FR-010)
+
+Planned: `SqlCopyIn<T>` in `Elarion.Sql` (an abstract writer over `DbConnection`), a static virtual `CopyIn` on
+`ISqlRecord<T>` that is `null` by default, the generated writer under the Npgsql provider, `CopyInAsync` on
+`SqlSessionExtensions`, and a benchmark in `tests/Elarion.Benchmarks`.
+
+## Many rows by key (FR-011 to FR-013)
+
+Planned: `DeleteManyAsync` and `UpdateManyAsync(keys, assignments)` over the rows-by-keys texts of ADR-0157 with a
+`DELETE`/`UPDATE` head; `OverwriteManyAsync` and the versioned `UpdateManyAsync(rows)` as `UPDATE … FROM unnest(…)`
+on PostgreSQL and a statement per row in one savepoint elsewhere; `StaleRowsData` in Abstractions.
+
+## Row records from a described statement (FR-014 to FR-017)
+
+Planned: `SqlRecordAttribute.FromStatement`, the generator's second stage over the described statements,
+`ELSQL063` and `ELSQL064`, and the outer-join nullability from `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)` in
+`db snapshot`.

@@ -85,6 +85,20 @@ internal static class SchemaSnapshotJson {
                     writer.WriteEndArray();
                 }
 
+                if (table.UniqueConstraints.Count > 0) {
+                    writer.WriteStartArray("uniqueConstraints");
+                    foreach (var constraint in table.UniqueConstraints) {
+                        writer.WriteStartObject();
+                        writer.WriteString("name", constraint.Name);
+                        if (constraint.Columns.Count > 0) WriteStrings(writer, "columns", constraint.Columns);
+                        if (constraint.Primary) writer.WriteBoolean("primary", true);
+                        if (constraint.Partial) writer.WriteBoolean("partial", true);
+                        writer.WriteEndObject();
+                    }
+
+                    writer.WriteEndArray();
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -202,7 +216,15 @@ internal static class SchemaSnapshotJson {
                     PrimaryKey = table.TryGetProperty("primaryKey", out var key) && key.ValueKind == JsonValueKind.Array
                         ? Strings(key)
                         : [],
-                    UniqueKeys = Array(table, "uniqueKeys").Select(Strings).ToList<IReadOnlyList<string>>()
+                    UniqueKeys = Array(table, "uniqueKeys").Select(Strings).ToList<IReadOnlyList<string>>(),
+                    UniqueConstraints = Array(table, "uniqueConstraints").Select(constraint => new SchemaUniqueConstraint {
+                        Name = RequiredString(constraint, "name"),
+                        Columns = constraint.TryGetProperty("columns", out var columns) && columns.ValueKind == JsonValueKind.Array
+                            ? Strings(columns)
+                            : [],
+                        Primary = Boolean(constraint, "primary"),
+                        Partial = Boolean(constraint, "partial")
+                    }).ToList()
                 }).ToList(),
                 Enums = Array(root, "enums").Select(type => new SchemaEnum {
                     Schema = OptionalString(type, "schema"),

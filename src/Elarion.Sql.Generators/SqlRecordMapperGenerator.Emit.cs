@@ -129,6 +129,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         if (model.HasKey) EmitKeyConstants(builder, model);
 
+        EmitUniqueConstants(builder, model);
+
         // Ordinals: the once-per-result-set name lookup; every row read after it is positional and typed.
         builder.AppendLine();
         builder.AppendLine("    /// <summary>Column ordinals resolved once per result set.</summary>");
@@ -287,6 +289,8 @@ public sealed partial class SqlRecordMapperGenerator {
         builder.AppendLine("}");
 
         if (model.HasKey) EmitKeyStatements(builder, model, mapperRef);
+
+        EmitUniqueStatements(builder, model, mapperRef);
 
         context.AddSource($"{model.HintName}.SqlRecord.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
     }

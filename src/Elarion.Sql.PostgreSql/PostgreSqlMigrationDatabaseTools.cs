@@ -97,6 +97,22 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
             }
         }
 
+        var uniqueConstraints = new Dictionary<uint, List<SchemaUniqueConstraint>>();
+        await using (var command = new NpgsqlCommand(UniqueConstraintsSql, connection)) {
+            command.Parameters.Add(new NpgsqlParameter { ParameterName = "oids", Value = Oids(oids) });
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) {
+                var oid = reader.GetFieldValue<uint>(0);
+                if (!uniqueConstraints.TryGetValue(oid, out var list)) uniqueConstraints[oid] = list = [];
+                list.Add(new SchemaUniqueConstraint {
+                    Name = reader.GetString(1),
+                    Primary = reader.GetBoolean(2),
+                    Partial = reader.GetBoolean(3),
+                    Columns = Strings(reader.GetString(4))
+                });
+            }
+        }
+
         var enums = new List<SchemaEnum>();
         await using (var command = new NpgsqlCommand(EnumsSql, connection))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken)) {
@@ -117,7 +133,8 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
                     Comment = r.Comment,
                     Columns = columns.GetValueOrDefault(r.Oid) ?? [],
                     PrimaryKey = primaryKeys.GetValueOrDefault(r.Oid) ?? [],
-                    UniqueKeys = [.. (uniqueKeys.GetValueOrDefault(r.Oid) ?? []).OrderBy(k => string.Join(",", k), StringComparer.Ordinal)]
+                    UniqueKeys = [.. (uniqueKeys.GetValueOrDefault(r.Oid) ?? []).OrderBy(k => string.Join(",", k), StringComparer.Ordinal)],
+                    UniqueConstraints = [.. (uniqueConstraints.GetValueOrDefault(r.Oid) ?? []).OrderBy(c => c.Name, StringComparer.Ordinal)]
                 })
             ],
             Enums = enums
@@ -400,6 +417,25 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
         """;
 
     /// <summary>The enum types of the database's own schemas, with their labels in order.</summary>
+    /// <summary>
+    /// Every index that refuses a duplicate, named by the constraint that owns it or else by itself: the primary key,
+    /// unique constraints and unique indexes, partial and over expressions included (no columns for those).
+    /// </summary>
+    private const string UniqueConstraintsSql =
+        """
+        SELECT i.indrelid, coalesce(con.conname, ic.relname), i.indisprimary, i.indpred IS NOT NULL,
+               CASE WHEN i.indexprs IS NULL
+                    THEN array_to_json(ARRAY(SELECT a.attname
+                                             FROM unnest((i.indkey::int2[])[0:i.indnkeyatts - 1]) WITH ORDINALITY k(attnum, ord)
+                                             JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+                                             ORDER BY k.ord))::text
+                    ELSE '[]' END
+        FROM pg_index i
+        JOIN pg_class ic ON ic.oid = i.indexrelid
+        LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid AND con.conrelid = i.indrelid AND con.contype IN ('p', 'u')
+        WHERE i.indrelid = ANY (@oids::text::oid[]) AND i.indisunique
+        """;
+
     private const string EnumsSql =
         """
         SELECT n.nspname, t.typname, array_to_json(array_agg(e.enumlabel ORDER BY e.enumsortorder))::text
