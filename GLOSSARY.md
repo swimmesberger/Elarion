@@ -97,7 +97,7 @@ _Avoid_: contract package (which names its NuGet package), API assembly, abstrac
 
 **Module dependency**:
 That one module needs another, derived from the types its types (and its parts' types) inject through constructors;
-it orders the modules and is never declared.
+it orders the modules, ties their switches together and is never declared. A read dependency is the other kind.
 _Avoid_: DependsOn, module reference
 
 **Switchable module**:
@@ -133,6 +133,31 @@ backend a public interface marked `[ExtensionPoint]` that the owner consumes as 
 frontend a token from `defineExtensionPoint`. The owner fixes the payload, the order and what several mean; a
 contributor depends on the owner, and no contribution is a designed state.
 _Avoid_: slot (which names a pipeline slot), seam (a framework-level replaceable contract), hook, plugin, plug-in point
+
+**Read surface**:
+The relations of a module's schema, usually views, that other modules may read and join in the application's one
+database, published with `[ReadSurface("schema.name", …)]` on the module class or its contract assembly; every other
+relation of the schema is private. The read half of the module's public API: read-only, without a version suffix,
+without authorization of its own (ADR-0171).
+_Avoid_: public view, shared table, export view, versioned view, data contract
+
+**Read dependency**:
+That one module reads another module's read surface, derived at build time from the schema-qualified names in its SQL
+text and its `[SqlRecord]` tables. It orders the modules and their migration streams but never ties their switches
+together, since a switched-off module keeps its tables; a read dependency on a module the host does not compose is a
+build error unless it is an optional source (ADR-0171).
+_Avoid_: ReadsFrom, data dependency, SQL dependency, module dependency (which comes from what a module injects)
+
+**Optional source**:
+A module whose read surface a handler reads under `[OptionalSource("Name")]`: the application may not compose it, and
+then the handler answers the generic not-found without running. A module that is composed but switched off still counts
+as composed (ADR-0171).
+_Avoid_: optional dependency, optional module, soft dependency
+
+**Composing module**:
+A module that reads and joins other modules' read surfaces to answer what none of them owns alone, a report or a
+statistics page, with views of its own over its required sources at most.
+_Avoid_: reporting module, aggregate module, gold layer, read model (for the module)
 
 **Shared kernel**:
 The types declared under no module, entities above all, which every module may reference freely.
@@ -852,6 +877,18 @@ Which store a migration stream's steps run on under a store per tenant: the cata
 both sets there; under a store per tenant the plan runs the catalog's set on the tenant catalog and then the tenant's
 set on every tenant store, and records each tenant's **position**, the highest version applied per stream (ADR-0160).
 _Avoid_: migration target, tenant migrations (for the set), shard migrations
+
+**Module role**:
+The PostgreSQL role, `{prefix}_{schema}`, that a host enforcing module boundaries (`EnforceModuleBoundaries()`) gives
+each module with a schema: it owns the module's objects and may read only the other modules' read surfaces. The
+application's role, `{prefix}$app`, owns the application's stream and the framework's stores; `db migrate` creates and
+grants them all (ADR-0172).
+_Avoid_: module user, module login, schema owner (the login owns the schema)
+
+**Module code**:
+The handler, event consumer, scheduled job or contract implementation that runs now (`ModuleCode.Current`), whose
+module's role the SQL session takes on for its statements while the host enforces module boundaries (ADR-0172).
+_Avoid_: current module, module context, ambient module
 
 **Baseline script**:
 A script of the migration plan, `B{version}__{description}.sql`, that holds the schema as it is after the step of
