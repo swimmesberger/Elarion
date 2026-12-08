@@ -174,6 +174,9 @@ as step 9 of section 4 ([spec 0032](../specs/0032-sql-described-queries.md),
    either. Built on PostgreSQL (step 9): `db snapshot` describes the statements on its throwaway database and
    writes the descriptions into the snapshot, and the build checks each statement and the record it reads
    (`ELSQL037`–`ELSQL041`), the statements of the paging calls of 2.2 included (ADR-0168).
+   Further work, parked: checking names earlier (PostgreSQL's raw parser in the generator against the snapshot) or
+   describing without a container (an embedded server) is weighed in
+   [PostgreSQL's parser and analyzer in process](research/2026-12-08-postgresql-parser-and-analyzer-in-process.md).
    Three things the snapshot knows are not declared again on a generated record: the key (the primary key), the
    columns the database assigns (identity and generated columns, never a mere default) and the version (a
    column named `version`). `[SqlKey]`, `[SqlGenerated]` and `[SqlVersion]` are for the properties a record
