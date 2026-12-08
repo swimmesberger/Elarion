@@ -10,9 +10,11 @@ namespace Elarion.Abstractions.Modules;
 /// <remarks>
 /// <para>
 /// The handler pipeline enters it around every handler, the scheduler around every job run and the event buses around
-/// every consumer, only while the host tracks module code (<see cref="ModuleCodeTracking"/> is registered). A module
-/// contract whose implementation forwards to its module's handlers (the documented shape of a contract) runs as the
-/// callee's module that way; an implementation that reaches the database itself enters its own type.
+/// every consumer, only while the host tracks module code (<see cref="ModuleCodeTracking"/> is registered). A call
+/// through a module contract enters it too: a module's <c>[Service]</c> registered under a module contract is resolved
+/// through a generated forwarder that enters the implementation's type around every call, so the callee runs as its own
+/// module, whether it forwards to its handlers or reaches the database itself, and the caller is its own module again
+/// once the call returns. Code that none of these starts (a module's own background loop, a test) enters it by hand.
 /// </para>
 /// <para>
 /// The value flows with the execution context, like <see cref="System.Diagnostics.Activity.Current"/>: it reaches the
@@ -21,10 +23,12 @@ namespace Elarion.Abstractions.Modules;
 /// </remarks>
 /// <example>
 /// <code>
-/// internal sealed class InvoiceLookup(ISqlSession session) : IInvoiceLookup {
-///     public async ValueTask&lt;decimal&gt; TotalAsync(Guid id, CancellationToken ct) {
-///         using var code = ModuleCode.Enter(typeof(InvoiceLookup));
-///         return await session.QuerySingleAsync&lt;decimal&gt;($"SELECT total FROM billing.invoices WHERE id = {id}", ct);
+/// internal sealed class DraftSweeper(IServiceScopeFactory scopes) : BackgroundService {
+///     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
+///         using var code = ModuleCode.Enter(typeof(DraftSweeper));
+///         await using var scope = scopes.CreateAsyncScope();
+///         var session = scope.ServiceProvider.GetRequiredService&lt;ISqlSession&gt;();
+///         await session.ExecuteAsync($"DELETE FROM billing.drafts WHERE created &lt; now() - interval '30 days'", stoppingToken);
 ///     }
 /// }
 /// </code>

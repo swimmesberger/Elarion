@@ -86,9 +86,9 @@ data two other modules own, with plain SQL on the SQL session, and injects nothi
   with a schema a role of its own (`{login}_time_tracking`, `{login}_payroll`, `{login}_statistics`) that owns its
   objects and may read the other modules' surfaces and nothing else of their schemas, and every handler's statements
   run under its module's role. A statement of Statistics on `time_tracking.time_entries` is refused by the database
-  (SQLSTATE 42501), whatever SQL text the build saw. A contract implementation that reaches the database itself, such
-  as TimeTracking's `Timesheet`, which Payroll calls, enters its own module code (`ModuleCode.Enter`), so it runs as
-  TimeTracking and not as its caller. The login that migrates needs `CREATEROLE`.
+  (SQLSTATE 42501), whatever SQL text the build saw. A call through a module's contract switches to that module: TimeTracking's
+  `Timesheet`, which Payroll calls and which reaches the database itself, runs as TimeTracking and not as its caller,
+  with nothing in its code to say so. The login that migrates needs `CREATEROLE`.
 
 ## Run it
 

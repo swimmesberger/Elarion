@@ -143,6 +143,15 @@ whole module, so the forwarder never builds a handler's pipeline until you invok
   not compose is a build error (`ELMOD012`). Two modules that inject each other's contracts form a cycle the
   generator accepts and reports as `ELMOD009` (Info); see
   [Modules that depend on each other](/docs/concepts/modules#modules-that-depend-on-each-other).
+- **A call through it runs as the implementation's module.** On a host that enforces module boundaries in the
+  database (`UsePostgreSql(…).EnforceModuleBoundaries()`), a `[Service]` of a module registered under a module contract
+  (a type of a module contract assembly, or an interface marked `[ModuleContract]`, `[ExtensionPoint]` or
+  `[RequiredPort]`) is resolved through a generated forwarder that enters the implementation's module code around
+  every call, so its statements run under its own module's role and the caller is its own module again once the call
+  returns. A `Task` or `ValueTask` carries the callee's module across its awaits, and an `IAsyncEnumerable<T>` each of
+  its steps; anything the caller runs later (a lazy `IEnumerable<T>`, a delegate, an `IQueryable<T>`) runs as the
+  caller. A host that does not enforce module boundaries gets the implementation itself. A contract the forwarder
+  cannot implement (a static abstract member, an `init` accessor, a pointer) is reported as `ELSG021`.
 - **A contract that returns `IQueryable<T>` shares the caller's `DbContext`.** The query is composed by the caller
   and runs when the caller enumerates it, on the scoped `DbContext` the implementation was resolved with — the
   caller's request scope, its transaction and its change tracker. That is what lets the caller join, filter and

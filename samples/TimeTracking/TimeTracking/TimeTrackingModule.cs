@@ -36,22 +36,21 @@ internal sealed partial record TimeEntryRow {
 
 /// <summary>The timesheet, kept in the module's own table.</summary>
 /// <remarks>
-/// Payroll calls it through the contract. It reaches the database itself instead of forwarding to a handler, so it
-/// enters its own module code (ADR-0172): on a host that enforces module boundaries its statements then run under
-/// TimeTracking's role, which may read <c>time_entries</c>, and not under the role of the calling module, which may not.
+/// Payroll calls it through the contract, and it reaches the database itself instead of forwarding to a handler. It does
+/// nothing about the module boundary: the contract call switches to TimeTracking's module code (ADR-0172), so on a host
+/// that enforces module boundaries its statements run under TimeTracking's role, which may read <c>time_entries</c>, and
+/// not under the role of the calling module, which may not.
 /// </remarks>
 [Service(typeof(ITimesheet))]
 internal sealed class Timesheet(ISqlSession db) : ITimesheet {
     public async Task<TimeEntry> RecordAsync(string person, string project, decimal hours,
         CancellationToken cancellationToken) {
-        using var code = ModuleCode.Enter(typeof(Timesheet));
         var row = await db.InsertAsync(
             new TimeEntryRow { Person = person, Project = project, Hours = hours }, cancellationToken);
         return row.ToEntry();
     }
 
     public async Task<IReadOnlyList<TimeEntry>> EntriesOfAsync(string person, CancellationToken cancellationToken) {
-        using var code = ModuleCode.Enter(typeof(Timesheet));
         var rows = await db.QueryAsync<TimeEntryRow>(
             $"{TimeEntryRow.Select} WHERE person = {person} ORDER BY id", cancellationToken);
         return rows.ConvertAll(static row => row.ToEntry());

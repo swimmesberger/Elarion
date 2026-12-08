@@ -56,6 +56,14 @@ minor releases may include breaking changes.
   `PrepareStatement[Async]` and `ReleaseConnection`, the `IMigrationSession` hooks `BeginPlanAsync`,
   `EnterStreamAsync`, `CompleteStreamAsync` and `EndPlanAsync` with `MigrationSessionPlan`, and an optional
   `PostgreSqlModuleBoundaryOptions` on the `PostgreSqlMigrationDatabase` constructors.
+- **A call through a module contract runs as the callee's module** (`Elarion`, ADR-0172). A module's `[Service]`
+  registered under a module contract (a type of a module contract assembly, or an interface marked `[ModuleContract]`,
+  `[ExtensionPoint]` or `[RequiredPort]`) gets a generated forwarder that enters the implementation's module code around
+  every call and leaves it on return; a `Task` or `ValueTask` keeps it across its awaits, an `IAsyncEnumerable<T>`
+  (through the new `ModuleCodeAsyncEnumerable<T>`) across each step. It is put in front of the implementation only while
+  the host tracks module code, so a host without `EnforceModuleBoundaries()` resolves the implementation as before; the
+  implementation is now also registered as itself. A contract implementation that reaches the database itself no longer
+  calls `ModuleCode.Enter`. A contract the forwarder cannot implement is reported as `ELSG021` (warning).
 - **Read surfaces and derived read dependencies** (`Elarion.Abstractions`, `Elarion`, `Elarion.Migrations`,
   ADR-0171). A module publishes the relations of its schema other modules may read with `[ReadSurface("schema.name", …)]`
   on its `[AppModule]` class or `[assembly: ReadSurface]` in its contract assembly; every other relation of its schema

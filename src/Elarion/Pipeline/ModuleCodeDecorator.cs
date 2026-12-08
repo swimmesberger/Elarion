@@ -9,7 +9,8 @@ namespace Elarion.Pipeline;
 /// session take on the database role of the handler's module while the host enforces module boundaries. The generator
 /// attaches it just inside observability, around every other stage, when the host tracks module code
 /// (<see cref="ModuleCodeTracking"/>); a handler called in process through another module's contract switches to its
-/// own module and back when it returns.
+/// own module and back when it returns. A contract implemented by a plain <c>[Service]</c> needs no handler for that: the
+/// generated forwarder registered in front of it enters the implementation's module code the same way.
 /// </summary>
 /// <remarks>
 /// It wraps the inner call without an <c>async</c> state machine: the value is set before the inner handler starts, so
