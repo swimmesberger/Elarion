@@ -123,6 +123,7 @@
     <Project Path="samples/TimeTracking/Payroll/Payroll.csproj"/>
     <Project Path="samples/TimeTracking/Statistics/Statistics.csproj"/>
     <Project Path="samples/TimeTracking/TimeTracking.Api/TimeTracking.Api.csproj"/>
+    <Project Path="samples/TimeTracking/TimeTracking.Lite/TimeTracking.Lite.csproj"/>
     <Project Path="samples/TimeTracking/TimeTracking.Tests/TimeTracking.Tests.csproj"/>
   </Folder>
   <Folder Name="/tests/">

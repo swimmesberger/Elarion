@@ -9,7 +9,6 @@ using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using Payroll;
 using Statistics;
@@ -104,31 +103,6 @@ public sealed class StatisticsTests(TimeTrackingHost host) : IClassFixture<TimeT
 
         // Payroll has no rate for grace, so the join leaves her out.
         report!.People.Should().Equal(new Earnings.PersonEarnings("ada", 4.5m, 60, 270));
-    }
-
-    [Fact]
-    public async Task WithoutPayrollComposed_EarningsAnswersNotFound_AndTheRequiredSourceStillAnswers() {
-        host.SkipWhenUnavailable();
-        // Which modules the application composes is fixed by the host's project references, and the sample's host
-        // references Payroll. The gate reads the composition from the build's description, so a host handed a
-        // description without Payroll is what an application that does not reference Payroll sees from Statistics.
-        await using var lease = await PostgreSqlTestServer.Default.LeaseAsync(
-            nameof(WithoutPayrollComposed_EarningsAnswersNotFound_AndTheRequiredSourceStillAnswers), Ct);
-        await using var withoutPayroll = TimeTrackingHost.Factory(lease.Database.ConnectionString,
-            static services => {
-                var description = (ElarionCompositionDescription)services
-                    .Last(static service => service.ServiceType == typeof(ElarionCompositionDescription))
-                    .ImplementationInstance!;
-                services.RemoveAll<ElarionCompositionDescription>();
-                services.AddSingleton(description with {
-                    Modules = [.. description.Modules.Where(static module => module.Name != "Payroll")]
-                });
-            });
-        using var client = withoutPayroll.CreateClient();
-
-        // The generic not-found of a closed feature: the answer does not say which module is missing.
-        (await client.GetAsync("/statistics/earnings", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await client.GetAsync("/statistics/hours-by-project", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

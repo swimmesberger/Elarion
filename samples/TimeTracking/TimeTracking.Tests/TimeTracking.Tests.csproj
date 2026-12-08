@@ -11,6 +11,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../TimeTracking.Api/TimeTracking.Api.csproj"/>
+    <!-- The second host, without Payroll. Its entry point is a public Program as well, so it comes in under an alias. -->
+    <ProjectReference Include="../TimeTracking.Lite/TimeTracking.Lite.csproj" Aliases="lite"/>
     <ProjectReference Include="../../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>
   </ItemGroup>
 </Project>

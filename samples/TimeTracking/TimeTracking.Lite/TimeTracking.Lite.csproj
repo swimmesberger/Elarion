@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <Description>TimeTracking sample — a second host over the same modules without Payroll: it composes TimeTracking and Statistics, whose optional source Payroll is then not composed.</Description>
+  </PropertyGroup>
+
+  <!-- The composition is the host's project references: TimeTracking and Statistics, and nothing of Payroll. Statistics
+       reads Payroll's surface only in a handler marked [OptionalSource("Payroll")], which this host closes. TimeTracking
+       is Statistics's required source: without the reference to it this host would not build (ELMOD024). -->
+  <ItemGroup>
+    <ProjectReference Include="..\TimeTracking.Contract\TimeTracking.Contract.csproj"/>
+    <ProjectReference Include="..\TimeTracking\TimeTracking.csproj"/>
+    <ProjectReference Include="..\Statistics\Statistics.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+</Project>

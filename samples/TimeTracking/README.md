@@ -19,6 +19,7 @@ Statistics              [AppModule("Statistics", Schema = "statistics")]
                                                                       reports in SQL over both surfaces
 TimeTracking.Api        [assembly: SwitchableModules("Payroll", "TimeTracking")]
                         UsePostgreSql(…).EnforceModuleBoundaries()
+TimeTracking.Lite       the same wiring over TimeTracking and Statistics only: an application without Payroll
 ```
 
 - **Membership.** Everything in `TimeTracking.Csv` belongs to TimeTracking although its namespace is its own: its
@@ -67,10 +68,15 @@ data two other modules own, with plain SQL on the SQL session, and injects nothi
 - **Not composed versus switched off.** Statistics references TimeTracking's contract and nothing of Payroll: the
   optional source is only SQL text, so the module builds and starts in an application that does not reference Payroll.
   There `statistics.earnings` answers the generic not-found of a closed feature, and the client shows its empty state;
-  the other reports answer. The composition is fixed by the host's project references, so the sample's tests show it
-  by handing the host a composition description without Payroll. `Modules:Payroll:Enabled=false` is different: Payroll
-  is still composed and its tables stay, so `statistics.earnings` keeps reading the rates Payroll kept while Payroll's
-  own operations are off.
+  the other reports answer. The composition is fixed by the host's project references, so the sample has a second
+  host for it: `TimeTracking.Lite` references TimeTracking and Statistics and nothing of Payroll. It builds, as
+  TimeTracking, the required source, is composed (without it the build fails with `ELMOD024`); its database never gets
+  a `payroll` schema; its composition description lists no Payroll while Statistics still names it in
+  `optionalReads`; and `GET /statistics/earnings` answers 404 while `GET /statistics/hours-by-project` answers. Its
+  wiring is the main host's, with an `IWorkerDirectory` of its own, because every application implements
+  TimeTracking's required port. `Modules:Payroll:Enabled=false` is different: Payroll is still composed and its tables
+  stay, so `statistics.earnings` keeps reading the rates Payroll kept while Payroll's own
+  operations are off.
 - **Wrong reads do not build.** A read of a relation another module keeps private is `ELMOD020` (or `ELMOD025` when
   only the host's build sees the owner's whole surface), a write to another module's relation `ELMOD021`, a read of a
   module the application does not compose outside an `[OptionalSource]` handler `ELMOD024`.
@@ -108,10 +114,15 @@ curl localhost:5000/statistics/hours-by-project
 curl localhost:5000/statistics/earnings
 ```
 
+`dotnet run --project samples/TimeTracking/TimeTracking.Lite` starts the host without Payroll the same way; give it a
+database of its own (`docker exec time-tracking-db createdb -U postgres time_tracking_lite`, then
+`Database=time_tracking_lite` in the connection string). There `statistics/earnings` answers 404.
+
 `samples/TimeTracking/TimeTracking.Tests` runs the same requests in process against PostgreSQL in a container (the
 tests that need it skip without Docker), the start check, and the module's stream with the module switched on and off.
 `StatisticsTests` covers the reports, the derived order of the modules and their streams, the composition description,
-the optional source not composed and switched off, and the database refusing a private read.
+the optional source switched off, and the database refusing a private read. `WithoutPayrollTests` starts
+`TimeTracking.Lite` the same way and covers the optional source not composed.
 
 ## What the host composes
 
