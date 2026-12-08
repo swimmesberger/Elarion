@@ -174,6 +174,32 @@ public sealed class SqlSchemaSnapshotGeneratorTests {
         diagnostic.GetMessage().Should().Contain(expected);
     }
 
+    [Theory]
+    [InlineData("Install?", null)]
+    [InlineData("Install", "is not nullable")]
+    public void AColumnOfANullableValueObject_MayAllowNull(string type, string? expected) {
+        // Regression: a nullable value object is stored as all of its columns NULL, so its members may map nullable
+        // columns although they are not nullable themselves.
+        var result = Generate(Record(
+            $$"""
+              public readonly record struct Install(System.DateTimeOffset At);
+
+              [SqlRecord("devices")]
+              public sealed partial record Device {
+                  [SqlEmbedded(Prefix = "installed_")] public {{type}} Installed { get; init; }
+              }
+              """));
+
+        if (expected is null) {
+            result.Diagnostics.Should().BeEmpty();
+            return;
+        }
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELSQL024");
+        diagnostic.GetMessage().Should().Contain(expected);
+    }
+
     [Fact]
     public void AViewsColumns_AreNotCheckedForNullability() {
         Generate(Record("""[SqlRecord("device_names")] public sealed partial record DeviceName { public string Name { get; init; } = ""; }"""))

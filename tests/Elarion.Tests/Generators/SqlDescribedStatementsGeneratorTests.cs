@@ -285,6 +285,38 @@ public sealed class SqlDescribedStatementsGeneratorTests {
         diagnostic.GetMessage().Should().Contain("Sample.Domain.Device").And.Contain(named!);
     }
 
+    [Theory]
+    [InlineData("Remark?", null)]
+    [InlineData("Remark", "ELSQL040")]
+    public void AColumnOfANullableValueObject_MayReadAResultColumnThatAllowsNull(string type, string? expected) {
+        // Regression: a nullable value object reads as null when all of its columns are NULL, so a member that is not
+        // nullable itself may read a result column that allows NULL.
+        var source = Records +
+                     $$""""
+                       public readonly record struct Remark(string Notes);
+
+                       [SqlRecord("devices")]
+                       public sealed partial record DeviceRemark {
+                           [SqlKey] public required string DeviceId { get; init; }
+                           [SqlEmbedded(Prefix = "")] public {{type}} Remark { get; init; }
+                       }
+
+                       public static class Queries {
+                           public static Task<List<DeviceRemark>> All(ISqlSession db, CancellationToken ct) =>
+                               db.QueryAsync<DeviceRemark>($"""SELECT device_id, notes FROM devices""", ct);
+                       }
+                       """";
+        var described = new SchemaStatement {
+            Text = "SELECT device_id, notes FROM devices",
+            Columns = [Column("device_id", "text", false), Column("notes", "text", true)]
+        };
+
+        var ids = Ids(Generate(source, Snapshot(statements: [described])));
+
+        // The non-nullable value object is also reported against its table (ELSQL024).
+        ids.Should().Equal(expected is null ? [] : ["ELSQL024", expected]);
+    }
+
     [Fact]
     public void AWriteAndAReadByTheCallersMapper_AreCheckedForRefusal_ButNotAgainstARecord() {
         var source = Queries(

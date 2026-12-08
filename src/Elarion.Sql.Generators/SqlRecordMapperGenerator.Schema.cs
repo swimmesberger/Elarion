@@ -493,7 +493,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
             if (!table.IsView) {
                 var inKey = table.PrimaryKey.Any(key => SameName(key, target.Name));
-                if (!column.IsNullable && target.Nullable && !inKey && !target.Identity)
+                // A column of a nullable value object holds NULL whenever the value object is null (spec 0017).
+                if (!column.IsNullable && !column.GroupIsNullable && target.Nullable && !inKey && !target.Identity)
                     diagnostics.Add(DiagnosticInfo.Create(NullabilityMismatch, column.Location, model.TypeFqn, label,
                         "is not nullable", table.QualifiedName, target.Name, "allows NULL; make the property nullable"));
                 else if (column.IsDeclaredNullable && !target.Nullable && !column.IsGenerated && !column.IsKey

@@ -575,7 +575,7 @@ public sealed partial class SqlRecordMapperGenerator {
                     (column.PropertyTypeFqn.Length > 0 ? column.PropertyTypeFqn : column.ValueTypeFqn).Replace("global::", ""),
                     result.Name, result.Type));
 
-            if (!column.IsNullable && result.Nullable == true)
+            if (!column.IsNullable && !column.GroupIsNullable && result.Nullable == true)
                 diagnostics.Add(DiagnosticInfo.Create(ResultColumnNullable, location, record.TypeFqn, label, result.Name,
                     result.Table ?? "", result.Column ?? ""));
         }

@@ -1075,6 +1075,10 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A nullable value object may map nullable columns** (`Elarion.Sql`): a property of a nullable `[SqlEmbedded]`
+  value object that is not nullable itself no longer fails the build with `ELSQL024` against a nullable column of
+  the snapshot, or with `ELSQL040` against a result column that allows NULL: the value object is stored as all of
+  its columns NULL and read as null when they are.
 - **A host without `Elarion.JsonRpc` compiles** (`Elarion`): the bootstrapper writes the MCP tool table only when the
   host references `Elarion.JsonRpc`, whose types describe it. A host with no transport package, such as a worker or a
   module's test host, failed to compile with `CS0234` on `Elarion.JsonRpc`.
