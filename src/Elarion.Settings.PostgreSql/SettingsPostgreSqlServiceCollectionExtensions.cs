@@ -1,4 +1,5 @@
 using Elarion.Settings.Sql;
+using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -19,15 +20,16 @@ public static class SettingsPostgreSqlServiceCollectionExtensions {
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">
-    /// The connection string of the PostgreSQL database the settings live in; the source opens its own
-    /// dedicated listen connection there.
+    /// The connection string of the PostgreSQL database the settings live in, or under a store per tenant the tenant
+    /// catalog's; the source opens its own dedicated listen connection there.
     /// </param>
     /// <param name="configure">Optional configuration of <see cref="PostgreSqlSettingsChangeOptions"/>.</param>
     /// <returns>The same service collection for chaining.</returns>
     /// <remarks>
     /// Compose with <c>AddElarionSqlSettings</c> (either order); the host's SQL session must target the same
-    /// database as <paramref name="connectionString"/>. The multi-instance startup warning the settings store
-    /// otherwise logs does not fire once this source is registered.
+    /// database as <paramref name="connectionString"/>, which under a store per tenant is the catalog: a write in a
+    /// tenant store is then announced on the catalog after its commit (ADR-0166). The multi-instance startup warning
+    /// the settings store otherwise logs does not fire once this source is registered.
     /// </remarks>
     public static IServiceCollection AddElarionPostgreSqlSettingsChanges(
         this IServiceCollection services,
@@ -92,9 +94,18 @@ public static class SettingsPostgreSqlServiceCollectionExtensions {
         services.AddSingleton<ISettingsChangePublisher>(provider =>
             provider.GetRequiredService<PostgreSqlSettingsChangeSource>());
 
-        // The store notifies on the write's session so transactional writes are commit-gated by NOTIFY.
+        // The store notifies on the write's session so transactional writes are commit-gated by NOTIFY; a write in a
+        // tenant store, whose database no listener hears, is announced on the catalog after its commit (ADR-0166).
+        // Scoped and built by a factory: the store that asks for it is the settings store on the SQL session, which
+        // registers the after-commit dispatch and the session it needs.
         services.RemoveAll<ISqlSettingsChangeNotifier>();
-        services.AddSingleton<ISqlSettingsChangeNotifier, PostgreSqlTransactionalSettingsChangeNotifier>();
+        services.AddScoped<ISqlSettingsChangeNotifier>(static provider =>
+            new PostgreSqlTransactionalSettingsChangeNotifier(
+                provider.GetRequiredService<PostgreSqlSettingsChangeOptions>(),
+                new SessionSettingsChangeNotifier(
+                    provider.GetRequiredService<SettingsChangeDispatch>(),
+                    provider.GetRequiredService<ISqlSessionEnlistment>()),
+                provider.GetService<ISqlCatalogSession>()));
 
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, PostgreSqlSettingsChangeListener>());

@@ -372,7 +372,9 @@ follow. How it works:
   `PostgreSqlSettingsChangeOptions`; two applications sharing one database should use distinct channels.
 
 The SQL session must target the same PostgreSQL database as the connection string / data source given to
-`AddElarionPostgreSqlSettingsChanges`. See
+`AddElarionPostgreSqlSettingsChanges`. Under a [store per tenant](/docs/capabilities/tenant-stores#settings-changes-across-nodes)
+that database is the tenant catalog: a write in a tenant's store, a database no node listens on, is announced on the
+catalog once its unit of work commits, rather than inside the transaction. See
 [ADR-0024](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0024-postgres-listen-notify-settings-changes.md) for the design and alternatives.
 
 ## IConfiguration projection

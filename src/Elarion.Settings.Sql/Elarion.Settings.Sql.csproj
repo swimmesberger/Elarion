@@ -26,6 +26,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The PostgreSQL notifier hands a write in a tenant store to the in-process after-commit notifier (ADR-0166). -->
+    <InternalsVisibleTo Include="Elarion.Settings.PostgreSql"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 

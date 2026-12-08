@@ -33,26 +33,29 @@ public sealed class PostgreSqlSettingsChangeRegistrationTests {
     }
 
     [Fact]
-    public void IsAuthoritativeRegardlessOfRegistrationOrder() {
+    public async Task IsAuthoritativeRegardlessOfRegistrationOrder() {
         var services = CreateServices();
         services.AddElarionPostgreSqlSettingsChanges(ConnectionString);
         services.AddElarionSqlSettings();
 
-        using var provider = services.BuildServiceProvider();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
         provider.GetRequiredService<ISettingsChangeSource>().Should().BeOfType<PostgreSqlSettingsChangeSource>();
-        provider.GetRequiredService<ISqlSettingsChangeNotifier>()
+        await using var scope = provider.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ISqlSettingsChangeNotifier>()
             .Should().BeOfType<PostgreSqlTransactionalSettingsChangeNotifier>();
     }
 
     [Fact]
-    public void RegistersTransactionalNotifierAndListener() {
+    public async Task RegistersTransactionalNotifierAndListener() {
         var services = CreateServices();
         services.AddElarionSqlSettings();
         services.AddElarionPostgreSqlSettingsChanges(ConnectionString);
 
-        using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<ISqlSettingsChangeNotifier>()
-            .Should().BeOfType<PostgreSqlTransactionalSettingsChangeNotifier>();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using (var scope = provider.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ISqlSettingsChangeNotifier>()
+                .Should().BeOfType<PostgreSqlTransactionalSettingsChangeNotifier>();
+        }
         provider.GetServices<IHostedService>()
             .Should().ContainSingle(service => service is PostgreSqlSettingsChangeListener);
     }

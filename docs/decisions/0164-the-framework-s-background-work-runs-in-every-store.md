@@ -87,6 +87,9 @@ tenant; the PostgreSQL change source issues `pg_notify` on the write's session, 
 the listener listens on the catalog. Making it work needs the tenant in the payload and in the watch's identity and a
 notification on the catalog after the tenant's commit. Each node still learns of its own writes in process.
 
+> **Note (2026-12-08):** built by [ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md): a write in a tenant
+> store is announced on the catalog after its commit, and the watch stays without a tenant.
+
 The following are decided here as revisable:
 
 - **The seam's default is its absence**, not a registered implementation. Rejected: a default `IStoreLoop` in core that
@@ -121,7 +124,8 @@ The following are decided here as revisable:
 - **Actor snapshots under a store per tenant**, and with them a tenant identity for actors (above). *Since built:*
   the snapshots live in the catalog, and actors keep no tenant
   ([ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md)).
-- **Settings change notifications across nodes from a tenant store** (above).
+- **Settings change notifications across nodes from a tenant store** (above). *Since built:* the write is announced
+  on the catalog after its commit ([ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md)).
 - **The Web Push VAPID key** is one key per application in a stream of the tenant's set, read on a scope without a
   tenant: under a store per tenant its warm-up logs a warning and the provider is refused. Its placement is a
   correction of ADR-0160's table, not background work. *Since corrected:* the key pair has a catalog stream of its

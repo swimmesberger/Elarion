@@ -174,7 +174,8 @@ application needs it:
   the refusal and deliver or purge nothing. An outbox per tenant store
   needs a dispatcher that visits the stores (the open question of section 6 of the SQL tier page).
 - **Settings change notification across nodes.** The PostgreSQL change source listens on the catalog; a change written
-  in a tenant's store notifies nothing there. Each node still reads its own writes.
+  in a tenant's store notifies nothing there. Each node still reads its own writes. *Since built:* the write is
+  announced on the catalog after its commit ([ADR-0166](0166-the-gaps-of-a-store-per-tenant-are-closed.md)).
 - **A test fixture for a store per tenant.** `Elarion.Testing.Sql` leases one database; tests of a tenant-aware host
   provision tenants themselves.
 - **`db status` and `db migrate` per tenant.** The commands run the host's runner, which migrates every tenant, and

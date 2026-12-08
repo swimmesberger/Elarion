@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Settings change notifications from a tenant store** (`Elarion.Settings.PostgreSql`, ADR-0166, spec 0037). Under a
+  store per tenant, give `AddElarionPostgreSqlSettingsChanges` the catalog's connection string: a setting written in a
+  tenant's store is announced on the catalog once the write's unit of work commits, so the matching watches fire on
+  every node; a rolled-back write is never announced. Before, no node heard it. A write on the catalog's session,
+  which is the request's on a host with one database, keeps its `NOTIFY` inside the transaction. The store's change
+  notifier is now scoped. See
+  [Settings changes across nodes](https://elarion.wimmesberger.dev/docs/capabilities/tenant-stores#settings-changes-across-nodes).
 - **Actor snapshots under a store per tenant** (`Elarion.Actors.PostgreSql`, ADR-0166, spec 0037). The
   `Elarion.Actors` stream belongs to the catalog's set of steps and the snapshot store opens its sessions on the
   catalog, so an actor with `IActorState` activates and writes its state under a store per tenant; before, it failed

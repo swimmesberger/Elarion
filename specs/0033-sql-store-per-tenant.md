@@ -172,8 +172,8 @@ The framework's workers keep the stores that live in each tenant's store
 - Rows per tenant on the SQL tier (PostgreSQL row-level security stays a recipe).
 - Actor snapshots under a store per tenant (an actor has no tenant), settings change notification across nodes in a
   tenant's store and the in-memory integration bus's tenant; listed in ADR-0164. (The Web Push VAPID key pair, listed
-  there too, is now in the catalog; actor snapshots are in the catalog too, built by
-  [spec 0037](0037-tenant-store-gaps.md).)
+  there too, is now in the catalog; actor snapshots in the catalog and settings change notification from a tenant's
+  store are built by [spec 0037](0037-tenant-store-gaps.md).)
 - A test fixture for a store per tenant, per-tenant database commands, and stores on more than one server; listed in
   ADR-0160.
 

@@ -1,11 +1,16 @@
 using System.Text;
 using AwesomeAssertions;
 using Elarion.Actors;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Actors.PostgreSql;
+using Elarion.Settings;
+using Elarion.Settings.PostgreSql;
+using Elarion.Settings.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Tenancy;
 using Elarion.Tests.Migrations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Xunit;
 
@@ -95,6 +100,43 @@ public sealed class PostgreSqlTenantStoreTests(PostgreSqlMigrationsFixture fixtu
         (await TablesAsync(catalog)).Should().Contain("elarion_actor_snapshots");
         (await TablesAsync(new NpgsqlConnectionStringBuilder(catalog) { Database = catalogName + "_acme" }.ConnectionString))
             .Should().NotContain("elarion_actor_snapshots").And.Contain("contacts");
+    }
+
+    // ADR-0166: a settings write in a tenant database, which no node listens on, reaches the listener on the catalog
+    // once the unit of work commits.
+    [Fact]
+    public async Task ASettingsWriteInATenantStoreFiresAWatchThroughTheCatalog() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var catalog = await fixture.CreateDatabaseAsync(Ct);
+        await using var host = TenantHost.Create(services => {
+            services.AddLogging();
+            services.AddElarionPostgreSqlTenantStores(catalog);
+            services.AddElarionSqlSettings();
+            services.AddElarionPostgreSqlSettingsChanges(catalog);
+        });
+        await host.MigrateAsync(Ct);
+        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
+        var listener = host.Services.GetServices<IHostedService>().OfType<PostgreSqlSettingsChangeListener>().Single();
+        await listener.StartAsync(Ct);
+        try {
+            await listener.Listening.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            var fired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.Services.GetRequiredService<ISettingsChangeSource>().Watch(SettingsScope.Global, "app.theme")
+                .RegisterChangeCallback(static state => ((TaskCompletionSource)state!).TrySetResult(), fired);
+
+            await using (var scope = host.Enter("acme")) {
+                await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                    .BeginAsync(UnitOfWorkOptions.Default, Ct);
+                await scope.ServiceProvider.GetRequiredService<ISettingsStore>()
+                    .SetAsync(SettingsScope.Global, "app.theme", "dark", null, cancellationToken: Ct);
+                fired.Task.IsCompleted.Should().BeFalse();
+                await transaction.CommitAsync(Ct);
+            }
+
+            await fired.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        } finally {
+            await listener.StopAsync(CancellationToken.None);
+        }
     }
 
     private static async Task<List<string>> TablesAsync(string connectionString) {

@@ -211,7 +211,14 @@ public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSet
 
     /// <summary>The store on <paramref name="scope"/>'s session, announcing through the node's channel.</summary>
     private static ISettingsStore CreateStore(StoreScope scope, PostgreSqlSettingsChangeOptions options) {
-        return new SqlSettingsStore(scope.Session, new PostgreSqlTransactionalSettingsChangeNotifier(options),
+        // One database: the catalog session is the write's session, so the notification rides its transaction and the
+        // after-commit path is never taken.
+        var afterCommit = new SessionSettingsChangeNotifier(
+            new SettingsChangeDispatch(new Elarion.Settings.InProcess.InProcessSettingsChangeSource(),
+                NullLogger<SettingsChangeDispatch>.Instance),
+            scope.Get<Elarion.Sql.ISqlSessionEnlistment>());
+        return new SqlSettingsStore(scope.Session,
+            new PostgreSqlTransactionalSettingsChangeNotifier(options, afterCommit, scope.Get<Elarion.Sql.ISqlCatalogSession>()),
             TimeProvider.System);
     }
 
