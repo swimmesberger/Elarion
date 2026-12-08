@@ -10,7 +10,7 @@ namespace Elarion.AspNetCore.SchemaGeneration.Tool;
 /// Runs the application's entry point until its host has started (inert: see <see cref="HostingListener"/>), hands the
 /// started host to the export, and stops it again. Code the application runs between <c>Build()</c> and <c>Run()</c>
 /// runs here too, as under ASP.NET Core's build-time OpenAPI generation: work that needs infrastructure belongs in a
-/// hosted service or behind <c>JsonRpcSchemaGeneration.IsRunning</c>.
+/// hosted service or behind <c>OperationSchemaGeneration.IsRunning</c>.
 /// </summary>
 internal sealed class ApplicationHostLoader(string assemblyPath) : IAsyncDisposable, IDisposable {
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(30);

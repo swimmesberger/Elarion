@@ -68,7 +68,7 @@ billing/
 │  │  ├─ Domain/                # shared-kernel entities + enums (plain classes, under no [AppModule])
 │  │  └─ Persistence/           # the database is app logic: [EntityConfiguration], BillingDbContext, migrations
 │  ├─ Billing.Infrastructure/   # intent-only mechanism adapters: the SMTP email sender
-│  ├─ Billing.Api/              # ASP.NET Core host  ← Elarion.JsonRpc + Elarion.AspNetCore (+ MCP)
+│  ├─ Billing.Api/              # ASP.NET Core host  ← Elarion.AspNetCore (+ MCP)
 │  └─ Billing.AppHost/          # .NET Aspire orchestration  → provisions PostgreSQL, runs the API
 └─ web/                         # Vite + React + TanStack Query frontend
 ```
@@ -163,15 +163,13 @@ dotnet add package Elarion.Auditing.PostgreSql
 cd ../..
 ```
 
-The **host** project references the ASP.NET Core integration, which serves the operations, the schema export
-(`Elarion.JsonRpc`), and the MCP server. It also references `Elarion` directly so the bundled generator runs in the host (it emits the module
+The **host** project references the ASP.NET Core integration, which serves the operations, and the MCP server. It also references `Elarion` directly so the bundled generator runs in the host (it emits the module
 bootstrapper and the `AddElarion` entry), the opt-in resilience and handler-caching runtimes, which the host registers
 because the modules use them, and EF Core design-time tooling.
 
 ```bash
 cd src/Billing.Api
 dotnet add package Elarion
-dotnet add package Elarion.JsonRpc
 dotnet add package Elarion.AspNetCore
 dotnet add package Elarion.AspNetCore.Mcp
 dotnet add package Elarion.Resilience

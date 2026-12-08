@@ -1,4 +1,4 @@
-# @swimmesberger/elarion-jsonrpc-client-generator
+# @swimmesberger/elarion-client-generator
 
 Generate TypeScript RPC method contracts, Zod params/result schemas, and a portable fetch-based client for Elarion's
 operation wire from an Elarion `rpc-schema.json` export. The package keeps its historical name; the wire it speaks is
@@ -6,8 +6,8 @@ not JSON-RPC: each operation has its own URL, the request body is the params DTO
 problem details body.
 
 ```bash
-npm install --save-dev @swimmesberger/elarion-jsonrpc-client-generator
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated
+npm install --save-dev @swimmesberger/elarion-client-generator
+npx elarion-client-generator --schema rpc-schema.json --out src/generated
 ```
 
 Add `--watch` for a tight dev loop — the generator regenerates whenever `rpc-schema.json` changes (and survives the
@@ -15,7 +15,7 @@ partial/invalid states a build tool leaves the file in mid-write). Pair it with 
 save (e.g. `dotnet watch`) so an edit to a handler flows straight to the typed client:
 
 ```bash
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated --watch
+npx elarion-client-generator --schema rpc-schema.json --out src/generated --watch
 ```
 
 The generated files are:
@@ -162,7 +162,7 @@ The core client stays framework-neutral, but you can opt into a framework adapte
 `--framework tanstack-start` to also emit `start-adapter.ts` (needs the `@tanstack/react-start` peer dependency):
 
 ```bash
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated --framework tanstack-start
+npx elarion-client-generator --schema rpc-schema.json --out src/generated --framework tanstack-start
 ```
 
 It exports `createStartRpcApi` — a `createRpcApi` with request-scoped header forwarding pre-wired for SSR (the

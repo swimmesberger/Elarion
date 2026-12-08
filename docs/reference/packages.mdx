@@ -35,7 +35,8 @@ Protocols remain host-neutral where possible; ASP.NET packages own only their wi
 
 | Package | Add it when |
 | --- | --- |
-| `Elarion.JsonRpc` | Handlers need the schema export, the MCP tool model, or the transport-neutral JSON-RPC dispatcher (`JsonRpcDispatcher`) for a custom transport, with its envelopes and telemetry. `Elarion.AspNetCore` brings it. |
+| `Elarion.Schema` | Code exports the [schema](/docs/capabilities/transports/schema-generation) (`rpc-schema.json`) itself with `OperationSchemaExporter`; the build-time package and MCP bring it. |
+| `Elarion.JsonRpc` | Handlers need the MCP tool model, or the transport-neutral JSON-RPC dispatcher (`JsonRpcDispatcher`) for a custom transport, with its envelopes and telemetry. `Elarion.AspNetCore.Mcp` brings it; the operation wire does not use it. |
 | `Elarion.Grpc` | A custom gRPC host needs typed unary or request-driven server-stream invocation, optional inline mapper delegates, one host-configured principal source, a correctly seeded dispatch scope, and stable startup `AppError` → `RpcException` translation without an ASP.NET dependency. |
 | `Elarion.Grpc.AspNetCore` | A grpc-dotnet ASP.NET Core host wants `AddGrpc().AddElarion()` plus `ServerCallContext.InvokeElarionAsync`/`InvokeElarionStreamAsync`, with `HttpContext.User` and `RequestServices` adopted automatically. This is the recommended gRPC host package. |
 | `Elarion.AspNetCore` | An ASP.NET host exposes the [operation wire](/docs/capabilities/transports/operations) (one URL per operation), `[HttpEndpoint]`, files, ordered or request-driven SSE streams, or the role-holder proxy: `app.UseElarion()` (the current-user middleware) and `app.MapElarion()` (every Elarion route). |
@@ -169,7 +170,7 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 
 | Package | Add it when |
 | --- | --- |
-| `@swimmesberger/elarion-jsonrpc-client-generator` | A TypeScript client should be generated from `rpc-schema.json` with Zod validation and typed client-event subscriptions. |
+| `@swimmesberger/elarion-client-generator` | A TypeScript client should be generated from `rpc-schema.json` with Zod validation and typed client-event subscriptions. |
 | `@swimmesberger/elarion-contributions` | A frontend needs typed extension points, declarative module contributions, capability gating, action gating from the RPC contract (`canCall` over the generated `rpcMethodInfo`), and optional React/Angular/TanStack Router bindings; its `/vite` entry discovers packaged UI modules among the application's dependencies. See [Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules). |
 | `@swimmesberger/elarion-ui-headless` | A frontend should bind lists, commands and forms to the generated client (paging, sort keys, presets, limits, request validation, server field errors, decisions, previews, invalidation) without Elarion's markup, or a module needs the shell contract (`ShellProvider`, `useShell`, the shell's extension points). Peers: `@swimmesberger/elarion-contributions`; React, TanStack Query and TanStack Router for its `/react` and `/tanstack-router` entries. See [UI packages](/docs/concepts/frontend-modules/ui-packages). |
 | `@swimmesberger/elarion-ui` | A React frontend should use Elarion's styled components: primitives with shadcn/ui's APIs on Radix, the data table, command form, confirmation, decision and preview dialogs, and error states, themed by `theme.css` with shadcn/ui's token names on Tailwind CSS v4. Peers: `@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-contributions`, React, TanStack Query, lucide-react. |
@@ -183,7 +184,7 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
   `Elarion.EntityFrameworkCore` and `Elarion.Sql` bundle their own generators.
 - Provider-neutral cores (`Blobs`, `Connections`, `ClientEvents`, settings seams) never depend on a
   concrete provider or wire adapter.
-- `Elarion.JsonRpc` has no ASP.NET dependency; `Elarion.AspNetCore` owns HTTP hosting.
+- `Elarion.JsonRpc` and `Elarion.Schema` have no ASP.NET dependency; `Elarion.AspNetCore` owns HTTP hosting.
 - EF packages own EF mapping and providers; NativeAOT SQL packages stay EF-free.
 - Generators emit deterministic code and diagnostics rather than scanning at runtime. Reference
   `Elarion` directly in every assembly that needs its bundled analyzer; analyzer assets are not transitive.
@@ -200,9 +201,9 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 | A store per tenant (SQL tier) | `Elarion.Sql` + `Elarion.Sql.PostgreSql` or `Elarion.Sql.Sqlite` + `Elarion.Migrations`; `Elarion.Sql.Tenancy` comes with the provider |
 | Test project that states what concurrent commands get | `Elarion.Testing` (`ConcurrentCalls`), against a real database |
 | Test project of an application on the SQL session | `Elarion.Testing.Sql` (`ElarionTestFixture`), plus `Elarion.Testing.PostgreSql` for PostgreSQL |
-| ASP.NET Core host | `Elarion`, `Elarion.JsonRpc`, `Elarion.AspNetCore`; opt in to OpenAPI, MCP, schema generation, Identity, SSE, and blob transports as needed |
+| ASP.NET Core host | `Elarion`, `Elarion.AspNetCore`; opt in to OpenAPI, MCP, schema generation, Identity, SSE, and blob transports as needed |
 | Assembly that renders PDF documents | `Elarion.Typst`, with `ElarionTypstAssetsDirectory` pointing at its Typst package and fonts; the executables referencing it get the binary |
 | Module assembly that exports or imports spreadsheets | `Elarion.Spreadsheets` (its generator is bundled), plus `Elarion.Validation` when the records carry validation attributes |
 | Module assembly that imports or publishes calendars | `Elarion.Calendars` |
 | Module assembly that imports or exports contacts | `Elarion.Contacts` |
-| Frontend | `@swimmesberger/elarion-jsonrpc-client-generator`; optionally `@swimmesberger/elarion-contributions`, `@swimmesberger/elarion-ui` with `@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-pwa`, and `@swimmesberger/elarion-webpush` |
+| Frontend | `@swimmesberger/elarion-client-generator`; optionally `@swimmesberger/elarion-contributions`, `@swimmesberger/elarion-ui` with `@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-pwa`, and `@swimmesberger/elarion-webpush` |

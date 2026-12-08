@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Exports Elarion's schema (rpc-schema.json): the operations of the operation wire with their requests, responses, declared errors and client metadata, the prefix they are mapped at, and the capability vocabulary. The generated TypeScript client is built from it, and MCP derives its tool input schemas from the same JSON Schema builder.</Description>
+    <PackageTags>elarion;schema;json-schema;rpc;dotnet</PackageTags>
+    <!-- Enables the trim + Native AOT analyzers. The export is a build-time operation that reflects over the request
+         and response types; it is annotated [RequiresDynamicCode]/[RequiresUnreferencedCode] so its requirement flows
+         to callers (the build-time schema tool, MCP tool-schema registration). -->
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+  </ItemGroup>
+
+</Project>

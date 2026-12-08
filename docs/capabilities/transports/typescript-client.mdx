@@ -3,16 +3,16 @@ title: TypeScript client
 description: Generate typed method contracts, Zod result schemas, and a portable fetch client from an exported rpc-schema.json.
 ---
 
-`elarion-jsonrpc-client-generator` turns an exported [`rpc-schema.json`](/docs/capabilities/transports/schema-generation)
+`elarion-client-generator` turns an exported [`rpc-schema.json`](/docs/capabilities/transports/schema-generation)
 into a typed TypeScript client for the [operation wire](/docs/capabilities/transports/operations). The frontend gets
 full type safety and runtime validation without hand-writing DTOs, and the generated runtime stays portable across
-browsers and Node.js. The package keeps its historical name; the wire it speaks is not JSON-RPC.
+browsers and Node.js.
 
 ## Generating the client
 
 ```bash
-npm install --save-dev @swimmesberger/elarion-jsonrpc-client-generator
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated
+npm install --save-dev @swimmesberger/elarion-client-generator
+npx elarion-client-generator --schema rpc-schema.json --out src/generated
 ```
 
 It always emits the three core files, plus conditional outputs when the schema calls for them:
@@ -51,7 +51,7 @@ type stripping (unflagged since Node 23.6); `tsc` then needs `allowImportingTsEx
   # Substitute the exact version your host's Elarion packages resolve to —
   # the full preview string, e.g. <major>.<minor>.<patch>-preview.<run>.<attempt>
   npm install --save-dev --save-exact \
-    @swimmesberger/elarion-jsonrpc-client-generator@<backend-version>
+    @swimmesberger/elarion-client-generator@<backend-version>
   ```
 
   Move both sides together: bump the backend packages and the generator in the same change.
@@ -83,7 +83,7 @@ Zod's default text there. Constraints without an explicit message keep Zod's def
 For a tight dev loop, pass `--watch` to regenerate whenever `rpc-schema.json` changes:
 
 ```bash
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated --watch
+npx elarion-client-generator --schema rpc-schema.json --out src/generated --watch
 ```
 
 It generates once, then watches the schema file and regenerates on every write — surviving the transient
@@ -96,7 +96,7 @@ flows straight to the typed frontend:
 dotnet watch
 
 # terminal 2 — regenerate the TS client whenever the schema lands
-npx elarion-jsonrpc-client-generator --schema ../api/rpc-schema.json --out src/generated --watch
+npx elarion-client-generator --schema ../api/rpc-schema.json --out src/generated --watch
 ```
 
 The two stay decoupled: the .NET build owns [schema export](/docs/capabilities/transports/schema-generation),
@@ -332,7 +332,7 @@ call runs as the signed-in user. Generate with `--framework tanstack-start` to e
 the neutral core client (it needs the `@tanstack/react-start` peer dependency):
 
 ```bash
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated --framework tanstack-start
+npx elarion-client-generator --schema rpc-schema.json --out src/generated --framework tanstack-start
 ```
 
 `createStartRpcApi` is a turnkey `createRpcApi` with request-scoped cookie forwarding pre-wired; any

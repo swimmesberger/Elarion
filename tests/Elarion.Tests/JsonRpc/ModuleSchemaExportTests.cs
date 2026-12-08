@@ -8,6 +8,7 @@ using Elarion.Abstractions.Modules;
 using Elarion.JsonRpc;
 using Elarion.Tests.Features;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.JsonRpc;
 
@@ -38,8 +39,8 @@ public sealed class ModuleSchemaExportTests {
         return ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message));
     }
 
-    private static JsonRpcSchemaExportOptions Vocabulary(string? module = null, string? prefix = null) {
-        return new JsonRpcSchemaExportOptions {
+    private static OperationSchemaExportOptions Vocabulary(string? module = null, string? prefix = null) {
+        return new OperationSchemaExportOptions {
             Module = module,
             Prefix = prefix,
             ClientCapabilities = new ClientCapabilityManifest {
@@ -65,8 +66,8 @@ public sealed class ModuleSchemaExportTests {
         };
     }
 
-    private static JsonNode Export(JsonRpcSchemaExportOptions? exportOptions) {
-        return JsonNode.Parse(JsonRpcSchemaExporter.Generate(Dispatcher(), Options, exportOptions))!;
+    private static JsonNode Export(OperationSchemaExportOptions? exportOptions) {
+        return JsonNode.Parse(OperationSchemaExporter.Generate(Dispatcher(), Options, exportOptions))!;
     }
 
     [Fact]
@@ -80,7 +81,7 @@ public sealed class ModuleSchemaExportTests {
 
     [Fact]
     public void ThePrefix_IsWritten_WhereTheHostMappedTheOperations() {
-        var schema = Export(new JsonRpcSchemaExportOptions { Prefix = "/api/ops" });
+        var schema = Export(new OperationSchemaExportOptions { Prefix = "/api/ops" });
 
         schema["prefix"]!.GetValue<string>().Should().Be("/api/ops");
         schema.AsObject().Select(static p => p.Key).Should().StartWith(["$schema", "title", "prefix", "methods"]);
@@ -135,7 +136,7 @@ public sealed class ModuleSchemaExportTests {
 
     [Fact]
     public void AModuleWithoutOperations_IsRefused() {
-        var act = () => JsonRpcSchemaExporter.Generate(Dispatcher(), Options, new JsonRpcSchemaExportOptions {
+        var act = () => OperationSchemaExporter.Generate(Dispatcher(), Options, new OperationSchemaExportOptions {
             Module = "Archive"
         });
 

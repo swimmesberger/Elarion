@@ -531,6 +531,24 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: what serves the operation wire is named after operations** (ADR-0169). The schema export moved from
+  `Elarion.JsonRpc` to the new package `Elarion.Schema`: `JsonRpcSchemaExporter`, `JsonRpcSchemaExportOptions` and
+  `JsonRpcSchemaGeneration` are `OperationSchemaExporter`, `OperationSchemaExportOptions` and
+  `OperationSchemaGeneration` in the namespace `Elarion.Schema`, and the overload that took a `JsonRpcDispatcher` is
+  gone (pass `dispatcher.Registry`). The build properties of `Elarion.AspNetCore.SchemaGeneration` lose `JsonRpc`:
+  `ElarionGenerateSchema`, `ElarionGenerateSchemaOnBuild`, `ElarionSchemaOutputPath`, `ElarionSchemaOutputDirectory`,
+  `ElarionSchemaFileName`, `ElarionSchemaEnvironment`, `ElarionSchemaApplicationArguments`,
+  `ElarionSchemaGenerationOptions`, the target `GenerateElarionSchema`, and the environment variables
+  `ELARION_SCHEMA_GENERATION` and `ELARION_SCHEMA_OUTPUT`. The npm package `@swimmesberger/elarion-jsonrpc-client-generator`
+  is `@swimmesberger/elarion-client-generator`, with the bin `elarion-client-generator`. `Elarion.AspNetCore` no longer
+  references `Elarion.JsonRpc`, which now holds MCP's JSON-RPC format and `JsonRpcDispatcher` only. The `ELRPC`
+  diagnostics keep their ids and take the category `Elarion.Operations`.
+  **Migration:** rename the properties in the project file (`ElarionJsonRpc…` → `Elarion…`, for example
+  `<ElarionGenerateSchema>true</ElarionGenerateSchema>`), replace `using Elarion.JsonRpc;` with `using Elarion.Schema;`
+  where code exports the schema or checks `OperationSchemaGeneration.IsRunning`, reference `Elarion.JsonRpc` yourself
+  only where a custom transport uses `JsonRpcDispatcher`, and in the frontend replace the dependency and the `gen`
+  script: `npm rm @swimmesberger/elarion-jsonrpc-client-generator && npm i -D @swimmesberger/elarion-client-generator`,
+  `elarion-client-generator --schema … --out …`. The generated files are unchanged apart from their header.
 - **BREAKING: `RunElarionCommandAsync` moved to Elarion core** (ADR-0163). The application command line is an entry of
   `Elarion` in the `Microsoft.Extensions.Hosting` namespace, and `Elarion.Migrations` adds the database commands to it
   as an `IElarionCommand` when the host calls `AddElarionMigrations`; `Elarion.Migrations` now references

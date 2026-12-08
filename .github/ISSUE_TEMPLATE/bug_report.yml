@@ -16,12 +16,13 @@ body:
         - Elarion
         - Elarion.Generators
         - Elarion.JsonRpc
+        - Elarion.Schema
         - Elarion.Grpc
         - Elarion.AspNetCore
         - Elarion.AspNetCore.SchemaGeneration
         - Elarion.EntityFrameworkCore
         - Elarion.EntityFrameworkCore.Generators
-        - "@swimmesberger/elarion-jsonrpc-client-generator"
+        - "@swimmesberger/elarion-client-generator"
         - Not sure
     validations:
       required: true

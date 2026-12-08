@@ -43,7 +43,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 
 ### Modules, handlers, and transports
 
-- A handler is the framework's use-case boundary. JSON-RPC, MCP, and HTTP are parallel optional projections
+- A handler is the framework's use-case boundary. The operation wire, MCP, and HTTP are parallel optional projections
   of one handler definition; HTTP is explicit because routing and binding are transport-specific. Keep
   handler behavior transport-neutral.
 - The composition entry (`builder.AddElarion(…)`, `app.UseElarion()`, `app.MapElarion()`, ADR-0152) and the generated
@@ -53,7 +53,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   own handlers, services, validators, jobs, consumers, actors, and client-event topics by namespace. Do not
   add flat, ungated handler maps or manually duplicate generated default registrations.
 - Core modules map unconditionally; feature modules are enabled through configuration and must disappear
-  consistently from registration, validation, HTTP, JSON-RPC, and MCP when disabled. A host still declares a
+  consistently from registration, validation, HTTP, the operation wire, and MCP when disabled. A host still declares a
   core module even if it has no feature modules.
 - In-process request/reply is always typed: inject `IHandler<TRequest, Result<TResponse>>`, use
   `IHandlerSender`, `HandlerInvoker`, or a typed generated module API. The named `HandlerDispatcher` is a
@@ -69,7 +69,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   `X-Content-Type-Options: nosniff`. Consult the file and blob capability docs before changing envelope,
   ownership, lifecycle, or resumable-upload behavior.
 - The schema/client chain is `[Handler]` → `rpc-schema.json` → generated TypeScript. Do not hand-write a
-  parallel JSON-RPC fetch client or a second transport registry.
+  parallel fetch client for the operation wire or a second transport registry.
 
 ### Serialization and AOT
 

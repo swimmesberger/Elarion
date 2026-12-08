@@ -86,7 +86,7 @@ Install the generator and TanStack Query (plus Zod, which the generated schemas 
 
 ```bash
 npm install @tanstack/react-query zod
-npm install -D @swimmesberger/elarion-jsonrpc-client-generator
+npm install -D @swimmesberger/elarion-client-generator
 ```
 
 Add a script so regenerating is one command, and run it against the schema the backend emits:
@@ -94,7 +94,7 @@ Add a script so regenerating is one command, and run it against the schema the b
 ```json title="web/package.json"
 {
   "scripts": {
-    "gen:rpc": "elarion-jsonrpc-client-generator --schema ../rpc-schema.json --out src/generated"
+    "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated"
   }
 }
 ```

@@ -13,7 +13,7 @@ import {generateSessionClientSource} from './session-client-source.js'
 import {generateStartAdapterSource} from './start-adapter-source.js'
 import type {GeneratedRpcClientFiles, GenerateRpcClientOptions, JsonSchema, RpcSchema} from './schema.js'
 
-const DEFAULT_GENERATED_BY = 'elarion-jsonrpc-client-generator'
+const DEFAULT_GENERATED_BY = 'elarion-client-generator'
 const DEFAULT_SOURCE_LABEL = 'rpc-schema.json'
 const DEFAULT_TYPES_FILE = 'rpc-types.ts'
 const DEFAULT_SCHEMAS_FILE = 'rpc-schemas.ts'

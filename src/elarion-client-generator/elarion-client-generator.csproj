@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.Build.NoTargets/3.7.134">
 
   <!--
-    Wrapper for the @swimmesberger/elarion-jsonrpc-client-generator npm/TypeScript package. It surfaces the
+    Wrapper for the @swimmesberger/elarion-client-generator npm/TypeScript package. It surfaces the
     package in the .NET solution (IDE visibility, grouping) but produces no .NET assembly and is not packed.
     The TypeScript build/test is driven by npm (see package.json), not by `dotnet build`.
   -->
@@ -30,7 +30,7 @@
   <!-- Install dependencies once (clean, lockfile-based) when opted in and node_modules is absent. -->
   <Target Name="RestoreJsClient"
           Condition="'$(BuildJsClient)' == 'true' and !Exists('$(MSBuildProjectDirectory)/node_modules')">
-    <Message Importance="high" Text="elarion-jsonrpc-client-generator: npm ci"/>
+    <Message Importance="high" Text="elarion-client-generator: npm ci"/>
     <Exec Command="npm ci" WorkingDirectory="$(MSBuildProjectDirectory)"/>
   </Target>
 
@@ -41,7 +41,7 @@
           AfterTargets="Build"
           Inputs="@(None)"
           Outputs="$(MSBuildProjectDirectory)/dist/generate.js">
-    <Message Importance="high" Text="elarion-jsonrpc-client-generator: npm run build"/>
+    <Message Importance="high" Text="elarion-client-generator: npm run build"/>
     <Exec Command="npm run build" WorkingDirectory="$(MSBuildProjectDirectory)"/>
   </Target>
 

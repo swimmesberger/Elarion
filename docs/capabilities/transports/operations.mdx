@@ -82,10 +82,10 @@ registered separately per transport.
    [`IElarionJsonSerialization`](/docs/capabilities/serialization) options, the serializer the whole app uses.
 4. `app.MapElarion()` maps the operations at `/rpc`, or `app.MapElarionOperations(prefix)` maps them where the host
    wants them (see [Mapping the operations](#mapping-the-operations)).
-5. The [build-time package](/docs/capabilities/transports/schema-generation) (or `JsonRpcSchemaExporter`) exports
+5. The [build-time package](/docs/capabilities/transports/schema-generation) (or `OperationSchemaExporter`) exports
    `rpc-schema.json` from the registered dispatcher, with the prefix the host mapped the operations at and the request
    DTOs' DataAnnotations constraints as JSON Schema keywords (see [Validation](/docs/concepts/validation)).
-6. [`elarion-jsonrpc-client-generator`](/docs/capabilities/transports/typescript-client) converts that schema into
+6. [`elarion-client-generator`](/docs/capabilities/transports/typescript-client) converts that schema into
    TypeScript types, constraint-aware Zod schemas, and a typed fetch client that pre-validates request params.
 7. The frontend uses the generated client directly or wraps it in framework-specific helpers.
 
@@ -93,10 +93,11 @@ Each stage has a single owner:
 
 - `Elarion.Abstractions` owns the transport-neutral `HandlerDispatcher` bus.
 - `Elarion.AspNetCore` owns the operation wire and ASP.NET Core transport behavior.
-- `Elarion.JsonRpc` owns the schema export (and MCP's JSON-RPC format, see
-  [What remains of JSON-RPC](#what-remains-of-json-rpc)).
+- `Elarion.Schema` owns the schema export (`OperationSchemaExporter`).
+- `Elarion.JsonRpc` owns MCP's JSON-RPC format (see [What remains of JSON-RPC](#what-remains-of-json-rpc)); the
+  operation wire does not use it.
 - `Elarion.AspNetCore.SchemaGeneration` owns build-time schema export.
-- `elarion-jsonrpc-client-generator` owns schema-to-TypeScript generation.
+- `elarion-client-generator` owns schema-to-TypeScript generation.
 - Applications own server-function, auth and cache adapters around the generated client.
 
 ## Marking a handler
@@ -348,9 +349,6 @@ connection. `Elarion.JsonRpc` stays for two things:
 - **A custom transport.** `JsonRpcDispatcher` dispatches a JSON-RPC 2.0 message over the same bus without binding a
   wire; a host that wants JSON-RPC over a socket, or over HTTP, maps it itself (see
   [Custom transports](/docs/capabilities/transports/custom-transports)).
-
-The names `Elarion.JsonRpc`, `JsonRpcSchemaExporter`, `@swimmesberger/elarion-jsonrpc-client-generator` and the
-`ElarionJsonRpc*` MSBuild properties keep their historical names.
 
 ## In this section
 

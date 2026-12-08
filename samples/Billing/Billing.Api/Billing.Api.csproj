@@ -6,7 +6,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.JsonRpc\Elarion.JsonRpc.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.Mcp\Elarion.AspNetCore.Mcp.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.OpenApi\Elarion.AspNetCore.OpenApi.csproj"/>

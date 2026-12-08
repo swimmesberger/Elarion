@@ -153,8 +153,8 @@ differ only in surface:
 
 | Concern | `rpc-schema.json` (`Elarion.AspNetCore.SchemaGeneration`) | OpenAPI (`Microsoft.Extensions.ApiDescription.Server`) |
 | --- | --- | --- |
-| Enable | `ElarionJsonRpcGenerateSchema=true` | `OpenApiGenerateDocuments=true` |
-| Output directory | `ElarionJsonRpcSchemaOutputDirectory` (default `obj/`) | `OpenApiDocumentsDirectory` (default project dir) |
+| Enable | `ElarionGenerateSchema=true` | `OpenApiGenerateDocuments=true` |
+| Output directory | `ElarionSchemaOutputDirectory` (default `obj/`) | `OpenApiDocumentsDirectory` (default project dir) |
 | File name | `rpc-schema.json` | `{ProjectName}.json` |
 | Mechanism | inert host launch + document cache | inert host launch + document cache |
 

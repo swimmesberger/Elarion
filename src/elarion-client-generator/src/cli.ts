@@ -118,7 +118,7 @@ function parseArgs(argv: string[]): CliOptions {
 }
 
 function printHelp() {
-  console.log(`Usage: elarion-jsonrpc-client-generator [options]
+  console.log(`Usage: elarion-client-generator [options]
 
 Options:
   --schema <path>       Path to rpc-schema.json (default: rpc-schema.json)
@@ -155,8 +155,8 @@ function generateOnce(options: CliOptions): boolean {
     const code = (error as NodeJS.ErrnoException).code
     console.error(
       code === 'ENOENT'
-        ? `[jsonrpc-client-generator] Schema not found at ${schemaPath}`
-        : `[jsonrpc-client-generator] Cannot read ${schemaPath}: ${errorMessage(error)}`
+        ? `[elarion-client-generator] Schema not found at ${schemaPath}`
+        : `[elarion-client-generator] Cannot read ${schemaPath}: ${errorMessage(error)}`
     )
     return false
   }
@@ -165,7 +165,7 @@ function generateOnce(options: CliOptions): boolean {
   try {
     schema = JSON.parse(raw) as RpcSchema
   } catch (error) {
-    console.error(`[jsonrpc-client-generator] Invalid JSON in ${schemaPath}: ${errorMessage(error)}`)
+    console.error(`[elarion-client-generator] Invalid JSON in ${schemaPath}: ${errorMessage(error)}`)
     return false
   }
 
@@ -202,7 +202,7 @@ function generateOnce(options: CliOptions): boolean {
 
   const extraNote = extraNotes.length > 0 ? ` (+ ${extraNotes.join(', ')})` : ''
   console.log(
-    `[jsonrpc-client-generator] Generated ${generated.methodCount} RPC method types and schemas${extraNote} -> ${outDir}`
+    `[elarion-client-generator] Generated ${generated.methodCount} RPC method types and schemas${extraNote} -> ${outDir}`
   )
   return true
 }
@@ -223,7 +223,7 @@ function main() {
   }
 
   const schemaPath = resolve(process.cwd(), options.schemaPath)
-  console.log(`[jsonrpc-client-generator] Watching ${schemaPath} for changes (Ctrl+C to stop)…`)
+  console.log(`[elarion-client-generator] Watching ${schemaPath} for changes (Ctrl+C to stop)…`)
   watchFile(schemaPath, {interval: WATCH_INTERVAL_MS}, (curr, prev) => {
     // mtimeMs === 0 means the file does not currently exist (not yet written, or just deleted); wait for the
     // next write rather than regenerating from a stale/absent file.

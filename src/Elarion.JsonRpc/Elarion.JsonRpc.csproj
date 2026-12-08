@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Transport-neutral JSON-RPC dispatcher, envelopes, result types, schema export, telemetry, and source-generation triggers for Elarion.</Description>
+    <Description>JSON-RPC 2.0 for Elarion: the format MCP speaks, and a transport-neutral JsonRpcDispatcher a custom transport may reuse, with its envelopes, error codes and telemetry. The operation wire is not JSON-RPC; its schema export lives in Elarion.Schema.</Description>
     <PackageTags>elarion;json-rpc;schema;dotnet</PackageTags>
     <!-- Enables the trim + Native AOT analyzers. The runtime dispatch/serialization paths are AOT-clean (they
          resolve JsonTypeInfo through the configured source-gen resolver); the build-time JSON Schema export is
@@ -13,6 +13,8 @@
     <!-- Abstractions: the JSON-RPC/MCP adapters serve the shared HandlerDispatcher bus, map Result/AppError to the
          wire (AppErrorMapper), and use the dispatch-scope rail. -->
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- Schema: MCP builds its tool input schemas with the schema exporter's JSON Schema builder. -->
+    <ProjectReference Include="..\Elarion.Schema\Elarion.Schema.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

@@ -238,10 +238,10 @@ assembly declares, without scanning its symbols.
 _Avoid_: registry, catalog (which names a runtime list), index
 
 **Schema**:
-`rpc-schema.json`, exported from the handlers; the single input of the generated TypeScript client. It names the
-operation wire's prefix and each operation's module, and can be exported for one module, whose client it then is
-(ADR-0162).
-_Avoid_: OpenAPI document (a different artefact), contract file, IDL
+`rpc-schema.json`, exported from the handlers by `OperationSchemaExporter` (`Elarion.Schema`); the single input of the
+generated TypeScript client, which `@swimmesberger/elarion-client-generator` writes. It names the operation wire's
+prefix and each operation's module, and can be exported for one module, whose client it then is (ADR-0162, ADR-0169).
+_Avoid_: OpenAPI document (a different artefact), contract file, IDL, JSON-RPC schema
 
 **Module JSON context**:
 A `JsonSerializerContext` that belongs to a module by the membership rule (under its namespace, or in one of its

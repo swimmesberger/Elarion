@@ -5,8 +5,8 @@ description: Export rpc-schema.json automatically during dotnet build with the E
 
 `rpc-schema.json` is the contract of the [operation wire](/docs/capabilities/transports/operations) that drives the
 [TypeScript client](/docs/capabilities/transports/typescript-client). You can export it in code with
-`JsonRpcSchemaExporter`, or — more conveniently — have it written automatically during `dotnet build`. The names
-`JsonRpcSchemaExporter` and `ElarionJsonRpc*` are historical; the schema's `title` is `Elarion operation schema`.
+`OperationSchemaExporter` (in `Elarion.Schema`), or — more conveniently — have it written automatically during
+`dotnet build`. The schema's `title` is `Elarion operation schema`.
 
 At the top, the schema says where the operations are and, for a schema of one module, which module it holds:
 
@@ -23,7 +23,7 @@ At the top, the schema says where the operations are and, for a schema of one mo
 
 - `prefix` is the path the host mapped the operations at (`MapElarionOperations`, or `/rpc` through `MapElarion()`).
   The generated client takes it as its default URL (`rpcPrefix`); its `url` option overrides it. Exported in code
-  without `JsonRpcSchemaExportOptions.Prefix`, the member is omitted and the client assumes `/rpc`.
+  without `OperationSchemaExportOptions.Prefix`, the member is omitted and the client assumes `/rpc`.
 - `module` on a method names the [module](/docs/concepts/modules) that declares the operation; a handler under no
   module has none.
 - `module` at the top is written only for a [schema of one module](#one-modules-schema).
@@ -177,8 +177,8 @@ Add the schema generation package as private build tooling in the host project:
 </ItemGroup>
 
 <PropertyGroup>
-  <ElarionJsonRpcGenerateSchema>true</ElarionJsonRpcGenerateSchema>
-  <ElarionJsonRpcSchemaOutputPath>$(MSBuildProjectDirectory)/../../rpc-schema.json</ElarionJsonRpcSchemaOutputPath>
+  <ElarionGenerateSchema>true</ElarionGenerateSchema>
+  <ElarionSchemaOutputPath>$(MSBuildProjectDirectory)/../../rpc-schema.json</ElarionSchemaOutputPath>
 </PropertyGroup>
 ```
 
@@ -191,7 +191,7 @@ endpoints, and writes the schema with the application's canonical serializer opt
 **Application code between `builder.Build()` and `app.Run()` runs** during generation, because the mapping calls
 that decide the prefix live there. Work that needs infrastructure (a database, a broker, a remote API) belongs in a
 hosted service, which the export does not start, or behind
-[`JsonRpcSchemaGeneration.IsRunning`](#guarding-startup-work).
+[`OperationSchemaGeneration.IsRunning`](#guarding-startup-work).
 
 ## One module's schema
 
@@ -200,32 +200,32 @@ exposed feature flags, its permissions, the roles its handlers require, its cons
 ([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
 The client-event topics carry no module and are exported whole. The name is the module's name as declared
 (`Invoicing`), compared exactly. A module with no operation on the wire is refused, so a typo does not write an empty
-client. Pass the option through `ElarionJsonRpcSchemaGenerationOptions`:
+client. Pass the option through `ElarionSchemaGenerationOptions`:
 
 ```xml
 <PropertyGroup>
-  <ElarionJsonRpcGenerateSchema>true</ElarionJsonRpcGenerateSchema>
-  <ElarionJsonRpcSchemaOutputPath>$(MSBuildProjectDirectory)/../web/invoicing-schema.json</ElarionJsonRpcSchemaOutputPath>
-  <ElarionJsonRpcSchemaGenerationOptions>--module Invoicing</ElarionJsonRpcSchemaGenerationOptions>
+  <ElarionGenerateSchema>true</ElarionGenerateSchema>
+  <ElarionSchemaOutputPath>$(MSBuildProjectDirectory)/../web/invoicing-schema.json</ElarionSchemaOutputPath>
+  <ElarionSchemaGenerationOptions>--module Invoicing</ElarionSchemaGenerationOptions>
 </PropertyGroup>
 ```
 
 The [generated client](/docs/capabilities/transports/typescript-client) of that schema is the module's own client and
 exports `rpcModule`. A packaged module's reference host uses it to ship the client its UI package calls. In code, set
-`JsonRpcSchemaExportOptions.Module`.
+`OperationSchemaExportOptions.Module`.
 
 ## Properties
 
 | Property | Default | Purpose |
 | --- | --- | --- |
-| `ElarionJsonRpcGenerateSchema` | `false` | Enables the package targets. |
-| `ElarionJsonRpcGenerateSchemaOnBuild` | same as `ElarionJsonRpcGenerateSchema` | Controls automatic generation during `dotnet build`. |
-| `ElarionJsonRpcSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact schema file path. |
-| `ElarionJsonRpcSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Used with `ElarionJsonRpcSchemaFileName` when no explicit path is set. |
-| `ElarionJsonRpcSchemaFileName` | `rpc-schema.json` | File name used with the output directory. |
-| `ElarionJsonRpcSchemaEnvironment` | `Development` | Value for `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` while loading the app. |
-| `ElarionJsonRpcSchemaApplicationArguments` | empty | Arguments passed to the app entry point after `--`. |
-| `ElarionJsonRpcSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` ([one module's schema](#one-modules-schema)). |
+| `ElarionGenerateSchema` | `false` | Enables the package targets. |
+| `ElarionGenerateSchemaOnBuild` | same as `ElarionGenerateSchema` | Controls automatic generation during `dotnet build`. |
+| `ElarionSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact schema file path. |
+| `ElarionSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Used with `ElarionSchemaFileName` when no explicit path is set. |
+| `ElarionSchemaFileName` | `rpc-schema.json` | File name used with the output directory. |
+| `ElarionSchemaEnvironment` | `Development` | Value for `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` while loading the app. |
+| `ElarionSchemaApplicationArguments` | empty | Arguments passed to the app entry point after `--`. |
+| `ElarionSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` ([one module's schema](#one-modules-schema)). |
 
 ## Manual generation
 
@@ -233,8 +233,8 @@ The same target can be invoked directly:
 
 ```bash
 dotnet msbuild src/MyApp.Api/MyApp.Api.csproj \
-  -t:GenerateElarionJsonRpcSchema \
-  -p:ElarionJsonRpcGenerateSchema=true
+  -t:GenerateElarionSchema \
+  -p:ElarionGenerateSchema=true
 ```
 
 ## Guarding startup work
@@ -246,13 +246,13 @@ Because the application runs during the build until its host starts, the code be
 builder.Services.AddHostedService<DatabaseSchemaCreation>();   // runs when the host really starts
 ```
 
-Where that does not fit, guard it. `JsonRpcSchemaGeneration.IsRunning` checks the Elarion marker environment variable
+Where that does not fit, guard it. `OperationSchemaGeneration.IsRunning` checks the Elarion marker environment variable
 and the schema generation tool's entry assembly name:
 
 ```csharp
 var app = builder.Build();
 
-if (!JsonRpcSchemaGeneration.IsRunning) {
+if (!OperationSchemaGeneration.IsRunning) {
     await app.Services.GetRequiredService<IStartupTask>().RunAsync();
 }
 ```

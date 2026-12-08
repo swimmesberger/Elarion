@@ -16,7 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
-    <ProjectReference Include="..\Elarion.JsonRpc\Elarion.JsonRpc.csproj"/>
+    <ProjectReference Include="..\Elarion.Schema\Elarion.Schema.csproj"/>
   </ItemGroup>
 
 </Project>

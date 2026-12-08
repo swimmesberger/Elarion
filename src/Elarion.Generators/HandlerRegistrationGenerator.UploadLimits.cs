@@ -46,7 +46,7 @@ public sealed partial class HandlerRegistrationGenerator {
         "Handler declares more than one sort map",
         "Handler '{0}' declares {1} static SortMap fields (SortMap or SqlSortMap), so the schema cannot tell which one its "
         + "sort parameter uses and exports no sort keys for it; keep one sort map per handler",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 

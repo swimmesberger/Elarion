@@ -23,7 +23,7 @@
     <RepositoryUrl>https://github.com/swimmesberger/Elarion.git</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>icon.png</PackageIcon>
-    <PackageTags>elarion;json-rpc;mcp;source-generator;roslyn;dotnet;aspnetcore;clean-architecture;cqrs;ai-agents</PackageTags>
+    <PackageTags>elarion;rpc;mcp;source-generator;roslyn;dotnet;aspnetcore;clean-architecture;cqrs;ai-agents</PackageTags>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>

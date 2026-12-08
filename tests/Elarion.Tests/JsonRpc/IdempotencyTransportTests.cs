@@ -9,6 +9,7 @@ using Elarion.Idempotency;
 using Elarion.JsonRpc;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.JsonRpc;
 
@@ -48,7 +49,7 @@ public sealed class IdempotencyTransportTests {
             .Map<ProbeCommand, ProbeResponse>("things.get")
             .Freeze();
 
-        var schema = JsonNode.Parse(JsonRpcSchemaExporter.Generate(dispatcher, Options))!;
+        var schema = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, Options))!;
 #pragma warning restore IL2026, IL3050
 
         var methods = schema["methods"]!.AsObject();

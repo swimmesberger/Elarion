@@ -23,7 +23,7 @@ internal static class RpcMethodEmission {
         "Handler is not in any module",
         "Handler '{0}' is annotated with [Handler] but its namespace is not under any [AppModule]; it will be "
         + "registered unconditionally (not gated by a module feature flag)",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
@@ -32,7 +32,7 @@ internal static class RpcMethodEmission {
         "Handler has no resolvable request/response shape",
         "Handler '{0}' is annotated with [Handler] but does not implement IHandler<TRequest, TResponse> with a "
         + "Result<T> response; no operation will be generated",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
@@ -41,7 +41,7 @@ internal static class RpcMethodEmission {
         "Duplicate operation name",
         "Operation name '{0}' is produced by more than one handler; operation names must be unique across the bus — "
         + "give one an explicit [Handler(\"...\")] name (inferred names can collide)",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
@@ -59,7 +59,7 @@ internal static class RpcMethodEmission {
         "A written resource is read by no query",
         "Operation '{0}' declares [Writes(\"{1}\")], but no query of the application reads '{1}', so the declaration "
         + "invalidates nothing — check the spelling, or declare [Reads(\"{1}\")] on the queries that show it",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
@@ -68,17 +68,17 @@ internal static class RpcMethodEmission {
         "[Reads] or [Writes] does not match the request kind",
         "Handler '{0}' declares [{1}] but its request is {2}; a query declares what it reads ([Reads]) and any other "
         + "operation what it writes ([Writes]), so this declaration is ignored",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
     public static readonly DiagnosticDescriptor StreamedFileOnJsonTransport = new(
         "ELRPC005",
         "A streamed file cannot be carried by a [Handler] transport",
-        "Handler '{0}' responds with ElarionStreamedFile, which only HTTP can carry; JSON-RPC, MCP and connections need a "
+        "Handler '{0}' responds with ElarionStreamedFile, which only an [HttpEndpoint] can carry; the operation wire, MCP and connections need a "
         + "payload that serializes. Remove [Handler] and map it with [HttpEndpoint] alone, or respond with ElarionFile "
         + "(small files) or a pending blob the client downloads (large files).",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 

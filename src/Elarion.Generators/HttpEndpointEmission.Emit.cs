@@ -191,7 +191,7 @@ internal static partial class HttpEndpointEmission {
             AppendBodyBinding(sb, entry, indent, index);
 
         // The endpoint's outermost catch: it wraps handler resolution and every decorator, so an unexpected
-        // exception gets the configured UnexpectedErrorOptions answer like the JSON-RPC and MCP transports.
+        // exception gets the configured UnexpectedErrorOptions answer like the operation wire and MCP.
         sb.AppendLine($"{indent}global::Microsoft.AspNetCore.Http.IResult __result;");
         sb.AppendLine($"{indent}try {{");
         sb.AppendLine(

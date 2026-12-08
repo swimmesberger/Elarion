@@ -17,7 +17,7 @@ definitions or duplicated schemas.
 
 [![CI](https://github.com/swimmesberger/Elarion/actions/workflows/ci.yml/badge.svg)](https://github.com/swimmesberger/Elarion/actions/workflows/ci.yml)
 [![NuGet](https://img.shields.io/nuget/v/Elarion.svg?logo=nuget&label=NuGet)](https://www.nuget.org/packages/Elarion)
-[![npm](https://img.shields.io/npm/v/%40swimmesberger%2Felarion-jsonrpc-client-generator.svg?logo=npm&label=npm)](https://www.npmjs.com/package/@swimmesberger/elarion-jsonrpc-client-generator)
+[![npm](https://img.shields.io/npm/v/%40swimmesberger%2Felarion-client-generator.svg?logo=npm&label=npm)](https://www.npmjs.com/package/@swimmesberger/elarion-client-generator)
 [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/swimmesberger/Elarion/blob/main/LICENSE)
 
@@ -145,7 +145,7 @@ public package, grouped by capability, with the reason to add each one.
 | Runtime settings            | `Elarion.Settings`                                 | Database persistence on PostgreSQL or SQLite, configuration reload, and PostgreSQL cross-node notifications         |
 | Testing                     | `Elarion.Testing`                                  | The concurrent test call: a command sent many times at once, every result returned in order                         |
 | SQL test fixture            | `Elarion.Testing.Sql`, `.PostgreSql`               | A migrated database per test worker, the host started on it, a rolled-back scope or a reset per test                 |
-| Frontend tooling            | `@swimmesberger/elarion-jsonrpc-client-generator`  | Typed frontend contributions and framework bindings; `@swimmesberger/elarion-pwa` to install as an app, `@swimmesberger/elarion-webpush` for browser push |
+| Frontend tooling            | `@swimmesberger/elarion-client-generator`  | Typed frontend contributions and framework bindings; `@swimmesberger/elarion-pwa` to install as an app, `@swimmesberger/elarion-webpush` for browser push |
 
 Package names follow capability boundaries: neutral contracts and runtimes do not pull provider or host
 dependencies; `.PostgreSql`, `.EntityFrameworkCore`, `.AspNetCore`, and other suffixes make those choices

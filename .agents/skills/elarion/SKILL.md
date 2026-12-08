@@ -550,7 +550,7 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   serialization is off by default — a "type not supported" JSON error means a type outside every module's contracts
   that needs a `[JsonSerializable]` context entry, not a reason to enable reflection.
 - **Frontend calls the generated client.** `rpc-schema.json` (exported at build) →
-  `@swimmesberger/elarion-jsonrpc-client-generator` → typed client with Zod validation. Don't
+  `@swimmesberger/elarion-client-generator` → typed client with Zod validation. Don't
   hand-write fetch wrappers for operations.
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`HandlerTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served

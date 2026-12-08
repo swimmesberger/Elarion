@@ -25,7 +25,7 @@ public static class StreamEndpointRouteBuilderExtensions {
     // Mirrors ClientEventControlEvents.KeepAlive + the client-events endpoint's interval
     // (Elarion.ClientEvents.AspNetCore/ClientEventEndpointsExtensions) — one keep-alive wire contract
     // across both SSE surfaces. Deliberately duplicated: the packages share no home below ASP.NET
-    // (referencing Elarion.AspNetCore would drag Elarion.JsonRpc into the client-events transport).
+    // (referencing Elarion.AspNetCore would drag the operation wire into the client-events transport).
     // Change one → change the other.
     private const string KeepAliveEventType = "elarion.keepAlive";
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);

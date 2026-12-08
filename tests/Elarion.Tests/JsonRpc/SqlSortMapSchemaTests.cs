@@ -9,6 +9,7 @@ using Elarion.Paging;
 using Elarion.Sql;
 using Elarion.Tests.SqlMapping;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.JsonRpc;
 
@@ -49,11 +50,11 @@ public sealed class SqlSortMapSchemaTests {
             .MapDelegate<ListOrdersQuery, OrderRow>(
                 "orders.list", (_, _, _) => ValueTask.FromResult<Result<OrderRow>>(new OrderRow("acme")))
             .Freeze();
-        var exportOptions = new JsonRpcSchemaExportOptions {
+        var exportOptions = new OperationSchemaExportOptions {
             HandlerTypes = new Dictionary<Type, Type> { [typeof(ListOrdersQuery)] = typeof(ListOrders) }
         };
 
-        var method = JsonNode.Parse(JsonRpcSchemaExporter.Generate(dispatcher, Options, exportOptions))!["methods"]!["orders.list"]!;
+        var method = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, Options, exportOptions))!["methods"]!["orders.list"]!;
 
         JsonNode.DeepEquals(
                 method["sortKeys"],

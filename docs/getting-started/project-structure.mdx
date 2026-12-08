@@ -14,7 +14,7 @@ MyApp.sln
 │  ├─ MyApp.Domain/            # entities (plain classes) + value objects + enums — no marker, no Elarion ref
 │  ├─ MyApp.Application/       # modules (behavior); Persistence (config + DbContext + migrations); [GenerateDbSets]  ← Elarion, Elarion.EntityFrameworkCore
 │  ├─ MyApp.Infrastructure/    # intent-only mechanism adapters: mail, blob storage, external services
-│  └─ MyApp.Api/               # ASP.NET Core host (UseNpgsql + connection)  ← Elarion, Elarion.JsonRpc, Elarion.AspNetCore
+│  └─ MyApp.Api/               # ASP.NET Core host (UseNpgsql + connection)  ← Elarion, Elarion.AspNetCore
 └─ tests/
 ```
 

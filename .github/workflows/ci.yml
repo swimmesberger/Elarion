@@ -172,7 +172,7 @@ jobs:
       fail-fast: false
       matrix:
         package:
-          - src/elarion-jsonrpc-client-generator
+          - src/elarion-client-generator
           - src/elarion-contributions
           - src/elarion-pwa
           - src/elarion-webpush

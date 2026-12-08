@@ -74,19 +74,19 @@
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module
  ELAPI004   | Elarion.Modules                    | Error    | Duplicate module API method
- ELRPC001   | Elarion.JsonRpc                    | Warning  | RPC method handler is not in any module
- ELRPC002   | Elarion.JsonRpc                    | Warning  | RPC handler has no resolvable request/response shape
- ELRPC003   | Elarion.JsonRpc                    | Warning  | Duplicate operation name across the handler bus
- ELRPC004   | Elarion.JsonRpc                    | Error    | Response member is omitted from the wire contract
- ELRPC005   | Elarion.JsonRpc                    | Error    | A streamed file cannot be carried by a [Handler] transport
- ELRPC006   | Elarion.JsonRpc                    | Error    | Invalid request preset
- ELRPC007   | Elarion.JsonRpc                    | Error    | Duplicate request preset name
- ELRPC008   | Elarion.JsonRpc                    | Error    | Request preset of a handler that is not on JSON-RPC
- ELRPC009   | Elarion.JsonRpc                    | Error    | Invalid client constants class
- ELRPC010   | Elarion.JsonRpc                    | Error    | Client constant cannot be exported
- ELRPC011   | Elarion.JsonRpc                    | Error    | Duplicate client constant name
- ELRPC012   | Elarion.JsonRpc                    | Warning  | Handler declares more than one sort map
- ELRPC013   | Elarion.JsonRpc                    | Error    | Invalid timeout client tag
+ ELRPC001   | Elarion.Operations                 | Warning  | RPC method handler is not in any module
+ ELRPC002   | Elarion.Operations                 | Warning  | RPC handler has no resolvable request/response shape
+ ELRPC003   | Elarion.Operations                 | Warning  | Duplicate operation name across the handler bus
+ ELRPC004   | Elarion.Operations                 | Error    | Response member is omitted from the wire contract
+ ELRPC005   | Elarion.Operations                 | Error    | A streamed file cannot be carried by a [Handler] transport
+ ELRPC006   | Elarion.Operations                 | Error    | Invalid request preset
+ ELRPC007   | Elarion.Operations                 | Error    | Duplicate request preset name
+ ELRPC008   | Elarion.Operations                 | Error    | Request preset of a handler that is not on the operation wire
+ ELRPC009   | Elarion.Operations                 | Error    | Invalid client constants class
+ ELRPC010   | Elarion.Operations                 | Error    | Client constant cannot be exported
+ ELRPC011   | Elarion.Operations                 | Error    | Duplicate client constant name
+ ELRPC012   | Elarion.Operations                 | Warning  | Handler declares more than one sort map
+ ELRPC013   | Elarion.Operations                 | Error    | Invalid timeout client tag
  ELERR001   | Elarion.Errors                     | Error    | Invalid error code
  ELERR002   | Elarion.Errors                     | Error    | Conflicting error declaration
  ELERR003   | Elarion.Errors                     | Error    | Decision options are not an enum
@@ -161,9 +161,9 @@
  ELSDEF006  | Elarion.Abstractions.Settings      | Error    | Pinnable setting must allow the global scope
  ELSDEF007  | Elarion.Abstractions.Settings      | Error    | Invalid setting default
  ELSDEF008  | Elarion.Abstractions.Settings      | Error    | Invalid fallback configuration key
- ELRPC014   | Elarion.JsonRpc                    | Warning  | A written resource is read by no query
- ELRPC015   | Elarion.JsonRpc                    | Warning  | [Reads] or [Writes] does not match the request kind
- ELRPC016   | Elarion.JsonRpc                    | Error    | Handler request or response type is in no JSON context
+ ELRPC014   | Elarion.Operations                 | Warning  | A written resource is read by no query
+ ELRPC015   | Elarion.Operations                 | Warning  | [Reads] or [Writes] does not match the request kind
+ ELRPC016   | Elarion.Operations                 | Error    | Handler request or response type is in no JSON context
  ELTX001    | Elarion.Generators                 | Error    | [Transaction] on a handler without a unit of work of its own
  ELTX002    | Elarion.Generators                 | Error    | [Transaction] lock timeout cannot be read
  ELTX003    | Elarion.Generators                 | Warning  | [Transaction] lock timeout has no effect under idempotency

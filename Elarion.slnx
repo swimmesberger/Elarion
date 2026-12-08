@@ -81,6 +81,7 @@
     <Project Path="src/Elarion.Generators/Elarion.Generators.csproj"/>
     <Project Path="src/Elarion.Generators.CodeFixes/Elarion.Generators.CodeFixes.csproj"/>
     <Project Path="src/Elarion.JsonRpc/Elarion.JsonRpc.csproj"/>
+    <Project Path="src/Elarion.Schema/Elarion.Schema.csproj"/>
     <Project Path="src/Elarion.Validation/Elarion.Validation.csproj"/>
     <Project Path="src/Elarion.Templates/Elarion.Templates.csproj"/>
     <Project Path="src/Elarion.Testing/Elarion.Testing.csproj"/>
@@ -97,7 +98,7 @@
     <Project Path="src/Elarion.WebPush.Sql/Elarion.WebPush.Sql.csproj"/>
     <Project Path="src/Elarion/Elarion.csproj"/>
     <Project Path="src/elarion-contributions/elarion-contributions.csproj"/>
-    <Project Path="src/elarion-jsonrpc-client-generator/elarion-jsonrpc-client-generator.csproj"/>
+    <Project Path="src/elarion-client-generator/elarion-client-generator.csproj"/>
     <Project Path="src/elarion-pwa/elarion-pwa.csproj"/>
     <Project Path="src/elarion-ui/elarion-ui.csproj"/>
     <Project Path="src/elarion-ui-headless/elarion-ui-headless.csproj"/>

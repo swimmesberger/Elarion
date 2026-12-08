@@ -52,7 +52,7 @@ dotnet build Elarion.slnx --configuration Release
 dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release
 dotnet pack Elarion.slnx --configuration Release --no-build
 
-cd src/elarion-jsonrpc-client-generator
+cd src/elarion-client-generator
 npm ci && npm run build && npm test && npm pack --dry-run
 ```
 

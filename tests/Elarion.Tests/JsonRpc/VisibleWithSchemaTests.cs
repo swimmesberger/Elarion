@@ -5,6 +5,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.JsonRpc;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.JsonRpc;
 
@@ -39,7 +40,7 @@ public sealed class VisibleWithSchemaTests {
             (_, _, _) => ValueTask.FromResult(Result<Preview>.Success(new Preview([], null, null, null))));
         dispatcher.Freeze();
 
-        var schema = JsonNode.Parse(JsonRpcSchemaExporter.Generate(dispatcher, Options))!;
+        var schema = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, Options))!;
         var result = schema["methods"]!["banking.preview"]!["result"]!;
 
         // On a property, and on a positional record's constructor parameter.
@@ -56,7 +57,7 @@ public sealed class VisibleWithSchemaTests {
             (_, _, _) => ValueTask.FromResult(Result<Preview>.Success(new Preview([], null, null, null))));
         dispatcher.Freeze();
 
-        var schema = JsonNode.Parse(JsonRpcSchemaExporter.Generate(dispatcher, Options))!;
+        var schema = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, Options))!;
         var properties = schema["methods"]!["banking.preview"]!["result"]!["properties"]!;
 
         properties["balance"]!["x-elarion-visible-with"]!.AsArray().Select(static p => p!.GetValue<string>())

@@ -13,7 +13,7 @@ using System.Text.Json.Schema;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
-namespace Elarion.JsonRpc;
+namespace Elarion.Schema;
 
 /// <summary>Whether a schema describes data the server reads (a request) or writes (a response, event or error payload).</summary>
 internal enum SchemaDirection {
@@ -28,35 +28,15 @@ internal enum SchemaDirection {
 /// Generates the operation schema (<c>rpc-schema.json</c>): every operation of the operation wire with its request,
 /// response, declared errors and client metadata, the prefix the host maps the operations at, and the capability
 /// vocabulary. The generated TypeScript client is built from it. An export filtered to one module
-/// (<see cref="JsonRpcSchemaExportOptions.Module"/>) holds that module's operations and vocabulary only (ADR-0162).
+/// (<see cref="OperationSchemaExportOptions.Module"/>) holds that module's operations and vocabulary only (ADR-0162).
 /// </summary>
-public static class JsonRpcSchemaExporter {
+public static class OperationSchemaExporter {
     // JSON Schema export has no System.Text.Json source-gen equivalent — JsonSchemaExporter walks type metadata
     // reflectively — so this whole surface is build-time-only and inherently reflection/dynamic-code dependent.
     // The requirement is declared honestly here and flows to callers (the build-time schema tool, MCP tool-schema
     // registration) rather than being silently suppressed.
     internal const string SchemaReflectionMessage =
         "JSON Schema export reflects over the request/response types; it is a build-time operation and is not supported under trimming or Native AOT.";
-
-    /// <summary>
-    /// Generates a JSON schema string from the dispatcher's registered methods.
-    /// </summary>
-    /// <param name="dispatcher">A fully configured dispatcher with all methods registered.</param>
-    /// <param name="jsonOptions">Optional serializer options (used for type info resolution).</param>
-    /// <param name="exportOptions">
-    /// Optional capability vocabulary (modules/features, permissions, roles) emitted as the schema's
-    /// <c>capabilities</c> block; omitted entirely when absent so existing schemas stay byte-identical.
-    /// </param>
-    /// <returns>A formatted JSON string containing the schema document.</returns>
-    [RequiresUnreferencedCode(SchemaReflectionMessage)]
-    [RequiresDynamicCode(SchemaReflectionMessage)]
-    public static string Generate(
-        JsonRpcDispatcher dispatcher,
-        JsonSerializerOptions? jsonOptions = null,
-        JsonRpcSchemaExportOptions? exportOptions = null) {
-        ArgumentNullException.ThrowIfNull(dispatcher);
-        return Generate(dispatcher.Registry, jsonOptions, exportOptions);
-    }
 
     /// <summary>
     /// Generates the schema from the operations of the host's <see cref="HandlerDispatcher"/> that are on the operation
@@ -71,7 +51,7 @@ public static class JsonRpcSchemaExporter {
     public static string Generate(
         HandlerDispatcher registry,
         JsonSerializerOptions? jsonOptions = null,
-        JsonRpcSchemaExportOptions? exportOptions = null) {
+        OperationSchemaExportOptions? exportOptions = null) {
         ArgumentNullException.ThrowIfNull(registry);
         var options = CreateSchemaOptions(jsonOptions);
         var module = exportOptions?.Module;
@@ -182,7 +162,7 @@ public static class JsonRpcSchemaExporter {
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
     private static JsonObject? BuildConstantsNode(
-        JsonRpcSchemaExportOptions? exportOptions, JsonSerializerOptions valueOptions) {
+        OperationSchemaExportOptions? exportOptions, JsonSerializerOptions valueOptions) {
         if (exportOptions?.ClientConstants is not { Count: > 0 } sets) return null;
 
         var constants = new JsonObject();
@@ -592,7 +572,7 @@ public static class JsonRpcSchemaExporter {
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
     private static JsonObject? BuildEventsNode(
-        JsonRpcSchemaExportOptions? exportOptions, JsonSerializerOptions options) {
+        OperationSchemaExportOptions? exportOptions, JsonSerializerOptions options) {
         if (exportOptions?.ClientEventTopics is not { Topics.Count: > 0 } manifest) return null;
 
         var events = new JsonObject();
@@ -611,7 +591,7 @@ public static class JsonRpcSchemaExporter {
     /// or <see langword="null"/> when nothing was supplied, keeping vocabulary-free schemas byte-identical. All
     /// collections are emitted in a deterministic ordinal order.
     /// </summary>
-    private static JsonObject? BuildCapabilitiesNode(JsonRpcSchemaExportOptions? exportOptions) {
+    private static JsonObject? BuildCapabilitiesNode(OperationSchemaExportOptions? exportOptions) {
         if (exportOptions is null) return null;
 
         var capabilities = new JsonObject();
@@ -674,7 +654,7 @@ public static class JsonRpcSchemaExporter {
 
     // Whether a vocabulary entry of module <paramref name="module"/> belongs in the export: all of them, or only that
     // module's when the export is filtered to one (ADR-0162).
-    private static bool InModule(JsonRpcSchemaExportOptions? exportOptions, string module) {
+    private static bool InModule(OperationSchemaExportOptions? exportOptions, string module) {
         return exportOptions?.Module is not { } filter || string.Equals(filter, module, StringComparison.Ordinal);
     }
 
@@ -1040,7 +1020,7 @@ public static class JsonRpcSchemaExporter {
     /// <c>Microsoft.AspNetCore.OpenApi</c>'s attribute→keyword mapping (plus
     /// <see cref="EmailAddressAttribute"/> → <c>format: "email"</c>,
     /// <see cref="AllowedValuesAttribute"/> → <c>enum</c> and Elarion's <see cref="MaxDecimalPlacesAttribute"/> →
-    /// <c>multipleOf</c>) so the JSON-RPC schema, the MCP tool input
+    /// <c>multipleOf</c>) so the operation schema, the MCP tool input
     /// schemas, and the OpenAPI document agree on the same declared constraints (ADR-0027). Attributes apply in
     /// declaration order with last-wins on duplicate keywords, matching Microsoft. Reads the attributes
     /// reflectively — appropriate for this build-time exporter.

@@ -3,10 +3,10 @@ using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Modules;
 
-namespace Elarion.JsonRpc;
+namespace Elarion.Schema;
 
 /// <summary>
-/// Optional inputs for <see cref="JsonRpcSchemaExporter.Generate(Elarion.Abstractions.Dispatch.HandlerDispatcher, System.Text.Json.JsonSerializerOptions?, JsonRpcSchemaExportOptions?)"/> beyond the operations — the
+/// Optional inputs for <see cref="OperationSchemaExporter.Generate(Elarion.Abstractions.Dispatch.HandlerDispatcher, System.Text.Json.JsonSerializerOptions?, OperationSchemaExportOptions?)"/> beyond the operations — the
 /// application's <b>capability vocabulary</b> (module names, the client-exposed feature flags each declares, and the
 /// permission/role catalog), exported as the schema's <c>capabilities</c> block so client generators can emit
 /// typed constants instead of stringly-typed lookups. See <c>ADR-0032</c>.
@@ -18,7 +18,7 @@ namespace Elarion.JsonRpc;
 /// byte-identical to one generated without options. Only <b>enabled</b> modules contribute (the same gating the
 /// exported methods already follow), and the catalog aggregates only enabled modules by construction.
 /// </remarks>
-public sealed record JsonRpcSchemaExportOptions {
+public sealed record OperationSchemaExportOptions {
     /// <summary>The module map (<c>GetClientCapabilityManifest()</c>).</summary>
     public ClientCapabilityManifest? ClientCapabilities { get; init; }
 

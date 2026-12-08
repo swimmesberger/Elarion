@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Source generators for Elarion module, handler, decorator, and JSON-RPC conventions.</Description>
+    <Description>Source generators for Elarion module, handler, decorator, and operation wire conventions.</Description>
     <TargetFramework>netstandard2.0</TargetFramework>
     <IsRoslynComponent>true</IsRoslynComponent>
     <LangVersion>latest</LangVersion>

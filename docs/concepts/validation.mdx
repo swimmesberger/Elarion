@@ -317,7 +317,7 @@ same declaration:
 | Surface | How the constraint gets there |
 | --- | --- |
 | Runtime enforcement | The generated per-module resolver + the auto-attached `ValidationDecorator`. |
-| [Operation schema](/docs/capabilities/transports/schema-generation) & [MCP tools](/docs/capabilities/transports/mcp) | `JsonRpcSchemaExporter` injects the JSON Schema keywords and explicit messages (`x-elarion-error-messages`); MCP tool input schemas share the same builder. |
+| [Operation schema](/docs/capabilities/transports/schema-generation) & [MCP tools](/docs/capabilities/transports/mcp) | `OperationSchemaExporter` injects the JSON Schema keywords and explicit messages (`x-elarion-error-messages`); MCP tool input schemas share the same builder. |
 | [OpenAPI document](/docs/capabilities/transports/openapi) | `Microsoft.AspNetCore.OpenApi` maps DataAnnotations natively (reflection-off); `Elarion.AspNetCore.OpenApi` adds `format: "email"` parity. |
 | [Generated Zod client](/docs/capabilities/transports/typescript-client) | The Zod emitter maps the keywords (`.min()`, `.max()`, `.regex()`, `.gte()`, `.email()`, …) with their explicit messages, and the client pre-validates params before the wire. |
 

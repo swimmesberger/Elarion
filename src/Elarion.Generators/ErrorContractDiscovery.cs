@@ -75,7 +75,7 @@ internal static class ErrorContractDiscovery {
         "Response member '{0}' of handler '{1}' is non-nullable but is annotated [JsonIgnore(Condition = {2})]. "
         + "Non-nullable members are required on the wire, so the serializer must always write them. Make the "
         + "member nullable to declare it optional, or remove the ignore condition.",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 

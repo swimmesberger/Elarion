@@ -71,7 +71,7 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
         "'{0}' has the {1} type '{2}', which Elarion's generator does not describe ({4}) and no JSON context of module "
         + "'{3}' lists or reaches, so it has no JSON metadata and fails at run time; add "
         + "[JsonSerializable(typeof({2}))] to the module's context",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 

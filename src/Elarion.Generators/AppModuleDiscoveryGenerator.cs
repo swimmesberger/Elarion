@@ -19,9 +19,9 @@ namespace Elarion.Generators;
 /// <c>Add{Module}Handlers</c>, and <c>Get{Module}McpMetadata</c> — plus gated aggregate entry points
 /// (<c>MapElarionEndpoints</c>, <c>RegisterHandlers</c>, <c>GetMcpMetadata</c>). <c>RegisterHandlers</c> builds
 /// the single transport-neutral <c>HandlerDispatcher</c> (the named bus); each operation carries its
-/// <c>HandlerTransports</c> flags, so the JSON-RPC and MCP adapters each expose only the subset they serve. A
+/// <c>HandlerTransports</c> flags, so the operation wire and MCP each expose only the subset they serve. A
 /// handler chooses its surfaces via <c>[Handler(..., Transports = HandlerTransports.Rpc | HandlerTransports.Mcp)]</c>
-/// (both by default), so an operation can be JSON-RPC-only, MCP-only, or both. This makes a disabled module
+/// (both by default), so an operation can be on the operation wire only, on MCP only, or on both. This makes a disabled module
 /// disappear across every transport surface, and
 /// the per-module methods are emitted as extension methods, so they double as the customization hook (e.g.
 /// <c>app.MapGroup("/billing").RequireAuthorization(policy).MapBillingHttp()</c>).
@@ -1407,7 +1407,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             sb.AppendLine(
                 "        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, new global::Elarion.AspNetCore.ElarionEndpointMap(MapElarionEndpoints));");
 
-        // The modules that serve JSON-RPC, so a web host maps /rpc only when an operation is on it.
+        // The modules with an operation on the operation wire, so a web host maps /rpc only when an operation is on it.
         foreach (var module in composition.Modules)
             if (transport.RpcByModule.TryGetValue(module.ModuleName, out var methods)
                 && methods.FirstOrDefault(static m => m.OnRpc) is { } method)

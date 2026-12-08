@@ -39,8 +39,8 @@ dotnet build Elarion.slnx --configuration Release
 dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release
 dotnet pack Elarion.slnx --configuration Release --no-build
 
-# npm packages — run in both src/elarion-jsonrpc-client-generator and src/elarion-contributions
-cd src/elarion-jsonrpc-client-generator
+# npm packages — run in both src/elarion-client-generator and src/elarion-contributions
+cd src/elarion-client-generator
 npm ci
 npm run build
 npm test
@@ -82,8 +82,8 @@ database conventions, UI frameworks, and deployment quirks belong in consuming r
 - `Elarion.Abstractions` must not depend on runtime integration packages.
 - `Elarion` may depend on abstractions but should avoid ASP.NET Core, EF Core, and transport
   concerns.
-- `Elarion.JsonRpc` owns the operation schema export, and the JSON-RPC format MCP speaks (`JsonRpcDispatcher`,
-  its telemetry), without ASP.NET Core dependencies.
+- `Elarion.Schema` owns the schema export (`rpc-schema.json`), and `Elarion.JsonRpc` the JSON-RPC format MCP speaks
+  (`JsonRpcDispatcher`, its telemetry), both without ASP.NET Core dependencies.
 - `Elarion.AspNetCore` owns the operation wire, the HTTP transport, and ASP.NET Core-specific behavior.
 - EF Core packages own only EF-specific marker APIs and source generation.
 - Source generators emit deterministic, inspectable code and fail with diagnostics for unsupported
@@ -101,7 +101,7 @@ See [`docs/reference/packages.mdx`](docs/reference/packages.mdx) for the full pa
 
 ## TypeScript client generator
 
-The npm package lives in [`src/elarion-jsonrpc-client-generator`](src/elarion-jsonrpc-client-generator).
+The npm package lives in [`src/elarion-client-generator`](src/elarion-client-generator).
 
 - Keep generated output deterministic.
 - Keep the direct API ergonomic (`rpc.clients.get(params, options)`) and the generic transport
@@ -172,7 +172,7 @@ Requires the `NUGET_USER` repository variable (or secret) — the NuGet.org prof
 
 ### npm trusted publishing
 
-The npm trusted publisher for each npm package (`@swimmesberger/elarion-jsonrpc-client-generator`,
+The npm trusted publisher for each npm package (`@swimmesberger/elarion-client-generator`,
 `@swimmesberger/elarion-contributions`, `@swimmesberger/elarion-webpush`, `@swimmesberger/elarion-pwa`):
 
 | Field | Value |

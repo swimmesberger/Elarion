@@ -10,10 +10,11 @@ using Elarion.Abstractions.Modules;
 using Elarion.JsonRpc;
 using Elarion.Tests.Features;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.AspNetCore;
 
-public sealed class JsonRpcSchemaExporterTests {
+public sealed class OperationSchemaExporterTests {
     [Fact]
     public void Generate_FrozenDispatcher_ExportsRegisteredMethods() {
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -23,7 +24,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)))
             .Freeze();
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         schema.Should().Contain("\"sample.ping\"");
         schema.Should().Contain("\"params\"");
@@ -39,7 +40,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 "sample.ping",
                 (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)));
 
-        var act = () => JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var act = () => OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*dispatcher is not frozen*");
@@ -50,7 +51,7 @@ public sealed class JsonRpcSchemaExporterTests {
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         var dispatcher = new JsonRpcDispatcher(options).Freeze();
 
-        var act = () => JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var act = () => OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*no operation on the operation wire*");
@@ -71,7 +72,7 @@ public sealed class JsonRpcSchemaExporterTests {
                     new ElarionFile(new byte[] { 1 }, "text/csv")))
             .Freeze();
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         using var doc = JsonDocument.Parse(schema);
         var result = doc.RootElement.GetProperty("methods").GetProperty("files.download").GetProperty("result");
@@ -110,7 +111,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (_, _, _) => ValueTask.FromResult<Result<AttachmentsResponse>>(new AttachmentsResponse { Files = [] }))
             .Freeze();
 
-        using var doc = JsonDocument.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options));
+        using var doc = JsonDocument.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options));
 
         // The exporter drops the items of a converter-backed element; the file envelope is put back.
         var items = doc.RootElement.GetProperty("methods").GetProperty("attachments.list").GetProperty("result")
@@ -132,7 +133,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (_, _, _) => ValueTask.FromResult<Result<UploadedFile>>(new UploadedFile { Id = "blob-1" }))
             .Freeze();
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         using var doc = JsonDocument.Parse(schema);
         var methods = doc.RootElement.GetProperty("methods");
@@ -171,7 +172,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (_, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok")))
             .Freeze();
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         using var doc = JsonDocument.Parse(schema);
         var file = doc.RootElement.GetProperty("methods").GetProperty("files.upload")
@@ -191,7 +192,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)))
             .Freeze();
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         // [Description] becomes a schema "description" (JSDoc source for the generated TypeScript client).
         schema.Should().Contain("Human-readable message.");
@@ -207,7 +208,7 @@ public sealed class JsonRpcSchemaExporterTests {
                     Elarion.Abstractions.Paging.OffsetPage<PingResponse>.Empty))
             .Freeze();
 
-        using var doc = JsonDocument.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options));
+        using var doc = JsonDocument.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options));
         var result = doc.RootElement.GetProperty("methods").GetProperty("sample.list").GetProperty("result");
 
         // What the generated client types as `total: number`: required, and not nullable.
@@ -226,7 +227,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (_, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok")))
             .Freeze();
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         using var doc = JsonDocument.Parse(schema);
         var properties = doc.RootElement.GetProperty("methods").GetProperty("sample.choice")
@@ -255,7 +256,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (_, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok")))
             .Freeze();
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         using var doc = JsonDocument.Parse(schema);
         var properties = doc.RootElement.GetProperty("methods").GetProperty("sample.decimals")
@@ -292,7 +293,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (_, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok")))
             .Freeze();
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options);
 
         using var doc = JsonDocument.Parse(schema);
         var properties = doc.RootElement.GetProperty("methods").GetProperty("sample.constrained")
@@ -425,7 +426,7 @@ public sealed class JsonRpcSchemaExporterTests {
         var dispatcher = new JsonRpcDispatcher(options)
             .MapDelegate<PingRequest, PatternRequest>("sample.read", (_, _, _) => throw new NotSupportedException())
             .Freeze();
-        using var doc = JsonDocument.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options));
+        using var doc = JsonDocument.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options));
         var fields = doc.RootElement.GetProperty("methods").GetProperty("sample.read").GetProperty("result")
             .GetProperty("properties");
 
@@ -477,7 +478,7 @@ public sealed class JsonRpcSchemaExporterTests {
             .MapDelegate<PingRequest, PingResponse>("ledger.ping", Ok)
             .Freeze();
 
-        using var doc = JsonDocument.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options));
+        using var doc = JsonDocument.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options));
         var methods = doc.RootElement.GetProperty("methods");
 
         var import = methods.GetProperty("ledger.import");
@@ -527,7 +528,7 @@ public sealed class JsonRpcSchemaExporterTests {
             })
             .Freeze();
 
-        using var doc = JsonDocument.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options));
+        using var doc = JsonDocument.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options));
         var requires = doc.RootElement.GetProperty("methods").GetProperty("customFields.list").GetProperty("requires");
 
         requires.EnumerateObject().Select(static p => p.Name).Should().Equal("authenticated", "memberPermissions");
@@ -560,7 +561,7 @@ public sealed class JsonRpcSchemaExporterTests {
             })
             .Freeze();
 
-        using var doc = JsonDocument.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options));
+        using var doc = JsonDocument.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options));
         var requires = doc.RootElement.GetProperty("methods").GetProperty("customFields.list").GetProperty("requires");
 
         requires.EnumerateObject().Select(static p => p.Name).Should().Equal("authenticated", "serverChecks");
@@ -595,7 +596,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (_, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok")))
             .Freeze();
 
-        using var doc = JsonDocument.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options));
+        using var doc = JsonDocument.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options));
         return doc.RootElement.GetProperty("methods").GetProperty(method).GetProperty("params")
             .GetProperty("properties").Clone();
     }
@@ -609,7 +610,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)))
             .Freeze();
 
-        var exportOptions = new JsonRpcSchemaExportOptions {
+        var exportOptions = new OperationSchemaExportOptions {
             ClientCapabilities = new ClientCapabilityManifest {
                 Modules = [
                     new ClientModuleManifest { Name = "Invoicing", Enabled = true },
@@ -633,7 +634,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 ["billing-admin", "auditor"])
         };
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options, exportOptions);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options, exportOptions);
 
         using var doc = JsonDocument.Parse(schema);
         var capabilities = doc.RootElement.GetProperty("capabilities");
@@ -665,8 +666,8 @@ public sealed class JsonRpcSchemaExporterTests {
             .Freeze();
 
         // No options, and options with nothing in them, must both stay byte-identical to the plain export.
-        var plain = JsonRpcSchemaExporter.Generate(dispatcher, options);
-        var withEmptyOptions = JsonRpcSchemaExporter.Generate(dispatcher, options, new JsonRpcSchemaExportOptions());
+        var plain = OperationSchemaExporter.Generate(dispatcher.Registry, options);
+        var withEmptyOptions = OperationSchemaExporter.Generate(dispatcher.Registry, options, new OperationSchemaExportOptions());
 
         plain.Should().NotContain("\"capabilities\"");
         plain.Should().NotContain("\"events\"");
@@ -691,7 +692,7 @@ public sealed class JsonRpcSchemaExporterTests {
                 (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)))
             .Freeze();
 
-        var exportOptions = new JsonRpcSchemaExportOptions {
+        var exportOptions = new OperationSchemaExportOptions {
             ClientEventTopics = new ClientEventTopicManifest {
                 Topics = [
                     new ClientEventTopicManifestEntry {
@@ -704,7 +705,7 @@ public sealed class JsonRpcSchemaExporterTests {
             }
         };
 
-        var schema = JsonRpcSchemaExporter.Generate(dispatcher, options, exportOptions);
+        var schema = OperationSchemaExporter.Generate(dispatcher.Registry, options, exportOptions);
 
         using var doc = JsonDocument.Parse(schema);
         var events = doc.RootElement.GetProperty("events");

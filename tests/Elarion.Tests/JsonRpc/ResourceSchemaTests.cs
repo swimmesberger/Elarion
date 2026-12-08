@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.JsonRpc;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.JsonRpc;
 
@@ -49,8 +50,8 @@ public sealed class ResourceSchemaTests {
     }
 
     private static JsonObject Methods(Dictionary<Type, Type> handlerTypes) {
-        var schema = JsonNode.Parse(JsonRpcSchemaExporter.Generate(Dispatcher(), Options,
-            new JsonRpcSchemaExportOptions { HandlerTypes = handlerTypes }))!;
+        var schema = JsonNode.Parse(OperationSchemaExporter.Generate(Dispatcher().Registry, Options,
+            new OperationSchemaExportOptions { HandlerTypes = handlerTypes }))!;
         return schema["methods"]!.AsObject();
     }
 
@@ -82,8 +83,8 @@ public sealed class ResourceSchemaTests {
 
     [Fact]
     public void NoDeclarations_LeaveTheSchemaByteIdentical() {
-        var without = JsonRpcSchemaExporter.Generate(Dispatcher(), Options);
-        var withHandlers = JsonRpcSchemaExporter.Generate(Dispatcher(), Options, new JsonRpcSchemaExportOptions {
+        var without = OperationSchemaExporter.Generate(Dispatcher().Registry, Options);
+        var withHandlers = OperationSchemaExporter.Generate(Dispatcher().Registry, Options, new OperationSchemaExportOptions {
             HandlerTypes = new Dictionary<Type, Type> { [typeof(ListQuery)] = typeof(ListInvoices) }
         });
 

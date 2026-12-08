@@ -2,10 +2,11 @@ using System.Diagnostics;
 using System.Text;
 using AwesomeAssertions;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.AspNetCore;
 
-public sealed class JsonRpcSchemaGenerationToolTests {
+public sealed class OperationSchemaGenerationToolTests {
     [Fact]
     public async Task IsRunning_DetectsSchemaGenerationToolEntryAssemblyName() {
         var root = FindRepositoryRoot();
@@ -22,14 +23,14 @@ public sealed class JsonRpcSchemaGenerationToolTests {
                             <ImplicitUsings>enable</ImplicitUsings>
                           </PropertyGroup>
                           <ItemGroup>
-                            <ProjectReference Include="{{Path.Combine(root, "src", "Elarion.JsonRpc", "Elarion.JsonRpc.csproj")}}" />
+                            <ProjectReference Include="{{Path.Combine(root, "src", "Elarion.Schema", "Elarion.Schema.csproj")}}" />
                           </ItemGroup>
                         </Project>
                         """;
         var program = """
-                      using Elarion.JsonRpc;
+                      using Elarion.Schema;
 
-                      Console.WriteLine(JsonRpcSchemaGeneration.IsRunning);
+                      Console.WriteLine(OperationSchemaGeneration.IsRunning);
                       """;
 
         await File.WriteAllTextAsync(
@@ -123,8 +124,8 @@ public sealed class JsonRpcSchemaGenerationToolTests {
         var generationProperties = package is not null
             ? $$"""
                 <RestoreAdditionalProjectSources>{{package.SourceDirectory}}</RestoreAdditionalProjectSources>
-                <ElarionJsonRpcGenerateSchema>true</ElarionJsonRpcGenerateSchema>
-                <ElarionJsonRpcSchemaOutputPath>$(MSBuildProjectDirectory)/rpc-schema.json</ElarionJsonRpcSchemaOutputPath>
+                <ElarionGenerateSchema>true</ElarionGenerateSchema>
+                <ElarionSchemaOutputPath>$(MSBuildProjectDirectory)/rpc-schema.json</ElarionSchemaOutputPath>
                 """
             : "";
         var packageReference = package is not null

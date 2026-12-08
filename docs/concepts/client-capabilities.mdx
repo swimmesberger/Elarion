@@ -205,9 +205,9 @@ shape changes:
 
 ```bash
 dotnet msbuild src/MyApp.Api/MyApp.Api.csproj \
-  -t:GenerateElarionJsonRpcSchema \
-  -p:ElarionJsonRpcGenerateSchema=true
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated
+  -t:GenerateElarionSchema \
+  -p:ElarionGenerateSchema=true
+npx elarion-client-generator --schema rpc-schema.json --out src/generated
 ```
 </Callout>
 

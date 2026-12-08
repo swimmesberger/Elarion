@@ -43,7 +43,7 @@
     <!-- Workbooks saved by other applications, which the spreadsheet reader tests read from the output directory. -->
     <None Include="Spreadsheets/Fixtures/**" CopyToOutputDirectory="PreserveNewest"/>
     <!-- The timeout-tag cases the generated TypeScript client is tested with; ClientTagAnalyzerTests reads the same. -->
-    <None Include="../../src/elarion-jsonrpc-client-generator/tests/timeout-tag-cases.json"
+    <None Include="../../src/elarion-client-generator/tests/timeout-tag-cases.json"
           Link="Analyzers/Fixtures/timeout-tag-cases.json" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
   <ItemGroup>
@@ -86,6 +86,7 @@
     <ProjectReference Include="../../src/Elarion.WebPush.AspNetCore/Elarion.WebPush.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebPush.Sql/Elarion.WebPush.Sql.csproj"/>
     <ProjectReference Include="../../src/Elarion.JsonRpc/Elarion.JsonRpc.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Schema/Elarion.Schema.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.OpenApi/Elarion.AspNetCore.OpenApi.csproj"/>
     <ProjectReference Include="../../src/Elarion.Paging/Elarion.Paging.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings/Elarion.Settings.csproj"/>

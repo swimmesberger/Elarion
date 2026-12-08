@@ -6,10 +6,10 @@ using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
-using Elarion.JsonRpc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Elarion.Schema;
 
 namespace Elarion.AspNetCore.SchemaGeneration.Tool;
 
@@ -62,7 +62,7 @@ internal static class Program {
 
             // Capability vocabulary (ADR-0032): each optional, resolved from the app's own registrations. Absent, the
             // schema carries no block for it.
-            var exportOptions = new JsonRpcSchemaExportOptions {
+            var exportOptions = new OperationSchemaExportOptions {
                 ClientCapabilities = services.GetService<ClientCapabilityManifest>(),
                 FeatureFlags = services.GetService<IFeatureFlagCatalog>(),
                 PermissionCatalog = services.GetService<IPermissionCatalog>(),
@@ -77,7 +77,7 @@ internal static class Program {
                 Module = options.Module
             };
 
-            var schemaJson = JsonRpcSchemaExporter.Generate(registry, jsonOptions, exportOptions);
+            var schemaJson = OperationSchemaExporter.Generate(registry, jsonOptions, exportOptions);
             count = registry.RoutesFor(Elarion.Abstractions.HandlerTransports.Rpc)
                 .Count(route => options.Module is null || route.Client?.Module == options.Module);
             await File.WriteAllTextAsync(outputPath, schemaJson, new UTF8Encoding(false));

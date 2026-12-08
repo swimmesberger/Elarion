@@ -8,7 +8,7 @@
     "build": "npm run build:modules && tsc -b && vite build",
     "build:modules": "tsc -p module-packages/help/tsconfig.json",
     "preview": "vite preview",
-    "gen:rpc": "elarion-jsonrpc-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"Billing sample (rpc-schema.json)\""
+    "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"Billing sample (rpc-schema.json)\""
   },
   "dependencies": {
     "@billing-sample/help": "file:./module-packages/help",
@@ -24,7 +24,7 @@
     "zod": "4.6.5"
   },
   "devDependencies": {
-    "@swimmesberger/elarion-jsonrpc-client-generator": "file:../../../src/elarion-jsonrpc-client-generator",
+    "@swimmesberger/elarion-client-generator": "file:../../../src/elarion-client-generator",
     "@tailwindcss/vite": "4.3.3",
     "@types/node": "26.6.2",
     "@types/react": "19.3.0",

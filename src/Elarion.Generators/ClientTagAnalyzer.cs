@@ -13,7 +13,7 @@ namespace Elarion.Generators;
 /// <remarks>
 /// The generated client reads the tag at run time and falls back to the client's default timeout for a value it cannot
 /// parse, so a typo would silently drop the method's timeout. The format here is the generated client's
-/// <c>parseTimeoutTag</c> (<c>src/elarion-jsonrpc-client-generator/src/rpc-client-source.ts</c>); both are tested
+/// <c>parseTimeoutTag</c> (<c>src/elarion-client-generator/src/rpc-client-source.ts</c>); both are tested
 /// against the same cases (<c>tests/timeout-tag-cases.json</c> of that package). A
 /// <see cref="DiagnosticAnalyzer"/> (not a generator) because nothing is emitted and a tag may sit on a base handler
 /// class that no transport generator looks at. An error, not a warning: the value is wrong for every client, and a
@@ -43,7 +43,7 @@ public sealed class ClientTagAnalyzer : DiagnosticAnalyzer {
         "[ClientTag(\"timeout\", \"{0}\")] on '{1}' is not a timeout the generated client can read, so it would use its "
         + "default timeout for this method. Write a positive number with a unit, such as \"1500ms\", \"30s\" or "
         + "\"3m\" (a bare number is seconds), of at most 2147483647 ms.",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 

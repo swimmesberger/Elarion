@@ -32,13 +32,14 @@ client generation and frontend contributions. You only install the pieces you us
 | `Elarion.Blobs` | Application | Provider-neutral blob storage contracts and DTOs. |
 | `Elarion.Blobs.PostgreSql` | Infrastructure / host | PostgreSQL-backed blob storage and upload staging on the SQL session, with Npgsql content I/O and migration streams of their own. |
 | `Elarion.Typst` | Infrastructure / host | PDF rendering with Typst — `services.AddElarionTypst()`. Its build targets bundle the pinned, checksum-verified Typst binary into every executable that references it. See [PDF documents](/docs/capabilities/pdf-documents). |
-| `Elarion.JsonRpc` | Host | The operation schema export, MCP's JSON-RPC format, and `JsonRpcDispatcher`, the wire-less JSON-RPC dispatcher a custom transport may reuse. Comes with `Elarion.AspNetCore`. |
+| `Elarion.Schema` | Host (build tooling) | `OperationSchemaExporter`, which writes the schema (`rpc-schema.json`) the TypeScript client is generated from. Comes with `Elarion.AspNetCore.SchemaGeneration` and with MCP. |
+| `Elarion.JsonRpc` | Host | MCP's JSON-RPC format, and `JsonRpcDispatcher`, the wire-less JSON-RPC dispatcher a custom transport may reuse. Comes with `Elarion.AspNetCore.Mcp`. |
 | `Elarion.Grpc` | Custom gRPC host | Host-neutral unary and request-driven server-streaming invocation, configurable principal capture, and stable startup `AppError` → `RpcException` translation. Bring your own host and generated protobuf contracts. |
 | `Elarion.Grpc.AspNetCore` | ASP.NET Core gRPC host | Recommended grpc-dotnet conventions: `AddGrpc().AddElarion()`, automatic `HttpContext.User`/`RequestServices` adoption, and delegate-free `ServerCallContext.InvokeElarionAsync<TRequest,TResponse>(request)`/`InvokeElarionStreamAsync<TRequest,TItem>(request)` dispatch. |
 | `Elarion.AspNetCore` | Host | `app.UseElarion()` and `app.MapElarion()`: the current-user middleware and every Elarion route, the [operation wire](/docs/capabilities/transports/operations) among them. |
 | `Elarion.AspNetCore.SchemaGeneration` | Host (build tooling) | MSBuild target that exports `rpc-schema.json` during `dotnet build`. |
 | `Elarion.EntityFrameworkCore` | Application | Marker attributes for generated `DbSet`s and entity inclusion. **Bundles the EF Core source generator** (`DbSet` properties, entity configuration, keyset pagination). |
-| `@swimmesberger/elarion-jsonrpc-client-generator` | Frontend (npm) | Generates TypeScript method contracts, constraint-aware Zod params/result schemas, and a params-pre-validating fetch client from a schema export. |
+| `@swimmesberger/elarion-client-generator` | Frontend (npm) | Generates TypeScript method contracts, constraint-aware Zod params/result schemas, and a params-pre-validating fetch client from a schema export. |
 | `@swimmesberger/elarion-contributions` | Frontend (npm) | The frontend contribution model: typed extension points, declarative module manifests, and capability-gated resolution; optional bindings under `/react`, `/angular`, and `/tanstack-router`. See [Frontend modules](/docs/concepts/frontend-modules). |
 
 <Callout type="info">
@@ -86,7 +87,6 @@ not transitive, the host references `Elarion` **directly** (it already depends o
 ```xml
 <ItemGroup>
   <PackageReference Include="Elarion" Version="0.5.2" />
-  <PackageReference Include="Elarion.JsonRpc" Version="0.5.2" />
   <PackageReference Include="Elarion.AspNetCore" Version="0.5.2" />
   <PackageReference Include="Elarion.Sql.PostgreSql" Version="0.5.2" />
   <ProjectReference Include="..\MyApp.Application\MyApp.Application.csproj" />
@@ -109,7 +109,7 @@ as private build tooling in the host:
 </ItemGroup>
 
 <PropertyGroup>
-  <ElarionJsonRpcGenerateSchema>true</ElarionJsonRpcGenerateSchema>
+  <ElarionGenerateSchema>true</ElarionGenerateSchema>
 </PropertyGroup>
 ```
 
@@ -120,8 +120,8 @@ See [Schema generation](/docs/capabilities/transports/schema-generation) for the
 Install the generator in your frontend app and run it against an exported schema:
 
 ```bash
-npm install --save-dev @swimmesberger/elarion-jsonrpc-client-generator
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated
+npm install --save-dev @swimmesberger/elarion-client-generator
+npx elarion-client-generator --schema rpc-schema.json --out src/generated
 ```
 
 The generated client imports `zod`, so install it as a runtime dependency. See

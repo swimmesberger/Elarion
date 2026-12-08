@@ -130,19 +130,18 @@ See [Feature flags](/docs/capabilities/feature-flags).
 
 ## Operation schema generation (MSBuild)
 
-Properties read by `Elarion.AspNetCore.SchemaGeneration` during build. They keep their historical `ElarionJsonRpc`
-names; the schema describes the operation wire:
+Properties read by `Elarion.AspNetCore.SchemaGeneration` during build; the schema describes the operation wire:
 
 | Property | Default | Purpose |
 | --- | --- | --- |
-| `ElarionJsonRpcGenerateSchema` | `false` | Enables the build-time export targets. |
-| `ElarionJsonRpcGenerateSchemaOnBuild` | same as above | Controls automatic generation during `dotnet build`. |
-| `ElarionJsonRpcSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact output file path. |
-| `ElarionJsonRpcSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Output directory (with `…FileName`). |
-| `ElarionJsonRpcSchemaFileName` | `rpc-schema.json` | Output file name. |
-| `ElarionJsonRpcSchemaEnvironment` | `Development` | Environment used while loading the app. |
-| `ElarionJsonRpcSchemaApplicationArguments` | empty | Args passed to the app entry point. |
-| `ElarionJsonRpcSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` to export one module's operations and vocabulary. |
+| `ElarionGenerateSchema` | `false` | Enables the build-time export targets. |
+| `ElarionGenerateSchemaOnBuild` | same as above | Controls automatic generation during `dotnet build`. |
+| `ElarionSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact output file path. |
+| `ElarionSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Output directory (with `…FileName`). |
+| `ElarionSchemaFileName` | `rpc-schema.json` | Output file name. |
+| `ElarionSchemaEnvironment` | `Development` | Environment used while loading the app. |
+| `ElarionSchemaApplicationArguments` | empty | Args passed to the app entry point. |
+| `ElarionSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` to export one module's operations and vocabulary. |
 
 See [Schema generation](/docs/capabilities/transports/schema-generation).
 

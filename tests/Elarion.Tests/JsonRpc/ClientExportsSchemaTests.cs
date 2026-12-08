@@ -7,6 +7,7 @@ using Elarion.Abstractions.Modules;
 using Elarion.JsonRpc;
 using Elarion.Paging;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.JsonRpc;
 
@@ -94,8 +95,8 @@ public sealed class ClientExportsSchemaTests {
             .Freeze();
     }
 
-    private static JsonRpcSchemaExportOptions ExportOptions() {
-        return new JsonRpcSchemaExportOptions {
+    private static OperationSchemaExportOptions ExportOptions() {
+        return new OperationSchemaExportOptions {
             HandlerTypes = new Dictionary<Type, Type> {
                 [typeof(ListInvoicesQuery)] = typeof(ListInvoices),
                 [typeof(AccountQuery)] = typeof(ListByAccount)
@@ -124,8 +125,8 @@ public sealed class ClientExportsSchemaTests {
         };
     }
 
-    private static JsonNode Export(JsonRpcSchemaExportOptions? exportOptions = null) {
-        return JsonNode.Parse(JsonRpcSchemaExporter.Generate(Dispatcher(), Options, exportOptions ?? ExportOptions()))!;
+    private static JsonNode Export(OperationSchemaExportOptions? exportOptions = null) {
+        return JsonNode.Parse(OperationSchemaExporter.Generate(Dispatcher().Registry, Options, exportOptions ?? ExportOptions()))!;
     }
 
     [Fact]
@@ -209,8 +210,8 @@ public sealed class ClientExportsSchemaTests {
 
     [Fact]
     public void NoDeclarations_LeaveTheSchemaByteIdentical() {
-        var without = JsonRpcSchemaExporter.Generate(Dispatcher(), Options);
-        var empty = JsonRpcSchemaExporter.Generate(Dispatcher(), Options, new JsonRpcSchemaExportOptions {
+        var without = OperationSchemaExporter.Generate(Dispatcher().Registry, Options);
+        var empty = OperationSchemaExporter.Generate(Dispatcher().Registry, Options, new OperationSchemaExportOptions {
             HandlerTypes = new Dictionary<Type, Type>(),
             ClientConstants = []
         });
@@ -227,11 +228,11 @@ public sealed class ClientExportsSchemaTests {
 
     [Fact]
     public void APresetThatHoldsNoRequest_FailsTheExport() {
-        var exportOptions = new JsonRpcSchemaExportOptions {
+        var exportOptions = new OperationSchemaExportOptions {
             HandlerTypes = new Dictionary<Type, Type> { [typeof(AccountQuery)] = typeof(BrokenPreset) }
         };
 
-        var export = () => JsonRpcSchemaExporter.Generate(Dispatcher(), Options, exportOptions);
+        var export = () => OperationSchemaExporter.Generate(Dispatcher().Registry, Options, exportOptions);
 
         export.Should().Throw<InvalidOperationException>().WithMessage("*'broken'*invoices.byAccount*");
     }
