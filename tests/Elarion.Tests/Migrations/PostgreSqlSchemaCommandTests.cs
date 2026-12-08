@@ -133,8 +133,9 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         var joined = statements[
             "SELECT p.name, i.id AS invoice FROM billing.invoices i LEFT JOIN contacts.people p ON p.id = i.person_id"];
         joined.Parameters.Should().BeEmpty();
-        joined.Columns.Select(c => (c.Name, c.Table, c.Column)).Should().Equal(
-            ("name", "contacts.people", "name"), ("invoice", "billing.invoices", "id"));
+        // name is NOT NULL in its table, but the left join's inner side reads NULL without a match (ADR-0176).
+        joined.Columns.Select(c => (c.Name, c.Nullable, c.Table, c.Column)).Should().Equal(
+            ("name", true, "contacts.people", "name"), ("invoice", false, "billing.invoices", "id"));
 
         statements["SELECT phone FROM contacts.people"].Error!.Code.Should().Be("42703");
         statements["SELECT id FROM nowhere"].Error!.Code.Should().Be("42P01");

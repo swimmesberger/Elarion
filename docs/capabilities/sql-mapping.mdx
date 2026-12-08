@@ -1059,7 +1059,13 @@ an undescribed statement instead, so the pipeline stops. The first `db snapshot`
 can describe nothing yet (the build registers the statements only once the file exists): run it twice. Parameter
 types are recorded, not compared: PostgreSQL converts between the numeric types, and an enum or a converted value binds
 as its column stores it. Not checked: statements on SQLite, a write's or a hand-passed mapper's result against a record
-(only `ELSQL037` and `ELSQL041` apply), and the outer side of an outer join, whose `NOT NULL` column can still read NULL.
+(only `ELSQL037` and `ELSQL041` apply), and an expression over a column of an outer join's nullable side.
+
+A column read from the nullable side of an outer join can be NULL whatever its table declares. `db snapshot` on
+PostgreSQL plans each statement with `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)` and records such a column as
+nullable: the inner side of a `LEFT JOIN`, the outer side of a `RIGHT JOIN`, both sides of a `FULL JOIN`
+([ADR-0176](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0176-the-outer-side-of-an-outer-join-is-nullable.md)).
+A non-nullable property for it is then `ELSQL040`. This needs PostgreSQL 16 or later.
 
 ## Transactions (unit of work)
 

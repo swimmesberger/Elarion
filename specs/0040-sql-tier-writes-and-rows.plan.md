@@ -15,7 +15,8 @@ alternatives are in ADR-0173 to ADR-0176.
 - Unique constraints as declared errors (FR-001 to FR-007): built.
 - Binary COPY (FR-008 to FR-010): built.
 - Many rows by key (FR-011 to FR-013): built.
-- Row records from a described statement (FR-014 to FR-017): planned.
+- Row records from a described statement: the outer-join nullability (FR-016) is built; `FromStatement` and the
+  generated properties (FR-014, FR-015, FR-017) are not.
 
 ## Unique constraints as declared errors (FR-001 to FR-007)
 
@@ -54,6 +55,11 @@ type then differs, so the mistake does not compile silently.
 
 ## Row records from a described statement (FR-014 to FR-017)
 
-Planned: `SqlRecordAttribute.FromStatement`, the generator's second stage over the described statements,
-`ELSQL063` and `ELSQL064`, and the outer-join nullability from `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)` in
-`db snapshot`.
+| Project | Change |
+|---|---|
+| `src/Elarion.Sql.PostgreSql` | `DescribeStatementsAsync` plans each described statement with `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)`; `OuterJoinColumns` walks the plan, collects the aliases under the nullable input of each `Left`, `Right` and `Full` join, and marks the root output positions that read `alias.column` of one; such a column is recorded with `Nullable = true` (ADR-0176) |
+| `tests/Elarion.Tests` | `Migrations/PostgreSqlOuterJoinNullabilityTests.cs` over plan shapes of PostgreSQL 18 |
+
+Open: `SqlRecordAttribute.FromStatement`, the generator's stage that writes a record's properties from the
+description (the mapper of such a record must be built from the description, since a generator does not see the
+properties it writes itself), `ELSQL063` and `ELSQL064`.

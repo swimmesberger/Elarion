@@ -241,8 +241,9 @@ public sealed record SchemaStatementColumn {
 
     /// <summary>
     /// Whether the column can be <c>NULL</c>, as its table declares it, known when the result reads a column of a table
-    /// as it is; <see langword="null"/> for an expression or a view's column. A <c>NOT NULL</c> column on the outer side
-    /// of an outer join is still <see langword="false"/>: the database reports the declaration, not the join.
+    /// as it is; <see langword="null"/> for an expression or a view's column. On PostgreSQL a column read from the
+    /// nullable side of an outer join is <see langword="true"/> whatever its table declares, as the statement's generic
+    /// plan shows (ADR-0176).
     /// </summary>
     public bool? Nullable { get; init; }
 

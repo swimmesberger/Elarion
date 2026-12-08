@@ -1,4 +1,6 @@
 using System.Data;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Elarion.Migrations;
 using Npgsql;
 using Npgsql.Schema;
@@ -22,7 +24,10 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
         foreach (var text in statements) {
             cancellationToken.ThrowIfCancellationRequested();
             try {
-                described.Add(await DescribeAsync(connection, text, cancellationToken));
+                var statement = await DescribeAsync(connection, text, cancellationToken);
+                described.Add(statement with {
+                    OuterJoinColumns = await OuterJoinColumnsAsync(connection, text, statement.Columns.Count, cancellationToken)
+                });
             }
             catch (PostgresException ex) {
                 described.Add(new Described(text, [], [], new SchemaStatementError(ex.SqlState, ex.MessageText)));
@@ -41,12 +46,14 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
                 Parameters = d.Parameters,
                 Error = d.Error,
                 Columns = [
-                    .. d.Columns.Select(c => {
+                    .. d.Columns.Select((c, i) => {
                         var origin = origins.GetValueOrDefault((c.TableOid, c.Attribute));
                         return new SchemaStatementColumn {
                             Name = c.Name,
                             Type = types.GetValueOrDefault(c.TypeOid) ?? c.FallbackType,
-                            Nullable = origin?.Nullable,
+                            // A column read from the nullable side of an outer join can be NULL whatever its table
+                            // declares (ADR-0176).
+                            Nullable = origin is not null && d.OuterJoinColumns.Contains(i) ? true : origin?.Nullable,
                             Table = origin?.Table,
                             Column = origin?.Column
                         };
@@ -141,8 +148,87 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
         return dot < 0 ? name : name[(dot + 1)..];
     }
 
+    /// <summary>
+    /// The positions of the result columns read from the nullable side of an outer join (ADR-0176), from the statement's
+    /// generic plan: <c>EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)</c> plans it with its parameters unbound (PostgreSQL
+    /// 16, ADR-0177) and names each join's type, the relationship of its inputs and every node's output. A column is on
+    /// the nullable side when the plan's output reads it as <c>alias.column</c> and the alias is a node under the inner
+    /// input of a left join, the outer input of a right join, or either input of a full join. An expression over such a
+    /// column is not marked; a statement the planner refuses is left as the describe answered it.
+    /// </summary>
+    private static async Task<IReadOnlySet<int>> OuterJoinColumnsAsync(NpgsqlConnection connection, string text,
+        int columns, CancellationToken cancellationToken) {
+        if (columns == 0) return NoColumns;
+
+        string? plan;
+        try {
+            await using var command = new NpgsqlCommand("EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON) " + text, connection);
+            plan = await command.ExecuteScalarAsync(cancellationToken) as string;
+        }
+        catch (PostgresException) {
+            return NoColumns;
+        }
+
+        return plan is null ? NoColumns : OuterJoinColumns(plan, columns);
+    }
+
+    /// <summary>The positions of the result columns an <c>EXPLAIN (VERBOSE, FORMAT JSON)</c> plan reads from the nullable side of an outer join.</summary>
+    internal static IReadOnlySet<int> OuterJoinColumns(string planJson, int columns) {
+        using var document = JsonDocument.Parse(planJson);
+        if (document.RootElement.ValueKind != JsonValueKind.Array || document.RootElement.GetArrayLength() == 0
+            || !document.RootElement[0].TryGetProperty("Plan", out var root))
+            return NoColumns;
+
+        var nullable = new HashSet<string>(StringComparer.Ordinal);
+        Walk(root, false);
+        if (nullable.Count == 0 || !root.TryGetProperty("Output", out var output)) return NoColumns;
+
+        var marked = new HashSet<int>();
+        var position = 0;
+        foreach (var expression in output.EnumerateArray()) {
+            if (position == columns) break;
+
+            if (ColumnReference().Match(expression.GetString() ?? "") is { Success: true } match
+                && nullable.Contains(Unquote(match.Groups[1].Value)))
+                marked.Add(position);
+            position++;
+        }
+
+        return marked;
+
+        void Walk(JsonElement node, bool underNullable) {
+            if (underNullable && node.TryGetProperty("Alias", out var alias) && alias.GetString() is { } name)
+                nullable.Add(name);
+            var join = node.TryGetProperty("Join Type", out var type) ? type.GetString() : null;
+            if (!node.TryGetProperty("Plans", out var plans)) return;
+
+            foreach (var child in plans.EnumerateArray()) {
+                var relationship = child.TryGetProperty("Parent Relationship", out var r) ? r.GetString() : null;
+                var side = (join, relationship) switch {
+                    ("Left", "Inner") or ("Right", "Outer") or ("Full", "Inner" or "Outer") => true,
+                    _ => false
+                };
+                Walk(child, underNullable || side);
+            }
+        }
+
+        static string Unquote(string identifier) {
+            return identifier.Length > 1 && identifier[0] == '"'
+                ? identifier[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal)
+                : identifier;
+        }
+    }
+
+    private static readonly IReadOnlySet<int> NoColumns = new HashSet<int>();
+
+    // alias.column, each a plain or a quoted identifier: the plan's output of a column read as it is.
+    [GeneratedRegex("""^((?:[A-Za-z_][A-Za-z0-9_$]*)|(?:"(?:[^"]|"")+"))\.(?:[A-Za-z_][A-Za-z0-9_$]*|"(?:[^"]|"")+")$""")]
+    private static partial Regex ColumnReference();
+
     private sealed record Described(
-        string Text, IReadOnlyList<string> Parameters, IReadOnlyList<DescribedColumn> Columns, SchemaStatementError? Error);
+        string Text, IReadOnlyList<string> Parameters, IReadOnlyList<DescribedColumn> Columns, SchemaStatementError? Error) {
+        public IReadOnlySet<int> OuterJoinColumns { get; init; } = NoColumns;
+    }
 
     private sealed record DescribedColumn(string Name, uint TypeOid, uint TableOid, short Attribute, string FallbackType);
 

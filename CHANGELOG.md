@@ -9,6 +9,10 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The outer side of an outer join is nullable in the schema snapshot** (`Elarion.Sql.PostgreSql`, ADR-0176, spec
+  0040). `db snapshot` plans each described statement with `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)` and records a
+  column read from the nullable side of a left, right or full join as nullable, so `ELSQL040` reports a non-nullable
+  property for it. Run `db snapshot` again to record it.
 - **Many rows by key in one statement** (`Elarion.Sql`, ADR-0175, spec 0040). A keyed `[SqlRecord]` gets
   `DeleteManyAsync(keys)` and `UpdateManyAsync(keys, Order.Set.X(v))` over the rows-by-keys predicate, and
   `OverwriteManyAsync(rows)` or, when versioned, `UpdateManyAsync(rows)`: one `UPDATE … FROM unnest(…)` on PostgreSQL,
