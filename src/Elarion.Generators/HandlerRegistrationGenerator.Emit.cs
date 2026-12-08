@@ -274,6 +274,9 @@ public sealed partial class HandlerRegistrationGenerator {
         // by the time the outermost handler returns successfully everything inside it has committed; inside
         // observability, so the work's failures are logged in the handler's span and log scope.
         AppendAfterCommitDecorator(sb, handler);
+        // The module code (ADR-0172): every stage inside runs as the handler's module, so the SQL session takes on the
+        // module's database role, when the host enforces module boundaries; inside observability, so its span is first.
+        AppendModuleCodeDecorator(sb, handler);
         // Observability is emitted last, so it is the outermost decorator: its span parents any
         // cache/resilience/transaction child spans, and its context-enrichment log scope wraps
         // authorization/validation/handler — a denied or invalid request is still attributed to its caller.
@@ -386,6 +389,18 @@ public sealed partial class HandlerRegistrationGenerator {
 
     // Records one attached decorator into the resolved-pipeline collector (null after the first resolution).
     // `conditional` is true when attachment went through a runtime gate (AppliesTo or a soft service check).
+    // The module code stage (ADR-0172): attached only when the host tracks module code, so a host that does not enforce
+    // module boundaries builds the pipeline it built before.
+    private static void AppendModuleCodeDecorator(StringBuilder sb, HandlerInfo handler) {
+        sb.AppendLine(
+            "                if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null)");
+        sb.AppendLine("                {");
+        sb.AppendLine(
+            $"                    handler = new global::Elarion.Pipeline.ModuleCodeDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(handler, __handlerMetadata);");
+        AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.ModuleCodeDecorator<,>", true);
+        sb.AppendLine("                }");
+    }
+
     private static void AppendPipelineStep(StringBuilder sb, string indent, string openGenericFqn, bool conditional) {
         sb.AppendLine(
             $"{indent}__steps?.Add(new global::Elarion.Abstractions.Pipeline.PipelineStep(typeof({openGenericFqn}), {(conditional ? "true" : "false")}));");

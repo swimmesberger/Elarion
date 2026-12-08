@@ -87,7 +87,8 @@ public static class SqlServiceCollectionExtensions {
         services.RemoveAll<ISqlCatalogSession>();
         services.AddSingleton<ISqlCatalogDatabase>(sp => new DataSourceCatalogDatabase(catalog(sp)));
         services.AddScoped<ISqlCatalogSession>(
-            sp => new SqlSession(new CatalogAsDatabase(sp.GetRequiredService<ISqlCatalogDatabase>())));
+            sp => new SqlSession(new CatalogAsDatabase(sp.GetRequiredService<ISqlCatalogDatabase>()),
+                sp.GetService<ISqlSessionRoles>()));
         return services;
     }
 
@@ -99,7 +100,8 @@ public static class SqlServiceCollectionExtensions {
     /// one registered after it with <c>TryAdd</c> does not replace it.
     /// </summary>
     private static IServiceCollection AddSession(this IServiceCollection services) {
-        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>()));
+        // With ISqlSessionRoles (a host that enforces module boundaries, ADR-0172) the session switches roles.
+        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ISqlSessionRoles>()));
         services.TryAddScoped<ISqlSession>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlSessionEnlistment>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlCatalogSession>(sp => sp.GetRequiredService<SqlSession>());

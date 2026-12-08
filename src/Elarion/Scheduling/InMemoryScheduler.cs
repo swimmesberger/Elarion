@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Abstractions.Substitution;
@@ -1159,6 +1160,8 @@ public sealed class InMemoryScheduler(
             // the requirements that handler declares, not against the implicit one of an entering caller.
             using var applicationCall = ApplicationCall.Begin();
             await using var scope = scopeFactory.CreateAsyncScope();
+            // The job runs as its own module's code (ADR-0172): its statements take on its module's database role.
+            using var moduleCode = ModuleCode.EnterIfTracked(scope.ServiceProvider, descriptor.JobType);
             var context = new InMemoryScheduledJobContext(
                 item.RunId,
                 descriptor.Name,

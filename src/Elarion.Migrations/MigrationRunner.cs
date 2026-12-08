@@ -83,12 +83,14 @@ public class MigrationRunner : IMigrationRunner {
         var catalog = DiscoverOrThrow();
 
         await using var session = await _database.ConnectAsync(true, cancellationToken);
+        await session.BeginPlanAsync(SessionPlan(), cancellationToken);
 
         // Every stream is planned and checked before any step runs: a stream that is blocked stops the whole plan, so
         // no stream runs ahead of a problem the operator has to see first. The histories are read after the lock is
         // held: an instance that waited behind another runner sees its records and no-ops.
         var runs = new List<(PlannedStream Stream, IMigrationHistory History, int NextRank, MigrationPlan Plan)>();
         foreach (var stream in InSet(catalog)) {
+            await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
             var history = session.GetHistory(stream.Definition.Location);
             await history.EnsureTableAsync(cancellationToken);
             var rows = await history.LoadAsync(cancellationToken);
@@ -102,6 +104,7 @@ public class MigrationRunner : IMigrationRunner {
         // Stream by stream, never interleaved: a step that fails stops the run, and every stream before it is complete.
         var applied = new List<MigrationStepResult>();
         foreach (var (stream, history, firstRank, plan) in runs) {
+            await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
             var nextRank = firstRank;
             if (plan.PendingBaseline is not null)
                 applied.Add(await ApplyAsync(session, history, plan.PendingBaseline, nextRank++, cancellationToken));
@@ -115,9 +118,11 @@ public class MigrationRunner : IMigrationRunner {
                 applied.Add(await ApplyAsync(session, history, planned, nextRank++, cancellationToken));
             }
 
+            await session.CompleteStreamAsync(stream.Definition.Name, cancellationToken);
             if (StreamCompleted is { } completed) await completed(stream.Definition.Name, cancellationToken);
         }
 
+        await session.EndPlanAsync(cancellationToken);
         if (applied.Count == 0)
             _logger.LogInformation("Schema is up to date; no migrations to apply.");
         else
@@ -132,8 +137,10 @@ public class MigrationRunner : IMigrationRunner {
         var catalog = DiscoverOrThrow();
 
         await using var session = await _database.ConnectAsync(true, cancellationToken);
+        await session.BeginPlanAsync(SessionPlan(), cancellationToken);
         var runs = new List<(PlannedStream Stream, IMigrationHistory History, int NextRank)>();
         foreach (var stream in InSet(catalog)) {
+            await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
             var history = session.GetHistory(stream.Definition.Location);
             await history.EnsureTableAsync(cancellationToken);
             var rows = await history.LoadAsync(cancellationToken);
@@ -150,11 +157,14 @@ public class MigrationRunner : IMigrationRunner {
 
         var applied = new List<MigrationStepResult>();
         foreach (var (stream, history, firstRank) in runs) {
+            await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
             var nextRank = firstRank;
             foreach (var planned in stream.Steps.Repeatable)
                 applied.Add(await ApplyAsync(session, history, planned, nextRank++, cancellationToken));
+            await session.CompleteStreamAsync(stream.Definition.Name, cancellationToken);
         }
 
+        await session.EndPlanAsync(cancellationToken);
         _logger.LogInformation("Ran {Count} repeatable step(s) again.", applied.Count);
         return applied;
     }
@@ -164,10 +174,12 @@ public class MigrationRunner : IMigrationRunner {
         var catalog = MigrationCatalog.Build(_sources, _streams, _services);
 
         await using var session = await _database.ConnectAsync(false, cancellationToken);
+        await session.BeginPlanAsync(SessionPlan(), cancellationToken);
         var errors = new List<MigrationValidationError>(catalog.Errors);
         var pending = new List<MigrationStepInfo>();
         foreach (var stream in InSet(catalog)) {
             var definition = stream.Definition;
+            await session.EnterStreamAsync(definition.Name, cancellationToken);
             var rows = await LoadIfExistsAsync(session.GetHistory(definition.Location), cancellationToken);
             var plan = MigrationPlanner.Build(stream.Steps, rows);
             errors.AddRange(plan.Errors.Select(error => Tag(definition, error)));
@@ -236,8 +248,8 @@ public class MigrationRunner : IMigrationRunner {
 
     /// <summary>
     /// Drops one orphaned stream recorded at <paramref name="history"/>, under the plan's exclusive lock: everything
-    /// <c>db drop-stream</c> removes for a module the application no longer composes happens here, so that whatever
-    /// else such a module leaves on the server (its database role, once modules have one) is removed in this one place.
+    /// <c>db drop-stream</c> removes for a module the application no longer composes happens here: the provider drops the
+    /// schema and, where the host enforces module boundaries, the module's database role (ADR-0172).
     /// </summary>
     /// <returns>Whether the stream's tables and data were dropped with its history.</returns>
     private async Task<bool> DropOrphanedStreamAsync(IMigrationSession session, MigrationHistoryLocation history,
@@ -279,8 +291,10 @@ public class MigrationRunner : IMigrationRunner {
         var catalog = DiscoverOrThrow();
 
         await using var session = await _database.ConnectAsync(false, cancellationToken);
+        await session.BeginPlanAsync(SessionPlan(), cancellationToken);
         var pending = new List<MigrationStepInfo>();
         foreach (var stream in InSet(catalog)) {
+            await session.EnterStreamAsync(stream.Definition.Name, cancellationToken);
             var rows = await LoadIfExistsAsync(session.GetHistory(stream.Definition.Location), cancellationToken);
             pending.AddRange(MigrationPlanner.Build(stream.Steps, rows).Pending.Select(p => p.ToInfo()));
         }
@@ -298,6 +312,8 @@ public class MigrationRunner : IMigrationRunner {
 
         var definition = FindInSet(stream);
         await using var session = await _database.ConnectAsync(true, cancellationToken);
+        await session.BeginPlanAsync(SessionPlan(), cancellationToken);
+        await session.EnterStreamAsync(definition.Name, cancellationToken);
         var history = session.GetHistory(definition.Location);
         await history.EnsureTableAsync(cancellationToken);
         var rows = await history.LoadAsync(cancellationToken);
@@ -336,6 +352,8 @@ public class MigrationRunner : IMigrationRunner {
             .First(s => s.Definition == definition).Steps;
 
         await using var session = await _database.ConnectAsync(true, cancellationToken);
+        await session.BeginPlanAsync(SessionPlan(), cancellationToken);
+        await session.EnterStreamAsync(definition.Name, cancellationToken);
         var history = session.GetHistory(definition.Location);
         await history.EnsureTableAsync(cancellationToken);
         var rows = await history.LoadAsync(cancellationToken);
@@ -391,6 +409,21 @@ public class MigrationRunner : IMigrationRunner {
 
     /// <summary>The set of steps this runner runs; <see langword="null"/> for both.</summary>
     internal MigrationStore? Store => _store;
+
+    // What the session learns of the plan before an operation touches a history (ADR-0172).
+    private MigrationSessionPlan SessionPlan() {
+        return new MigrationSessionPlan {
+            Streams = [
+                .. _streams.Ordered.Select(stream => new MigrationSessionStream {
+                    Name = stream.Name,
+                    Schema = stream.Location.Schema,
+                    ReadSurface = stream.ReadSurface ?? [],
+                    Store = stream.Store,
+                    Runs = _store is not { } store || stream.Store == store
+                })
+            ]
+        };
+    }
 
     // The streams of the runner's set, in run order: every stream when it runs both.
     private IEnumerable<PlannedStream> InSet(MigrationCatalog catalog) {

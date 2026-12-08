@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Modules;
 using Elarion.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -135,12 +136,31 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         return services.AddProviderOverDataSource(advisoryLockKey);
     }
 
+    /// <summary>
+    /// The registrations behind <c>EnforceModuleBoundaries</c> (ADR-0172): the options the migration databases read, the
+    /// marker that makes the handler pipeline, the scheduler and the event buses track module code, and the roles the SQL
+    /// session takes on for it.
+    /// </summary>
+    internal static IServiceCollection AddPostgreSqlModuleBoundaries(this IServiceCollection services,
+        PostgreSqlModuleBoundaryOptions options) {
+        services.TryAddSingleton(options);
+        services.TryAddSingleton(ModuleCodeTracking.Instance);
+        // The streams of the plan: those the modules' registrations add to the container, and those the host adds to the
+        // migration options.
+        services.TryAddSingleton<ISqlSessionRoles>(sp => new PostgreSqlModuleRoles(
+            options.ResolvePrefix(sp.GetRequiredService<NpgsqlDataSource>().ConnectionString),
+            sp.GetServices<MigrationStream>()
+                .Concat(sp.GetService<MigrationRunnerFactory>()?.Options.Streams ?? [])));
+        return services;
+    }
+
     internal static IServiceCollection AddProviderOverDataSource(this IServiceCollection services, long advisoryLockKey) {
         // The access tier's provider wraps the same NpgsqlDataSource (an upcast to DbDataSource); the migration
         // factory captures it and the advisory-lock key. Both draw from the one core source.
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
         services.TryAddSingleton<IMigrationDatabaseFactory>(
-            sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey));
+            sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey,
+                sp.GetService<PostgreSqlModuleBoundaryOptions>()));
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.
         services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);

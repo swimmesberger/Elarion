@@ -95,4 +95,54 @@ public static class PostgreSqlElarionBuilderExtensions {
         elarion.Services.AddTenantStores(named, configure, configurePostgreSql, advisoryLockKey);
         return elarion;
     }
+
+    /// <summary>
+    /// Enforces the host's module boundaries in the database (ADR-0172): every module with a schema gets a database role
+    /// of its own that owns its schema's objects and may only use the other modules' schemas and read their read surfaces
+    /// (<c>[ReadSurface]</c>), and the application gets a role for its own stream and the framework's stores. <c>db
+    /// migrate</c> creates the roles and grants them on every run, and runs each module's migrations under its role; every
+    /// handler, scheduled job and event consumer runs its statements under the role of its module, switched per
+    /// transaction on the one connection (<c>SET LOCAL ROLE</c>), so a module that reads another module's private table is
+    /// refused by the database (SQLSTATE 42501), at run time, whatever the build saw. Call it after <c>UsePostgreSql</c> or
+    /// <c>UsePostgreSqlTenantStores</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The login that migrates needs <c>CREATEROLE</c> (or is a superuser); a migrate without it stops with a message
+    /// that says so. On PostgreSQL 16 and later the login may take on every role and inherits only the application's, so
+    /// a statement outside any module runs with the application's privileges; before 16 the login inherits every role,
+    /// and only the statements of module code are held to a boundary.
+    /// </para>
+    /// <para>
+    /// SQLite has no roles: the build-time checks (<c>ELMOD020</c>, <c>ELMOD021</c>, <c>ELMOD025</c>) are the guard there, and
+    /// calling this on a host that names another database throws.
+    /// </para>
+    /// </remarks>
+    /// <param name="elarion">The composition, which names PostgreSQL.</param>
+    /// <param name="configure">Optional settings: the prefix of the role names.</param>
+    /// <returns>The composition, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">The host names no PostgreSQL database.</exception>
+    /// <example>
+    /// <code>
+    /// builder.AddElarion(elarion =&gt; elarion
+    ///     .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
+    ///     .EnforceModuleBoundaries());
+    /// </code>
+    /// </example>
+    public static IElarionBuilder EnforceModuleBoundaries(
+        this IElarionBuilder elarion,
+        Action<PostgreSqlModuleBoundaryOptions>? configure = null) {
+        ArgumentNullException.ThrowIfNull(elarion);
+        if (elarion.Database?.Kind != ElarionDatabaseKind.PostgreSql)
+            throw new InvalidOperationException(
+                "EnforceModuleBoundaries gives each module a PostgreSQL role, and the host names " +
+                (elarion.Database is { } database ? $"a {database.Kind} database" : "no database yet") +
+                ". Call it after UsePostgreSql or UsePostgreSqlTenantStores. SQLite has no roles: there the build-time " +
+                "module checks (ELMOD020, ELMOD021, ELMOD025) are the guard.");
+
+        var options = elarion.Options<PostgreSqlModuleBoundaryOptions>();
+        configure?.Invoke(options);
+        elarion.Services.AddPostgreSqlModuleBoundaries(options);
+        return elarion;
+    }
 }

@@ -1,0 +1,241 @@
+using AwesomeAssertions;
+using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Migrations;
+using Elarion.Sql;
+using Elarion.Sql.PostgreSql;
+using Elarion.Tests.Migrations;
+using Elarion.Tests.SqlMapping.BoundarySteps.Billing;
+using Elarion.Tests.SqlMapping.BoundarySteps.Shipping;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Xunit;
+
+namespace Elarion.Tests.SqlMapping;
+
+/// <summary>
+/// Module boundaries enforced by PostgreSQL (ADR-0172, Docker-gated): <c>db migrate</c> gives Billing and Shipping a role
+/// each, and the SQL session runs each module's code under its role, so Shipping reads Billing's read surface but not its
+/// private table, and a call into Billing writes Billing's table, all in one transaction.
+/// </summary>
+[Trait("Category", "Integration")]
+public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fixture)
+    : IClassFixture<PostgreSqlMigrationsFixture>, IAsyncDisposable {
+    private const string InsufficientPrivilege = "42501";
+
+    // Roles belong to the server, which every test of the class shares: each test names its own.
+    private readonly string _prefix = "boundary_" + Guid.CreateVersion7().ToString("N")[^10..];
+    private readonly List<ServiceProvider> _providers = [];
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public async ValueTask DisposeAsync() {
+        foreach (var provider in _providers) await provider.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task AModule_ReadsAnotherModulesSurface_ButNotItsTables_AndACallIntoItWritesThem_InOneTransaction() {
+        var services = await MigratedAsync();
+        await using var scope = services.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        using (ModuleCode.Enter(typeof(ShippingStep))) {
+            await using var transaction = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
+
+            (await ScalarAsync(session, "SELECT current_user")).Should().Be(_prefix + "_shipping");
+            await ExecuteAsync(session, "INSERT INTO shipping.parcels (id, invoice) VALUES (1, 1)");
+            (await ScalarAsync(session, "SELECT total FROM billing.invoice_totals WHERE id = 1")).Should().Be(10m);
+            (await RefusedAsync(transaction, session, "SELECT total FROM billing.invoices")).Should().BeTrue();
+
+            // Billing's contract: its handler begins a nested unit of work as Billing's code.
+            using (ModuleCode.Enter(typeof(BillingStep))) {
+                await using var call = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
+                (await ScalarAsync(session, "SELECT current_user")).Should().Be(_prefix + "_billing");
+                await ExecuteAsync(session, "UPDATE billing.invoices SET total = 20 WHERE id = 1");
+                (await RefusedAsync(call, session, "SELECT count(*) FROM shipping.parcels")).Should().BeTrue();
+                await call.CommitAsync(Ct);
+            }
+
+            // Back as Shipping after the call: the write is there, the private table is still refused.
+            (await ScalarAsync(session, "SELECT current_user")).Should().Be(_prefix + "_shipping");
+            (await ScalarAsync(session, "SELECT total FROM billing.invoice_totals WHERE id = 1")).Should().Be(20m);
+            (await RefusedAsync(transaction, session, "SELECT total FROM billing.invoices")).Should().BeTrue();
+            await transaction.CommitAsync(Ct);
+        }
+
+        // Outside module code the session runs as the login, which the test container makes a superuser.
+        (await ScalarAsync(session, "SELECT total FROM billing.invoices WHERE id = 1")).Should().Be(20m);
+        (await ScalarAsync(session, "SELECT count(*) FROM shipping.parcels")).Should().Be(1L);
+    }
+
+    [Fact]
+    public async Task OutsideATransaction_ModuleCodeRunsUnderItsRole_AndTheConnectionGoesBackAsTheLogin() {
+        var services = await MigratedAsync();
+
+        await using (var scope = services.CreateAsyncScope()) {
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            using var code = ModuleCode.Enter(typeof(ShippingStep));
+
+            (await ScalarAsync(session, "SELECT current_user")).Should().Be(_prefix + "_shipping");
+            var read = () => ScalarAsync(session, "SELECT total FROM billing.invoices");
+            (await read.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(InsufficientPrivilege);
+        }
+
+        // The next scope borrows a connection from the same pool and starts as the login.
+        await using (var scope = services.CreateAsyncScope()) {
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            (await ScalarAsync(session, "SELECT current_user = session_user")).Should().Be(true);
+        }
+    }
+
+    [Fact]
+    public async Task Migrate_GivesEachModuleItsObjects_AndASecondRunChangesNothing() {
+        var services = await MigratedAsync();
+        var connectionString = services.GetRequiredService<NpgsqlDataSource>().ConnectionString;
+        var before = await GrantsAsync(connectionString);
+
+        var second = await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        second.Should().BeEmpty();
+        (await GrantsAsync(connectionString)).Should().Equal(before);
+        (await ScalarAsync(connectionString,
+                "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'billing.invoices'::regclass"))
+            .Should().Be(_prefix + "_billing");
+        (await ScalarAsync(connectionString,
+                $"SELECT has_table_privilege('{_prefix}_shipping', 'billing.invoice_totals', 'SELECT')"))
+            .Should().Be(true);
+        (await ScalarAsync(connectionString,
+                $"SELECT has_table_privilege('{_prefix}_shipping', 'billing.invoices', 'SELECT')"))
+            .Should().Be(false);
+    }
+
+    [Fact]
+    public async Task DropStream_DropsTheModulesRole() {
+        var services = await MigratedAsync();
+        var connectionString = services.GetRequiredService<NpgsqlDataSource>().ConnectionString;
+        var options = services.GetRequiredService<MigrationRunnerFactory>().Options;
+        var database = services.GetRequiredService<IMigrationDatabaseFactory>().Create(options, null);
+
+        await using (var session = await database.ConnectAsync(true, Ct)) {
+            var history = new MigrationHistoryLocation { Schema = "billing", TableName = options.HistoryTableName };
+            (await session.DropStreamAsync(history, Ct)).Should().BeTrue();
+        }
+
+        (await ScalarAsync(connectionString, $"SELECT count(*) FROM pg_roles WHERE rolname = '{_prefix}_billing'"))
+            .Should().Be(0L);
+        (await ScalarAsync(connectionString, $"SELECT count(*) FROM pg_roles WHERE rolname = '{_prefix}_shipping'"))
+            .Should().Be(1L);
+    }
+
+    [Fact]
+    public async Task Migrate_WithALoginThatMayNotCreateRoles_StopsAndSaysSo() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var server = await fixture.CreateDatabaseAsync(Ct);
+        var login = _prefix + "_login";
+        await ScalarAsync(server, $"CREATE ROLE {login} LOGIN PASSWORD 'boundary-test'");
+        var connectionString = new NpgsqlConnectionStringBuilder(server) {
+            Username = login, Password = "boundary-test"
+        }.ConnectionString;
+
+        var migrate = () => Compose(connectionString).GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        (await migrate.Should().ThrowAsync<MigrationException>()).WithMessage("*CREATEROLE*");
+    }
+
+    private async Task<ServiceProvider> MigratedAsync() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var services = Compose(await fixture.CreateDatabaseAsync(Ct));
+        await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        return services;
+    }
+
+    // Billing keeps invoices private and publishes their totals; Shipping keeps parcels and publishes nothing.
+    private ServiceProvider Compose(string connectionString) {
+        var assembly = typeof(PostgreSqlModuleBoundaryTests).Assembly;
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddPostgreSqlModuleBoundaries(new PostgreSqlModuleBoundaryOptions { RolePrefix = _prefix });
+        services.AddElarionMigrations(options => {
+            options.ApplyOnStartup = false;
+            options.AddStream(new MigrationStream {
+                Name = "Billing", Schema = "billing", ReadSurface = ["billing.invoice_totals"],
+                Scopes = [new MigrationStreamScope(assembly, typeof(BillingStep).Namespace)]
+            });
+            options.AddStream(new MigrationStream {
+                Name = "Shipping", Schema = "shipping",
+                Scopes = [new MigrationStreamScope(assembly, typeof(ShippingStep).Namespace)]
+            });
+            options.AddCodeMigrations(
+                new BillingStep("1",
+                    """
+                    CREATE TABLE billing.invoices (id int PRIMARY KEY, total numeric NOT NULL);
+                    CREATE VIEW billing.invoice_totals AS SELECT id, total FROM billing.invoices;
+                    INSERT INTO billing.invoices (id, total) VALUES (1, 10);
+                    """),
+                new ShippingStep("2", "CREATE TABLE shipping.parcels (id int PRIMARY KEY, invoice int NOT NULL)"));
+        });
+        var provider = services.BuildServiceProvider();
+        _providers.Add(provider);
+        return provider;
+    }
+
+    // Runs sql behind a savepoint and reports whether the database refused it for want of a privilege; the savepoint
+    // keeps the transaction usable.
+    private static async Task<bool> RefusedAsync(IUnitOfWorkScope scope, ISqlSession session, string sql) {
+        await scope.CreateSavepointAsync("probe", Ct);
+        try {
+            await ScalarAsync(session, sql);
+            return false;
+        }
+        catch (PostgresException ex) when (ex.SqlState == InsufficientPrivilege) {
+            await scope.RollbackToSavepointAsync("probe", Ct);
+            return true;
+        }
+    }
+
+    private static async Task<object?> ScalarAsync(ISqlSession session, string sql) {
+        var connection = await session.GetConnectionAsync(Ct);
+        await using var command = connection.CreateCommand();
+        command.Transaction = session.CurrentTransaction;
+        command.CommandText = sql;
+        return await command.ExecuteScalarAsync(Ct);
+    }
+
+    private static async Task ExecuteAsync(ISqlSession session, string sql) {
+        var connection = await session.GetConnectionAsync(Ct);
+        await using var command = connection.CreateCommand();
+        command.Transaction = session.CurrentTransaction;
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    private static async Task<object?> ScalarAsync(string connectionString, string sql) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return await command.ExecuteScalarAsync(Ct);
+    }
+
+    // Every privilege on the relations of the module schemas, and every membership of the login, as text.
+    private async Task<List<string>> GrantsAsync(string connectionString) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            $"""
+             SELECT n.nspname || '.' || c.relname || ' ' || pg_get_userbyid(c.relowner) || ' ' || coalesce(c.relacl::text, '')
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname IN ('billing', 'shipping', 'public')
+             UNION ALL
+             SELECT r.rolname || ' > ' || m.rolname || ' ' || a.inherit_option || ' ' || a.set_option
+             FROM pg_auth_members a JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member
+             WHERE r.rolname LIKE '{_prefix}%'
+             ORDER BY 1
+             """, connection);
+        var grants = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct)) grants.Add(reader.GetString(0));
+        return grants;
+    }
+}

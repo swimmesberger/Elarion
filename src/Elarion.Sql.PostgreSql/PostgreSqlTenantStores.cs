@@ -150,7 +150,10 @@ internal sealed class PostgreSqlTenantStoreProvider(
 
     public IMigrationDatabase CreateMigrationDatabase(DbDataSource dataSource, MigrationOptions migrationOptions,
         ILogger? logger) {
-        return new PostgreSqlMigrationDatabase((NpgsqlDataSource)dataSource, migrationOptions, advisoryLockKey, logger);
+        // Every tenant store gives each stream its module's role, as the catalog does (ADR-0172); the roles belong to the
+        // cluster, so the stores of one server share them.
+        return new PostgreSqlMigrationDatabase((NpgsqlDataSource)dataSource, migrationOptions, advisoryLockKey, logger,
+            services.GetService<PostgreSqlModuleBoundaryOptions>());
     }
 
     public IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource) {

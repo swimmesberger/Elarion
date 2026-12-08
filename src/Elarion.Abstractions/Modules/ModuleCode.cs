@@ -1,0 +1,91 @@
+namespace Elarion.Abstractions.Modules;
+
+/// <summary>
+/// The module code that runs now (ADR-0172): the type of the handler, scheduled job or event consumer whose module the
+/// statements of the scoped SQL session act for. A host that enforces module boundaries in the database (PostgreSQL:
+/// <c>UsePostgreSql(…).EnforceModuleBoundaries()</c>) gives every module with a schema a database role of its own, and
+/// the session takes on the role of the module this type belongs to, by the membership rule of the module's migration
+/// stream; a type that belongs to no such module runs with the login's own privileges, the application's.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The handler pipeline enters it around every handler, the scheduler around every job run and the event buses around
+/// every consumer, only while the host tracks module code (<see cref="ModuleCodeTracking"/> is registered). A module
+/// contract whose implementation forwards to its module's handlers (the documented shape of a contract) runs as the
+/// callee's module that way; an implementation that reaches the database itself enters its own type.
+/// </para>
+/// <para>
+/// The value flows with the execution context, like <see cref="System.Diagnostics.Activity.Current"/>: it reaches the
+/// awaits inside the scope and is gone after it ends.
+/// </para>
+/// </remarks>
+/// <example>
+/// <code>
+/// internal sealed class InvoiceLookup(ISqlSession session) : IInvoiceLookup {
+///     public async ValueTask&lt;decimal&gt; TotalAsync(Guid id, CancellationToken ct) {
+///         using var code = ModuleCode.Enter(typeof(InvoiceLookup));
+///         return await session.QuerySingleAsync&lt;decimal&gt;($"SELECT total FROM billing.invoices WHERE id = {id}", ct);
+///     }
+/// }
+/// </code>
+/// </example>
+public static class ModuleCode {
+    private static readonly AsyncLocal<Type?> CurrentType = new();
+
+    /// <summary>The type of the module code that runs now, or <see langword="null"/> outside any.</summary>
+    public static Type? Current => CurrentType.Value;
+
+    /// <summary>Marks the code until the returned scope is disposed as the code of <paramref name="code"/>'s module.</summary>
+    /// <param name="code">A type of the module: the handler, the job, the consumer, the contract implementation.</param>
+    /// <returns>The scope; disposing it restores the code that ran before.</returns>
+    public static Scope Enter(Type code) {
+        ArgumentNullException.ThrowIfNull(code);
+        var previous = CurrentType.Value;
+        CurrentType.Value = code;
+        return new Scope(previous, true);
+    }
+
+    /// <summary>
+    /// <see cref="Enter"/> when the host tracks module code (<paramref name="services"/> holds
+    /// <see cref="ModuleCodeTracking"/>) and <paramref name="code"/> is known; otherwise a scope that changes nothing, so a
+    /// host that does not enforce module boundaries pays nothing.
+    /// </summary>
+    /// <param name="services">The provider of the scope the code runs in.</param>
+    /// <param name="code">The type of the code that is about to run, when known.</param>
+    /// <returns>The scope; disposing it restores the code that ran before.</returns>
+    public static Scope EnterIfTracked(IServiceProvider services, Type? code) {
+        ArgumentNullException.ThrowIfNull(services);
+        return code is not null && services.GetService(typeof(ModuleCodeTracking)) is not null
+            ? Enter(code)
+            : default;
+    }
+
+    /// <summary>The span of module code; dispose it to end it.</summary>
+    public readonly struct Scope : IDisposable {
+        private readonly Type? _previous;
+        private readonly bool _entered;
+
+        internal Scope(Type? previous, bool entered) {
+            _previous = previous;
+            _entered = entered;
+        }
+
+        /// <inheritdoc />
+        public void Dispose() {
+            if (_entered) CurrentType.Value = _previous;
+        }
+    }
+}
+
+/// <summary>
+/// Registered as a singleton by a host that enforces module boundaries in the database (ADR-0172): the generated handler
+/// pipeline, the scheduler and the event buses enter <see cref="ModuleCode"/> only while it is registered, so a host
+/// without it runs exactly as before.
+/// </summary>
+public sealed class ModuleCodeTracking {
+    /// <summary>The one instance.</summary>
+    public static ModuleCodeTracking Instance { get; } = new();
+
+    private ModuleCodeTracking() {
+    }
+}

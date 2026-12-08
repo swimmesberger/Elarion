@@ -82,6 +82,71 @@ public interface IMigrationSession : IAsyncDisposable {
     Task<bool> DropStreamAsync(MigrationHistoryLocation history, CancellationToken cancellationToken) {
         throw new NotSupportedException($"{GetType().Name} does not drop migration streams.");
     }
+
+    /// <summary>
+    /// The plan an operation drives, before it touches the first history (ADR-0172). A provider that gives each stream a
+    /// database role of its own provisions them here in an exclusive session (creates the roles, grants them, hands each
+    /// stream's schema to its role); a read-only session only keeps the plan. The default does nothing.
+    /// </summary>
+    /// <param name="plan">Every stream of the plan, and which of them this operation runs.</param>
+    /// <param name="cancellationToken">Cancels the provisioning.</param>
+    Task BeginPlanAsync(MigrationSessionPlan plan, CancellationToken cancellationToken) {
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The operation is about to work on <paramref name="stream"/> (<see langword="null"/> for the application's): every
+    /// history call and every step until the next call is the stream's. A provider that gives each stream a database role
+    /// switches to the stream's role here, so the objects its steps create belong to it. The default does nothing.
+    /// </summary>
+    Task EnterStreamAsync(string? stream, CancellationToken cancellationToken) {
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The steps of <paramref name="stream"/> ran, in an exclusive session: a provider that gives each stream a database
+    /// role grants what the stream publishes (its read surface) to the other roles here, before a stream that reads it
+    /// runs. The default does nothing.
+    /// </summary>
+    Task CompleteStreamAsync(string? stream, CancellationToken cancellationToken) {
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Every stream of a run completed, in an exclusive session: a provider that gives each stream a database role
+    /// grants the application's shared objects to the module roles here, and goes back to the login's own role. The
+    /// default does nothing.
+    /// </summary>
+    Task EndPlanAsync(CancellationToken cancellationToken) {
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// The streams of the plan an operation drives, as the session learns them before it touches a history (ADR-0172):
+/// every stream of the plan, of both sets on a store per tenant, in run order with the application's last.
+/// </summary>
+public sealed record MigrationSessionPlan {
+    /// <summary>Every stream of the plan, in run order, the application's last.</summary>
+    public required IReadOnlyList<MigrationSessionStream> Streams { get; init; }
+}
+
+/// <summary>One stream of a <see cref="MigrationSessionPlan"/>.</summary>
+public sealed record MigrationSessionStream {
+    /// <summary>The stream's name; <see langword="null"/> for the application's.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The schema the stream keeps its history in, a plain identifier; <see langword="null"/> where the connection points.</summary>
+    public string? Schema { get; init; }
+
+    /// <summary>The relations of its schema the stream's module publishes as its read surface, each <c>schema.name</c>.</summary>
+    public IReadOnlyList<string> ReadSurface { get; init; } = [];
+
+    /// <summary>The set of steps the stream belongs to.</summary>
+    public MigrationStore Store { get; init; } = MigrationStore.Tenant;
+
+    /// <summary>Whether this operation runs the stream on this database (its set is the runner's).</summary>
+    public bool Runs { get; init; }
 }
 
 /// <summary>

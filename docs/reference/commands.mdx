@@ -110,6 +110,12 @@ A database migrated by a newer release than the one running the command is refus
 ([A downgrade is refused](/docs/capabilities/migrations#a-downgrade-is-refused)). After migrating, the command lists each
 [orphaned stream](#orphaned-streams) of the database; that is information, not a failure.
 
+On a PostgreSQL host that [enforces module boundaries](/docs/reference/configuration#module-boundaries-options-not-config),
+every run first creates the roles that are missing and grants the login membership in each, hands each module's objects
+to its role, runs each module's stream under its role and the application's stream under the application's, and then
+grants each module's read surface to the other roles and revokes the rest. Every statement is idempotent, so a second
+run changes nothing. A login without `CREATEROLE` stops the run before any step with exit code 1.
+
 ## db status
 
 | Option | Default | Meaning |
@@ -227,7 +233,10 @@ Drops the stream of a module the application no longer composes, under the migra
 step after `db status` reported it orphaned. Nothing else drops it.
 
 - **PostgreSQL**: `DROP SCHEMA "<schema>" CASCADE`, with the tables, the data and the history. Refused for `public`
-  and for the schema the application's stream lives in; drop such a stream's tables by hand.
+  and for the schema the application's stream lives in; drop such a stream's tables by hand. On a host that enforces
+  module boundaries it then drops the module's role, after what the role owns and holds in this database
+  (`DROP OWNED BY`); a role that another database of the server still uses (another tenant's store) stays, with a
+  warning, until the last one drops the stream.
 - **SQLite**: has no schemas, so only the history table `<schema>_elarion_schema_history` goes; the command says
   that the stream's tables stay, and you drop them by hand.
 

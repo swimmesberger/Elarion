@@ -37,6 +37,25 @@ minor releases may include breaking changes.
   [Unique constraints as declared errors](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#unique-constraints-as-declared-errors).
 - **`InsertOrGetAsync(row)`** (`Elarion.Sql`, ADR-0173). A keyed record whose key is not generated inserts the row
   unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
+- **Module boundaries enforced by PostgreSQL** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`,
+  `Elarion.Sql.PostgreSql`, `Elarion.Migrations`, `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0172).
+  `UsePostgreSql(…).EnforceModuleBoundaries()` (or after `UsePostgreSqlTenantStores`) gives every module with a schema
+  a `NOLOGIN` role, `{login}_{schema}`, that owns its schema's objects and may only use the other modules' schemas and
+  read their read surfaces, and the application a role, `{login}$app`, for its own stream and the framework's stores;
+  `PostgreSqlModuleBoundaryOptions.RolePrefix` replaces the login in the names. `db migrate` creates the roles, grants
+  the login membership (on PostgreSQL 16 and later `WITH INHERIT FALSE, SET TRUE`, inheriting only the application's),
+  hands each module's objects to its role, runs each stream under its role, and grants each read surface and revokes
+  the rest on every run; a login without `CREATEROLE` stops it with a message that says so. `db drop-stream` drops the
+  module's role with its schema. Every handler, scheduled job and event consumer runs as its module's code
+  (`ModuleCode`, entered by the new `ModuleCodeDecorator` the generated pipeline attaches while the host tracks module
+  code), and the SQL session switches the role per transaction (`SET LOCAL ROLE`), back after a nested unit of work
+  of another module, and outside a transaction with `SET ROLE`, reset before the connection goes back to the pool; an
+  EF Core context in the session switches before each command. A module that reads another module's private table is
+  refused by the database (SQLSTATE 42501). Calling it on a SQLite host throws. The module template's reference host
+  turns it on. New API: `ModuleCode`, `ModuleCodeTracking`, `ISqlSessionRoles`, the `ISqlSessionEnlistment` members
+  `PrepareStatement[Async]` and `ReleaseConnection`, the `IMigrationSession` hooks `BeginPlanAsync`,
+  `EnterStreamAsync`, `CompleteStreamAsync` and `EndPlanAsync` with `MigrationSessionPlan`, and an optional
+  `PostgreSqlModuleBoundaryOptions` on the `PostgreSqlMigrationDatabase` constructors.
 - **Read surfaces and derived read dependencies** (`Elarion.Abstractions`, `Elarion`, `Elarion.Migrations`,
   ADR-0171). A module publishes the relations of its schema other modules may read with `[ReadSurface("schema.name", …)]`
   on its `[AppModule]` class or `[assembly: ReadSurface]` in its contract assembly; every other relation of its schema

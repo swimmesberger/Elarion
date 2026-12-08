@@ -91,4 +91,24 @@ public interface ISqlSessionEnlistment {
     /// join it; outside one each participant writes on its own.
     /// </summary>
     ValueTask FlushAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Brings the database role of <see cref="Connection"/> in line with the code that runs now (ADR-0172), as the
+    /// session does before each of its own statements: a library that runs a statement on the connection itself (an EF
+    /// Core context, through its command interceptor) calls it first, with the connection open. Changes nothing unless
+    /// the host enforces module boundaries (<see cref="ISqlSessionRoles"/>).
+    /// </summary>
+    ValueTask PrepareStatementAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+
+    /// <summary>The synchronous <see cref="PrepareStatementAsync"/>, for a library's synchronous statements.</summary>
+    void PrepareStatement() {
+    }
+
+    /// <summary>
+    /// The library is about to close <see cref="Connection"/>, which it opened itself outside a transaction: the session
+    /// resets a role it set on it (ADR-0172), so the connection goes back to the pool clean. Changes nothing unless the
+    /// host enforces module boundaries.
+    /// </summary>
+    void ReleaseConnection() {
+    }
 }

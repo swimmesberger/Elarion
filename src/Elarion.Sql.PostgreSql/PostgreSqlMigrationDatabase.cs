@@ -22,21 +22,24 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     private readonly string? _schema;
     private readonly long _advisoryLockKey;
     private readonly ILogger _logger;
+    private readonly string? _rolePrefix;
 
     public PostgreSqlMigrationDatabase(string connectionString, MigrationOptions options,
-        long advisoryLockKey, ILogger? logger = null)
+        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null)
         : this(options, advisoryLockKey, logger) {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(connectionString).SearchPath);
         _connectionString = connectionString;
+        _rolePrefix = boundaries?.ResolvePrefix(connectionString);
     }
 
     public PostgreSqlMigrationDatabase(NpgsqlDataSource dataSource, MigrationOptions options,
-        long advisoryLockKey, ILogger? logger = null)
+        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null)
         : this(options, advisoryLockKey, logger) {
         ArgumentNullException.ThrowIfNull(dataSource);
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).SearchPath);
         _dataSource = dataSource;
+        _rolePrefix = boundaries?.ResolvePrefix(dataSource.ConnectionString);
     }
 
     private PostgreSqlMigrationDatabase(MigrationOptions options, long advisoryLockKey, ILogger? logger) {
@@ -74,7 +77,9 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
             exclusive,
             _advisoryLockKey,
             LockTimeoutSeconds,
-            _logger);
+            _logger,
+            _rolePrefix,
+            _options.HistoryTableName);
     }
 
     /// <summary>

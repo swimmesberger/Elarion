@@ -368,6 +368,28 @@ builder.AddElarion(elarion => elarion
 See [Authorization](/docs/concepts/authorization) and
 [Resource authorization](/docs/concepts/resource-authorization#hidden-not-forbidden).
 
+## Module boundaries (options, not config)
+
+`EnforceModuleBoundaries(o => …)` after `UsePostgreSql(…)` or `UsePostgreSqlTenantStores(…)` gives every module with a
+schema a PostgreSQL role of its own, which may read another module's schema only through its read surface
+(`[ReadSurface]`); `db migrate` creates and grants the roles, and every handler, scheduled job and event consumer runs
+its statements under its module's role. A host that names SQLite throws: SQLite has no roles, and the build-time module
+checks are the guard there.
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .EnforceModuleBoundaries());
+```
+
+| Option | Default |
+| --- | --- |
+| `RolePrefix` | the login (`Username`) of the connection string — what the role names start with: `{prefix}_{schema}` for a module, `{prefix}$app` for the application. A name longer than 63 bytes keeps its start and ends in `_` and eight hex digits of a hash of the whole name. Set it when the connection string names no login, or when the login that migrates is not the login that serves |
+
+The login that migrates needs `CREATEROLE` (or is a superuser); without it `db migrate` stops and says so. On PostgreSQL
+16 and later the login may take on every role and inherits only the application's; on 14 and 15 it inherits every role,
+so only the statements of module code are held to a boundary, and `db migrate` warns.
+
 ## Idempotency purge (options, not config)
 
 `AddElarionPostgreSqlIdempotency(configure => …)` (from `Elarion.Idempotency.PostgreSql`) takes an optional

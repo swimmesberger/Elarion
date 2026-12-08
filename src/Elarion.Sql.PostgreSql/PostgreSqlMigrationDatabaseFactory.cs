@@ -9,11 +9,15 @@ namespace Elarion.Sql.PostgreSql;
 /// the central <see cref="NpgsqlDataSource"/> and the advisory-lock key chosen at provider registration, and
 /// builds a <see cref="PostgreSqlMigrationDatabase"/> over the neutral options the neutral
 /// <c>AddElarionMigrations</c> passes in — so migration wiring stays database-neutral and shares the one data
-/// source with the access tier.
+/// source with the access tier. With <paramref name="boundaries"/> (a host that enforces module boundaries, ADR-0172)
+/// the database gives each stream its module's role.
 /// </summary>
-internal sealed class PostgreSqlMigrationDatabaseFactory(NpgsqlDataSource dataSource, long advisoryLockKey)
+internal sealed class PostgreSqlMigrationDatabaseFactory(
+    NpgsqlDataSource dataSource,
+    long advisoryLockKey,
+    PostgreSqlModuleBoundaryOptions? boundaries = null)
     : IMigrationDatabaseFactory {
     public IMigrationDatabase Create(MigrationOptions options, ILogger? logger) {
-        return new PostgreSqlMigrationDatabase(dataSource, options, advisoryLockKey, logger);
+        return new PostgreSqlMigrationDatabase(dataSource, options, advisoryLockKey, logger, boundaries);
     }
 }

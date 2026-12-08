@@ -22,6 +22,7 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
     private readonly long _advisoryLockKey;
     private readonly int _lockTimeoutSeconds;
     private readonly ILogger _logger;
+    private readonly ModuleRoleProvisioner? _roles;
 
     internal PostgreSqlMigrationSession(
         NpgsqlConnection connection,
@@ -31,8 +32,15 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         bool holdsLock,
         long advisoryLockKey,
         int lockTimeoutSeconds,
-        ILogger logger) {
+        ILogger logger,
+        string? rolePrefix = null,
+        string historyTableName = "elarion_schema_history") {
         _connection = connection;
+        // A host that enforces module boundaries (ADR-0172): each stream runs under its module's database role.
+        _roles = rolePrefix is null
+            ? null
+            : new ModuleRoleProvisioner(connection, rolePrefix, schema, historyTableName, commandTimeoutSeconds, holdsLock,
+                logger);
         _lifetime = lifetime;
         _commandTimeoutSeconds = commandTimeoutSeconds;
         _holdsLock = holdsLock;
@@ -141,12 +149,34 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
                 + "it is not dropped as a stream's schema. Drop the orphaned stream's tables and its history table "
                 + $"{PostgreSqlMigrationDatabaseTools.Quote(schema)}.{PostgreSqlMigrationDatabaseTools.Quote(history.TableName)} by hand.");
 
-        await using var command = new NpgsqlCommand(
-            $"DROP SCHEMA IF EXISTS {PostgreSqlMigrationDatabaseTools.Quote(schema)} CASCADE", _connection) {
-            CommandTimeout = _commandTimeoutSeconds
-        };
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await using (var command = new NpgsqlCommand(
+                         $"DROP SCHEMA IF EXISTS {PostgreSqlMigrationDatabaseTools.Quote(schema)} CASCADE", _connection) {
+                         CommandTimeout = _commandTimeoutSeconds
+                     }) {
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        // The module's role goes with its schema (ADR-0172), once no other database of the cluster still holds its objects.
+        if (_roles is not null && await _roles.DropRoleAsync(schema, cancellationToken))
+            _logger.LogInformation("Dropped the database role of the stream in schema {Schema}.", schema);
+
         return true;
+    }
+
+    public Task BeginPlanAsync(MigrationSessionPlan plan, CancellationToken cancellationToken) {
+        return _roles?.BeginAsync(plan, cancellationToken) ?? Task.CompletedTask;
+    }
+
+    public Task EnterStreamAsync(string? stream, CancellationToken cancellationToken) {
+        return _roles?.EnterAsync(stream, cancellationToken) ?? Task.CompletedTask;
+    }
+
+    public Task CompleteStreamAsync(string? stream, CancellationToken cancellationToken) {
+        return _roles?.CompleteAsync(stream, cancellationToken) ?? Task.CompletedTask;
+    }
+
+    public Task EndPlanAsync(CancellationToken cancellationToken) {
+        return _roles?.EndAsync(cancellationToken) ?? Task.CompletedTask;
     }
 
     // Exactly pg_dump's line: CREATE SCHEMA, one (possibly quoted) name, a semicolon. Anything else is left alone.
@@ -154,6 +184,16 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
     private static partial Regex PgDumpCreateSchema();
 
     public async ValueTask DisposeAsync() {
+        // A run that failed midway left a stream's role set: the login takes its own back, so a pooled connection goes
+        // back to the pool as the login and the advisory lock is released by the login that took it.
+        if (_roles?.CurrentRole is not null)
+            try {
+                await _roles.ResetAsync(CancellationToken.None);
+            }
+            catch (Exception ex) {
+                _logger.LogDebug(ex, "Resetting the migration session's role failed; the connection will be discarded.");
+            }
+
         if (_holdsLock) await ReleaseLockAsync();
 
         await _lifetime.DisposeAsync();
