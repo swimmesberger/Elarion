@@ -17,7 +17,8 @@ namespace Elarion.Sql.Generators;
 /// </summary>
 public sealed partial class SqlRecordMapperGenerator {
     private const string SnapshotFileName = "elarion-sql-schema.json";
-    private const int SnapshotFormat = 1;
+    // The newest format the generator reads; it reads every earlier one (format 2: a view's derived nullability, ADR-0178).
+    private const int SnapshotFormat = 2;
 
     private static readonly DiagnosticDescriptor TableNotInSnapshot = new(
         "ELSQL021",
@@ -164,6 +165,10 @@ public sealed partial class SqlRecordMapperGenerator {
         EquatableArray<string> Values) {
         // Whether the column has a default: an archive table's column of its own may be NOT NULL with one (ADR-0155).
         public bool HasDefault { get; init; }
+
+        // Whether the column's nullability is not known: a view's column 'db snapshot' could not derive (ADR-0178), or any
+        // view column of a format 1 snapshot. Nullable is then true, and the nullability check skips the column.
+        public bool NullabilityUnknown { get; init; }
     }
 
     private sealed record SchemaEnumModel(string? Schema, string Name, EquatableArray<string> Labels);
@@ -235,8 +240,8 @@ public sealed partial class SqlRecordMapperGenerator {
         if (root is not Dictionary<string, object?> document) return Unreadable("it is not a JSON object");
 
         var format = document.TryGetValue("format", out var formatValue) && formatValue is double number ? (int)number : 0;
-        if (format != SnapshotFormat)
-            return Unreadable("it has format " + format + ", this version of Elarion reads format " + SnapshotFormat);
+        if (format is < 1 or > SnapshotFormat)
+            return Unreadable("it has format " + format + ", this version of Elarion reads formats 1 to " + SnapshotFormat);
 
         snapshotDocument = document;
         var provider = Text(document, "provider") ?? "";
@@ -247,13 +252,14 @@ public sealed partial class SqlRecordMapperGenerator {
             Objects(table, "columns").Select(column => new SchemaColumnModel(
                 Text(column, "name") ?? "",
                 Text(column, "type") ?? "",
-                Flag(column, "nullable"),
+                Flag(column, "nullable") || UnknownNullability(table, column),
                 Flag(column, "identity"),
                 Flag(column, "generated"),
                 Text(column, "comment"),
                 column.TryGetValue("values", out var values) && values is List<object?>,
                 Strings(column, "values").ToEquatableArray()) {
-                HasDefault = Text(column, "default") is not null
+                HasDefault = Text(column, "default") is not null,
+                NullabilityUnknown = UnknownNullability(table, column)
             }).ToImmutableArray().ToEquatableArray(),
             Strings(table, "primaryKey").ToEquatableArray(),
             (table.TryGetValue("uniqueKeys", out var keys) && keys is List<object?> keyList
@@ -295,6 +301,12 @@ public sealed partial class SqlRecordMapperGenerator {
         return new SchemaInput(
             new SchemaModel(provider, Text(document, "defaultSchema"), tables.ToEquatableArray(), enums.ToEquatableArray(), stale.Count > 0),
             diagnostics.ToEquatableArray());
+
+        // A view's column whose nullability the snapshot does not know: format 1 knew none, format 2 leaves 'nullable' out
+        // where 'db snapshot' could not derive it (ADR-0178).
+        bool UnknownNullability(Dictionary<string, object?> table, Dictionary<string, object?> column) {
+            return Text(table, "kind") == "view" && (format == 1 || !column.ContainsKey("nullable"));
+        }
 
         SchemaInput Unreadable(string reason) {
             return new SchemaInput(null,
@@ -491,7 +503,15 @@ public sealed partial class SqlRecordMapperGenerator {
                 diagnostics.Add(DiagnosticInfo.Create(ColumnTypeMismatch, column.Location, model.TypeFqn, label,
                     Show(column), table.QualifiedName, target.Name, target.Type.Length == 0 ? "(none)" : target.Type));
 
-            if (!table.IsView) {
+            // A view's column is checked one way only, and only where 'db snapshot' derived its nullability (ADR-0178): a
+            // non-null property over a column that can be NULL fails on read; a nullable property over a column the view
+            // proves non-null reads correctly, and a view is not written.
+            if (table.IsView) {
+                if (!column.IsNullable && target.Nullable && !target.NullabilityUnknown)
+                    diagnostics.Add(DiagnosticInfo.Create(NullabilityMismatch, column.Location, model.TypeFqn, label,
+                        "is not nullable", table.QualifiedName, target.Name, "can be NULL; make the property nullable"));
+            }
+            else {
                 var inKey = table.PrimaryKey.Any(key => SameName(key, target.Name));
                 // A column of a nullable value object holds NULL whenever the value object is null (spec 0017).
                 if (!column.IsNullable && !column.GroupIsNullable && target.Nullable && !inKey && !target.Identity)

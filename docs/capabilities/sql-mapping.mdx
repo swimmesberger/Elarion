@@ -971,8 +971,33 @@ Types are compared by what the column holds: on PostgreSQL a `long` fits `bigint
 `varchar` and `citext`, a `[SqlJson]` value fits `jsonb`, `json` or `text`; on SQLite the declared type's affinity
 decides. A column with `[SqlColumn(TypeName = "…")]` must have that type, and an enum stored by name over a
 PostgreSQL enum type needs it, because the statements bind text otherwise. A record over a view is checked for
-columns and types only; a view's columns carry no nullability and no key. A projection that names no table
-(`[SqlRecord]` on the row of an aggregate query) is not checked.
+columns, types and, where `db snapshot` derived it, nullability (see [Views](#views)), never for its key. A
+projection that names no table (`[SqlRecord]` on the row of an aggregate query) is not checked.
+
+#### Views
+
+PostgreSQL keeps no `NOT NULL` for a view's columns, so on PostgreSQL `db snapshot` derives each one from the view's
+plan
+([ADR-0178](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0178-a-view-columns-nullability-is-derived-from-its-plan.md)).
+A view column is:
+
+- **non-null** when the plan proves it: a `NOT NULL` column read as it is, off the nullable side of every outer join
+  (through views over views and materialized views), a literal, `count(…)`, `row_number()` and the other ranks,
+  `COALESCE(…)` with an argument that is non-null, or a cast of such a column;
+- **nullable** when the plan proves that: a nullable column, a column of an outer join's nullable side (whatever its
+  table or domain declares), `NULL`;
+- **not known** otherwise: another expression or aggregate (`sum`, `max`, `upper(…)`), a column of a `UNION`, of a
+  grouped view read by another view, of a `GROUPING SETS` grouping, of a function or a CTE.
+
+| Reader | Non-null column | Nullable column | Not known |
+| --- | --- | --- | --- |
+| A record from the schema | non-null property | nullable property | nullable property |
+| A record with a non-null property | checked | `ELSQL024` | not checked |
+| A statement read into a non-null property | checked | `ELSQL040` | not checked |
+
+A nullable property over a non-null view column is not reported: a view is read, not written. The snapshot leaves
+`nullable` out of a column that is not known; a snapshot of format 1, written before this, knows no view column, and
+the build reads it as before until `db snapshot` writes it again. On SQLite a view's columns are not known.
 
 The generator also compares the embedded migration scripts with the steps the snapshot was written from. A script
 added or changed since (its name and checksum are not in the file) makes the snapshot **stale**: the warning
@@ -994,7 +1019,8 @@ The generator writes one `init` property per column into the record's partial ha
 
 - named in PascalCase (`queued_at` → `QueuedAt`), documented by the column's comment;
 - typed by the column (`text` → `string`, `timestamptz` → `DateTimeOffset`, `integer[]` → `int[]` under the Npgsql
-  provider), nullable when the column is;
+  provider), nullable when the column is, and for a view unless its plan proves the column non-null (see
+  [Views](#views));
 - `required` when the column is `NOT NULL` and the database does not fill it.
 
 The primary key becomes the key (with [`ByKey`, `Set` and the key statements](#rows-by-key)), identity and computed
@@ -1032,7 +1058,7 @@ every statement against its description:
 | The database refuses the statement (a table or column that does not exist, a syntax error): the SQLSTATE and message | `ELSQL037` |
 | A statement read into a `[SqlRecord]` by its own mapper: a mapped column the result does not have | `ELSQL038` |
 | A result column whose type does not hold the property's type | `ELSQL039` |
-| A non-null property over a result column read from a nullable table column (select `COALESCE(…)` or make the property nullable) | `ELSQL040` |
+| A non-null property over a result column read from a nullable table column, or a view column that can be NULL (select `COALESCE(…)` or make the property nullable) | `ELSQL040` |
 | The statement is not in the snapshot (new or changed since `db snapshot`) | `ELSQL041` (warning) |
 
 Only a **fixed-text statement** is described: an interpolated string passed directly to `QueryAsync`,
@@ -1067,7 +1093,9 @@ A column read from the nullable side of an outer join can be NULL whatever its t
 PostgreSQL plans each statement with `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)` and records such a column as
 nullable: the inner side of a `LEFT JOIN`, the outer side of a `RIGHT JOIN`, both sides of a `FULL JOIN`
 ([ADR-0176](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0176-a-row-record-is-written-from-its-statement-s-description.md)).
-A non-nullable property for it is then `ELSQL040`. This needs PostgreSQL 16 or later.
+A non-nullable property for it is then `ELSQL040`. This needs PostgreSQL 16 or later. A result column read from a
+view takes the nullability the statement's own plan proves, in which the view is expanded, or, where it proves
+nothing, the view column's: nullable when that can be NULL, not known otherwise ([Views](#views)).
 
 ### Reading another module's read surface
 
@@ -1120,9 +1148,11 @@ changes:
 </PropertyGroup>
 ```
 
-**The nullability of a view's columns is not checked.** PostgreSQL keeps no `NOT NULL` for a view's columns, so the
-snapshot records every one as nullable: a record from the schema over a view gets nullable properties, and `ELSQL024`
-and `ELSQL040` never fire for a view. Declare a property non-null yourself where the view guarantees a value.
+**The nullability of a surface's columns is checked** where `db snapshot` derives it from the view's plan
+([Views](#views)): a non-null property over a column of the surface that can be NULL is `ELSQL024` for a record and
+`ELSQL040` for a statement, and a record from the schema gets non-null properties for the columns the view guarantees.
+A column the plan proves nothing about (a sum, a column of a grouped view read by another view) gives a nullable
+property and is not reported.
 
 ### Row records from a statement
 
@@ -1158,7 +1188,8 @@ record's mapper:
 - typed by the result column as a record from the schema is (`int8` → `long`, `timestamptz` → `DateTimeOffset`);
 - nullable unless the description says the column cannot be NULL: a column of a `NOT NULL` table column is not, a
   column of the outer side of an outer join is, and an expression (`count(l.id)`) is, because the description does
-  not know. A non-nullable property is `required`.
+  not know. A column of a view is not when the statement's plan proves it (see [Views](#views)). A non-nullable
+  property is `required`.
 
 A property the record declares is not generated and is checked against its result column (`ELSQL038` to `ELSQL040`):
 that is where an enum, a converted type, a JSON column, a narrower nullability or another name goes. A row record maps

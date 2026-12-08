@@ -43,7 +43,11 @@ public sealed class SchemaSnapshotTests {
             },
             new SchemaTable {
                 Schema = "public", Name = "people_view", Kind = SchemaTableKind.View,
-                Columns = [new SchemaColumn { Name = "id", Type = "int8", Nullable = true }]
+                Columns = [
+                    new SchemaColumn { Name = "id", Type = "int8" },
+                    new SchemaColumn { Name = "email", Type = "text", Nullable = true },
+                    new SchemaColumn { Name = "total", Type = "numeric", Nullable = true, NullabilityUnknown = true }
+                ]
             }
         ],
         Enums = [new SchemaEnum { Schema = "public", Name = "mood", Labels = ["sad", "happy"] }]
@@ -62,7 +66,7 @@ public sealed class SchemaSnapshotTests {
         read.Enums[0].Labels.Should().Equal("sad", "happy");
         read.Tables[0].UniqueConstraints.Should().BeEquivalentTo(Sample.Tables[0].UniqueConstraints, options => options.WithStrictOrdering());
         read.Tables[1].UniqueConstraints.Should().BeEmpty();
-        json.Should().StartWith("{\n  \"format\": 1,").And.EndWith("}\n").And.NotContain("\r");
+        json.Should().StartWith("{\n  \"format\": 2,").And.EndWith("}\n").And.NotContain("\r");
         json.Should().NotContain("\"identity\": false").And.NotContain("\"generated\"");
         json.Should().NotContain("\"statements\"", "a snapshot that describes no statement leaves the key out");
         read.Statements.Should().BeNull();
@@ -112,10 +116,34 @@ public sealed class SchemaSnapshotTests {
     }
 
     [Fact]
-    public void Parse_RefusesAnotherFormat() {
-        var act = () => SchemaSnapshot.Parse("""{ "format": 2, "provider": "sqlite" }""");
+    public void ToJson_RoundTripsAViewColumnsNullability_AndLeavesAnUnknownOneOut() {
+        var json = Sample.ToJson();
 
-        act.Should().Throw<FormatException>().WithMessage("*format 2*db snapshot*");
+        var view = SchemaSnapshot.Parse(json).Tables[1].Columns;
+
+        view.Select(c => (c.Name, c.Nullable, c.NullabilityUnknown)).Should().Equal(
+            ("id", false, false), ("email", true, false), ("total", true, true));
+        json.Should().Contain("\"name\": \"total\",\n          \"type\": \"numeric\"\n        }",
+            "a view column whose nullability is not known has no 'nullable' (ADR-0178)");
+    }
+
+    [Fact]
+    public void Parse_ReadsFormat1_WithEveryViewColumnsNullabilityUnknown() {
+        var json = Sample.ToJson().Replace("\"format\": 2,", "\"format\": 1,", StringComparison.Ordinal);
+
+        var read = SchemaSnapshot.Parse(json);
+
+        read.Tables[1].Columns.Should().OnlyContain(c => c.Nullable && c.NullabilityUnknown,
+            "format 1 knew no view column's nullability, and wrote 'nullable' for each");
+        read.Tables[0].Columns.Should().OnlyContain(c => !c.NullabilityUnknown);
+        read.Tables[0].FindColumn("name")!.Nullable.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Parse_RefusesAnotherFormat() {
+        var act = () => SchemaSnapshot.Parse("""{ "format": 3, "provider": "sqlite" }""");
+
+        act.Should().Throw<FormatException>().WithMessage("*format 3*formats 1 to 2*db snapshot*");
     }
 
     [Theory]

@@ -7,7 +7,9 @@ namespace Elarion.Migrations;
 /// <summary>
 /// The file layout of a <see cref="SchemaSnapshot"/>, written and read without reflection. A member that holds its
 /// default (no comment, not an identity, an empty list) is left out, so that the file stays short and a change to
-/// the schema is a small diff. The SQL generator reads the same layout with a reader of its own.
+/// the schema is a small diff. A view's column whose nullability is not known has no <c>nullable</c> member (format 2,
+/// ADR-0178); format 1, which knew no view column's nullability, is still read. The SQL generator reads the same layout
+/// with a reader of its own.
 /// </summary>
 internal static class SchemaSnapshotJson {
     private static readonly JsonWriterOptions WriterOptions = new() {
@@ -63,7 +65,8 @@ internal static class SchemaSnapshotJson {
                     writer.WriteStartObject();
                     writer.WriteString("name", column.Name);
                     writer.WriteString("type", column.Type);
-                    writer.WriteBoolean("nullable", column.Nullable);
+                    if (!column.NullabilityUnknown || table.Kind == SchemaTableKind.Table)
+                        writer.WriteBoolean("nullable", column.Nullable);
                     if (column.Default is not null) writer.WriteString("default", column.Default);
                     if (column.Identity) writer.WriteBoolean("identity", true);
                     if (column.Generated) writer.WriteBoolean("generated", true);
@@ -178,9 +181,9 @@ internal static class SchemaSnapshotJson {
                 throw new FormatException("The schema snapshot is not a JSON object.");
 
             var format = root.TryGetProperty("format", out var formatElement) && formatElement.TryGetInt32(out var f) ? f : 0;
-            if (format != SchemaSnapshot.CurrentFormat)
+            if (format is < 1 or > SchemaSnapshot.CurrentFormat)
                 throw new FormatException(
-                    $"The schema snapshot has format {format}; this version of Elarion reads format {SchemaSnapshot.CurrentFormat}. Write it again with 'db snapshot'.");
+                    $"The schema snapshot has format {format}; this version of Elarion reads formats 1 to {SchemaSnapshot.CurrentFormat}. Write it again with 'db snapshot'.");
 
             return new SchemaSnapshot {
                 Provider = RequiredString(root, "provider"),
@@ -201,17 +204,23 @@ internal static class SchemaSnapshotJson {
                     Kind = OptionalString(table, "kind") == "view" ? SchemaTableKind.View : SchemaTableKind.Table,
                     Stream = OptionalString(table, "stream"),
                     Comment = OptionalString(table, "comment"),
-                    Columns = Array(table, "columns").Select(column => new SchemaColumn {
-                        Name = RequiredString(column, "name"),
-                        Type = RequiredString(column, "type"),
-                        Nullable = Boolean(column, "nullable"),
-                        Default = OptionalString(column, "default"),
-                        Identity = Boolean(column, "identity"),
-                        Generated = Boolean(column, "generated"),
-                        Comment = OptionalString(column, "comment"),
-                        Values = column.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array
-                            ? Strings(values)
-                            : null
+                    Columns = Array(table, "columns").Select(column => {
+                        // A view's column: format 1 knew no nullability of it; format 2 leaves 'nullable' out when it is not known.
+                        var unknown = OptionalString(table, "kind") == "view"
+                                      && (format == 1 || !column.TryGetProperty("nullable", out _));
+                        return new SchemaColumn {
+                            Name = RequiredString(column, "name"),
+                            Type = RequiredString(column, "type"),
+                            Nullable = unknown || Boolean(column, "nullable"),
+                            NullabilityUnknown = unknown,
+                            Default = OptionalString(column, "default"),
+                            Identity = Boolean(column, "identity"),
+                            Generated = Boolean(column, "generated"),
+                            Comment = OptionalString(column, "comment"),
+                            Values = column.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array
+                                ? Strings(values)
+                                : null
+                        };
                     }).ToList(),
                     PrimaryKey = table.TryGetProperty("primaryKey", out var key) && key.ValueKind == JsonValueKind.Array
                         ? Strings(key)

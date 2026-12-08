@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "provider": "postgresql",
   "defaultSchema": "public",
   "streams": [
@@ -79,6 +79,15 @@
       ],
       "primaryKey": [
         "device_id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "device_provisioning_pkey",
+          "columns": [
+            "device_id"
+          ],
+          "primary": true
+        }
       ]
     },
     {
@@ -109,6 +118,15 @@
       ],
       "primaryKey": [
         "device_id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "devices_pkey",
+          "columns": [
+            "device_id"
+          ],
+          "primary": true
+        }
       ]
     },
     {
@@ -182,6 +200,18 @@
         "scope",
         "owner",
         "key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_idempotency_keys",
+          "columns": [
+            "operation",
+            "scope",
+            "owner",
+            "key"
+          ],
+          "primary": true
+        }
       ]
     },
     {
@@ -262,6 +292,15 @@
       ],
       "primaryKey": [
         "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_outbox_messages",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
       ]
     },
     {
@@ -298,6 +337,17 @@
         "device_id",
         "metric",
         "recorded_at"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "readings_pkey",
+          "columns": [
+            "device_id",
+            "metric",
+            "recorded_at"
+          ],
+          "primary": true
+        }
       ]
     }
   ],

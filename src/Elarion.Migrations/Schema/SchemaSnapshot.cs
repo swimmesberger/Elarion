@@ -15,8 +15,12 @@ public sealed record SchemaSnapshot {
     /// <summary>The file name the generator and the commands look for: <c>elarion-sql-schema.json</c>.</summary>
     public const string FileName = "elarion-sql-schema.json";
 
-    /// <summary>The version of the file's layout this library writes and reads.</summary>
-    public const int CurrentFormat = 1;
+    /// <summary>
+    /// The version of the file's layout this library writes. It reads this one and format 1, which predates the derived
+    /// nullability of a view's columns (ADR-0178): a view's columns read from a format 1 file have
+    /// <see cref="SchemaColumn.NullabilityUnknown"/> set.
+    /// </summary>
+    public const int CurrentFormat = 2;
 
     /// <summary>The database the snapshot describes: <c>postgresql</c> or <c>sqlite</c>.</summary>
     public required string Provider { get; init; }
@@ -163,7 +167,11 @@ public enum SchemaTableKind {
     /// <summary>A table (on PostgreSQL also a partitioned table).</summary>
     Table,
 
-    /// <summary>A view or a materialized view: its columns' nullability is not known.</summary>
+    /// <summary>
+    /// A view or a materialized view. PostgreSQL keeps no <c>NOT NULL</c> for its columns, so <c>db snapshot</c> derives
+    /// each column's nullability from the view's plan (ADR-0178); a column it cannot derive has
+    /// <see cref="SchemaColumn.NullabilityUnknown"/> set.
+    /// </summary>
     View
 }
 
@@ -179,8 +187,21 @@ public sealed record SchemaColumn {
     /// </summary>
     public required string Type { get; init; }
 
-    /// <summary>Whether the column accepts <c>NULL</c>.</summary>
+    /// <summary>
+    /// Whether the column can hold <c>NULL</c>. For a view's column <see langword="false"/> only when the view's
+    /// definition proves it never does (ADR-0178), and <see langword="true"/> when that is not known
+    /// (<see cref="NullabilityUnknown"/>), so that a reader of this property alone never takes a column that can be NULL
+    /// for a non-null one.
+    /// </summary>
     public bool Nullable { get; init; }
+
+    /// <summary>
+    /// Whether the column's nullability is not known: a view's column that is neither a table's column read as it is nor
+    /// an expression <c>db snapshot</c> proves non-null (ADR-0178), every column of a SQLite view, and every view column
+    /// of a format 1 snapshot. <see cref="Nullable"/> is then <see langword="true"/>, and a check that reports a column
+    /// that can be NULL skips it. Always <see langword="false"/> for a table's column.
+    /// </summary>
+    public bool NullabilityUnknown { get; init; }
 
     /// <summary>The default expression as the database writes it back; <see langword="null"/> for none.</summary>
     public string? Default { get; init; }
@@ -240,10 +261,11 @@ public sealed record SchemaStatementColumn {
     public required string Type { get; init; }
 
     /// <summary>
-    /// Whether the column can be <c>NULL</c>, as its table declares it, known when the result reads a column of a table
-    /// as it is; <see langword="null"/> for an expression or a view's column. On PostgreSQL a column read from the
-    /// nullable side of an outer join is <see langword="true"/> whatever its table declares, as the statement's generic
-    /// plan shows (ADR-0176).
+    /// Whether the column can be <c>NULL</c>, known when the result reads a column of a table or a view as it is: as the
+    /// table declares it, or as <c>db snapshot</c> derives it for the view's column (ADR-0178); <see langword="null"/> for
+    /// an expression, or a view's column whose nullability is not known. On PostgreSQL a column read from the nullable
+    /// side of an outer join is <see langword="true"/> whatever its table or view says, as the statement's generic plan
+    /// shows (ADR-0176).
     /// </summary>
     public bool? Nullable { get; init; }
 

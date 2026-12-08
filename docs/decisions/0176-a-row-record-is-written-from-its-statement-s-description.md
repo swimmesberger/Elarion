@@ -109,3 +109,8 @@ join node names its `Join Type` (`Inner`, `Left`, `Right`, `Full`, `Semi`, `Anti
 - A new row record is written in two steps: declare it and build (`ELSQL064`), run `db snapshot`, then write the code
   that reads its generated properties.
 - Row records from a statement need PostgreSQL, like the descriptions they come from.
+
+*Amended by [ADR-0178](0178-a-view-columns-nullability-is-derived-from-its-plan.md):* a result column that reads a view's
+column takes the nullability the statement's plan proves, in which the view is expanded, or, where it proves nothing,
+the view column's derived nullability (nullable when that can be NULL, not known otherwise). A row record from a
+statement over a view gets a non-null property where the plan proves it.

@@ -170,6 +170,10 @@ connection pool.
   the schema over a view gets nullable properties, and `ELSQL024` and `ELSQL040` never fire for a view. Describing a
   view's definition (`pg_get_viewdef`) through the statement description that `db snapshot` already runs, to carry the
   nullability of its source columns, is the proposed next step; it is not built.
+  *Amended by [ADR-0178](0178-a-view-columns-nullability-is-derived-from-its-plan.md):* `db snapshot` derives each view
+  column's nullability from the view's plan instead, and records a column the plan proves nothing about as not known;
+  `ELSQL024` and `ELSQL040` fire for a column of a read surface that can be NULL, and a record from the schema over a
+  view gets non-null properties where the view guarantees a value.
 
 ## Rejected alternatives
 

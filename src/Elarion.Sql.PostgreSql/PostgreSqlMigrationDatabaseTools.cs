@@ -123,6 +123,19 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
                 });
         }
 
+        // PostgreSQL keeps no NOT NULL for a view's column: it is derived from the view's plan, and not known where the
+        // plan proves nothing (ADR-0178).
+        var views = new ViewNullability(connection);
+        foreach (var (oid, schema, name, kind, _) in relations) {
+            if (kind is not ('v' or 'm') || !columns.TryGetValue(oid, out var list)) continue;
+
+            var derived = await views.ColumnsAsync(schema, name, cancellationToken);
+            for (var i = 0; i < list.Count; i++) {
+                var nullable = derived?.GetValueOrDefault(list[i].Name);
+                list[i] = list[i] with { Nullable = nullable ?? true, NullabilityUnknown = nullable is null };
+            }
+        }
+
         return new SchemaSnapshot {
             Provider = Provider,
             DefaultSchema = defaultSchema,

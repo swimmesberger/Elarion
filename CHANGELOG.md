@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A view column's nullability is derived from the view's plan** (`Elarion.Sql.PostgreSql`, `Elarion.Migrations`,
+  `Elarion.Sql.Generators`, ADR-0178). `db snapshot` plans each view and materialized view with `EXPLAIN (VERBOSE,
+  FORMAT JSON)` and records a column as non-null only when the plan proves it: a `NOT NULL` column of a base table or
+  view outside the nullable side of an outer join, a literal, `count(*)`, a ranking function, or a `coalesce` with a
+  non-null argument. A column it cannot prove is recorded without `nullable`, as unknown. A module read surface read
+  with a non-nullable property for a column that can be NULL now reports `ELSQL024` (a `[SqlRecord(Schema, Table)]` over
+  the view) and `ELSQL040` (a described statement); a `FromSchema` record over a view, and a row record from a
+  statement over one, get non-nullable properties where the plan proves them. A statement column read from a view is
+  decided by the statement's own plan. The snapshot's format is now 2: this version reads formats 1 and 2, an older
+  Elarion refuses format 2. Run `db snapshot` again to record it. See [Views](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#views).
 - **Row records from a statement** (`Elarion.Sql`, ADR-0176): `[SqlRecord(FromStatement = nameof(Query))]` names a
   static member of the record that returns `new SqlStatement($"…")` of fixed text. The build registers the statement
   for `db snapshot`, and the generator writes one property per result column from its description: named from the
@@ -1094,6 +1104,9 @@ minor releases may include breaking changes.
   value object that is not nullable itself no longer fails the build with `ELSQL024` against a nullable column of
   the snapshot, or with `ELSQL040` against a result column that allows NULL: the value object is stored as all of
   its columns NULL and read as null when they are.
+- **A view column of a `NOT NULL` domain is not called non-null** (`Elarion.Sql.PostgreSql`): `db snapshot` recorded
+  such a view column as non-null even when the view could return NULL for it, for example from the nullable side of a
+  `LEFT JOIN`.
 - **A host without `Elarion.JsonRpc` compiles** (`Elarion`): the bootstrapper writes the MCP tool table only when the
   host references `Elarion.JsonRpc`, whose types describe it. A host with no transport package, such as a worker or a
   module's test host, failed to compile with `CS0234` on `Elarion.JsonRpc`.

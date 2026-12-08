@@ -29,8 +29,10 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
             cancellationToken.ThrowIfCancellationRequested();
             try {
                 var statement = await DescribeAsync(connection, text, cancellationToken);
+                var plan = statement.Columns.Count == 0 ? null : await PlanAsync(connection, text, cancellationToken);
                 described.Add(statement with {
-                    OuterJoinColumns = await OuterJoinColumnsAsync(connection, text, statement.Columns.Count, cancellationToken)
+                    Plan = plan,
+                    OuterJoinColumns = plan is null ? NoColumns : OuterJoinColumns(plan, statement.Columns.Count)
                 });
             }
             catch (PostgresException ex) {
@@ -40,12 +42,23 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
 
         var types = await TypeNamesAsync(connection,
             [.. described.SelectMany(d => d.Columns).Select(c => c.TypeOid).Distinct()], cancellationToken);
-        var origins = await OriginsAsync(connection,
+        var views = new ViewNullability(connection);
+        var origins = await OriginsAsync(connection, views,
             [.. described.SelectMany(d => d.Columns).Where(c => c.TableOid != 0).Select(c => (c.TableOid, c.Attribute)).Distinct()],
             cancellationToken);
 
+        // A result column that reads a view's column is decided by the statement's own plan, in which the planner expanded
+        // the view (ADR-0178): the view's derivation alone would miss an outer join of the statement whose nullable side
+        // computes the column (a literal of the view, say).
+        var planned = new Dictionary<int, bool?[]>();
+        for (var n = 0; n < described.Count; n++) {
+            var d = described[n];
+            if (d.Plan is { } plan && d.Columns.Any(c => origins.GetValueOrDefault((c.TableOid, c.Attribute)) is { View: true }))
+                planned[n] = await views.PlanAsync(plan, d.Columns.Count, cancellationToken);
+        }
+
         return [
-            .. described.Select(d => new SchemaStatement {
+            .. described.Select((d, n) => new SchemaStatement {
                 Text = d.Text,
                 Parameters = d.Parameters,
                 Error = d.Error,
@@ -55,9 +68,8 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
                         return new SchemaStatementColumn {
                             Name = c.Name,
                             Type = types.GetValueOrDefault(c.TypeOid) ?? c.FallbackType,
-                            // A column read from the nullable side of an outer join can be NULL whatever its table
-                            // declares (ADR-0176).
-                            Nullable = origin is not null && d.OuterJoinColumns.Contains(i) ? true : origin?.Nullable,
+                            Nullable = Nullability(origin, d.OuterJoinColumns.Contains(i),
+                                planned.TryGetValue(n, out var columns) ? columns[i] : null),
                             Table = origin?.Table,
                             Column = origin?.Column
                         };
@@ -65,6 +77,16 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
                 ]
             })
         ];
+
+        static bool? Nullability(Origin? origin, bool outerJoin, bool? planned) {
+            if (origin is null) return null;
+            // A column read from the nullable side of an outer join can be NULL whatever its table declares (ADR-0176).
+            if (outerJoin) return true;
+            if (!origin.View) return origin.Nullable;
+
+            // A view's column: as the statement's plan proves it, else nullable when the view's can be NULL (ADR-0178).
+            return planned ?? (origin.Nullable == true ? true : null);
+        }
     }
 
     private static async Task<Described> DescribeAsync(NpgsqlConnection connection, string text,
@@ -114,33 +136,43 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
     }
 
     /// <summary>
-    /// The table column each result column reads: its table, its name and, for a table (not a view, whose columns carry
-    /// no nullability), whether it is nullable.
+    /// The table or view column each result column reads: its relation, its name and whether it is nullable, as a table
+    /// declares it or as the view's plan proves it (ADR-0178); <see langword="null"/> for a view's column the plan proves
+    /// nothing about.
     /// </summary>
     private static async Task<Dictionary<(uint, short), Origin>> OriginsAsync(NpgsqlConnection connection,
-        (uint Table, short Attribute)[] columns, CancellationToken cancellationToken) {
+        ViewNullability views, (uint Table, short Attribute)[] columns, CancellationToken cancellationToken) {
         var origins = new Dictionary<(uint, short), Origin>();
         if (columns.Length == 0) return origins;
 
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT a.attrelid, a.attnum, n.nspname, c.relname, a.attname, NOT a.attnotnull, c.relkind IN ('r', 'p', 'f')
-            FROM pg_attribute a
-            JOIN pg_class c ON c.oid = a.attrelid
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE a.attrelid = ANY(@tables::text::oid[]) AND a.attnum > 0
-            """, connection);
-        command.Parameters.Add(new NpgsqlParameter {
-            ParameterName = "tables", Value = Oids([.. columns.Select(c => c.Table).Distinct()])
-        });
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken)) {
-            var key = (reader.GetFieldValue<uint>(0), reader.GetInt16(1));
-            if (!columns.Contains(key)) continue;
+        var read = new List<((uint, short) Key, string Schema, string Relation, string Column, bool Nullable, char Kind)>();
+        await using (var command = new NpgsqlCommand(
+                         """
+                         SELECT a.attrelid, a.attnum, n.nspname, c.relname, a.attname, NOT a.attnotnull, c.relkind
+                         FROM pg_attribute a
+                         JOIN pg_class c ON c.oid = a.attrelid
+                         JOIN pg_namespace n ON n.oid = c.relnamespace
+                         WHERE a.attrelid = ANY(@tables::text::oid[]) AND a.attnum > 0
+                         """, connection)) {
+            command.Parameters.Add(new NpgsqlParameter {
+                ParameterName = "tables", Value = Oids([.. columns.Select(c => c.Table).Distinct()])
+            });
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) {
+                var key = (reader.GetFieldValue<uint>(0), reader.GetInt16(1));
+                if (!columns.Contains(key)) continue;
 
-            origins[key] = new Origin(
-                reader.GetString(2) + "." + reader.GetString(3), reader.GetString(4),
-                reader.GetBoolean(6) ? reader.GetBoolean(5) : null);
+                read.Add((key, reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetBoolean(5),
+                    reader.GetChar(6)));
+            }
+        }
+
+        foreach (var (key, schema, relation, column, nullable, kind) in read) {
+            var view = kind is 'v' or 'm';
+            var known = view
+                ? (await views.ColumnsAsync(schema, relation, cancellationToken))?.GetValueOrDefault(column)
+                : kind is 'r' or 'p' or 'f' ? nullable : null;
+            origins[key] = new Origin(schema + "." + relation, column, known, view);
         }
 
         return origins;
@@ -153,34 +185,31 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
     }
 
     /// <summary>
-    /// The positions of the result columns read from the nullable side of an outer join (ADR-0176), from the statement's
-    /// generic plan: <c>EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)</c> plans it with its parameters unbound (PostgreSQL
-    /// 16, ADR-0177) and names each join's type, the relationship of its inputs and every node's output. A column is on
-    /// the nullable side when the plan's output reads it as <c>alias.column</c> and the alias is a node under the inner
-    /// input of a left join, the outer input of a right join, or either input of a full join. An expression over such a
-    /// column is not marked; a statement the planner refuses is left as the describe answered it.
+    /// The statement's generic plan: <c>EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)</c> plans it with its parameters
+    /// unbound (PostgreSQL 16, ADR-0177) and names each join's type, the relationship of its inputs and every node's
+    /// output; <see langword="null"/> for a statement the planner refuses, which is left as the describe answered it.
     /// </summary>
-    private static async Task<IReadOnlySet<int>> OuterJoinColumnsAsync(NpgsqlConnection connection, string text,
-        int columns, CancellationToken cancellationToken) {
-        if (columns == 0) return NoColumns;
-
-        string? plan;
+    private static async Task<string?> PlanAsync(NpgsqlConnection connection, string text,
+        CancellationToken cancellationToken) {
         try {
             // GENERIC_PLAN plans $n placeholders left unbound. The registered text names its parameters @p0, @p1, which
             // Npgsql rewrites only for a command that binds them, and a bound value is planned as a constant; a command
             // with $n and nothing to bind is refused at the protocol level. So the text goes in as a value, with $n.
             await using var command = new NpgsqlCommand("SELECT pg_temp.elarion_plan(@statement)", connection);
             command.Parameters.Add(new NpgsqlParameter<string>("statement", Positional(text)));
-            plan = await command.ExecuteScalarAsync(cancellationToken) as string;
+            return await command.ExecuteScalarAsync(cancellationToken) as string;
         }
         catch (PostgresException) {
-            return NoColumns;
+            return null;
         }
-
-        return plan is null ? NoColumns : OuterJoinColumns(plan, columns);
     }
 
-    /// <summary>The positions of the result columns an <c>EXPLAIN (VERBOSE, FORMAT JSON)</c> plan reads from the nullable side of an outer join.</summary>
+    /// <summary>
+    /// The positions of the result columns an <c>EXPLAIN (VERBOSE, FORMAT JSON)</c> plan reads from the nullable side of
+    /// an outer join (ADR-0176). A column is on the nullable side when the plan's output reads it as <c>alias.column</c>
+    /// and the alias is a node under the inner input of a left join, the outer input of a right join, or either input of
+    /// a full join. An expression over such a column is not marked.
+    /// </summary>
     internal static IReadOnlySet<int> OuterJoinColumns(string planJson, int columns) {
         using var document = JsonDocument.Parse(planJson);
         if (document.RootElement.ValueKind != JsonValueKind.Array || document.RootElement.GetArrayLength() == 0
@@ -341,9 +370,13 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
     private sealed record Described(
         string Text, IReadOnlyList<string> Parameters, IReadOnlyList<DescribedColumn> Columns, SchemaStatementError? Error) {
         public IReadOnlySet<int> OuterJoinColumns { get; init; } = NoColumns;
+
+        // The statement's generic plan; null for a statement without columns, or one the planner refuses.
+        public string? Plan { get; init; }
     }
 
     private sealed record DescribedColumn(string Name, uint TypeOid, uint TableOid, short Attribute, string FallbackType);
 
-    private sealed record Origin(string Table, string Column, bool? Nullable);
+    // The relation column a result column reads: a view's (View) carries the nullability its plan proves.
+    private sealed record Origin(string Table, string Column, bool? Nullable, bool View);
 }

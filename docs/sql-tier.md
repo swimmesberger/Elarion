@@ -203,7 +203,8 @@ switches the drift check off, and `db status` fails on it in the pipeline (ADR-0
 
 As built, the three things the snapshot knows are taken as item 2 says: the primary key, identity and computed
 columns, and a non-null integer `version` column. A view gets a generated record and is checked for columns and
-types, not for nullability and keys. The drift check compares an enum stored by name with the column's
+types, and for the nullability `db snapshot` derives from its plan
+([ADR-0178](decisions/0178-a-view-columns-nullability-is-derived-from-its-plan.md)), not for keys. The drift check compares an enum stored by name with the column's
 `CHECK … IN (…)` or its PostgreSQL enum type, which closes the remainder of 2.4.
 
 A module that reads another module's read surface
@@ -714,12 +715,14 @@ flag (2.9).
   is the shared type, and the compiler keeps the keys apart. The generator generates no key types, and the check
   needs no foreign keys in the snapshot: the attribute declares the reference, and the snapshot compares the two
   columns' types.
-- **The nullability of a view's columns.** PostgreSQL keeps no `NOT NULL` for a view's columns, so the snapshot
-  records each one as nullable: a record from the schema over a view gets nullable properties, and `ELSQL024` and
-  `ELSQL040` never fire for a view, read surfaces included. Proposed in
-  [ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md): `db snapshot` describes each view's
-  definition (`pg_get_viewdef`) through the statement description it already runs, which knows the table and column
-  a result column is read from and so its nullability. Not built.
+- **The nullability of a view's columns.** PostgreSQL keeps no `NOT NULL` for a view's columns. Answered by
+  [ADR-0178](decisions/0178-a-view-columns-nullability-is-derived-from-its-plan.md): `db snapshot` plans each view and
+  calls a column non-null only where the plan proves it (a `NOT NULL` column read off the nullable side of every outer
+  join, a literal, a count, a `COALESCE` with such an argument), nullable where it proves that, and not known
+  otherwise. A record from the schema over a view gets non-null properties where the view guarantees a value, and
+  `ELSQL024` and `ELSQL040` fire for a read of a column that can be NULL, read surfaces included. The describe of the
+  view's definition that ADR-0171 proposed was rejected: it names the column read through a subquery, but not an
+  outer join inside it.
 - **How far SQLite goes.** No tool read holds a parity rule: each documents at the feature what one database
   lacks. The proposal follows that. Key statements, the drift check, generated records and the test fixture work
   on both. On SQLite `[SqlVersion]` needs a column, no trigger applies the updated time (2.2), a schema change

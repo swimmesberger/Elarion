@@ -74,9 +74,12 @@ internal sealed partial class SqliteMigrationDatabaseTools(string configuredConn
                 Name = name,
                 Kind = kind,
                 Columns = [
-                    .. columns.Select(c => c.Column.Name == rowId
-                        ? c.Column with { Identity = true, Nullable = false }
-                        : c.Column)
+                    .. columns.Select(c => kind == SchemaTableKind.View
+                        // SQLite keeps no NOT NULL for a view's column, and nothing derives one (ADR-0178).
+                        ? c.Column with { Nullable = true, NullabilityUnknown = true }
+                        : c.Column.Name == rowId
+                            ? c.Column with { Identity = true, Nullable = false }
+                            : c.Column)
                 ],
                 PrimaryKey = primaryKey,
                 UniqueKeys = uniqueKeys,

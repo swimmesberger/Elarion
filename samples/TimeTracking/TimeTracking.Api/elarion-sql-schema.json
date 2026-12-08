@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "provider": "postgresql",
   "defaultSchema": "public",
   "streams": [
@@ -64,12 +64,12 @@
         {
           "name": "person",
           "type": "text",
-          "nullable": true
+          "nullable": false
         },
         {
           "name": "hourly_rate",
           "type": "numeric",
-          "nullable": true
+          "nullable": false
         }
       ]
     },
@@ -91,6 +91,15 @@
       ],
       "primaryKey": [
         "person"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "rates_pkey",
+          "columns": [
+            "person"
+          ],
+          "primary": true
+        }
       ]
     },
     {
@@ -102,17 +111,16 @@
         {
           "name": "person",
           "type": "text",
-          "nullable": true
+          "nullable": false
         },
         {
           "name": "hours",
-          "type": "numeric",
-          "nullable": true
+          "type": "numeric"
         },
         {
           "name": "projects",
           "type": "int8",
-          "nullable": true
+          "nullable": false
         }
       ]
     },
@@ -125,17 +133,16 @@
         {
           "name": "person",
           "type": "text",
-          "nullable": true
+          "nullable": false
         },
         {
           "name": "project",
           "type": "text",
-          "nullable": true
+          "nullable": false
         },
         {
           "name": "hours",
-          "type": "numeric",
-          "nullable": true
+          "type": "numeric"
         }
       ]
     },
@@ -168,6 +175,15 @@
       ],
       "primaryKey": [
         "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "time_entries_pkey",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
       ]
     }
   ],
@@ -178,6 +194,7 @@
         {
           "name": "person",
           "type": "text",
+          "nullable": false,
           "table": "time_tracking.booked_hours",
           "column": "person"
         },
@@ -188,6 +205,7 @@
         {
           "name": "hourly_rate",
           "type": "numeric",
+          "nullable": false,
           "table": "payroll.hourly_rates",
           "column": "hourly_rate"
         },
@@ -251,6 +269,7 @@
         {
           "name": "projects",
           "type": "int8",
+          "nullable": false,
           "table": "statistics.hours_by_person",
           "column": "projects"
         }

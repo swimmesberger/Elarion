@@ -712,8 +712,10 @@ dotnet run -- db status                          # in CI, against the migrated d
 steps and their checksums, every table and view with its columns (type, nullability, default, identity, computed,
 comment, the values a `CHECK … IN (…)` allows), its primary key, its unique keys and the stream that created it,
 and on PostgreSQL every enum type with its labels and every
-[described statement](/docs/capabilities/sql-mapping#described-statements) of the application. It is sorted and written with LF line endings, so a schema
-change reads as a diff in review.
+[described statement](/docs/capabilities/sql-mapping#described-statements) of the application. A view column's
+nullability is derived from the view's plan on PostgreSQL and left out where the plan proves nothing
+([Views](/docs/capabilities/sql-mapping#views)). It is sorted and written with LF line endings, so a schema
+change reads as a diff in review. The file says its `format`: this version writes 2 and reads 1 and 2.
 
 `db snapshot` writes it from the **scripts and a throwaway database**, never from the configured one: it creates a
 database beside it (`elarion_scratch_…` on the same PostgreSQL server, a temporary file on SQLite), runs the whole

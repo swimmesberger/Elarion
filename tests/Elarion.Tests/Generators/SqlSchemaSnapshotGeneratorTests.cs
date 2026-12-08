@@ -53,7 +53,7 @@ public sealed class SqlSchemaSnapshotGeneratorTests {
             Devices,
             new SchemaTable {
                 Schema = "public", Name = "device_names", Kind = SchemaTableKind.View,
-                Columns = [new SchemaColumn { Name = "name", Type = "text", Nullable = true }]
+                Columns = [new SchemaColumn { Name = "name", Type = "text", Nullable = true, NullabilityUnknown = true }]
             },
             new SchemaTable {
                 Schema = "public", Name = "settings",
@@ -201,7 +201,9 @@ public sealed class SqlSchemaSnapshotGeneratorTests {
     }
 
     [Fact]
-    public void AViewsColumns_AreNotCheckedForNullability() {
+    public void AViewColumnWhoseNullabilityIsUnknown_IsNotCheckedForNullability() {
+        // A view column the plan cannot prove either way (ADR-0178); a known one is checked, see
+        // SqlReadSurfaceDriftGeneratorTests.
         Generate(Record("""[SqlRecord("device_names")] public sealed partial record DeviceName { public string Name { get; init; } = ""; }"""))
             .Diagnostics.Should().BeEmpty();
     }

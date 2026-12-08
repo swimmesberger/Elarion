@@ -63,8 +63,8 @@ public sealed class SqlReadSurfaceDriftGeneratorTests {
         }
         """;
 
-    // A record from the schema over the view, and code that uses its generated properties. A view's columns are nullable
-    // in the snapshot (PostgreSQL knows no NOT NULL of a view column), so its properties are too.
+    // A record from the schema over the view, and code that uses its generated properties. The view's columns in these
+    // snapshots have no known nullability, so its properties are nullable.
     private const string ReportingFromSchema =
         """
         #nullable enable
@@ -245,22 +245,86 @@ public sealed class SqlReadSurfaceDriftGeneratorTests {
     }
 
     [Fact]
-    public void AViewsColumnNullability_IsNotChecked() {
-        // PostgreSQL keeps no NOT NULL for a view's column: the snapshot calls every one nullable, and a statement's
-        // result column that reads a view has no nullability. A non-null property over it is neither ELSQL024 nor ELSQL040.
+    public void AViewColumnWhoseNullabilityIsNotKnown_IsNotChecked() {
+        // A column 'db snapshot' could not derive (ADR-0178): nullable in the snapshot, without a known nullability, and a
+        // statement's result column that reads it has none either. A non-null property over it is neither ELSQL024 nor
+        // ELSQL040.
         var snapshot = Snapshot(ViewChange.None);
-        snapshot.Tables.Single().Columns.Should().OnlyContain(column => column.Nullable);
+        snapshot.Tables.Single().Columns.Should().OnlyContain(column => column.Nullable && column.NullabilityUnknown);
         snapshot.Statements!.SelectMany(s => s.Columns).Should().OnlyContain(column => column.Nullable == null);
+        snapshot.ToJson().Should().NotContain("\"nullable\"", "a view column of unknown nullability has no 'nullable'");
 
         Generate([Billing, Reporting], snapshot).Diagnostics.Should().BeEmpty();
 
-        // The same columns as a table's are checked.
-        var table = snapshot with {
-            Tables = [snapshot.Tables.Single() with { Kind = SchemaTableKind.Table }],
-            Statements = [.. snapshot.Statements!.Select(s => s with { Columns = [.. s.Columns.Select(c => c with { Nullable = true })] })]
-        };
-        Generate([Billing, Reporting], table).Diagnostics.Select(d => d.Id).Distinct()
-            .Should().BeEquivalentTo(["ELSQL024", "ELSQL040"]);
+        // A format 1 snapshot wrote 'nullable': true for every view column without knowing it: none of them is checked,
+        // while the same file as format 2 says each can be NULL.
+        var written = Derived(snapshot, id: true, customer: true, amount: true, status: true);
+        var format1 = written.ToJson().Replace("\"format\": 2,", "\"format\": 1,", StringComparison.Ordinal);
+        format1.Should().Contain("\"format\": 1,");
+        GenerateText([Billing, Reporting], format1, Scripts(ViewChange.None)).Diagnostics
+            .Where(d => d.Id == "ELSQL024").Should().BeEmpty();
+        Generate([Billing, Reporting], written).Diagnostics.Where(d => d.Id == "ELSQL024")
+            .Should().HaveCount(3, "Id, Customer and Amount are non-null properties");
+    }
+
+    [Fact]
+    public void AViewColumnThatCanBeNull_FailsANonNullPropertyThatReadsIt_AndANonNullOneDoesNot() {
+        // 'db snapshot' derived the view's columns (ADR-0178): id and status cannot be NULL, customer can (the inner side
+        // of a left join in the view), amount is not known (an expression). The statements that read the view carry the
+        // same nullability for each result column.
+        var snapshot = Derived(Snapshot(ViewChange.None), id: false, customer: true, amount: null, status: false);
+
+        var diagnostics = Generate([Billing, Reporting], snapshot).Diagnostics;
+
+        diagnostics.Should().OnlyContain(d => d.Severity == DiagnosticSeverity.Error);
+        diagnostics.Where(d => d.Id == "ELSQL024").Should().ContainSingle().Which.GetMessage().Should()
+            .Contain("InvoiceRow.Customer").And.Contain("billing.invoices.customer").And.Contain("can be NULL");
+        StatementIds(diagnostics, "customer = {customer}").Should().Equal("ELSQL040");
+        StatementIds(diagnostics, "id = {id}").Should().Equal("ELSQL040");
+        diagnostics.Where(d => d.Id == "ELSQL040").Should()
+            .OnlyContain(d => d.GetMessage().Contains("InvoiceRow.Customer", StringComparison.Ordinal));
+
+        // A nullable property reads the column that can be NULL; a nullable one over a non-null column is no error.
+        var nullable = Reporting.Replace("public required string Customer", "public string? Customer", StringComparison.Ordinal)
+            .Replace("public required Guid Id", "public Guid? Id", StringComparison.Ordinal);
+        Generate([Billing, nullable], snapshot).Diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ARecordFromTheSchemaOverAView_IsNonNullWhereTheViewProvesIt() {
+        const string usage =
+            """
+            #nullable enable
+            using System;
+            using Elarion.Sql;
+
+            namespace Acme.Reporting;
+
+            [Elarion.Abstractions.Modules.AppModule("Reporting", Schema = "reporting")]
+            public static partial class ReportingModule;
+
+            [SqlRecord("billing.invoices", FromSchema = true)]
+            public sealed partial record InvoiceView;
+
+            public static class InvoiceUse {
+                public static Guid Id(InvoiceView invoice) => invoice.Id;
+
+                public static decimal? Total(InvoiceView invoice) => invoice.Amount;
+            }
+            """;
+        var snapshot = Derived(Snapshot(ViewChange.None), id: false, customer: true, amount: null, status: false);
+
+        Compile([Billing, usage], snapshot, Scripts(ViewChange.None), out _).Should().BeEmpty(
+            "the id the view proves non-null is a Guid, not a Guid?");
+        var result = Driver(snapshot.ToJson(), Scripts(ViewChange.None), "/app/", null)
+            .RunGenerators(CreateCompilation([Billing, usage], []), TestContext.Current.CancellationToken).GetRunResult();
+        var properties = result.GeneratedTrees
+            .Single(tree => Path.GetFileName(tree.FilePath) == "Acme_Reporting_InvoiceView.SqlSchema.g.cs")
+            .GetText(TestContext.Current.CancellationToken).ToString();
+        properties.Should().Contain("public required global::System.Guid Id { get; init; }")
+            .And.Contain("public required string Status { get; init; }")
+            .And.Contain("public string? Customer { get; init; }")
+            .And.Contain("public decimal? Amount { get; init; }");
     }
 
     [Fact]
@@ -325,9 +389,33 @@ public sealed class SqlReadSurfaceDriftGeneratorTests {
             Statements = statements
         };
 
+        // A view column whose nullability 'db snapshot' could not derive (ADR-0178).
         static SchemaColumn ViewColumn(string name, string type) {
-            return new SchemaColumn { Name = name, Type = type, Nullable = true };
+            return new SchemaColumn { Name = name, Type = type, Nullable = true, NullabilityUnknown = true };
         }
+    }
+
+    // The snapshot with the nullability 'db snapshot' derives for each view column (null: not known, ADR-0178), and the
+    // statements that read the view with the same nullability for each result column.
+    private static SchemaSnapshot Derived(SchemaSnapshot snapshot, bool? id, bool? customer, bool? amount, bool? status) {
+        var derived = new Dictionary<string, bool?> { ["id"] = id, ["customer"] = customer, ["amount"] = amount, ["status"] = status };
+        var view = snapshot.Tables.Single();
+        return snapshot with {
+            Tables = [
+                view with {
+                    Columns = [
+                        .. view.Columns.Select(c => c with {
+                            Nullable = derived[c.Name] ?? true, NullabilityUnknown = derived[c.Name] is null
+                        })
+                    ]
+                }
+            ],
+            Statements = [
+                .. snapshot.Statements!.Select(s => s with {
+                    Columns = [.. s.Columns.Select(c => c with { Nullable = derived[c.Name] })]
+                })
+            ]
+        };
     }
 
     private static IReadOnlyList<SchemaStatement> Described(ViewChange change) {
@@ -358,7 +446,7 @@ public sealed class SqlReadSurfaceDriftGeneratorTests {
             return new SchemaStatement { Text = text, Error = new SchemaStatementError(code, message) };
         }
 
-        // A result column that reads a view: its origin is the view's column, whose nullability PostgreSQL does not know.
+        // A result column that reads a view: its origin is the view's column, whose nullability is not known here.
         static SchemaStatement Read(string text, params (string Name, string Type)[] columns) {
             return new SchemaStatement {
                 Text = text,
