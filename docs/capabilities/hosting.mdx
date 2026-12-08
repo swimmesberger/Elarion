@@ -228,7 +228,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
         { "type": "TimeTracking.Contract.IWorkerDirectory", "implementations": ["TimeTracking.Api.StaffDirectory"] }
       ],
       "extensionPoints": [
-        { "type": "TimeTracking.Contract.ITimeEntryRule", "contributions": ["a factory"] }
+        { "type": "TimeTracking.Contract.ITimeEntryRule", "contributions": ["Payroll.NoBlockBeyondADay"] }
       ],
       "operations": ["timeTracking.exportCsv", "timeTracking.record"],
       "permissions": ["timeTracking.exportCsv", "timeTracking.record"],
@@ -279,7 +279,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 | `readSurface` | The relations of its schema it publishes for other modules to read (`[ReadSurface]`) |
 | `switchable`, `switch`, `enabled` | Whether configuration may switch it off, the key that does, and whether the configuration the command ran with leaves it on |
 | `schema` | The schema it owns, whose migration stream it brings, or `null` |
-| `requiredPorts` | Each required port and the types registered for it: exactly one when the host starts; a factory registration is shown as `a factory`, and so is a module's `[Service]` registered under a module contract, which is resolved through its generated [contract forwarder](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know) |
+| `requiredPorts` | Each required port and the types registered for it: exactly one when the host starts; a factory registration is shown as `a factory`; a module's `[Service]` registered under a module contract, resolved through its generated [contract forwarder](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know), is shown by its type |
 | `extensionPoints` | Each extension point and its contributions, any number |
 | `operations` | The names of its operations on the [operation wire](/docs/capabilities/transports/operations), each served at `{prefix}/{operation}`; an operation off the wire (MCP or a connection only) is not listed |
 | `permissions`, `roles`, `flags` | What the module declares in the permission catalog and its feature flags |

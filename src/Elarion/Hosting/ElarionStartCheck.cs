@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Hosting;
+using Elarion.Modules;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -108,7 +109,8 @@ internal sealed class ElarionStartCheck(
     }
 
     private static string DescribeImplementation(ServiceDescriptor descriptor) {
-        return descriptor.ImplementationType?.Name
+        return (descriptor as ModuleContractServiceDescriptor)?.Implementation.Name
+               ?? descriptor.ImplementationType?.Name
                ?? descriptor.ImplementationInstance?.GetType().Name
                ?? "a factory";
     }

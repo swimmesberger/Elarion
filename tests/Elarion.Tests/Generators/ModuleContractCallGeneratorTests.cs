@@ -64,7 +64,9 @@ public sealed class ModuleContractCallGeneratorTests {
                                                   typeof(global::Sample.Billing.Invoices),
                                       """.Replace("\r\n", "\n"), "the class is the anchor the forwarder wraps");
         registration.Should().Contain("""
+                                              services.Add(new global::Elarion.Modules.ModuleContractServiceDescriptor(
                                                   typeof(global::Sample.Billing.IInvoices),
+                                                  typeof(global::Sample.Billing.Invoices),
                                                   static sp => sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is null
                                                       ? (object)sp.GetRequiredService<global::Sample.Billing.Invoices>()
                                                       : new ContractCall_Sample_Billing_IInvoices(sp.GetRequiredService<global::Sample.Billing.Invoices>()),

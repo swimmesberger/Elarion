@@ -664,9 +664,10 @@ minor releases may include breaking changes.
   `PostgreSqlModuleBoundaryOptions? boundaries`** (`Elarion.Sql.PostgreSql`, ADR-0172). Source that calls them compiles
   unchanged; an assembly compiled against the previous signature must be rebuilt.
 - **A module's `[Service]` registered under a module contract is resolved through a factory** (`Elarion`, ADR-0172).
-  The registration puts the generated contract forwarder in front of the implementation while the host tracks module
-  code, so the composition document lists such an implementation of a required port or contribution to an extension
-  point as `a factory` instead of its type, with or without `EnforceModuleBoundaries()`.
+  The registration (`ModuleContractServiceDescriptor`) puts the generated contract forwarder in front of the
+  implementation while the host tracks module code and keeps the implementation's type, so the composition document
+  and the start check still name it. Code that reads `ServiceDescriptor.ImplementationType` of such a contract sees
+  `null`.
 - **A database ahead of the migration plan is refused** (`Elarion.Migrations`). A stream whose history records a
   version above every version its plan knows (its versioned steps and baseline scripts) was migrated by a newer
   release; `ValidateAsync` now reports it and `MigrateAsync` refuses it before any step runs, naming the stream, the

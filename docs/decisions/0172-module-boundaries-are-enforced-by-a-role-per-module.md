@@ -113,8 +113,9 @@ function's `EXECUTE` is granted to `PUBLIC` by PostgreSQL's default: neither is 
 - Each module owns its objects in the database, so a migration of one module cannot alter another's tables either.
 - The login that migrates needs `CREATEROLE`; an operator who cannot grant it leaves enforcement off.
 - On PostgreSQL 14 and 15 only module code is held to its boundary; PostgreSQL 16 or later is the supported shape.
-- The forwarder in front of a contract implementation turns its registration into a factory, so the composition
-  document lists such a contribution or implementation as `a factory`.
+- The forwarder in front of a contract implementation turns its registration into a factory
+  (`ModuleContractServiceDescriptor`, which keeps the implementation's type for the composition document and the start
+  check); code reading `ImplementationType` of such a contract sees `null`.
 - `PostgreSqlMigrationDatabase`'s constructors gain a trailing optional parameter, binary-breaking for compiled callers.
 - `PostgreSqlModuleBoundaryTests` exercises the whole path on a real server: a module that reads another's surface but
   not its tables and writes them through a contract call in one transaction, module code outside a transaction, a

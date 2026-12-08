@@ -6,6 +6,7 @@ using Elarion.Abstractions.Scheduling;
 using Elarion.Features;
 using Elarion.Hosting;
 using Elarion.Migrations;
+using Elarion.Modules;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -31,6 +32,8 @@ public sealed class CompositionDocumentTests : IDisposable {
     private sealed class NoBlockBeyondADay : ITimeEntryRule;
 
     private sealed class NoWeekends : ITimeEntryRule;
+
+    private sealed class NoNights : ITimeEntryRule;
 
     private static readonly ElarionCompositionDescription Description = new() {
         Application = new ElarionComposedAssembly { Name = "Acme.Host", Version = "1.0.0+abc" },
@@ -67,6 +70,9 @@ public sealed class CompositionDocumentTests : IDisposable {
         builder.Services.AddSingleton<IWorkerDirectory, StaffDirectory>();
         builder.Services.AddSingleton<ITimeEntryRule, NoBlockBeyondADay>();
         builder.Services.AddSingleton<ITimeEntryRule>(static _ => new NoWeekends());
+        // A module's [Service] under a module contract: registered through the forwarder's factory, named by its type.
+        builder.Services.Add(new ModuleContractServiceDescriptor(typeof(ITimeEntryRule), typeof(NoNights),
+            static _ => new NoNights(), ServiceLifetime.Singleton));
         builder.Services.AddKeyedSingleton<IWorkerDirectory, StaffDirectory>("other");
         builder.Services.AddSingleton(new PermissionCatalogModule {
             Module = "TimeTracking",
@@ -109,7 +115,8 @@ public sealed class CompositionDocumentTests : IDisposable {
             .Should().Equal(new[] { typeof(StaffDirectory).FullName!.Replace('+', '.') }, "a keyed registration does not count");
         timeTracking.GetProperty("extensionPoints")[0].GetProperty("contributions").EnumerateArray()
             .Select(static i => i.GetString())
-            .Should().Equal(new[] { typeof(NoBlockBeyondADay).FullName!.Replace('+', '.'), "a factory" });
+            .Should().Equal(typeof(NoBlockBeyondADay).FullName!.Replace('+', '.'), "a factory",
+                typeof(NoNights).FullName!.Replace('+', '.'));
         timeTracking.GetProperty("operations").EnumerateArray().Select(static o => o.GetString())
             .Should().Equal("timeTracking.exportCsv", "timeTracking.record");
         timeTracking.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString())

@@ -143,6 +143,9 @@ public static class ElarionCompositionDocument {
     }
 
     private static string Implementation(ServiceDescriptor descriptor) {
+        if (descriptor is ModuleContractServiceDescriptor contract)
+            return Display(contract.Implementation);
+
         if (descriptor.ImplementationType is { } type)
             return Display(type);
 

@@ -133,8 +133,9 @@ internal static class ModuleContractForwarders {
     /// <summary>The registration of a forwarded contract: the forwarder while the host tracks module code.</summary>
     public static void AppendRegistration(StringBuilder sb, Forwarder forwarder, string implementationFqn,
         string lifetime) {
-        sb.AppendLine("        services.Add(new ServiceDescriptor(");
+        sb.AppendLine("        services.Add(new global::Elarion.Modules.ModuleContractServiceDescriptor(");
         sb.AppendLine($"            typeof({forwarder.ContractFqn}),");
+        sb.AppendLine($"            typeof({implementationFqn}),");
         sb.AppendLine("            static sp => sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is null");
         sb.AppendLine($"                ? (object)sp.GetRequiredService<{implementationFqn}>()");
         sb.AppendLine($"                : new {forwarder.ClassName}(sp.GetRequiredService<{implementationFqn}>()),");
