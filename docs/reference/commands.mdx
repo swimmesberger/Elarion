@@ -158,6 +158,34 @@ statement does not fail the command, the build reports it (`ELSQL037`).
   server, with the configured credentials; dropped `WITH (FORCE)` afterwards.
 - **SQLite**: a file in the temporary folder, deleted afterwards.
 
+### Without a container
+
+`db snapshot` starts no container itself: it needs a PostgreSQL server that the configured connection string reaches
+(for example `ConnectionStrings__app`, the name the host passes to `UsePostgreSql`) and a role there that may create
+a database. Docker is one way to get such a server; any of these is another
+([research note](https://github.com/swimmesberger/Elarion/blob/main/docs/research/2026-12-08-postgresql-parser-and-analyzer-in-process.md#3-a-real-postgresql-without-a-container)):
+
+| Server | Install | Notes |
+| --- | --- | --- |
+| A local install | Homebrew (`postgresql@17`), Postgres.app, the EDB installer, a distribution package | Runs as a service; nothing to start per snapshot |
+| Embedded binaries | [`pgembed`](https://github.com/mysticmind/pgembed-cli) (the command-line tool of `MysticMind.PostgresEmbed`) | Downloads PostgreSQL binaries on first use (15–74 MB per platform), then starts a server on localhost in about a second; no system install |
+| A temporary instance | [`pg_tmp`](https://eradman.com/ephemeralpg/) (macOS, Linux, BSD) | Starts a short-lived server from an installed PostgreSQL and prints its URL; translate it into Npgsql's `Host=…;Database=…` form for the connection string |
+
+```bash
+ConnectionStrings__app="Host=localhost;Port=5432;Username=postgres" dotnet run -- db snapshot
+```
+
+Two things decide whether such a server gives the same snapshot as production:
+
+- **The major version.** Describe on the major version production runs (16 or later,
+  [ADR-0177](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0177-postgresql-16-is-the-minimum.md)):
+  types, functions and plans differ between majors.
+- **The extensions.** Embedded binaries carry the contrib extensions (`pgcrypto`, `citext`, `pg_trgm`, …); `pg_tmp`
+  and a local install have what that installation has. A migration that creates PostGIS, TimescaleDB or another
+  extension needs a server that has it, which usually means a container or a full install.
+
+A pipeline that provides its own empty database passes it with `--database` instead; then no role needs `CREATEDB`.
+
 An application whose modules read another module's [read surface](/docs/concepts/modules#reading-across-modules) runs
 it with the MSBuild property `ElarionSqlSnapshotBuild`:
 
