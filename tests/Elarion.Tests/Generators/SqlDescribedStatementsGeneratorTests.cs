@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Migrations;
+using Elarion.Sql;
 using Elarion.Sql.Generators;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -92,6 +93,84 @@ public sealed class SqlDescribedStatementsGeneratorTests {
             + "ORDER BY name DESC, devices.device_id\nLIMIT @p2");
         catalog.Should().Contain("SELECT count(*) FROM devices WHERE name = @p0");
         catalog.Should().Contain("SELECT device_id, name, notes FROM devices");
+    }
+
+    [Fact]
+    public void APagingCall_IsRegistered_AsTheDerivedTableReadItRuns() {
+        var catalog = Catalog(Generate(Paging(
+            """
+            public static Task<OffsetPage<Device>> Offset(ISqlSession db, string id, IOffsetPageRequest request, CancellationToken ct) =>
+                db.QueryOffsetPageAsync<Device>($"{Device.Select} WHERE device_id = {id}", request, Sort, cancellationToken: ct);
+
+            public static Task<Page<Device>> Keyset(ISqlSession db, string name, IKeysetPageRequest request, CancellationToken ct) =>
+                db.QueryKeysetPageAsync($"{Device.Select} WHERE name = {name}", request, Sort, cancellationToken: ct);
+
+            public static Task<long> Count(ISqlSession db, string name, CancellationToken ct) =>
+                db.QueryCountAsync($"SELECT device_id FROM devices WHERE name = {name}", ct);
+            """), Snapshot()));
+
+        // The runtime's own constants: a page or a count the session runs starts with exactly this text.
+        catalog.Should().BeEquivalentTo(
+            SqlPagingExtensions.PagePrefix + SelectById + SqlPagingExtensions.PageSuffix,
+            SqlPagingExtensions.PagePrefix + "SELECT device_id, name, notes FROM devices WHERE name = @p0" + SqlPagingExtensions.PageSuffix,
+            SqlPagingExtensions.CountPrefix + "SELECT device_id FROM devices WHERE name = @p0" + SqlPagingExtensions.CountSuffix);
+        catalog[0].Should().StartWith("SELECT * FROM (\n").And.EndWith("\n) AS elarion_page");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APageRead_IsCheckedAgainstItsRecord_NamedOrInferredFromTheSortMap(bool named) {
+        var call = named ? "db.QueryOffsetPageAsync<Device>" : "db.QueryOffsetPageAsync";
+        var source = Paging(
+            $$"""
+              public static Task<OffsetPage<Device>> Offset(ISqlSession db, string id, IOffsetPageRequest request, CancellationToken ct) =>
+                  {{call}}($"{Device.Select} WHERE device_id = {id}", request, Sort, cancellationToken: ct);
+              """);
+        var text = SqlPagingExtensions.PagePrefix + SelectById + SqlPagingExtensions.PageSuffix;
+
+        Generate(source, Snapshot(statements: [SelectByIdDescribed with { Text = text }])).Diagnostics.Should().BeEmpty();
+
+        var missing = SelectByIdDescribed with { Text = text, Columns = [Column("device_id", "text", false), Column("notes", "text", true)] };
+        var diagnostic = Generate(source, Snapshot(statements: [missing])).Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELSQL038");
+        diagnostic.GetMessage().Should().Contain("'name'");
+
+        Ids(Generate(source, Snapshot(statements: [SelectByIdDescribed]))).Should().Equal("ELSQL041");
+    }
+
+    [Fact]
+    public void ACount_IsCheckedForRefusal_ButNotAgainstARecord() {
+        var source = Paging(
+            """
+            public static Task<long> Count(ISqlSession db, string id, CancellationToken ct) =>
+                db.QueryCountAsync($"{Device.Select} WHERE colour = {id}", ct);
+            """);
+        var text = SqlPagingExtensions.CountPrefix + "SELECT device_id, name, notes FROM devices WHERE colour = @p0"
+                                                   + SqlPagingExtensions.CountSuffix;
+
+        Generate(source, Snapshot(statements: [new SchemaStatement { Text = text, Columns = [new SchemaStatementColumn { Name = "count", Type = "int8" }] }]))
+            .Diagnostics.Should().BeEmpty();
+        Ids(Generate(source, Snapshot(statements: [new SchemaStatement { Text = text, Error = new SchemaStatementError("42703", "no colour") }])))
+            .Should().Equal("ELSQL037");
+    }
+
+    [Fact]
+    public void APagingCall_WithAStatementComposedAtRunTime_IsNotRegistered() {
+        var result = Generate(Paging(
+            """
+            public static Task<OffsetPage<Device>> Offset(ISqlSession db, SqlStatement sql, IOffsetPageRequest request, CancellationToken ct) =>
+                db.QueryOffsetPageAsync(sql, request, Sort, cancellationToken: ct);
+
+            public static Task<Page<Device>> Keyset(ISqlSession db, string? name, IKeysetPageRequest request, CancellationToken ct) {
+                var where = new SqlWhere();
+                if (name is not null) where.And($"name = {name}");
+                return db.QueryKeysetPageAsync($"{Device.Select} {where}", request, Sort, cancellationToken: ct);
+            }
+            """), Snapshot(statements: []));
+
+        result.Diagnostics.Should().BeEmpty();
+        result.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith("ElarionSqlStatements.g.cs", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -289,6 +368,13 @@ public sealed class SqlDescribedStatementsGeneratorTests {
         return Records + "public static class Queries {\n" + members + "\n}\n";
     }
 
+    // The sort map's type binds before the generator runs, though the SortBy column it names does not.
+    private static string Paging(string members) {
+        return "using Elarion.Abstractions.Paging;\n" + Records + "public static class Queries {\n"
+               + "private static readonly SqlSortMap<Device> Sort = SqlSortMap<Device>.CreateBuilder(\"id\", Device.SortBy.DeviceId).Build();\n"
+               + members + "\n}\n";
+    }
+
     private static SchemaSnapshot Snapshot(IReadOnlyList<SchemaStatement>? statements = null) {
         return new SchemaSnapshot {
             Provider = "postgresql",
@@ -360,6 +446,7 @@ public sealed class SqlDescribedStatementsGeneratorTests {
                 .Split(Path.PathSeparator)
                 .Select(path => SharedMetadataReferences.FromFile(path)),
             SharedMetadataReferences.FromFile(typeof(Sql.SqlRecordAttribute).Assembly.Location),
+            SharedMetadataReferences.FromFile(typeof(Elarion.Paging.SortKeySet).Assembly.Location),
             SharedMetadataReferences.FromFile(typeof(Elarion.Abstractions.AppError).Assembly.Location)
         ];
     }

@@ -344,11 +344,26 @@ var page = await db.QueryAsync<Device>(
 ```
 
 End an order with a unique column (`ThenAscending(…Id)`), so that rows the sort ties come back in the same order on
-every page. `By(token, descending)` and `ThenBy` take the direction as a value; `Terms` lists the columns and
-directions. Name the columns a client may sort by in the `switch`: sorting by every column is rarely meant (an
-unindexed column, a column whose order says what it holds). In a join, `Order.SqlColumns.CreatedAt.Qualified` sorts by
-`orders.created_at`. A list that returns a page sorts with a `SqlSortMap` instead (see [Pages](#pages)), which parses
-and validates the request's sort and seeks a keyset cursor.
+every page. `By(token, descending)` and `ThenBy` take the direction as a value; `Terms` lists the columns,
+directions and null orders. Name the columns a client may sort by in the `switch`: sorting by every column is rarely
+meant (an unindexed column, a column whose order says what it holds). In a join,
+`Order.SqlColumns.CreatedAt.Qualified` sorts by `orders.created_at`. A list that returns a page sorts with a
+`SqlSortMap` instead (see [Pages](#pages)), which parses and validates the request's sort and seeks a keyset cursor.
+
+**NULLs and the reverse order.** A nullable column puts its NULLs where the database does unless the order says
+otherwise: PostgreSQL last when ascending and first when descending, SQLite the opposite. Every method takes a
+`SqlNullOrder` for the same order on both (SQLite reads `NULLS FIRST` and `NULLS LAST` since 3.30, older than the one
+`Microsoft.Data.Sqlite` bundles). `Reversed()` gives the exact reverse of an order: every direction flips, and so does
+an explicit null order; a term that leaves its NULLs to the database stays so, because both databases move them to the
+other end with the direction.
+
+```csharp
+var bySeen = SqlOrderBy.Descending(Device.SqlColumns.LastSeenAt, SqlNullOrder.Last)
+    .ThenAscending(Device.SqlColumns.DeviceId);
+// ORDER BY last_seen_at DESC NULLS LAST, device_id ASC
+var oldestFirst = bySeen.Reversed();
+// ORDER BY last_seen_at ASC NULLS FIRST, device_id DESC
+```
 
 ## Reads and writes
 
@@ -792,9 +807,11 @@ nullable, not JSON, not an array or binary, no declared database type, and store
 a date or time. Each carries its column name and reads the value the mapper stores — a typed id's provider value, an
 enum's name or number, an instant in UTC — so the order and the cursor agree with the database. A `SqlSortMap<T>` takes
 only `T`'s sortable columns: a column of another record, a nullable column or a name as text does not compile, and the
-client's sort text reaches the statement only as a column name the generator wrote. A nullable column cannot be a key,
-because PostgreSQL and SQLite put nulls at opposite ends and a seek cannot pass one; select `coalesce(…)` into a
-record of its own when a list needs it.
+client's sort text reaches the statement only as a column name the generator wrote. A nullable column cannot be a key:
+a keyset seek compares with `>` and `<`, which never match a NULL, so a nullable key would need a disjunction per
+column that an index serves poorly and a null marker in the cursor. Select `coalesce(…)` into a record of its own when
+a paged list needs it; a list that is not paged sorts by a nullable column with
+[`SqlOrderBy` and an explicit null order](#sorting-by-a-column-a-request-names).
 
 **The sort.** `SqlSortMap<T>` and the EF tier's `SortMap<T>` share their grammar (`key`, `+key`, `-key`, up to three
 comma-separated keys by default), their fallback to the default key, `Validate` with `paging.sort_key_unknown`, and
@@ -813,8 +830,15 @@ paging calls are extension methods of `Elarion.Sql`, which references the provid
 `Order.SortBy` and the [column tokens](#sorting-by-a-column-a-request-names) `Order.SqlColumns` name the same columns
 for two uses: a column token splices a column into a statement you write (`SqlOrderBy`, any mapped column), a sortable
 column also reads the column's value from a row for a keyset cursor, so only the columns a cursor can carry have one.
-The statement a paging call takes is not [described](#described-statements) yet: the build checks it when it runs, as
-it checks a statement composed at run time.
+
+**Described pages.** A paging call's statement written as a fixed-text interpolated string is
+[described](#described-statements) like any other query, as the derived-table read the call runs:
+`SELECT * FROM (…) AS elarion_page` for `QueryOffsetPageAsync` and `QueryKeysetPageAsync`, checked against the record
+the page reads (named, or inferred from the `SqlSortMap<T>`), and `SELECT count(*) FROM (…) AS elarion_count` for
+`QueryCountAsync`, checked for refusal only. The order, the seek and the limit a request adds are not part of the
+description: they name only the record's sortable columns, which the check finds in the result with their types and
+without NULLs, and parameters. A paging call given a `SqlStatement` built elsewhere, or a statement with a `SqlWhere`,
+is not described.
 
 ## The schema snapshot in the build
 
@@ -916,8 +940,10 @@ every statement against its description:
 
 Only a **fixed-text statement** is described: an interpolated string passed directly to `QueryAsync`,
 `QueryFirstOrDefaultAsync`, `QuerySingleOrDefaultAsync`, `QueryUnbufferedAsync`, `ExecuteAsync` or
-`ExecuteScalarAsync`, whose holes are values, collections, `SqlArray`, a record's `Table`, `Select` and column tokens,
-`Verbatim` of a constant, or `SqlStatement.Empty`. Its text is the same on every call, so the build knows it:
+`ExecuteScalarAsync`, or to one of the paging calls `QueryOffsetPageAsync`, `QueryKeysetPageAsync` and
+`QueryCountAsync` (described as the derived-table read the call runs, see [Described pages](#pages)), whose holes are
+values, collections, `SqlArray`, a record's `Table`, `Select` and column tokens, `Verbatim` of a constant, or
+`SqlStatement.Empty`. Its text is the same on every call, so the build knows it:
 
 ```csharp
 // Described: the text is fixed; the two values are parameters.

@@ -93,6 +93,21 @@ The handler's sort map allows `createdAt` (newest first, by default), `customer`
   its cap, and the handler's presets.
 - Given a handler with a SQL sort map and another sort map, when the project builds, then it warns with `ELRPC012`.
 
+### Be told at build time what a page's statement gets wrong (P2)
+
+An application on PostgreSQL has a schema snapshot with described statements
+([spec 0032](0032-sql-described-queries.md)).
+
+- Given a page call with a fixed-text statement, when the developer runs `db snapshot`, then the snapshot describes
+  the derived-table read the call runs, `SELECT * FROM (…) AS elarion_page`, and a count call's
+  `SELECT count(*) FROM (…) AS elarion_count`.
+- Given a page call whose statement names a column the schema does not have, when the project builds, then it fails
+  with `ELSQL037` at the statement.
+- Given a page read whose result lacks a column the record maps, when the project builds, then it fails with
+  `ELSQL038`, whether the call names the record or infers it from its sort map.
+- Given a page call that the snapshot does not describe, when the project builds, then it warns with `ELSQL041`.
+- Given a page call with a statement composed at run time, then it is not described and not checked.
+
 ### List devices and readings in the EF-free sample (P3)
 
 - Given registered devices, when a client lists them over HTTP by page, sort and kind, then it receives the devices
@@ -135,12 +150,21 @@ The handler's sort map allows `createdAt` (newest first, by default), `customer`
 - **FR-016**: The JSON-RPC schema MUST export the keys and the cap of a handler's one static `SqlSortMap<T>` as it
   does those of a `SortMap<T>`, and the generator MUST count both in `ELRPC012`.
 - **FR-017**: The pages MUST have the wire shape of the EF tier's `OffsetPage<T>` and `Page<T>`.
-- **FR-018**: Every scenario of this spec except the one that names PostgreSQL MUST hold on PostgreSQL and on SQLite.
+- **FR-018**: Every scenario of this spec except those that name PostgreSQL MUST hold on PostgreSQL and on SQLite.
 - **FR-019**: The pages MUST work in an application published with NativeAOT and trimming, without a reflection
   fallback.
 - **FR-020**: The `Elarion.Paging` package MUST NOT depend on EF Core; the EF tier's paging helpers MUST stay
   available in the same namespace from `Elarion.EntityFrameworkCore`.
 - **FR-021**: A keyset page over a sort with one direction throughout SHOULD seek with a row-value comparison.
+- **FR-022**: A fixed-text statement passed to `QueryOffsetPageAsync` or `QueryKeysetPageAsync` MUST be a described
+  statement of spec 0032 whose text is the derived-table read the call runs, `SELECT * FROM (\n…\n) AS elarion_page`;
+  one passed to `QueryCountAsync` MUST be described as `SELECT count(*) FROM (\n…\n) AS elarion_count`. The order,
+  the seek and the limit a request adds MUST NOT be part of the description.
+- **FR-023**: A described page read MUST be checked against the record the page reads (`ELSQL038`–`ELSQL040`), the
+  call's type argument or, when the call infers it, the record of its `SqlSortMap<T>`; a described count MUST be
+  checked for refusal only.
+- **FR-024**: The text the generator registers for a page or a count MUST equal the start of the statement the
+  session runs for it.
 
 ## Success criteria
 
@@ -152,8 +176,9 @@ The handler's sort map allows `createdAt` (newest first, by default), `customer`
 
 ## Out of scope
 
-- `SqlOrderBy` and sort fragments a handler composes by hand (step 9 of the SQL tier page).
-- Nullable sort columns, and `NULLS FIRST` or `NULLS LAST`.
+- Sort fragments a handler composes by hand (`SqlOrderBy`, spec 0032).
+- Nullable sort columns, also with `NULLS FIRST` or `NULLS LAST` (ADR-0168 keeps the rule).
+- Describing the order, the seek and the limit a request adds to a page.
 - A sort on the keyset request contract.
 - The unit of work's own time and the updated-time trigger, resource filters as SQL predicates, and tenant scoping
   (other rows of gap 2.2; tenant scoping is step 7).
@@ -163,6 +188,8 @@ The handler's sort map allows `createdAt` (newest first, by default), `customer`
 
 - [ADR-0158](../docs/decisions/0158-a-page-of-a-hand-written-statement.md): a page of a hand-written statement;
   amends ADR-0100.
+- [ADR-0168](../docs/decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md): a page's statement is
+  described as the derived-table read the call runs; a nullable column stays no sort key.
 - [ADR-0100](../docs/decisions/0100-the-schema-exports-constants-presets-and-limits.md): the schema exports a
   handler's sort keys and presets.
 - [ADR-0137](../docs/decisions/0137-the-sql-tier-generates-the-statements-by-key.md): the generated members of a SQL

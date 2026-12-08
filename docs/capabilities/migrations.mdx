@@ -593,7 +593,9 @@ Things to know:
   build warns (`ELSQL027`) and stops checking records, and `db status` fails.
 - **And after a new statement.** On PostgreSQL a fixed-text statement the snapshot does not describe is the
   warning `ELSQL041`, and `db status` names it and fails. The first snapshot of a project describes its statements
-  only on the second run, because the build registers them once the file exists.
+  only on the second run, because the build registers them once the file exists. A paging call's statement is
+  described too, as the derived-table read the call runs
+  ([SQL mapping](/docs/capabilities/sql-mapping#pages)).
 - **A merge conflict** in the file is resolved by taking either side and running `db snapshot` again.
 - **One file for the application.** Module and store streams are in it too; each table names its stream.
 - **A library of records** whose application holds the snapshot points `ElarionSqlSchemaSnapshot` at that file

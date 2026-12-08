@@ -96,3 +96,13 @@ current snapshot that holds the `statements` key, and only on PostgreSQL.
 
 Relies on ADR-0150 (the snapshot, `db snapshot`), ADR-0058 (no query DSL) and ADR-0006 (generator conventions).
 Creates ADR-0159.
+
+## Null orders and the reverse (FR-020 to FR-023)
+
+`SqlNullOrder` and the optional argument on every `SqlOrderBy` method that adds a column; `SqlOrderTerm` gains `Nulls`
+with a default, so existing positional constructions keep compiling. One internal `SqlOrderBy.AppendTerm` renders a
+term, used by `ToSql` and by the session's paging order. `Reversed()` maps each term through `SqlOrderTerm.Reversed()`.
+The rendering is unit-tested in `SqlOrderByTests`; the placement of NULLs and the exact reverse run on both databases in
+the shared `SqlPagingTests` over the nullable `note` column. The paging calls as described calls (FR-020) are planned in
+[plan 0031](0031-sql-pagination.plan.md). Recorded in
+[ADR-0168](../docs/decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md).

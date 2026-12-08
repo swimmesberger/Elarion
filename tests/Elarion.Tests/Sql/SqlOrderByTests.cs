@@ -53,6 +53,44 @@ public sealed class SqlOrderByTests : IDisposable {
     }
 
     [Fact]
+    public void OrderBy_RendersAnExplicitNullOrder_AndLeavesTheDefaultUnsaid() {
+        var order = SqlOrderBy.Descending(KeyOrder.SqlColumns.ShippedAt, SqlNullOrder.Last)
+            .ThenAscending(KeyOrder.SqlColumns.Customer, SqlNullOrder.First)
+            .ThenBy(KeyOrder.SqlColumns.Id, descending: false, SqlNullOrder.Default);
+
+        order.ToString().Should().Be("ORDER BY shipped_at DESC NULLS LAST, customer ASC NULLS FIRST, id ASC");
+        order.Terms.Should().Equal(
+            new SqlOrderTerm("shipped_at", true, SqlNullOrder.Last),
+            new SqlOrderTerm("customer", false, SqlNullOrder.First),
+            new SqlOrderTerm("id", false));
+        SqlOrderBy.Ascending(KeyOrder.SqlColumns.ShippedAt, SqlNullOrder.Last).ToString()
+            .Should().Be("ORDER BY shipped_at ASC NULLS LAST");
+        SqlOrderBy.By(KeyOrder.SqlColumns.ShippedAt, descending: true, SqlNullOrder.First)
+            .ThenDescending(KeyOrder.SqlColumns.Id, SqlNullOrder.Last).ToString()
+            .Should().Be("ORDER BY shipped_at DESC NULLS FIRST, id DESC NULLS LAST");
+    }
+
+    [Fact]
+    public void OrderBy_Reversed_FlipsEveryDirectionAndExplicitNullOrder_AndLeavesTheOriginal() {
+        var order = SqlOrderBy.Descending(KeyOrder.SqlColumns.ShippedAt, SqlNullOrder.Last)
+            .ThenAscending(KeyOrder.SqlColumns.Customer)
+            .ThenAscending(KeyOrder.SqlColumns.Id, SqlNullOrder.First);
+
+        var reversed = order.Reversed();
+
+        reversed.ToString().Should().Be("ORDER BY shipped_at ASC NULLS FIRST, customer DESC, id DESC NULLS LAST");
+        reversed.Reversed().ToString().Should().Be(order.ToString());
+        order.ToString().Should().Be("ORDER BY shipped_at DESC NULLS LAST, customer ASC, id ASC NULLS FIRST");
+    }
+
+    [Fact]
+    public void OrderBy_RefusesAnUndefinedNullOrder() {
+        var act = () => SqlOrderBy.Ascending(KeyOrder.SqlColumns.ShippedAt, (SqlNullOrder)7);
+
+        act.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
     public void OrderBy_ComposesWithAWhereAndBoundValues() {
         var where = new SqlWhere();
         var sku = "pen";

@@ -460,6 +460,67 @@ public abstract class SqlPagingTests {
         counted.Items.Should().HaveCount(10);
     }
 
+    // ---- The statements a page runs (ADR-0168) ------------------------------------------------------
+
+    [Fact]
+    public async Task Pages_RunTheDescribedDerivedTableRead_ThenTheirOrderSeekAndLimit() {
+        SkipUnlessAvailable();
+        var batch = await SeedAsync(12);
+        var listener = new CountingListener(batch);
+        using var subscription = SqlCommandListeners.Add(listener);
+        var described = SqlPagingExtensions.PagePrefix + Orders(batch).Text + SqlPagingExtensions.PageSuffix;
+
+        await using var session = NewSession();
+        await session.QueryOffsetPageAsync(Orders(batch), Offset(1, size: 5), Sort, cancellationToken: Ct);
+        var first = await session.QueryKeysetPageAsync(Orders(batch), Keyset(size: 5), Sort, cancellationToken: Ct);
+        await session.QueryKeysetPageAsync(Orders(batch), Keyset(before: first.EndCursor, size: 5), Sort, cancellationToken: Ct);
+
+        listener.Texts.Should().HaveCount(4);
+        listener.Texts[0].Should().Be(SqlPagingExtensions.CountPrefix + Orders(batch).Text + SqlPagingExtensions.CountSuffix);
+        listener.Texts.Skip(1).Should().AllSatisfy(text => text.Should().StartWith(described + " "));
+        listener.Texts[3].Should().EndWith("ORDER BY created_at ASC, id ASC LIMIT @p3");
+    }
+
+    // ---- SqlOrderBy over a nullable column (ADR-0168) ----------------------------------------------
+
+    [Theory]
+    [InlineData(false, SqlNullOrder.First, true)]
+    [InlineData(false, SqlNullOrder.Last, false)]
+    [InlineData(true, SqlNullOrder.First, true)]
+    [InlineData(true, SqlNullOrder.Last, false)]
+    public async Task OrderBy_ExplicitNullOrder_PutsTheNullsAtTheSameEndOnEveryDatabase(
+        bool descending, SqlNullOrder nulls, bool nullsFirst) {
+        SkipUnlessAvailable();
+        var batch = await SeedAsync(12);
+        var order = SqlOrderBy.By(PagingOrder.SqlColumns.Note, descending, nulls).ThenAscending(PagingOrder.SqlColumns.Id);
+
+        await using var session = NewSession();
+        var rows = await session.QueryAsync<PagingOrder>($"{PagingOrder.Select} WHERE batch = {batch} {order}", Ct);
+
+        // Rows 0, 4 and 8 have no note.
+        var notes = rows.Select(static row => row.Note is null).ToList();
+        notes.Should().Equal(nullsFirst
+            ? [true, true, true, .. Enumerable.Repeat(false, 9)]
+            : [.. Enumerable.Repeat(false, 9), true, true, true]);
+    }
+
+    [Theory]
+    [InlineData(SqlNullOrder.Default)]
+    [InlineData(SqlNullOrder.First)]
+    [InlineData(SqlNullOrder.Last)]
+    public async Task OrderBy_Reversed_ReadsTheRowsInExactlyTheReverseOrder(SqlNullOrder nulls) {
+        SkipUnlessAvailable();
+        var batch = await SeedAsync(12);
+        var order = SqlOrderBy.Ascending(PagingOrder.SqlColumns.Note, nulls).ThenDescending(PagingOrder.SqlColumns.Id);
+
+        await using var session = NewSession();
+        var forward = await session.QueryAsync<PagingOrder>($"{PagingOrder.Select} WHERE batch = {batch} {order}", Ct);
+        var backward = await session.QueryAsync<PagingOrder>(
+            $"{PagingOrder.Select} WHERE batch = {batch} {order.Reversed()}", Ct);
+
+        backward.Select(static row => row.Id).Should().Equal(forward.Select(static row => row.Id).Reverse());
+    }
+
     // ---- In the unit of work ------------------------------------------------------------------------
 
     [Fact]

@@ -22,8 +22,23 @@ namespace Elarion.Sql;
 /// The statement's columns are the record's, as its mapper reads them, so the columns a sort names are in it. A
 /// statement that orders or limits its own rows is still read as a derived table; its order is not the page's.
 /// </para>
+/// <para>
+/// A statement passed as a fixed-text interpolated string is described in the schema snapshot like the statement of
+/// any other query (ADR-0168): as the derived-table read the call runs, <c>SELECT * FROM (…) AS elarion_page</c> for a
+/// page and <c>SELECT count(*) FROM (…) AS elarion_count</c> for a count, and a page's result is checked against the
+/// record. The order, the seek and the limit a request adds are not described: they name only the record's sortable
+/// columns, which that check finds in the result, and parameters.
+/// </para>
 /// </remarks>
 public static class SqlPagingExtensions {
+    // The derived-table reads every paging call starts with. The SQL generator writes the same text around a paging
+    // call's fixed-text statement to describe it in the schema snapshot (ADR-0168), so a change here changes the
+    // descriptions every application has committed: keep both in step (SqlRecordMapperGenerator.Statements.cs).
+    internal const string PagePrefix = "SELECT * FROM (\n";
+    internal const string PageSuffix = "\n) AS elarion_page";
+    internal const string CountPrefix = "SELECT count(*) FROM (\n";
+    internal const string CountSuffix = "\n) AS elarion_count";
+
     /// <summary>
     /// Reads one numbered page of <paramref name="sql"/> with the total number of its rows: the statement counted, then
     /// ordered by <paramref name="sort"/> as the request's <see cref="IOffsetPageRequest.Sort"/> names it (the default
@@ -187,7 +202,7 @@ public static class SqlPagingExtensions {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(sql);
         sql.EnsureBuilt();
-        var statement = Wrap(sql, "SELECT count(*) FROM (\n", "\n) AS elarion_count", 0);
+        var statement = Wrap(sql, CountPrefix, CountSuffix, 0);
         return await session.ExecuteScalarAsync<long>(statement, cancellationToken).ConfigureAwait(false);
     }
 
@@ -201,9 +216,9 @@ public static class SqlPagingExtensions {
     // keep a line comment at its end from swallowing the closing parenthesis.
     private static SqlStatement OffsetStatement<T>(SqlStatement sql, SqlSortMap<T>.SqlOrder order, int size, long offset) {
         var segments = new List<SqlSegment>(8);
-        segments.Add(SqlSegment.OfLiteral("SELECT * FROM (\n"));
+        segments.Add(SqlSegment.OfLiteral(PagePrefix));
         sql.AddAsSegmentTo(segments);
-        segments.Add(SqlSegment.OfLiteral("\n) AS elarion_page ORDER BY " + OrderBy(order, reverse: false) + " LIMIT "));
+        segments.Add(SqlSegment.OfLiteral(PageSuffix + " ORDER BY " + OrderBy(order, reverse: false) + " LIMIT "));
         segments.Add(SqlSegment.OfValue(size));
         segments.Add(SqlSegment.OfLiteral(" OFFSET "));
         segments.Add(SqlSegment.OfValue(offset));
@@ -216,9 +231,9 @@ public static class SqlPagingExtensions {
         SqlStatement sql, SqlSortMap<T>.SqlOrder order, bool forward, object[]? seek, int limit) {
         var terms = order.Terms;
         var segments = new List<SqlSegment>(8 + (seek?.Length ?? 0) * 4);
-        segments.Add(SqlSegment.OfLiteral("SELECT * FROM (\n"));
+        segments.Add(SqlSegment.OfLiteral(PagePrefix));
         sql.AddAsSegmentTo(segments);
-        segments.Add(SqlSegment.OfLiteral("\n) AS elarion_page"));
+        segments.Add(SqlSegment.OfLiteral(PageSuffix));
         if (seek is not null) AppendSeek(segments, terms, forward, seek);
 
         segments.Add(SqlSegment.OfLiteral(" ORDER BY " + OrderBy(order, reverse: !forward) + " LIMIT "));
@@ -274,11 +289,13 @@ public static class SqlPagingExtensions {
         segments.Add(SqlSegment.OfLiteral(")"));
     }
 
+    // A sort column is never nullable (ADR-0168 keeps ADR-0158's rule), so the terms leave the null order to the
+    // database, and render as SqlOrderBy's do.
     private static string OrderBy<T>(SqlSortMap<T>.SqlOrder order, bool reverse) {
         var builder = new StringBuilder();
         foreach (var term in order.Terms) {
             if (builder.Length > 0) builder.Append(", ");
-            builder.Append(term.Column.ColumnName).Append(term.Descending != reverse ? " DESC" : " ASC");
+            SqlOrderBy.AppendTerm(builder, term.Column.ColumnName, term.Descending != reverse, SqlNullOrder.Default);
         }
 
         return builder.ToString();

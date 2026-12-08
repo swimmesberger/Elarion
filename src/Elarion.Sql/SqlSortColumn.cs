@@ -12,8 +12,11 @@ namespace Elarion.Sql;
 /// <remarks>
 /// The generator writes one for every column of the record that is not nullable, not JSON and not an array, and whose
 /// stored value is a number, a Boolean, text, a <see cref="Guid"/> or a date or time: an enum by its number or its
-/// name, and a type with a converter by what the converter stores. A nullable column gets none: PostgreSQL and SQLite
-/// order <c>NULL</c> at opposite ends, and a keyset page cannot seek past it.
+/// name, and a type with a converter by what the converter stores. A nullable column gets none (ADR-0158, kept by
+/// ADR-0168): a keyset seek compares the cursor's values with <c>&gt;</c> and <c>&lt;</c>, which never match a
+/// <c>NULL</c>, so it would need a disjunction per nullable column and a null marker in the cursor. Select an optional
+/// value with <c>coalesce</c> into a record of the list's own, or sort a list that is not paged with a
+/// <see cref="SqlOrderBy"/> and <see cref="SqlNullOrder"/>.
 /// </remarks>
 /// <typeparam name="TRecord">The record the column belongs to.</typeparam>
 public abstract class SqlSortColumn<TRecord> {

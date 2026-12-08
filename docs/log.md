@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-08
+
+* **Update**: [ADR-0168](decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md) describes a paging call's statement in the schema snapshot as the derived-table read the call runs and gives `SqlOrderBy` null orders and an exact reverse, keeping nullable columns out of keyset sort keys; ADR-0158, ADR-0159, [The SQL tier as the main path](sql-tier.md) and specs 0031 and 0032 updated so nothing calls these missing
+
 ## 2026-12-07
 
 * **Update**: [Packaged modules](packaged-modules.md) marks step 7 built: packaged UI modules found by their package.json marker with the elarionUiModules() Vite plugin and mounted by a route factory ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md)); section 14 answers the route-types question and records the open one on navigation that follows a mount path

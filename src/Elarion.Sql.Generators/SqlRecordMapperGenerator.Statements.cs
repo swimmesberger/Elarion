@@ -15,7 +15,8 @@ namespace Elarion.Sql.Generators;
 /// as parameters, and the generated <c>Table</c>, <c>Select</c> and column tokens of a record. The generator registers
 /// those texts for <c>db snapshot</c>, which describes them on the throwaway database and records the descriptions in the
 /// schema snapshot; the build then checks each statement and the record it reads against its description. A statement
-/// composed at run time (a <c>SqlWhere</c>, a <c>SqlOrderBy</c>, a fragment held in a variable) is not described.
+/// composed at run time (a <c>SqlWhere</c>, a <c>SqlOrderBy</c>, a fragment held in a variable) is not described. A
+/// paging call's statement is described as the derived-table read the call runs it in (ADR-0168).
 /// </summary>
 public sealed partial class SqlRecordMapperGenerator {
     private const string HandlerName = "Elarion.Sql.SqlInterpolatedStringHandler";
@@ -66,12 +67,24 @@ public sealed partial class SqlRecordMapperGenerator {
     // The query and execute methods of the SQL tier whose interpolated statement is described, and their types.
     private static readonly string[] ExecuteMethodNames = [
         "QueryAsync", "QueryFirstOrDefaultAsync", "QuerySingleOrDefaultAsync", "QueryUnbufferedAsync", "ExecuteAsync",
-        "ExecuteScalarAsync"
+        "ExecuteScalarAsync", PageOffsetMethod, PageKeysetMethod, PageCountMethod
     ];
 
     private static readonly string[] ExecuteTypeNames = [
-        "Elarion.Sql.SqlSessionExtensions", "Elarion.Sql.SqlDbConnectionExtensions", "Elarion.Sql.SqlWriteExtensions"
+        "Elarion.Sql.SqlSessionExtensions", "Elarion.Sql.SqlDbConnectionExtensions", "Elarion.Sql.SqlWriteExtensions",
+        "Elarion.Sql.SqlPagingExtensions"
     ];
+
+    // The paging calls of the session (ADR-0168) run their statement as a derived table; the described text is that read,
+    // without the order, seek and limit a request adds. The texts are SqlPagingExtensions' PagePrefix, PageSuffix,
+    // CountPrefix and CountSuffix, which these must match byte for byte: a test holds both in step.
+    private const string PageOffsetMethod = "QueryOffsetPageAsync";
+    private const string PageKeysetMethod = "QueryKeysetPageAsync";
+    private const string PageCountMethod = "QueryCountAsync";
+    private const string PagePrefix = "SELECT * FROM (\n";
+    private const string PageSuffix = "\n) AS elarion_page";
+    private const string CountPrefix = "SELECT count(*) FROM (\n";
+    private const string CountSuffix = "\n) AS elarion_count";
 
     private enum StatementPartKind {
         Literal,
@@ -86,8 +99,12 @@ public sealed partial class SqlRecordMapperGenerator {
     /// <summary>One piece of a fixed-text statement; a record's part is resolved against its model when the text is built.</summary>
     private sealed record StatementPart(StatementPartKind Kind, string? Text, string? RecordFqn, string? Member, bool Qualified);
 
-    /// <summary>A call that passes a fixed-text statement, and the record it reads when it reads one by its own mapper.</summary>
-    private sealed record StatementSiteModel(EquatableArray<StatementPart> Parts, string? RecordFqn, LocationInfo Location);
+    /// <summary>
+    /// A call that passes a fixed-text statement, the record it reads when it reads one by its own mapper, and the text a
+    /// paging call runs it inside (empty for any other call).
+    /// </summary>
+    private sealed record StatementSiteModel(
+        EquatableArray<StatementPart> Parts, string? RecordFqn, string Prefix, string Suffix, LocationInfo Location);
 
     /// <summary>What the snapshot says about statements: whether to register them, whether to check them, and how.</summary>
     private sealed record StatementsInput(bool EmitCatalog, bool Check, EquatableArray<StatementDescriptionModel> Descriptions);
@@ -194,8 +211,13 @@ public sealed partial class SqlRecordMapperGenerator {
             var parts = new List<StatementPart>();
             if (!ReadParts(model.GetOperation(argument.Expression, cancellationToken), model, parts)) return null;
 
+            var (prefix, suffix) = method.Name switch {
+                PageOffsetMethod or PageKeysetMethod => (PagePrefix, PageSuffix),
+                PageCountMethod => (CountPrefix, CountSuffix),
+                _ => ("", "")
+            };
             return new StatementSiteModel(parts.ToImmutableArray().ToEquatableArray(), RecordOf(invocation, method, model),
-                LocationInfo.From(argument.Expression.GetLocation()));
+                prefix, suffix, LocationInfo.From(argument.Expression.GetLocation()));
         }
 
         return null;
@@ -208,9 +230,12 @@ public sealed partial class SqlRecordMapperGenerator {
         return index < method.Parameters.Length ? method.Parameters[index] : null;
     }
 
-    /// <summary>The record a read maps by its own mapper (<c>QueryAsync&lt;Order&gt;</c>); null for a write or a mapper of the caller's.</summary>
+    /// <summary>
+    /// The record a read maps by its own mapper (<c>QueryAsync&lt;Order&gt;</c>), or a page reads (named, or inferred from
+    /// its <c>SqlSortMap&lt;Order&gt;</c>); null for a write, a count or a mapper of the caller's.
+    /// </summary>
     private static string? RecordOf(InvocationExpressionSyntax invocation, IMethodSymbol method, SemanticModel model) {
-        if (!method.Name.StartsWith("Query", StringComparison.Ordinal)) return null;
+        if (!method.Name.StartsWith("Query", StringComparison.Ordinal) || method.Name == PageCountMethod) return null;
         if (method.Parameters.Any(static p => p.Type is INamedTypeSymbol { Name: "ISqlRowMapper" })) return null;
 
         var name = invocation.Expression switch {
@@ -218,11 +243,23 @@ public sealed partial class SqlRecordMapperGenerator {
             SimpleNameSyntax simple => simple,
             _ => null
         };
-        if (name is not GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic) return null;
+        var record = name is GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic
+            ? model.GetTypeInfo(generic.TypeArgumentList.Arguments[0]).Type
+            : method.Name is PageOffsetMethod or PageKeysetMethod ? SortMapRecord(invocation, model) : null;
 
-        return model.GetTypeInfo(generic.TypeArgumentList.Arguments[0]).Type is INamedTypeSymbol type && IsSqlRecord(type)
+        return record is INamedTypeSymbol type && IsSqlRecord(type)
             ? type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
             : null;
+    }
+
+    /// <summary>The record of the <c>SqlSortMap&lt;T&gt;</c> a page call passes, which infers its <c>T</c>.</summary>
+    private static ITypeSymbol? SortMapRecord(InvocationExpressionSyntax invocation, SemanticModel model) {
+        foreach (var argument in invocation.ArgumentList.Arguments)
+            if (model.GetTypeInfo(argument.Expression).Type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } map
+                && map.ConstructedFrom.ToDisplayString() == "Elarion.Sql.SqlSortMap<T>")
+                return map.TypeArguments[0];
+
+        return null;
     }
 
     private static bool IsSqlRecord(ITypeSymbol type) {
@@ -422,7 +459,7 @@ public sealed partial class SqlRecordMapperGenerator {
     /// <summary>The statement's text with every record part resolved, and its check against its description.</summary>
     private static ResolvedStatement Resolve(StatementSiteModel site, EquatableArray<SqlRecordModel> records,
         StatementsInput described, SchemaInput schema) {
-        var builder = new StringBuilder();
+        var builder = new StringBuilder(site.Prefix);
         var parameter = 0;
         foreach (var part in site.Parts)
             switch (part.Kind) {
@@ -455,7 +492,7 @@ public sealed partial class SqlRecordMapperGenerator {
                     break;
             }
 
-        var text = builder.ToString();
+        var text = builder.Append(site.Suffix).ToString();
         if (!described.Check || schema.Schema is not { } snapshot)
             return new ResolvedStatement(text, EquatableArray<DiagnosticInfo>.Empty);
 

@@ -860,8 +860,15 @@ _Avoid_: static query, constant query, prepared statement (which is a database's
 **Described statement**:
 A fixed-text statement as `db snapshot` recorded it in the schema snapshot, on PostgreSQL: its parameter types and
 its result columns, or the error the database answered. The build checks the statement and the record it reads
-against it (`ELSQL037`–`ELSQL041`, ADR-0159).
+against it (`ELSQL037`–`ELSQL041`, ADR-0159). A paging call's statement is described as the derived-table read the
+call runs, its page read checked against the record the page reads (ADR-0168).
 _Avoid_: prepared query, checked query, typed query, query metadata
+
+**Null order**:
+Where a term of a `SqlOrderBy` puts the column's NULLs: `SqlNullOrder.First` (`NULLS FIRST`), `Last` (`NULLS LAST`),
+or `Default`, the database's placement (PostgreSQL last when ascending, SQLite first). An explicit null order sorts
+alike on both; a keyset sort key is never nullable, so it has none (ADR-0168).
+_Avoid_: null sorting, nulls position, null handling
 
 **Column token**:
 A `SqlColumn<TRecord>` the generator writes for each mapped column of a SQL record (`Order.SqlColumns.CreatedAt`):

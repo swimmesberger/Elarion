@@ -303,6 +303,119 @@
   ],
   "statements": [
     {
+      "text": "SELECT * FROM (\nSELECT device_id, metric, recorded_at, value, meta FROM readings WHERE device_id = @p0 AND metric = @p1\n) AS elarion_page",
+      "parameters": [
+        "text",
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "device_id"
+        },
+        {
+          "name": "metric",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "metric"
+        },
+        {
+          "name": "recorded_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "recorded_at"
+        },
+        {
+          "name": "value",
+          "type": "float8",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "value"
+        },
+        {
+          "name": "meta",
+          "type": "jsonb",
+          "nullable": true,
+          "table": "public.readings",
+          "column": "meta"
+        }
+      ]
+    },
+    {
+      "text": "SELECT * FROM (\nSELECT device_id, name, kind, version FROM devices\n) AS elarion_page",
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.devices",
+          "column": "device_id"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "table": "public.devices",
+          "column": "name"
+        },
+        {
+          "name": "kind",
+          "type": "text",
+          "nullable": false,
+          "table": "public.devices",
+          "column": "kind"
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false,
+          "table": "public.devices",
+          "column": "version"
+        }
+      ]
+    },
+    {
+      "text": "SELECT * FROM (\nSELECT device_id, name, kind, version FROM devices WHERE kind = @p0\n) AS elarion_page",
+      "parameters": [
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.devices",
+          "column": "device_id"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "table": "public.devices",
+          "column": "name"
+        },
+        {
+          "name": "kind",
+          "type": "text",
+          "nullable": false,
+          "table": "public.devices",
+          "column": "kind"
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false,
+          "table": "public.devices",
+          "column": "version"
+        }
+      ]
+    },
+    {
       "text": "SELECT device_id, metric, recorded_at, value, meta FROM readings\nWHERE device_id = @p0 AND metric = @p1\nORDER BY recorded_at",
       "parameters": [
         "text",

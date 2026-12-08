@@ -403,7 +403,9 @@ var page = await db.QueryKeysetPageAsync<Order>(
 
 `Validate`, the fallback to the default key, the size clamp, the flags and the schema export behave as described
 above. A keyset cursor carries the sort columns' values and is refused for another list or another sort with
-`MalformedCursorException`. Every sort key of a SQL list orders by a non-nullable column.
+`MalformedCursorException`. Every sort key of a SQL list orders by a non-nullable column. On PostgreSQL, a statement
+written in the call as a fixed-text interpolated string is described in the schema snapshot and checked against the
+record at build time, as the SQL tier's other queries are.
 
 <Cards>
   <Card title="Entity Framework Core" href="/docs/capabilities/entity-framework">

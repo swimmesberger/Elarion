@@ -88,6 +88,16 @@ minor releases may include breaking changes.
   `[SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "…")]` allows it in its scope. Existing calls that
   splice a variable report it, and fail a build with `TreatWarningsAsErrors`: sort with `SqlOrderBy`, or suppress
   with the reason the text is trusted.
+- **Described pages, and null orders and the reverse on `SqlOrderBy`** (`Elarion.Sql`, ADR-0168, specs 0031 and
+  0032). The statement a fixed-text `QueryOffsetPageAsync`, `QueryKeysetPageAsync` or `QueryCountAsync` call takes is
+  now a described statement: `db snapshot` records the derived-table read the call runs
+  (`SELECT * FROM (…) AS elarion_page`, `SELECT count(*) FROM (…) AS elarion_count`), and the build checks a page
+  against the record it reads (`ELSQL037`–`ELSQL041`), the record named or inferred from the `SqlSortMap<T>`. An
+  application on PostgreSQL that pages lists runs `db snapshot` again, or its paging calls warn with `ELSQL041`.
+  `SqlOrderBy`'s methods take a `SqlNullOrder` (`Default`, `First`, `Last`), which renders `NULLS FIRST` or
+  `NULLS LAST` and orders NULLs alike on PostgreSQL and SQLite; `Reversed()` gives the exact reverse of an order, and
+  `SqlOrderTerm` carries `Nulls` and `Reversed()`. A nullable column still cannot be a `SqlSortMap` key. See
+  [Sorting by a column a request names](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#sorting-by-a-column-a-request-names).
 - **A store per tenant on the SQL tier: `Elarion.Sql.Tenancy`** (ADR-0160, spec 0033). Each tenant's data lives in a
   database (PostgreSQL) or a file (SQLite) of its own inside one instance: register
   `AddElarionPostgreSqlTenantStores(catalogConnectionString)` or

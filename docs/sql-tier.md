@@ -135,7 +135,10 @@ handler does not compose the page from fragments. `QueryOffsetPageAsync` and `Qu
 statement the handler writes without paging and order, seek, limit and count it as a derived table, so no list can
 forget the seek or the extra row, and step 9's `SqlOrderBy` is not needed for it. The sort keys map to the generated
 sortable columns (`Order.SortBy`), the envelopes, request contracts, sort grammar and cursor codec are the EF tier's,
-and `Elarion.Paging` no longer depends on EF Core. Step 8 built pagination only: the unit of work's time and the
+and `Elarion.Paging` no longer depends on EF Core. The statement a paging call takes is described in the schema
+snapshot as the derived-table read the call runs, and a page is checked against its record
+([ADR-0168](decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md)); a nullable column stays no sort key.
+Step 8 built pagination only: the unit of work's time and the
 updated-time trigger, resource filters as predicates and tenant scoping (2.8, step 7) are other rows of this table.
 
 Locks are the one row of this table that is about more than the tier. How a write behaves when another runs at
@@ -170,7 +173,7 @@ as step 9 of section 4 ([spec 0032](../specs/0032-sql-described-queries.md),
    all stop at fixed text and say so; a statement composed from fragments at run time is not described here
    either. Built on PostgreSQL (step 9): `db snapshot` describes the statements on its throwaway database and
    writes the descriptions into the snapshot, and the build checks each statement and the record it reads
-   (`ELSQL037`–`ELSQL041`).
+   (`ELSQL037`–`ELSQL041`), the statements of the paging calls of 2.2 included (ADR-0168).
    Three things the snapshot knows are not declared again on a generated record: the key (the primary key), the
    columns the database assigns (identity and generated columns, never a mere default) and the version (a
    column named `version`). `[SqlKey]`, `[SqlGenerated]` and `[SqlVersion]` are for the properties a record
@@ -364,7 +367,9 @@ six hundred statements. Two additions, and no query language:
 
 Both are built (step 9, [spec 0032](../specs/0032-sql-described-queries.md)). The constants `SqlOrderBy` takes are
 column tokens, `Order.SqlColumns.CreatedAt`, typed so that an interpolation splices them as the column's name where a
-`const string` would bind as a parameter.
+`const string` would bind as a parameter. An order states where a nullable column's NULLs go (`SqlNullOrder`, `NULLS
+FIRST`/`LAST`, alike on PostgreSQL and SQLite) and has an exact reverse (`Reversed()`)
+([ADR-0168](decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md)).
 
 This is the answer to "why no query builder": the text stays SQL, and the build knows its columns.
 

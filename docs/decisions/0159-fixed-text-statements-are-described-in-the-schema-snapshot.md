@@ -8,7 +8,8 @@ status: stable
 
 - Status: Accepted (implemented 2026-12-07)
 - Date: 2026-12-07
-- Related: [ADR-0150](0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md) (the snapshot and
+- Related: [ADR-0168](0168-described-pages-and-null-orders-on-the-sql-tier.md) (amends this one: the paging calls
+  are described calls; `SqlOrderBy` gains null orders and its reverse), [ADR-0150](0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md) (the snapshot and
   `db snapshot` this extends), [ADR-0058](0058-aot-sql-row-mapping.md) (the SQL tier, no query DSL),
   [ADR-0006](0006-incremental-source-generator-conventions.md) (the generator conventions),
   [The SQL tier as the main path](../sql-tier.md) (2.3 item 3, 2.7 and step 9 of section 4),
@@ -139,5 +140,7 @@ Warning, enforced under `TreatWarningsAsErrors`, as `ELSQL012` is.
   `SchemaStatementColumn`, `SchemaStatementError` and the default method `DescribeStatementsAsync`.
 - Diagnostics `ELSQL037` to `ELSQL042` are new; `ELSQL035` and `ELSQL036` are left to the related rows of step 6.
 - Not decided here: the unread-column counter of the test fixture (2.6 of the SQL tier page), which can now read a
-  statement's columns from the snapshot; `NULLS FIRST`/`LAST` and a reversed order on `SqlOrderBy`, which a keyset page
-  will need; a record generated from a described statement, as sqlc writes one per query.
+  statement's columns from the snapshot; `NULLS FIRST`/`LAST` and a reversed order on `SqlOrderBy`, decided since in
+  [ADR-0168](0168-described-pages-and-null-orders-on-the-sql-tier.md) (`SqlNullOrder`, `Reversed()`), which also adds
+  the paging calls of ADR-0158 to the described calls; a record generated from a described statement, as sqlc writes
+  one per query.

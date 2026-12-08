@@ -107,3 +107,14 @@ within noise in time; the extra allocation is the cursors, the order text and th
 [ADR-0158](../docs/decisions/0158-a-page-of-a-hand-written-statement.md) records the design. It relies on ADR-0034
 (behavior stays out of Abstractions), ADR-0100 (the schema exports a handler's sort keys) and ADR-0137 (the
 generated members of a SQL record).
+
+## Described pages (FR-022 to FR-024)
+
+The SQL generator's statement reader (`SqlRecordMapperGenerator.Statements.cs`) adds the three paging calls of
+`SqlPagingExtensions` to the described calls. A site carries the prefix and suffix its call runs the statement inside,
+copies of `SqlPagingExtensions.PagePrefix`, `PageSuffix`, `CountPrefix` and `CountSuffix`; the runtime builds its page
+and count statements from those constants, and a generator test compares the registered text with them. A page's record
+is the call's type argument or, when the call infers it, the type argument of its `SqlSortMap<T>` argument, whose type
+binds before the generator's output does. The sample's snapshot gains the three page reads its lists run. The
+PostgreSQL command test describes a page read and expects each column's table through the derived table. Recorded in
+[ADR-0168](../docs/decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md).

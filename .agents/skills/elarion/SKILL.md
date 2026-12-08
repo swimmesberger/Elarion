@@ -508,7 +508,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]` on the class and `if (Sort.Validate(query.Sort) is { } bad)
   return bad;` first; answer a `MalformedCursorException` of a keyset page as a validation error. A nullable column has
   no `SortBy` member: select `coalesce(…)` into a record of its own. A generic page response needs a line in the
-  module's JSON context (`ELRPC016`).
+  module's JSON context (`ELRPC016`). Write the statement in the call as an interpolated string, so that it is
+  described in the snapshot and checked at build time; a hand-written order over a nullable column outside a page
+  passes `SqlNullOrder.First` or `Last` to `SqlOrderBy`, so both databases agree where NULLs go.
 - **The migration script is the schema's truth; the snapshot follows it.** The host calls
   `if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;` before `Build()`. A schema
   change is `dotnet run -- migration add <Name>`, the SQL, then `dotnet run -- db snapshot`, and the script and

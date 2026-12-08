@@ -18,6 +18,11 @@ namespace Elarion.Tests.Migrations;
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fixture)
     : SchemaCommandScenarios, IClassFixture<PostgreSqlMigrationsFixture> {
+    // The read a page of 'SELECT id, name, email FROM contacts.people WHERE id = @p0' runs, as the generator registers it.
+    private const string PageRead = Elarion.Sql.SqlPagingExtensions.PagePrefix
+                                    + "SELECT id, name, email FROM contacts.people WHERE id = @p0"
+                                    + Elarion.Sql.SqlPagingExtensions.PageSuffix;
+
     protected override string ScriptPrefix => MigrationScriptDiscoveryTests.ScriptPrefix + "Streams.";
 
     protected override string CountTablesSql =>
@@ -92,15 +97,24 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
             "SELECT count(*) AS n FROM contacts.people WHERE id = ANY(@p0)",
             "SELECT p.name, i.id AS invoice FROM billing.invoices i LEFT JOIN contacts.people p ON p.id = i.person_id",
             "SELECT phone FROM contacts.people",
-            "SELECT id FROM nowhere")));
+            "SELECT id FROM nowhere",
+            PageRead)));
 
         var (exitCode, output) = await RunAsync(services, "db", "snapshot");
 
         exitCode.Should().Be(0, output);
-        output.Should().Contain("Described 5 statement(s); the database refuses 2")
+        output.Should().Contain("Described 6 statement(s); the database refuses 2")
             .And.Contain("refused   42703").And.Contain("refused   42P01");
         var snapshot = await SchemaSnapshot.ReadFileAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
-        var statements = snapshot.Statements.Should().NotBeNull().And.HaveCount(5).And.Subject!.ToDictionary(s => s.Text);
+        var statements = snapshot.Statements.Should().NotBeNull().And.HaveCount(6).And.Subject!.ToDictionary(s => s.Text);
+
+        // A page's derived-table read (ADR-0168): PostgreSQL follows each column through the derived table to its table.
+        var page = statements[PageRead];
+        page.Parameters.Should().Equal("int8");
+        page.Columns.Select(c => (c.Name, c.Type, c.Nullable, c.Table, c.Column)).Should().Equal(
+            ("id", "int8", false, "contacts.people", "id"),
+            ("name", "text", false, "contacts.people", "name"),
+            ("email", "text", true, "contacts.people", "email"));
 
         var byId = statements["SELECT id, name, email FROM contacts.people WHERE id = @p0"];
         byId.Error.Should().BeNull();

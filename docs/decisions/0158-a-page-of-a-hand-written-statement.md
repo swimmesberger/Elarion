@@ -10,7 +10,8 @@ status: stable
 - Date: 2026-12-07
 - Amends: [ADR-0100](0100-the-schema-exports-constants-presets-and-limits.md) (the schema exports the keys of a
   `SqlSortMap` as it does those of a `SortMap`)
-- Related: [The SQL tier as the main path](../sql-tier.md) (gap 2.2, step 8 of section 4),
+- Related: [ADR-0168](0168-described-pages-and-null-orders-on-the-sql-tier.md) (amends this one: the paging calls'
+  statements are described in the schema snapshot), [The SQL tier as the main path](../sql-tier.md) (gap 2.2, step 8 of section 4),
   [ADR-0034](0034-abstractions-holds-contracts-not-implementations.md) (why the codec does not move to Abstractions),
   [ADR-0137](0137-the-sql-tier-generates-the-statements-by-key.md) (the generated members a record already has),
   [spec 0031](../../specs/0031-sql-pagination.md)
@@ -76,13 +77,15 @@ the `IQueryable` helpers, and referenced EF Core Relational for the second.
 - An offset page runs two statements, as `ToOffsetPageAsync` does. A keyset list that shows a total calls
   `QueryCountAsync` and sets `Total` on the page.
 - A nullable column cannot be a sort key. PostgreSQL sorts nulls last and SQLite first, and a seek cannot pass a
-  null; a list that sorts by an optional value selects it with `coalesce` into a record of its own.
+  null; a list that sorts by an optional value selects it with `coalesce` into a record of its own. ADR-0168 gave
+  `SqlOrderBy` an explicit null order and kept this rule for the seek's sake.
 - Every SQL record gets a `SortBy` class when it has a sortable column; a property named `SortBy` is now `ELSQL011`.
 - Step 9 ([ADR-0159](0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)) landed beside this one with
   column tokens (`Order.SqlColumns`) and `SqlOrderBy`. A sortable column is not a column token: it also reads the
   column's value from a row for the cursor, and exists only for the columns a cursor can carry. The statement passed to
-  a paging call is not described in the schema snapshot yet; adding the paging calls to the described calls is a
-  follow-up that needs each application's snapshot written again.
+  a paging call was not described in the schema snapshot at first;
+  [ADR-0168](0168-described-pages-and-null-orders-on-the-sql-tier.md) describes it as the derived-table read the call
+  runs, which needs each application's snapshot written again.
 - `Elarion.Paging` loses its EF Core dependency: an application that used `QueryablePagingExtensions` through
   `Elarion.Paging` alone references `Elarion.EntityFrameworkCore`. This is a breaking change of the package graph.
 
@@ -95,7 +98,8 @@ the `IQueryable` helpers, and referenced EF Core Relational for the second.
 - **A sort key mapped to text.** A `SqlSortMap` over column names as strings would compile with a typo or another
   table's column; the generated columns make it a build error and carry the value a cursor needs.
 - **Nullable sort columns with `NULLS FIRST`/`LAST`.** SQLite and PostgreSQL disagree on the default, a row value
-  does not compare nulls, and the disjunction would double in size. Excluded until an application needs it.
+  does not compare nulls, and the disjunction would double in size. Excluded until an application needs it; reviewed
+  and kept by ADR-0168.
 - **The codec and the grammar in `Elarion.Abstractions`.** They are behavior, which ADR-0034 keeps out of
   Abstractions.
 - **`Elarion.Sql` referencing `Elarion` core for the grammar**, or a copy of the grammar in `Elarion.Sql`. The first

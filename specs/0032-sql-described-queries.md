@@ -73,6 +73,17 @@ An application on PostgreSQL has a schema snapshot and hand-written statements.
 - Given a `null` order interpolated, then the statement holds nothing in its place.
 - Given a query sorted by an order a handler chose from a request's value, then the rows come back in that order.
 
+### Sort a nullable column, and read an order backwards (P2)
+
+- Given `SqlOrderBy.Descending(Order.SqlColumns.ShippedAt, SqlNullOrder.Last)`, then it renders
+  `ORDER BY shipped_at DESC NULLS LAST`; given no null order, then it renders no `NULLS` clause.
+- Given an order over a nullable column with `SqlNullOrder.First` or `SqlNullOrder.Last` in either direction, when a
+  query runs on PostgreSQL and on SQLite, then both put the rows without a value at the same end.
+- Given an order, when the handler calls `Reversed()`, then every direction flips and every explicit null order moves
+  to the other end, the original is unchanged, and a query sorted by it returns the rows in exactly the reverse order,
+  on PostgreSQL and on SQLite, with or without an explicit null order.
+- Given a null order that is not one of `Default`, `First` and `Last`, then building the term fails.
+
 ### Be told where text enters SQL (P2)
 
 - Given `SqlStatement.Verbatim(text)` or `new SqlColumn<Order>(table, name)` with an argument that is not a
@@ -118,6 +129,15 @@ An application on PostgreSQL has a schema snapshot and hand-written statements.
 - **FR-018**: A member a record declares under the name `SqlColumns` MUST be reported as `ELSQL011`.
 - **FR-019**: The description, the checks, the tokens and `SqlOrderBy` MUST work in an application published with
   NativeAOT and trimming, without a reflection fallback.
+- **FR-020**: The paging calls `QueryOffsetPageAsync`, `QueryKeysetPageAsync` and `QueryCountAsync` MUST be described
+  calls of FR-006, described as spec 0031 FR-022 says.
+- **FR-021**: Every method of `SqlOrderBy` that adds a column MUST take an optional `SqlNullOrder`; `First` MUST render
+  `NULLS FIRST`, `Last` MUST render `NULLS LAST`, and `Default` MUST render no `NULLS` clause. `SqlOrderTerm` MUST
+  expose the null order.
+- **FR-022**: An explicit null order MUST order the column's NULLs at the same end on PostgreSQL and on SQLite.
+- **FR-023**: `SqlOrderBy.Reversed()` MUST return a new order whose every direction is flipped and whose every
+  explicit null order is moved to the other end, so that a query sorted by it returns the rows of a unique order in
+  exactly the reverse order on PostgreSQL and on SQLite.
 
 ## Success criteria
 
@@ -134,7 +154,8 @@ An application on PostgreSQL has a schema snapshot and hand-written statements.
 - Describing statements on SQLite.
 - Comparing parameter types with the values bound.
 - Records generated from a described statement.
-- `NULLS FIRST`/`LAST` and a reversed order on `SqlOrderBy`, and keyset pagination (step 8 of the SQL tier page).
+- Keyset pagination (spec 0031) and nullable keyset sort keys (ADR-0168 keeps them out).
+- A diagnostic for an order by a nullable column without a null order.
 - The unread-column counter of the test fixture.
 
 ## Decisions
@@ -143,3 +164,5 @@ An application on PostgreSQL has a schema snapshot and hand-written statements.
   statements are described in the schema snapshot; column tokens, `SqlOrderBy` and `ELSQL042`.
 - [ADR-0150](../docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md): the
   snapshot and `db snapshot` this extends.
+- [ADR-0168](../docs/decisions/0168-described-pages-and-null-orders-on-the-sql-tier.md): the paging calls are
+  described calls; `SqlNullOrder` and `SqlOrderBy.Reversed()`.
