@@ -25,10 +25,10 @@ public static class SqlServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddSingleton<ISqlDatabase>(
-            sp => new DataSourceSqlDatabase(sp.GetRequiredService<DbDataSource>()));
+            sp => new DataSourceSqlDatabase(sp.GetRequiredService<DbDataSource>(), sp.GetService<ISqlSessionRoles>()));
         // One database: it is also the catalog (ADR-0160).
         services.TryAddSingleton<ISqlCatalogDatabase>(
-            sp => new DataSourceCatalogDatabase(sp.GetRequiredService<DbDataSource>()));
+            sp => new DataSourceCatalogDatabase(sp.GetRequiredService<DbDataSource>(), sp.GetService<ISqlSessionRoles>()));
 
         return services.AddSession();
     }
@@ -63,7 +63,8 @@ public static class SqlServiceCollectionExtensions {
 
         services.TryAddScoped<ISqlDatabase, TDatabase>();
         // The catalog is the database the scope routes to, unless the host keeps it apart (ADR-0160).
-        services.TryAddScoped<ISqlCatalogDatabase>(sp => new RoutedCatalogDatabase(sp.GetRequiredService<ISqlDatabase>()));
+        services.TryAddScoped<ISqlCatalogDatabase>(sp => new RoutedCatalogDatabase(sp.GetRequiredService<ISqlDatabase>(),
+            sp.GetService<ISqlSessionRoles>()));
         return services.AddSession();
     }
 
@@ -85,7 +86,8 @@ public static class SqlServiceCollectionExtensions {
 
         services.RemoveAll<ISqlCatalogDatabase>();
         services.RemoveAll<ISqlCatalogSession>();
-        services.AddSingleton<ISqlCatalogDatabase>(sp => new DataSourceCatalogDatabase(catalog(sp)));
+        services.AddSingleton<ISqlCatalogDatabase>(
+            sp => new DataSourceCatalogDatabase(catalog(sp), sp.GetService<ISqlSessionRoles>()));
         services.AddScoped<ISqlCatalogSession>(
             sp => new SqlSession(new CatalogAsDatabase(sp.GetRequiredService<ISqlCatalogDatabase>()),
                 sp.GetService<ISqlSessionRoles>()));

@@ -150,31 +150,17 @@ internal sealed class SqlSession(ISqlDatabase database, ISqlSessionRoles? roles 
         var role = roles!.CurrentRole();
         if (RoleStatement(role) is not { } statement) return;
 
-        var command = connection.CreateCommand();
-        await using (command.ConfigureAwait(false)) {
-            command.Transaction = CurrentTransaction;
-            command.CommandText = statement;
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-
+        await SqlSessionRoleStatements.ExecuteAsync(connection, CurrentTransaction, statement, cancellationToken)
+            .ConfigureAwait(false);
         Applied(role);
     }
 
     // The statement that switches to role, or null when it is in force already. Inside a transaction SET LOCAL, which
     // the end of the transaction takes back; outside one SET ROLE, which stays on the connection until it is reset.
     private string? RoleStatement(string? role) {
-        if (CurrentTransaction is not null)
-            return string.Equals(role, _transactionRole, StringComparison.Ordinal)
-                ? null
-                : role is null
-                    ? "SET LOCAL ROLE NONE"
-                    : "SET LOCAL ROLE " + role;
-
-        return string.Equals(role, _sessionRole, StringComparison.Ordinal)
-            ? null
-            : role is null
-                ? "RESET ROLE"
-                : "SET ROLE " + role;
+        return CurrentTransaction is not null
+            ? SqlSessionRoleStatements.Switch(role, _transactionRole, true)
+            : SqlSessionRoleStatements.Switch(role, _sessionRole, false);
     }
 
     // Recorded once the statement succeeded: a failed SET leaves the connection where it was.
@@ -330,19 +316,10 @@ internal sealed class SqlSession(ISqlDatabase database, ISqlSessionRoles? roles 
 
         // A role set outside a transaction stays on the connection: reset it before the connection goes back to the pool,
         // so the next scope that borrows it starts as the login. A broken connection is discarded by the pool anyway.
-        if (_sessionRole is not null && _connection.State == ConnectionState.Open)
-            try {
-                var command = _connection.CreateCommand();
-                await using (command.ConfigureAwait(false)) {
-                    command.CommandText = "RESET ROLE";
-                    await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
-                }
-
-                _sessionRole = null;
-            }
-            catch (DbException) {
-                // The connection is unusable; the pool's own reset on its next use ends the role as well.
-            }
+        if (_sessionRole is not null) {
+            await SqlSessionRoleStatements.ResetBeforeReturnAsync(_connection).ConfigureAwait(false);
+            _sessionRole = null;
+        }
 
         await _connection.DisposeAsync().ConfigureAwait(false);
     }

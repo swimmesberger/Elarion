@@ -185,7 +185,8 @@ application cannot reference that application's entities, and the module's table
 - **On PostgreSQL the database can hold the boundary**
   ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md), built):
   `EnforceModuleBoundaries()` gives each module a role that owns its schema's objects and may read only the other
-  modules' surfaces; `db migrate` provisions them and every handler runs under its module's role. The module
+  modules' surfaces; `db migrate` provisions them, every path that runs a module's code runs under its module's role,
+  and code in no module under the application's. The module
   template's reference host turns it on, so a packaged module's install test runs inside its boundary.
 - A module that points at records of kinds it does not know (time booked on a project, a ticket, a building)
   stores the kind and the ID. Inside one context that pair is the last resort; between contexts it is the only

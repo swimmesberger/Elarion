@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Elarion.Abstractions.Modules;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -499,6 +500,10 @@ public class MigrationRunner : IMigrationRunner {
 
         // A fresh scope per step: scoped services (a DbContext, an ISqlSession) never leak between steps.
         await using var scope = AsyncScope();
+        // The step runs as the code of its type's module (ADR-0172), the rule that put it in its stream: a session the
+        // step resolves from the scope takes on the stream's role, as the plan's own connection has, when the host
+        // enforces module boundaries.
+        using var code = ModuleCode.EnterIfTracked(scope.ServiceProvider, step.OwnerType);
         MigrationOutcome outcome;
         try {
             outcome = await RunStepAsync(session, history, planned, scope.ServiceProvider, installedRank, stopwatch,

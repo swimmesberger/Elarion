@@ -60,31 +60,38 @@ forwarders.
 - Tests: `SqlReadSurfaceDriftGeneratorTests` (a view dropped, a column renamed or retyped, a packaged reader against the
   application's snapshot, the snapshot escape, the view nullability gap).
 
-## Roles (FR-025 to FR-030)
+## Roles (FR-025 to FR-030, FR-032, FR-033)
 
 - `Elarion.Abstractions`: `ModuleCode` (an `AsyncLocal<Type?>`, `Enter`, `EnterIfTracked`) and `ModuleCodeTracking`.
   It sits in Abstractions because `Elarion.Sql` reads it and may not reference core (ADR-0034); the cost is a runtime
   type in the contracts package.
 - `Elarion`: `ModuleCodeDecorator`, emitted by `HandlerRegistrationGenerator` just inside observability while the host
   registers `ModuleCodeTracking`; the in-memory domain event bus, `OutboxEventDispatcher`, `EventDispatchPump` and
-  `InMemoryScheduler` enter module code around each consumer or job.
+  `InMemoryScheduler` enter module code around each consumer or job; `StreamModuleCodeDecorator`, emitted by
+  `StreamHandlerRegistrationGenerator` just inside observability, around a stream's startup and each step.
+- Elsewhere, `ModuleCode.EnterIfTracked` around: an actor's run loop (`ActorCell`, the actor's type); a connection
+  (`ConnectionSocketEndpointRouteBuilderExtensions`, the TCP listener, dialer and endpoints, the handler's type) and
+  each `ClientConnectionRegistry` observer (its own type); a code step (`MigrationRunner`, the step's owner type) and a
+  seed (`SeedDataServiceProviderExtensions.SeedAsync`, the seed's type).
 - `Elarion.Sql`: `ISqlSessionRoles` (the role for the code that runs now); `SqlSession` tracks a session role and a
   transaction role and sends `SET ROLE`, `SET LOCAL ROLE` or `RESET ROLE` before handing out the connection;
   `ISqlSessionParticipant` and the `ISqlSessionEnlistment` members `PrepareStatement[Async]` and `ReleaseConnection`
-  for participants.
+  for participants. `SqlSessionRoleStatements` holds the switch statements both session kinds share;
+  `OwnedSqlSession` and `OwnedSqlTransaction` take the roles, which the framework's handles carry
+  (`ISqlDatabaseRoles`), so a one-shot session switches too.
 - `Elarion.EntityFrameworkCore.UnitOfWork`: `SessionRoleInterceptors` switch an enlisted context before each command.
 - `Elarion.Migrations`: the `IMigrationSession` hooks `BeginPlanAsync`, `EnterStreamAsync`, `CompleteStreamAsync`,
   `EndPlanAsync` with `MigrationSessionPlan`, called by `MigrationRunner` around the plan and each stream.
 - `Elarion.Sql.PostgreSql`: `ModuleRoleNames` (prefix, `$app`, 63-byte fit), `ModuleRolePlan` (pure: the roles and
   every statement, derived from the plan), `ModuleRoleProvisioner` (runs them on the migration session, ownership
-  transfer, role races retried, `DropRoleAsync`), `PostgreSqlModuleRoles` (type to role by stream scope),
+  transfer, role races retried, `DropRoleAsync`), `PostgreSqlModuleRoles` (type to role by stream scope; code in no module gets `{prefix}$app`, never "no role"),
   `PostgreSqlModuleBoundaryOptions`, `EnforceModuleBoundaries` on `IElarionBuilder`; `PostgreSqlMigrationDatabase` and
   its factory take the options; `PostgreSqlTenantStores` passes them to every tenant database.
 - The module template's `ReferenceHost` calls `EnforceModuleBoundaries()`.
 - Tests: `ModuleRolePlanTests` (pure statements), `SqlSessionRoleTests` (a recording connection: role statements,
   savepoints, nesting, pool return, the builder on SQLite and PostgreSQL), `PostgreSqlModuleBoundaryTests` (a real
   server with two modules, `BoundarySteps/BillingStep` and `ShippingStep`, written against the test container; it runs
-  in CI).
+  in CI), `ModuleCodeEntryTests` (streams, actors, observers, code steps and seeds enter their module's code).
 
 ## Contract forwarders (FR-027, FR-028)
 

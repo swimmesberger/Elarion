@@ -409,6 +409,17 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
 
         AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotOuter);
 
+        // The module code (ADR-0172): startup and every step of the sequence run as the handler's module, so the SQL
+        // session takes on the module's database role, when the host enforces module boundaries; inside observability,
+        // as on a unary handler.
+        sb.AppendLine(
+            "        if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null) {");
+        sb.AppendLine(
+            $"            handler = new global::Elarion.Pipeline.StreamModuleCodeDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata);");
+        sb.AppendLine(
+            "            steps?.Add(new(typeof(global::Elarion.Pipeline.StreamModuleCodeDecorator<,>), true));");
+        sb.AppendLine("        }");
+
         if (handler.EmitObservability) {
             sb.AppendLine(
                 $"        handler = new global::Elarion.Pipeline.StreamObservabilityDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, \"{handler.Name}\", __metadata, sp.GetServices<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>(), sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");

@@ -583,8 +583,8 @@ eight hex digits of a hash of the whole name.
 
 1. Checks that the login may create roles (`CREATEROLE`, or a superuser), and stops before any step when it may not.
 2. Creates the missing roles and grants the login membership in each: the login may take on every role (`SET TRUE`)
-   and inherits only the application's, so a statement outside any module has the application's rights and never a
-   module's. The grant's options need PostgreSQL 16, Elarion's minimum
+   and inherits only the application's, so even a connection that takes on no role has the application's rights and
+   never a module's. The grant's options need PostgreSQL 16, Elarion's minimum
    ([ADR-0177](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0177-postgresql-16-is-the-minimum.md)).
 3. Grants each module's role `USAGE` and `CREATE` on its schema and every other role `USAGE`, and hands the objects the login owns in a
    module's schema (created before enforcement was on) to the module's role.
@@ -598,29 +598,42 @@ eight hex digits of a hash of the whole name.
 
 A view runs with its owner's rights, so a reader reads the surface view without any right on the tables under it.
 
-**At run time** every handler, event consumer and scheduled job runs as its module's code (`ModuleCode`), and so does
-a call through another module's contract, whose generated forwarder enters the implementation's module. The SQL
-session takes on that module's role before each statement: inside a transaction with `SET LOCAL ROLE`, so a rollback to
-a savepoint takes it back and a nested unit of work of another module puts the caller's role back when it commits;
-outside a transaction with `SET ROLE`, reset before the connection goes back to the pool. An EF Core context enlisted
-in the session follows. Every module shares one connection pool. A read of another module's private table fails with
-SQLSTATE `42501`.
+**At run time** the code of a module runs as its module's code (`ModuleCode`): every handler, stream handler (its
+startup and every step of its sequence), event consumer, scheduled job and seed; an actor's activation, turns and
+deactivation, as the module of the actor type; a connection, as the module of its handler (the handshake, the codec
+and what it does outside a handler), each connection observer as its own; a code migration step, as the module of its
+stream, so a session it resolves from `context.Services` creates objects its stream's role owns; and a call through
+another module's contract, whose generated forwarder enters the implementation's module. The SQL session takes on that
+module's role before each statement: inside a transaction with `SET LOCAL ROLE`, so a rollback to a savepoint takes it
+back and a nested unit of work of another module puts the caller's role back when it commits; outside a transaction
+with `SET ROLE`, reset before the connection goes back to the pool. A one-shot session or transaction opened from
+`ISqlDatabase` or `ISqlCatalogDatabase` (`OpenSessionAsync`, `BeginTransactionAsync`) switches the same way, and an EF
+Core context enlisted in the session follows. Every module shares one connection pool. A read of another module's
+private table fails with SQLSTATE `42501`.
 
-Code that none of these starts, a module's own `BackgroundService`, a stream handler, an actor, a connection, a code
-migration step that resolves its own session, runs as the login; enter the module's code by hand where it must run as
-its module:
+**Code in no module runs as the application's role.** A statement of no module's code (the framework's own work, the
+application's code outside its modules, a test) runs as `{prefix}$app`, set explicitly like a module's role, never as
+the bare login: it reads every module's read surface and the application's schema, never a module's private tables,
+whatever the login is, a superuser or the owner of the module schemas included. It costs what a module's statements
+cost: one `SET LOCAL ROLE` per transaction, or one `SET ROLE` and one `RESET ROLE` per connection a scope holds outside
+a transaction. Code that none of the paths above starts and that must run as a module, a module's own
+`BackgroundService` for one, enters its module's code by hand:
 
 ```csharp
 using var code = ModuleCode.Enter(typeof(DraftSweeper));
 ```
 
+A connection the code opens itself from the data source, past the session and the database handles, is not switched,
+nor is a custom `ISqlDatabase` handle's one-shot session (`AddElarionSqlDatabase<TDatabase>`), nor the plan's own
+migration connection, which takes on each stream's role itself and runs the provisioning as the login.
 Not held to a boundary: a `SECURITY DEFINER` function, which runs with its owner's rights, and the `EXECUTE` right on
 functions, which PostgreSQL grants to `PUBLIC` by default.
 
 **When the composition changes**, the roles follow the streams: a module added gets its role and reads the others'
 surfaces; a module switched off keeps its role and grants, and its data stays readable; a module removed is no longer
 granted anything new, and `db drop-stream` drops its role after what the role owns and holds in the database
-(`DROP OWNED BY`). On a [store per tenant](#the-catalogs-steps-and-the-tenants) every tenant's database is provisioned,
+(`DROP OWNED BY`, and each grantor takes back what it granted the role on its tables, the application role on the
+tables of the application's schema). On a [store per tenant](#the-catalogs-steps-and-the-tenants) every tenant's database is provisioned,
 and the roles, which the server shares, serve all of them; `db drop-stream` keeps a role that another tenant's database
 still uses, with a warning, until the last one drops the stream.
 

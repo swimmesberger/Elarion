@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Modules;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Migrations;
@@ -46,6 +47,9 @@ public static class SeedDataServiceProviderExtensions {
         var seeds = services.GetServices<ISeedData>().ToList();
         foreach (var seed in seeds) {
             await using var scope = services.CreateAsyncScope();
+            // A seed runs as the code of its module (ADR-0172), so the SQL session takes on the module's database role
+            // when the host enforces module boundaries.
+            using var code = ModuleCode.EnterIfTracked(scope.ServiceProvider, seed.GetType());
             await seed.SeedAsync(scope.ServiceProvider, cancellationToken);
         }
 

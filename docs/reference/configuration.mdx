@@ -373,9 +373,10 @@ See [Authorization](/docs/concepts/authorization) and
 
 `EnforceModuleBoundaries(o => …)` after `UsePostgreSql(…)` or `UsePostgreSqlTenantStores(…)` gives every module with a
 schema a PostgreSQL role of its own, which may read another module's schema only through its read surface
-(`[ReadSurface]`); `db migrate` creates and grants the roles, and every handler, scheduled job and event consumer, and
-every call through another module's contract, runs its statements under its module's role. A host that names SQLite throws: SQLite has no roles, and the build-time module
-checks are the guard there.
+(`[ReadSurface]`); `db migrate` creates and grants the roles, and every path that runs a module's code (a handler,
+stream handler, scheduled job, event consumer, actor, connection, code migration step, seed, and a call through another
+module's contract) runs its statements under its module's role. A host that names SQLite throws: SQLite has no roles,
+and the build-time module checks are the guard there.
 
 ```csharp
 builder.AddElarion(elarion => elarion
@@ -388,7 +389,10 @@ builder.AddElarion(elarion => elarion
 | `RolePrefix` | the login (`Username`) of the connection string — what the role names start with: `{prefix}_{schema}` for a module, `{prefix}$app` for the application. A name longer than 63 bytes keeps its start and ends in `_` and eight hex digits of a hash of the whole name. Set it when the connection string names no login, or when the login that migrates is not the login that serves |
 
 The login that migrates needs `CREATEROLE` (or is a superuser); without it `db migrate` stops and says so. The login may
-take on every role and inherits only the application's (PostgreSQL 16, the minimum, ADR-0177).
+take on every role and inherits only the application's (PostgreSQL 16, the minimum, ADR-0177). Code in no module does
+not run as the login: its statements take on the application's role, one role statement per transaction like a
+module's, so it reads the read surfaces and the application's schema and never a module's private table, even when the
+login is a superuser.
 
 ## Idempotency purge (options, not config)
 

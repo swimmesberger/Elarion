@@ -1,20 +1,25 @@
 namespace Elarion.Abstractions.Modules;
 
 /// <summary>
-/// The module code that runs now (ADR-0172): the type of the handler, scheduled job or event consumer whose module the
+/// The module code that runs now (ADR-0172): the type of the handler, stream handler, scheduled job, event consumer,
+/// actor, connection handler or migration step whose module the
 /// statements of the scoped SQL session act for. A host that enforces module boundaries in the database (PostgreSQL:
 /// <c>UsePostgreSql(…).EnforceModuleBoundaries()</c>) gives every module with a schema a database role of its own, and
 /// the session takes on the role of the module this type belongs to, by the membership rule of the module's migration
-/// stream; a type that belongs to no such module runs with the login's own privileges, the application's.
+/// stream; code in no module, or of a type that belongs to no such module, runs under the application's role.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The handler pipeline enters it around every handler, the scheduler around every job run and the event buses around
-/// every consumer, only while the host tracks module code (<see cref="ModuleCodeTracking"/> is registered). A call
+/// The handler and stream handler pipelines enter it around every handler and every step of a stream, the scheduler
+/// around every job run, the event buses around every consumer, an actor around its activation, turns and deactivation,
+/// a connection around its handler and each connection observer, the migration runner around a code step and
+/// <c>db seed</c> around a seed, only while the host tracks module code (<see cref="ModuleCodeTracking"/> is
+/// registered). A call
 /// through a module contract enters it too: a module's <c>[Service]</c> registered under a module contract is resolved
 /// through a generated forwarder that enters the implementation's type around every call, so the callee runs as its own
 /// module, whether it forwards to its handlers or reaches the database itself, and the caller is its own module again
-/// once the call returns. Code that none of these starts (a module's own background loop, a test) enters it by hand.
+/// once the call returns. Code that none of these starts (a module's own background loop, a test) enters it by hand;
+/// until it does, it runs as the application.
 /// </para>
 /// <para>
 /// The value flows with the execution context, like <see cref="System.Diagnostics.Activity.Current"/>: it reaches the

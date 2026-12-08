@@ -1,10 +1,12 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Pipeline;
 using Elarion.Migrations;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Migrations;
+using Elarion.Tests.SqlMapping.BoundarySteps;
 using Elarion.Tests.SqlMapping.BoundarySteps.Billing;
 using Elarion.Tests.SqlMapping.BoundarySteps.Shipping;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +18,9 @@ namespace Elarion.Tests.SqlMapping;
 /// <summary>
 /// Module boundaries enforced by PostgreSQL (ADR-0172, Docker-gated): <c>db migrate</c> gives Billing and Shipping a role
 /// each, and the SQL session runs each module's code under its role, so Shipping reads Billing's read surface but not its
-/// private table, and a call into Billing writes Billing's table, all in one transaction.
+/// private table, and a call into Billing writes Billing's table, all in one transaction. Code in no module runs as the
+/// application's role, never as the (superuser) login; a code step's own session and a module's stream handler run as
+/// their module's role.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fixture)
@@ -68,9 +72,70 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
             await transaction.CommitAsync(Ct);
         }
 
-        // Outside module code the session runs as the login, which the test container makes a superuser.
-        (await ScalarAsync(session, "SELECT total FROM billing.invoices WHERE id = 1")).Should().Be(20m);
-        (await ScalarAsync(session, "SELECT count(*) FROM shipping.parcels")).Should().Be(1L);
+        // Outside module code the session runs as the application's role, not as the login (a superuser in the test
+        // container): the write is there to see through Billing's surface, Shipping's table is its own.
+        (await ScalarAsync(session, "SELECT total FROM billing.invoice_totals WHERE id = 1")).Should().Be(20m);
+        (await ScalarAsync(_connectionString!, "SELECT count(*) FROM shipping.parcels")).Should().Be(1L);
+    }
+
+    [Fact]
+    public async Task CodeInNoModule_RunsAsTheApplicationsRole_EvenForASuperuserLogin() {
+        var services = await MigratedAsync();
+        await using var scope = services.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+
+        (await ScalarAsync(_connectionString!, "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"))
+            .Should().Be(true);
+        (await ScalarAsync(session, "SELECT current_user")).Should().Be(_prefix + "$app");
+        (await ScalarAsync(session, "SELECT total FROM billing.invoice_totals WHERE id = 1")).Should().Be(10m);
+        (await ScalarAsync(session, "SELECT count(*) FROM app_notes")).Should().Be(1L);
+        var privateRead = () => ScalarAsync(session, "SELECT total FROM billing.invoices");
+        (await privateRead.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(InsufficientPrivilege);
+
+        // In a transaction too, and on a one-shot session, which takes on the module's role in module code.
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await using (var transaction = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            (await ScalarAsync(session, "SELECT current_user")).Should().Be(_prefix + "$app");
+            (await RefusedAsync(transaction, session, "SELECT count(*) FROM shipping.parcels")).Should().BeTrue();
+        }
+
+        var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+        await using (var oneShot = await database.OpenSessionAsync(Ct)) {
+            (await ScalarAsync(oneShot, "SELECT current_user")).Should().Be(_prefix + "$app");
+            using var code = ModuleCode.Enter(typeof(ShippingStep));
+            (await ScalarAsync(oneShot, "SELECT current_user")).Should().Be(_prefix + "_shipping");
+        }
+    }
+
+    [Fact]
+    public async Task ACodeStepThatResolvesItsOwnSession_CreatesObjectsItsStreamsRoleOwns() {
+        await MigratedAsync();
+
+        (await ScalarAsync(_connectionString!,
+                "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'billing.notes'::regclass"))
+            .Should().Be(_prefix + "_billing");
+        (await ScalarAsync(_connectionString!,
+                "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'app_notes'::regclass"))
+            .Should().Be(_prefix + "$app");
+    }
+
+    [Fact]
+    public async Task AStreamHandlerOfAModule_StartsAndReadsEveryStepAsItsRole() {
+        var services = await MigratedAsync();
+        await using var scope = services.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var stream = new StreamModuleCodeDecorator<int, string>(new ShippingParcelStream(session),
+            new StreamHandlerMetadata(typeof(ShippingParcelStream), typeof(int), typeof(string)));
+
+        var started = await stream.HandleAsync(2, Ct);
+        var users = new List<string>();
+        await foreach (var user in started.Value!.WithCancellation(Ct)) {
+            users.Add(user);
+            // The consumer between the steps is no module's code.
+            (await ScalarAsync(session, "SELECT current_user")).Should().Be(_prefix + "$app");
+        }
+
+        users.Should().Equal(Enumerable.Repeat(_prefix + "_shipping", 3));
     }
 
     [Fact]
@@ -86,10 +151,10 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
             (await read.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(InsufficientPrivilege);
         }
 
-        // The next scope borrows a connection from the same pool and starts as the login.
-        await using (var scope = services.CreateAsyncScope()) {
-            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
-            (await ScalarAsync(session, "SELECT current_user = session_user")).Should().Be(true);
+        // The connection went back to the pool as the login: whoever borrows it next starts from there.
+        await using (var connection = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(Ct)) {
+            await using var command = new NpgsqlCommand("SELECT current_user = session_user", connection);
+            (await command.ExecuteScalarAsync(Ct)).Should().Be(true);
         }
     }
 
@@ -179,7 +244,12 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
                     CREATE VIEW billing.invoice_totals AS SELECT id, total FROM billing.invoices;
                     INSERT INTO billing.invoices (id, total) VALUES (1, 10);
                     """),
-                new ShippingStep("2", "CREATE TABLE shipping.parcels (id int PRIMARY KEY, invoice int NOT NULL)"));
+                new ShippingStep("2", "CREATE TABLE shipping.parcels (id int PRIMARY KEY, invoice int NOT NULL)"),
+                // A step that writes through a session of its own, which takes on its stream's role.
+                new BillingSessionStep("3", "CREATE TABLE billing.notes (id int PRIMARY KEY)"),
+                // The application's stream: a table of the application's schema, the application role's.
+                new ApplicationStep("1",
+                    "CREATE TABLE app_notes (id int PRIMARY KEY); INSERT INTO app_notes (id) VALUES (1);"));
         });
         var provider = services.BuildServiceProvider();
         _providers.Add(provider);
@@ -200,7 +270,7 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
         }
     }
 
-    private static async Task<object?> ScalarAsync(ISqlSession session, string sql) {
+    private static async Task<object?> ScalarAsync(ISqlStatementSession session, string sql) {
         var connection = await session.GetConnectionAsync(Ct);
         await using var command = connection.CreateCommand();
         command.Transaction = session.CurrentTransaction;

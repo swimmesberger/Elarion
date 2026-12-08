@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0172: Module boundaries are enforced by a role per module"
-description: "On PostgreSQL a host may enforce its module boundaries in the database (EnforceModuleBoundaries): every module with a schema gets a NOLOGIN role that owns its schema's objects and may read only the other modules' read surfaces, the application gets a role for its own stream and the framework's stores; db migrate provisions roles, membership and grants idempotently and runs each stream under its role; the SQL session takes on the role of the module code that runs now per transaction with SET LOCAL ROLE on the one pooled connection; handlers, consumers, jobs and generated module contract forwarders enter the module code. Opt-in, PostgreSQL only."
+description: "On PostgreSQL a host may enforce its module boundaries in the database (EnforceModuleBoundaries): every module with a schema gets a NOLOGIN role that owns its schema's objects and may read only the other modules' read surfaces, the application gets a role for its own stream and the framework's stores; db migrate provisions roles, membership and grants idempotently and runs each stream under its role; the SQL session takes on the role of the module code that runs now per transaction with SET LOCAL ROLE on the one pooled connection; every path that runs a module's code enters it (handlers, stream handlers, consumers, jobs, actors, connections, code migration steps, seeds, contract forwarders), the one-shot sessions of the database handles switch too, and code in no module runs as the application's role, never as the login. Opt-in, PostgreSQL only."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T22:00:00Z }
 status: stable
 ---
@@ -46,7 +46,7 @@ hex digits of the SHA-256 of the whole name, so it stays unique and stable. Name
    how to fix it.
 2. It creates the missing roles, each `NOLOGIN`, and grants the login membership: `WITH INHERIT FALSE, SET TRUE` for a
    module role and `INHERIT TRUE` for the application's. The login may take on every role and inherits only the
-   application's, so a statement outside any module runs with the application's rights. The grant's options exist
+   application's, so even a connection that takes on no role has the application's rights. The grant's options exist
    from PostgreSQL 16, the minimum (ADR-0177); an earlier draft granted plainly on 14 and 15, where the login inherits
    every role, and is gone with them.
 3. Each module role gets `USAGE, CREATE` on its schema; every other role of the plan gets `USAGE`. Objects of the schema
@@ -67,7 +67,10 @@ the reader, which holds no right on them.
 
 **Composition changes.** A module added gets its role and becomes a reader of the others. A module switched off stays
 in the plan: its stream runs, its role and grants stay, its data stays readable. A module removed is no longer
-re-granted; `db drop-stream <schema>` drops its schema, then, as the role, `DROP OWNED BY`, then `DROP ROLE`. A role
+re-granted; `db drop-stream <schema>` drops its schema, then, as the role, `DROP OWNED BY`, then `DROP ROLE`. `DROP
+OWNED BY` run as the role takes back only what the role itself could revoke, so before it each role that granted the
+dropped role a right on a table or sequence (the application's role, on the tables of the application's schema) revokes
+it as itself. A role
 another database of the cluster still uses (another tenant's store) fails with `2BP01`, is kept with a warning and is
 dropped by the last store that drops the stream. A surface change only changes the grants. A module composed again
 gets its role re-created and its grants back. Under a store per tenant every tenant database is provisioned; the roles
@@ -79,6 +82,14 @@ code that runs now in an `AsyncLocal`. It is entered, only while the host regist
 - `ModuleCodeDecorator`, which the generated handler pipeline attaches just inside observability;
 - the event consumers of the in-memory domain event bus, the outbox dispatcher and the dispatch pump;
 - scheduled job runs;
+- the generated stream handler pipeline, through `StreamModuleCodeDecorator` just inside observability, around the
+  startup and each step of the sequence;
+- an actor's run loop, as the actor's type, for its activation, every turn (sequential and reentrant) and its
+  deactivation, so a turn never runs as the module of the caller that activated it;
+- a connection, as the module of its handler: the WebSocket endpoint, the TCP listener and dialer, and each connection
+  observer of `ClientConnectionRegistry`, as the observer's own type;
+- the migration runner, as the step's owner type around a code step, and `db seed`, as the seed's type, so a session a
+  step or a seed resolves from its scope runs as the stream's module;
 - the generated contract forwarders: a module's `[Service]` registered under a module contract (a type of a module
   contract assembly, or an interface marked `[ModuleContract]`, `[ExtensionPoint]` or `[RequiredPort]`) is resolved
   through a forwarder (`{Service}ServiceRegistration.ContractCall_*`) that enters the implementation's type around
@@ -92,18 +103,33 @@ code that runs now in an `AsyncLocal`. It is entered, only while the host regist
 assembly under its namespace, each part whole, the longest namespace winning). `SqlSession` applies it before each statement it hands the connection out for: inside a
 transaction with `SET LOCAL ROLE`, so a rollback to a savepoint takes the switch back, a nested unit of work of another module (a contract call) puts the caller's role back when it commits, and
 the end of the transaction ends it; outside a transaction with `SET ROLE`, reset before the connection goes back to the
-pool. An EF Core context enlisted in the session follows through interceptors that switch before each command. Code
-outside any module runs as the login, which on PostgreSQL 16 has the application role's rights. One connection, one pool:
-no login or pool per module, which the scale tier does not need.
+pool. An EF Core context enlisted in the session follows through interceptors that switch before each command. The
+one-shot session and transaction of a database handle (`ISqlDatabase.OpenSessionAsync`, `BeginTransactionAsync`, and the
+same on `ISqlCatalogDatabase` and a tenant store's handle) switch the same way; the handle carries the roles, so a
+handle the framework registers needs nothing from its caller. One connection, one pool: no login or pool per module,
+which the scale tier does not need.
+
+**Code in no module fails closed.** With enforcement on, `PostgreSqlModuleRoles.CurrentRole()` never answers "no role":
+code in no module (the framework's stores, the application's code outside its modules, a test, a stream without a
+schema) runs as `{prefix}$app`, set like a module's role. The login's inherited rights would be the application's only
+for a login that holds nothing else; a superuser login, or one granted more by hand, would read every module's private
+tables. Taking on the application's role explicitly makes the rule hold whatever the login is. The cost is the one a
+module's statements already pay: one `SET LOCAL ROLE` per transaction (sent ahead of the first command, in the round
+trip that also carries `BEGIN`), or one `SET ROLE` and one `RESET ROLE` per connection a scope holds outside a
+transaction, which for an EF Core query outside a transaction is per query. It is accepted, not batched.
 
 `ModuleCode` lives in `Elarion.Abstractions`, not in core, because `Elarion.Sql` reads it and may not reference
 `Elarion` (ADR-0034). It is a small runtime type in a package meant for contracts; the alternative was a seam interface
 in Abstractions with an implementation in core that `Elarion.Sql` resolves per statement, which costs a lookup on every
 statement for the same value.
 
-**Not covered.** Stream handlers, a one-shot `OwnedSqlSession`, actors, connections, and code migration steps that
-resolve their own `ISqlSession` do not enter module code; such code that must run as its module enters it by hand
-(`using var code = ModuleCode.Enter(typeof(Self));`). A `SECURITY DEFINER` function runs with its owner's rights, and a
+**Not covered.** Code the framework does not start enters nothing and runs as the application's role: a module's own
+`BackgroundService` or timer, which enters its module by hand (`using var code = ModuleCode.Enter(typeof(Self));`).
+Leased work and the in-memory TCP link of the connection tests run as their caller. A connection opened straight from
+the `DbDataSource`, an EF Core context not enlisted in the session, and the one-shot session of a custom handle
+(`AddElarionSqlDatabase<TDatabase>`, whose factory the framework does not see) take on no role and run with the login's
+inherited rights, the application's for a login that holds nothing else. The plan's own migration connection takes on
+each stream's role itself and provisions as the login. A `SECURITY DEFINER` function runs with its owner's rights, and a
 function's `EXECUTE` is granted to `PUBLIC` by PostgreSQL's default: neither is held to a boundary.
 
 ## Consequences
@@ -116,9 +142,15 @@ function's `EXECUTE` is granted to `PUBLIC` by PostgreSQL's default: neither is 
   (`ModuleContractServiceDescriptor`, which keeps the implementation's type for the composition document and the start
   check); code reading `ImplementationType` of such a contract sees `null`.
 - `PostgreSqlMigrationDatabase`'s constructors gain a trailing optional parameter, binary-breaking for compiled callers.
+- Code in no module pays the role switch a module's code pays, one statement per transaction; in exchange a superuser
+  login, or a test that connects as one, is held to the boundary too.
+- The framework's database handles carry the roles (an internal `ISqlDatabaseRoles`), so a custom handle registered
+  with `AddElarionSqlDatabase<TDatabase>` opens its one-shot sessions without them.
 - `PostgreSqlModuleBoundaryTests` exercises the whole path on a real server: a module that reads another's surface but
   not its tables and writes them through a contract call in one transaction, module code outside a transaction, a
-  second migrate that changes nothing, `db drop-stream` dropping the role, and a login without `CREATEROLE`.
+  second migrate that changes nothing, `db drop-stream` dropping the role, a login without `CREATEROLE`, a superuser
+  session in no module held to the application's role, a code step's own session creating objects its stream's role
+  owns, and a stream handler reading every step as its module's role.
 
 ## Rejected alternatives
 
@@ -131,6 +163,11 @@ function's `EXECUTE` is granted to `PUBLIC` by PostgreSQL's default: neither is 
   reader appears; the build checks who reads what (ADR-0171), so every role of the plan gets every surface.
 - **Contract interception with `DispatchProxy`.** Reflection emit, not trimming- or AOT-safe; the forwarder is
   generated.
-- **`SET LOCAL ROLE` of the application role in every application transaction.** A round trip per transaction for what
-  the login's inheritance already gives.
+- **Leaving code in no module as the login.** The first version did, to save the round trip, on the reasoning that
+  the login inherits the application's rights. A superuser login inherits everything, so the rule held only for a
+  correctly provisioned login, and code the framework forgot to enter read every module's tables. Failing closed costs
+  one statement per transaction.
+- **`ALTER ROLE login SET role` as the login's default role.** No round trip, but persistent: it outlives turning
+  enforcement off, applies to the migration and the role provisioning that need the login, and a wrong value locks the
+  login out.
 - **`{prefix}_app` as the application's role name.** It collides with a module whose schema is `app`.

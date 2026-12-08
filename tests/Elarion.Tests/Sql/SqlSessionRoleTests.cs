@@ -166,6 +166,101 @@ public sealed class SqlSessionRoleTests {
     }
 
     [Fact]
+    public async Task AOneShotSession_SwitchesLikeTheScopedSession_AndGoesBackAsTheLogin() {
+        var connection = new RecordingConnection();
+        var roles = new FakeRoles { Role = "\"shop_billing\"" };
+        ISqlDatabase database = new DataSourceSqlDatabase(new RecordingDataSource(connection), roles);
+
+        await using (var session = await database.OpenSessionAsync(Ct)) {
+            await session.GetConnectionAsync(Ct);
+            await session.GetConnectionAsync(Ct);
+            await using (var transaction = await session.BeginTransactionAsync(cancellationToken: Ct)) {
+                roles.Role = "\"shop_shipping\"";
+                await transaction.GetConnectionAsync(Ct);
+                await transaction.CommitAsync(Ct);
+            }
+
+            await session.GetConnectionAsync(Ct);
+        }
+
+        connection.Log.Should().Equal(
+            "SET ROLE \"shop_billing\"",
+            "BEGIN",
+            "SET LOCAL ROLE \"shop_shipping\"",
+            "COMMIT",
+            "SET ROLE \"shop_shipping\"",
+            "RESET ROLE");
+    }
+
+    [Fact]
+    public async Task AOneShotTransaction_TakesOnTheRoleWithSetLocal_AndTheCatalogsSessionSwitchesToo() {
+        var connection = new RecordingConnection();
+        var roles = new FakeRoles { Role = "\"shop_billing\"" };
+        ISqlDatabase database = new DataSourceSqlDatabase(new RecordingDataSource(connection), roles);
+        ISqlCatalogDatabase catalog = new DataSourceCatalogDatabase(new RecordingDataSource(connection), roles);
+
+        await using (var transaction = await database.BeginTransactionAsync(Ct)) {
+            await transaction.GetConnectionAsync(Ct);
+            await transaction.GetConnectionAsync(Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        await using (var session = await catalog.OpenSessionAsync(Ct))
+            await session.GetConnectionAsync(Ct);
+
+        connection.Log.Should().Equal(
+            "BEGIN", "SET LOCAL ROLE \"shop_billing\"", "COMMIT", "SET ROLE \"shop_billing\"", "RESET ROLE");
+    }
+
+    [Fact]
+    public async Task WithoutRoles_AOneShotSessionSendsNoRoleStatement() {
+        var connection = new RecordingConnection();
+        ISqlDatabase database = new DataSourceSqlDatabase(new RecordingDataSource(connection));
+
+        await using (var session = await database.OpenSessionAsync(Ct)) {
+            await session.GetConnectionAsync(Ct);
+            await using var transaction = await session.BeginTransactionAsync(cancellationToken: Ct);
+            await transaction.GetConnectionAsync(Ct);
+        }
+
+        connection.Log.Should().Equal("BEGIN", "ROLLBACK");
+    }
+
+    [Fact]
+    public async Task CodeInNoModule_RunsAsTheApplicationsRole_NeverAsTheLogin() {
+        var connection = new RecordingConnection();
+        var roles = new PostgreSqlModuleRoles("shop", [
+            new MigrationStream {
+                Name = "billing", Schema = "billing",
+                Scopes = [new MigrationStreamScope(typeof(SqlSessionRoleTests).Assembly, "Elarion.Tests.SqlMapping")]
+            }
+        ]);
+        var session = new SqlSession(new DataSourceSqlDatabase(new RecordingDataSource(connection)), roles);
+        IUnitOfWork uow = session;
+
+        await using (var root = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            using (ModuleCode.Enter(typeof(SqlSessionRoleTests)))
+                await session.GetConnectionAsync(Ct);
+            await session.GetConnectionAsync(Ct);
+            await root.CommitAsync(Ct);
+        }
+
+        // Outside a transaction too, and a type of no module is no module code either.
+        using (ModuleCode.Enter(typeof(string)))
+            await session.GetConnectionAsync(Ct);
+        await session.DisposeAsync();
+
+        connection.Log.Should().Equal(
+            "BEGIN",
+            "SET LOCAL ROLE \"shop$app\"",
+            "SET LOCAL ROLE \"shop_billing\"",
+            "SET LOCAL ROLE \"shop$app\"",
+            "COMMIT",
+            "SET ROLE \"shop$app\"",
+            "RESET ROLE");
+    }
+
+    [Fact]
     public async Task AHandler_RunsAsItsModuleCode_AndTheCallerRunsAsItsOwnAfterTheCall() {
         var inner = new CapturingHandler();
         var decorator = new ModuleCodeDecorator<string, Type?>(inner,
@@ -224,6 +319,10 @@ public sealed class SqlSessionRoleTests {
             roles.CurrentRole().Should().Be("\"shop_login_sql\"");
         using (ModuleCode.Enter(typeof(Elarion.Tests.Migrations.PostgreSqlMigrationsFixture)))
             roles.CurrentRole().Should().Be("\"shop_login_migrations\"");
+        // Fail closed: code in no module runs as the application's role, never as the login.
+        roles.CurrentRole().Should().Be("\"shop_login$app\"");
+        using (ModuleCode.Enter(typeof(string)))
+            roles.CurrentRole().Should().Be("\"shop_login$app\"");
     }
 
     [Fact]

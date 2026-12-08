@@ -54,6 +54,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 

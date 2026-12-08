@@ -101,17 +101,19 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// of its own that owns its schema's objects and may only use the other modules' schemas and read their read surfaces
     /// (<c>[ReadSurface]</c>), and the application gets a role for its own stream and the framework's stores. <c>db
     /// migrate</c> creates the roles and grants them on every run, and runs each module's migrations under its role; every
-    /// handler, scheduled job and event consumer runs its statements under the role of its module, switched per
-    /// transaction on the one connection (<c>SET LOCAL ROLE</c>), so a module that reads another module's private table is
-    /// refused by the database (SQLSTATE 42501), at run time, whatever the build saw. Call it after <c>UsePostgreSql</c> or
-    /// <c>UsePostgreSqlTenantStores</c>.
+    /// path that runs a module's code (a handler, stream handler, scheduled job, event consumer, actor, connection, code
+    /// migration step, seed, contract call) runs its statements under the role of its module, switched per transaction on
+    /// the one connection (<c>SET LOCAL ROLE</c>), so a module that reads another module's private table is refused by the
+    /// database (SQLSTATE 42501), at run time, whatever the build saw. Code in no module runs under the application's role,
+    /// never as the login. Call it after <c>UsePostgreSql</c> or <c>UsePostgreSqlTenantStores</c>.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The login that migrates needs <c>CREATEROLE</c> (or is a superuser); a migrate without it stops with a message
-    /// that says so. On PostgreSQL 16 and later the login may take on every role and inherits only the application's, so
-    /// a statement outside any module runs with the application's privileges; before 16 the login inherits every role,
-    /// and only the statements of module code are held to a boundary.
+    /// that says so. The login may take on every role and inherits only the application's. A statement of code in no
+    /// module takes on the application's role explicitly, at the cost of one role statement per transaction like a
+    /// module's, so it reads the read surfaces and the application's schema and no module's private table even when the
+    /// login is a superuser.
     /// </para>
     /// <para>
     /// SQLite has no roles: the build-time checks (<c>ELMOD020</c>, <c>ELMOD021</c>, <c>ELMOD025</c>) are the guard there, and

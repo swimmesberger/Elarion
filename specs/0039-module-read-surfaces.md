@@ -138,6 +138,24 @@ An operator deploys releases in which a module is absent, composed, switched off
   connection goes back to the pool as the login
   (`OutsideATransaction_ModuleCodeRunsUnderItsRole_AndTheConnectionGoesBackAsTheLogin`,
   `SqlSessionRoleTests.OutsideATransaction_TheSessionSetsTheRoleOnce_AndResetsItBeforeTheConnectionGoes`).
+- Given code in no module and a superuser login, when it runs a statement inside or outside a transaction, then it
+  runs under the application's role, reads the read surface and the application's schema, and a module's private table
+  is refused with SQLSTATE 42501 (`CodeInNoModule_RunsAsTheApplicationsRole_EvenForASuperuserLogin`,
+  `SqlSessionRoleTests.CodeInNoModule_RunsAsTheApplicationsRole_NeverAsTheLogin`).
+- Given a one-shot session or transaction of a database handle, when module code runs a statement on it, then it runs
+  under the module's role and the connection goes back as the login
+  (`SqlSessionRoleTests.AOneShotSession_SwitchesLikeTheScopedSession_AndGoesBackAsTheLogin`,
+  `SqlSessionRoleTests.AOneShotTransaction_TakesOnTheRoleWithSetLocal_AndTheCatalogsSessionSwitchesToo`).
+- Given a code migration step that resolves its own session, when `db migrate` runs it, then the objects it creates
+  are owned by its stream's role (`ACodeStepThatResolvesItsOwnSession_CreatesObjectsItsStreamsRoleOwns`,
+  `ModuleCodeEntryTests.ACodeMigrationStep_AndASeed_RunAsTheirModuleCode_WhenTheHostTracksIt`).
+- Given a stream handler of a module, when a caller reads the stream, then its startup and every step run under its
+  module's role (`AStreamHandlerOfAModule_StartsAndReadsEveryStepAsItsRole`,
+  `StreamHandlerRegistrationGeneratorTests.AStream_RunsAsItsModuleCode_JustInsideObservability_WhenTheHostTracksIt`).
+- Given an actor, a connection or a connection observer of a module, when it runs, then it runs as its own module's
+  code, not its caller's (`ModuleCodeEntryTests.AnActorsTurns_RunAsTheActorsModuleCode_NotAsTheFirstCallers`,
+  `ModuleCodeEntryTests.AConnectionObserver_RunsAsItsOwnModuleCode_NotAsTheConnectionsHandler`,
+  `ConnectionSocketEndpointTests.UnderModuleCodeTracking_TheConnectionRunsAsItsHandlersModule`).
 - Given a nested unit of work of another module that rolls back, when the outer one continues, then it runs under its
   own role (`SqlSessionRoleTests.ANestedUnitOfWorkThatRollsBack_LeavesTheRoleToTheSavepoint`).
 - Given a login without `CREATEROLE`, when `db migrate` runs, then it stops and says so
@@ -211,12 +229,19 @@ An operator deploys releases in which a module is absent, composed, switched off
 - **FR-026**: Under `EnforceModuleBoundaries()`, `db migrate` MUST give every module with a schema a role that owns its
   objects and may read only the other modules' read surfaces, idempotently on every run, and MUST stop with a message
   when the login may not create roles.
-- **FR-027**: Under `EnforceModuleBoundaries()`, a handler, an event consumer, a scheduled job and a call through a
-  module contract implemented by a module's `[Service]` MUST run their statements under their module's role, and the
-  caller MUST be its own module again after a contract call.
+- **FR-027**: Under `EnforceModuleBoundaries()`, a handler, a stream handler (its startup and every step), an event
+  consumer, a scheduled job, an actor (activation, turns, deactivation), a connection and its observers, a code
+  migration step and a seed, and a call through a module contract implemented by a module's `[Service]` MUST run their
+  statements under their module's role, and the caller MUST be its own module again after a contract call.
 - **FR-028**: A contract the generated forwarder cannot implement MUST be warned (`ELSG021`).
 - **FR-029**: `db drop-stream` MUST drop the module's role under `EnforceModuleBoundaries()`.
 - **FR-030**: `EnforceModuleBoundaries()` MUST throw on a host that names SQLite.
+- **FR-032**: Under `EnforceModuleBoundaries()`, a statement of code in no module MUST run under the application's role,
+  taken on explicitly, so that it reads the read surfaces and the application's schema and never a module's private
+  table, whatever privileges the login holds.
+- **FR-033**: Under `EnforceModuleBoundaries()`, a one-shot session or transaction opened from a database handle the
+  framework registers (`ISqlDatabase`, `ISqlCatalogDatabase`, a tenant store's) MUST switch roles like the scoped
+  session, and MUST go back to the pool as the login.
 - **FR-031**: The TimeTracking sample MUST show a composing module over a required and an optional source on a host
   that enforces module boundaries.
 
@@ -238,8 +263,9 @@ An operator deploys releases in which a module is absent, composed, switched off
 - Row-level authorization on a read surface.
 - Versioned read surfaces.
 - Enforcement on SQLite, which has no roles.
-- Module code entered by stream handlers, one-shot owned sessions, actors, connections and code migration steps that
-  resolve their own session.
+- Module code a module starts itself (its own `BackgroundService`), which enters its module by hand; a connection
+  opened straight from the data source, an EF Core context not enlisted in the session, and a custom
+  `AddElarionSqlDatabase<TDatabase>` handle's one-shot session, which take on no role.
 - Materialized views as framework machinery: a scheduled job that refreshes one is a recipe.
 
 ## Decisions

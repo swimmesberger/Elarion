@@ -167,8 +167,10 @@ public sealed class ModuleRolePlanTests {
 
         roles.RoleOf(typeof(ModuleRolePlanTests)).Should().Be("\"shop_sql\"");
         roles.RoleOf(typeof(Elarion.Tests.Migrations.PostgreSqlMigrationsFixture)).Should().Be("\"shop_tests\"");
-        // A stream without a schema has no role: its code runs as the login.
+        // A stream without a schema has no role of its own: its code runs as the application's role.
         roles.RoleOf(typeof(string)).Should().BeNull();
+        using (ModuleCode.Enter(typeof(string)))
+            roles.CurrentRole().Should().Be("\"shop$app\"");
     }
 
     [Fact]
@@ -180,10 +182,11 @@ public sealed class ModuleRolePlanTests {
             }
         ]);
 
-        roles.CurrentRole().Should().BeNull();
+        // Code in no module fails closed: it runs as the application's role, never as the login.
+        roles.CurrentRole().Should().Be("\"shop$app\"");
         using (ModuleCode.Enter(typeof(ModuleRolePlanTests)))
             roles.CurrentRole().Should().Be("\"shop_sql\"");
-        roles.CurrentRole().Should().BeNull();
+        roles.CurrentRole().Should().Be("\"shop$app\"");
     }
 
     private static MigrationSessionStream Stream(string name, string schema, params string[] surface) {

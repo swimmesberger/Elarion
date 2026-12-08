@@ -53,12 +53,20 @@ minor releases may include breaking changes.
   the login membership (on PostgreSQL 16 and later `WITH INHERIT FALSE, SET TRUE`, inheriting only the application's),
   hands each module's objects to its role, runs each stream under its role, and grants each read surface and revokes
   the rest on every run; a login without `CREATEROLE` stops it with a message that says so. `db drop-stream` drops the
-  module's role with its schema. Every handler, scheduled job and event consumer runs as its module's code
+  module's role with its schema, after each role that granted it a right on a table takes the right back (a role with
+  rights on the application's tables could not be dropped otherwise). Every handler, stream handler (its startup and
+  each step, through the new `StreamModuleCodeDecorator`), scheduled job and event consumer runs as its module's code
   (`ModuleCode`, entered by the new `ModuleCodeDecorator` the generated pipeline attaches while the host tracks module
-  code), and the SQL session switches the role per transaction (`SET LOCAL ROLE`), back after a nested unit of work
-  of another module, and outside a transaction with `SET ROLE`, reset before the connection goes back to the pool; an
-  EF Core context in the session switches before each command. A module that reads another module's private table is
-  refused by the database (SQLSTATE 42501). Calling it on a SQLite host throws. The module template's reference host
+  code), and so do an actor's activation, turns and deactivation (as the actor's module, no longer the first caller's),
+  a connection (as its handler's module) and each connection observer (as its own), a code migration step (as its
+  stream's module, so a session it resolves creates objects its stream's role owns) and a seed. The SQL session
+  switches the role per transaction (`SET LOCAL ROLE`), back after a nested unit of work of another module, and outside
+  a transaction with `SET ROLE`, reset before the connection goes back to the pool; an EF Core context in the session
+  switches before each command, and the one-shot sessions and transactions of the framework's database handles
+  (`ISqlDatabase`, `ISqlCatalogDatabase`, a tenant store's) switch too. Code in no module fails closed: it runs under
+  the application's role, set explicitly at one role statement per transaction, never as the login, so even a
+  superuser login reads only the read surfaces and the application's schema. A module that reads another module's
+  private table is refused by the database (SQLSTATE 42501). Calling it on a SQLite host throws. The module template's reference host
   turns it on. See [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles). New API: `ModuleCode`, `ModuleCodeTracking`, `ISqlSessionRoles`, the `ISqlSessionEnlistment` members
   `PrepareStatement[Async]` and `ReleaseConnection`, the `IMigrationSession` hooks `BeginPlanAsync`,
   `EnterStreamAsync`, `CompleteStreamAsync` and `EndPlanAsync` with `MigrationSessionPlan`, and an optional

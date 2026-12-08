@@ -137,6 +137,22 @@ internal sealed class ModuleRoleProvisioner(
         foreach (var granted in await SchemasGrantedToAsync(role, cancellationToken))
             await ExecuteAsync($"REVOKE ALL ON SCHEMA {ModuleRoleNames.Quote(granted)} FROM {quoted}", cancellationToken);
 
+        // Nor does it take back what another role granted it on its relations (the application role shares the tables of
+        // the application's schema with every module): each grantor, which the login may take on, takes it back.
+        foreach (var grantor in await RelationsGrantedToAsync(role, cancellationToken)) {
+            if (!await MayTakeOnAsync(grantor.Key, cancellationToken)) continue;
+
+            await ExecuteAsync("SET ROLE " + ModuleRoleNames.Quote(grantor.Key), cancellationToken);
+            try {
+                foreach (var (sequence, relation) in grantor.Value)
+                    await ExecuteAsync($"REVOKE ALL ON {(sequence ? "SEQUENCE" : "TABLE")} {relation} FROM {quoted}",
+                        cancellationToken);
+            }
+            finally {
+                await ExecuteAsync("RESET ROLE", cancellationToken);
+            }
+        }
+
         try {
             await RoleStatementAsync("DROP ROLE IF EXISTS " + quoted, cancellationToken);
             return true;
@@ -291,6 +307,31 @@ internal sealed class ModuleRoleProvisioner(
         while (await reader.ReadAsync(cancellationToken)) schemas.Add(reader.GetString(0));
 
         return schemas;
+    }
+
+    // The relations of this database on which the role holds a privilege, by the role that granted it.
+    private async Task<IReadOnlyDictionary<string, List<(bool Sequence, string Relation)>>> RelationsGrantedToAsync(
+        string role, CancellationToken cancellationToken) {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT DISTINCT pg_get_userbyid(a.grantor)::text, c.relkind = 'S',
+                   quote_ident(n.nspname) || '.' || quote_ident(c.relname)
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) a
+            WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = $1)
+            ORDER BY 1, 3
+            """, connection) {
+            CommandTimeout = commandTimeoutSeconds,
+            Parameters = { new NpgsqlParameter<string> { TypedValue = role } }
+        };
+        var byGrantor = new Dictionary<string, List<(bool, string)>>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) {
+            var grantor = reader.GetString(0);
+            if (!byGrantor.TryGetValue(grantor, out var relations)) byGrantor[grantor] = relations = [];
+            relations.Add((reader.GetBoolean(1), reader.GetString(2)));
+        }
+
+        return byGrantor;
     }
 
     private async Task<IReadOnlyCollection<string>> ExistingRelationsAsync(string schemaName,

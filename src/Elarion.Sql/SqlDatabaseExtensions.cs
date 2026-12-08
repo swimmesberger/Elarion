@@ -31,7 +31,7 @@ public static class SqlDatabaseExtensions {
         this ISqlDatabase database, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(database);
         var connection = await database.GetDataSource().OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return new OwnedSqlSession(connection);
+        return new OwnedSqlSession(connection, SqlDatabaseRoles.Of(database));
     }
 
     /// <summary>
@@ -60,20 +60,20 @@ public static class SqlDatabaseExtensions {
         this ISqlDatabase database, System.Data.IsolationLevel? isolationLevel = null,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(database);
-        return await BeginTransactionAsync(database.GetDataSource(), isolationLevel, cancellationToken)
-            .ConfigureAwait(false);
+        return await BeginTransactionAsync(database.GetDataSource(), isolationLevel, SqlDatabaseRoles.Of(database),
+            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>A transaction on a fresh pooled connection of <paramref name="dataSource"/>, which it owns.</summary>
     internal static async ValueTask<ISqlTransaction> BeginTransactionAsync(
-        System.Data.Common.DbDataSource dataSource, System.Data.IsolationLevel? isolationLevel,
+        System.Data.Common.DbDataSource dataSource, System.Data.IsolationLevel? isolationLevel, ISqlSessionRoles? roles,
         CancellationToken cancellationToken) {
         var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         try {
             var transaction = isolationLevel is { } level
                 ? await connection.BeginTransactionAsync(level, cancellationToken).ConfigureAwait(false)
                 : await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-            return new OwnedSqlTransaction(connection, transaction);
+            return new OwnedSqlTransaction(connection, transaction, roles);
         }
         catch {
             await connection.DisposeAsync().ConfigureAwait(false);

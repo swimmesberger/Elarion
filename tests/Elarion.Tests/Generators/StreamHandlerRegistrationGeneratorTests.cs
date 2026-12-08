@@ -32,6 +32,20 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
     }
 
     [Fact]
+    public void AStream_RunsAsItsModuleCode_JustInsideObservability_WhenTheHostTracksIt() {
+        var generated = Generated(Source(""), "Sample_Handlers_ReadHandler.stream.g.cs");
+
+        generated.Should().Contain(
+            "if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null) {");
+        generated.Should().Contain("steps?.Add(new(typeof(global::Elarion.Pipeline.StreamModuleCodeDecorator<,>), true));");
+        var moduleCode = generated.IndexOf("new global::Elarion.Pipeline.StreamModuleCodeDecorator<", StringComparison.Ordinal);
+        moduleCode.Should().BeGreaterThan(
+            generated.IndexOf("new global::Sample.Handlers.OuterStreamDecorator<", StringComparison.Ordinal));
+        moduleCode.Should().BeLessThan(
+            generated.IndexOf("new global::Elarion.Pipeline.StreamObservabilityDecorator<", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void AStreamDecoratorOfAnotherModule_DoesNotWrap_AndModuleAggregationIsGenerated() {
         var source = Source("");
         var result = Run(source);

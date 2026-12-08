@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Modules;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,6 +18,8 @@ internal sealed class TcpConnectionListenerService<THandler>(
     IServiceProvider services) : BackgroundService
     where THandler : TcpConnectionHandler {
     protected override Task ExecuteAsync(CancellationToken stoppingToken) {
+        // Every connection of the endpoint runs as the code of its handler's module (ADR-0172).
+        using var code = ModuleCode.EnterIfTracked(services, typeof(THandler));
         return TcpEndpointLoops.RunListenerAsync(
             options,
             services.GetRequiredService<THandler>(),

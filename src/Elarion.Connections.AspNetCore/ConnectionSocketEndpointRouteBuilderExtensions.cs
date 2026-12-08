@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net.WebSockets;
 using System.Text;
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Modules;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -54,6 +55,10 @@ public static class ConnectionSocketEndpointRouteBuilderExtensions {
         if (!context.WebSockets.IsWebSocketRequest) return Results.BadRequest();
 
         var services = context.RequestServices;
+        // The connection runs as the code of its handler's module (ADR-0172): the session's authentication, the codec and
+        // whatever it does outside a handler, so the SQL session takes on the module's database role when the host
+        // enforces module boundaries. A handler the codec dispatches to runs as its own module.
+        using var code = ModuleCode.EnterIfTracked(services, typeof(THandler));
         var registry = services.GetRequiredService<IClientConnectionRegistry>();
         var handler = services.GetRequiredService<THandler>();
         var logger = services.GetService<ILoggerFactory>()

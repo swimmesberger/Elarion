@@ -7,15 +7,19 @@ namespace Elarion.Sql.PostgreSql;
 /// <summary>
 /// The role the SQL session takes on for the module code that runs now (ADR-0172): the role of the module whose migration
 /// stream's scopes contain the type of <see cref="ModuleCode.Current"/>, by the rule that assigns a step to a stream (the
-/// module's assembly under its namespace, each of its parts whole, the longest namespace winning). A type of no module
-/// with a schema (the application's own code, a framework store, a module without a schema) runs as the login, whose
-/// privileges are the application role's.
+/// module's assembly under its namespace, each of its parts whole, the longest namespace winning). Code that is in no
+/// module with a schema (no module code at all, the application's own code, a framework store, a module without a
+/// schema) runs as the application's role, named explicitly: it never runs as the bare login, which may be a superuser
+/// or own the module schemas, so it reads every module's read surface and the application's schema, never a module's
+/// private tables.
 /// </summary>
 internal sealed class PostgreSqlModuleRoles : ISqlSessionRoles {
     private readonly IReadOnlyList<(MigrationStreamScope Scope, string Role)> _scopes;
     private readonly ConcurrentDictionary<Type, string?> _byType = new();
+    private readonly string _applicationRole;
 
     public PostgreSqlModuleRoles(string prefix, IEnumerable<MigrationStream> streams) {
+        _applicationRole = ModuleRoleNames.Quote(ModuleRoleNames.Application(prefix));
         _scopes = [
             .. streams
                 .Where(static stream => stream.Schema is not null)
@@ -24,8 +28,8 @@ internal sealed class PostgreSqlModuleRoles : ISqlSessionRoles {
         ];
     }
 
-    public string? CurrentRole() {
-        return ModuleCode.Current is { } code ? RoleOf(code) : null;
+    public string CurrentRole() {
+        return ModuleCode.Current is { } code && RoleOf(code) is { } role ? role : _applicationRole;
     }
 
     /// <summary>The quoted role of the module <paramref name="code"/> belongs to, or <see langword="null"/>.</summary>
