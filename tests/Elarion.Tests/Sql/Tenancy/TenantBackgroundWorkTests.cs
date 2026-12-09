@@ -87,7 +87,10 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
         var consumed = new ConcurrentBag<(string? Tenant, string Name)>();
 
         await using (var worker = await StartOutboxAsync(host, consumed)) {
-            await WaitUntilAsync(() => consumed.Count >= 2);
+            // A message is marked processed after its consumer ran, so the worker stops once both marks are written.
+            await WaitUntilAsync(async () => consumed.Count >= 2
+                                             && await SqliteTestOutboxStore.PendingAsync(host, "acme", Ct) == 0
+                                             && await SqliteTestOutboxStore.PendingAsync(host, "globex", Ct) == 0);
         }
 
         consumed.Should().BeEquivalentTo([("acme", "wile"), ("globex", "hank")]);
