@@ -29,7 +29,8 @@ The generated files are:
 The generated schema and client files import `zod`, so consuming applications should install `zod` as a runtime
 dependency. They import each other with `.js` specifiers, for a bundler and `tsc` under `NodeNext`; pass
 `--import-extension ts` to name the `.ts` files instead, so plain Node (type stripping, `node --test`) loads them
-without a build step.
+without a build step. They type-check under `strict`, and also with `exactOptionalPropertyTypes` and
+`noUncheckedIndexedAccess`.
 
 ## Generated API client
 

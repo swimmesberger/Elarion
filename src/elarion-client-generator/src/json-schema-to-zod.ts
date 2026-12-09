@@ -134,8 +134,8 @@ function uploadFileSchema(schema: JsonSchema): string {
   if (contentTypes !== undefined && contentTypes.length > 0) {
     const accepted = contentTypes.map((type) => type.split(';')[0].trim().toLowerCase())
     expression += refinement(
-      `(file) => ${JSON.stringify(accepted)}.includes((file.type || 'application/octet-stream')`
-      + `.split(';')[0].trim().toLowerCase())`,
+      `(file) => ${JSON.stringify(accepted)}.includes(((file.type || 'application/octet-stream')`
+      + `.split(';')[0] ?? '').trim().toLowerCase())`,
       `Files of this type are not accepted here; expected ${contentTypes.join(', ')}.`,
       {code: 'upload.content_type', contentTypes})
   }

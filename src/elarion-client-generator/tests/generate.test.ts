@@ -1,8 +1,8 @@
 import {describe, expect, it, vi} from 'vitest'
-import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
-import {pathToFileURL} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import ts from 'typescript'
 import {
   generateRpcClientFiles,
@@ -2292,19 +2292,7 @@ describe('RPC client generator', () => {
       'rpc-schemas.ts': schemasStub,
       'start-adapter.ts': generated.frameworkAdapterSource as string,
       'usage.ts': usage,
-      'node_modules/@tanstack/react-start/package.json': JSON.stringify({
-        name: '@tanstack/react-start',
-        type: 'module',
-        exports: {'.': {types: './index.d.ts'}, './server': {types: './server.d.ts'}},
-      }),
-      'node_modules/@tanstack/react-start/index.d.ts': [
-        'export declare function createIsomorphicFn(): {',
-        '  server<F extends (...args: any[]) => any>(fn: F): { client(fn: F): F }',
-        '}',
-        '',
-      ].join('\n'),
-      'node_modules/@tanstack/react-start/server.d.ts':
-        'export declare function getRequestHeader(name: string): string | undefined\n',
+      ...tanstackStartStub(),
     })).toEqual([])
   })
 
@@ -2968,15 +2956,18 @@ async function loadGeneratedClient(clientSource: string): Promise<GeneratedClien
   return await import(pathToFileURL(join(dir, 'rpc-client.mjs')).href) as GeneratedClientModule
 }
 
-// Type-checks generated files as an ES module package under NodeNext with strict settings; returns the formatted
-// diagnostics, so an unused @ts-expect-error is reported as well.
-function typeCheck(files: Record<string, string>): string[] {
+// Type-checks generated files as an ES module package under NodeNext with strict settings, plus `extraOptions`;
+// returns the formatted diagnostics, so an unused @ts-expect-error is reported as well. The package's own zod is
+// linked in, so a generated rpc-schemas.ts is checked against the real Zod types.
+function typeCheck(files: Record<string, string>, extraOptions: Record<string, unknown> = {}): string[] {
   const dir = mkdtempSync(join(tmpdir(), 'elarion-rpc-typecheck-'))
   writeFileSync(join(dir, 'package.json'), JSON.stringify({type: 'module'}), 'utf-8')
   for (const [name, source] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), {recursive: true})
     writeFileSync(join(dir, name), source, 'utf-8')
   }
+  mkdirSync(join(dir, 'node_modules'), {recursive: true})
+  symlinkSync(fileURLToPath(new URL('../node_modules/zod', import.meta.url)), join(dir, 'node_modules', 'zod'), 'dir')
 
   const {options, errors} = ts.convertCompilerOptionsFromJson({
     target: 'ES2022',
@@ -2987,6 +2978,7 @@ function typeCheck(files: Record<string, string>): string[] {
     noEmit: true,
     skipLibCheck: true,
     types: [],
+    ...extraOptions,
   }, dir)
   expect(errors).toEqual([])
   const roots = Object.keys(files).filter((name) => name.endsWith('.ts') && !name.startsWith('node_modules/'))
@@ -2997,6 +2989,124 @@ function typeCheck(files: Record<string, string>): string[] {
     const {line} = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start)
     return `${diagnostic.file.fileName.slice(dir.length + 1)}:${line + 1}: ${message}`
   })
+}
+
+// The two entry points of @tanstack/react-start the framework adapter imports, as declarations.
+function tanstackStartStub(): Record<string, string> {
+  return {
+    'node_modules/@tanstack/react-start/package.json': JSON.stringify({
+      name: '@tanstack/react-start',
+      type: 'module',
+      exports: {'.': {types: './index.d.ts'}, './server': {types: './server.d.ts'}},
+    }),
+    'node_modules/@tanstack/react-start/index.d.ts': [
+      'export declare function createIsomorphicFn(): {',
+      '  server<F extends (...args: any[]) => any>(fn: F): { client(fn: F): F }',
+      '}',
+      '',
+    ].join('\n'),
+    'node_modules/@tanstack/react-start/server.d.ts':
+      'export declare function getRequestHeader(name: string): string | undefined\n',
+  }
+}
+
+// Every file generated from `schema`, with the framework adapter, keyed by its file name.
+function generatedSources(schema: RpcSchema): Record<string, string> {
+  const generated = generateRpcClientFiles(schema, {framework: 'tanstack-start'})
+  const files: Record<string, string> = {
+    [generated.typesFileName]: generated.typesSource,
+    [generated.schemasFileName]: generated.schemasSource,
+    [generated.clientFileName]: generated.clientSource,
+  }
+  const optional: [string | undefined, string | undefined][] = [
+    [generated.sessionClientFileName, generated.sessionClientSource],
+    [generated.eventsClientFileName, generated.eventsClientSource],
+    [generated.frameworkAdapterFileName, generated.frameworkAdapterSource],
+  ]
+  for (const [name, source] of optional) {
+    if (name !== undefined && source !== undefined) files[name] = source
+  }
+  return files
+}
+
+// One schema that reaches every optional part of the output: events, decisions, files, uploads with their limits,
+// limits with their messages, permission-scoped members, requirements, presets, sort keys, constants, capabilities and
+// the session client.
+function everySurfaceSchema(): RpcSchema {
+  const parts = [decisionTestSchema(), fileClientTestSchema(), uploadClientTestSchema(), sessionSchema()]
+  const documents: RpcSchema['methods'] = {
+    'documents.list': {
+      params: {
+        type: 'object',
+        properties: {
+          kind: {type: 'string', enum: ['tenant', 'property']},
+          search: {type: ['string', 'null'], maxLength: 200, 'x-elarion-error-messages': {maxLength: 'Too long.'}},
+          size: {type: 'integer', minimum: 1, maximum: 100},
+          amount: {type: 'number', multipleOf: 0.01},
+          status: {enum: ['Draft', 'Approved', null]},
+          tags: {type: 'array', items: {type: 'string', minLength: 1}, maxItems: 5},
+          owner: {type: ['object', 'null'], properties: {kind: {type: 'string'}}, required: ['kind']},
+        },
+      },
+      result: {
+        type: 'object',
+        properties: {
+          total: {type: 'integer'},
+          balance: {type: ['number', 'null'], 'x-elarion-visible-with': ['settings.read', 'banking.read']},
+        },
+        required: ['total'],
+      },
+      readOnly: true,
+      resources: ['documents'],
+      tags: {area: 'archive'},
+      requires: {
+        authenticated: true,
+        permissions: ['documents.list'],
+        roles: ['clerk'],
+        memberPermissions: [
+          {member: ['kind'], permissions: {tenant: 'tenants.read', property: 'properties.read'}, anyOf: ['settings.read']},
+          {member: ['owner', 'kind'], permissions: {property: 'properties.write'}},
+        ],
+        serverChecks: true,
+      },
+      presets: {approved: {status: 'Approved', size: 50}},
+      sortKeys: [
+        {key: 'createdAt', direction: 'descending', default: true},
+        {key: 'number', direction: 'ascending'},
+      ],
+      maxSortLevels: 2,
+    },
+    'documents.upload': {
+      params: {
+        type: 'object',
+        properties: {
+          statement: {
+            type: 'string',
+            'x-elarion-upload': true,
+            'x-elarion-max-bytes': 1024,
+            'x-elarion-content-types': ['text/csv', 'Application/XML; charset=utf-8'],
+          },
+          workbook: {type: ['string', 'null'], 'x-elarion-upload': true, 'x-elarion-file-extensions': ['.xlsx']},
+        },
+        required: ['statement'],
+      },
+      result: {type: 'integer'},
+      idempotent: true,
+      errors: {
+        'documents.duplicate': {kind: 'conflict', data: {type: 'object', properties: {id: {type: 'string'}}, required: ['id']}},
+      },
+    },
+  }
+  return {
+    ...parts[0],
+    methods: Object.assign({}, ...parts.map((part) => part.methods), documents),
+    capabilities: {
+      modules: {Documents: {features: ['bulk-import']}},
+      permissions: [{permission: 'documents.list', resource: 'documents', verb: 'list'}],
+      roles: ['clerk'],
+    },
+    constants: {documents: {maxTags: 5, kinds: ['tenant', 'property'], archived: false}},
+  }
 }
 
 // A success answer: the result DTO as the body.
@@ -3015,6 +3125,24 @@ function problemResponse(status: number, problem: Record<string, unknown>, statu
     headers: {'Content-Type': 'application/problem+json'},
   })
 }
+
+describe('generated output under the stricter compiler flags', () => {
+  // Flags an application may turn on beside strict; the generated files sit in its source tree and are checked with it.
+  const stricter = {exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true}
+  const billingSchema = () => JSON.parse(readFileSync(
+    new URL('../../../samples/Billing/rpc-schema.json', import.meta.url), 'utf-8')) as RpcSchema
+
+  it.each([
+    ['the Billing sample schema', billingSchema],
+    ['a schema with every optional part', everySurfaceSchema],
+  ])('type-checks the files of %s under strict, and with exactOptionalPropertyTypes and noUncheckedIndexedAccess',
+    (_, schema) => {
+      const files = {...generatedSources(schema()), ...tanstackStartStub()}
+
+      expect(typeCheck(files)).toEqual([])
+      expect(typeCheck(files, stricter)).toEqual([])
+    }, 120_000)
+})
 
 describe('client events (ADR-0043)', () => {
   it('emits the events client and payload schemas when the schema declares events', () => {
@@ -3949,8 +4077,8 @@ describe('client exports (ADR-0100)', () => {
       'statement: z.union([z.instanceof(Blob)'
       + '.refine((file) => file.size <= 1024, { message: "The file is larger than the accepted 1024 bytes.", '
       + 'params: {"code":"upload.too_large","maxBytes":1024} })'
-      + '.refine((file) => ["text/csv","application/xml"].includes((file.type || \'application/octet-stream\')'
-      + '.split(\';\')[0].trim().toLowerCase()), { message: "Files of this type are not accepted here; expected text/csv, '
+      + '.refine((file) => ["text/csv","application/xml"].includes(((file.type || \'application/octet-stream\')'
+      + '.split(\';\')[0] ?? \'\').trim().toLowerCase()), { message: "Files of this type are not accepted here; expected text/csv, '
       + 'Application/XML; charset=utf-8.", '
       + 'params: {"code":"upload.content_type","contentTypes":["text/csv","Application/XML; charset=utf-8"]} }), z.string()]),')
     expect(generated.schemasSource).toContain(

@@ -1225,6 +1225,12 @@ minor releases may include breaking changes.
   "No permission is granted" at start even when every operation was `[AllowAnonymous]`, or guarded only by a role, a
   claim, a policy or `[RequireAuthenticated]`. The start check now warns only when the permission catalog holds a
   permission, an operation's implicit one, a `[RequirePermission]` or a `[DeclarePermission]`.
+- **The generated TypeScript client compiles under the stricter compiler flags** (`@swimmesberger/elarion-client-generator`):
+  an application with `exactOptionalPropertyTypes` or `noUncheckedIndexedAccess` beside `strict` got errors in the
+  generated `rpc-client.ts` (a `signal` that may be `undefined` handed to `fetch`, indexed reads typed `undefined` in
+  the method tree, the file and upload paths, the decision helper and the media-type check), in the topic tree of
+  `events-client.ts` and in the content-type check of an upload member's Zod schema in `rpc-schemas.ts`. The generated files now type-check with and without
+  those flags; regenerate to pick it up.
 
 ### Documentation
 - **Elarion.Sql against EF Core** (`Elarion.Sql`). *SQL mapping* → *Performance* gains *Against EF Core*: each side's

@@ -39,6 +39,9 @@ without a build step — a module that calls `decisionQuestion` under `node --te
 type stripping (unflagged since Node 23.6); `tsc` then needs `allowImportingTsExtensions` with `noEmit`, or
 `rewriteRelativeImportExtensions`.
 
+The generated files type-check under `strict`, and also with `exactOptionalPropertyTypes` and
+`noUncheckedIndexedAccess` turned on, so they sit in a source tree that uses those flags without an exclusion.
+
 <Callout type="warn">
   **Pin the generator to the backend's version.** The npm `latest` dist-tag tracks stable releases and
   can lag behind the backend packages, which publish a `-preview.N` build from every push to `main`.

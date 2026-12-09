@@ -583,7 +583,7 @@ export function createRpcClient(options: RpcClientOptions = {}): RpcClient {
         method: rpcMethodInfo[method]?.readOnly ? queryMethod : 'POST',
         headers,
         body: JSON.stringify(params ?? {}),
-        signal: anySignal(requestOptions?.signal, timer?.signal),
+        signal: anySignal(requestOptions?.signal, timer?.signal) ?? null,
       })
       const body = await response.text()
 
@@ -729,10 +729,10 @@ function operationUrl(base: string | URL, method: string): string | URL {
 
 function setApiPath(root: Record<string, unknown>, method: string, value: unknown): void {
   const segments = method.split('.')
+  const leaf = segments.pop() ?? method
   let node = root
 
-  for (let index = 0; index < segments.length - 1; index += 1) {
-    const segment = segments[index]
+  for (const segment of segments) {
     const existing = node[segment]
     if (isObjectLike(existing)) {
       node = existing
@@ -744,7 +744,7 @@ function setApiPath(root: Record<string, unknown>, method: string, value: unknow
     node = next
   }
 
-  node[segments[segments.length - 1] ?? method] = value
+  node[leaf] = value
 }
 
 async function buildHeaders(
