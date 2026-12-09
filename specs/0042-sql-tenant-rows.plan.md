@@ -21,9 +21,16 @@ How [spec 0042](0042-sql-tenant-rows.md) is built. The decision and its rejected
 - Row-level security (FR-012 to FR-014): built. The upsert's `WHERE` names the target table's tenant column qualified
   (`projects.tenant_id = EXCLUDED.tenant_id`): unqualified, PostgreSQL finds it ambiguous.
 - Outbox tenant (FR-015): built.
+- The current tenant's rows (FR-018, FR-019): built (2026-12-10, ADR-0191). `EmitTenantMapperMembers` writes
+  `SelectTenantRows` and `DeleteTenantRows`, `EmitTenantRows` the record's `TenantRows` (not for a row record from a
+  statement); `SqlTenantRows<T>` and `SqlTenantRowsExtensions` in `src/Elarion.Sql` bind the tenant and refuse the
+  system scope. Tests: `SqlTenantRowsGeneratorTests` (texts, quoting, compile, `ELSQL011`), `SqlTenantRowsTests` on
+  SQLite and PostgreSQL (two tenants, order, `Select`, the replace in a unit of work, system scope and no tenant), and
+  `PostgreSqlTenantRowPolicyTests` under row-level security.
 - Not verified by a test: an EF Core context enlisted in the session under `EnforceTenantRows()` (the session sets the
-  tenant in `PrepareStatement(Async)`, as for its own statements), the reset of the setting before a pooled connection
-  returns, and the generator's incremental cache with a scoped record.
+  tenant in `PrepareStatement(Async)`, as for its own statements) and the reset of the setting before a pooled
+  connection returns. The generator's incremental cache with a scoped record is held by
+  `SqlTenantRowsGeneratorTests` since 2026-12-10.
 
 ## Declaration and runtime scoping (FR-001 to FR-009, FR-016)
 

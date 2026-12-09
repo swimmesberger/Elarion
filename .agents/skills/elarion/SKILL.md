@@ -570,7 +570,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 - **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
   query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
   on insert, and let the generated statements scope, stamp and refuse; a statement without a tenant throws, so work
-  across tenants enters `tenant.SystemScope()` or each `tenant.Scope(id)`. A hand-written statement over the table binds
+  across tenants enters `tenant.SystemScope()` or each `tenant.Scope(id)`. List the tenant's rows with
+  `db.FindManyAsync(Project.TenantRows, orderBy, ct)`, page `Project.TenantRows.Select(db)`, and replace them with
+  `DeleteManyAsync(Project.TenantRows, ct)` plus `InsertManyAsync(rows, ct)` in the unit of work (refused in the system
+  scope). Any other hand-written statement over the table binds
   `tenant_id = {db.TenantId<Guid>()}` (`ELSQL068` warns otherwise); a unique constraint of a scoped table includes the
   tenant column (`ELSQL067`). On PostgreSQL add `.EnforceTenantRows()` after `UsePostgreSql(…)` for row-level security,
   and connect with a login that is no superuser. A store per tenant (`UsePostgreSqlTenantStores`) needs none of this.

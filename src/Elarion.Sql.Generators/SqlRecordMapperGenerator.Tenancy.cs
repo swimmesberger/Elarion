@@ -14,6 +14,7 @@ namespace Elarion.Sql.Generators;
 public sealed partial class SqlRecordMapperGenerator {
     private const string SqlTenantScopedAttributeName = "Elarion.Sql.SqlTenantScopedAttribute";
     private const string DefaultTenantColumn = "tenant_id";
+    private const string TenantParameter = "elarion_tenant";
 
     private static readonly DiagnosticDescriptor InvalidTenantScoped = new(
         "ELSQL066",
@@ -138,8 +139,11 @@ public sealed partial class SqlRecordMapperGenerator {
         return "DO UPDATE SET " + assignments + " WHERE " + model.TableName + "." + tenant + " = EXCLUDED." + tenant;
     }
 
-    /// <summary>The mapper's tenant column, for the record's <c>ISqlRecord.Tenant</c>.</summary>
-    private static void EmitTenantMapperMembers(StringBuilder builder, SqlRecordModel model) {
+    /// <summary>
+    /// The mapper's tenant column, for the record's <c>ISqlRecord.Tenant</c>, and the texts of the current tenant's rows
+    /// (ADR-0191) of a record that maps a table.
+    /// </summary>
+    private static void EmitTenantMapperMembers(StringBuilder builder, SqlRecordModel model, string select) {
         if (model.Tenant is not { } tenant) return;
 
         builder.AppendLine($$"""
@@ -147,6 +151,38 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// <summary>The tenant column of the record's rows per tenant (ADR-0190).</summary>
                                  public static global::Elarion.Sql.SqlTenantColumn TenantColumn { get; } =
                                      new({{SourceLiterals.String(tenant.Column)}}, global::Elarion.Sql.SqlTenantKind.{{tenant.Kind}});
+                             """);
+
+        if (!HasTenantRows(model)) return;
+
+        var where = " WHERE " + tenant.Column + " = @" + TenantParameter;
+        builder.AppendLine($$"""
+
+                                 /// <summary>The read of every row of the current tenant, for <c>FindManyAsync(TenantRows)</c> (ADR-0191).</summary>
+                                 public const string SelectTenantRows = {{SourceLiterals.String(select + where)}};
+
+                                 /// <summary>The delete of every row of the current tenant, for <c>DeleteManyAsync(TenantRows)</c> (ADR-0191).</summary>
+                                 public const string DeleteTenantRows = {{SourceLiterals.String("DELETE FROM " + model.TableName + where)}};
+                             """);
+    }
+
+    /// <summary>Whether the record gets <c>TenantRows</c>: a tenant-scoped record over a table, not a row record from a statement.</summary>
+    private static bool HasTenantRows(SqlRecordModel model) {
+        return model.Tenant is not null && model.FromStatement is null;
+    }
+
+    /// <summary>The record's <c>TenantRows</c>, the current tenant's rows (ADR-0191), on a tenant-scoped record over a table.</summary>
+    private static void EmitTenantRows(StringBuilder builder, SqlRecordModel model, string mapperRef) {
+        if (!HasTenantRows(model)) return;
+
+        builder.AppendLine($$"""
+
+                                 /// <summary>
+                                 /// Every row of the current tenant (ADR-0191): <c>FindManyAsync(TenantRows)</c> loads them,
+                                 /// <c>DeleteManyAsync(TenantRows)</c> deletes them, <c>TenantRows.Select(session)</c> reads them to page.
+                                 /// </summary>
+                                 public static global::Elarion.Sql.SqlTenantRows<{{model.TypeName}}> TenantRows { get; } =
+                                     new({{mapperRef}}.SelectTenantRows, {{mapperRef}}.DeleteTenantRows);
                              """);
     }
 

@@ -21,6 +21,15 @@ minor releases may include breaking changes.
   `IModelSchemaDescriber`, registered by `AddEntityFrameworkCreateScripts()` (called by the package defaults); new API
   `SchemaDrift.CompareModel`. See
   [An EF Core model and the snapshot](https://elarion.wimmesberger.dev/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot).
+- **The current tenant's rows are generated** (`Elarion.Sql`, ADR-0191, spec 0042). A `[SqlTenantScoped]` record now
+  gets `TenantRows`: `db.FindManyAsync(Project.TenantRows, ct)` (or with a `SqlOrderBy`) reads every row of the current
+  tenant, `db.DeleteManyAsync(Project.TenantRows, ct)` deletes them, and `Project.TenantRows.Select(db)` is the read as a
+  `SqlStatement` for `QueryOffsetPageAsync`/`QueryKeysetPageAsync` or a narrower statement, each with a generated
+  `WHERE tenant_id = @elarion_tenant`. In the system scope, or without a tenant, they throw
+  `TenantScopeViolationException` instead of reading or deleting every tenant's rows. Replace the tenant's rows with the
+  delete and `InsertManyAsync(rows, ct)` in one unit of work. `TenantRows` is a new reserved member name (`ELSQL011`) on
+  every record: rename a member of that name. See
+  [Rows per tenant on the SQL tier](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
 - **Rows per tenant on the SQL tier** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Messaging.Outbox`, ADR-0190,
   spec 0042). A `[SqlRecord]` marked `[SqlTenantScoped]` (tenant column `tenant_id`, or `Column = "…"`; a non-nullable
   `Guid`, `string`, `int` or `long`) keeps every tenant's rows in one table: each generated statement by key, by keys, of

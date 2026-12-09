@@ -55,7 +55,7 @@ public static class SqlTenantRows {
         return new SqlTenantStamp(column, column.Parse(id));
     }
 
-    private static TenantScopeViolationException NoTenant(Type? record) {
+    internal static TenantScopeViolationException NoTenant(Type? record) {
         var what = record is null ? "The statement" : $"A statement of the tenant-scoped record '{record.Name}'";
         return new TenantScopeViolationException(
             what + " ran without a tenant. Run it in a request whose tenant is resolved, inside ITenantContext.Scope(id), " +

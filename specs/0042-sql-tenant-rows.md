@@ -67,6 +67,20 @@ string Name)`, two tenants A and B with rows each, a request in tenant A.
 - Given `ITenantContext.Scope(B)` inside a request of A, then the statements in it work on B's rows.
 - Given a record over a table that is not marked, then its statements behave as before, with or without a tenant.
 
+### The current tenant's rows without a hand-written predicate (P1)
+
+Rows of `ProjectRow` in tenants A and B, a request in tenant A.
+
+- Given `db.FindManyAsync(ProjectRow.TenantRows, ct)`, then A's rows are returned and none of B's; with a `SqlOrderBy`,
+  in its order.
+- Given `db.QueryOffsetPageAsync(ProjectRow.TenantRows.Select(db), query, Sort, ct)`, then a page of A's rows.
+- Given `db.DeleteManyAsync(ProjectRow.TenantRows, ct)`, then every row of A is deleted, B's rows are unchanged, and
+  the count is A's.
+- Given the delete of A's rows and `InsertManyAsync(rows, ct)` in one unit of work, when the insert fails, then A's old
+  rows are still there; when it succeeds and the unit of work commits, then A has exactly the new rows.
+- Given the system scope or no tenant, when the handler reads or deletes the tenant rows, then
+  `TenantScopeViolationException` is thrown and no row is read or deleted.
+
 ### Hand-written SQL is checked (P2)
 
 - Given `QueryAsync<ProjectRow>($"SELECT … FROM projects WHERE name = {name}")` with a fixed text, when the project
@@ -144,6 +158,11 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
   tenant; a message without one MUST be delivered without a tenant.
 - **FR-016**: Records that are not scoped MUST behave as before, with or without a tenant context.
 - **FR-017**: Every addition MUST work in an application published with NativeAOT and trimming.
+- **FR-018**: A scoped record over a table MUST get `TenantRows`, whose `FindManyAsync` (with an optional `SqlOrderBy`)
+  and `DeleteManyAsync` read and delete every row of the current tenant with one statement ending with the tenant
+  predicate, and whose `Select(session)` MUST be that read as a `SqlStatement` with the session's tenant bound.
+- **FR-019**: The statements of FR-018 MUST throw `TenantScopeViolationException` before a statement is sent in the
+  system scope and without a tenant; they MUST NOT read or delete another tenant's rows.
 
 ## Success criteria
 
@@ -166,5 +185,7 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
 ## Decisions
 
 - [ADR-0190](../docs/decisions/0190-the-sql-tier-scopes-rows-per-tenant.md): the SQL tier scopes rows per tenant.
+- [ADR-0191](../docs/decisions/0191-the-current-tenants-rows-are-generated-statements.md): the current tenant's rows
+  are generated statements.
 - [ADR-0075](../docs/decisions/0075-ambient-tenant-scoping.md): the EF tier's rows per tenant, whose context and system
   scope this reuses.

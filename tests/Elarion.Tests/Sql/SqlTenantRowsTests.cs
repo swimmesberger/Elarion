@@ -1,5 +1,8 @@
+using System.Data.Common;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Pipeline;
 using Elarion.MultiTenancy;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
@@ -196,6 +199,90 @@ public abstract class SqlTenantRowsTests {
         var named = await system.InsertAsync(NewProject("b2") with { TenantId = Guid.Parse(TenantB) }, Ct);
         named.TenantId.Should().Be(Guid.Parse(TenantB));
         (await system.DeleteAsync(TenantProject.ByKey(named.Id), Ct)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task TheTenantRows_AreTheCurrentTenantsOwn_ReadInOrder_AndDeletedWithoutTouchingAnother() {
+        SkipUnlessAvailable();
+        // Tenants of this test alone: the PostgreSQL tables are shared by the tests of the class.
+        var a = Guid.CreateVersion7().ToString();
+        var b = Guid.CreateVersion7().ToString();
+        await using (var inA = As(a)) (await inA.InsertManyAsync([NewProject("a2"), NewProject("a1")], Ct)).Should().Be(2);
+        await using (var inB = As(b)) await inB.InsertAsync(NewProject("b1"), Ct);
+
+        await using (var inA = As(a)) {
+            var ordered = await inA.FindManyAsync(TenantProject.TenantRows, SqlOrderBy.Ascending(TenantProject.SqlColumns.Name), Ct);
+            ordered.Select(static p => p.Name).Should().Equal("a1", "a2");
+            ordered.Should().OnlyContain(p => p.TenantId == Guid.Parse(a));
+            (await inA.FindManyAsync(TenantProject.TenantRows, Ct)).Should().HaveCount(2);
+            var page = await inA.QueryAsync<TenantProject>(
+                $"{TenantProject.TenantRows.Select(inA)} {SqlOrderBy.Descending(TenantProject.SqlColumns.Name)}", Ct);
+            page.Select(static p => p.Name).Should().Equal("a2", "a1");
+
+            (await inA.DeleteManyAsync(TenantProject.TenantRows, Ct)).Should().Be(2);
+            (await inA.FindManyAsync(TenantProject.TenantRows, Ct)).Should().BeEmpty();
+        }
+
+        await using var check = As(b);
+        (await check.FindManyAsync(TenantProject.TenantRows, Ct)).Should().ContainSingle().Which.Name.Should().Be("b1");
+    }
+
+    [Fact]
+    public async Task TheTenantRows_InTheSystemScopeOrWithoutATenant_AreRefused_AndNoRowIsDeleted() {
+        SkipUnlessAvailable();
+        var a = Guid.CreateVersion7().ToString();
+        await using (var inA = As(a)) await inA.InsertAsync(NewProject("kept"), Ct);
+
+        await using (var system = NewSession(SystemScope())) {
+            var delete = async () => await system.DeleteManyAsync(TenantProject.TenantRows, Ct);
+            (await delete.Should().ThrowAsync<TenantScopeViolationException>()).Which.Message.Should()
+                .Contain("system scope").And.Contain("Scope(id)");
+            var find = async () => await system.FindManyAsync(TenantProject.TenantRows, Ct);
+            await find.Should().ThrowAsync<TenantScopeViolationException>();
+            var select = () => TenantProject.TenantRows.Select(system);
+            select.Should().Throw<TenantScopeViolationException>();
+        }
+
+        await using (var none = As(null)) {
+            var delete = async () => await none.DeleteManyAsync(TenantProject.TenantRows, Ct);
+            await delete.Should().ThrowAsync<TenantScopeViolationException>();
+        }
+
+        await using var check = As(a);
+        (await check.FindManyAsync(TenantProject.TenantRows, Ct)).Should().ContainSingle().Which.Name.Should().Be("kept");
+    }
+
+    [Fact]
+    public async Task ReplacingTheTenantRows_InOneUnitOfWork_KeepsTheOldRowsWhenTheInsertFails() {
+        SkipUnlessAvailable();
+        var a = Guid.CreateVersion7().ToString();
+        await using (var inA = As(a)) await inA.InsertManyAsync([NewProject("old1"), NewProject("old2")], Ct);
+        var duplicate = NewProject("new");
+
+        await using (var session = As(a)) {
+            IUnitOfWork unitOfWork = session;
+            await using (var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+                await session.DeleteManyAsync(TenantProject.TenantRows, Ct);
+                var insert = async () => await session.InsertManyAsync([duplicate, duplicate], Ct);
+                await insert.Should().ThrowAsync<DbException>();
+                // Disposed without a commit: the delete is rolled back with the failed insert.
+            }
+        }
+
+        await using (var check = As(a))
+            (await check.FindManyAsync(TenantProject.TenantRows, SqlOrderBy.Ascending(TenantProject.SqlColumns.Name), Ct))
+                .Select(static p => p.Name).Should().Equal("old1", "old2");
+
+        await using (var session = As(a)) {
+            IUnitOfWork unitOfWork = session;
+            await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+            (await session.DeleteManyAsync(TenantProject.TenantRows, Ct)).Should().Be(2);
+            (await session.InsertManyAsync([NewProject("new")], Ct)).Should().Be(1);
+            await scope.CommitAsync(Ct);
+        }
+
+        await using var after = As(a);
+        (await after.FindManyAsync(TenantProject.TenantRows, Ct)).Should().ContainSingle().Which.Name.Should().Be("new");
     }
 
     [Fact]

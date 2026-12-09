@@ -672,8 +672,8 @@ The find refuses to run without a transaction and on another database. The modes
 (`db.AdvisoryLockAsync(scope, key)`) and what a lock means on SQLite are on the
 [Coordination](/docs/capabilities/coordination#row-and-advisory-locks) page.
 
-The generated members reserve five more names on every record, `ByKey`, `ByKeys`, `Set`, `ForeignKeys` and
-`SortBy` (`ELSQL011`).
+The generated members reserve six more names on every record, `ByKey`, `ByKeys`, `Set`, `ForeignKeys`,
+`SortBy` and `TenantRows` (`ELSQL011`).
 
 ### Unique constraints as declared errors
 
@@ -833,7 +833,20 @@ A record marked `[SqlTenantScoped]` keeps the rows of every tenant in one table,
 by key, by keys, of many rows and of children ends with the tenant predicate, an insert stamps the current tenant, and
 a statement without a tenant throws. `session.TenantId<T>()` binds the tenant in a hand-written statement, and
 `ELSQL068` warns about a fixed-text statement over the table that never names the column. On PostgreSQL,
-`EnforceTenantRows()` adds row-level security. See
+`EnforceTenantRows()` adds row-level security.
+
+Such a record also gets `TenantRows`, every row of the current tenant, with the names of the rows by keys
+([ADR-0191](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0191-the-current-tenants-rows-are-generated-statements.md)):
+
+| Call | Statement |
+| --- | --- |
+| `FindManyAsync(Project.TenantRows, ct)`, `FindManyAsync(Project.TenantRows, orderBy, ct)` | `SELECT … FROM projects WHERE tenant_id = @elarion_tenant`, with the `SqlOrderBy` appended → `List<Project>` |
+| `DeleteManyAsync(Project.TenantRows, ct)` | `DELETE FROM projects WHERE tenant_id = @elarion_tenant` → rows deleted |
+| `Project.TenantRows.Select(db)` | the read as a `SqlStatement` with the session's tenant bound, to [page](#pages) or to narrow |
+
+The system scope has no current tenant, so these refuse it with `TenantScopeViolationException` rather than reading or
+deleting every tenant's rows. Replacing the tenant's rows is `DeleteManyAsync(Project.TenantRows, ct)` and
+`InsertManyAsync(rows, ct)` in one unit of work. See
 [Multi-tenancy → Rows per tenant on the SQL tier](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
 
 ## Archive tables

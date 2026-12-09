@@ -186,14 +186,38 @@ Every statement the generator writes for the record runs in the scope's tenant (
 | Insert, insert many, COPY | an unset tenant column is stamped with the current tenant; a row naming another tenant throws `TenantScopeViolationException` before anything is sent |
 | Update, overwrite, partial update | the tenant column is never assigned, so no write moves a row to another tenant |
 | Upsert, insert-or-get | a key another tenant holds throws `TenantScopeViolationException` and leaves that tenant's row |
+| The tenant's rows (`Project.TenantRows`) | `WHERE tenant_id = @elarion_tenant`: every row of the current tenant, never another's |
 
 A statement of a scoped record without a tenant throws `TenantScopeViolationException`; there is no unscoped default.
 Inside `ITenantContext.SystemScope()` the statements by key drop the predicate and see every tenant, and a written row
-must name its tenant. A hand-written statement binds the tenant itself:
+must name its tenant.
+
+**The tenant's rows.** A scoped record gets `TenantRows`, every row of the current tenant, so that listing or replacing
+them needs no hand-written predicate:
+
+```csharp
+// Every project of the tenant, in an order of the record's column tokens (or none).
+var projects = await db.FindManyAsync(Project.TenantRows, SqlOrderBy.Ascending(Project.SqlColumns.Name), ct);
+
+// A page of them: Select(db) is the statement that reads them, with the session's tenant bound.
+var page = await db.QueryOffsetPageAsync(Project.TenantRows.Select(db), query, Sort, ct);
+
+// Replace them: in the request's unit of work, a failed insert leaves the old rows.
+await db.DeleteManyAsync(Project.TenantRows, ct);
+await db.InsertManyAsync(replacements, ct);
+```
+
+`FindManyAsync` and `DeleteManyAsync` are one statement each, like their by-keys namesakes. They need a tenant: in the
+system scope they throw `TenantScopeViolationException` instead of reading or deleting every tenant's rows, so a job
+that works per tenant enters each one with `tenant.Scope(id)`. Replacing is the delete and `InsertManyAsync` in one unit
+of work, as a handler's `ISqlSession` has; the one-shot sessions of `ISqlDatabase` carry no tenant.
+
+A narrower statement starts from `Select(db)` (`$"{Project.TenantRows.Select(db)} AND name LIKE {pattern}"`), or binds
+the tenant itself:
 
 ```csharp
 var open = await db.QueryAsync<Project>(
-    $"SELECT {Project.Columns.All} FROM {Project.Table} WHERE tenant_id = {db.TenantId<Guid>()} AND name LIKE {pattern}", ct);
+    $"{Project.Select} WHERE tenant_id = {db.TenantId<Guid>()} AND name LIKE {pattern}", ct);
 ```
 
 The build warns with `ELSQL068` when a fixed-text statement reads or writes a scoped table and never names its tenant

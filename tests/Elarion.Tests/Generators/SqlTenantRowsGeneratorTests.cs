@@ -169,6 +169,80 @@ public sealed class SqlTenantRowsGeneratorTests {
     }
 
     [Fact]
+    public void TheTenantRows_AreAReadAndADeleteThatEndWithTheTenantPredicate() {
+        var result = Generate(Record(Records));
+
+        result.Diagnostics.Should().BeEmpty();
+        var mapper = Generated(result, "Sample_Domain_Project.SqlMapper.g.cs");
+        mapper.Should().Contain(
+            "SelectTenantRows = \"SELECT id, tenant_id, name FROM projects WHERE tenant_id = @elarion_tenant\";");
+        mapper.Should().Contain("DeleteTenantRows = \"DELETE FROM projects WHERE tenant_id = @elarion_tenant\";");
+        Generated(result, "Sample_Domain_Project.SqlRecord.g.cs").Should().Contain(
+            "public static global::Elarion.Sql.SqlTenantRows<Project> TenantRows { get; } =\n"
+            + "        new(global::Sample.Domain.ProjectSqlMapper.SelectTenantRows, global::Sample.Domain.ProjectSqlMapper.DeleteTenantRows);");
+        Generated(result, "Sample_Domain_UserRow.SqlRecord.g.cs").Should().NotContain("TenantRows");
+        Generated(result, "Sample_Domain_UserRow.SqlMapper.g.cs").Should().NotContain("TenantRows");
+    }
+
+    [Fact]
+    public void TheTenantRowsOfAQuotedTenantColumn_QuoteIt() {
+        var result = Generate(Record(
+            """
+            [SqlRecord("Projects")]
+            [SqlTenantScoped(Column = "TenantId")]
+            public sealed partial record Project {
+                [SqlColumn("Id")] public required System.Guid Id { get; init; }
+                [SqlColumn("TenantId")] public System.Guid TenantId { get; init; }
+            }
+            """), null);
+
+        Generated(result, "Sample_Domain_Project.SqlMapper.g.cs").Should()
+            .Contain("DeleteTenantRows = \"DELETE FROM \\\"Projects\\\" WHERE \\\"TenantId\\\" = @elarion_tenant\";");
+    }
+
+    [Fact]
+    public void TheTenantRowStatements_CompileBesideTheStatementsByKeys() {
+        CompileErrors(Record(Records),
+            """
+            namespace Sample.Domain {
+                using Elarion.Sql;
+
+                public static class Usage {
+                    public static async System.Threading.Tasks.Task Run(ISqlStatementSession db, System.Threading.CancellationToken ct) {
+                        System.Collections.Generic.List<Project> all = await db.FindManyAsync(Project.TenantRows, ct);
+                        all = await db.FindManyAsync(Project.TenantRows, SqlOrderBy.Ascending(Project.SqlColumns.Name), ct);
+                        all = await db.FindManyAsync(Project.TenantRows);
+                        all = await db.FindManyAsync(new[] { Project.ByKey(System.Guid.Empty) }, ct);
+                        int deleted = await db.DeleteManyAsync(Project.TenantRows, ct);
+                        deleted = await db.DeleteManyAsync(new[] { Project.ByKey(System.Guid.Empty) }, ct);
+                        SqlStatement select = Project.TenantRows.Select(db);
+                        await db.InsertManyAsync(all, ct);
+                    }
+                }
+            }
+            """).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheTenantPipeline_IsReusedAfterAnIrrelevantEdit() {
+        GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
+            new SqlRecordMapperGenerator(), Record(Records), "SqlTenantTables", "SqlRecordsChecked");
+    }
+
+    [Fact]
+    public void AMemberNamedTenantRows_IsELSQL011() {
+        var result = Generate(Record(
+            """
+            [SqlRecord("users")]
+            public sealed partial record UserRow([property: SqlKey] Guid Id, string Name) {
+                public static int TenantRows => 0;
+            }
+            """));
+
+        result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSQL011").Which.GetMessage().Should().Contain("TenantRows");
+    }
+
+    [Fact]
     public void TheTenantColumnOfARecordFromTheSchema_IsNotRequired_SoANewRowLeavesItToTheStamp() {
         var source = Record(
             """

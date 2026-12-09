@@ -73,6 +73,24 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
     }
 
     [Fact]
+    public async Task TheTenantRows_UnderThePolicy_AreReadAndDeletedInTheTenantOnly() {
+        var services = await MigratedAsync();
+        await InsertAsync(services, TenantA, "a1");
+        await InsertAsync(services, TenantA, "a2");
+        await InsertAsync(services, TenantB, "b1");
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            (await session.FindManyAsync(TenantProject.TenantRows, Ct)).Should().HaveCount(2);
+            (await session.DeleteManyAsync(TenantProject.TenantRows, Ct)).Should().Be(2);
+        }
+
+        (await CountAsync(services, TenantA)).Should().Be(0L);
+        (await CountAsync(services, TenantB)).Should().Be(1L);
+    }
+
+    [Fact]
     public async Task ARowWrittenPastTheGeneratedStatementsForAnotherTenant_IsRefused() {
         var services = await MigratedAsync();
         await using var scope = services.CreateAsyncScope();

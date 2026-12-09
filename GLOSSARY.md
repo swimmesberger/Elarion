@@ -521,6 +521,13 @@ a tenant-scoped record, bound to the scope's tenant and dropped in the system sc
 same tenant in a hand-written statement (ADR-0190).
 _Avoid_: tenant filter (the EF tier's query filter), scope clause
 
+**Tenant rows**:
+Every row of the current tenant of a tenant-scoped record, `Record.TenantRows`: read with
+`FindManyAsync(Record.TenantRows)`, deleted with `DeleteManyAsync(Record.TenantRows)`, and paged through
+`Record.TenantRows.Select(session)`, each statement ending with `WHERE tenant_id = @elarion_tenant`. The system scope has
+no current tenant and is refused (ADR-0191).
+_Avoid_: all rows, find all, list all, the tenant's table
+
 **Tenant row policy**:
 The PostgreSQL row-level security policy `elarion_tenant_rows` that `EnforceTenantRows()` has `db migrate` keep on the
 table of every tenant-scoped record, forced, reading the connection's `elarion.tenant` setting, which the SQL session
