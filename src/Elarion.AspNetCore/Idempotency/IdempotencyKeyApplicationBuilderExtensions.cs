@@ -1,6 +1,8 @@
-using Microsoft.AspNetCore.Builder;
+using Elarion.AspNetCore.Idempotency;
 
-namespace Elarion.AspNetCore.Idempotency;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>Middleware registration helper for HTTP idempotency-key capture.</summary>
 public static class IdempotencyKeyApplicationBuilderExtensions {

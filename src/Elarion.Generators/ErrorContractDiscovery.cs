@@ -20,7 +20,7 @@ internal static class ErrorContractDiscovery {
     private const string ErrorKindMetadataName = "Elarion.Abstractions.ErrorKind";
     private const string JsonIgnoreAttributeMetadataName = "System.Text.Json.Serialization.JsonIgnoreAttribute";
     private const string ElarionValidationExtensionsMetadataName =
-        "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
+        "Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions";
 
     // Default error codes per ErrorKind member name: a copy of Elarion.Abstractions.ErrorCodes.ForKind that the
     // generator cannot reference (it targets netstandard2.0); a test asserts both stay equal.

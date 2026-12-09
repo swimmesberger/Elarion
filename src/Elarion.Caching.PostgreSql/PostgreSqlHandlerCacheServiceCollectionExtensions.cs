@@ -1,7 +1,9 @@
+using Elarion.Caching.PostgreSql;
 using Microsoft.Extensions.Caching.Postgres;
-using Microsoft.Extensions.DependencyInjection;
 
-namespace Elarion.Caching.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Service registration helpers that back Elarion handler caching with a PostgreSQL L2 distributed

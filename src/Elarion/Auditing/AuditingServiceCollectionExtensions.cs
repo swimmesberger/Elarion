@@ -1,8 +1,10 @@
 using Elarion.Abstractions.Auditing;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Auditing;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Auditing;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the audit scope building blocks (ADR-0045).</summary>
 public static class AuditingServiceCollectionExtensions {

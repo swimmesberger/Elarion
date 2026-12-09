@@ -63,7 +63,7 @@ public sealed class ValidationResolverGeneratorTests {
         var filler = GetGenerated(result, "Sample_App_AppModuleElarionModuleServices.Validators.g.cs");
         filler.Should().Contain("static partial void AddValidators(");
         filler.Should().Contain(
-            "global::Elarion.Validation.ElarionValidationServiceCollectionExtensions.AddElarionValidationResolver(services, new global::Sample.App.AppValidatableInfoResolver());");
+            "global::Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions.AddElarionValidationResolver(services, new global::Sample.App.AppValidatableInfoResolver());");
 
         AssertGeneratedOutputCompiles(source);
     }

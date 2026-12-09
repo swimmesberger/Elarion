@@ -1232,7 +1232,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // The canonical JSON accessor every subsystem reads. Each module's generated services class contributes the
         // module's JSON contexts to it (ADR-0149), gated with the module like the rest of its registrations.
         sb.AppendLine(
-            "        global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions.AddElarionJson(services);");
+            "        global::Microsoft.Extensions.DependencyInjection.ElarionJsonServiceCollectionExtensions.AddElarionJson(services);");
         foreach (var entry in entries) {
             // Generated defaults (handlers, services, validators, scheduled jobs, event consumers) first, then those
             // of the module's parts (ADR-0140), then the module's optional hand-written ConfigureServices for custom
@@ -1629,7 +1629,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine("        // The migration streams of the modules that own a schema (ADR-0143), switched off or not.");
         foreach (var module in streams) {
             sb.AppendLine(
-                $"        global::Elarion.Migrations.MigrationServiceCollectionExtensions.AddElarionMigrationStream(services, new {MigrationStreamFqn}");
+                $"        global::Microsoft.Extensions.DependencyInjection.MigrationServiceCollectionExtensions.AddElarionMigrationStream(services, new {MigrationStreamFqn}");
             sb.AppendLine("            {");
             sb.AppendLine($"                Name = {SourceString(module.ModuleName)},");
             sb.AppendLine($"                Schema = {SourceString(module.Schema!)},");

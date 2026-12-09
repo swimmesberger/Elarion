@@ -1,9 +1,11 @@
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.MultiTenancy;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.MultiTenancy;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.MultiTenancy;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the transport-neutral half of ambient tenancy: the scoped <see cref="ITenantContext"/> and the

@@ -1,10 +1,14 @@
 using System.Data.Common;
+using Elarion;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Migrations;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Sql;
+using Elarion.Sql.Sqlite;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Sql.Sqlite;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// The single SQLite provider registration for the EF-free tier: <see cref="AddElarionSqlite"/> picks SQLite for
@@ -15,7 +19,7 @@ namespace Elarion.Sql.Sqlite;
 /// answers a busy database as <c>concurrency.locked</c> (ADR-0138). An application on EF Core and SQLite calls it too
 /// and joins its context to the same session with <c>AddElarionDbContext</c>.
 /// </summary>
-public static class SqliteServiceCollectionExtensions {
+public static class ElarionSqliteServiceCollectionExtensions {
     /// <summary>
     /// Registers SQLite as the provider for the EF-free tier over <paramref name="connectionString"/> (e.g.
     /// <c>Data Source=app.db</c>): a <see cref="DbDataSource"/>, the <see cref="ISqlDatabase"/> and the scoped

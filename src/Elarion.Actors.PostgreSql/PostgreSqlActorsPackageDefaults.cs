@@ -1,6 +1,7 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
 using Elarion.Actors;
+using Microsoft.Extensions.DependencyInjection;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.Actors.PostgreSql.PostgreSqlActorsPackageDefaults")]
 

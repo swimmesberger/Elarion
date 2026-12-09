@@ -4,6 +4,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Diagnostics;
 using Elarion.Pipeline;
 using Elarion.Tests.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
 using static Elarion.Tests.Pipeline.ConcurrencyFailureClassifierTests;

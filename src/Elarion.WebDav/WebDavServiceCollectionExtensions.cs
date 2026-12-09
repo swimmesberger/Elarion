@@ -1,9 +1,11 @@
+using Elarion.WebDav;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
-namespace Elarion.WebDav;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the WebDAV core (ADR-0111).</summary>
 public static class WebDavServiceCollectionExtensions {
@@ -52,13 +54,5 @@ public static class WebDavServiceCollectionExtensions {
         services.RemoveAll<IDavCollectionStore>();
         services.AddSingleton<IDavCollectionStore, InMemoryDavCollectionStore>();
         return services;
-    }
-}
-
-/// <summary>Refuses out-of-range <see cref="WebDavOptions"/> when they are first used or the host starts.</summary>
-internal sealed class WebDavOptionsValidator : IValidateOptions<WebDavOptions> {
-    public ValidateOptionsResult Validate(string? name, WebDavOptions options) {
-        var failures = options.Validate().ToArray();
-        return failures.Length == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

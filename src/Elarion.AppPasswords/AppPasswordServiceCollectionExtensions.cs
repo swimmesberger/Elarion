@@ -1,9 +1,11 @@
+using Elarion.AppPasswords;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
-namespace Elarion.AppPasswords;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers app passwords (ADR-0111).</summary>
 public static class AppPasswordServiceCollectionExtensions {
@@ -61,13 +63,5 @@ public static class AppPasswordServiceCollectionExtensions {
         services.RemoveAll<IAppPasswordStore>();
         services.AddSingleton<IAppPasswordStore, InMemoryAppPasswordStore>();
         return services;
-    }
-}
-
-/// <summary>Refuses out-of-range <see cref="AppPasswordOptions"/> when they are first used or the host starts.</summary>
-internal sealed class AppPasswordOptionsValidator : IValidateOptions<AppPasswordOptions> {
-    public ValidateOptionsResult Validate(string? name, AppPasswordOptions options) {
-        var failures = options.Validate().ToArray();
-        return failures.Length == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

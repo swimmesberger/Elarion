@@ -1,5 +1,6 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.Messaging.Outbox.OutboxPackageDefaults")]
 

@@ -1,7 +1,9 @@
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Devices;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Devices;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the device identity and provisioning services (ADR-0054).</summary>
 public static class DeviceIdentityServiceCollectionExtensions {

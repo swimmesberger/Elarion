@@ -1,13 +1,15 @@
 using System.Globalization;
 using Elarion.Abstractions;
+using Elarion.CalDav;
 using Elarion.Calendars;
 using Elarion.WebDav;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
-namespace Elarion.CalDav;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers CalDAV (ADR-0111).</summary>
 public static class CalDavServiceCollectionExtensions {

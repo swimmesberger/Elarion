@@ -1,10 +1,12 @@
 using Elarion.Abstractions.Coordination;
 using Elarion.Actors;
+using Elarion.Actors.PostgreSql;
 using Elarion.Coordination.PostgreSql;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Actors.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the fixed virtual-shard actor placement recipe over PostgreSQL role leases.</summary>
 public static class ActorShardingServiceCollectionExtensions {

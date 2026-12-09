@@ -101,7 +101,7 @@ public sealed class ModuleDefaultServicesGeneratorTests {
         filler.Should().Contain(
             "    static partial void AddJsonTypeInfoResolver(global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
         filler.Should().Contain(
-            "global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions.ConfigureElarionJson(services, static o =>");
+            "global::Microsoft.Extensions.DependencyInjection.ElarionJsonServiceCollectionExtensions.ConfigureElarionJson(services, static o =>");
         var invoices = filler.IndexOf("o.TypeInfoResolvers.Add(global::Sample.Modules.InvoicesJsonContext.Default);",
             StringComparison.Ordinal);
         var clients = filler.IndexOf(

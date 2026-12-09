@@ -1,8 +1,10 @@
+using Elarion.Contacts;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Contacts;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the contact reader (ADR-0110).</summary>
 public static class ContactServiceCollectionExtensions {

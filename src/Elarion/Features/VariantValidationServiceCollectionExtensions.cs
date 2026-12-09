@@ -1,7 +1,9 @@
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Features;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Features;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registration for the variant registry validator.</summary>
 public static class VariantValidationServiceCollectionExtensions {

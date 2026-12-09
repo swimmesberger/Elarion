@@ -1,10 +1,12 @@
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Serialization;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Idempotency;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Idempotency;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the transport-neutral idempotency building blocks: the scoped key accessor and its dispatch-scope

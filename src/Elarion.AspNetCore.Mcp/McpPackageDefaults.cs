@@ -1,6 +1,7 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
 using Elarion.JsonRpc.Mcp;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 

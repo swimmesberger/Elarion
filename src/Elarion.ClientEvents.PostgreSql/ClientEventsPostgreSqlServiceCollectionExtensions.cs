@@ -1,10 +1,14 @@
-using Microsoft.Extensions.DependencyInjection;
+using Elarion;
+using Elarion.ClientEvents;
+using Elarion.ClientEvents.PostgreSql;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
-namespace Elarion.ClientEvents.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the PostgreSQL <c>LISTEN/NOTIFY</c> broadcaster for Elarion client events.</summary>
 public static class ClientEventsPostgreSqlServiceCollectionExtensions {

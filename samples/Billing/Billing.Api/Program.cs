@@ -2,8 +2,6 @@ using System.Security.Claims;
 using Billing.Application.Modules.Invoicing.Services;
 using Billing.Application.Persistence;
 using Billing.Infrastructure.Email;
-using Elarion.Auditing.EntityFrameworkCore;
-using Elarion.Migrations;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;

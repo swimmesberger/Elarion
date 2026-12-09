@@ -1,13 +1,15 @@
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Serialization;
 using Elarion.Idempotency;
+using Elarion.Messaging.Outbox;
 using Elarion.Messaging.Outbox.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Messaging.Outbox;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the transactional outbox as the integration-event (Plane B) delivery tier, on the SQL session (ADR-0145).

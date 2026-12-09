@@ -1,10 +1,12 @@
 using System.Linq.Expressions;
 using Elarion.Abstractions.Authorization;
+using Elarion.Authorization.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Authorization.EntityFrameworkCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the EF Core side of data-level authorization.</summary>
 public static class ResourceAuthorizationServiceCollectionExtensions {

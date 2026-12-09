@@ -1,8 +1,11 @@
 using Elarion.Grpc;
+using Elarion.Grpc.AspNetCore;
 using Grpc.AspNetCore.Server;
 using Grpc.Core;
 
-namespace Elarion.Grpc.AspNetCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Composes Elarion's handler transports with an ASP.NET Core grpc-dotnet server.</summary>
 public static class ElarionGrpcServerBuilderExtensions {

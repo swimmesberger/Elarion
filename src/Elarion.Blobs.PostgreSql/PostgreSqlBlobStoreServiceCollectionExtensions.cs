@@ -1,10 +1,14 @@
+using Elarion;
+using Elarion.Blobs;
+using Elarion.Blobs.PostgreSql;
 using Elarion.Blobs.PostgreSql.Migrations.Blobs;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Blobs.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the PostgreSQL blob store, written once against the SQL session (ADR-0145).

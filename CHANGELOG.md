@@ -815,6 +815,18 @@ minor releases may include breaking changes.
   relied on folding (`[SqlRecord("Orders")]` over `orders`) is now quoted and must be written as the database spells
   it; `Columns.*` holds the quoted text, so pass the real name to `GetOrdinal`. See
   [Names and quoting](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#names-and-quoting).
+- **BREAKING: registration extensions live in the namespace of the type they extend** (every package, ADR-0189).
+  The `IServiceCollection` extensions (`AddElarionMigrations`, `AddElarionTenantScoping`,
+  `AddElarionSettingsDataProtection`, …) are in `Microsoft.Extensions.DependencyInjection`, the `IApplicationBuilder`
+  and `IEndpointRouteBuilder` ones (`MapElarionStream`, `MapElarionMcp`, `UseElarionCrossOriginProtection`, …) in
+  `Microsoft.AspNetCore.Builder`, and a host calls them with the usings the SDK adds implicitly. A `using` that only
+  served those calls can go. `Elarion.Substitution`, `Elarion.AspNetCore.Streams` and
+  `Elarion.FeatureFlags.FeatureManagement` held nothing else and are gone: remove a `using` of them. A static call or
+  `cref` that names an extension class names it in its new namespace; four classes were renamed because Microsoft has a
+  class of that name there (`ElarionAuthorizationServiceCollectionExtensions`,
+  `ElarionResilienceServiceCollectionExtensions`, `ElarionSqliteServiceCollectionExtensions`, and the in-memory bus's
+  `InMemoryEventBusServiceCollectionExtensions`), and `MapElarionMcp` moved to `ElarionMcpEndpointRouteBuilderExtensions`.
+  Types keep their namespaces.
 - **`InsertManyAsync` sends one statement per chunk of rows** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0179). On
   PostgreSQL, a record generated under the Npgsql provider and without an array column is inserted with
   `INSERT … SELECT * FROM unnest(…)`, one array parameter per column, 5,000 rows per statement. A record with an array

@@ -2,7 +2,6 @@ using System.Text;
 using AwesomeAssertions;
 using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Identity;
-using Elarion.FeatureFlags.FeatureManagement;
 using Elarion.FeatureFlags.OpenFeature;
 using Elarion.Features;
 using Elarion.Tests.Authorization;

@@ -1,8 +1,9 @@
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Hosting;
 using Elarion.Authorization;
-using Elarion.Identity;
 using Elarion.Idempotency;
+using Elarion.Identity;
+using Microsoft.Extensions.DependencyInjection;
 
 // The composition entry's options live beside IHostApplicationBuilder, so they are in scope wherever the host composes.
 // ReSharper disable once CheckNamespace

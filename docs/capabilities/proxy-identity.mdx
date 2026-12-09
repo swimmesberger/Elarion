@@ -28,8 +28,6 @@ Authentication stays a host concern: handlers still require their operation's pe
 ## Wiring
 
 ```csharp
-using Elarion.AspNetCore.ProxyIdentity;   // AddElarionProxyIdentity
-
 // Before AddElarion: the claim mapping is first-wins, and the composition adds a default one.
 builder.Services.AddElarionProxyIdentity(builder.Configuration, builder.Environment);  // section "ProxyIdentity"
 builder.AddElarion(elarion => elarion

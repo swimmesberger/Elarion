@@ -1,13 +1,17 @@
+using Elarion;
 using Elarion.Abstractions.Modules;
 using Elarion.Migrations;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Sql;
+using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
-namespace Elarion.Sql.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// The single PostgreSQL provider registration for the EF-free tier:
@@ -173,11 +177,4 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);
         return services;
     }
-}
-
-/// <summary>The statements the SQL generator registered in <see cref="SqlDescribedStatements"/> for the loaded assemblies.</summary>
-internal sealed class GeneratedStatementSource : ISchemaStatementSource {
-    public static readonly GeneratedStatementSource Instance = new();
-
-    public IReadOnlyCollection<string> Statements => SqlDescribedStatements.All;
 }

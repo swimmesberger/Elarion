@@ -1,13 +1,15 @@
 using Elarion.Abstractions.Coordination;
+using Elarion.Coordination.PostgreSql;
 using Elarion.Coordination.PostgreSql.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace Elarion.Coordination.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers PostgreSQL role leases (ADR-0049).</summary>
 public static class RoleLeaseServiceCollectionExtensions {

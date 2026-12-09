@@ -1,12 +1,16 @@
+using Elarion;
 using Elarion.Abstractions.Serialization;
+using Elarion.Actors;
+using Elarion.Actors.PostgreSql;
 using Elarion.Actors.PostgreSql.Migrations;
 using Elarion.Coordination.PostgreSql;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Actors.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the PostgreSQL actor snapshot store (ADR-0047) and home lease (ADR-0048).</summary>
 public static class ActorSnapshotServiceCollectionExtensions {

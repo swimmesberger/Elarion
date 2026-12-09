@@ -1,11 +1,13 @@
 using Elarion.Abstractions.Authorization;
+using Elarion.Authorization.PostgreSql;
 using Elarion.Authorization.PostgreSql.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Authorization.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Wires the durable resource grants on the SQL session (ADR-0145).</summary>
 public static class ResourceGrantPostgreSqlServiceCollectionExtensions {

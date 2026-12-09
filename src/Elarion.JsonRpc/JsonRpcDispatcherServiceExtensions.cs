@@ -1,10 +1,12 @@
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Serialization;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.JsonRpc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
-namespace Elarion.JsonRpc;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// DI registration for the JSON-RPC adapter (<see cref="JsonRpcDispatcher"/>) over the host's

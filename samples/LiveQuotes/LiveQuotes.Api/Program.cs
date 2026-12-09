@@ -1,8 +1,5 @@
 using System.Security.Claims;
 using Elarion.Actors;
-using Elarion.AspNetCore;
-using Elarion.AspNetCore.Streams;
-using Elarion.ClientEvents.AspNetCore;
 using LiveQuotes.Api;
 using LiveQuotes.Api.Modules.Market;
 using LiveQuotes.Api.Modules.Market.Actors;

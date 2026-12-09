@@ -1,7 +1,11 @@
-using Microsoft.Extensions.DependencyInjection;
+using Elarion;
+using Elarion.Settings;
+using Elarion.Settings.DataProtection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Settings.DataProtection;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers Data Protection as the protector for secret settings.</summary>
 public static class SettingsDataProtectionServiceCollectionExtensions {

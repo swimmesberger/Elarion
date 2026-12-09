@@ -898,7 +898,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             $"    public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection {methodName}(this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
         sb.AppendLine("    {");
         sb.AppendLine(
-            "        global::Elarion.Actors.ActorServiceCollectionExtensions.AddElarionActorSystem(services);");
+            "        global::Microsoft.Extensions.DependencyInjection.ActorServiceCollectionExtensions.AddElarionActorSystem(services);");
         foreach (var actor in actors) AppendActorRegistration(sb, actor);
 
         // Actor event relays (ADR-0046) register alongside their actor's module, so they share its feature gate:
@@ -1055,7 +1055,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
 
         sb.AppendLine();
         sb.AppendLine(
-            $"        global::Elarion.Actors.ActorServiceCollectionExtensions.AddElarionActor(services, new global::Elarion.Actors.ActorRegistration<{actor.ActorTypeFqn}, {keyFqn}, {facadeFqn}>");
+            $"        global::Microsoft.Extensions.DependencyInjection.ActorServiceCollectionExtensions.AddElarionActor(services, new global::Elarion.Actors.ActorRegistration<{actor.ActorTypeFqn}, {keyFqn}, {facadeFqn}>");
         sb.AppendLine("        {");
         sb.AppendLine($"            Name = \"{actor.ActorName}\",");
         sb.AppendLine("            Options = new global::Elarion.Actors.ActorOptions");

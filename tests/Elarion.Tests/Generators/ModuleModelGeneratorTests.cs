@@ -153,7 +153,7 @@ public sealed class ModuleModelGeneratorTests {
         var addElarion = Slice(run.Source, "internal static void Compose(");
         addElarion.Should().Contain(
             """
-                    global::Elarion.Migrations.MigrationServiceCollectionExtensions.AddElarionMigrationStream(services, new global::Elarion.Migrations.MigrationStream
+                    global::Microsoft.Extensions.DependencyInjection.MigrationServiceCollectionExtensions.AddElarionMigrationStream(services, new global::Elarion.Migrations.MigrationStream
                         {
                             Name = "Pricing",
                             Schema = "pricing",

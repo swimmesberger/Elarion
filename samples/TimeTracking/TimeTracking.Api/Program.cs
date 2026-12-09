@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using Elarion.Abstractions.Modules;
-using Elarion.Migrations;
 using TimeTracking.Api;
 
 // The host is an application that references Elarion, so it gets the generated bootstrapper (ADR-0152): the TimeTracking

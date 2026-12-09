@@ -1,10 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using Elarion.Abstractions.Features;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Features;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
-namespace Elarion.Features;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registration of declared feature flags. The module source generator emits one call per declaration into each

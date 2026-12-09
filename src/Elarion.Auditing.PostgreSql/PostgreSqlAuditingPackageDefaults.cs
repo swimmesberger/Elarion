@@ -1,6 +1,7 @@
 using System.Reflection;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.Auditing.PostgreSql.PostgreSqlAuditingPackageDefaults")]
 

@@ -32,7 +32,7 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
     private const string AppModuleAttributeMetadataName = "Elarion.Abstractions.Modules.AppModuleAttribute";
 
     private const string JsonExtensionsFqn =
-        "global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions";
+        "global::Microsoft.Extensions.DependencyInjection.ElarionJsonServiceCollectionExtensions";
 
     private static class TrackingNames {
         public const string Modules = "ModuleDefaultsModules";

@@ -1,6 +1,7 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.DependencyInjection;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.Caching.PostgreSql.PostgreSqlCachingPackageDefaults")]
 

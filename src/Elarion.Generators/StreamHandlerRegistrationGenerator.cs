@@ -16,7 +16,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
     private const string StreamInterface = "Elarion.Abstractions.IStreamHandler<TRequest, TItem>";
     private const string StreamInterfaceMetadata = "Elarion.Abstractions.IStreamHandler`2";
     private const string StreamMetadata = "Elarion.Abstractions.Pipeline.StreamHandlerMetadata";
-    private const string ValidationExtensions = "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
+    private const string ValidationExtensions = "Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions";
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {

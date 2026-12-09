@@ -1,12 +1,14 @@
 using Elarion.Abstractions.Auditing;
+using Elarion.Auditing.PostgreSql;
 using Elarion.Auditing.PostgreSql.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
-namespace Elarion.Auditing.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Wires the durable audit trail on the SQL session (ADR-0045, ADR-0145).</summary>
 public static class AuditingPostgreSqlServiceCollectionExtensions {

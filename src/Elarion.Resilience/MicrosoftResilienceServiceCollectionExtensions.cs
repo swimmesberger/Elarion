@@ -1,8 +1,10 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Elarion.Abstractions.Resilience;
+using Elarion.Resilience;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Resilience;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the Microsoft/Polly-backed resilience runtime. This is the heavy half of Elarion resilience

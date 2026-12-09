@@ -49,7 +49,7 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
 
     /// <summary>The reference probe: present only when the compilation references <c>Elarion.Validation</c>.</summary>
     private const string ElarionValidationExtensionsMetadataName =
-        "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
+        "Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions";
 
     private const string ValidationRootAttributeMetadataName =
         "Elarion.Abstractions.Validation.ValidationRootAttribute";
@@ -401,7 +401,7 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
             module.ModuleTypeName,
             ModuleDefaultsEmitter.AddValidatorsMethod,
             "Validators",
-            $"global::Elarion.Validation.ElarionValidationServiceCollectionExtensions.AddElarionValidationResolver(services, new {nsPrefix}{resolverName}());");
+            $"global::Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions.AddElarionValidationResolver(services, new {nsPrefix}{resolverName}());");
     }
 
     private static void AppendTryGetValidatableTypeInfo(StringBuilder sb, ModuleResolverModel module, ApiShape shape) {

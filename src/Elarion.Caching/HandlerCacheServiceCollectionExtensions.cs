@@ -1,9 +1,11 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Serialization;
+using Elarion.Caching;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Caching;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Service registration helpers for generated handler caching.

@@ -1,11 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
 using Elarion.Abstractions.Hosting;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Migrations;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace Elarion.Migrations;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Shared registration for migration providers (ADR-0060).</summary>
 public static class MigrationServiceCollectionExtensions {

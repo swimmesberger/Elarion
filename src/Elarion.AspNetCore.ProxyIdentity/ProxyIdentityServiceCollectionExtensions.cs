@@ -1,18 +1,22 @@
-using Elarion.Identity;
 using System.Security.Claims;
+using Elarion;
+using Elarion.AspNetCore;
 using Elarion.AspNetCore.Identity;
+using Elarion.AspNetCore.ProxyIdentity;
+using Elarion.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
-namespace Elarion.AspNetCore.ProxyIdentity;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Host wiring for an application behind an authenticating reverse proxy (Cloudflare Access, Google IAP, oauth2-proxy,
@@ -79,7 +83,7 @@ public static class ProxyIdentityServiceCollectionExtensions {
         }
 
         // The validated instance is the one every part reads; later IConfiguration changes do not re-open validation.
-        services.TryAddSingleton(Options.Create(options));
+        services.TryAddSingleton(Microsoft.Extensions.Options.Options.Create(options));
         services.AddHostedService<ProxyIdentityStartupLog>();
         services.AddElarionClaimsCurrentUser(currentUser => {
             currentUser.UserIdClaimType = options.Claims.Subject;

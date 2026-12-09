@@ -1,10 +1,12 @@
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Validation;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Validation;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Validation;
 
-namespace Elarion.Validation;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Service registration helpers for declarative request validation (ADR-0027).

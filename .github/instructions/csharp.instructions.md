@@ -30,6 +30,15 @@ The rules for every `.cs` file in this repository. This file is their source; `A
 - Use PascalCase for types, methods, and public members; `_camelCase` for private instance fields; camelCase
   for locals and parameters; PascalCase for constants/static readonly members. Interfaces begin with `I` and
   type parameters with `T`.
+- A host-facing registration extension lives in the namespace of the type it extends, not in its feature's
+  namespace (ADR-0189): extensions of `IServiceCollection` (and of builders it returns, such as
+  `AuthenticationBuilder` and `IGrpcServerBuilder`) in `Microsoft.Extensions.DependencyInjection`; of
+  `IHostApplicationBuilder` and `IElarionBuilder` in `Microsoft.Extensions.Hosting`; of `IApplicationBuilder`,
+  `WebApplication`, `IEndpointRouteBuilder` and `IEndpointConventionBuilder` in `Microsoft.AspNetCore.Builder`.
+  The extension class gets a file of its own, starts with the `// ReSharper disable once CheckNamespace` comment,
+  and its name does not repeat a Microsoft class in that namespace (prefix it with `Elarion`). Types stay in their
+  feature namespace, and so does an extension class that also extends a type that is not host-facing.
+  `RegistrationNamespaceTests` holds the rule.
 
 ## Formatting
 

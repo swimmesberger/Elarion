@@ -117,17 +117,3 @@ internal sealed class ProxyIdentitySessionContributor(
         return string.IsNullOrEmpty(value) ? null : value;
     }
 }
-
-/// <summary>Registration of the optional <c>proxyIdentity</c> session section.</summary>
-public static class ProxyIdentitySessionServiceCollectionExtensions {
-    /// <summary>
-    /// Adds the <c>proxyIdentity</c> section (<see cref="ProxyIdentitySection"/>) to the client-capability snapshot.
-    /// Requires <c>AddElarionProxyIdentity</c> and <c>AddElarionSession</c>.
-    /// </summary>
-    public static IServiceCollection AddElarionProxyIdentitySessionSection(this IServiceCollection services) {
-        ArgumentNullException.ThrowIfNull(services);
-        // The section reads the identity captured on the request, also from a JSON-RPC or MCP call's dispatch scope.
-        services.AddHttpContextAccessor();
-        return services.AddElarionClientSnapshotContributor<ProxyIdentitySessionContributor>(ProxyIdentitySessionJsonContext.Default);
-    }
-}

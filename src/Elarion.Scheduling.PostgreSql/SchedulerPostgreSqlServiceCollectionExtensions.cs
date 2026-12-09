@@ -1,12 +1,14 @@
 using Elarion.Abstractions.Scheduling;
 using Elarion.Migrations;
+using Elarion.Scheduling.PostgreSql;
 using Elarion.Scheduling.PostgreSql.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
-namespace Elarion.Scheduling.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the PostgreSQL cross-instance scheduler coordination on the SQL session (ADR-0145).</summary>
 public static class SchedulerPostgreSqlServiceCollectionExtensions {

@@ -1,8 +1,10 @@
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Connections.Tcp;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
-namespace Elarion.Connections.Tcp;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers TCP connection endpoints as hosted services. Each call adds one endpoint (deliberately not
@@ -105,20 +107,5 @@ public static class TcpConnectionServiceCollectionExtensions {
 
         if (options is ElarionTcpListenerOptions { MaxConcurrentConnections: <= 0 })
             throw new ArgumentException("MaxConcurrentConnections must be positive when set.", nameof(options));
-    }
-}
-
-/// <summary>
-/// Forwards host lifetime to the singleton manager. A separate type (rather than registering the manager
-/// itself) so <c>TryAddEnumerable</c> can deduplicate by implementation type while the hosted instance is
-/// the same one apps resolve to apply endpoints.
-/// </summary>
-internal sealed class TcpConnectionEndpointsLifetime(TcpConnectionEndpoints endpoints) : IHostedService {
-    public Task StartAsync(CancellationToken cancellationToken) {
-        return ((IHostedService)endpoints).StartAsync(cancellationToken);
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken) {
-        return ((IHostedService)endpoints).StopAsync(cancellationToken);
     }
 }

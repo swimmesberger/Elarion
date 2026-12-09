@@ -1,15 +1,15 @@
 using System.Text.Json;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Serialization;
+using Elarion.AspNetCore.Mcp;
 using Elarion.JsonRpc;
 using Elarion.JsonRpc.Mcp;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
-namespace Elarion.AspNetCore.Mcp;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Extension methods that expose Elarion <c>[Handler]</c> operations as an MCP server.
@@ -19,7 +19,8 @@ namespace Elarion.AspNetCore.Mcp;
 /// <see cref="McpDispatcher"/> serves only the operations whose <c>[Handler(Transports = ...)]</c> includes
 /// <c>Mcp</c>. This lets a handler be MCP-only (dispatchable here but absent from the operation wire and its
 /// schema) or on the operation wire only, while a "both" handler is reachable from either surface — all from one registry.
-/// <c>MapElarionOperations</c> is never required.
+/// <c>MapElarionOperations</c> is never required. The endpoint is mapped by
+/// <see cref="Microsoft.AspNetCore.Builder.ElarionMcpEndpointRouteBuilderExtensions.MapElarionMcp"/>.
 /// </remarks>
 public static class ElarionMcpServiceExtensions {
     /// <summary>
@@ -86,16 +87,6 @@ public static class ElarionMcpServiceExtensions {
         }
 
         return builder;
-    }
-
-    /// <summary>
-    /// Maps the MCP Streamable-HTTP endpoint at <see cref="ElarionMcpOptions.EndpointPath"/>. Returns the
-    /// endpoint builder so the consumer can chain conventions (e.g. <c>RequireAuthorization()</c>).
-    /// <c>app.MapElarion()</c> maps it with every other Elarion route; call it directly only to place it yourself.
-    /// </summary>
-    public static IEndpointConventionBuilder MapElarionMcp(this IEndpointRouteBuilder app) {
-        var options = app.ServiceProvider.GetRequiredService<ElarionMcpOptions>();
-        return app.MapMcp(options.EndpointPath);
     }
 
     /// <summary>Builds a single MCP tool (name + input schema) for one operation.</summary>

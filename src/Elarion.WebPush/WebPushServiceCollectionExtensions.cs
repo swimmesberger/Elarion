@@ -1,8 +1,10 @@
 using System.Net;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.WebPush;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.WebPush;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers Web Push delivery (ADR-0076).</summary>
 public static class WebPushServiceCollectionExtensions {

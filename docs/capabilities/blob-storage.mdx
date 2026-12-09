@@ -172,8 +172,6 @@ so it works the same in a host with an EF Core context and in a host without one
 migration plan and the store:
 
 ```csharp
-using Elarion.Blobs.PostgreSql;
-
 builder.Services.AddElarionMigrations();             // creates the blob tables at start
 builder.Services.AddElarionPostgreSqlBlobStore();
 

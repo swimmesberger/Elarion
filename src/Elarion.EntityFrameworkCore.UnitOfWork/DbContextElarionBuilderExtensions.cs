@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Elarion.Abstractions.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 // The composition entry's options live beside IHostApplicationBuilder, so they are in scope wherever the host composes.
 // ReSharper disable once CheckNamespace

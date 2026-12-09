@@ -2,15 +2,17 @@ using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
 using Elarion.Idempotency;
 using Elarion.Messaging;
+using Elarion.Messaging.InMemory;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
-namespace Elarion.Messaging.InMemory;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the in-memory integration-event (Plane B) tier, commit-gated by the EF Core DbContext transaction.
@@ -20,14 +22,14 @@ namespace Elarion.Messaging.InMemory;
 /// scope, flushed to an in-process delivery pump after commit and discarded on rollback by EF Core interceptors. Events
 /// flushed but undelivered at process exit are lost; use the outbox for at-least-once durability.
 /// </remarks>
-public static class EventBusServiceCollectionExtensions {
+public static class InMemoryEventBusServiceCollectionExtensions {
     /// <summary>
     /// Adds the in-memory domain (Plane A) and integration (Plane B) event buses and the after-commit delivery tier,
     /// auto-attaching the commit-gating interceptors to <typeparamref name="TContext"/>.
     /// </summary>
     /// <typeparam name="TContext">The application's EF Core context whose transaction gates Plane B delivery.</typeparam>
     /// <remarks>
-    /// Combines <see cref="Elarion.Messaging.EventBusServiceCollectionExtensions.AddElarionDomainEventBus"/>
+    /// Combines <see cref="EventBusServiceCollectionExtensions.AddElarionDomainEventBus"/>
     /// (from <c>Elarion</c>) with
     /// <see cref="AddElarionInMemoryIntegrationEventBus{TContext}(IServiceCollection, EventBusOptions?)"/>. Generated event
     /// consumer descriptor registration must still be called separately.

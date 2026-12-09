@@ -1,8 +1,10 @@
-using Microsoft.AspNetCore.Builder;
+using Elarion.AspNetCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Elarion.AspNetCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>Installs the cross-origin request protection (CSRF defense for cookie-authenticated hosts).</summary>
 public static class CrossOriginProtectionApplicationBuilderExtensions {

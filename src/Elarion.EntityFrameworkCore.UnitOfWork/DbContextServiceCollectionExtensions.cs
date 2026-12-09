@@ -1,13 +1,15 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Elarion.Abstractions.Pipeline;
+using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Sql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.EntityFrameworkCore.UnitOfWork;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers an EF Core context on the scoped SQL session, which is the unit of work of the request scope

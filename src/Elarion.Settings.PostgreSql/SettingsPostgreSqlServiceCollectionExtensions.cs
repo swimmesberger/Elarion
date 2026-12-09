@@ -1,12 +1,16 @@
+using Elarion;
+using Elarion.Settings;
+using Elarion.Settings.PostgreSql;
 using Elarion.Settings.Sql;
 using Elarion.Sql;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
-namespace Elarion.Settings.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the PostgreSQL <c>LISTEN/NOTIFY</c> change source for Elarion settings.</summary>
 public static class SettingsPostgreSqlServiceCollectionExtensions {

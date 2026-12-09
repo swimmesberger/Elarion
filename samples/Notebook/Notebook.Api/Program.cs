@@ -1,5 +1,3 @@
-using Elarion.AspNetCore;
-
 // Notebook: two modules, Pages and Comments, whose contracts both reach the formatted text of the shared kernel
 // (Notebook.Text). That assembly is marked [assembly: SharedJsonMetadata], so its types are described once, in the
 // generated Notebook.Text.ElarionSharedJsonMetadata; each module's generated metadata leaves them out and its registration

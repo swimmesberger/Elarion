@@ -346,7 +346,7 @@ public sealed class VariantServiceRegistrationGenerator : IIncrementalGenerator 
         var registrationMethod = group.IsConfiguration
             ? "AddElarionConfigurationVariantService"
             : "AddElarionVariantService";
-        sb.AppendLine("        global::Elarion.Abstractions.Features.VariantServiceCollectionExtensions");
+        sb.AppendLine("        global::Microsoft.Extensions.DependencyInjection.VariantServiceCollectionExtensions");
         sb.AppendLine(
             $"            .{registrationMethod}<{group.ContractFqn}>(services, {FormatLiteral(group.SelectorKey)}, {group.DefaultKeyExpr});");
 

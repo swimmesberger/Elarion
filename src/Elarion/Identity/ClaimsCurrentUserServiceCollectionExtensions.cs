@@ -1,10 +1,12 @@
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
 using Elarion.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Identity;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the transport-neutral, claims-based <see cref="ICurrentUser"/> implementation

@@ -48,7 +48,7 @@ public sealed partial class HandlerRegistrationGenerator {
         "Elarion.Abstractions.HandlerTelemetryAttribute";
 
     private const string ElarionValidationExtensionsMetadataName =
-        "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
+        "Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions";
 
     private const string ResultFailureFactoryMetadataName = "Elarion.Abstractions.IResultFailureFactory`1";
     private const string DomainEventMetadataName = "Elarion.Abstractions.Messaging.IDomainEvent";

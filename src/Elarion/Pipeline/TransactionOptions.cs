@@ -42,25 +42,3 @@ public readonly record struct TransactionDeclaration(
     IsolationLevel? IsolationLevel = null,
     TimeSpan? LockTimeout = null,
     int? Retries = null);
-
-/// <summary>DI registration for <see cref="TransactionOptions"/>.</summary>
-public static class TransactionServiceCollectionExtensions {
-    /// <summary>
-    /// Sets the host's defaults for the unit of work of every command: the lock timeout and the repeated runs of an
-    /// aborted transaction (ADR-0147). Without a call the defaults of <see cref="TransactionOptions"/> apply.
-    /// </summary>
-    public static IServiceCollection ConfigureElarionTransactions(
-        this IServiceCollection services, Action<TransactionOptions> configure) {
-        ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(configure);
-        var options = new TransactionOptions();
-        configure(options);
-        ArgumentOutOfRangeException.ThrowIfNegative(options.Retries, nameof(TransactionOptions.Retries));
-        if (options.LockTimeout < TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(TransactionOptions.LockTimeout), "The lock timeout cannot be negative.");
-
-        services.RemoveAll<TransactionOptions>();
-        services.AddSingleton(options);
-        return services;
-    }
-}

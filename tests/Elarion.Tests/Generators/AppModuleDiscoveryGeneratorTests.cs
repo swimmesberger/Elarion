@@ -138,7 +138,7 @@ public sealed class AppModuleDiscoveryGeneratorTests {
         // The JSON contexts ride the modules' own registrations (ADR-0149): the bootstrapper registers the accessor
         // only, and calls no hook on a module class.
         generated.Should().Contain(
-            "global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions.AddElarionJson(services);");
+            "global::Microsoft.Extensions.DependencyInjection.ElarionJsonServiceCollectionExtensions.AddElarionJson(services);");
         generated.Should().NotContain("GetAllJsonTypeInfoResolvers").And.NotContain("GetJsonTypeInfoResolver");
     }
 

@@ -1,18 +1,20 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Elarion.Abstractions.Authorization;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Authorization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace Elarion.Authorization;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the transport-neutral authorization runtime: the default <see cref="ClaimsAuthorizer"/> and
 /// named <see cref="IAuthorizationPolicy"/> instances.
 /// </summary>
-public static class AuthorizationServiceCollectionExtensions {
+public static class ElarionAuthorizationServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="AuthorizationOptions"/>, the default <see cref="IAuthorizer"/>
     /// (<see cref="ClaimsAuthorizer"/>) and the default <see cref="IPermissionChecker"/>

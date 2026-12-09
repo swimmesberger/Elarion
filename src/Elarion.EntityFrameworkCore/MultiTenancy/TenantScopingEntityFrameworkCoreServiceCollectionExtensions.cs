@@ -1,10 +1,12 @@
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.EntityFrameworkCore.MultiTenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.EntityFrameworkCore.MultiTenancy;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Wires ambient tenant scoping to a context: the tenant the model's query filter reads, and the interceptor

@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using Elarion.Migrations;
 
 // A second application over the sample's modules: it tracks time and reports on it, and pays nobody. Its generated
 // bootstrapper composes what it references, TimeTracking and Statistics (ADR-0152); Payroll is not composed, so the

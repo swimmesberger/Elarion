@@ -1,11 +1,15 @@
+using Elarion;
+using Elarion.AppPasswords;
+using Elarion.AppPasswords.PostgreSql;
 using Elarion.AppPasswords.PostgreSql.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.AppPasswords.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Wires the durable app-password store on the SQL session (ADR-0111, ADR-0145).</summary>
 public static class AppPasswordPostgreSqlServiceCollectionExtensions {

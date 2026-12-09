@@ -1,11 +1,15 @@
+using Elarion;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
+using Elarion.WebDav;
+using Elarion.WebDav.PostgreSql;
 using Elarion.WebDav.PostgreSql.Migrations;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.WebDav.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the PostgreSQL published-collection store on the SQL session (ADR-0111, ADR-0145).</summary>
 public static class WebDavPostgreSqlServiceCollectionExtensions {

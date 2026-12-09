@@ -1,7 +1,9 @@
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Abstractions.Serialization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Abstractions.Serialization;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registration for Elarion's canonical JSON serialization: the single <see cref="IElarionJsonSerialization"/>

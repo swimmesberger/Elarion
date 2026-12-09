@@ -1,8 +1,10 @@
 using Elarion.Abstractions.Connections;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Connections;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Connections;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the connection kernel: the node-local registry and the client-events bridge.</summary>
 public static class ConnectionsServiceCollectionExtensions {
@@ -64,28 +66,5 @@ public static class ConnectionsServiceCollectionExtensions {
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IClientConnectionObserver, ClientConnectionEventBridgeObserver>());
         return services;
-    }
-}
-
-/// <summary>
-/// Forwards lifecycle edges to the singleton bridge. A separate type (rather than registering the bridge
-/// itself) so <c>TryAddEnumerable</c> can deduplicate by implementation type and the observer resolves the
-/// same instance adapters use for <see cref="ClientConnectionEventBridge.SubscribeAsync"/>.
-/// </summary>
-internal sealed class ClientConnectionEventBridgeObserver(ClientConnectionEventBridge bridge)
-    : IClientConnectionObserver {
-    public ValueTask OnConnectedAsync(IClientConnectionSink connection, CancellationToken ct = default) {
-        return bridge.OnConnectedAsync(connection, ct);
-    }
-
-    public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
-        return bridge.OnDisconnectedAsync(connection, ct);
-    }
-
-    public ValueTask OnIdentityPromotedAsync(
-        ClientConnection previous,
-        ClientConnection current,
-        CancellationToken ct = default) {
-        return bridge.OnIdentityPromotedAsync(previous, current, ct);
     }
 }

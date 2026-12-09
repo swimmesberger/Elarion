@@ -1,10 +1,14 @@
+using Elarion;
+using Elarion.Devices;
+using Elarion.Devices.PostgreSql;
 using Elarion.Devices.PostgreSql.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Devices.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Wires the durable device identity stores on the SQL session (ADR-0054, ADR-0145).</summary>
 public static class DeviceIdentityPostgreSqlServiceCollectionExtensions {

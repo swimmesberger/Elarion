@@ -1,9 +1,11 @@
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Pipeline;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Idempotency;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Idempotency;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// The in-memory stand-ins of the framework's stores, for a host that runs without a database: a unit of work that

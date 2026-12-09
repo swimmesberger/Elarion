@@ -3,13 +3,17 @@ using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
+using Elarion;
 using Elarion.Abstractions.Identity;
-using Microsoft.AspNetCore.Builder;
+using Elarion.ClientEvents;
+using Elarion.ClientEvents.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Elarion.ClientEvents.AspNetCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
 /// Maps the client-event Server-Sent Events endpoint: one <c>GET</c> connection multiplexing the caller's

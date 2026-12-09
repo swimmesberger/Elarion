@@ -4,6 +4,7 @@ using Elarion.Blobs;
 using Elarion.Blobs.PostgreSql;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Elarion.Tests.Blobs.BlobTestContent;
 

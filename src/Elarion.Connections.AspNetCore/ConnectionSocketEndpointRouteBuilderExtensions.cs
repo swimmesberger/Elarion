@@ -1,16 +1,20 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net.WebSockets;
 using System.Text;
+using Elarion;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Modules;
-using Microsoft.AspNetCore.Builder;
+using Elarion.Connections;
+using Elarion.Connections.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Elarion.Connections.AspNetCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
 /// Maps a WebSocket connection endpoint: accept → the handler's handshake (reject closes with

@@ -1,10 +1,12 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Elarion.Abstractions.Pipeline;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Sql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the database the SQL tier talks to, and with it the scoped SQL session that is the unit of work of every
@@ -110,12 +112,5 @@ public static class SqlServiceCollectionExtensions {
         services.RemoveAll<IUnitOfWork>();
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<SqlSession>());
         return services;
-    }
-}
-
-/// <summary>The catalog as the <see cref="ISqlDatabase"/> its own session opens from.</summary>
-internal sealed class CatalogAsDatabase(ISqlCatalogDatabase catalog) : ISqlDatabase {
-    public DbDataSource GetDataSource() {
-        return catalog.GetDataSource();
     }
 }

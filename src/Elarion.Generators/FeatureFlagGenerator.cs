@@ -269,8 +269,8 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator {
             var description = entry.Description is null ? "null" : Literal(entry.Description);
             var expose = entry.ExposeToClient ? "true" : "false";
             lines.Add(entry.IsCode
-                ? $"global::Elarion.Features.FeatureFlagServiceCollectionExtensions.AddElarionFeatureFlag<{entry.Local!.TypeFqn}>(services, {name}, {moduleName}, {description}, {expose});"
-                : $"global::Elarion.Features.FeatureFlagServiceCollectionExtensions.AddElarionBackendFeatureFlag(services, {name}, {moduleName}, {description}, {expose});");
+                ? $"global::Microsoft.Extensions.DependencyInjection.FeatureFlagServiceCollectionExtensions.AddElarionFeatureFlag<{entry.Local!.TypeFqn}>(services, {name}, {moduleName}, {description}, {expose});"
+                : $"global::Microsoft.Extensions.DependencyInjection.FeatureFlagServiceCollectionExtensions.AddElarionBackendFeatureFlag(services, {name}, {moduleName}, {description}, {expose});");
         }
 
         ModuleDefaultsEmitter.EmitFiller(

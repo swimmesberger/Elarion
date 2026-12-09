@@ -1,11 +1,13 @@
 using Elarion.Abstractions.Idempotency;
+using Elarion.Idempotency.PostgreSql;
 using Elarion.Idempotency.PostgreSql.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Idempotency.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Wires the durable idempotency store on the SQL session (ADR-0145): it replaces the in-memory store with the

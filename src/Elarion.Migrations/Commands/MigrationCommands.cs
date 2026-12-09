@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Migrations;
 
