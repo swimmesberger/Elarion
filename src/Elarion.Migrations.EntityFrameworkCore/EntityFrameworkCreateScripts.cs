@@ -36,7 +36,8 @@ internal sealed class DbContextCreateScriptGenerator : IModelScriptGenerator {
 
 /// <summary>
 /// The default registration of <c>Elarion.Migrations.EntityFrameworkCore</c> (ADR-0152): the generator of EF Core create
-/// scripts for <c>migration add --from-dbcontext</c> (ADR-0188). The EF Core migrations themselves stay an explicit
+/// scripts for <c>migration add --from-dbcontext</c> (ADR-0188), and the describer of a context's model for the drift
+/// check of <c>db status</c> and <c>db snapshot</c> (ADR-0192). The EF Core migrations themselves stay an explicit
 /// <c>AddEntityFrameworkMigrations&lt;TContext&gt;()</c>, since the host decides which context's migrations the plan runs.
 /// </summary>
 /// <remarks>Called by the generated composition of every host that references this package; an application does not

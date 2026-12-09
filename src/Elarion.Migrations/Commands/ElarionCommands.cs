@@ -20,11 +20,13 @@ internal static partial class ElarionCommands {
         Elarion commands (dotnet run -- <command>):
           db migrate                     apply every pending step of the migration plan
           db status [--snapshot <file>]  list pending steps and problems; compare the schema snapshot with the
-                                         plan and the database; exit 1 when anything is pending, stale or drifted
+                                         plan, the database and the EF Core models; exit 1 when anything is
+                                         pending, stale or drifted
           db snapshot [--output <file>] [--database <connection string>]
                                          migrate a throwaway database with the plan and write the schema
                                          snapshot (elarion-sql-schema.json) from it, with the application's
-                                         fixed-text statements described on it (PostgreSQL)
+                                         fixed-text statements described on it (PostgreSQL); report where an
+                                         EF Core model differs from it
           db dump [--stream <name>] [--version <v>] [--output <dir or file>] [--database <connection string>]
                   [--tool "<dump tool command line>"]
                                          migrate a throwaway database and write a baseline script of one stream
@@ -201,6 +203,9 @@ internal static partial class ElarionCommands {
             return Failure;
         }
 
+        // The EF Core models against the snapshot (ADR-0192): no database is asked, so it holds whatever is pending.
+        problems += await CompareModelsAsync(context, provider, snapshot);
+
         if (pendingAnywhere)
             await output.WriteLineAsync("The database is compared with the schema snapshot once nothing is pending.");
 
@@ -225,6 +230,14 @@ internal static partial class ElarionCommands {
             foreach (var statement in refused)
                 await context.Output.WriteLineAsync($"refused   {statement.Error!.Code} {statement.Error.Message}: {Shorten(statement.Text)}");
         }
+
+        // The EF Core models against the schema just written (ADR-0192). The snapshot is written either way: it is the
+        // database's truth, and the model is what follows it; db status fails until it does.
+        await using var configured = context.BuildProvider();
+        if (await CompareModelsAsync(context, configured, snapshot) > 0)
+            await context.Output.WriteLineAsync(
+                "An EF Core model differs from the schema the plan makes: change the model, or write a script. "
+                + "db status fails until they agree.");
 
         return Success;
     }

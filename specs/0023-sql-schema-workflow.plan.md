@@ -16,7 +16,7 @@ Built on 2026-12-07, in the order of the spec's sub-steps: the snapshot and the 
 check, then the drift check in the build together with records from the schema (one generator change, because both
 read the same snapshot model), then the sample and the documentation. Every FR is built; nothing of the spec is
 deferred. What the spec leaves out (`db seed`, drafting a migration from arguments, described queries, a drift check
-of an EF Core model) is not started.
+of an EF Core model) is not started; the drift check of an EF Core model was built later as FR-026.
 
 FR-022 to FR-024 (ADR-0188) were built on 2026-12-09: `migration add --from-dbcontext` in
 `Commands/ElarionCommands.Baseline.cs` of `Elarion.Migrations`, over the seam `IModelScriptGenerator`, which
@@ -42,6 +42,15 @@ folder of the stream's scripts. How, decided while building and revisable:
   with a prefix of the stream's sources in the same assembly; otherwise a warning names the resource name, the sources
   and the folder to move it to. A default folder that cannot be found is exit code 2 with `--output` named, never a
   guess.
+
+FR-026 (ADR-0192) was built on 2026-12-10: the seam `IModelSchemaDescriber` and `SchemaDrift.CompareModel`
+(`Schema/SchemaDrift.Model.cs`) in `Elarion.Migrations`, the commands' part in `Commands/ElarionCommands.Models.cs` (run by
+`db status` once the snapshot is current, and by `db snapshot` after it wrote it), and in
+`Elarion.Migrations.EntityFrameworkCore` the describer over `IDesignTimeModel` and the relational model with the public
+`EntityFrameworkSchemaDrift` (`Describe`, `Compare`), registered beside the create script generator. Decided while
+building: the describer turns Npgsql's store types into `pg_type` names itself (`character varying(n)` to `varchar`,
+`integer[]` to `_int4`, an enum type without its schema) and leaves out PostgreSQL's system columns (`xmin` as a
+concurrency token); the comparison drops modifiers on both sides, so a length or precision is not compared.
 
 ## What changes where
 
@@ -131,6 +140,7 @@ generated property is mapped like a declared one.
 | Generate a record from the schema | `ARecordFromTheSchema_GetsAPropertyForEveryColumnItDoesNotDeclare`, `…_WithoutASnapshot_Warns_AndKeepsTheBuildGoing`, `…_WithATableTheCurrentSnapshotLacks_OrAColumnItCannotMap_IsAnError`, `…_DeclaresAJsonColumnItself`, `…_OnSqlite_TakesTheRowIdAsAGeneratedKey`, `…_RefusesAPropertyNameThatCollides` |
 | Migrate, reset, dump and add a migration | `Reset_RebuildsTheDatabaseInDevelopment_AndRefusesElsewhere`, `Dump_WritesTheBaselineScriptOfOneStream`, `SqliteSchemaCommandTests.Dump_IsAScriptThatBuildsTheStreamsTables`, `MigrationAdd_WritesAnEmptyVersionedScript`, `UnknownCommand_ExitsWithTheUsageCode_AndOtherArgumentsAreNotCommands` |
 | Move off EnsureCreated | `MigrationAddFromDbContextTests` (the script, written once, the refused `V` and the `B` on a stream with steps, a module's folder, the usage errors; FR-025: the folder of the prefix, another assembly's project, exit code 2 when it is not found, the warnings for an unread `--output` and for no script source); `PostgreSqlSchemaCommandTests.MigrationAddFromDbContext_MigratesAFreshDatabaseToTheSchemaEnsureCreatedMakes_AndBaselineAdoptsOne` (the schema compared with `SchemaDrift.Compare` both ways and `pg_indexes`, then `db baseline` on the database `EnsureCreated` made) |
+| Compare an EF Core model with the snapshot | `EntityFrameworkSchemaDriftTests` (an agreeing context, a renamed column, nullability, type, a unique key the database lacks, a table one side knows, a quoted PascalCase table in a schema, another provider, the store types, SQLite's case-insensitive names against a real database, `db status` and `db snapshot` on SQLite with a drifted second context); `PostgreSqlSchemaCommandTests.SnapshotAndStatus_CompareEveryEfModelWithTheSnapshot_InTheCatalogsTypesAndSpelling` (the models against the catalog's own description, the drifted context failing `db status`) |
 | Check a live database in a test | `samples/EdgeTelemetry`: `TelemetryApiTests` compares the database the host migrated with the committed snapshot through `SchemaDrift.CheckAsync` |
 
 The PostgreSQL command tests run `pg_dump` inside the test container (`--tool "docker exec … pg_dump"`), so the

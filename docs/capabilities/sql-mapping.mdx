@@ -1018,8 +1018,11 @@ application that reads another module's read surface runs it as `dotnet run -p:E
 
 ### The drift check
 
-Every `[SqlRecord]` whose table is in the snapshot is compared with it when the project builds. Each mismatch is a
-compile error at the property, or for an archive table at `[SqlArchive]`:
+Every `[SqlRecord]` whose table is in the snapshot is compared with it when the project builds. A table that an EF Core
+context still maps while its records move to the SQL tier is compared on the other side too: `db status` checks the
+context's model against the same snapshot
+([An EF Core model and the snapshot](/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot)). Each mismatch
+of a record is a compile error at the property, or for an archive table at `[SqlArchive]`:
 
 | Mismatch | Diagnostic |
 | --- | --- |

@@ -730,7 +730,7 @@ schema snapshot describes statements with `EXPLAIN (GENERIC_PLAN)`.
 | Command | What it does |
 | --- | --- |
 | `db migrate` | Applies every pending step and lists them; what a pipeline runs when the application does not migrate at start (`ApplyOnStartup = false`) |
-| `db status` | Lists pending and invalid steps and orphaned streams, checks that the [schema snapshot](#the-schema-snapshot) records every step and describes every fixed-text statement, and compares the database with it; exit code 1 when anything is pending, invalid, stale or drifted |
+| `db status` | Lists pending and invalid steps and orphaned streams, checks that the [schema snapshot](#the-schema-snapshot) records every step and describes every fixed-text statement, and compares the database and every registered EF Core model with it; exit code 1 when anything is pending, invalid, stale or drifted |
 | `db snapshot` | Runs the whole plan on a throwaway database and writes `elarion-sql-schema.json`, with the application's fixed-text statements described on it (PostgreSQL) |
 | `db dump` | Runs the whole plan on a throwaway database and writes a [baseline script](#starting-a-new-database-from-a-baseline-script) of one stream |
 | `db reset` | Drops and creates the configured database, then migrates it; with `--seed` also loads the seed data; Development only unless `--force` |
@@ -794,6 +794,35 @@ Things to know:
 - **One file for the application.** Module and store streams are in it too; each table names its stream.
 - **A library of records** whose application holds the snapshot points `ElarionSqlSchemaSnapshot` at that file
   ([Configuration](/docs/reference/configuration#sql-schema-snapshot-msbuild)).
+
+### An EF Core model and the snapshot
+
+An application that moves from EF Core to the SQL tier one table at a time keeps reading and writing the tables not
+yet moved through its context, so those tables have two descriptions: the scripts, with the snapshot written from
+them, and the EF model. The drift check compares the two
+([ADR-0192](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md)).
+The snapshot is the truth; the model is what follows it.
+
+- **Where.** `db status` compares every EF Core context the application registers with a current snapshot and fails
+  on a difference (`model` lines), so the pipeline that runs it catches a script the model did not follow, or a model
+  changed without a script. `db snapshot` prints the same lines against the snapshot it wrote, without failing. It
+  needs `Elarion.Migrations.EntityFrameworkCore`, which `builder.AddElarion(…)` registers; no database is asked.
+- **What.** For each table the model and the snapshot both describe: a column one side lacks (a renamed column is
+  two lines), a table or column the model spells otherwise, the type, the nullability, the primary key, and a unique
+  key the model declares that the database lacks. Names are matched by their real spelling; on PostgreSQL a name that
+  differs only in case is a difference, because EF Core quotes every name. Types are compared by the catalog's name
+  without a length or precision (`character varying(200)` is `varchar`), which the snapshot does not record either.
+- **What not.** A table only one side knows is a `note`: the SQL tier's own tables, a context of another database, a
+  model table the plan does not create. Defaults, foreign keys and indexes that are not unique are not compared.
+
+In a test, against the committed file:
+
+```csharp
+await using var scope = app.Services.CreateAsyncScope();
+var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+var snapshot = await SchemaSnapshot.ReadFileAsync("elarion-sql-schema.json", ct);
+EntityFrameworkSchemaDrift.Compare(context, snapshot).Should().BeEmpty();
+```
 
 ## Starting a new database from a baseline script
 
@@ -877,7 +906,7 @@ the baseline script and never meets EF. `__EFMigrationsHistory` stays on deploye
 drops it; the dump command above leaves it out of new ones. Converting the EF migrations one by one into scripts of
 the same versions is refused: a version recorded for an `ef` step cannot be claimed by a `sql` step. An
 application that keeps reading through EF Core has two descriptions of its schema afterwards, the model and the
-scripts, and nothing compares them.
+scripts; `db status` [compares them](#an-ef-core-model-and-the-snapshot).
 
 ## From EnsureCreated to a migration stream
 
@@ -930,7 +959,8 @@ database.
 
 The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) holds its schema this way,
 in `Billing.Api/Migrations/`. As after [leaving EF Core migrations](#leaving-ef-core-migrations), an application that
-keeps reading through EF Core has two descriptions of its schema, the model and the scripts.
+keeps reading through EF Core has two descriptions of its schema, the model and the scripts, which `db status`
+[compares](#an-ef-core-model-and-the-snapshot).
 
 ## Options
 

@@ -138,6 +138,19 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
   it fails with exit code 1; after `db baseline <version>`, `db migrate` applies nothing; `db baseline` again refuses
   with exit code 1.
 
+### Compare an EF Core model with the snapshot (P2)
+
+- Given an EF Core context whose tables the plan creates, and a current snapshot that agrees with its model, when
+  `db status` runs, then it prints no `model` line for it and exits with 0 when nothing else is wrong.
+- Given a context whose model maps a column the snapshot does not have, misses one it has, spells one otherwise on
+  PostgreSQL, or differs in type, nullability, primary key or a unique key it declares, when `db status` runs, then it
+  prints a `model` line for each and exits with 1; `db snapshot` prints the same lines against the snapshot it wrote
+  and exits with 0.
+- Given a table only the model or only the snapshot describes, when `db status` runs, then it is not a difference; a
+  model table the snapshot lacks is a `note`.
+- Given a PascalCase table in a PascalCase schema, as EF Core creates it on Npgsql, when it is compared, then it matches
+  the snapshot's table of the same spelling, and a snapshot that spells it in lower case is a difference.
+
 ### Check a live database in a test (P2)
 
 - Given the application's services after startup migrated the database, when a test calls
@@ -196,6 +209,11 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
   embedded scripts from (the folder an `AddScripts` prefix names in the project of its assembly, the `Migrations`
   folder under a module's namespace), MUST exit with 2 naming `--output` when it cannot find that folder, MUST print
   the full path it wrote, and MUST print a warning when no script source of the stream covers the written file.
+- **FR-026**: `db status` MUST compare every EF Core context the application registers with a current snapshot, for
+  each table both describe (columns by real spelling, the type without modifiers, nullability, primary key, the unique
+  keys the model declares), print each difference and exit with 1 on one; `db snapshot` MUST print the same
+  differences against the snapshot it wrote and still exit with 0; a table only one side describes MUST NOT be a
+  difference; `EntityFrameworkSchemaDrift.Compare` MUST compare a context by the same rules (ADR-0192).
 
 ## Success criteria
 
@@ -210,7 +228,6 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
 - `db seed` and development data; they belong with the test support of step 4.
 - A migration drafted from `column:type` arguments, and any migration drafted from a record.
 - Described queries (section 2.3, item 3); they are step 9.
-- A drift check of an EF Core model against the snapshot.
 - Writing the snapshot from the build itself.
 - Foreign keys, indexes that are not unique, triggers and functions in the snapshot; the dump of `db dump` carries
   them.
@@ -226,3 +243,5 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
 - [ADR-0143](../docs/decisions/0143-module-migration-streams.md): the streams the snapshot records.
 - [ADR-0188](../docs/decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md): the create
   script of an EF Core context, a versioned script by default, and `db baseline`.
+- [ADR-0192](../docs/decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md): `db status`
+  compares every registered EF Core model with the snapshot; a table only one side knows is a note.

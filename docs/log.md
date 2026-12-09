@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-10
+
+* **Decision**: [ADR-0192](decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md) records that db status compares every registered EF Core model with the schema snapshot, after a second trial move found the two descriptions drifting; [The SQL tier](sql-tier.md) (2.6) marks the gap closed
+
 ## 2026-12-09
 
 * **Update**: [The SQL tier as the main path](sql-tier.md) records rows per tenant on the SQL tier as built ([ADR-0190](decisions/0190-the-sql-tier-scopes-rows-per-tenant.md), [plan 0042](../specs/0042-sql-tenant-rows.plan.md)), and the glossary names rows per tenant, the tenant-scoped record, the tenant column, the tenant predicate and the tenant row policy

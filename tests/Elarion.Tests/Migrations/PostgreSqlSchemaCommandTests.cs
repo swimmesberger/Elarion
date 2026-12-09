@@ -343,6 +343,52 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
             "a database with history is never baselined again");
     }
 
+    [Fact]
+    public async Task SnapshotAndStatus_CompareEveryEfModelWithTheSnapshot_InTheCatalogsTypesAndSpelling() {
+        var connectionString = await CreateDatabaseAsync();
+        // The plan creates both contexts' tables from their create scripts, as after a move off EnsureCreated; the
+        // ledger's is a PascalCase table in a PascalCase schema, with an array column.
+        var scripts = Directory.CreateDirectory(Path.Combine(ContentRoot, "Scripts")).FullName;
+        var shopScript = Path.Combine(scripts, "V1__shop.sql");
+        var ledgerScript = Path.Combine(scripts, "V2__ledger.sql");
+        await using (var shop = new ShopDbContext(new DbContextOptionsBuilder<ShopDbContext>().UseNpgsql(connectionString).Options))
+            await File.WriteAllTextAsync(shopScript, shop.Database.GenerateCreateScript(), TestToken);
+        await using (var ledger = new LedgerDbContext(new DbContextOptionsBuilder<LedgerDbContext>().UseNpgsql(connectionString).Options))
+            await File.WriteAllTextAsync(ledgerScript, ledger.Database.GenerateCreateScript(), TestToken);
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionDbContext<ShopDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddElarionDbContext<LedgerDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddEntityFrameworkCreateScripts();
+        services.AddElarionMigrations(o => {
+            o.ApplyOnStartup = false;
+            o.AddStepSource(new ScriptFile(shopScript)).AddStepSource(new ScriptFile(ledgerScript));
+        });
+
+        // The models agree with the catalog's own description of the schema their scripts made.
+        var written = await RunAsync(services, "db", "snapshot");
+        written.ExitCode.Should().Be(0, written.Output);
+        written.Output.Should().NotContain("model ").And.NotContain("note ");
+        (await RunAsync(services, "db", "migrate")).ExitCode.Should().Be(0);
+        var agreeing = await RunAsync(services, "db", "status");
+        agreeing.ExitCode.Should().Be(0, agreeing.Output);
+        agreeing.Output.Should().NotContain("model ");
+
+        // A model that did not follow the scripts fails db status, line by line.
+        services.AddElarionDbContext<DriftedShopDbContext>((options, connection) => options.UseNpgsql(connection));
+        var drifted = await RunAsync(services, "db", "status");
+        drifted.ExitCode.Should().Be(1, drifted.Output);
+        drifted.Output.Split('\n').Where(l => l.StartsWith("model ", StringComparison.Ordinal))
+            .Select(l => l["model     ".Length..].TrimEnd('\r'))
+            .Should().BeEquivalentTo(
+                "column public.shop_customers.Email is nullable in the snapshot, NOT NULL in DriftedShopDbContext.",
+                "column public.shop_orders.\"Amount\" of DriftedShopDbContext is missing from the snapshot.",
+                "column public.shop_orders.Total is in the snapshot but not in DriftedShopDbContext.",
+                "column public.shop_orders.Status has the type varchar in the snapshot, int4 in DriftedShopDbContext.");
+    }
+
     private static ServiceCollection ShopServices(string connectionString, string? script) {
         var services = new ServiceCollection();
         services.AddLogging();

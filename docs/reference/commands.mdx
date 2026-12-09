@@ -136,7 +136,21 @@ Lists, for each database:
 Then every planned step the snapshot does not record with its checksum, and, when the snapshot describes statements,
 every fixed-text statement of the application it does not describe (`stale`), with the advice to run `db snapshot`.
 
-Exit code 1 when any line other than `orphaned` is printed. Without a snapshot file the comparison is skipped and said so. On a store per
+Once the snapshot is current, every EF Core context the application registers is compared with it
+([the drift check of an EF Core model](/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot)), without a
+database: for each table both describe, a column one side lacks or spells otherwise, another type or nullability,
+another primary key, or a unique key the model declares and the snapshot lacks (`model`). A table only one side knows,
+a context whose tables are all unknown to the snapshot, or one that cannot be built is a `note`, which does not count
+as a problem.
+
+```bash
+dotnet run -- db status
+# model     column public.orders."Amount" of AppDbContext is missing from the snapshot.
+# model     column public.orders.total is in the snapshot but not in AppDbContext.
+# note      AppDbContext maps public.legacy_imports, which the snapshot does not describe; not compared.
+```
+
+Exit code 1 when any line other than `orphaned` and `note` is printed. Without a snapshot file the comparison is skipped and said so. On a store per
 tenant the snapshot records the whole plan, and the catalog and each tenant's store are compared with the tables of
 their own set of steps.
 
@@ -152,7 +166,9 @@ EF Core steps, every stream), describes it, writes the [schema snapshot](/docs/c
 and drops the database. The configured database is not touched. On PostgreSQL it also describes the application's
 [fixed-text statements](/docs/capabilities/sql-mapping#described-statements) on that database before dropping it,
 without running them, and lists each statement the database refuses (`refused`, with the SQLSTATE); a refused
-statement does not fail the command, the build reports it (`ELSQL037`).
+statement does not fail the command, the build reports it (`ELSQL037`). Then it compares every registered EF Core
+context with the snapshot it wrote, as `db status` does, and prints the `model` and `note` lines; a difference does not
+fail the command (the snapshot is the truth, and it is written), `db status` fails on it.
 
 - **PostgreSQL**: `CREATE DATABASE elarion_scratch_<random>` through the `postgres` database on the configured
   server, with the configured credentials; dropped `WITH (FORCE)` afterwards.

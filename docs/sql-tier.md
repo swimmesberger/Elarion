@@ -320,8 +320,12 @@ The tier is a library. Rails and Laravel are a library and a command line, and t
   it. Converting the EF migrations one by one into scripts of the same versions is not the way: the plan refuses a
   version whose recorded kind changes, and that rule stays, because a version names one step forever. An
   application that still reads through EF Core after the move has two descriptions of its schema, EF's model and
-  the scripts, and nothing compares them; the drift check of 2.3 covers records, not an EF model. That is the
-  cost of moving the migrations before the reads, and the reason to move both.
+  the scripts. That was the cost of moving the migrations before the reads; a second trial move found it, and it is
+  closed ([ADR-0192](decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md)): the drift
+  check of 2.3 also compares every registered EF Core context with the snapshot, for each table both describe
+  (columns, types, nullability, keys, by real spelling). `dotnet run -- db status` fails on a difference,
+  `db snapshot` reports it against the snapshot it wrote, and `EntityFrameworkSchemaDrift.Compare(context, snapshot)`
+  runs it in a test. A table only one side knows is a note, not a failure.
 - **A way off `EnsureCreated`** ([ADR-0188](decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md),
   built). An EF Core application that never had migrations has no steps for `db dump` to replay. `migration add
   create_schema --from-dbcontext <context>` writes the context's create script (what `EnsureCreated` runs) as the

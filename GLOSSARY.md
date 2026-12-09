@@ -980,7 +980,8 @@ _Avoid_: schema dump (that is the baseline script `db dump` writes), model snaps
 The comparison of SQL records, or of a live database, with the schema snapshot: at build time every record's
 columns, types, nullability, key and enum names (`ELSQL021`–`ELSQL026`), at run time the database's tables in
 `db status` and `SchemaDrift.CheckAsync`. A stale snapshot switches the build's drift check off. A record with an archive table also has its archive table
-compared with its live table (`ELSQL032`–`ELSQL034`).
+compared with its live table (`ELSQL032`–`ELSQL034`). `db status` also compares every registered EF Core context's
+model with the snapshot, for the tables both describe (`EntityFrameworkSchemaDrift.Compare` in a test; ADR-0192).
 _Avoid_: schema validation, schema verification, migration validation (which checks the plan's checksums)
 
 **Record from the schema**:

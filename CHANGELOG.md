@@ -9,6 +9,18 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`db status` compares every EF Core model with the schema snapshot** (`Elarion.Migrations`,
+  `Elarion.Migrations.EntityFrameworkCore`, ADR-0192, spec 0023, FR-026). An application that moves from EF Core to the
+  SQL tier one table at a time had two descriptions of the tables not yet moved, the scripts with their snapshot and the
+  EF model, and nothing compared them. The drift check now compares each registered context's design-time model with
+  the snapshot, for every table both describe: a column one side lacks or spells otherwise (on PostgreSQL a name that
+  differs only in case, since EF Core quotes every name), the type by the catalog's name without modifiers, the
+  nullability, the primary key, and a unique key the model declares that the database lacks. `db status` prints each as
+  `model` and exits with 1; `db snapshot` prints them against the snapshot it wrote without failing; a table only one
+  side knows is a `note`. In a test: `EntityFrameworkSchemaDrift.Compare(context, snapshot)`. New seam:
+  `IModelSchemaDescriber`, registered by `AddEntityFrameworkCreateScripts()` (called by the package defaults); new API
+  `SchemaDrift.CompareModel`. See
+  [An EF Core model and the snapshot](https://elarion.wimmesberger.dev/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot).
 - **Rows per tenant on the SQL tier** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Messaging.Outbox`, ADR-0190,
   spec 0042). A `[SqlRecord]` marked `[SqlTenantScoped]` (tenant column `tenant_id`, or `Column = "…"`; a non-nullable
   `Guid`, `string`, `int` or `long`) keeps every tenant's rows in one table: each generated statement by key, by keys, of

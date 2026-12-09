@@ -9,7 +9,7 @@ namespace Elarion.Migrations;
 /// computed columns, the primary keys and unique keys, the values a <c>CHECK (… IN (…))</c> allows, and the enum
 /// types. Defaults and comments are not compared: their text differs between server versions.
 /// </summary>
-public static class SchemaDrift {
+public static partial class SchemaDrift {
     /// <summary>
     /// Describes the database the application's services point at and compares it with <paramref name="snapshot"/>.
     /// The services need the migration plan (<c>AddElarionMigrations</c>) and a provider (<c>AddElarionPostgreSql</c>,
