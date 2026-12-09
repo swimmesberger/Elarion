@@ -678,11 +678,13 @@ public static class OperationSchemaExporter {
         JsonSerializerOptions options,
         SchemaDirection direction,
         Func<JsonSchemaExporterContext, JsonNode, JsonNode>? extraTransform = null) {
+        var referenced = new List<ReferencedMember>();
         var exporterOptions = new JsonSchemaExporterOptions {
             TreatNullObliviousAsNonNullable = true,
             TransformSchemaNode = (ctx, schema) => {
                 var node = ApplyRequiredness(
-                    ctx, NormalizeNumericType(ctx, MapUploadPayload(ctx, MapFilePayload(ctx, schema), direction)), direction);
+                    ctx, NormalizeNumericType(ctx, MapUploadPayload(ctx, MapFilePayload(ctx, schema), direction)), direction,
+                    referenced);
                 return extraTransform is null ? node : extraTransform(ctx, node);
             }
         };
@@ -693,7 +695,70 @@ public static class OperationSchemaExporter {
                 "WhenWritingDefault, which omits non-nullable members holding their default value while the " +
                 "schema marks them required. Use WhenWritingNull (the Elarion default) or Never.");
 
-        return options.GetJsonSchemaAsNode(type, exporterOptions);
+        var root = options.GetJsonSchemaAsNode(type, exporterOptions);
+        foreach (var member in referenced) member.Settle(root);
+
+        return root;
+    }
+
+    /// <summary>
+    /// A member whose schema the exporter wrote as a <c>$ref</c> to an earlier node: the same member reached again (a
+    /// type nested twice in one graph, or a recursive one). The reference carries no <c>type</c> of its own, so whether
+    /// the member admits <c>null</c> is read from the node it points to once the document is whole; until then it is
+    /// listed as required. Only members whose requiredness depends on their nullability are recorded.
+    /// </summary>
+    private sealed record ReferencedMember(
+        JsonObject Owner,
+        JsonPropertyInfo Property,
+        string Pointer,
+        SchemaDirection Direction,
+        bool RequiredWhenNullable) {
+        public void Settle(JsonNode root) {
+            var target = Resolve(root, Pointer);
+            if (target is null) return;
+
+            // Required when non-nullable, as listed; a nullable member only when [PresenceRequired] keeps it.
+            if (!AllowsNull(target, Property, Direction) || RequiredWhenNullable) return;
+
+            if (Owner["required"] is not JsonArray required) return;
+
+            foreach (var name in required.ToList())
+                if (name is JsonValue value && value.TryGetValue<string>(out var text) && text == Property.Name)
+                    required.Remove(name);
+            if (required.Count == 0) Owner.Remove("required");
+        }
+
+        // A local JSON Pointer ("#/properties/a/items") into the exported document, following references it reaches.
+        private static JsonNode? Resolve(JsonNode root, string pointer) {
+            for (var hops = 0; hops < 32 && pointer.StartsWith('#'); hops++) {
+                var current = root;
+                foreach (var segment in pointer.Length > 1 ? pointer[2..].Split('/') : []) {
+                    var name = segment.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+                    current = current switch {
+                        JsonObject obj => obj[name],
+                        JsonArray array when int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var i)
+                                             && i < array.Count => array[i],
+                        _ => null
+                    };
+                    if (current is null) return null;
+                }
+
+                if (current is not JsonObject { } node || node["$ref"] is not JsonValue next
+                                                     || !next.TryGetValue<string>(out var nextPointer))
+                    return current;
+
+                pointer = nextPointer;
+            }
+
+            return null;
+        }
+    }
+
+    // The pointer of a node the exporter wrote as a reference, or null for an inline node.
+    private static string? ReferencePointer(JsonNode? node) {
+        return node is JsonObject obj && obj["$ref"] is JsonValue value && value.TryGetValue<string>(out var pointer)
+            ? pointer
+            : null;
     }
 
     /// <summary>
@@ -706,7 +771,8 @@ public static class OperationSchemaExporter {
     /// </summary>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
-    private static JsonNode ApplyRequiredness(JsonSchemaExporterContext ctx, JsonNode schema, SchemaDirection direction) {
+    private static JsonNode ApplyRequiredness(
+        JsonSchemaExporterContext ctx, JsonNode schema, SchemaDirection direction, List<ReferencedMember> referenced) {
         if (ctx.TypeInfo.Kind != JsonTypeInfoKind.Object
             || schema is not JsonObject obj
             || obj["properties"] is not JsonObject properties)
@@ -722,28 +788,40 @@ public static class OperationSchemaExporter {
         foreach (var property in ctx.TypeInfo.Properties) {
             if (!properties.TryGetPropertyValue(property.Name, out var propertySchema)) continue;
 
-            if (direction == SchemaDirection.Response)
-                RejectConditionalWrite(ctx.TypeInfo.Type, property, propertySchema, options: ctx.TypeInfo.Options);
+            // [PresenceRequired] (ADR-0129): a nullable request member System.Text.Json requires (a constructor
+            // parameter without a default, a required or [JsonRequired] member) must be sent, null or not.
+            var requiredWhenNullable = direction == SchemaDirection.Request && property.IsRequired
+                                                                            && (typeMarked || IsPresenceRequired(property));
 
-            if (AllowsNull(propertySchema, property, direction)) {
-                // [PresenceRequired] (ADR-0129): a nullable request member System.Text.Json requires (a constructor
-                // parameter without a default, a required or [JsonRequired] member) must be sent, null or not.
-                if (direction == SchemaDirection.Request && property.IsRequired
-                                                         && (typeMarked || IsPresenceRequired(property)))
+            // The same member reached again is a reference to its first schema, which the first occurrence already
+            // checked; its nullability is that node's, settled once the document is whole.
+            if (ReferencePointer(propertySchema) is { } pointer) {
+                var requiredWhenNonNullable = RequiredWhenNonNullable(property, ref probe, ref probed);
+                if (requiredWhenNonNullable)
                     required.Add((JsonNode?)JsonValue.Create(property.Name));
+                if (requiredWhenNonNullable != requiredWhenNullable)
+                    referenced.Add(new ReferencedMember(obj, property, pointer, direction, requiredWhenNullable));
 
                 continue;
             }
 
-            if (direction == SchemaDirection.Request && HasDefaultValue(ctx.TypeInfo, property, ref probe, ref probed))
-                continue;
+            if (direction == SchemaDirection.Response)
+                RejectConditionalWrite(ctx.TypeInfo.Type, property, propertySchema, options: ctx.TypeInfo.Options);
 
-            required.Add((JsonNode?)JsonValue.Create(property.Name));
+            if (AllowsNull(propertySchema, property, direction)
+                    ? requiredWhenNullable
+                    : RequiredWhenNonNullable(property, ref probe, ref probed))
+                required.Add((JsonNode?)JsonValue.Create(property.Name));
         }
 
         if (required.Count > 0) obj["required"] = required;
 
         return schema;
+
+        // A non-nullable member is required, unless a request member has a default.
+        bool RequiredWhenNonNullable(JsonPropertyInfo property, ref object? probe, ref bool probed) {
+            return direction != SchemaDirection.Request || !HasDefaultValue(ctx.TypeInfo, property, ref probe, ref probed);
+        }
     }
 
     // The member-level form of [PresenceRequired], as the canonical options' WireRequiredness modifier reads it: on the

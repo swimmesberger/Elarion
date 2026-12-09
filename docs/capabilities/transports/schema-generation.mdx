@@ -131,7 +131,8 @@ non-default value (`List<string> Tags { get; init; } = []`), also in a positiona
 members, which the export builds through its constructor with each parameter's default. An initializer equal to the
 CLR default (`= 0`, `= false`) is indistinguishable from none, so give such a member a constructor default or make it
 nullable. A non-nullable `required` or `[JsonRequired]` member stays required even with an initializer: the
-serializer refuses a call without it.
+serializer refuses a call without it. A member reached a second time in one request or result (a type nested twice, or
+a recursive type) is exported as a `$ref` to its first schema and is exactly as optional there.
 
 For **response**, event and error-payload types, every non-nullable member is always written, so it is required.
 Result and event types must therefore not opt members out with `[JsonIgnore(Condition = WhenWritingDefault)]` (or

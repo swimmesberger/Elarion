@@ -321,6 +321,46 @@ describe('RPC client generator', () => {
     expect(generated.schemasSource).not.toContain('z.union(')
   })
 
+  it('types a member reached twice the same where the server references its first schema', () => {
+    // The shape System.Text.Json exports for `StepGuideDto(string Title, StepTipDto? Tip = null)` reached twice: the
+    // second `tip` is a `$ref` to the first, without a type of its own, and optional in both places.
+    const step = (tip: JsonSchema): JsonSchema => ({
+      type: 'object',
+      properties: {title: {type: 'string'}, tip},
+      required: ['title'],
+    })
+    const schema = {
+      methods: {
+        'guides.get': {
+          params: {type: 'object', properties: {}},
+          result: {
+            type: 'object',
+            properties: {
+              first: step({
+                type: ['object', 'null'],
+                properties: {text: {type: 'string'}},
+                required: ['text'],
+                default: null,
+              }),
+              second: step({$ref: '#/properties/first/properties/tip', default: null}),
+            },
+            required: ['first', 'second'],
+          },
+        },
+      },
+    } satisfies RpcSchema
+
+    const generated = generateRpcClientFiles(schema)
+
+    const member = (source: string, name: string) =>
+      source.match(new RegExp(`${name}: (?:z\\.object\\()?\\{[\\s\\S]*?\\n\\s+\\}\\)?[^\\n]*`))?.[0].slice(name.length)
+    for (const source of [generated.typesSource, generated.schemasSource]) {
+      expect(member(source, 'first')).toBeDefined()
+      expect(member(source, 'second')).toBe(member(source, 'first'))
+    }
+    expect(generated.typesSource).toMatch(/tip\?: \{\n\s+text: string\n\s+\} \| null \| undefined/)
+  })
+
   it('rejects an x-elarion-file payload inside a union case', () => {
     const schema = {
       methods: {

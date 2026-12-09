@@ -1203,6 +1203,12 @@ minor releases may include breaking changes.
   `required` or `[JsonRequired]` member stays required even with an initializer, as the serializer refuses a call
   without it. Regenerate `rpc-schema.json` and the client. See
   [Requiredness](https://elarion.wimmesberger.dev/docs/capabilities/transports/schema-generation#requiredness).
+- **A nullable member reached twice is optional in both places** (`Elarion.Schema`): System.Text.Json writes a member
+  it reaches a second time (a type nested twice in one request or result, or a recursive type such as a `Parent`) as a
+  `$ref` to its first schema, and the export read that reference as non-nullable and listed the member in `required`.
+  The generated client then typed `tip: StepTip | null` in one place and `tip?: StepTip | null` in the other. The
+  export now reads the nullability from the node the reference points to, so both places are typed alike. Regenerate
+  `rpc-schema.json` and the client.
 - **The in-memory unit of work warns once per host** (`Elarion`): a host on `UseInMemory()` logged its warning that
   commit and rollback do nothing for every command, since the unit of work is scoped and kept its "warned" flag per
   instance. The flag is now the host's.
