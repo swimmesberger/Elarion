@@ -51,3 +51,6 @@
  ELSQL063 | Elarion.Sql | Error    | A row record from a statement names no usable statement, or has a result column it cannot map or name
  ELSQL064 | Elarion.Sql | Warning  | A row record from a statement has no readable snapshot, a stale one, or one without the statement's description
  ELSQL065 | Elarion.Sql | Error    | A property without [SqlColumn] of a record whose columns come from the snapshot matches several columns alike
+ ELSQL066 | Elarion.Sql | Error    | [SqlTenantScoped] names a column the record does not map, or one that is nullable, generated, the version, not a plain Guid, string, int or long, or flattened
+ ELSQL067 | Elarion.Sql | Warning  | A unique constraint [SqlUnique] maps on a tenant-scoped record does not include the tenant column
+ ELSQL068 | Elarion.Sql | Warning  | A fixed-text statement reads or writes the table of a tenant-scoped record and never names its tenant column

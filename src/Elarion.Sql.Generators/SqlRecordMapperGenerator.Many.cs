@@ -30,12 +30,16 @@ public sealed partial class SqlRecordMapperGenerator {
         return $"UPDATE {model.TableName} SET {string.Join(", ", set)} "
                + $"FROM unnest({string.Join(", ", columns.Select(static column => "@" + column.Parameter))}) "
                + $"AS {ManyAlias}({string.Join(", ", columns.Select((_, i) => "p" + i))}) "
-               + $"WHERE {string.Join(" AND ", where)}"
+               + $"WHERE {string.Join(" AND ", where)}{shape.TenantPredicate}"
                + (shape.Version is null ? "" : shape.Returning);
     }
 
     private static List<ColumnModel> ManyRowsColumns(KeyShape shape) {
-        return [.. shape.Keys, .. shape.Assignable, .. shape.Version is null ? [] : new[] { shape.Version }];
+        // The rows' tenants travel as an array too, so the runtime checks each before the statement is sent (ADR-0190).
+        return [
+            .. shape.Keys, .. shape.Assignable, .. shape.Version is null ? [] : new[] { shape.Version },
+            .. shape.Tenant is null ? [] : new[] { shape.Tenant }
+        ];
     }
 
     /// <summary>
@@ -46,7 +50,8 @@ public sealed partial class SqlRecordMapperGenerator {
         var shape = new KeyShape(model);
         var type = model.TypeFqn;
         var keyType = shape.KeyTypeFqn;
-        var (deleteArray, deletePrefix, deleteSuffix) = KeysTexts("DELETE FROM " + model.TableName, shape.Keys, null);
+        var (deleteArray, deletePrefix, deleteSuffix) = KeysTexts("DELETE FROM " + model.TableName, shape.Keys, null,
+            shape.TenantPredicate);
         builder.AppendLine($$"""
 
                                  /// <summary>The delete of the rows with a set of keys on PostgreSQL: one array parameter per key column (ADR-0175).</summary>
@@ -64,7 +69,7 @@ public sealed partial class SqlRecordMapperGenerator {
                              """);
 
         if (shape.Assignable.Count > 0) {
-            var (whereArray, wherePrefix, whereSuffix) = KeysTexts("", shape.Keys, null);
+            var (whereArray, wherePrefix, whereSuffix) = KeysTexts("", shape.Keys, null, shape.TenantPredicate);
             builder.AppendLine($$"""
 
                                      /// <summary>The version increment of a partial update, after its assignments; empty without a numeric version.</summary>
@@ -249,7 +254,7 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// many it deleted; a key no row has is not an error, and no key sends no statement.
                                  /// </summary>
                                  public static {{count}} DeleteManyAsync(this {{Session}} session, {{keys}} keys, {{Ct}} cancellationToken = default) =>
-                                     {{helper}}.ExecuteByKeysAsync<{{key}}>(session, keys, {{mapperRef}}.DeleteKeysStatement, cancellationToken);
+                                     {{helper}}.ExecuteByKeysAsync<{{type}}, {{key}}>(session, keys, {{mapperRef}}.DeleteKeysStatement, cancellationToken);
                              """);
 
         if (shape.Assignable.Count > 0)

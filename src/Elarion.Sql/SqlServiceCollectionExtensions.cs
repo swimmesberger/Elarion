@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -92,7 +93,7 @@ public static class SqlServiceCollectionExtensions {
             sp => new DataSourceCatalogDatabase(catalog(sp), sp.GetService<ISqlSessionRoles>()));
         services.AddScoped<ISqlCatalogSession>(
             sp => new SqlSession(new CatalogAsDatabase(sp.GetRequiredService<ISqlCatalogDatabase>()),
-                sp.GetService<ISqlSessionRoles>()));
+                sp.GetService<ISqlSessionRoles>(), sp.GetService<ITenantContext>()));
         return services;
     }
 
@@ -104,8 +105,11 @@ public static class SqlServiceCollectionExtensions {
     /// one registered after it with <c>TryAdd</c> does not replace it.
     /// </summary>
     private static IServiceCollection AddSession(this IServiceCollection services) {
-        // With ISqlSessionRoles (a host that enforces module boundaries, ADR-0172) the session switches roles.
-        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ISqlSessionRoles>()));
+        // With ISqlSessionRoles (a host that enforces module boundaries, ADR-0172) the session switches roles; it scopes
+        // tenant rows to the scope's ITenantContext, and sets the tenant for row-level security with SqlTenantRowsSetting
+        // (ADR-0190).
+        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ISqlSessionRoles>(),
+            sp.GetService<ITenantContext>(), sp.GetService<SqlTenantRowsSetting>()));
         services.TryAddScoped<ISqlSession>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlSessionEnlistment>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlCatalogSession>(sp => sp.GetRequiredService<SqlSession>());

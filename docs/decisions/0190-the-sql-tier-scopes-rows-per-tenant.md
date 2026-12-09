@@ -68,7 +68,7 @@ cascades and `TRUNCATE` are outside policies, a policy can read a setting with `
    is how background work, a scheduled job or a migration's data step works per tenant.
 6. **Hand-written SQL is checked at build time, not rewritten.** A fixed-text statement the generator already resolves
    (ADR-0159) that reads or writes the table of a tenant-scoped record of the compilation and never names the tenant
-   column is the warning `ELSQL068`. It stays a warning: work in the system scope suppresses it with a justification.
+   column is the warning `ELSQL068`. It stays a warning: work in the system scope suppresses it with a justification, `[SuppressMessage("Elarion.Sql", "ELSQL068")]` on the member or its type, which the generator reads itself because a generator's diagnostic does not heed `#pragma`.
    `session.TenantId<T>()` answers the current tenant for such a statement and throws where a generated statement would.
    Text composed at run time and statements of another assembly are not checked; RLS is the guard for those.
 7. **A unique constraint of a scoped table should include the tenant column.** `[SqlUnique]` on a scoped record that

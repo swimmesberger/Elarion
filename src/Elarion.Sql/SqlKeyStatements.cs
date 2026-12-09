@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.Sql;
 
@@ -146,6 +147,7 @@ public static class SqlKeyStatements {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindKey(command, in key);
+                SqlTenantRows.For<T>(session)?.Apply(command);
                 return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
             }
         }
@@ -173,6 +175,7 @@ public static class SqlKeyStatements {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindKeyAndVersion(command, row);
+                SqlTenantRows.For<T>(session)?.Apply(command);
                 affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -212,6 +215,7 @@ public static class SqlKeyStatements {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindUpdateParameters(command, row);
+                SqlTenantRows.For<T>(session)?.Apply(command);
                 var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
                 if (found) return stored!;
             }
@@ -250,6 +254,7 @@ public static class SqlKeyStatements {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindUpdateParameters(command, row);
+                SqlTenantRows.For<T>(session)?.Apply(command);
                 if (returnsRow) {
                     var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
                     return found ? Result<T>.Success(stored!) : NotFound();
@@ -287,14 +292,20 @@ public static class SqlKeyStatements {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindInsertParameters(command, row);
+                SqlTenantRows.For<T>(session)?.Apply(command);
                 if (!returnsRow) {
-                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    var affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    // A tenant-scoped upsert updates only a row of its own tenant (ADR-0190): none is the key of another's.
+                    if (affected == 0 && T.Tenant is not null) throw OtherTenantsKey<T>();
+
                     return row;
                 }
 
                 // A record whose columns are all key columns upserts with DO NOTHING, which returns no row on
                 // conflict: the stored row then equals the given one.
                 var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
+                if (!found && T.Tenant is not null) throw OtherTenantsKey<T>();
+
                 return found ? stored! : row;
             }
         }
@@ -331,6 +342,7 @@ public static class SqlKeyStatements {
                 var command = CreateCommand(connection, session, insertText);
                 await using (command.ConfigureAwait(false)) {
                     T.BindInsertParameters(command, row);
+                    SqlTenantRows.For<T>(session)?.Apply(command);
                     var (inserted, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
                     if (inserted) return new SqlInsertOrGet<T>(stored!, true);
                 }
@@ -339,6 +351,9 @@ public static class SqlKeyStatements {
                     .ConfigureAwait(false);
                 if (found) return new SqlInsertOrGet<T>(existing!, false);
             }
+
+            // A tenant-scoped record: the row with the key belongs to another tenant (ADR-0190).
+            if (T.Tenant is not null) throw OtherTenantsKey<T>();
 
             throw new InvalidOperationException(
                 "InsertOrGetAsync found a row with the key when it inserted, and none when it read, twice; the row is "
@@ -376,6 +391,7 @@ public static class SqlKeyStatements {
             await using (command.ConfigureAwait(false)) {
                 BindAssignments<T, TKey>(command, assignments);
                 T.BindKey(command, in key);
+                SqlTenantRows.For<T>(session)?.Apply(command);
                 return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
             }
         }
@@ -415,6 +431,7 @@ public static class SqlKeyStatements {
             await using (command.ConfigureAwait(false)) {
                 BindAssignments<T, TKey>(command, assignments);
                 T.BindKeyAndVersion(command, row);
+                SqlTenantRows.For<T>(session)?.Apply(command);
                 var (found, stored) = await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
                 if (found) return stored!;
             }
@@ -500,6 +517,7 @@ public static class SqlKeyStatements {
             await using (command.ConfigureAwait(false)) {
                 if (arrays) statement.BindArrays(command, keys);
                 else keys.BindList(command, statement);
+                SqlTenantRows.For<T>(session)?.Apply(command);
 
                 var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
@@ -511,6 +529,12 @@ public static class SqlKeyStatements {
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
         }
+    }
+
+    internal static TenantScopeViolationException OtherTenantsKey<T>() {
+        return new TenantScopeViolationException(
+            $"A row of '{typeof(T).Name}' with the key belongs to another tenant: a statement of a tenant-scoped record " +
+            "neither reads nor replaces it (ADR-0190).");
     }
 
     internal static AppError NotFound() {
@@ -531,6 +555,7 @@ public static class SqlKeyStatements {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindKey(command, in key);
+                SqlTenantRows.For<T>(session)?.Apply(command);
                 return await ReadSingleAsync<T>(command, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -559,6 +584,7 @@ public static class SqlKeyStatements {
         var command = CreateCommand(connection, session, commandText);
         await using (command.ConfigureAwait(false)) {
             T.BindKey(command, in key);
+            SqlTenantRows.For<T>(session)?.Apply(command);
             var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
             return value is not null and not DBNull;
         }

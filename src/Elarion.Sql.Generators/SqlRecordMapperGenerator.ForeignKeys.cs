@@ -166,7 +166,7 @@ public sealed partial class SqlRecordMapperGenerator {
                             + childColumn.Type + "', and the key column '" + parentTable.QualifiedName + "."
                             + parentColumn.Name + "' it references has the type '" + parentColumn.Type + "'"));
 
-            var (array, listPrefix, listSuffix) = KeysTexts(select, columns, orderBy);
+            var (array, listPrefix, listSuffix) = KeysTexts(select, columns, orderBy, TenantPredicate(child));
             var parentKeyType = (parent!.Namespace.Length == 0 ? "global::" : "global::" + parent.Namespace + ".")
                                 + parent.TypeName + "SqlKey";
             keys.Add(new ForeignKeyModel(

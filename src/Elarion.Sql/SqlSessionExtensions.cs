@@ -155,8 +155,9 @@ public static class SqlSessionExtensions {
         this ISqlStatementSession session, T row, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
+        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InsertAsync(row, session.CurrentTransaction, cancellationToken).ConfigureAwait(false);
+        return await connection.InsertAsync(row, session.CurrentTransaction, cancellationToken, tenant).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -174,7 +175,8 @@ public static class SqlSessionExtensions {
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InsertManyAsync(rows, sqlSuffix, session.CurrentTransaction, cancellationToken)
+        return await connection.InsertManyAsync(rows, sqlSuffix, session.CurrentTransaction, cancellationToken,
+                SqlTenantRows.For<T>(session))
             .ConfigureAwait(false);
     }
 
@@ -195,15 +197,18 @@ public static class SqlSessionExtensions {
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(rows);
+        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) {
-            return await connection.InsertManyAsync(rows, null, session.CurrentTransaction, cancellationToken)
+            return await connection.InsertManyAsync(rows, null, session.CurrentTransaction, cancellationToken, tenant)
                 .ConfigureAwait(false);
         }
 
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
-            return await copy.CopyAsync(connection, rows, cancellationToken).ConfigureAwait(false);
+            return tenant is null
+                ? await copy.CopyAsync(connection, rows, cancellationToken).ConfigureAwait(false)
+                : await copy.CopyAsync(connection, rows, tenant, cancellationToken).ConfigureAwait(false);
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);

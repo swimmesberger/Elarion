@@ -17,11 +17,17 @@ public sealed partial class SqlRecordMapperGenerator {
         public KeyShape(SqlRecordModel model) {
             Keys = [.. model.Columns.Where(static column => column.IsKey)];
             Version = model.Columns.FirstOrDefault(static column => column.IsVersion);
+            // A whole-row write never moves a row to another tenant: the tenant column is never assigned (ADR-0190).
             Assignable = [
-                .. model.Columns.Where(static column => !column.IsKey && !column.IsGenerated && !column.IsVersion)
+                .. model.Columns.Where(column => !column.IsKey && !column.IsGenerated && !column.IsVersion
+                                                 && !IsTenantColumn(model, column))
             ];
-            HasGenerated = model.Columns.Any(static column => column.IsGenerated);
-            KeyPredicate = string.Join(" AND ", Keys.Select(static key => key.SqlName + " = @" + key.Parameter));
+            Tenant = model.Columns.FirstOrDefault(column => !column.IsKey && IsTenantColumn(model, column));
+            // A tenant-scoped write reads its row back, so the row it answers carries the tenant it was stamped with.
+            HasGenerated = model.Columns.Any(static column => column.IsGenerated) || model.Tenant is not null;
+            TenantPredicate = TenantPredicate(model);
+            KeyPredicate = string.Join(" AND ", Keys.Select(static key => key.SqlName + " = @" + key.Parameter))
+                           + TenantPredicate;
             if (Version is not null) VersionPredicate = Version.SqlName + " = @" + Version.Parameter;
 
             if (Version is { IsGenerated: false })
@@ -35,6 +41,12 @@ public sealed partial class SqlRecordMapperGenerator {
         }
 
         public List<ColumnModel> Keys { get; }
+
+        // The tenant column of a tenant-scoped record when it is not part of the key, and the predicate that ends every
+        // statement by key of such a record, empty for any other (ADR-0190).
+        public ColumnModel? Tenant { get; }
+
+        public string TenantPredicate { get; }
 
         public ColumnModel? Version { get; }
 
@@ -105,7 +117,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         Constant("The find by key (ADR-0137).", "FindByKey", $"{select} WHERE {shape.KeyPredicate}");
         var (arrayText, listPrefix, listSuffix) =
-            KeysTexts(select, shape.Keys, string.Join(", ", shape.Keys.Select(static key => key.SqlName)));
+            KeysTexts(select, shape.Keys, string.Join(", ", shape.Keys.Select(static key => key.SqlName)),
+                shape.TenantPredicate);
         Constant("The rows by keys on PostgreSQL: one array parameter per key column, in key order (ADR-0157).",
             "FindByKeys", arrayText);
         Constant("The rows by keys elsewhere, up to the expanded list of keys.", "FindByKeysListPrefix", listPrefix);
@@ -135,8 +148,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         if (shape.HasUpsert) {
             var conflict = $" ON CONFLICT ({shape.ConflictTarget}) ";
-            var action = shape.Assignable.Count == 0
-                ? "DO NOTHING"
+            var action = model.Tenant is not null ? TenantUpsertAction(model, shape)
+                : shape.Assignable.Count == 0 ? "DO NOTHING"
                 : "DO UPDATE SET " + string.Join(", ",
                     shape.Assignable.Select(static column => column.SqlName + " = EXCLUDED." + column.SqlName));
             Constant("The insert that replaces the row with the same key.", "Upsert",
@@ -555,8 +568,9 @@ public sealed partial class SqlRecordMapperGenerator {
     /// the column; elsewhere the text before and after an expanded list of keys. Ordered by <paramref name="orderBy"/>.
     /// </summary>
     private static (string Array, string ListPrefix, string ListSuffix) KeysTexts(
-        string select, IReadOnlyList<ColumnModel> columns, string? orderBy) {
-        var order = string.IsNullOrEmpty(orderBy) ? "" : " ORDER BY " + orderBy;
+        string select, IReadOnlyList<ColumnModel> columns, string? orderBy, string tenant = "") {
+        // A tenant-scoped record's tenant predicate follows the keys (ADR-0190).
+        var order = tenant + (string.IsNullOrEmpty(orderBy) ? "" : " ORDER BY " + orderBy);
         if (columns.Count == 1) {
             var column = columns[0].SqlName;
             return ($"{select} WHERE {column} = ANY(@{columns[0].Parameter}){order}", $"{select} WHERE {column} IN (", ")" + order);

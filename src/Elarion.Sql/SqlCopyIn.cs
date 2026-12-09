@@ -21,4 +21,14 @@ public abstract class SqlCopyIn<T> {
     /// </summary>
     public abstract ValueTask<long> CopyAsync(DbConnection connection, IEnumerable<T> rows,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Copies <paramref name="rows"/> of a tenant-scoped record (ADR-0190), writing each row's tenant through
+    /// <paramref name="tenant"/>: stamped when unset, refused when another, so a refused row aborts the copy before it
+    /// completes. The writer of a record that is not tenant-scoped ignores it.
+    /// </summary>
+    public virtual ValueTask<long> CopyAsync(DbConnection connection, IEnumerable<T> rows, SqlTenantStamp tenant,
+        CancellationToken cancellationToken) {
+        return CopyAsync(connection, rows, cancellationToken);
+    }
 }

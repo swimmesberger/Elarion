@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.Sql;
 
@@ -10,8 +11,11 @@ namespace Elarion.Sql;
 /// session does inside a handler. (Owning sessions come from <c>OpenSessionAsync</c>/<c>BeginTransactionAsync</c>
 /// on the <see cref="ISqlDatabase"/> handle.)
 /// </summary>
-internal sealed class ConnectionSqlSession(DbConnection connection, DbTransaction? transaction) : ISqlSession {
+internal sealed class ConnectionSqlSession(DbConnection connection, DbTransaction? transaction, ITenantContext? tenant = null)
+    : ISqlSession {
     public DbTransaction? CurrentTransaction => transaction;
+
+    public ITenantContext? TenantContext => tenant;
 
     public ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
         return new ValueTask<DbConnection>(connection);

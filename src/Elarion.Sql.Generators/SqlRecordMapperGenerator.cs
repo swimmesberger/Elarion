@@ -238,7 +238,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                 var checkedRecord = record.FromStatement is null
                     ? Complete(record, input, sqlProvider, surface.Strict)
                     : CompleteFromStatement(record, input, rows, statements, sqlProvider);
-                return (SqlRecordModel?)CompleteArchive(checkedRecord, input);
+                return (SqlRecordModel?)CompleteTenant(CompleteArchive(checkedRecord, input));
             })
             .WithTrackingName("SqlRecordsChecked");
 
@@ -289,6 +289,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         // The fixed-text statements (ADR-0159): each checked against its description in the snapshot, and all of them
         // registered for 'db snapshot' to describe.
         InitializeStatements(context, completed, schema, described, surfaces, rowStatements);
+
+        // The tenant-scoped tables, for the row-level security policies db migrate keeps (ADR-0190).
+        InitializeTenancy(context, completed);
 
         var registration = completed.Collect().WithTrackingName("SqlMapperRegistration");
         var assemblyName =
@@ -431,7 +434,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         EquatableArray<TypeRuleModel> Rules,
         EquatableArray<DiagnosticInfo> Diagnostics);
 
-    private sealed record SqlRecordModel(
+    private sealed partial record SqlRecordModel(
         string Namespace,
         string TypeName,
         string TypeFqn,
@@ -645,7 +648,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             ArchiveTable = archiveTable,
             ArchiveRetentionDays = archiveRetentionDays,
             ForeignKeys = ReadForeignKeys(type),
-            UniqueMappings = uniqueMappings
+            UniqueMappings = uniqueMappings,
+            TenantDeclaration = ReadTenantScoped(type)
         };
 
         SqlRecordModel Invalid() {

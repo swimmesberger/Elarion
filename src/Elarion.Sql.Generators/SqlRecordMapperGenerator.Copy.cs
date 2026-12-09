@@ -37,19 +37,19 @@ public sealed partial class SqlRecordMapperGenerator {
                                          global::System.Collections.Generic.IEnumerable<{{type}}> rows,
                                          global::System.Threading.CancellationToken cancellationToken) =>
                                          Instance.CopyRowsAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken);
-                                 }
+                             {{TenantCopyOverride(model)}}    }
 
                                  /// <summary>Copies <paramref name="rows"/> with binary COPY on the open <paramref name="connection"/>, in its transaction.</summary>
                                  public async global::System.Threading.Tasks.ValueTask<long> CopyRowsAsync(
                                      global::Npgsql.NpgsqlConnection connection,
                                      global::System.Collections.Generic.IEnumerable<{{type}}> rows,
-                                     global::System.Threading.CancellationToken cancellationToken) {
+                                     global::System.Threading.CancellationToken cancellationToken{{(model.Tenant is null ? "" : ",\n        global::Elarion.Sql.SqlTenantStamp? tenant = null")}}) {
                                      var importer = await connection.BeginBinaryImportAsync(CopyIn, cancellationToken).ConfigureAwait(false);
                                      await using (global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(importer, false)) {
                                          foreach (var row in rows) {
                                              await importer.StartRowAsync(cancellationToken).ConfigureAwait(false);
                              """);
-        foreach (var column in written) builder.AppendLine(CopyWrite(column));
+        foreach (var column in written) builder.AppendLine(CopyWrite(column, IsTenantColumn(model, column)));
 
         builder.AppendLine("""
                                        }
@@ -61,7 +61,7 @@ public sealed partial class SqlRecordMapperGenerator {
     }
 
     /// <summary>The statement that writes one column of <c>row</c>: its provider value with its PostgreSQL type, or NULL.</summary>
-    private static string CopyWrite(ColumnModel column) {
+    private static string CopyWrite(ColumnModel column, bool tenant = false) {
         const string indent = "                ";
         const string done = ".ConfigureAwait(false);";
         var typed = CopyType(column);
@@ -69,7 +69,9 @@ public sealed partial class SqlRecordMapperGenerator {
         const string writeNull = "await importer.WriteNullAsync(cancellationToken)" + done;
 
         var (access, nullChecks) = ValueAccess(column, "row");
-        var write = Write(ToProvider(column, access));
+        // The tenant column of a tenant-scoped record is written through the stamp: unset is the current tenant, another
+        // tenant throws before the copy completes (ADR-0190).
+        var write = Write(tenant ? $"(tenant is null ? {access} : tenant.Stamp({access}))" : ToProvider(column, access));
         return nullChecks.Count == 0
             ? indent + write
             : $"{indent}if ({string.Join(" || ", nullChecks)}) {writeNull}\n{indent}else {write}";
@@ -86,6 +88,22 @@ public sealed partial class SqlRecordMapperGenerator {
         if (column.NpgsqlDbType is { } npgsqlDbType) return ", global::NpgsqlTypes.NpgsqlDbType." + npgsqlDbType;
 
         return column.SnapshotType is { } snapshotType ? ", " + SourceLiterals.String(snapshotType) : "";
+    }
+
+    /// <summary>The writer's override that copies the rows of a tenant-scoped record through the stamp (ADR-0190).</summary>
+    private static string TenantCopyOverride(SqlRecordModel model) {
+        if (model.Tenant is null) return "";
+
+        return $$"""
+
+                     public override global::System.Threading.Tasks.ValueTask<long> CopyAsync(
+                         global::System.Data.Common.DbConnection connection,
+                         global::System.Collections.Generic.IEnumerable<{{model.TypeFqn}}> rows,
+                         global::Elarion.Sql.SqlTenantStamp tenant,
+                         global::System.Threading.CancellationToken cancellationToken) =>
+                         Instance.CopyRowsAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken, tenant);
+
+             """;
     }
 
     /// <summary>The PostgreSQL types of the record's columns from the snapshot, for the COPY writer.</summary>

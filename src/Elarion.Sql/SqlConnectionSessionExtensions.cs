@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.Sql;
 
@@ -19,6 +20,8 @@ public static class SqlConnectionSessionExtensions {
     /// </summary>
     /// <param name="connection">The caller-owned connection; the view never disposes it.</param>
     /// <param name="transaction">The caller's open transaction to enlist every write in, if any.</param>
+    /// <param name="tenant">The tenant context the statements of <see cref="SqlTenantScopedAttribute">[SqlTenantScoped]</see>
+    /// records are scoped to (ADR-0190); without one they throw <see cref="TenantScopeViolationException"/>.</param>
     /// <example>
     /// <code>
     /// // Singleton-eligible handler (no scoped dependencies): per-call autonomous semantics, no unit of work.
@@ -33,8 +36,9 @@ public static class SqlConnectionSessionExtensions {
     /// await transaction.CommitAsync(ct);
     /// </code>
     /// </example>
-    public static ISqlSession AsSqlSession(this DbConnection connection, DbTransaction? transaction = null) {
+    public static ISqlSession AsSqlSession(
+        this DbConnection connection, DbTransaction? transaction = null, ITenantContext? tenant = null) {
         ArgumentNullException.ThrowIfNull(connection);
-        return new ConnectionSqlSession(connection, transaction);
+        return new ConnectionSqlSession(connection, transaction, tenant);
     }
 }

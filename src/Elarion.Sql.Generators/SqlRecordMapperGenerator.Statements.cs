@@ -107,6 +107,9 @@ public sealed partial class SqlRecordMapperGenerator {
         EquatableArray<StatementPart> Parts, string? RecordFqn, string Prefix, string Suffix, LocationInfo Location) {
         // The namespace of the type the call is in: the module that reads (ADR-0171).
         public string ReaderNamespace { get; init; } = "";
+
+        // Whether the member the call is in suppresses ELSQL068 (ADR-0190).
+        public bool AcrossTenants { get; init; }
     }
 
     /// <summary>
@@ -150,7 +153,9 @@ public sealed partial class SqlRecordMapperGenerator {
 
         var resolved = sites.Combine(records).Combine(described.Combine(schema)).Combine(surfaces)
             .Select(static (pair, _) =>
-                Resolve(pair.Left.Left.Left!, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right))
+                CheckTenant(
+                    Resolve(pair.Left.Left.Left!, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right),
+                    pair.Left.Left.Left!, pair.Left.Left.Right))
             .WithTrackingName("SqlStatementsChecked");
 
         context.RegisterSourceOutput(resolved, static (spc, statement) => {
@@ -255,7 +260,8 @@ public sealed partial class SqlRecordMapperGenerator {
                 ReaderNamespace = model.GetEnclosingSymbol(invocation.SpanStart, cancellationToken)?.ContainingNamespace
                     is { IsGlobalNamespace: false } ns
                     ? ns.ToDisplayString()
-                    : ""
+                    : "",
+                AcrossTenants = SuppressesTenantCheck(model.GetEnclosingSymbol(invocation.SpanStart, cancellationToken))
             };
         }
 

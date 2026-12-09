@@ -54,7 +54,7 @@ public static class SqlArchiveStatements {
                 };
                 T.BindKey(command, in state.Key);
                 if (step != Step.Delete) BindStamp(command, state.Stamp);
-            }, cancellationToken).ConfigureAwait(false) > 0;
+            }, cancellationToken, SqlTenantRows.For<T>(session)).ConfigureAwait(false) > 0;
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
@@ -84,7 +84,7 @@ public static class SqlArchiveStatements {
                 };
                 T.BindKeyAndVersion(command, state.Row);
                 if (step != Step.Delete) BindStamp(command, state.Stamp);
-            }, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken, SqlTenantRows.For<T>(session)).ConfigureAwait(false);
             if (moved > 0) return Result.Success();
 
             return await SqlKeyStatements.ExistsAsync<T, TKey>(
@@ -120,7 +120,7 @@ public static class SqlArchiveStatements {
                     _ => texts.DeleteArchivedByKey
                 };
                 T.BindKey(command, in state);
-            }, cancellationToken).ConfigureAwait(false) > 0;
+            }, cancellationToken, SqlTenantRows.For<T>(session)).ConfigureAwait(false) > 0;
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
@@ -141,6 +141,7 @@ public static class SqlArchiveStatements {
             var command = SqlKeyStatements.CreateCommand(connection, session, T.ArchiveTexts.FindArchivedByKey);
             await using (command.ConfigureAwait(false)) {
                 T.BindKey(command, in key);
+                SqlTenantRows.For<T>(session)?.Apply(command);
                 var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
@@ -159,15 +160,19 @@ public static class SqlArchiveStatements {
         ISqlStatementSession session, DateTimeOffset archivedBefore, CancellationToken cancellationToken)
         where T : ISqlArchivableRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
+        // A tenant-scoped record purges the tenant's archived rows; the system scope purges every tenant's (ADR-0190).
+        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
-            var command = SqlKeyStatements.CreateCommand(connection, session, T.ArchiveTexts.Purge);
+            var command = SqlKeyStatements.CreateCommand(connection, session,
+                tenant is null ? T.ArchiveTexts.Purge : T.ArchiveTexts.Purge + tenant.Column.Predicate);
             await using (command.ConfigureAwait(false)) {
                 var before = command.CreateParameter();
                 before.ParameterName = SqlArchiveTexts.ArchivedBeforeParameter;
                 before.Value = archivedBefore.ToUniversalTime();
                 command.Parameters.Add(before);
+                tenant?.Apply(command);
                 return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -182,6 +187,8 @@ public static class SqlArchiveStatements {
         where T : ISqlArchivableRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         EnsurePredicate(predicate);
+        var tenant = SqlTenantRows.For<T>(session);
+        predicate = Scoped(predicate, tenant);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
@@ -195,7 +202,7 @@ public static class SqlArchiveStatements {
                     };
                     statement.ApplyTo(command);
                     if (step != Step.Delete) BindStamp(command, state.Stamp);
-                }, cancellationToken).ConfigureAwait(false);
+                }, cancellationToken, tenant).ConfigureAwait(false);
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
@@ -208,6 +215,8 @@ public static class SqlArchiveStatements {
         where T : ISqlArchivableRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         EnsurePredicate(predicate);
+        var tenant = SqlTenantRows.For<T>(session);
+        predicate = Scoped(predicate, tenant);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
@@ -219,7 +228,7 @@ public static class SqlArchiveStatements {
                     _ => Compose(texts.DeleteArchivedWherePrefix, state, null)
                 };
                 statement.ApplyTo(command);
-            }, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken, tenant).ConfigureAwait(false);
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
@@ -236,6 +245,13 @@ public static class SqlArchiveStatements {
                 nameof(predicate));
     }
 
+    // The caller's predicate of a tenant-scoped record, in parentheses and followed by the tenant predicate.
+    private static SqlStatement Scoped(SqlStatement predicate, SqlTenantStamp? tenant) {
+        return tenant is null
+            ? predicate
+            : SqlStatement.Verbatim("(") + predicate + SqlStatement.Verbatim(")" + tenant.Column.Predicate);
+    }
+
     private static SqlStatement Compose(string prefix, SqlStatement predicate, string? suffix) {
         var statement = SqlStatement.Verbatim(prefix) + predicate;
         return suffix is null ? statement : statement + SqlStatement.Verbatim(suffix);
@@ -247,9 +263,10 @@ public static class SqlArchiveStatements {
     /// </summary>
     private static async ValueTask<int> MoveAsync<TState>(
         DbConnection connection, ISqlStatementSession session, TState state, Action<DbCommand, TState, Step> prepare,
-        CancellationToken cancellationToken) {
+        CancellationToken cancellationToken, SqlTenantStamp? tenant = null) {
         if (SqlProviderDetection.IsNpgsql(connection))
-            return await RunAsync(connection, session.CurrentTransaction, state, prepare, Step.Move, cancellationToken)
+            return await RunAsync(connection, session.CurrentTransaction, state, prepare, Step.Move, cancellationToken,
+                    tenant)
                 .ConfigureAwait(false);
 
         var ambient = session.CurrentTransaction;
@@ -258,10 +275,10 @@ public static class SqlArchiveStatements {
             : null;
         try {
             var transaction = ambient ?? own;
-            var copied = await RunAsync(connection, transaction, state, prepare, Step.Copy, cancellationToken)
+            var copied = await RunAsync(connection, transaction, state, prepare, Step.Copy, cancellationToken, tenant)
                 .ConfigureAwait(false);
             if (copied > 0)
-                await RunAsync(connection, transaction, state, prepare, Step.Delete, cancellationToken)
+                await RunAsync(connection, transaction, state, prepare, Step.Delete, cancellationToken, tenant)
                     .ConfigureAwait(false);
 
             if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -280,11 +297,12 @@ public static class SqlArchiveStatements {
 
     private static async ValueTask<int> RunAsync<TState>(
         DbConnection connection, DbTransaction? transaction, TState state, Action<DbCommand, TState, Step> prepare,
-        Step step, CancellationToken cancellationToken) {
+        Step step, CancellationToken cancellationToken, SqlTenantStamp? tenant) {
         var command = connection.CreateCommand();
         await using (command.ConfigureAwait(false)) {
             if (transaction is not null) command.Transaction = transaction;
             prepare(command, state, step);
+            tenant?.Apply(command);
             SqlCommandListeners.Notify(command);
             return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }

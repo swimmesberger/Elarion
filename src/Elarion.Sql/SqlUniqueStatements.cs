@@ -215,12 +215,14 @@ public static class SqlUniqueStatements {
     private static async ValueTask<T> InsertCoreAsync<T>(
         ISqlStatementSession session, T row, string commandText, bool returnsRow, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
+        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             var command = SqlKeyStatements.CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 T.BindInsertParameters(command, row);
+                tenant?.Apply(command);
                 if (!returnsRow) {
                     await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     return row;

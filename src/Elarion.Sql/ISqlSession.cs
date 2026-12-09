@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.Sql;
 
@@ -22,6 +23,15 @@ public interface ISqlStatementSession : IAsyncDisposable {
     /// threading a <see cref="DbTransaction"/> by hand.
     /// </summary>
     DbTransaction? CurrentTransaction { get; }
+
+    /// <summary>
+    /// The tenant context the session's statements of <see cref="SqlTenantScopedAttribute">[SqlTenantScoped]</see>
+    /// records are scoped to (ADR-0190): the scope's <see cref="ITenantContext"/> on the scoped session, the one given to
+    /// <see cref="SqlConnectionSessionExtensions.AsSqlSession(DbConnection, DbTransaction?, ITenantContext?)"/>, and
+    /// <see langword="null"/> on a one-shot session, where such a statement throws
+    /// <see cref="TenantScopeViolationException"/>.
+    /// </summary>
+    ITenantContext? TenantContext => null;
 }
 
 /// <summary>

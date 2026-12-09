@@ -124,7 +124,8 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
   `long`) and MUST throw `TenantScopeViolationException` without a tenant or in the system scope.
 - **FR-010**: The build MUST warn with `ELSQL068` for a fixed-text statement that reads or writes the table of a
   tenant-scoped record of the compilation and does not name its tenant column; the warning MUST stay a warning under
-  `TreatWarningsAsErrors`.
+  `TreatWarningsAsErrors`, and MUST NOT be reported for a statement in a member or type that carries
+  `[SuppressMessage("Elarion.Sql", "ELSQL068")]`.
 - **FR-011**: The build MUST warn with `ELSQL067` for a `[SqlUnique]` of a scoped record whose constraint the current
   snapshot records with columns that do not include the tenant column.
 - **FR-012**: `EnforceTenantRows()` on a PostgreSQL host MUST make `db migrate` enable and force row-level security with

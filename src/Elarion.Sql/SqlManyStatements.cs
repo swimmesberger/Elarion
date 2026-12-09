@@ -33,6 +33,30 @@ public static class SqlManyStatements {
     }
 
     /// <summary>
+    /// The <see cref="ExecuteByKeysAsync{TKey}"/> of the record <typeparamref name="T"/>: scoped to the session's tenant
+    /// when the record is tenant-scoped (ADR-0190).
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="keys">The keys.</param>
+    /// <param name="statement">The statement by a set of keys.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    public static async ValueTask<int> ExecuteByKeysAsync<T, TKey>(
+        ISqlStatementSession session, IEnumerable<TKey> keys, SqlKeysStatement<TKey> statement,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T>
+        where TKey : struct {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(keys);
+        ArgumentNullException.ThrowIfNull(statement);
+        var set = SqlKeys<TKey>.From(keys);
+        if (set.Count == 0) return 0;
+
+        return await ExecuteCoreAsync<object?, TKey>(session, set, statement, "", null, null, cancellationToken,
+                SqlTenantRows.For<T>(session))
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Assigns the values of <paramref name="assignments"/> to every row with one of <paramref name="keys"/> in one
     /// statement, increments a numeric version, and answers the number of rows changed. The assignments are checked
     /// before any statement is sent; no key sends none.
@@ -59,7 +83,7 @@ public static class SqlManyStatements {
         // A static binder and its state, so that the call allocates no closure.
         return await ExecuteCoreAsync(session, set, where, head, assignments,
                 static (command, assignments) => SqlKeyStatements.BindAssignments<T, TKey>(command, assignments),
-                cancellationToken)
+                cancellationToken, SqlTenantRows.For<T>(session))
             .ConfigureAwait(false);
     }
 
@@ -77,6 +101,7 @@ public static class SqlManyStatements {
         var set = Distinct<T, TKey>(rows);
         if (set.Length == 0) return 0;
 
+        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
@@ -85,6 +110,7 @@ public static class SqlManyStatements {
                 var command = SqlKeyStatements.CreateCommand(connection, session, arrayText);
                 await using (command.ConfigureAwait(false)) {
                     statement.BindArrays(command, set);
+                    tenant?.Apply(command);
                     return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -96,6 +122,7 @@ public static class SqlManyStatements {
                     var command = scope.CreateCommand(statement.RowCommandText);
                     await using (command.ConfigureAwait(false)) {
                         T.BindUpdateParameters(command, row);
+                        tenant?.Apply(command);
                         written += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     }
                 }
@@ -126,6 +153,7 @@ public static class SqlManyStatements {
         var set = Distinct<T, TKey>(rows);
         if (set.Length == 0) return new List<T>();
 
+        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
@@ -136,6 +164,7 @@ public static class SqlManyStatements {
                     var command = scope.CreateCommand(arrayText);
                     await using (command.ConfigureAwait(false)) {
                         statement.BindArrays(command, set);
+                        tenant?.Apply(command);
                         var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                         await using (reader.ConfigureAwait(false)) {
                             foreach (var row in await T.SqlMapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false))
@@ -148,6 +177,7 @@ public static class SqlManyStatements {
                         var command = scope.CreateCommand(statement.RowCommandText);
                         await using (command.ConfigureAwait(false)) {
                             T.BindUpdateParameters(command, row);
+                            tenant?.Apply(command);
                             var (found, written) = await SqlKeyStatements.ReadSingleAsync<T>(command, cancellationToken)
                                 .ConfigureAwait(false);
                             if (found) stored[T.KeyOf(row)] = written!;
@@ -215,7 +245,8 @@ public static class SqlManyStatements {
 
     private static async ValueTask<int> ExecuteCoreAsync<TState, TKey>(
         ISqlStatementSession session, SqlKeys<TKey> keys, SqlKeysStatement<TKey> statement, string head,
-        TState state, Action<DbCommand, TState>? bind, CancellationToken cancellationToken)
+        TState state, Action<DbCommand, TState>? bind, CancellationToken cancellationToken,
+        SqlTenantStamp? tenant = null)
         where TKey : struct {
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
@@ -228,6 +259,7 @@ public static class SqlManyStatements {
                 bind?.Invoke(command, state);
                 if (arrays) statement.BindArrays(command, keys);
                 else keys.BindList(command, statement);
+                tenant?.Apply(command);
                 return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }

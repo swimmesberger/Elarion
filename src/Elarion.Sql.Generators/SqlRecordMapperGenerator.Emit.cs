@@ -117,7 +117,7 @@ public sealed partial class SqlRecordMapperGenerator {
                                  public const string Select = {{SourceLiterals.String(select)}};
                              """);
 
-        if (columns.Any(static column => column.IsGenerated))
+        if (columns.Any(static column => column.IsGenerated) || model.Tenant is not null)
             builder.AppendLine($$"""
 
                                      /// <summary>
@@ -128,6 +128,8 @@ public sealed partial class SqlRecordMapperGenerator {
                                  """);
 
         if (model.HasKey) EmitKeyConstants(builder, model);
+
+        EmitTenantMapperMembers(builder, model);
 
         EmitUniqueConstants(builder, model);
 
@@ -240,7 +242,8 @@ public sealed partial class SqlRecordMapperGenerator {
             ? "global::" + model.MapperName
             : "global::" + model.Namespace + "." + model.MapperName;
 
-        var hasGenerated = model.Columns.Any(static column => column.IsGenerated);
+        // A tenant-scoped insert reads its row back, with the tenant it was stamped with (ADR-0190).
+        var hasGenerated = model.Columns.Any(static column => column.IsGenerated) || model.Tenant is not null;
         builder.AppendLine($$"""
                              partial {{model.TypeKeyword}} {{model.TypeName}} : {{RecordInterface(model)}}{{(model.ArchiveTable is null ? "" : $", global::Elarion.Sql.ISqlArchivableRecord<{model.TypeName}>")}} {
                                  /// <summary>The row's generated mapper (a cached singleton).</summary>
@@ -253,7 +256,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
                                  static void global::Elarion.Sql.ISqlRecord<{{model.TypeName}}>.BindInsertParameters(global::System.Data.Common.DbCommand command, {{model.TypeName}} row) =>
                                      {{mapperRef}}.Instance.BindInsertParameters(command, row);
-                             {{(provider == SqlProviderKind.Npgsql && model.Columns.Any(static column => !column.IsGenerated) ? $"\n    static global::Elarion.Sql.SqlCopyIn<{model.TypeName}>? global::Elarion.Sql.ISqlRecord<{model.TypeName}>.CopyIn => {mapperRef}.Copy;\n" : "")}}{{(HasInsertArrays(model, provider) ? $"\n    static global::Elarion.Sql.SqlManyRows<{model.TypeName}>? global::Elarion.Sql.ISqlRecord<{model.TypeName}>.InsertMany => {mapperRef}.InsertMany;\n" : "")}}
+                             {{(provider == SqlProviderKind.Npgsql && model.Columns.Any(static column => !column.IsGenerated) ? $"\n    static global::Elarion.Sql.SqlCopyIn<{model.TypeName}>? global::Elarion.Sql.ISqlRecord<{model.TypeName}>.CopyIn => {mapperRef}.Copy;\n" : "")}}{{(HasInsertArrays(model, provider) ? $"\n    static global::Elarion.Sql.SqlManyRows<{model.TypeName}>? global::Elarion.Sql.ISqlRecord<{model.TypeName}>.InsertMany => {mapperRef}.InsertMany;\n" : "")}}{{TenantMember(model, mapperRef)}}
 
                                  /// <summary>The table name as a trusted SQL fragment, for composing hand-written SQL.</summary>
                                  public static global::Elarion.Sql.SqlStatement Table { get; } =

@@ -53,4 +53,11 @@ public interface ISqlRecord<TSelf> where TSelf : ISqlRecord<TSelf> {
     /// <c>InsertManyAsync</c> then sends a batch of inserts, one per row.
     /// </summary>
     static virtual SqlManyRows<TSelf>? InsertMany => null;
+
+    /// <summary>
+    /// The record's tenant column when it is <see cref="SqlTenantScopedAttribute">[SqlTenantScoped]</see> (ADR-0190), else
+    /// <see langword="null"/>: every statement of the tier scopes such a record to the session's current tenant.
+    /// </summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    static virtual SqlTenantColumn? Tenant => null;
 }
