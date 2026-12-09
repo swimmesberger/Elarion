@@ -63,6 +63,9 @@ builder.Services.AddElarionTenantScoping();                                   //
 builder.Services.AddElarionTenantScopingEntityFrameworkCore<AppDbContext>();  // filter value + write stamp
 ```
 
+The two registrations may come before `builder.AddElarion(…)` or after it: the context's options are built per
+scope, from every configuration registered by the time the host is built.
+
 <Callout type="warn">
   Use `UseDbContext` (or `AddDbContext`), **not** `AddDbContextPool`. A pooled context builds its options once, so every
   scope would serve the *first* scope's tenant — a silent cross-tenant leak. The registration fails

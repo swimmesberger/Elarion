@@ -1322,6 +1322,11 @@ minor releases may include breaking changes.
   those flags; regenerate to pick it up.
 
 ### Documentation
+- **Tenant scoping on EF Core names the composition entry's context** (`Elarion.EntityFrameworkCore`).
+  `AddElarionTenantScopingEntityFrameworkCore` said to register the context with `AddDbContext`; with the composition
+  entry it is `UseDbContext<T>(…)`. Its documentation and
+  [Multi-tenancy](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#2-wire-it-up) now say so, and that
+  the tenant registrations may come before `builder.AddElarion(…)` or after it, which a test now holds for both orders.
 - **Npgsql's command log is quiet in the samples** (Billing, EdgeTelemetry, TimeTracking): their `appsettings.json` sets
   `"Npgsql": "Warning"`, since Npgsql logs every command at `Information` under its own categories, which
   `"Microsoft.EntityFrameworkCore": "Warning"` does not reach. [Hosting › Logging](https://elarion.wimmesberger.dev/docs/capabilities/hosting#logging)

@@ -24,10 +24,22 @@ public static class TenantScopingEntityFrameworkCoreServiceCollectionExtensions 
     /// that registration is missing.
     /// </para>
     /// <para>
-    /// Register the context with <c>AddDbContext</c>, not <c>AddDbContextPool</c>: pooling builds the options
-    /// once, which would pin every scope to the first scope's tenant.
+    /// Register the context with the composition entry's <c>UseDbContext&lt;TDbContext&gt;(…)</c> (or
+    /// <c>AddElarionDbContext</c>, or EF Core's <c>AddDbContext</c>), never with <c>AddDbContextPool</c>: pooling builds
+    /// the options once, which would pin every scope to the first scope's tenant. The call may come before
+    /// <c>builder.AddElarion(…)</c> or after it: the context's options are built per scope from every configuration
+    /// registered by then.
     /// </para>
     /// </remarks>
+    /// <example>
+    /// <code>
+    /// builder.AddElarion(elarion =&gt; elarion
+    ///     .UsePostgreSql(connectionString)
+    ///     .UseDbContext&lt;AppDbContext&gt;((options, connection) =&gt; options.UseNpgsql(connection)));
+    /// builder.Services.AddElarionTenantScoping();
+    /// builder.Services.AddElarionTenantScopingEntityFrameworkCore&lt;AppDbContext&gt;();
+    /// </code>
+    /// </example>
     /// <param name="services">The service collection.</param>
     /// <typeparam name="TDbContext">The application's context.</typeparam>
     /// <returns>The service collection for chaining.</returns>

@@ -1,10 +1,12 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.EntityFrameworkCore.MultiTenancy;
+using Elarion.Hosting;
 using Elarion.MultiTenancy;
 using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -235,6 +237,48 @@ public sealed class TenantScopingIntegrationTests(TenantScopingFixture fixture)
 
         using (tenant.Scope(TenantB)) {
             (await db.Notes.AnyAsync(note => note.Name == name, ct)).Should().BeFalse();
+        }
+    }
+
+    // The context the composition entry registers (UseDbContext) is scoped like an AddDbContext one, whether the host
+    // adds tenant scoping before AddElarion or after it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheCompositionEntrysContext_IsScoped_WithTenantScopingBeforeOrAfterAddElarion(bool before) {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var ct = TestContext.Current.CancellationToken;
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Services.AddLogging();
+        if (before) AddTenantScoping(builder.Services);
+        ElarionComposition.Compose(builder,
+            elarion => elarion
+                .UsePostgreSql(fixture.ConnectionString)
+                .UseDbContext<TenantDbContext>(static (options, connection) => options.UseNpgsql(connection)),
+            static _ => { },
+            static (services, validate) => services.BuildServiceProvider(
+                new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
+        if (!before) AddTenantScoping(builder.Services);
+        using var host = builder.Build();
+
+        var name = $"composed-{Guid.CreateVersion7()}";
+        await using (var scope = host.Services.CreateAsyncScope()) {
+            var db = scope.ServiceProvider.GetRequiredService<TenantDbContext>();
+            db.Notes.Add(new Note { Name = name });
+            await db.SaveChangesAsync(ct);
+        }
+
+        await using var reader = host.Services.CreateAsyncScope();
+        var readerDb = reader.ServiceProvider.GetRequiredService<TenantDbContext>();
+        (await readerDb.Notes.SingleAsync(note => note.Name == name, ct)).TenantId.Should().Be(Guid.Parse(TenantA));
+        using (reader.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantB)) {
+            (await readerDb.Notes.AnyAsync(note => note.Name == name, ct)).Should().BeFalse();
+        }
+
+        static void AddTenantScoping(IServiceCollection services) {
+            services.AddSingleton<ITenantResolver>(new FixedTenantResolver(TenantA));
+            services.AddElarionTenantScoping();
+            services.AddElarionTenantScopingEntityFrameworkCore<TenantDbContext>();
         }
     }
 
