@@ -48,7 +48,10 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
             $"-- CreateSchema: the schema of {typeof(ShopDbContext).FullName}, written by 'migration add --from-dbcontext'.\n\n");
         script.Should().Contain("CREATE TABLE shop_customers").And.Contain("CREATE TABLE shop_orders")
             .And.Contain("CREATE UNIQUE INDEX").And.NotContain("\r\n");
-        output.Should().Contain("db baseline 20261209091500");
+        output.Should().Contain("db baseline 20261209091500").And.Contain($"Wrote {path}:");
+        // No AddScripts yet: the script is written where the application's scripts go, and the output says what reads it.
+        output.Should().Contain("warning: no script source of the application's stream reads")
+            .And.Contain("o.AddScripts(typeof(Program).Assembly, \"Elarion.Tests.Migrations.\")");
     }
 
     [Fact]
@@ -75,7 +78,61 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
         refused.ExitCode.Should().Be(1, refused.Output);
         refused.Output.Should().Contain("has versioned steps already").And.Contain("--kind B");
         baseline.ExitCode.Should().Be(0, baseline.Output);
-        File.Exists(Path.Combine(_contentRoot, "Migrations", "B20261209091500__schema.sql")).Should().BeTrue();
+        // Beside the stream's scripts: the folder its resource-name prefix names below the project's root namespace.
+        var path = Path.Combine(_contentRoot, "Migrations", "Scripts", "Streams", "Ordered", "App", "B20261209091500__schema.sql");
+        File.Exists(path).Should().BeTrue(baseline.Output);
+        baseline.Output.Should().Contain($"Wrote {path}:").And.NotContain("warning");
+    }
+
+    [Fact]
+    public async Task WritesIntoTheProjectOfAnotherAssembly_ThatTheApplicationsStreamReadsItsScriptsFrom() {
+        // A source tree: the host's project, and the project of the assembly AddScripts names, found by its file.
+        var host = Directory.CreateDirectory(Path.Combine(_contentRoot, "src", "Shop.Host")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(_contentRoot, "Shop.slnx"), "<Solution />", TestToken);
+        var data = Directory.CreateDirectory(Path.Combine(_contentRoot, "src", "Shop.Data")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(data, "Shop.Data.csproj"),
+            $"<Project><PropertyGroup><AssemblyName>{ScriptsAssembly.GetName().Name}</AssemblyName><RootNamespace>Shop.Data</RootNamespace></PropertyGroup></Project>",
+            TestToken);
+
+        var (exitCode, output) = await RunInAsync(Services(sources: [(ScriptsAssembly, "Shop.Data.Sql.Schema.")]), At(9, 15, 0),
+            host, "Shop.Host", "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopDbContext));
+
+        exitCode.Should().Be(0, output);
+        var path = Path.Combine(data, "Sql", "Schema", "V20261209091500__create_schema.sql");
+        File.Exists(path).Should().BeTrue(output);
+        output.Should().Contain($"Wrote {path}:").And.NotContain("warning");
+        Directory.Exists(Path.Combine(host, "Migrations")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RefusesWithTheOutputToPass_WhenTheProjectOfTheScriptsAssemblyIsNotFound() {
+        var host = Directory.CreateDirectory(Path.Combine(_contentRoot, "src", "Shop.Host")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(_contentRoot, "Shop.slnx"), "<Solution />", TestToken);
+
+        var (exitCode, output) = await RunInAsync(Services(sources: [(ScriptsAssembly, "Shop.Data.Sql.")]), At(9, 15, 0),
+            host, "Shop.Host", "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopDbContext));
+
+        exitCode.Should().Be(2, output);
+        output.Should().Contain($"{ScriptsAssembly.GetName().Name}.csproj").And.Contain("'Shop.Data.Sql.'")
+            .And.Contain("Pass --output");
+        Directory.EnumerateFiles(_contentRoot, "*.sql", SearchOption.AllDirectories).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WarnsWhenTheOutputIsAFolderTheStreamDoesNotRead() {
+        var elsewhere = Path.Combine(_contentRoot, "Elsewhere");
+
+        var (exitCode, output) = await RunAsync(Services(withScripts: true), At(9, 15, 0),
+            "migration", "add", "schema", "--from-dbcontext", nameof(ShopDbContext), "--kind", "B", "--output", elsewhere);
+
+        exitCode.Should().Be(0, output);
+        var path = Path.Combine(elsewhere, "B20261209091500__schema.sql");
+        File.Exists(path).Should().BeTrue();
+        output.Should().Contain($"Wrote {path}:")
+            .And.Contain($"warning: the application's stream does not read {path}")
+            .And.Contain("as 'Elarion.Tests.Elsewhere.B20261209091500__schema.sql'")
+            .And.Contain($"resources starting with '{MigrationScriptDiscoveryTests.ScriptPrefix}Streams.Ordered.App.'")
+            .And.Contain($"Move it to {Path.Combine(_contentRoot, "Migrations", "Scripts", "Streams", "Ordered", "App")}");
     }
 
     [Fact]
@@ -114,7 +171,11 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
         Directory.Exists(_contentRoot).Should().BeFalse();
     }
 
-    private static ServiceCollection Services(bool generator = true, bool withScripts = false) {
+    /// <summary>An assembly with no embedded script: the script source of another project that holds none yet.</summary>
+    private static System.Reflection.Assembly ScriptsAssembly => typeof(MigrationOptions).Assembly;
+
+    private static ServiceCollection Services(bool generator = true, bool withScripts = false,
+        IReadOnlyList<(System.Reflection.Assembly Assembly, string Prefix)>? sources = null) {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(Unreachable);
@@ -124,6 +185,8 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
             if (withScripts)
                 options.AddScripts(typeof(ShopDbContext).Assembly,
                     MigrationScriptDiscoveryTests.ScriptPrefix + "Streams.Ordered.App.");
+            foreach (var (assembly, prefix) in sources ?? [])
+                options.AddScripts(assembly, prefix);
         });
         if (generator)
             services.AddEntityFrameworkCreateScripts();
@@ -134,12 +197,15 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
         return new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, hour, minute, second, TimeSpan.Zero));
     }
 
-    private async Task<(int ExitCode, string Output)> RunAsync(IServiceCollection services, TimeProvider time,
+    private Task<(int ExitCode, string Output)> RunAsync(IServiceCollection services, TimeProvider time,
         params string[] args) {
+        return RunInAsync(services, time, _contentRoot, typeof(ShopDbContext).Assembly.GetName().Name!, args);
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunInAsync(IServiceCollection services, TimeProvider time,
+        string contentRoot, string applicationName, params string[] args) {
         var output = new StringWriter();
-        var environment = new CommandHostEnvironment {
-            ApplicationName = typeof(ShopDbContext).Assembly.GetName().Name!, ContentRootPath = _contentRoot
-        };
+        var environment = new CommandHostEnvironment { ApplicationName = applicationName, ContentRootPath = contentRoot };
         var exitCode = await ElarionCommands.RunAsync(services, environment, args, output, TestToken, time);
         return (exitCode ?? -1, output.ToString());
     }

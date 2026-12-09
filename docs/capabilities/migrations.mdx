@@ -896,10 +896,13 @@ changes it with code of its own. It moves onto the plan without touching a deplo
    The script is what `Database.GenerateCreateScript()` writes, the statements `EnsureCreated` runs on an empty
    database, generated from the model by the context's provider. The context is built over the configured connection
    string, which is never opened; a host that gets it from an orchestrator passes one
-   (`ConnectionStrings__app="Host=localhost" dotnet run -- …`). `--stream <name>` writes a module's script, into the
-   `Migrations/` folder under the module's namespace when the module is in the host's project (`--output <dir>`
-   otherwise). The command writes the script once: it refuses when the folder holds a script of that name, and on a
-   stream that has versioned steps already.
+   (`ConnectionStrings__app="Host=localhost" dotnet run -- …`). The script goes where the stream reads its scripts
+   from: the folder of an `AddScripts(assembly, prefix)` source, in the project that builds that assembly, which may be
+   another project than the host's; `--stream <name>` writes a module's script into the `Migrations/` folder under the
+   module's namespace. The command prints the full path it wrote, warns when the stream will not read the file there,
+   and exits with 2, asking for `--output <dir>`, when it cannot find that project
+   ([the rules](/docs/reference/commands#from-an-ef-core-context)). It writes the script once: it refuses when the
+   folder holds a script of that name, and on a stream that has versioned steps already.
 2. **Embed it and stop calling `EnsureCreated`.** `<EmbeddedResource Include="Migrations/**/*.sql" />` and
    `AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."))`. A new database now runs the
    script.

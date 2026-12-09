@@ -127,6 +127,13 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
   and names `--kind B`; with `--kind B` it writes `B{yyyyMMddHHmmss}__{name}.sql`.
 - Given `--stream <name>` of a stream embedded from the application's project, when the command runs, then the script
   is written to the `Migrations` folder under the stream's namespace.
+- Given an application's stream that reads its scripts with `AddScripts(assembly, prefix)` from another project of the
+  source tree, when the command runs without `--output`, then the script is written to the folder of that project the
+  prefix names, and the output names the full path.
+- Given such a stream whose project the command cannot find, when it runs without `--output`, then it refuses with exit
+  code 2, names the project file it looked for and says to pass `--output`, and writes nothing.
+- Given an `--output` folder whose scripts the stream does not read, or no script source at all, when the command
+  runs, then it writes the script and prints a warning that names what the stream reads and what to change.
 - Given a database `EnsureCreated` made and the plan with the create script, when the developer runs `db migrate`, then
   it fails with exit code 1; after `db baseline <version>`, `db migrate` applies nothing; `db baseline` again refuses
   with exit code 1.
@@ -185,6 +192,10 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
 - **FR-024**: `db baseline <version> [--stream <name>]` MUST record the stream as at that version on each database it
   acts on, so its steps at or below it never run there, and MUST refuse with exit code 1 when the stream's history is
   not empty.
+- **FR-025**: Without `--output`, `migration add --from-dbcontext` MUST write into the folder the stream reads its
+  embedded scripts from (the folder an `AddScripts` prefix names in the project of its assembly, the `Migrations`
+  folder under a module's namespace), MUST exit with 2 naming `--output` when it cannot find that folder, MUST print
+  the full path it wrote, and MUST print a warning when no script source of the stream covers the written file.
 
 ## Success criteria
 

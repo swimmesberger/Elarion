@@ -86,7 +86,10 @@ internal static partial class ElarionCommands {
                 $"The plan has no stream named '{streamName}': it has no step and no stream yet.", UsageError);
         }
 
-        var directory = outputOption ?? MigrationsDirectoryOf(context, provider, streamName);
+        // Where the stream reads its scripts from (the embedded scripts of its sources, possibly of another assembly):
+        // the default folder is theirs, and a file the stream would not read is written with a warning that says why.
+        var sources = ScriptSourcesOf(provider, streamName);
+        var directory = Path.GetFullPath(outputOption ?? DefaultScriptFolder(context, sources, streamName));
         if (Directory.Exists(directory)
             && Directory.EnumerateFiles(directory, $"*__{description}.sql").FirstOrDefault() is { } existing)
             throw new CommandException(
@@ -116,8 +119,10 @@ internal static partial class ElarionCommands {
         var streamArgument = streamName is null ? "" : $" --stream {streamName}";
         await context.Output.WriteLineAsync(
             $"Wrote {path}: the schema of {modelType.FullName}, as {(kind == 'V' ? "the first versioned script" : "a baseline script")} "
-            + $"of {StreamTitle(streamName)}. Embed it like the other scripts. A database whose tables exist already runs "
+            + $"of {StreamTitle(streamName)}. A database whose tables exist already runs "
             + $"'db baseline {version}{streamArgument}' once, before it migrates.");
+        if (UnreadScriptWarning(context, sources, streamName, path) is { } warning)
+            await context.Output.WriteLineAsync(warning);
         return Success;
     }
 
@@ -141,40 +146,6 @@ internal static partial class ElarionCommands {
             CatalogFirstMigrationRunner tenants => tenants.DescribeWholePlan(),
             _ => runner.DescribePlan()
         };
-    }
-
-    /// <summary>
-    /// Where the scripts of a stream go: the application's in <c>Migrations/</c> of the content root; a module's in the
-    /// <c>Migrations/</c> folder under its namespace when its scripts are embedded from the application's own project,
-    /// where the namespace below the application's name is the folder.
-    /// </summary>
-    private static string MigrationsDirectoryOf(CommandContext context, IServiceProvider provider, string? streamName) {
-        if (streamName is null)
-            return context.DefaultMigrationsDirectory;
-
-        var streams = provider.GetServices<MigrationStream>()
-            .Concat(provider.GetService<MigrationRunnerFactory>()?.Options.Streams ?? []);
-        var application = context.Environment.ApplicationName;
-        var scopes = streams.Where(s => s.Name == streamName).SelectMany(s => s.Scopes).ToList();
-        foreach (var scope in scopes) {
-            if (!string.Equals(scope.Assembly.GetName().Name, application, StringComparison.Ordinal))
-                continue;
-
-            var ns = scope.Namespace ?? application;
-            string? folder = ns == application ? ""
-                : ns.StartsWith(application + ".", StringComparison.Ordinal) ? ns[(application.Length + 1)..]
-                : null;
-            if (folder is not null)
-                return Path.Combine(context.Environment.ContentRootPath, folder.Replace('.', Path.DirectorySeparatorChar),
-                    "Migrations");
-        }
-
-        throw new CommandException(
-            $"The scripts of stream '{streamName}' are embedded from "
-            + (scopes.Count == 0 ? "no assembly" : string.Join(", ", scopes.Select(s => s.Assembly.GetName().Name).Distinct()))
-            + $", not under the namespace of this project ({application}); pass --output with the Migrations folder of "
-            + "the project that embeds them.",
-            UsageError);
     }
 
     private static async Task<int> BaselineAsync(CommandContext context, CancellationToken cancellationToken) {

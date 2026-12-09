@@ -24,6 +24,25 @@ FR-022 to FR-024 (ADR-0188) were built on 2026-12-09: `migration add --from-dbco
 (`AddEntityFrameworkCreateScripts()` without the composition entry); `db baseline` over `BaselineAsync`. The Billing
 sample's schema moved from a hosted `EnsureCreated` to the script the command wrote.
 
+FR-025 was built on 2026-12-10, after a trial move wrote the create script into the host's `Migrations/` while the
+application's stream read its scripts from another assembly: `Commands/ElarionCommands.ScriptFolders.cs` finds the
+folder of the stream's scripts. How, decided while building and revisable:
+
+- The plan knows each script source's assembly and resource-name prefix (`AddScripts` for the application's stream, a
+  module's scopes for its stream), not a folder. The folder is the prefix below the project's root namespace, in the
+  project that builds the assembly: the content root for the host's own assembly; for another, the one `*.csproj` of
+  the assembly's name (or declaring it in `<AssemblyName>`) under the root of the source tree, the nearest folder up
+  with `.git`, else the highest with a solution file, at most eight levels up and eight down, skipping build output.
+  `<RootNamespace>` is read from the project file when it is a literal.
+- Rejected: an assembly attribute with the project directory, written at build (`AssemblyMetadata` from
+  `$(MSBuildProjectDirectory)`): it puts a machine's path into every binary, breaks deterministic builds, and needs a
+  build target in every project that embeds scripts. Rejected too: searching the tree for the stream's existing script
+  files by name, which finds nothing for a stream's first script, the case the command is for.
+- The written file is checked the other way: its resource name, computed as MSBuild names an embedded file, must start
+  with a prefix of the stream's sources in the same assembly; otherwise a warning names the resource name, the sources
+  and the folder to move it to. A default folder that cannot be found is exit code 2 with `--output` named, never a
+  guess.
+
 ## What changes where
 
 | Project | Change |
@@ -111,7 +130,7 @@ generated property is mapped like a declared one.
 | Know when the snapshot is old | `AStaleSnapshot_WarnsOnce_AndSwitchesTheDriftCheckOff`, `AScriptChangedSinceTheSnapshot_MakesItStale_AndOtherSqlFilesDoNot`, `AScriptWithOnlyAnotherLineEnding_IsNotStale`, `AnUnreadableSnapshot_Warns_AndSwitchesTheDriftCheckOff` |
 | Generate a record from the schema | `ARecordFromTheSchema_GetsAPropertyForEveryColumnItDoesNotDeclare`, `…_WithoutASnapshot_Warns_AndKeepsTheBuildGoing`, `…_WithATableTheCurrentSnapshotLacks_OrAColumnItCannotMap_IsAnError`, `…_DeclaresAJsonColumnItself`, `…_OnSqlite_TakesTheRowIdAsAGeneratedKey`, `…_RefusesAPropertyNameThatCollides` |
 | Migrate, reset, dump and add a migration | `Reset_RebuildsTheDatabaseInDevelopment_AndRefusesElsewhere`, `Dump_WritesTheBaselineScriptOfOneStream`, `SqliteSchemaCommandTests.Dump_IsAScriptThatBuildsTheStreamsTables`, `MigrationAdd_WritesAnEmptyVersionedScript`, `UnknownCommand_ExitsWithTheUsageCode_AndOtherArgumentsAreNotCommands` |
-| Move off EnsureCreated | `MigrationAddFromDbContextTests` (the script, written once, the refused `V` and the `B` on a stream with steps, a module's folder, the usage errors); `PostgreSqlSchemaCommandTests.MigrationAddFromDbContext_MigratesAFreshDatabaseToTheSchemaEnsureCreatedMakes_AndBaselineAdoptsOne` (the schema compared with `SchemaDrift.Compare` both ways and `pg_indexes`, then `db baseline` on the database `EnsureCreated` made) |
+| Move off EnsureCreated | `MigrationAddFromDbContextTests` (the script, written once, the refused `V` and the `B` on a stream with steps, a module's folder, the usage errors; FR-025: the folder of the prefix, another assembly's project, exit code 2 when it is not found, the warnings for an unread `--output` and for no script source); `PostgreSqlSchemaCommandTests.MigrationAddFromDbContext_MigratesAFreshDatabaseToTheSchemaEnsureCreatedMakes_AndBaselineAdoptsOne` (the schema compared with `SchemaDrift.Compare` both ways and `pg_indexes`, then `db baseline` on the database `EnsureCreated` made) |
 | Check a live database in a test | `samples/EdgeTelemetry`: `TelemetryApiTests` compares the database the host migrated with the committed snapshot through `SchemaDrift.CheckAsync` |
 
 The PostgreSQL command tests run `pg_dump` inside the test container (`--tool "docker exec … pg_dump"`), so the

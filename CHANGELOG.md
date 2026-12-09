@@ -1289,6 +1289,14 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`migration add --from-dbcontext` writes where the stream reads its scripts** (`Elarion.Migrations`, spec 0023,
+  FR-025). It wrote the application's stream's script to `Migrations/` of the host, although the stream read its
+  scripts from another assembly through `AddScripts`, which never picked the file up. Without `--output` it now writes
+  into the folder the stream's `AddScripts` prefix names in the project of that assembly (found as the one project file
+  of its name in the source tree), exits with 2 and asks for `--output` when it cannot find that project, prints the
+  full path it wrote, and warns when the stream will not read the file (an `--output` no prefix covers, or no
+  `AddScripts` at all). See
+  [migration add](https://elarion.wimmesberger.dev/docs/reference/commands#from-an-ef-core-context).
 - **A `required` member no longer makes a request's initialized members required** (`Elarion.Schema`): in a request
   with a `required` member, or a positional record, the schema listed every non-nullable member with an initializer
   (`int Take { get; init; } = 50`) in `required`, although the server accepts it missing, so the generated client made
