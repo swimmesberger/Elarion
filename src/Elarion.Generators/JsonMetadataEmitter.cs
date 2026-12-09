@@ -24,6 +24,8 @@ internal static class JsonMetadataEmitter {
 
     private const string SharedJsonContextFqn = "global::Elarion.Abstractions.Serialization.SharedJsonContext";
 
+    private const string MemberInitializers = "global::Elarion.Abstractions.Serialization.IJsonMemberInitializers";
+
     /// <summary>The metadata a module's registration contributes.</summary>
     /// <param name="ModuleName">The module's name.</param>
     /// <param name="Namespace">The namespace of the module type (or of a module part's generated type).</param>
@@ -211,7 +213,8 @@ internal static class JsonMetadataEmitter {
             sb.AppendLine("/// module that reaches one of them leaves it out of its own metadata and contributes <see cref=\"Default\"/>.</summary>");
         }
         sb.Append("public sealed class ").Append(className).Append(" : ").Append(Serialization)
-            .Append("JsonSerializerContext, ").Append(Metadata).AppendLine("IJsonTypeInfoResolver");
+            .Append("JsonSerializerContext, ").Append(Metadata).Append("IJsonTypeInfoResolver, ")
+            .AppendLine(MemberInitializers);
         sb.AppendLine("{");
         sb.AppendLine("    private const global::System.Reflection.BindingFlags InstanceMemberBindingFlags =");
         sb.AppendLine("        global::System.Reflection.BindingFlags.Instance |");
@@ -243,6 +246,7 @@ internal static class JsonMetadataEmitter {
 
         sb.AppendLine("        return null;");
         sb.AppendLine("    }");
+        EmitMemberInitializers(sb, types);
         EmitHelpers(sb);
 
         var accessors = new StringBuilder();
@@ -252,6 +256,33 @@ internal static class JsonMetadataEmitter {
         sb.Append(accessors);
         sb.AppendLine("}");
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// The members declared with an initializer that states a value, per described type: the schema export reads them
+    /// from the type's originating resolver, so such a request member is optional even when its initializer equals the
+    /// CLR default (ADR-0184). Declarations that are not in source are left out; the export probes those.
+    /// </summary>
+    private static void EmitMemberInitializers(StringBuilder sb, List<(string Name, TypeShape Shape)> types) {
+        sb.AppendLine();
+        sb.Append("    bool ").Append(MemberInitializers)
+            .AppendLine(".HasInitializer(global::System.Type type, string property)");
+        sb.AppendLine("    {");
+        foreach (var (name, shape) in types) {
+            if (shape is not { Kind: ShapeKind.Object, Object: { } data }) continue;
+
+            var initialized = data.Properties
+                .Where(static p => RequestMemberDefaults.HasInitializer(p.Property) == true)
+                .Select(static p => "\"" + p.Name + "\"")
+                .ToList();
+            if (initialized.Count == 0) continue;
+
+            sb.Append("        if (type == typeof(").Append(name).AppendLine("))");
+            sb.Append("            return property is ").Append(string.Join(" or ", initialized)).AppendLine(";");
+        }
+
+        sb.AppendLine("        return false;");
+        sb.AppendLine("    }");
     }
 
     private static void EmitHelpers(StringBuilder sb) {

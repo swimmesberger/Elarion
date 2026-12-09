@@ -57,6 +57,14 @@ There is no exporter flag or CLI switch to restore the old behaviour.
 > without a default, a `required` or `[JsonRequired]` member): they must be sent, `null` allowed, and the schema lists
 > them as required. Opt-in; the rule above stays the default.
 
+> **Amendment (2026-12-09, [ADR-0184](0184-a-request-members-initializer-is-read-from-source.md)):** a declared
+> initializer that states a value is a default, also one equal to the CLR default (`= false`, `= Kind.First`): Elarion's
+> generated JSON metadata lists the members declared with one, and the export reads that before it probes an instance.
+> A `required` or `[JsonRequired]` member stays required even with an initializer. The probe builds a type without a
+> parameterless creator (a positional record, a type with `required` members) through its constructor. `ELRPC023` warns
+> about a settable value-type request member without an initializer, which the schema lists as required while the
+> serializer binds its default. The rejected alternative "Reading defaults from the generator" below is reversed.
+
 ## Consequences
 
 - Generated TypeScript types and Zod schemas match what the server writes and reads: response members are present

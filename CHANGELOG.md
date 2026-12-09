@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A request member the schema requires but the server does not is a build warning** (`Elarion`, ADR-0184). A settable,
+  non-nullable value-type member of a handler's request (`bool StartRaising { get; set; }`) without an initializer,
+  `required`, `[JsonRequired]` or `[Required]` is required in `rpc-schema.json`, while the serializer binds its default
+  when a caller leaves it out. It is now `ELRPC023` (warning) for handlers on the operation wire or MCP; a constructor
+  parameter is not reported. Give the member an initializer or make it nullable to make it optional, or mark it
+  `required` so a call without it is refused. See
+  [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elrpc--operation-generation).
 - **A route parameter the request does not receive is a build warning** (`Elarion`). A `POST`/`PUT`/`PATCH`
   `[HttpEndpoint("pages/{slug}")]` binds its request from the JSON body only, so the `{slug}` a client sent was dropped
   without a word, as was a `GET`/`DELETE` token that no member is named like. It is now `ELHTTP008` (warning), with
@@ -749,6 +756,15 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A request member's initializer is a default, also when it equals the CLR default** (`Elarion`, `Elarion.Schema`,
+  ADR-0184). `bool StartRaising { get; set; } = false` and `Condition Condition { get; set; } = Condition.Strong` (the
+  enum's first member) were exported as required, because an initializer equal to the CLR default is invisible on a
+  constructed instance. Elarion's generated JSON metadata now lists the members declared with an initializer
+  (`IJsonMemberInitializers`), and the schema export reads it first, so such members are optional to send and generated
+  clients may leave them out. `= null`, `= default` and `= default(T)` state no value and keep the member required. A
+  request described by a hand-written `JsonSerializerContext` keeps the instance probe and its limit. Regenerate
+  `rpc-schema.json` and the client. See
+  [Requiredness](https://elarion.wimmesberger.dev/docs/capabilities/transports/schema-generation#requiredness).
 - **`InsertManyAsync` sends one statement per chunk of rows** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0179). On
   PostgreSQL, a record generated under the Npgsql provider and without an array column is inserted with
   `INSERT … SELECT * FROM unnest(…)`, one array parameter per column, 5,000 rows per statement. A record with an array

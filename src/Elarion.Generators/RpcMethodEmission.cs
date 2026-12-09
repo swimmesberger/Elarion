@@ -437,8 +437,12 @@ internal static class RpcMethodEmission {
         var parameters = CollectParameterDescriptions(requestType, descriptionType);
         var isIdempotent = HasIdempotentAttribute(type);
         var errors = ErrorContractDiscovery.Collect(type, requestType, compilation, isIdempotent, report, responseInner);
-        if (report is not null)
+        if (report is not null) {
             ErrorContractDiscovery.VerifyResponseContract(type, responseInner, report);
+            // The schema describes the request only where a client reads it: the operation wire and MCP.
+            if (onRpc || onMcp)
+                RequestMemberDefaults.VerifyRequestContract(type, requestType, report);
+        }
 
         model = new Model(
             operationName,

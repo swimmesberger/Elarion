@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Validation;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -885,9 +886,16 @@ public static class OperationSchemaExporter {
         if (property.AssociatedParameter is { } parameter)
             return parameter is { HasDefaultValue: true, IsMemberInitializer: false };
 
-        // An initializer is only observable on an instance: construct one once per type and compare the member
-        // with the CLR default. An initializer that equals the CLR default (= 0, = false) is indistinguishable
-        // from none — declare the member nullable or give it a non-default value.
+        // Elarion's generated metadata knows the declaration (ADR-0184): an initializer is a default, also one equal to
+        // the CLR default (= false, = Kind.First).
+        if (typeInfo.OriginatingResolver is IJsonMemberInitializers initializers
+            && property.AttributeProvider is MemberInfo member
+            && initializers.HasInitializer(typeInfo.Type, member.Name))
+            return true;
+
+        // Otherwise an initializer is only observable on an instance: construct one once per type and compare the
+        // member with the CLR default. An initializer that equals the CLR default (= 0, = false) is indistinguishable
+        // from none there — declare the member nullable or give it a non-default value.
         if (property.Get is null) return false;
 
         if (!probed) {

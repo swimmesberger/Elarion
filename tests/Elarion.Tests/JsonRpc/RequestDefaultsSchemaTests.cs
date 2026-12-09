@@ -44,8 +44,22 @@ public sealed partial class RequestDefaultsSchemaTests {
         public int BareInit { get; init; }
     }
 
+    public enum Condition {
+        Strong,
+        Weak
+    }
+
+    public sealed class RaiseRequest {
+        public required Guid Id { get; init; }
+        public bool StartRaising { get; set; } = false;
+        public Condition Condition { get; set; } = Condition.Strong;
+        public int Plain { get; set; }
+        public int Cleared { get; set; } = default;
+    }
+
     public sealed record Answer(int Count);
 
+    [JsonSerializable(typeof(RaiseRequest))]
     [JsonSerializable(typeof(StarterQuery))]
     [JsonSerializable(typeof(PageRequest))]
     [JsonSerializable(typeof(SettableRequest))]
@@ -87,7 +101,22 @@ public sealed partial class RequestDefaultsSchemaTests {
                 public int BareInit { get; init; }
             }
 
+            public enum Condition { Strong, Weak }
+
+            public sealed class RaiseRequest {
+                public required Guid Id { get; init; }
+                public bool StartRaising { get; set; } = false;
+                public Condition Condition { get; set; } = Condition.Strong;
+                public int Plain { get; set; }
+                public int Cleared { get; set; } = default;
+            }
+
             public sealed record Answer(int Count);
+
+            [Handler("raises.start")]
+            public sealed class StartRaise : IHandler<RaiseRequest, Result<Answer>> {
+                public ValueTask<Result<Answer>> HandleAsync(RaiseRequest request, CancellationToken ct) => default;
+            }
 
             [Handler("starters.list")]
             public sealed class ListStarters : IHandler<StarterQuery, Result<Answer>> {
@@ -106,6 +135,7 @@ public sealed partial class RequestDefaultsSchemaTests {
 
             public static class Export {
                 public static HandlerDispatcher Dispatcher() => new HandlerDispatcher()
+                    .MapDelegate<RaiseRequest, Answer>("raises.start", static (_, _, _) => default, HandlerTransports.Rpc)
                     .MapDelegate<StarterQuery, Answer>("starters.list", static (_, _, _) => default, HandlerTransports.Rpc)
                     .MapDelegate<PageRequest, Answer>("pages.get", static (_, _, _) => default, HandlerTransports.Rpc)
                     .MapDelegate<SettableRequest, Answer>("settable.save", static (_, _, _) => default, HandlerTransports.Rpc)
@@ -148,6 +178,20 @@ public sealed partial class RequestDefaultsSchemaTests {
         Required(metadata, "settable.save").Should().Equal("bare", "bareInit");
     }
 
+    [Fact]
+    public void AnInitializerInSource_IsADefault_EvenWhenItEqualsTheClrDefault() {
+        // Elarion's generated metadata reads the declaration: = false and = Condition.Strong are defaults; = default states
+        // no value, and a member without an initializer stays required (ELRPC023 warns about both).
+        Required(Metadata.Generated, "raises.start").Should().Equal("id", "plain", "cleared");
+    }
+
+    [Theory]
+    [InlineData(Metadata.Context)]
+    [InlineData(Metadata.Reflection)]
+    public void WithoutGeneratedMetadata_AnInitializerEqualToTheClrDefault_IsIndistinguishableFromNone(Metadata metadata) {
+        Required(metadata, "raises.start").Should().Equal("id", "startRaising", "condition", "plain", "cleared");
+    }
+
     [Theory]
     [InlineData(Metadata.Generated)]
     [InlineData(Metadata.Context)]
@@ -161,6 +205,12 @@ public sealed partial class RequestDefaultsSchemaTests {
         request.GetProperty("Take")!.GetValue(read).Should().Be(50);
         var missing = () => JsonSerializer.Deserialize("""{"take":5}""", options.GetTypeInfo(request));
         missing.Should().Throw<JsonException>().Which.Message.Should().Contain("starterId");
+
+        var raise = dispatcher.RoutesFor(HandlerTransports.Rpc).Single(route => route.Name == "raises.start").RequestType;
+        var started = JsonSerializer.Deserialize(
+            """{"id":"0199a1c4-0000-7000-8000-000000000001"}""", options.GetTypeInfo(raise))!;
+        raise.GetProperty("StartRaising")!.GetValue(started).Should().Be(false);
+        raise.GetProperty("Condition")!.GetValue(started)!.ToString().Should().Be("Strong");
     }
 
     private static string[] Required(Metadata metadata, string method) {
@@ -188,6 +238,7 @@ public sealed partial class RequestDefaultsSchemaTests {
             else o.TypeInfoResolvers.Add(DefaultsJsonContext.Default);
         });
         return (new HandlerDispatcher()
+            .MapDelegate<RaiseRequest, Answer>("raises.start", static (_, _, _) => default, HandlerTransports.Rpc)
             .MapDelegate<StarterQuery, Answer>("starters.list", static (_, _, _) => default, HandlerTransports.Rpc)
             .MapDelegate<PageRequest, Answer>("pages.get", static (_, _, _) => default, HandlerTransports.Rpc)
             .MapDelegate<SettableRequest, Answer>("settable.save", static (_, _, _) => default, HandlerTransports.Rpc)

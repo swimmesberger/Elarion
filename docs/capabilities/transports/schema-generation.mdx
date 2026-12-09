@@ -126,13 +126,26 @@ JSON configuration, so names and enum spellings match calls. The generated clien
 One rule, in both directions ([ADR-0082](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0082-requiredness-comes-from-nullability-in-both-directions.md)):
 a **non-nullable** property is `required` on the wire, a **nullable** property is optional. The C# `required`
 modifier and `[JsonRequired]` do not make a nullable member required. For **request** types a non-nullable property with a
-default is also optional to send: a constructor parameter default (`int Size = 10`) or an initializer that yields a
-non-default value (`List<string> Tags { get; init; } = []`), also in a positional record or a type with `required`
-members, which the export builds through its constructor with each parameter's default. An initializer equal to the
-CLR default (`= 0`, `= false`) is indistinguishable from none, so give such a member a constructor default or make it
-nullable. A non-nullable `required` or `[JsonRequired]` member stays required even with an initializer: the
+default is also optional to send: a constructor parameter default (`int Size = 10`) or a declared initializer
+(`int Take { get; init; } = 50`, `List<string> Tags { get; init; } = []`), also in a positional record or a type with
+`required` members. A non-nullable `required` or `[JsonRequired]` member stays required even with an initializer: the
 serializer refuses a call without it. A member reached a second time in one request or result (a type nested twice, or
 a recursive type) is exported as a `$ref` to its first schema and is exactly as optional there.
+
+An initializer counts when it states a value, also one equal to the CLR default: `bool StartRaising { get; set; } =
+false` and `Condition Condition { get; set; } = Condition.Strong` (the first member) are optional to send. Elarion's
+generated JSON metadata reads them from the declaration
+([ADR-0184](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0184-a-request-members-initializer-is-read-from-source.md)).
+`= null`, `= default` and `= default(T)`, with or without `!`, state no value, so `string Name { get; set; } = null!`
+stays required. A request described by a hand-written `JsonSerializerContext` or the reflection resolver is instead
+probed on one constructed instance, where an initializer equal to the CLR default is indistinguishable from none: give
+such a member a constructor default or make it nullable.
+
+A settable, non-nullable value-type member without an initializer (`bool StartRaising { get; set; }`) is required in
+the schema, but the serializer binds `false` when a caller leaves it out. The build warns about it with
+[`ELRPC023`](/docs/reference/diagnostics#elrpc--operation-generation): give it an initializer or make it nullable to
+make it optional, or mark it `required` so a call without it is refused. A constructor parameter is not reported, since
+the serializer requires it itself unless it has a default.
 
 For **response**, event and error-payload types, every non-nullable member is always written, so it is required.
 Result and event types must therefore not opt members out with `[JsonIgnore(Condition = WhenWritingDefault)]` (or

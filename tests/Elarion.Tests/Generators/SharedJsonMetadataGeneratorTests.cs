@@ -381,7 +381,8 @@ public sealed partial class SharedJsonMetadataGeneratorTests {
     internal static IReadOnlyList<string> DescribedTypes(string generated) =>
         TypeCheck().Matches(generated).Select(match => match.Groups[1].Value).ToList();
 
-    [GeneratedRegex(@"if \(type == typeof\((.+)\)\)")]
+    // A type check that returns the type's metadata, not one of the member-initializer lookup.
+    [GeneratedRegex(@"if \(type == typeof\((.+)\)\)\s+return Create_")]
     private static partial Regex TypeCheck();
 
     internal static string Generated(GeneratorDriverRunResult result, string marker) =>
