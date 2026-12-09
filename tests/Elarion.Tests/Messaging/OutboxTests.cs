@@ -736,7 +736,7 @@ public sealed class OutboxServiceCollectionExtensionsTests {
     }
 
     [Fact]
-    public void AddElarionOutbox_RegistersItsMigrationStreamAndTableStep_Once() {
+    public void AddElarionOutbox_RegistersItsMigrationStreamAndSteps_Once() {
         var services = new ServiceCollection();
 
         services.AddElarionOutbox();
@@ -747,9 +747,9 @@ public sealed class OutboxServiceCollectionExtensionsTests {
         stream.Name.Should().Be("Elarion.Outbox");
         stream.Schema.Should().BeNull();
         stream.HistoryTableName.Should().Be("elarion_outbox_schema_history");
-        provider.GetServices<ICodeMigration>().Should().ContainSingle()
-            .Which.Should().BeOfType<OutboxTableMigration>()
-            .Which.Version.Should().Be("1");
+        // The table, then the tenant of a message (ADR-0190).
+        provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
+            (typeof(OutboxTableMigration), "1"), (typeof(OutboxTenantMigration), "2"));
         stream.Scopes.Should().ContainSingle()
             .Which.Should().Be(new MigrationStreamScope(typeof(OutboxTableMigration).Assembly, typeof(OutboxTableMigration).Namespace));
     }

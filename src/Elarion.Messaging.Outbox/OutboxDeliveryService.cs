@@ -175,6 +175,10 @@ internal sealed class OutboxDeliveryService : BackgroundService {
         try {
             OutboxDispatchOutcome outcome;
             await using (var consumerScope = scopes.CreateAsyncScope()) {
+                // The consumers run in the tenant the event was published in (ADR-0190).
+                using var tenant = message.TenantId is { } tenantId
+                    ? consumerScope.ServiceProvider.GetService<ITenantContext>()?.Scope(tenantId)
+                    : null;
                 outcome = await _dispatcher.DispatchAsync(consumerScope.ServiceProvider, message, ct)
                     .ConfigureAwait(false);
             }

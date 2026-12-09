@@ -61,3 +61,23 @@ internal sealed class OutboxTableMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 2 of the outbox stream: the tenant an event was published in, so its consumers run in that tenant's scope
+/// (ADR-0190). Rows written before it name none and are delivered as before.
+/// </summary>
+internal sealed class OutboxTenantMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Record the tenant of an outbox message";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion outbox");
+        return context.ExecuteSqlAsync(
+            "ALTER TABLE elarion_outbox_messages ADD COLUMN IF NOT EXISTS tenant_id text", cancellationToken);
+    }
+}

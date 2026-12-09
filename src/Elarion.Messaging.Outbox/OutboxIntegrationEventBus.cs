@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 
 namespace Elarion.Messaging.Outbox;
@@ -44,6 +45,10 @@ internal sealed class OutboxIntegrationEventBus(
                             $"Integration event '{typeof(TEvent)}' has no full name and cannot be persisted.");
         var correlationId = Guid.CreateVersion7();
         var traceParent = Activity.Current?.Id;
+        // The consumers run in the publisher's tenant; an event of the system scope or of no tenant names none (ADR-0190).
+        var tenantId = serviceProvider.GetService(typeof(ITenantContext)) is ITenantContext { IsSystemScope: false } tenant
+            ? tenant.TenantId
+            : null;
 
         // Most events have no role-routed consumers. The catalog records that once at startup so this path remains
         // one envelope, one append and O(1) with respect to consumer count.
@@ -56,7 +61,8 @@ internal sealed class OutboxIntegrationEventBus(
                         EventType = eventType,
                         Payload = payload,
                         CorrelationId = correlationId,
-                        TraceParent = traceParent
+                        TraceParent = traceParent,
+                        TenantId = tenantId
                     },
                     ct)
                 .ConfigureAwait(false);
@@ -102,7 +108,8 @@ internal sealed class OutboxIntegrationEventBus(
                         CorrelationId = correlationId,
                         TraceParent = traceParent,
                         ConsumerIdsJson = OutboxConsumerIds.Serialize(group.ConsumerIds),
-                        TargetRole = group.TargetRole
+                        TargetRole = group.TargetRole,
+                        TenantId = tenantId
                     },
                     ct)
                 .ConfigureAwait(false);

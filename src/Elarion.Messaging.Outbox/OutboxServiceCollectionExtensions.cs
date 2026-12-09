@@ -65,6 +65,7 @@ public static class OutboxServiceCollectionExtensions {
         // The table is a step of the host's migration plan, in a stream of the outbox's own.
         StoreDatabase.AddStream(services, OutboxMigrations.Stream);
         services.AddCodeMigration<OutboxTableMigration>();
+        services.AddCodeMigration<OutboxTenantMigration>();
 
         // Publisher-only nodes may opt out of claiming while retaining publish-time target metadata.
         if (options.RunDeliveryWorker) services.AddHostedService<OutboxDeliveryService>();

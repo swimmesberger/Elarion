@@ -71,4 +71,10 @@ internal sealed partial record OutboxMessage {
 
     /// <summary>The latest delivery error, retained for diagnostics.</summary>
     public string? Error { get; init; }
+
+    /// <summary>
+    /// The tenant the event was published in, or <see langword="null"/> outside a tenant or in the system scope: the
+    /// consumers run in that tenant's scope (ADR-0190).
+    /// </summary>
+    public string? TenantId { get; init; }
 }
