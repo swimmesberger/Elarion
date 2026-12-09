@@ -6,7 +6,8 @@ status: stable
 ---
 # ADR-0180: Shared JSON metadata is described once
 
-- Status: Accepted (implemented 2026-12-09)
+- Status: Accepted (implemented 2026-12-09; the rule for the roots amended by
+  [ADR-0187](0187-shared-json-roots-are-what-the-modules-reach.md))
 - Date: 2026-12-09
 - Amends: [ADR-0149](0149-json-metadata-is-found-and-checked-per-module.md) (stage two: the closure of a module's
   roots)

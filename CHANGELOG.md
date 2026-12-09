@@ -765,6 +765,15 @@ minor releases may include breaking changes.
   request described by a hand-written `JsonSerializerContext` keeps the instance probe and its limit. Regenerate
   `rpc-schema.json` and the client. See
   [Requiredness](https://elarion.wimmesberger.dev/docs/capabilities/transports/schema-generation#requiredness).
+- **Shared JSON metadata describes what is shared, not every public type** (`Elarion`, ADR-0187). In an assembly
+  marked `[assembly: SharedJsonMetadata]` that also declares modules, `ElarionSharedJsonMetadata` now describes the
+  types under no module that those modules' contracts reach, public or internal, computed in the same build; before, it
+  described every public type under no module, EF Core entities, `IEntityTypeConfiguration<T>` classes and services
+  included, so marking an application assembly grew its generated code. A library without modules keeps the rule for
+  public types, but a type that holds no public property (and declares no derived types), a generated type, and a type
+  that implements a `Microsoft` interface (`IEntityTypeConfiguration<T>`, `IHostedService`) are no longer roots. A
+  module that reached such a type describes it itself, as it did without the attribute. See
+  [Shared-kernel types](https://elarion.wimmesberger.dev/docs/capabilities/serialization#shared-kernel-types).
 - **`InsertManyAsync` sends one statement per chunk of rows** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0179). On
   PostgreSQL, a record generated under the Npgsql provider and without an array column is inserted with
   `INSERT … SELECT * FROM unnest(…)`, one array parameter per column, 5,000 rows per statement. A record with an array

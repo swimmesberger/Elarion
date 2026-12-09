@@ -20,12 +20,17 @@ in ADR-0180.
   an enum naming `JsonStringEnumConverter<T>` was refused as a dictionary key (`ELRPC016`), shared or not; the planner
   now accepts System.Text.Json's enum converters there.
 
+- FR-012 and FR-013 (ADR-0187): built and tested by
+  `SharedJsonMetadataGeneratorTests.ASingleAssemblyWithModules_SharesTheTypesItsModulesReach_AndDescribesEachOnce` and
+  `ALibraryWithoutModules_LeavesOutTypesThatCannotBeContracts`; the Notebook sample's generated metadata is unchanged.
+
 ## Changes
 
 | Project | Change |
 |---|---|
 | `src/Elarion.Abstractions` | `Serialization/SharedJsonMetadataAttribute` (assembly, no parameters) and `Serialization/SharedJsonContextAttribute(Type context, params Type[] types)` (assembly, multiple) |
 | `src/Elarion.Generators` | `JsonMetadataPlanner`: `Describe(root, closure, shared)` stops at a type a shared context covers and collects the context; `SharedRoots`, `CoverOwnShared`, `AnnouncedTypes`, `SharedContextOf` (reads `[assembly: SharedJsonContext]` of the assemblies a type mentions, once per assembly per planner) and `IsUsableSharedContext` |
+| `src/Elarion.Generators` (ADR-0187) | `JsonMetadataPlanner.ReachedSharedRoots` walks the module roots of an assembly with modules; `SharedRoots` keeps the library rule through `CanBeAContract`; `JsonMetadataEmitter.CoverShared` picks one by whether the assembly declares a module, for the generator and `ELRPC016` alike |
 | `src/Elarion.Generators` | `JsonMetadataEmitter.Build` returns a `Plan`: the module outputs (class source or none, and the shared contexts used) and the shared output; `CoverShared` computes the assembly's shared closure first, for the generator and the analyzer alike; the shared class carries the announcement |
 | `src/Elarion.Generators` | `ModuleDefaultServicesGenerator`: the metadata node combines the root namespace; the filler contributes each shared context guarded by `Contains` |
 | `src/Elarion.Generators` | `JsonContextCoverageAnalyzer` (`ELRPC016`) covers the own shared closure and describes roots with the shared coverage; `SharedJsonContextAnalyzer` (`ELRPC030`, compilation end) |

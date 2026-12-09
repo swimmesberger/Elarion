@@ -30,6 +30,16 @@ the shared metadata instead, so a type is described once however many modules re
 - Given the same assembly without the attribute, when it builds, then it holds no shared metadata.
 - Given a public type of it the generator cannot describe, an internal type, a generic type, a static class, an
   attribute or an exception, when it builds, then the shared metadata does not describe it as a root.
+- Given such an assembly without modules that also holds an `IEntityTypeConfiguration<T>` class, a `DbContext`
+  subclass, a service without properties, a record without properties and a `[GeneratedCode]` type, when it builds, then
+  none of them is a root, and an enum, a record with properties and a polymorphic base without properties are.
+
+### An assembly with modules shares what they reach (P1)
+
+- Given one assembly marked `[assembly: SharedJsonMetadata]` with two modules, shared types under no module both reach,
+  and an entity, its configuration, a context, a service and a record under no module no contract reaches, when it
+  builds, then the shared metadata describes the reached types and what they reach, and nothing else, and no shared type
+  is described in more than one generated class of the assembly.
 
 ### A module leaves the shared types out (P1)
 
@@ -61,9 +71,8 @@ the shared metadata instead, so a type is described once however many modules re
 ## Requirements
 
 - **FR-001**: An assembly marked `[assembly: SharedJsonMetadata]` MUST get one generated `ElarionSharedJsonMetadata` in
-  its root namespace, a public `JsonSerializerContext` with a public static `Default`, describing every public,
-  non-generic class, record or enum of the assembly under no module that derives from no framework type and whose
-  closure the generator describes, with every type of those closures.
+  its root namespace, a public `JsonSerializerContext` with a public static `Default`, describing its shared roots
+  (FR-012, FR-013) whose closure the generator describes, with every type of those closures.
 - **FR-002**: The shared metadata MUST be announced with `[assembly: SharedJsonContext]` listing the types of its closure
   that are declared in the assembly or are arrays, collections or nullables of them, and no other type.
 - **FR-003**: A module MUST leave a type a usable shared context covers out of its generated metadata, and MUST NOT
@@ -83,6 +92,14 @@ the shared metadata instead, so a type is described once however many modules re
 - **FR-010**: Reading and writing a module's contract through the canonical options MUST give the same JSON with the
   shared types left out as with them described by the module, for every shape the generator describes.
 - **FR-011**: The shared metadata MUST work in an application published with NativeAOT and trimming.
+- **FR-012**: In an assembly that declares a module, the shared roots MUST be the types the modules' roots reach that the
+  assembly declares under no module and whose definition is not generic, computed in that compilation, and no other
+  type (ADR-0187).
+- **FR-013**: In an assembly that declares no module, the shared roots MUST be its public, non-generic, non-static
+  enums, and its public, non-generic, non-static classes and records under no module that are not generated (only in
+  generated files, or marked `[GeneratedCode]` or `[CompilerGenerated]`), derive from no `System` or `Microsoft` type but
+  `object`, implement no `Microsoft` interface, and hold a public instance property or declare `[JsonDerivedType]`
+  (ADR-0187).
 
 ## Success criteria
 
@@ -94,8 +111,8 @@ the shared metadata instead, so a type is described once however many modules re
 
 ## Out of scope
 
-- Finding the types modules actually reach from the shared assembly, which is compiled before them.
-- Marking single types as shared; the assembly is the unit.
+- Finding the types modules of a referencing assembly reach from the shared assembly, which is compiled before them.
+- Marking single types as shared; the assembly is the unit (ADR-0187 rejects a per-type marker again).
 - Sharing between module assemblies through a `[assembly: ModuleContracts]` assembly, which runs no generator.
 - Counting the types a hand-written shared context reaches without listing them.
 
@@ -104,3 +121,6 @@ the shared metadata instead, so a type is described once however many modules re
 - [ADR-0180](../docs/decisions/0180-shared-json-metadata-is-described-once.md): the opt-in, the rule for the roots, the
   announcement and the rejected alternatives; it amends
   [ADR-0149](../docs/decisions/0149-json-metadata-is-found-and-checked-per-module.md).
+- [ADR-0187](../docs/decisions/0187-shared-json-roots-are-what-the-modules-reach.md): the roots of an assembly with
+  modules are what its modules reach, and those of a library are narrowed to types that can be contracts; it amends
+  ADR-0180.

@@ -126,24 +126,40 @@ internal static class JsonMetadataEmitter {
     /// <summary>
     /// The closure of the assembly's shared roots, which <paramref name="planner"/> then counts as covered by
     /// <paramref name="contextFqn"/>; <see langword="null"/> when the assembly asks for no shared metadata or has none
-    /// to describe. One rule for the generator and for <c>ELRPC016</c>.
+    /// to describe. One rule for the generator and for <c>ELRPC016</c>. An assembly with modules shares the types its
+    /// modules reach (<see cref="JsonMetadataPlanner.ReachedSharedRoots"/>); one without shares every type under no
+    /// module that can be a contract (<see cref="JsonMetadataPlanner.SharedRoots"/>, ADR-0187).
     /// </summary>
     public static HashSet<ITypeSymbol>? CoverShared(
         Compilation compilation,
         JsonMetadataPlanner planner,
         IReadOnlyList<ModuleScanner.Module> modules,
         string contextFqn) {
-        if (compilation.GetTypeByMetadataName(JsonMetadataPlanner.SharedJsonContextAttribute) is null)
+        if (compilation.GetTypeByMetadataName(JsonMetadataPlanner.SharedJsonContextAttribute) is null
+            || !JsonMetadataPlanner.AsksForSharedMetadata(compilation.Assembly))
             return null;
 
+        var roots = modules.Count == 0
+            ? planner.SharedRoots(type => IsUnderAModule(type, modules))
+            : planner.ReachedSharedRoots(ModuleRoots(compilation, planner, modules), type => IsUnderAModule(type, modules));
         var closure = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var root in planner.SharedRoots(type => IsUnderAModule(type, modules)))
+        foreach (var root in roots.ToList())
             planner.Describe(root, closure);
         if (closure.Count == 0)
             return null;
 
         planner.CoverOwnShared(closure, contextFqn);
         return closure;
+    }
+
+    // The roots of the assembly's modules, as Build and ELRPC016 walk them. A generated type is skipped: the analyzer sees
+    // generator output, the generator does not, and both must find the same shared roots.
+    private static IEnumerable<ITypeSymbol> ModuleRoots(
+        Compilation compilation, JsonMetadataPlanner planner, IReadOnlyList<ModuleScanner.Module> modules) {
+        foreach (var type in AllTypes(compilation.Assembly.GlobalNamespace))
+            if (IsUnderAModule(type, modules) && !JsonMetadataPlanner.IsGenerated(type))
+                foreach (var root in planner.RootsOf(type))
+                    yield return root.Type;
     }
 
     /// <summary>Whether <paramref name="type"/> belongs to one of <paramref name="modules"/>.</summary>

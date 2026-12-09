@@ -302,8 +302,9 @@ _Avoid_: shared resolver, common context, kernel context
 
 **Shared JSON metadata**:
 `ElarionSharedJsonMetadata`, the shared JSON context Elarion's generator writes in an assembly marked
-`[assembly: SharedJsonMetadata]`, for every public type of it under no module that it can describe and every type they
-reach, so a type many modules reach is described once.
+`[assembly: SharedJsonMetadata]`, for its shared roots and every type they reach, so a type many modules reach is
+described once. The roots are the types under no module that the assembly's own modules reach, or, in an assembly
+without modules, its public types under no module that can be contracts (ADR-0180, ADR-0187).
 _Avoid_: shared generated metadata, assembly metadata (the manifest's word)
 
 ### Authorization, gating and validation

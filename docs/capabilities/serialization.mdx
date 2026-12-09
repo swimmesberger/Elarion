@@ -172,9 +172,8 @@ chain. By default that means every module that reaches a shared type describes i
 [assembly: SharedJsonMetadata]
 ```
 
-The generator then writes `{RootNamespace}.ElarionSharedJsonMetadata` in that assembly, the metadata of every public,
-non-generic class, record or enum of it that lies under no module and that the generator can describe, with every type
-they reach, and announces it with `[assembly: SharedJsonContext(typeof(ElarionSharedJsonMetadata), …)]`. A module, in
+The generator then writes `{RootNamespace}.ElarionSharedJsonMetadata` in that assembly, the metadata of its shared
+roots with every type they reach, and announces it with `[assembly: SharedJsonContext(typeof(ElarionSharedJsonMetadata), …)]`. A module, in
 that assembly or in one that references it, leaves the types it covers out of its own metadata, stops there instead of
 walking into them, and its registration contributes `ElarionSharedJsonMetadata.Default` after its own resolvers. Every
 module that reaches a shared type contributes it, so a test host that composes one module still resolves it; the
@@ -183,11 +182,25 @@ derived type and a constructor parameter through the chain, not through the clas
 [Notebook sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Notebook) shows it end to end: two modules
 over a formatted-text kernel, published with NativeAOT, its binary run in CI.
 
-The shared class describes the shapes a module's class describes. A public type it cannot describe is left out, and a
+Which types are the roots depends on whether the assembly holds modules
+([ADR-0187](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0187-shared-json-roots-are-what-the-modules-reach.md)):
+
+- **An assembly with modules** (modules and shared types in one project) shares what its modules exchange: the types
+  under no module that its modules' contracts reach (requests, responses, events, actor state, `[SqlJson]`), public or
+  internal, computed in the same build. An EF Core entity, its configuration class, the `DbContext` or a service under
+  no module is no root unless a contract reaches it, and no shared type is described twice across the assembly's
+  classes. A type under no module that only another assembly's modules reach is not shared; put such types in a library
+  without modules.
+- **A library without modules** cannot see the modules that will reach it, so its roots are its public types under no
+  module that can be contracts: every enum, and every non-generic class or record that holds a public property (its own
+  or inherited) or declares derived types with `[JsonDerivedType]`, is not generated, derives from no `System` or
+  `Microsoft` type (an attribute, an exception, a converter, a `DbContext`) and implements no `Microsoft` interface (an
+  `IEntityTypeConfiguration<T>`, a hosted service). An entity still passes: keep the shared contract types in an
+  assembly of their own, or announce a hand-written context.
+
+The shared class describes the shapes a module's class describes. A root it cannot describe is left out, and a
 module that reaches it describes it or reports `ELRPC016`, as before. It describes one more thing: a private setter that
-`[JsonInclude]` includes, which a module of another assembly cannot see. Since the rule takes every public type of the
-assembly, keep the shared contract types in an assembly of their own; a library of services and options gets metadata
-for those too.
+`[JsonInclude]` includes, which a module of another assembly cannot see.
 
 **A shared library with a hand-written context.** A library that references only `Elarion.Abstractions`, or whose types
 need a context (a struct, a generic type), announces its own context the same way:

@@ -234,6 +234,159 @@ public sealed partial class SharedJsonMetadataGeneratorTests {
             .And.OnlyContain(text => text.Contains("global::App.ElarionSharedJsonMetadata.Default"));
     }
 
+    // Stand-ins for EF Core's types: the rule looks at the namespace, not at the package.
+    private const string EntityFrameworkStandIns =
+        """
+        namespace Microsoft.EntityFrameworkCore {
+            public abstract class DbContext {
+                public int Version { get; set; }
+            }
+
+            public interface IEntityTypeConfiguration<TEntity> where TEntity : class {
+                void Configure(object builder);
+            }
+        }
+        """;
+
+    [Fact]
+    public void ASingleAssemblyWithModules_SharesTheTypesItsModulesReach_AndDescribesEachOnce() {
+        // Two modules and the shared types in one assembly, beside an entity, its configuration, the context and a
+        // service under no module that no contract reaches (ADR-0187).
+        const string source =
+            """
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+
+            [assembly: Elarion.Abstractions.Serialization.SharedJsonMetadata]
+
+            namespace App.Text {
+                public enum RunStyle { Plain, Bold }
+                public sealed record Run(string Text, RunStyle Style);
+                public sealed record FormattedText(string Plain, IReadOnlyList<Run> Runs);
+                public sealed record Unreached(string Name);
+            }
+
+            namespace App.Persistence {
+                public sealed class NoteEntity {
+                    public System.Guid Id { get; set; }
+                    public string Body { get; set; } = "";
+                }
+
+                public sealed class NoteEntityConfiguration
+                    : Microsoft.EntityFrameworkCore.IEntityTypeConfiguration<NoteEntity> {
+                    public void Configure(object builder) { }
+                }
+
+                public sealed class AppDbContext : Microsoft.EntityFrameworkCore.DbContext {
+                    public List<NoteEntity> Notes { get; set; } = new();
+                }
+
+                public sealed class Clock {
+                    public System.DateTimeOffset Now() => System.DateTimeOffset.UtcNow;
+                }
+            }
+
+            namespace App.Notes {
+                [Elarion.Abstractions.Modules.AppModule("Notes")]
+                public static class NotesModule;
+
+                public sealed record Note(System.Guid Id, App.Text.FormattedText Body);
+
+                [Handler("notes.write")]
+                public sealed class WriteNote : IHandler<Note, Result<Note>> {
+                    public ValueTask<Result<Note>> HandleAsync(Note request, CancellationToken ct) => default;
+                }
+            }
+
+            namespace App.Comments {
+                [Elarion.Abstractions.Modules.AppModule("Comments")]
+                public static class CommentsModule;
+
+                public sealed record Comment(App.Text.FormattedText Text, App.Text.RunStyle Emphasis);
+
+                [Handler("comments.write")]
+                public sealed class WriteComment : IHandler<Comment, Result<App.Text.FormattedText>> {
+                    public ValueTask<Result<App.Text.FormattedText>> HandleAsync(Comment request, CancellationToken ct) => default;
+                }
+            }
+            """;
+
+        var result = Run(source + "\n" + EntityFrameworkStandIns, "App");
+
+        DescribedTypes(Generated(result, "class ElarionSharedJsonMetadata")).Should().BeEquivalentTo(
+            "global::App.Text.FormattedText", "global::App.Text.Run", "global::App.Text.RunStyle",
+            "global::System.Collections.Generic.IReadOnlyList<global::App.Text.Run>", "string");
+        DescribedTypes(Generated(result, "class NotesModuleElarionJsonMetadata")).Should()
+            .BeEquivalentTo("global::App.Notes.Note", "global::System.Guid");
+        DescribedTypes(Generated(result, "class CommentsModuleElarionJsonMetadata")).Should()
+            .BeEquivalentTo("global::App.Comments.Comment");
+
+        // Every shared type once across the assembly's metadata, not once per module.
+        var described = result.GeneratedTrees.Select(tree => tree.GetText().ToString())
+            .Where(text => text.Contains(": global::System.Text.Json.Serialization.JsonSerializerContext"))
+            .SelectMany(DescribedTypes)
+            .ToList();
+        described.Where(name => name.StartsWith("global::App.Text.", StringComparison.Ordinal)).Should()
+            .OnlyHaveUniqueItems();
+        described.Should().NotContain(name =>
+            name.Contains("Unreached") || name.Contains("Persistence") || name.Contains("ElarionSharedJsonMetadata"));
+    }
+
+    [Fact]
+    public void ALibraryWithoutModules_LeavesOutTypesThatCannotBeContracts() {
+        const string library =
+            """
+            using System.Collections.Generic;
+            using System.Text.Json.Serialization;
+
+            [assembly: Elarion.Abstractions.Serialization.SharedJsonMetadata]
+
+            namespace Lib.Kernel {
+                public sealed record Money(decimal Amount, string Currency);
+
+                // An entity has data, and the library cannot know that no module reaches it: it stays a root.
+                public sealed class InvoiceEntity {
+                    public System.Guid Id { get; set; }
+                    public Money Total { get; set; } = new(0, "EUR");
+                }
+
+                [JsonPolymorphic]
+                [JsonDerivedType(typeof(Cash), "cash")]
+                public abstract record Payment;
+
+                public sealed record Cash(Money Amount) : Payment;
+
+                public sealed class InvoiceConfiguration
+                    : Microsoft.EntityFrameworkCore.IEntityTypeConfiguration<InvoiceEntity> {
+                    public void Configure(object builder) { }
+                }
+
+                public sealed class KernelDbContext : Microsoft.EntityFrameworkCore.DbContext {
+                    public List<InvoiceEntity> Invoices { get; set; } = new();
+                }
+
+                public sealed class RoundingService {
+                    public decimal Round(decimal value) => value;
+                }
+
+                public sealed record Marker;
+
+                [System.CodeDom.Compiler.GeneratedCode("tool", "1.0")]
+                public sealed class GeneratedDto {
+                    public int Value { get; set; }
+                }
+            }
+            """;
+
+        DescribedTypes(Generated(Run(library + "\n" + EntityFrameworkStandIns, "Lib.Kernel"),
+                "class ElarionSharedJsonMetadata"))
+            .Should().BeEquivalentTo(
+                "global::Lib.Kernel.Cash", "global::Lib.Kernel.InvoiceEntity", "global::Lib.Kernel.Money",
+                "global::Lib.Kernel.Payment", "decimal", "global::System.Guid", "string");
+    }
+
     [Fact]
     public void AHandWrittenSharedContext_CoversTheTypesItLists() {
         const string library =

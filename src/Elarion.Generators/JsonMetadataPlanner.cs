@@ -202,30 +202,95 @@ internal sealed class JsonMetadataPlanner {
     }
 
     /// <summary>
-    /// The roots of this assembly's shared metadata when it asks for it (<c>[assembly: SharedJsonMetadata]</c>): every
-    /// public, non-generic class, record or enum declared under no module, nested types included, that derives from no
-    /// framework type (an attribute, an exception, a converter, a context). Empty when the assembly does not ask.
+    /// The roots of this assembly's shared metadata when it asks for it (<c>[assembly: SharedJsonMetadata]</c>) and holds
+    /// no module, so it cannot see the modules that will reach its types (ADR-0180, as amended by ADR-0187): every type
+    /// declared under no module, nested types included, that can be a contract (<see cref="CanBeAContract"/>). An
+    /// assembly with modules takes the types they reach instead (<see cref="ReachedSharedRoots"/>). Empty when the
+    /// assembly does not ask.
     /// </summary>
     public IEnumerable<INamedTypeSymbol> SharedRoots(Func<INamedTypeSymbol, bool> isUnderAModule) {
         if (!AsksForSharedMetadata(_compilation.Assembly))
             yield break;
 
-        foreach (var type in JsonMetadataEmitter.AllTypes(_compilation.Assembly.GlobalNamespace)) {
-            if (type.TypeKind is not (TypeKind.Class or TypeKind.Enum) || type.IsGenericType || type.IsStatic
-                || type.IsImplicitlyDeclared || !IsPublic(type) || isUnderAModule(type) || IsGenerated(type))
-                continue;
-
-            var derivesFromFramework = false;
-            if (type.TypeKind == TypeKind.Class)
-                for (var current = type.BaseType;
-                     current is not null && current.SpecialType != SpecialType.System_Object;
-                     current = current.BaseType)
-                    if (IsSystemType(current))
-                        derivesFromFramework = true;
-
-            if (!derivesFromFramework)
+        foreach (var type in JsonMetadataEmitter.AllTypes(_compilation.Assembly.GlobalNamespace))
+            if (!isUnderAModule(type) && CanBeAContract(type))
                 yield return type;
-        }
+    }
+
+    /// <summary>
+    /// The roots of this assembly's shared metadata when it asks for it and holds modules (ADR-0187): every type the
+    /// modules' roots reach that the assembly declares under no module, nested types included, and whose definition is
+    /// not generic. Computed in this compilation, so it is what the modules serialize and nothing else: an entity, a
+    /// configuration class or a service under no module is no root unless a module's contract reaches it. A root
+    /// whose closure cannot be described contributes nothing, as in the module's own metadata.
+    /// </summary>
+    /// <param name="moduleRoots">The roots of the assembly's modules (<see cref="RootsOf"/>).</param>
+    /// <param name="isUnderAModule">Whether a type belongs to a module of the assembly.</param>
+    public IEnumerable<INamedTypeSymbol> ReachedSharedRoots(
+        IEnumerable<ITypeSymbol> moduleRoots, Func<INamedTypeSymbol, bool> isUnderAModule) {
+        if (!AsksForSharedMetadata(_compilation.Assembly))
+            yield break;
+
+        // The walk stops at a type another assembly's shared context covers: that context describes it and what it
+        // reaches. Nothing of this assembly is counted as covered yet, so its own types are walked through.
+        var reached = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var contexts = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var root in moduleRoots)
+            Describe(root, reached, contexts);
+
+        foreach (var type in reached)
+            if (type is INamedTypeSymbol { IsGenericType: false } named
+                && SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, _compilation.Assembly)
+                && !isUnderAModule(named))
+                yield return named;
+    }
+
+    /// <summary>
+    /// Whether a type of an assembly without modules can be one of its shared roots (ADR-0187): a public (along its
+    /// containing types), non-generic, non-static enum, or a class (a record included) that
+    /// <list type="bullet">
+    /// <item>is not generated (declared only in generated files, or marked <c>[GeneratedCode]</c> or
+    /// <c>[CompilerGenerated]</c>);</item>
+    /// <item>derives from no type of a <c>System</c> or <c>Microsoft</c> namespace but <c>object</c>, which leaves out
+    /// attributes, exceptions, converters, JSON contexts and an EF Core <c>DbContext</c>;</item>
+    /// <item>implements no interface of a <c>Microsoft</c> namespace, which leaves out an EF Core
+    /// <c>IEntityTypeConfiguration&lt;T&gt;</c>, a design-time factory, a hosted service or an options setup;</item>
+    /// <item>has a public instance property, its own or inherited, or declares derived types with
+    /// <c>[JsonDerivedType]</c>, which leaves out services, handlers and other classes that hold no data.</item>
+    /// </list>
+    /// </summary>
+    public static bool CanBeAContract(INamedTypeSymbol type) {
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Enum) || type.IsGenericType || type.IsStatic
+            || type.IsImplicitlyDeclared || !IsPublic(type) || IsGenerated(type))
+            return false;
+
+        if (type.TypeKind == TypeKind.Enum)
+            return true;
+
+        for (var current = type.BaseType;
+             current is not null && current.SpecialType != SpecialType.System_Object;
+             current = current.BaseType)
+            if (IsSystemType(current))
+                return false;
+
+        foreach (var contract in type.AllInterfaces)
+            if (IsMicrosoftType(contract))
+                return false;
+
+        if (type.GetAttributes().Any(static a => StjAttributeName(a) == "JsonDerivedTypeAttribute"))
+            return true;
+
+        for (var current = type;
+             current is not null && current.SpecialType != SpecialType.System_Object;
+             current = current.BaseType)
+            foreach (var member in current.GetMembers())
+                if (member is IPropertySymbol {
+                        IsStatic: false, IsIndexer: false, DeclaredAccessibility: Accessibility.Public
+                    } property
+                    && !(property.Name == "EqualityContract" && current.IsRecord))
+                    return true;
+
+        return false;
     }
 
     /// <summary>Whether <paramref name="assembly"/> asks for shared metadata.</summary>
@@ -321,7 +386,13 @@ internal sealed class JsonMetadataPlanner {
 
     // A type only generated code declares: the analyzer sees generator output, the generator does not, and both must
     // find the same roots.
-    private static bool IsGenerated(INamedTypeSymbol type) {
+    // A [GeneratedCode] or [CompilerGenerated] type is generated wherever its file lies.
+    internal static bool IsGenerated(INamedTypeSymbol type) {
+        foreach (var attribute in type.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() is "System.CodeDom.Compiler.GeneratedCodeAttribute"
+                or "System.Runtime.CompilerServices.CompilerGeneratedAttribute")
+                return true;
+
         foreach (var reference in type.DeclaringSyntaxReferences)
             if (!reference.SyntaxTree.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase))
                 return false;
@@ -900,10 +971,18 @@ internal sealed class JsonMetadataPlanner {
     }
 
     private static bool IsSystemType(INamedTypeSymbol type) {
+        return TopNamespace(type) is "System" or "Microsoft";
+    }
+
+    private static bool IsMicrosoftType(INamedTypeSymbol type) {
+        return TopNamespace(type) == "Microsoft";
+    }
+
+    private static string? TopNamespace(INamedTypeSymbol type) {
         var ns = type.ContainingNamespace;
         while (ns is { IsGlobalNamespace: false, ContainingNamespace.IsGlobalNamespace: false })
             ns = ns.ContainingNamespace;
-        return ns is { IsGlobalNamespace: false, Name: "System" or "Microsoft" };
+        return ns is { IsGlobalNamespace: false } ? ns.Name : null;
     }
 
     /// <summary>The simple name of a System.Text.Json serialization attribute, or <see langword="null"/> for any
