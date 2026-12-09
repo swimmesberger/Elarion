@@ -132,6 +132,12 @@ inherited rights, the application's for a login that holds nothing else. The pla
 each stream's role itself and provisions as the login. A `SECURITY DEFINER` function runs with its owner's rights, and a
 function's `EXECUTE` is granted to `PUBLIC` by PostgreSQL's default: neither is held to a boundary.
 
+*Amended by [ADR-0181](0181-the-module-boundary-stops-accidental-coupling.md):* a module's hosted service registered
+through `[Service]` now runs as its module code; a connection or EF Core context a module opens past the session is the
+build warning `ELMOD028`, a `SECURITY DEFINER` routine in a module's migration script `ELMOD029`, and a superuser or
+`BYPASSRLS` login a warning at startup. The rest stays as said here, by decision: the boundary stops accidental coupling,
+not code that goes around the framework on purpose.
+
 ## Consequences
 
 - On PostgreSQL a read of another module's private table fails at run time with SQLSTATE `42501`, whatever the build

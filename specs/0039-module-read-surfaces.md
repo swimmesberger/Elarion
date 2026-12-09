@@ -66,9 +66,10 @@ A module owns its tables; another module reports over them.
   `ARequiredSourceTheHostsOwnModuleReads_IsReportedByTheHost_WhenNotComposed`).
 - Given a packaged module that references nothing of `Payroll` and reads `payroll.hourly_rates` outside an
   `[OptionalSource]` handler, when a host composes it without `Payroll`, so that no module the host knows owns the
-  schema `payroll`, then the host's build reports `ELMOD027`, for a referenced module and for the host's own
-  (`ARelationInASchemaNoComposedModuleOwns_IsReportedByTheHost`,
-  `ARelationInASchemaNoModuleOwns_IsReportedForTheHostsOwnModule`); the module's own build reports nothing
+  schema `payroll`, then the host's build reports `ELMOD027`, for a referenced module and for the host's own, in code and
+  in a migration script (`ARelationInASchemaNoComposedModuleOwns_IsReportedByTheHost`,
+  `ARelationInASchemaNoModuleOwns_IsReportedForTheHostsOwnModule`,
+  `ARelationInASchemaNoComposedModuleOwns_InAMigrationScript_IsReportedByTheHost`); the module's own build reports nothing
   (`ReadingThePublishedSurface_OrNoRelationOfAnotherModule_IsAllowed`).
 - Given the same read in a handler marked `[OptionalSource("Payroll")]`, when the host does not compose `Payroll`, then
   it builds (`AnUnknownSchemaReadUnderAnOptionalSourceTheApplicationDoesNotCompose_IsThatSourcesRead`); when every
@@ -189,6 +190,34 @@ An operator deploys releases in which a module is absent, composed, switched off
   registers the implementation as before
   (`ModuleContractCallGeneratorTests.AContractTheForwarderCannotImplement_IsReported_AndRegisteredAsBefore`).
 
+### Close the edges ordinary code goes around (P2)
+
+The boundary stops accidental coupling, not code that goes around the framework on purpose
+([ADR-0181](../docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md)).
+
+- Given a module's `[Service]` that is a `BackgroundService` on a host that enforces module boundaries, when the host
+  runs it, then its start, its loop, what the loop awaits, a `Task.Run` and a timer it starts, and its stop run as its
+  module's code, and a lifecycle service's lifecycle calls too; a kernel hosted service runs as no module; a host that
+  does not track module code gets the service itself; a failing loop still stops the host
+  (`ModuleHostedServiceTests.AModulesBackgroundService_AndWhatItStarts_RunAsItsModuleCode_WhenTheHostTracksIt`,
+  `AKernelHostedService_RunsAsNoModulesCode`, `AHostThatDoesNotTrackModuleCode_GetsTheHostedServiceItself`,
+  `AFailingModuleLoop_StillStopsTheHost`,
+  `ModuleServiceRegistrationGeneratorTests.GenerateServices_HostedSingleton_RegistersHostedServiceLookup`).
+- Given that hosted service on PostgreSQL, when its loop and a timer it starts read the module's own table and another
+  module's private table, then the first succeeds under the module's role and the second is refused with SQLSTATE 42501
+  (`PostgreSqlModuleBoundaryTests.AModulesHostedService_ReadsItsOwnTables_ButNotAnotherModules_AndSoDoesATimerItStarts`).
+- Given code of a module that opens a connection from a `DbDataSource`, constructs an `NpgsqlConnection`, or constructs
+  an EF Core context or creates one from `IDbContextFactory<T>`, when it builds, then it warns `ELMOD028`; an injected
+  context, code in no module, generated code and an `IDesignTimeDbContextFactory<T>` are not reported
+  (`ModuleConnectionAnalyzerTests`).
+- Given a host that enforces module boundaries and logs in as a superuser, when it starts, then it logs the warning
+  `ModuleBoundaryLoginSkipsRoles`; with a login that is neither a superuser nor `BYPASSRLS`, it logs none
+  (`PostgreSqlModuleBoundaryTests.ASuperuserLogin_IsWarnedAtStartup`,
+  `ALoginWithoutSuperuserOrBypassRls_IsNotWarned`).
+- Given `SECURITY DEFINER` in a module's migration script, when the module builds, then it warns `ELMOD029`; the same
+  words in a comment, a string literal, a script of no module or a `.sql` file that is no migration script are not
+  reported (`ModuleReadSurfaceGeneratorTests.SecurityDefinerInAModulesMigrationScript_IsWarned`).
+
 ### See it in a sample (P3)
 
 - Given the TimeTracking sample, when it runs, then a `Statistics` module reports over TimeTracking's read surface and
@@ -268,6 +297,17 @@ An operator deploys releases in which a module is absent, composed, switched off
   session, and MUST go back to the pool as the login.
 - **FR-031**: The TimeTracking sample MUST show a composing module over a required and an optional source on a host
   that enforces module boundaries.
+- **FR-036**: Under `EnforceModuleBoundaries()`, a module's `[Service]` that is an `IHostedService` or a
+  `BackgroundService` MUST run as its module's code from its start to its stop, including the work it starts, and a
+  `BackgroundService` MUST stay one to the host.
+- **FR-037**: Code of a module that opens a connection past the SQL session (`OpenConnection`, `OpenConnectionAsync`,
+  `CreateConnection`, `CreateCommand` or `CreateBatch` on a `DbDataSource`, `new NpgsqlConnection`, an EF Core context
+  constructed or created from `IDbContextFactory<T>`) MUST be warned (`ELMOD028`), and the warning MUST stay one under
+  `TreatWarningsAsErrors`; code in no module, generated code and an `IDesignTimeDbContextFactory<T>` MUST NOT be.
+- **FR-038**: Under `EnforceModuleBoundaries()`, a host whose login is a superuser or has `BYPASSRLS` MUST log a warning
+  at startup that names the fix, in every environment, and MUST NOT hold up or refuse its start.
+- **FR-039**: `SECURITY DEFINER` in a module's migration script, outside comments and string literals, MUST be warned
+  (`ELMOD029`), and the warning MUST stay one under `TreatWarningsAsErrors`.
 
 ## Success criteria
 
@@ -276,8 +316,8 @@ An operator deploys releases in which a module is absent, composed, switched off
 - **SC-002**: A module author can change any relation outside its read surface without breaking another module.
 - **SC-003**: A change of a read surface that breaks a reader is found before the change merges.
 - **SC-004**: A module removed from an application and composed again later finds its data as it left it.
-- **SC-005**: On PostgreSQL, no module reads another module's private data, whatever text its statements are built
-  from.
+- **SC-005**: On PostgreSQL, no module reads another module's private data through the SQL session, whatever text its
+  statements are built from; a module whose code goes around the session is told so by its build.
 
 ## Out of scope
 
@@ -288,9 +328,12 @@ An operator deploys releases in which a module is absent, composed, switched off
 - Row-level authorization on a read surface.
 - Versioned read surfaces.
 - Enforcement on SQLite, which has no roles.
-- Module code a module starts itself (its own `BackgroundService`), which enters its module by hand; a connection
-  opened straight from the data source, an EF Core context not enlisted in the session, and a custom
-  `AddElarionSqlDatabase<TDatabase>` handle's one-shot session, which take on no role.
+- Code that goes around the framework on purpose
+  ([ADR-0181](../docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md)): a hosted service the host
+  registers by hand or a thread of a module's own, which enters its module by hand; a connection opened straight from the
+  data source and an EF Core context not enlisted in the session, which take on no role and are warned at build time
+  (`ELMOD028`); a custom `AddElarionSqlDatabase<TDatabase>` handle's one-shot session; a `SECURITY DEFINER` routine,
+  warned in a module's migration script (`ELMOD029`).
 - Materialized views as framework machinery: a scheduled job that refreshes one is a recipe.
 
 ## Decisions
@@ -299,5 +342,7 @@ An operator deploys releases in which a module is absent, composed, switched off
   read surfaces.
 - [ADR-0172](../docs/decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md): module boundaries are
   enforced by a role per module.
+- [ADR-0181](../docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md): the module boundary stops
+  accidental coupling; hosted services, `ELMOD028`, the login check, `ELMOD029`.
 - [ADR-0143](../docs/decisions/0143-module-migration-streams.md) and
   [ADR-0140](../docs/decisions/0140-the-module-model.md): module migration streams and the module model.

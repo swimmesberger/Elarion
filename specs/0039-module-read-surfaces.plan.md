@@ -110,6 +110,28 @@ forwarders.
   cache reuse), `ModuleContractCallTests` (runtime: the callee's code inside the call, the caller's after it; the
   implementation itself without tracking).
 
+## The edges ordinary code goes around (FR-036 to FR-039)
+
+[ADR-0181](../docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md). One commit per measure.
+
+- Hosted services (FR-036): `ModuleHostedService.For` in `Elarion` (`Elarion.Modules`) returns the service itself without
+  `ModuleCodeTracking`, else a wrapper: an `IHostedLifecycleService` that enters the module code around every lifecycle
+  call, or, for a `BackgroundService`, a `BackgroundService` whose `ExecuteTask` is the inner one's.
+  `ModuleServiceRegistrationGenerator` registers a module's hosted `[Service]` through it; a kernel service keeps the
+  plain forwarder. Tests: `ModuleHostedServiceTests` (real generators, a real host), the generator test,
+  `PostgreSqlModuleBoundaryTests` with `BoundarySteps/ShippingSweeper`.
+- `ELMOD028` (FR-037): `ModuleConnectionAnalyzer` in `Elarion.Generators`, a `DiagnosticAnalyzer` on invocations and
+  object creations, membership as `ModuleBoundaryAnalyzer` decides it (the module the assembly names, else the module
+  whose namespace holds the containing type); generated code excluded. `buildTransitive/Elarion.targets` adds `ELMOD028`
+  and `ELMOD029` to `WarningsNotAsErrors`. Tests: `ModuleConnectionAnalyzerTests`.
+- The login check (FR-038): `ModuleBoundaryLoginCheck` in `Elarion.Sql.PostgreSql`, a `BackgroundService` that
+  `AddPostgreSqlModuleBoundaries` registers; one `pg_roles` query on a connection of the data source, beside the start;
+  the warning through `LoggerMessage.Define` with `EventId` 1. Tests: two facts in `PostgreSqlModuleBoundaryTests`, the
+  container's superuser and a login created for the test.
+- `ELMOD029` (FR-039): `SqlRelationScanner.FindSecurityDefiner` on the same tokens; `ModuleReadDiscovery.ReadScript`
+  keeps a script that names no relation but declares one, and `Analyze` reports it for a migration script of a module.
+  Tests: `ModuleReadSurfaceGeneratorTests`, which also gains the missing `ELMOD027` test for a migration script.
+
 ## Sample (FR-031)
 
 - `samples/TimeTracking`: TimeTracking publishes `time_tracking.booked_hours` from its contract assembly (a view in

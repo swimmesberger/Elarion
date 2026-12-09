@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 
+* **Creation**: [ADR-0181](decisions/0181-the-module-boundary-stops-accidental-coupling.md) records what the module boundary is for (accidental coupling, not code that goes around the framework on purpose) and the four measures that close its edges: hosted services as module code, `ELMOD028`, the startup login check and `ELMOD029`; [spec 0039](../specs/0039-module-read-surfaces.md) and its plan gain FR-036 to FR-040.
 * **Creation**: [ADR-0180](decisions/0180-shared-json-metadata-is-described-once.md) and [spec 0041](../specs/0041-shared-json-metadata.md) with its [plan](../specs/0041-shared-json-metadata.plan.md): an assembly marked [assembly: SharedJsonMetadata] gets one generated ElarionSharedJsonMetadata, a hand-written context can be announced with [assembly: SharedJsonContext], and modules leave the types a shared context covers out of their generated metadata, measured on five modules sharing ten types; [ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md) notes the amendment, and the serialization, modules, attributes and diagnostics pages, the glossary (Shared JSON context, Shared JSON metadata) and the elarion skill follow
 * **Creation**: [ADR-0179](decisions/0179-many-rows-are-inserted-in-one-statement-per-chunk.md), InsertManyAsync as one unnest statement per chunk on PostgreSQL, a batch for array columns and DO UPDATE suffixes, and keys of ByKeys that hold their values; the SQL mapping and data-rate shaping pages, the glossary (Copy-in) and SC-002 of spec 0040 follow
 
