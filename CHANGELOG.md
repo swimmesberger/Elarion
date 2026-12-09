@@ -1170,6 +1170,9 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **The in-memory unit of work warns once per host** (`Elarion`): a host on `UseInMemory()` logged its warning that
+  commit and rollback do nothing for every command, since the unit of work is scoped and kept its "warned" flag per
+  instance. The flag is now the host's.
 - **A dictionary keyed by an enum that names its converter has generated JSON metadata** (`Elarion`): a contract that
   reached `Dictionary<Kind, int>` where `Kind` carries `[JsonConverter(typeof(JsonStringEnumConverter<Kind>))]` failed
   the build with `ELRPC016` ("has a key that is not a primitive or an enum"), as did one through

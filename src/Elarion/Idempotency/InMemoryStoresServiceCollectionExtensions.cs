@@ -21,6 +21,8 @@ public static class InMemoryStoresServiceCollectionExtensions {
         services.TryAddSingleton<IIdempotencyStore, InMemoryIdempotencyStore>();
         // The in-memory unit of work's advisory locks are shared by every scope of the host (ADR-0156).
         services.TryAddSingleton<InMemoryAdvisoryLocks>();
+        // So is its warning that it commits nothing: logged once per host, not once per request.
+        services.TryAddSingleton<InMemoryUnitOfWorkWarning>();
         services.TryAddScoped<IUnitOfWork, InMemoryUnitOfWork>();
         return services;
     }

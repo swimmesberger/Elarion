@@ -17,9 +17,12 @@ namespace Elarion.Idempotency;
 /// </remarks>
 internal sealed class InMemoryUnitOfWork(
     ILogger<InMemoryUnitOfWork>? logger = null,
-    InMemoryAdvisoryLocks? locks = null) : IUnitOfWork {
+    InMemoryAdvisoryLocks? locks = null,
+    InMemoryUnitOfWorkWarning? warning = null) : IUnitOfWork {
     private readonly InMemoryAdvisoryLocks _locks = locks ?? InMemoryAdvisoryLocks.Shared;
-    private int _warned;
+
+    // The unit of work is scoped, one per request; the warning is the host's, so it is logged once per host.
+    private readonly InMemoryUnitOfWorkWarning _warning = warning ?? new InMemoryUnitOfWorkWarning();
 
     // The outermost scope of this unit of work while it is open; scopes begun inside it stand alone but leave the locks
     // to it, as a nested scope leaves them to the transaction it joined.
@@ -45,7 +48,7 @@ internal sealed class InMemoryUnitOfWork(
     }
 
     private void WarnOnce() {
-        if (logger is null || Interlocked.Exchange(ref _warned, 1) != 0) return;
+        if (logger is null || !_warning.TryClaim()) return;
 
         logger.LogWarning(
             "The in-memory (no-op) IUnitOfWork is in use: commit and rollback do nothing, so a failed command's " +
@@ -198,4 +201,14 @@ internal sealed class InMemoryLockNotAvailableException(string key, TimeSpan tim
     "work holds.") {
     /// <inheritdoc />
     public override string SqlState => "55P03";
+}
+
+/// <summary>Whether the host's in-memory unit of work has warned yet: one per host, shared by its scopes.</summary>
+internal sealed class InMemoryUnitOfWorkWarning {
+    private int _warned;
+
+    /// <summary>Whether the caller is the first to ask, and so the one to warn.</summary>
+    public bool TryClaim() {
+        return Interlocked.Exchange(ref _warned, 1) == 0;
+    }
 }
