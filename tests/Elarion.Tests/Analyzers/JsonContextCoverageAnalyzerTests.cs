@@ -326,6 +326,57 @@ public sealed class JsonContextCoverageAnalyzerTests {
     }
 
     [Fact]
+    public async Task ADictionaryKeyedByAnEnumWithSystemTextJsonsEnumConverter_IsDescribed_AnotherConverterIsNot() {
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+
+                [JsonConverter(typeof(JsonStringEnumConverter<Tier>))]
+                public enum Tier { Basic, Gold }
+
+                [JsonConverter(typeof(JsonNumberEnumConverter<Rank>))]
+                public enum Rank { Low, High }
+
+                [JsonConverter(typeof(JsonStringEnumConverter))]
+                public enum Region { North, South }
+
+                [JsonConverter(typeof(SizeConverter))]
+                public enum Size { Small, Large }
+
+                public sealed class SizeConverter : JsonConverter<Size> {
+                    public override Size Read(ref System.Text.Json.Utf8JsonReader reader, System.Type type,
+                        System.Text.Json.JsonSerializerOptions options) => default;
+
+                    public override void Write(System.Text.Json.Utf8JsonWriter writer, Size value,
+                        System.Text.Json.JsonSerializerOptions options) { }
+                }
+
+                [Handler("clients.tiers")]
+                public sealed class CountTiers : IHandler<CountTiers.Query, Result<CountTiers.Response>> {
+                    public sealed record Query(int Year) : IQuery;
+                    public sealed record Response(
+                        IReadOnlyDictionary<Tier, int> Tiers, Dictionary<Rank, int> Ranks, IDictionary<Region, int> Regions);
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+
+                [Handler("clients.sizes")]
+                public sealed class CountSizes : IHandler<CountSizes.Query, Result<CountSizes.Response>> {
+                    public sealed record Query(int Year) : IQuery;
+                    public sealed record Response(Dictionary<Size, int> Sizes);
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """);
+
+        // A custom converter need not write a property name, so a dictionary keyed by its enum stays a context's to list.
+        diagnostics.Where(d => d.Id == "ELRPC016").Should().ContainSingle()
+            .Which.GetMessage().Should().Contain("'CountSizes' has the response type 'CountSizes.Response'")
+            .And.Contain("'Dictionary<Size, int>' has a key that is not a primitive or an enum");
+    }
+
+    [Fact]
     public async Task AnEventAndAnActorStateTheGeneratorCannotDescribe_AreReportedWhereTheyAreDeclared() {
         var diagnostics = await AnalyzeAsync(Usings +
             """

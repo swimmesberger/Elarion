@@ -41,7 +41,8 @@ The generator describes the shapes System.Text.Json's generator describes:
   one (parameters bind to properties by name, defaults included); `init`, `required` and read-only properties;
 - enums, nullable value types, and the primitives and framework value types System.Text.Json has converters for
   (`Guid`, `DateTimeOffset`, `DateOnly`, `TimeSpan`, `Uri`, `JsonElement` and the like);
-- arrays, `List<T>`, `HashSet<T>`, `Dictionary<TKey, TValue>` with a primitive or enum key, and their interface and
+- arrays, `List<T>`, `HashSet<T>`, `Dictionary<TKey, TValue>` with a primitive or enum key (an enum that names
+  System.Text.Json's `JsonStringEnumConverter` or `JsonNumberEnumConverter` included), and their interface and
   read-only forms;
 - `[JsonPropertyName]`, `[JsonIgnore]`, `[JsonRequired]`, `[JsonPropertyOrder]`, `[JsonNumberHandling]`,
   `[JsonInclude]`, `[JsonConverter]` on a type or a property, `[JsonPolymorphic]` with `[JsonDerivedType]`, and

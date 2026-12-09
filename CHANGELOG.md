@@ -1170,6 +1170,11 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A dictionary keyed by an enum that names its converter has generated JSON metadata** (`Elarion`): a contract that
+  reached `Dictionary<Kind, int>` where `Kind` carries `[JsonConverter(typeof(JsonStringEnumConverter<Kind>))]` failed
+  the build with `ELRPC016` ("has a key that is not a primitive or an enum"), as did one through
+  `JsonStringEnumConverter` or `JsonNumberEnumConverter<Kind>`. Those converters read and write the key as a property
+  name, so the generator now describes such a dictionary; an enum with any other converter stays refused as a key.
 - **A nullable value object may map nullable columns** (`Elarion.Sql`): a property of a nullable `[SqlEmbedded]`
   value object that is not nullable itself no longer fails the build with `ELSQL024` against a nullable column of
   the snapshot, or with `ELSQL040` against a result column that allows NULL: the value object is stored as all of

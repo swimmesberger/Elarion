@@ -797,11 +797,21 @@ internal sealed class JsonMetadataPlanner {
     private TypeShape DictionaryShape(INamedTypeSymbol type, string factory, string? creator) {
         var key = type.TypeArguments[0];
         var keyShape = ShapeOf(key);
-        if (keyShape.Kind is not (ShapeKind.Value or ShapeKind.Enum))
+        if (keyShape.Kind is not (ShapeKind.Value or ShapeKind.Enum) && !IsEnumWithKeyConverter(keyShape))
             return TypeShape.Unsupported(
                 type,
                 $"'{type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' has a key that is not a primitive or an enum");
         return TypeShape.Collection(type, factory, creator, type.TypeArguments[1], key);
+    }
+
+    // An enum written by name or number through System.Text.Json's own enum converter, which also reads and writes it as a
+    // property name; any other converter may not, so it stays refused as a key.
+    private static bool IsEnumWithKeyConverter(TypeShape shape) {
+        return shape is { Kind: ShapeKind.Converter, Type.TypeKind: TypeKind.Enum, ConverterType: { } converter }
+               && converter.OriginalDefinition.ToDisplayString() is
+                   "System.Text.Json.Serialization.JsonStringEnumConverter"
+                   or "System.Text.Json.Serialization.JsonStringEnumConverter<TEnum>"
+                   or "System.Text.Json.Serialization.JsonNumberEnumConverter<TEnum>";
     }
 
     private static string? PrimitiveConverter(INamedTypeSymbol type) {

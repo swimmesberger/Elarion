@@ -38,7 +38,8 @@ public sealed class GeneratedJsonMetadataParityTests {
             new ParityMembers {
                 Name = "n", Other = "o", Hidden = "h", First = "f", Lenient = 4, Must = 7,
                 Lines = [new ParityLine("C", 1m, 1)], Tags = ["a"],
-                Map = new Dictionary<Guid, long> { [Guid.Empty] = 9 }, Raw = JsonDocument.Parse("{\"k\":[1]}").RootElement,
+                Map = new Dictionary<Guid, long> { [Guid.Empty] = 9 },
+                ByColor = new Dictionary<ParityColor, int> { [ParityColor.Green] = 2 }, Raw = JsonDocument.Parse("{\"k\":[1]}").RootElement,
                 Blob = [1, 2, 3], MaybeKind = ParityKind.Draft, Temperature = new ParityTemperature(21.5),
             }
         },
@@ -250,6 +251,9 @@ public sealed class ParityMembers {
     public HashSet<string> Tags { get; init; } = [];
 
     public IReadOnlyDictionary<Guid, long>? Map { get; set; }
+
+    // A key whose enum names its converter (written by name): System.Text.Json writes and reads it as a property name.
+    public IReadOnlyDictionary<ParityColor, int>? ByColor { get; set; }
 
     public object? Anything { get; set; }
 
