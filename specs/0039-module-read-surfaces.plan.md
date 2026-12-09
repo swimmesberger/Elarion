@@ -25,7 +25,7 @@ forwarders.
 - Tests: `MigrationPlannerTests` (ahead of the plan), `StreamCompositionScenarios` run by `SqliteStreamCompositionTests`
   and `PostgreSqlStreamCompositionTests`, `TenantStoreCommandTests`.
 
-## Read surfaces and derived reads (FR-001 to FR-015, FR-034, FR-035)
+## Read surfaces and derived reads (FR-001 to FR-015, FR-034, FR-035, FR-040 to FR-043)
 
 - `Elarion.Abstractions`: `ReadSurfaceAttribute` (class or assembly, several), `OptionalSourceAttribute` (class),
   `ExternalSchemaAttribute` (assembly, several).
@@ -33,13 +33,22 @@ forwarders.
   - `SqlRelationScanner`: a tokenizer that skips comments and string literals, scans `$tag$` bodies, folds unquoted
     identifiers and keeps quoted ones, and reports `schema.name` after the read and write keywords; a `FROM` inside
     parentheses that do not open a query (a function's arguments) is skipped, and `StartsLikeSql` tells SQL text in a
-    C# string from prose by its first word.
+    C# string from prose by its first word. Since ADR-0182 it also reports names without a schema on request, with the
+    search path a `SET search_path`, `RESET search_path` or `set_config('search_path', …)` earlier in the text left,
+    when they read like a relation (no keyword, CTE, transition table or function; followed by what may follow a
+    relation after the keyword); `COPY name FROM`/`TO`, `CREATE`/`DROP`/`ALTER TRIGGER … ON name`, and a function or
+    `DO` body in a string literal; and skips a name next to a computed value (`SqlRelationScanner.Hole`, which the
+    callers no longer pad with spaces), a `{`, `}` or `%`, or a dot that leads nowhere.
   - `ModuleReadDiscovery`: collects a module's SQL text (string literals, interpolated text parts, `+` concatenations,
     `[SqlRecord]` tables, `.sql` AdditionalFiles placed by their embedded resource name), attributes each relation to
     the module whose schema it is in, checks reads against the visible surface, and writes the manifest keys
     `Elarion.Manifest.ReadSurface.v1`, `Elarion.Manifest.Reads.v1` (module, relation, read or write, code or script,
-    owner as seen, optional sources of the type) and `Elarion.Manifest.OptionalSource.v1`. `ModuleReadManifestGenerator`
-    reports `ELMOD020`–`ELMOD023` and `ELMOD026` in the module's build.
+    owner as seen, optional sources of the type) and `Elarion.Manifest.OptionalSource.v1`. It reads the schema
+    snapshot (`elarion-sql-schema.json`, a PostgreSQL one, through `SnapshotJson`, moved here from
+    `Elarion.Sql.Generators` and linked back) for its relations and `defaultSchema`, and resolves each name without a
+    schema with `NameResolver` (ADR-0182): resolved to the application's schema or to nothing, it is no module's;
+    resolved to several schemas, one another module's, `ELMOD030` (warning). `ModuleReadManifestGenerator`
+    reports `ELMOD020`–`ELMOD023`, `ELMOD026` and `ELMOD030` in the module's build.
   - The bootstrapper (`AppModuleDiscoveryGenerator`) reads every composed assembly's manifest and the
     `[assembly: ExternalSchema]` of the host and its references, reports `ELMOD024`, `ELMOD025` and `ELMOD027`, adds
     read dependencies to the module order and the cycle report (`ELMOD009`), to each stream's `DependsOn` and
@@ -49,7 +58,8 @@ forwarders.
 - `Elarion`: `OptionalSourceGateDecorator` decides once per chain from `ElarionCompositionDescription`;
   `ElarionComposedModule.Reads`, `OptionalReads`, `ReadSurface`; the document writes `reads`, `optionalReads`,
   `readSurface`. `Elarion.Migrations`: `MigrationStream.ReadSurface`.
-- Tests: `ModuleReadSurfaceGeneratorTests` (diagnostics, manifest, order, cache reuse),
+- Tests: `ModuleReadSurfaceGeneratorTests` (diagnostics, manifest, order, cache reuse; names without a schema,
+  `COPY`, triggers and names built at run time in its `.Names` part),
   `OptionalSourceGateDecoratorTests`, `CompositionDocumentTests`, `AppModuleDiscoveryGeneratorCacheTests`.
 
 ## Drift errors for a read of another module's surface (FR-016 to FR-019)

@@ -164,7 +164,8 @@ surface** (ADR-0171): the owner publishes views over its private tables with `[R
 module class or contract assembly, created by its own migrations, and the reader names them schema-qualified in its SQL
 (`[SqlRecord("billing.invoices", FromSchema = true)]` for a typed row). Declare no dependency: the build derives it from
 the SQL, orders the migration streams by it and never ties the switches. Write through the owner's operations or
-contract, never the view (`ELMOD021`); a private relation is `ELMOD020`/`ELMOD025`. A module the application may lack
+contract, never the view (`ELMOD021`); a private relation is `ELMOD020`/`ELMOD025`, named with its schema or without
+one (resolved against the schema snapshot; `ELMOD030` when several schemas hold the name: write the schema). A module the application may lack
 is read only in a handler marked `[OptionalSource("Payroll")]`, which answers not-found while it is absent, and never in
 a migration (`ELMOD022`); anything else reading an uncomposed module is `ELMOD024`, or `ELMOD027` in the host when no
 module it references owns the schema. An extension's schema (`cron`) or a non-`public` application schema is declared

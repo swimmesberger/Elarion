@@ -90,7 +90,11 @@ unqualified name that relies on `search_path`, a statement that reaches a relati
 scan has false positives, which an author can rename away: a column written as `alias.column` after `FROM` inside
 `EXTRACT(year FROM t.at)` reads as a relation when the alias equals a module's schema, and prose in a string literal
 that looks like SQL counts. *Amended 2026-12-08:* a `FROM` in a function call's parentheses is no longer read, and
-prose only when it starts like SQL; see the amendment under Diagnostics.
+prose only when it starts like SQL; see the amendment under Diagnostics. *Amended by
+[ADR-0182](0182-the-read-scan-resolves-a-name-without-a-schema-as-the-application-would.md):* a name without a schema
+is resolved against the schema snapshot as the application's connection would resolve it (`ELMOD030` where several
+schemas hold it), `COPY` and a trigger's table are reads and writes, and a name the code completes at run time is never
+reported.
 
 **Diagnostics.** All errors, category `Elarion.Modules`:
 

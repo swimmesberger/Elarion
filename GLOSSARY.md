@@ -142,8 +142,8 @@ without authorization of its own (ADR-0171).
 _Avoid_: public view, shared table, export view, versioned view, data contract
 
 **Read dependency**:
-That one module reads another module's read surface, derived at build time from the schema-qualified names in its SQL
-text and its `[SqlRecord]` tables. It orders the modules and their migration streams but never ties their switches
+That one module reads another module's read surface, derived at build time from the relations its SQL text and its
+`[SqlRecord]` tables name, a name without a schema resolved against the schema snapshot (ADR-0182). It orders the modules and their migration streams but never ties their switches
 together, since a switched-off module keeps its tables; a read dependency on a module the host does not compose is a
 build error unless it is an optional source (ADR-0171).
 _Avoid_: ReadsFrom, data dependency, SQL dependency, module dependency (which comes from what a module injects)

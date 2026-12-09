@@ -16,7 +16,7 @@ namespace Elarion.Tests.Generators;
 /// <c>ELMOD027</c>), the read dependencies the bootstrapper derives into the module order, the migration streams and the
 /// composition description, and the optional-source gate the handler pipeline gets.
 /// </summary>
-public sealed class ModuleReadSurfaceGeneratorTests {
+public sealed partial class ModuleReadSurfaceGeneratorTests {
     private const string Usings =
         """
         using System.Threading;
@@ -652,6 +652,7 @@ public sealed class ModuleReadSurfaceGeneratorTests {
             "ModuleReadsCode",
             "ModuleReadsRecords",
             "ModuleReadsScripts",
+            "ModuleReadsSnapshot",
             "ModuleReadsReferences",
             "ModuleReadsContracts",
             "ModuleReads");

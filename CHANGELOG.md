@@ -61,6 +61,17 @@ minor releases may include breaking changes.
   The read scan also stops reading a `FROM` inside a function call's parentheses (`EXTRACT(year FROM t.at)`) and a C#
   string that does not start like SQL text (prose such as `"Loaded from settings.json"`). See
   [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
+- **The module read scan sees names without a schema, `COPY` and triggers** (`Elarion`, `Elarion.Sql`, ADR-0182). A
+  statement that names `payments` instead of `billing.payments` read another module's private table unreported. A
+  project with a PostgreSQL schema snapshot now resolves such a name as the application's connection would: along a
+  `SET search_path` earlier in the same text, else in the application's schema (the snapshot's `defaultSchema`), else
+  in the one schema of the snapshot that holds a relation of that name; a read or write it resolves to another
+  module's relation is `ELMOD020` or `ELMOD021` like a qualified one. Where several schemas hold it, one of them
+  another module's, `ELMOD030` (warning) asks for the schema. `COPY name FROM` is a write and `COPY name TO` a read,
+  `CREATE`, `DROP` and `ALTER TRIGGER … ON name` a write, and a function body written as a string literal is scanned
+  like a dollar-quoted one. A name the code completes at run time (`$"… FROM billing.{table}"`, `"… FROM billing." +
+  table`, `{0}`, `%I`) is no longer read as the part the text holds; module roles refuse such a read at run time.
+  See [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
 - **A view column's nullability is derived from the view's plan** (`Elarion.Sql.PostgreSql`, `Elarion.Migrations`,
   `Elarion.Sql.Generators`, ADR-0178). `db snapshot` plans each view and materialized view with `EXPLAIN (VERBOSE,
   FORMAT JSON)` and records a column as non-null only when the plan proves it: a `NOT NULL` column of a base table or

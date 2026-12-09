@@ -281,7 +281,7 @@ of the same assembly, or any type of the other module's contract assembly. Nothi
 needs the other module is the declaration.
 
 A module also depends on another module when its SQL reads that module's [read surface](#reading-across-modules): a
-**read dependency**, derived from the schema-qualified names in its SQL text. It orders the modules and their
+**read dependency**, derived from the relations its SQL text names. It orders the modules and their
 migration streams like an injected dependency, but it never ties the switches together: a switched-off module keeps
 its tables, so its readers keep reading them.
 
@@ -392,9 +392,10 @@ A typed row over the surface is a `[SqlRecord("time_tracking.booked_hours")]`, o
 [schema snapshot](/docs/capabilities/sql-mapping#reading-another-modules-read-surface) checks every such statement and
 record, so a change of the view breaks the reader's build.
 
-Nothing declares that `Statistics` reads `TimeTracking`. The build finds the schema-qualified names after `FROM`,
-`JOIN`, `USING` and `REFERENCES` in the module's string literals, its `[SqlRecord]` tables and its `.sql` migration
-scripts, and derives a **read dependency**: `Statistics` and its migration stream come after `TimeTracking`, the
+Nothing declares that `Statistics` reads `TimeTracking`. The build finds the relations named after `FROM`, `JOIN`,
+`USING`, `REFERENCES` and in `COPY … TO` (reads) and after `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO`,
+`TRUNCATE`, in `COPY … FROM` and a trigger's `ON` (writes) in the module's string literals, its `[SqlRecord]` tables and
+its `.sql` migration scripts, function bodies included, and derives a **read dependency**: `Statistics` and its migration stream come after `TimeTracking`, the
 composition document lists `"reads": ["TimeTracking"]`, and a host that composes `Statistics` without `TimeTracking`
 does not build (`ELMOD024`). A read of a relation `TimeTracking` keeps private is `ELMOD020` in the reader's build, or
 `ELMOD025` in the host's when the reader saw only the contract.
@@ -409,9 +410,30 @@ or the application's own when it is not `public`, is declared once, on the host 
 [assembly: ExternalSchema("cron")]
 ```
 
-The scan reads text. It does not see a name composed at run time, a table named without its schema (relying on
-`search_path`), a statement that reaches a relation through `COPY` or a trigger, or a `.sql` file embedded under a
-custom `LogicalName`. On PostgreSQL, [module roles](#enforced-by-the-database) are the guard for those. A C# string
+**A name without a schema** (`FROM booked_hours`) means what the connection's `search_path` makes it mean, and the
+framework sets that path only from the application's `schema:`, never per module. A project with a PostgreSQL
+[schema snapshot](/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build) (a module points
+`ElarionSqlSchemaSnapshot` at the application's) resolves it as PostgreSQL would
+([ADR-0182](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0182-the-read-scan-resolves-a-name-without-a-schema-as-the-application-would.md)):
+
+1. along the search path a `SET search_path`, `RESET search_path` or `set_config('search_path', …)` earlier in the
+   same text left, else in the application's schema (the snapshot's `defaultSchema`, `public` without one);
+2. where that path holds no relation of the name, in the one schema of the snapshot that does;
+3. where several do, it cannot tell: `ELMOD030` (warning) when one of them is another module's.
+
+A name that resolves to another module's relation is checked like `schema.name`; one in the application's schema, one
+the snapshot does not list, and every name in a project without a snapshot are no module's. The name must read like a
+relation of the statement: a common table expression, a function (`FROM unnest($1)`), a keyword and prose that only
+starts like SQL ("Update payments for the customer") name none. Write the schema anyway: the statement then runs
+whatever the path.
+
+The scan reads text, so **a name the code builds at run time** is not read: a table name interpolated or concatenated
+(`$"SELECT * FROM billing.{table}"`, `"… FROM " + table`), a format placeholder (`{0}`, `%I`), PL/pgSQL's `EXECUTE`. A
+name the text holds only part of, next to a computed value or before a dot that leads nowhere, is never reported as
+that part. Nor does the scan see DDL on another module's relation other than a trigger (`ALTER TABLE`, `CREATE INDEX
+… ON`), or a `.sql` file embedded under a custom `LogicalName`. On PostgreSQL, [module roles](#enforced-by-the-database)
+are the guard for those: a host that calls `EnforceModuleBoundaries()` makes the database refuse such a read of a
+private table with SQLSTATE `42501`. A C# string
 counts as SQL only when it starts like SQL (`SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `FROM`, `JOIN`, `CREATE`
 and the like, after whitespace, comments, parentheses and interpolated values), so prose such as
 `"Loaded from settings.json"` is no read, and neither is a fragment that starts with a column list; a `FROM` inside a

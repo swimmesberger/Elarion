@@ -50,6 +50,22 @@ A module owns its tables; another module reports over them.
 - Given a `[ReadSurface]` entry outside the module's schema, not `schema.name`, listed twice, or on a module without a
   schema, when the module builds, then it reports `ELMOD023` (`AnInvalidReadSurface_IsReported`,
   `AContractAssemblysSurface_IsCheckedAgainstItsModulesSchema_ByTheModulesBuild`).
+- Given a project with the application's PostgreSQL schema snapshot, when `Shipping` names `drafts` without a schema
+  and only `billing` holds a relation `drafts`, then the build reports `ELMOD020` as for `billing.drafts`, and
+  `ELMOD021` for a write; a name the application's schema holds, a common table expression, a function and prose that
+  only starts like SQL are no read, and a `SET search_path` earlier in the text decides first
+  (`ANameWithoutASchema_IsResolvedLikeTheApplicationsConnection`,
+  `ANameWithoutASchema_ThatIsNoOtherModulesRelation_IsNotReported`, `ASearchPathTheTextSets_DecidesFirst`,
+  `ANameWithoutASchema_InARecordAndAMigrationScript_IsResolvedToo`); when several schemas hold it, one of them another
+  module's, then it warns `ELMOD030` (`ANameSeveralSchemasHold_IsReportedAmbiguous_WhenOneIsAnotherModules`).
+- Given `COPY billing.drafts FROM STDIN` or `TO STDOUT`, or a migration script of `Shipping` that creates or drops a
+  trigger on `billing.invoices`, or a function body, dollar-quoted or a string, that writes it, when the module builds,
+  then it reports `ELMOD021` for a write and `ELMOD020` for a read of a private relation
+  (`Copy_ReadsOrWritesTheRelationItNames`, `AMigrationScript_ThatHooksOrWritesAnotherModulesTable_IsReported`).
+- Given a name the code completes at run time (`$"… FROM billing.{table}"`, `"… FROM billing." + table`, a `{0}`
+  placeholder, PL/pgSQL's `EXECUTE`), when the module builds, then nothing is reported for the part the text holds
+  (`ANameTheCodeBuildsAtRunTime_IsNotReported`, `DynamicSqlInAMigrationScript_IsNotReported`); on a host with
+  `EnforceModuleBoundaries()` the database refuses such a read of a private table.
 - Given a packaged module that sees only the owner's contract assembly, when the host builds, then a read of a private
   relation recorded in the module's manifest is `ELMOD025`
   (`TheManifest_RecordsTheSurface_TheReads_AndTheOptionalSources`,
@@ -256,6 +272,17 @@ The boundary stops accidental coupling, not code that goes around the framework 
   `[OptionalSource]` handler one of whose sources is not composed.
 - **FR-035**: The scan MUST NOT read a `FROM` inside a function call's parentheses, nor a C# string that does not start
   like SQL text, as a relation.
+- **FR-040**: With a PostgreSQL schema snapshot, the scan MUST resolve a relation named without a schema as the
+  application's connection resolves it: along a search path the same text sets, else in the snapshot's application
+  schema, else in the one schema of the snapshot that holds it; a name it resolves to another module's relation MUST be
+  checked as the qualified name is (FR-002, FR-003, FR-014) and recorded with its schema (FR-010).
+- **FR-041**: A name without a schema that several schemas of the snapshot hold, one of them another module's, MUST be
+  warned (`ELMOD030`), stay a warning under `TreatWarningsAsErrors`, and be attributed to no module.
+- **FR-042**: `COPY name FROM` MUST count as a write and `COPY name TO` as a read of the relation, a trigger created,
+  dropped or altered on a relation as a write of it, and a function or `DO` body written as a string literal MUST be
+  scanned like a dollar-quoted one.
+- **FR-043**: The scan MUST NOT report a name the code completes at run time (next to an interpolated or concatenated
+  value or a format placeholder, or before a dot that leads nowhere) as the part the text holds.
 - **FR-012**: A cycle of read dependencies MUST be reported as `ELMOD009`.
 - **FR-013**: A handler marked `[OptionalSource("Name")]` MUST answer the generic not-found without running while the
   application does not compose the named module, MUST run while it is composed, switched off or not, and MUST fail

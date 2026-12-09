@@ -88,7 +88,9 @@ internal static class ModuleReadDiscovery {
     private const string Category = "Elarion.Modules";
 
     // What a value the code computes in a string (an interpolation hole, a concatenated expression) is scanned as.
-    private const char Hole = '\u0001';
+    private const char Hole = SqlRelationScanner.Hole;
+
+    private const string SnapshotFileName = "elarion-sql-schema.json";
 
     private static readonly DiagnosticDescriptor PrivateRead = new(
         "ELMOD020",
@@ -179,8 +181,38 @@ internal static class ModuleReadDiscovery {
         + "with its rights whoever calls it; EXECUTE is granted to PUBLIC unless revoked. Found lexically, case-insensitive, "
         + "outside comments and string literals, in a module's migration scripts (V…__, B…__, R__).");
 
-    /// <summary>A relation named in SQL text, normalized (<c>schema.name</c>), and where.</summary>
-    internal sealed record SqlUse(string Relation, bool IsWrite, LocationInfo Location);
+    private static readonly DiagnosticDescriptor AmbiguousName = new(
+        "ELMOD030",
+        "A module names a relation without a schema that several schemas hold",
+        "Module '{0}' names '{1}' without a schema, which the application's search path does not resolve, and the "
+        + "schemas {2} each hold a relation '{1}', among them another module's; write the name with its schema",
+        Category,
+        DiagnosticSeverity.Warning,
+        true,
+        "A name without a schema resolves through the search path of the connection it runs on. The build resolves it "
+        + "as PostgreSQL would for the application: in the schema the snapshot records as the application's default "
+        + "(or the search path a SET search_path earlier in the text sets), else in the one schema of the snapshot that "
+        + "holds a relation of that name. When several do, the build cannot tell which the statement reads.");
+
+    /// <summary>
+    /// A relation named in SQL text, normalized (<c>schema.name</c>), and where. A name written without a schema is
+    /// <see cref="Unqualified"/>: its <see cref="Relation"/> is the name alone, resolved against the schema snapshot with
+    /// the <see cref="SearchPath"/> its text set (ADR-0182).
+    /// </summary>
+    internal sealed record SqlUse(string Relation, bool IsWrite, LocationInfo Location) {
+        public bool Unqualified { get; init; }
+
+        public string? SearchPath { get; init; }
+    }
+
+    /// <summary>
+    /// The relations of the application's database as a PostgreSQL schema snapshot lists them, sorted, and the schema the
+    /// snapshot records as the default, the first of the application's search path.
+    /// </summary>
+    internal sealed record SnapshotRelations(string? DefaultSchema, EquatableArray<SnapshotRelation> Relations);
+
+    /// <summary>A table or view of the schema snapshot.</summary>
+    internal sealed record SnapshotRelation(string Schema, string Name);
 
     /// <summary>The relations one type's string literals or records name, with the type's optional sources.</summary>
     internal sealed record CodeUses(string Namespace, EquatableArray<string> OptionalSources, EquatableArray<SqlUse> Uses);
@@ -280,7 +312,8 @@ internal static class ModuleReadDiscovery {
     private sealed record Sources(
         EquatableArray<CodeUses> Code,
         EquatableArray<CodeUses> Records,
-        EquatableArray<ScriptUses> Scripts);
+        EquatableArray<ScriptUses> Scripts,
+        SnapshotRelations? Snapshot);
 
     private sealed record Declarations(
         EquatableArray<OwnModule> Modules,
@@ -402,8 +435,18 @@ internal static class ModuleReadDiscovery {
             .Collect()
             .Select(static (all, _) => all.OrderBy(static s => s.TypeName, StringComparer.Ordinal).ToEquatableArray());
 
-        var sources = code.Combine(records).Combine(scripts)
-            .Select(static (source, _) => new Sources(source.Left.Left, source.Left.Right, source.Right));
+        // The schema snapshot, for the relations a name without a schema may resolve to (ADR-0182).
+        var snapshot = context.AdditionalTextsProvider
+            .Where(static file => string.Equals(Path.GetFileName(file.Path), SnapshotFileName,
+                StringComparison.OrdinalIgnoreCase))
+            .Select(static (file, ct) => file.GetText(ct)?.ToString())
+            .Collect()
+            .Select(static (all, _) => ReadSnapshot(all))
+            .WithTrackingName("ModuleReadsSnapshot");
+
+        var sources = code.Combine(records).Combine(scripts).Combine(snapshot)
+            .Select(static (source, _) => new Sources(
+                source.Left.Left.Left, source.Left.Left.Right, source.Left.Right, source.Right));
         var declarations = ownModules.Combine(classSurfaces).Combine(assemblySurface).Combine(optionalSources)
             .Select(static (source, _) => new Declarations(
                 source.Left.Left.Left, source.Left.Left.Right, source.Left.Right, source.Right));
@@ -469,12 +512,11 @@ internal static class ModuleReadDiscovery {
                 continue;
 
             // Only SQL text: a string that does not start like a statement is prose ("Loaded from settings.json").
-            var found = SqlRelationScanner.Scan(text);
-            if (found.Count == 0 || !SqlRelationScanner.StartsLikeSql(text, Hole))
+            if (!SqlRelationScanner.StartsLikeSql(text, Hole))
                 continue;
 
-            foreach (var use in found)
-                (uses ??= []).Add(new SqlUse(use.Relation, use.IsWrite, LocationInfo.From(node.GetLocation())));
+            foreach (var use in SqlRelationScanner.Scan(text, true))
+                (uses ??= []).Add(ToSqlUse(use, LocationInfo.From(node.GetLocation())));
         }
 
         if (uses is null || ctx.SemanticModel.GetDeclaredSymbol(type, ct) is not INamedTypeSymbol symbol)
@@ -522,8 +564,9 @@ internal static class ModuleReadDiscovery {
                 any = true;
                 return;
             default:
-                // A value the code computes breaks the text: nothing is read across it.
-                sb.Append(' ').Append(Hole).Append(' ');
+                // A value the code computes breaks the text: nothing is read across it, and a name it touches is only
+                // part of a name ("FROM billing." + table), so the hole keeps the text's own spacing.
+                sb.Append(Hole);
                 return;
         }
     }
@@ -534,9 +577,16 @@ internal static class ModuleReadDiscovery {
             if (content is InterpolatedStringTextSyntax text)
                 sb.Append(text.TextToken.ValueText);
             else
-                sb.Append(' ').Append(Hole).Append(' ');
+                sb.Append(Hole);
 
         return sb.ToString();
+    }
+
+    private static SqlUse ToSqlUse(SqlRelationScanner.Use use, LocationInfo location) {
+        return new SqlUse(use.Relation, use.IsWrite, location) {
+            Unqualified = use.Schema is null,
+            SearchPath = use.SearchPath
+        };
     }
 
     private static CodeUses? ReadRecord(GeneratorAttributeSyntaxContext ctx) {
@@ -544,12 +594,16 @@ internal static class ModuleReadDiscovery {
             return null;
 
         var uses = new List<SqlUse>();
-        foreach (var attribute in ctx.Attributes)
-            if (attribute.ConstructorArguments.Length > 0 &&
-                attribute.ConstructorArguments[0].Value is string table &&
-                SqlRelationScanner.ParseRelation(table) is { } relation)
-                uses.Add(new SqlUse(
-                    relation, false, LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation())));
+        foreach (var attribute in ctx.Attributes) {
+            if (attribute.ConstructorArguments.Length == 0 || attribute.ConstructorArguments[0].Value is not string table)
+                continue;
+
+            var location = LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation());
+            if (SqlRelationScanner.ParseRelation(table) is { } relation)
+                uses.Add(new SqlUse(relation, false, location));
+            else if (SqlRelationScanner.ParseUnqualified(table) is { } name)
+                uses.Add(new SqlUse(name, false, location) { Unqualified = true });
+        }
 
         return uses.Count == 0 ? null : new CodeUses(NamespaceOf(type), OptionalSourcesOf(type), uses.ToEquatableArray());
     }
@@ -559,7 +613,7 @@ internal static class ModuleReadDiscovery {
             return null;
 
         var content = text.ToString();
-        var uses = SqlRelationScanner.Scan(content);
+        var uses = SqlRelationScanner.Scan(content, true);
         var name = Path.GetFileName(file.Path);
         var isMigrationScript = IsMigrationScriptName(name);
         // Only a migration script runs with a module's role, so only there is SECURITY DEFINER a door (ADR-0181).
@@ -575,9 +629,40 @@ internal static class ModuleReadDiscovery {
         return new ScriptUses(
             file.Path,
             isMigrationScript,
-            uses.Select(use => new SqlUse(use.Relation, use.IsWrite, At(use.Start, use.Length))).Distinct()
-                .ToEquatableArray(),
+            uses.Select(use => ToSqlUse(use, At(use.Start, use.Length))).Distinct().ToEquatableArray(),
             definers.Select(definer => At(definer.Start, definer.Length)).ToEquatableArray());
+    }
+
+    // The relations of a PostgreSQL schema snapshot; none for a project without one, with two, with an unreadable one
+    // (the SQL generator reports it) or with SQLite's, which has no schemas.
+    private static SnapshotRelations? ReadSnapshot(ImmutableArray<string?> files) {
+        if (files.Length != 1 || files[0] is not { } text)
+            return null;
+
+        object? root;
+        try {
+            root = SnapshotJson.Parse(text);
+        }
+        catch (FormatException) {
+            return null;
+        }
+
+        if (root is not Dictionary<string, object?> document ||
+            !(document.TryGetValue("provider", out var provider) && provider as string == "postgresql") ||
+            !document.TryGetValue("tables", out var tables) || tables is not List<object?> list)
+            return null;
+
+        var relations = new List<SnapshotRelation>();
+        foreach (var table in list.OfType<Dictionary<string, object?>>())
+            if (table.TryGetValue("schema", out var schema) && schema is string schemaName &&
+                table.TryGetValue("name", out var name) && name is string relationName)
+                relations.Add(new SnapshotRelation(schemaName, relationName));
+
+        var defaultSchema = document.TryGetValue("defaultSchema", out var value) ? value as string : null;
+        return new SnapshotRelations(defaultSchema, relations.Distinct()
+            .OrderBy(static r => r.Schema, StringComparer.Ordinal)
+            .ThenBy(static r => r.Name, StringComparer.Ordinal)
+            .ToEquatableArray());
     }
 
     // The migration script names Elarion's runner reads (ADR-0143): V…__name.sql, B…__name.sql and R__name.sql.
@@ -877,11 +962,32 @@ internal static class ModuleReadDiscovery {
 
         ct.ThrowIfCancellationRequested();
 
-        // Each use, attributed to the module it is in and the module whose schema it names.
+        // Each use, attributed to the module it is in and the module whose schema it names; a name without a schema first
+        // resolved as the application's connection would resolve it.
         var reads = new List<ModuleRead>();
+        var names = new NameResolver(sources.Snapshot);
+        var ambiguous = new HashSet<(string Module, string Name)>();
         void Attribute(string? reader, SqlUse use, bool inScript, EquatableArray<string> optionalSources) {
             if (reader is null)
                 return;
+
+            if (use.Unqualified) {
+                // Unresolved, or the application's own schema: no module's relation.
+                var candidates = names.Resolve(use.Relation, use.SearchPath);
+                if (candidates.Count == 0 || (candidates.Count == 1 && candidates[0] == names.ApplicationSchema))
+                    return;
+
+                if (candidates.Count > 1) {
+                    ownSchemas.TryGetValue(reader, out var own);
+                    if (candidates.Any(s => s != own && known.OwnerOf(s) is { } owner && owner != reader) &&
+                        ambiguous.Add((reader, use.Relation)))
+                        diagnostics.Add(DiagnosticInfo.Create(AmbiguousName, use.Location, reader, use.Relation,
+                            NameResolver.List(candidates)));
+                    return;
+                }
+
+                use = use with { Relation = candidates[0] + "." + use.Relation, Unqualified = false, SearchPath = null };
+            }
 
             var schema = SqlRelationScanner.SchemaOf(use.Relation);
             if (IsSystemSchema(schema) ||
@@ -1140,6 +1246,57 @@ internal static class ModuleReadDiscovery {
             }
 
             set.Add(value);
+        }
+    }
+
+    /// <summary>
+    /// Resolves a relation name without a schema as PostgreSQL resolves it for the application (ADR-0182). The framework
+    /// sets no search path of a module's own: every module's code and migration scripts run on the application's
+    /// connection, whose search path starts with the application's schema, the snapshot's <c>defaultSchema</c>
+    /// (<c>public</c> without one). So a name resolves along the search path a <c>SET search_path</c> earlier in its text
+    /// set, else in the application's schema; where neither holds it, in the one schema of the snapshot that holds a
+    /// relation of that name, since the statement can only mean that one (a search path the build cannot see, a
+    /// role's or the connection string's, puts it there); where several do, the name is ambiguous. A name the snapshot
+    /// does not list, a project without a PostgreSQL snapshot, and a system name (<c>pg_*</c>) resolve to nothing.
+    /// </summary>
+    private sealed class NameResolver {
+        private readonly Dictionary<string, List<string>> _schemasByName = new(StringComparer.Ordinal);
+
+        public NameResolver(SnapshotRelations? snapshot) {
+            ApplicationSchema = snapshot?.DefaultSchema ?? "public";
+            if (snapshot is null)
+                return;
+
+            foreach (var relation in snapshot.Relations) {
+                if (!_schemasByName.TryGetValue(relation.Name, out var schemas))
+                    _schemasByName[relation.Name] = schemas = [];
+                schemas.Add(relation.Schema);
+            }
+        }
+
+        /// <summary>The application's schema: the first of its connection's search path.</summary>
+        public string ApplicationSchema { get; }
+
+        /// <summary>
+        /// The schemas <paramref name="name"/> may be read from: none when it resolves to no relation the snapshot
+        /// lists, one when it resolves, several when it is ambiguous.
+        /// </summary>
+        public List<string> Resolve(string name, string? searchPath) {
+            if (name.StartsWith("pg_", StringComparison.Ordinal) ||
+                !_schemasByName.TryGetValue(name, out var schemas))
+                return [];
+
+            var path = searchPath?.Split(',') ?? [ApplicationSchema];
+            foreach (var schema in path)
+                if (schemas.Contains(schema))
+                    return [schema];
+
+            return schemas;
+        }
+
+        /// <summary>The schemas, quoted and joined for a message: "'billing', 'shipping'".</summary>
+        public static string List(List<string> schemas) {
+            return string.Join(", ", schemas.Select(static s => "'" + s + "'"));
         }
     }
 

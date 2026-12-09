@@ -557,9 +557,10 @@ when the module's old steps were the newest of that stream.
 ## Module roles
 
 The build checks what a module reads of another module's schema in the SQL text it can see
-([Reading across modules](/docs/concepts/modules#reading-across-modules)). On PostgreSQL a host can make the database
-refuse what it cannot see: a name composed at run time, a table named without its schema, a module built without
-Elarion's generators
+([Reading across modules](/docs/concepts/modules#reading-across-modules)), with or without a schema, in `COPY` and in
+a trigger's `ON`. On PostgreSQL a host can make the database refuse what it cannot see: a name composed at run time
+(interpolated, concatenated, PL/pgSQL's `EXECUTE`), a table named without its schema in a project without the schema
+snapshot, DDL on another module's table other than a trigger, a module built without Elarion's generators
 ([ADR-0172](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)):
 
 ```csharp
