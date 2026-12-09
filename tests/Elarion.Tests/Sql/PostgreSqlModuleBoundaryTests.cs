@@ -3,6 +3,7 @@ using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
 using Elarion.Migrations;
+using Elarion.Modules;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Migrations;
@@ -104,6 +105,26 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
             (await ScalarAsync(oneShot, "SELECT current_user")).Should().Be(_prefix + "$app");
             using var code = ModuleCode.Enter(typeof(ShippingStep));
             (await ScalarAsync(oneShot, "SELECT current_user")).Should().Be(_prefix + "_shipping");
+        }
+    }
+
+    [Fact]
+    public async Task AModulesHostedService_ReadsItsOwnTables_ButNotAnotherModules_AndSoDoesATimerItStarts() {
+        var services = await MigratedAsync();
+        using var sweeper = new ShippingSweeper(services.GetRequiredService<IServiceScopeFactory>());
+        // What the generated registration of a module's hosted [Service] hands the host (ADR-0181).
+        var hosted = ModuleHostedService.For(services, typeof(ShippingSweeper), sweeper);
+
+        await hosted.StartAsync(Ct);
+        try {
+            foreach (var sweep in new[] { await sweeper.Loop.Task.WaitAsync(Ct), await sweeper.Timer.Task.WaitAsync(Ct) }) {
+                sweep.User.Should().Be(_prefix + "_shipping");
+                sweep.Parcels.Should().Be(0L);
+                sweep.BillingRefusal.Should().Be(InsufficientPrivilege);
+            }
+        }
+        finally {
+            await hosted.StopAsync(Ct);
         }
     }
 

@@ -9,6 +9,15 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A module's hosted services run as its module code** (`Elarion`, ADR-0181). On a host that enforces module
+  boundaries, a module's `[Service]` that is an `IHostedService` or a `BackgroundService` ran as no module's code, so its
+  loop ran under the application's role and could not read its own module's tables without `ModuleCode.Enter` by hand.
+  The generated registration now hands the host the service through the new `ModuleHostedService.For`, which wraps it
+  while the host tracks module code: `StartAsync`, `StopAsync` and the `IHostedLifecycleService` calls enter the
+  service's module, and the loop and what it starts (an awaited continuation, a `Task.Run`, a timer) carry it. A
+  `BackgroundService` stays one to the host, which still stops on a failing loop. A kernel hosted service, a host that
+  does not enforce module boundaries, and a module switched off are unchanged. See
+  [Hosted services](https://elarion.wimmesberger.dev/docs/concepts/services#hosted-services).
 - **JSON metadata of types many modules share is generated once** (`Elarion`, `Elarion.Abstractions`, ADR-0180). Every
   module that reached a shared-kernel type described it again in its `{ModuleClass}ElarionJsonMetadata`, though only
   one copy is used. An assembly marked `[assembly: SharedJsonMetadata]` now gets one

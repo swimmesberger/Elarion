@@ -602,8 +602,10 @@ A view runs with its owner's rights, so a reader reads the surface view without 
 startup and every step of its sequence), event consumer, scheduled job and seed; an actor's activation, turns and
 deactivation, as the module of the actor type; a connection, as the module of its handler (the handshake, the codec
 and what it does outside a handler), each connection observer as its own; a code migration step, as the module of its
-stream, so a session it resolves from `context.Services` creates objects its stream's role owns; and a call through
-another module's contract, whose generated forwarder enters the implementation's module. The SQL session takes on that
+stream, so a session it resolves from `context.Services` creates objects its stream's role owns; a module's hosted
+service (a `[Service]` that is an `IHostedService` or a `BackgroundService`), from its start to its stop, with its loop
+and the work it starts (a `Task.Run`, a timer); and a call through another module's contract, whose generated forwarder
+enters the implementation's module. The SQL session takes on that
 module's role before each statement: inside a transaction with `SET LOCAL ROLE`, so a rollback to a savepoint takes it
 back and a nested unit of work of another module puts the caller's role back when it commits; outside a transaction
 with `SET ROLE`, reset before the connection goes back to the pool. A one-shot session or transaction opened from
@@ -616,8 +618,8 @@ application's code outside its modules, a test) runs as `{prefix}$app`, set expl
 the bare login: it reads every module's read surface and the application's schema, never a module's private tables,
 whatever the login is, a superuser or the owner of the module schemas included. It costs what a module's statements
 cost: one `SET LOCAL ROLE` per transaction, or one `SET ROLE` and one `RESET ROLE` per connection a scope holds outside
-a transaction. Code that none of the paths above starts and that must run as a module, a module's own
-`BackgroundService` for one, enters its module's code by hand:
+a transaction. Code that none of the paths above starts and that must run as a module, a hosted service the host
+registers by hand (`AddHostedService<T>()`) or a thread of its own, enters its module's code by hand:
 
 ```csharp
 using var code = ModuleCode.Enter(typeof(DraftSweeper));

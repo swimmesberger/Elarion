@@ -158,6 +158,14 @@ Implementing `IHostedService` explicitly (as above) keeps the lifecycle methods 
 contract, so callers see only `PollNowAsync`. `IHostedService` is never registered as an injectable
 contract itself — only as the lifecycle forwarder.
 
+A module's hosted service is registered with its module: a module switched off registers none, so none runs. On a host
+that [enforces its module boundaries](/docs/capabilities/migrations#module-roles), it runs as its module's code from
+`StartAsync` to `StopAsync`: its `ExecuteAsync` loop, and what it starts (an awaited continuation, a `Task.Run`, a
+timer), carry the module, so a scope it opens reads and writes under the module's database role. A `BackgroundService`
+stays one to the host, which still stops on a failing loop. A kernel hosted service, under no module, runs as the
+application. A hosted service the host registers by hand (`AddHostedService<T>()`) is not wrapped; it enters its module
+with `using var code = ModuleCode.Enter(typeof(Self));`.
+
 <Callout type="info">
   For recurring or delayed background work, prefer [scheduled jobs](/docs/capabilities/scheduling) over a
   hand-rolled `BackgroundService` loop. Scheduled jobs share one scheduler with explicit overlap,

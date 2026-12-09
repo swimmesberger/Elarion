@@ -134,6 +134,7 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
             }
 
             foreach (var service in serviceList.OrderBy(s => s.HintName, StringComparer.Ordinal)) {
+                // A kernel service runs as its caller; a module's hosted service and contract calls as its module.
                 var code = GeneratePerServiceRegistration(service, FindModule(service, modules) is not null);
                 spc.AddSource($"{service.HintName}.g.cs", SourceText.From(code, Encoding.UTF8));
             }
@@ -431,8 +432,12 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
         if (service.IsHostedService) {
             sb.AppendLine("        services.Add(new ServiceDescriptor(");
             sb.AppendLine("            typeof(global::Microsoft.Extensions.Hosting.IHostedService),");
-            sb.AppendLine(
-                $"            sp => (global::Microsoft.Extensions.Hosting.IHostedService)sp.GetRequiredService<{anchor}>(),");
+            // A module's hosted service runs as its module's code while the host tracks it (ADR-0181), so its loop, and
+            // what it starts, takes on the module's database role.
+            var hosted = $"(global::Microsoft.Extensions.Hosting.IHostedService)sp.GetRequiredService<{anchor}>()";
+            sb.AppendLine(inModule
+                ? $"            sp => global::Elarion.Modules.ModuleHostedService.For(sp, typeof({service.ImplementationFqn}), {hosted}),"
+                : $"            sp => {hosted},");
             sb.AppendLine("            ServiceLifetime.Singleton));");
         }
 

@@ -18,8 +18,10 @@ namespace Elarion.Abstractions.Modules;
 /// through a module contract enters it too: a module's <c>[Service]</c> registered under a module contract is resolved
 /// through a generated forwarder that enters the implementation's type around every call, so the callee runs as its own
 /// module, whether it forwards to its handlers or reaches the database itself, and the caller is its own module again
-/// once the call returns. Code that none of these starts (a module's own background loop, a test) enters it by hand;
-/// until it does, it runs as the application.
+/// once the call returns. A module's hosted service (a <c>[Service]</c> that is an <c>IHostedService</c> or a
+/// <c>BackgroundService</c>) runs as its module's code too, from its start to its stop, and so does the work it starts
+/// (ADR-0181). Code that none of these starts (a hosted service the host registers by hand, a thread of its own, a
+/// test) enters it by hand; until it does, it runs as the application.
 /// </para>
 /// <para>
 /// The value flows with the execution context, like <see cref="System.Diagnostics.Activity.Current"/>: it reaches the
@@ -27,6 +29,7 @@ namespace Elarion.Abstractions.Modules;
 /// </para>
 /// </remarks>
 /// <example>
+/// A loop the host registers by hand, not through <c>[Service]</c>:
 /// <code>
 /// internal sealed class DraftSweeper(IServiceScopeFactory scopes) : BackgroundService {
 ///     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {

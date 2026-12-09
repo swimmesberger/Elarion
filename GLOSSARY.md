@@ -905,9 +905,10 @@ in no module; `db migrate` creates and grants them all (ADR-0172).
 _Avoid_: module user, module login, schema owner (the login owns the schema)
 
 **Module code**:
-The handler, stream handler, event consumer, scheduled job, actor, connection handler, migration step or contract
-implementation that runs now (`ModuleCode.Current`), whose module's role the SQL session takes on for its statements
-while the host enforces module boundaries; with none, the session takes on the application's role (ADR-0172).
+The handler, stream handler, event consumer, scheduled job, actor, connection handler, migration step, hosted service
+or contract implementation that runs now (`ModuleCode.Current`), whose module's role the SQL session takes on for its
+statements while the host enforces module boundaries; with none, the session takes on the application's role (ADR-0172,
+ADR-0181).
 _Avoid_: current module, module context, ambient module
 
 **Baseline script**:
