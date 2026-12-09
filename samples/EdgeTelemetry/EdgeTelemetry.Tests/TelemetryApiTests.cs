@@ -28,6 +28,10 @@ namespace EdgeTelemetry.Tests;
 public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<TelemetryHost> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // Readings are dated relative to today: the hypertable's 90-day retention policy drops older chunks, so a
+    // fixed date stops working once it is 90 days old, and the retention job then races the test.
+    private static readonly DateTimeOffset Yesterday = new(DateTimeOffset.UtcNow.Date.AddDays(-1), TimeSpan.Zero);
+
     // The client's side of the wire: the module's generated JSON metadata under the web defaults, which serves a client
     // as well as the host, and the module's one context, for the generic page envelopes the generator does not describe.
     private static readonly JsonSerializerOptions Wire =
@@ -77,7 +81,7 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
             "/devices/edge-1/history/stream?metric=temperature", Ct);
         missingLimit.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
-        var recordedAt = new DateTimeOffset(2026, 7, 14, 10, 0, 0, TimeSpan.Zero);
+        var recordedAt = Yesterday.AddHours(10);
         ReadingInput[] batch = [
             new() { DeviceId = "edge-1", Metric = "temperature", Value = 21.5, RecordedAt = recordedAt },
             new() {
@@ -288,7 +292,7 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
     [Fact]
     public async Task ReadingFeed_PagesNewestFirstByCursorOverTheSqlSession() {
         using var client = await StartAsync();
-        var start = new DateTimeOffset(2026, 7, 16, 8, 0, 0, TimeSpan.Zero);
+        var start = Yesterday.AddHours(12);
         var readings = Enumerable.Range(0, 5)
             .Select(i => new ReadingInput {
                 DeviceId = "feed-1", Metric = "temperature", Value = i, RecordedAt = start.AddMinutes(i)
@@ -320,7 +324,7 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
     [Fact]
     public async Task SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow() {
         using var client = await StartAsync();
-        var recordedAt = new DateTime(2026, 7, 15, 8, 0, 0, DateTimeKind.Utc);
+        var recordedAt = Yesterday.AddHours(8).UtcDateTime;
         foreach (var (value, minutes) in new[] { (1013.25, 0), (1009.5, 10) }) {
             ReadingInput[] reading = [
                 new() { DeviceId = "sheet-1", Metric = "pressure", Value = value, RecordedAt = recordedAt.AddMinutes(minutes) }
