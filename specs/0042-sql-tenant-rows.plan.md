@@ -1,0 +1,68 @@
+---
+type: Plan
+title: "Plan 0042: rows per tenant on the SQL tier"
+description: "How spec 0042 is built: the attribute and the tenant column on the record's static interface, the tenant predicate in the generated texts, one runtime step that binds, stamps and guards the tenant after the generated binders, the build checks, the row-level security setting on the session and the policies db migrate keeps, and the outbox's tenant column, with the tests of each."
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-09T12:00:00Z }
+status: stable
+---
+# Plan 0042: rows per tenant on the SQL tier
+
+How [spec 0042](0042-sql-tenant-rows.md) is built. The decision and its rejected alternatives are in
+[ADR-0190](../docs/decisions/0190-the-sql-tier-scopes-rows-per-tenant.md).
+
+## State
+
+- Declaration, generated texts and runtime scoping (FR-001 to FR-009, FR-016): planned.
+- Build checks (FR-010, FR-011): planned.
+- Row-level security (FR-012 to FR-014): planned.
+- Outbox tenant (FR-015): planned.
+
+## Declaration and runtime scoping (FR-001 to FR-009, FR-016)
+
+| Project | Change |
+|---|---|
+| `src/Elarion.Sql` | `SqlTenantScopedAttribute`; `SqlTenantColumn` (column name, value kind, the predicate fragment, parse, unset and compare) and `ISqlRecord<TSelf>.Tenant` (`static virtual`, `null` by default); `ISqlStatementSession.TenantContext` (default `null`); `SqlSession` and `ConnectionSqlSession` take an optional `ITenantContext`; `SqlTenantRows.Apply<T>(session, command)` and `session.TenantId<T>()` |
+| `src/Elarion.Sql.Generators` | `SqlRecordMapperGenerator.Tenancy.cs`: reads the attribute (`ELSQL066`), the predicate appended to the key predicate and to the keys texts, the tenant column left out of the assignable columns, the upsert's `WHERE`, the `Tenant` member of the record; one-line hooks in `Keys.cs`, `Many.cs`, `ForeignKeys.cs`, `Archive.cs` |
+
+`SqlTenantRows.Apply<T>` runs after the generated binder of every statement of `SqlKeyStatements`, `SqlManyStatements`,
+`SqlUniqueStatements`, `SqlArchiveStatements`, the children by keys and the inserts; for a record whose `Tenant` is
+`null` it returns at once. It reads the command's tenant parameter, named like the column:
+
+- in a tenant: absent (a statement by key) is added with the tenant; present (a statement by row, or a key that holds
+  the tenant) is checked, element by element for an array, unset values stamped, another value refused;
+- in the system scope: absent drops the predicate fragment from the text; present must not be unset;
+- with neither: `TenantScopeViolationException`.
+
+The upsert and insert-or-get read the answer: no row back (or no row affected) from the upsert, no row found after
+the conflict of the insert-or-get, is the violation. COPY checks and stamps each row while it writes it, through the
+same `SqlTenantColumn`, so a refused row aborts the copy before it completes.
+
+## Build checks (FR-010, FR-011)
+
+`SqlRecordMapperGenerator.Tenancy.cs` collects the tables of the scoped records of the compilation with their tenant
+column. `Resolve` of a fixed-text statement already scans its relations (`SqlRelationScanner`); a relation that is one
+of these tables and a text that does not contain the column as a word is `ELSQL068`. `CheckUnique` gets one call that
+compares a mapped constraint's snapshot columns with the tenant column (`ELSQL067`).
+
+## Row-level security (FR-012 to FR-014)
+
+| Project | Change |
+|---|---|
+| `src/Elarion.Sql` | `SqlTenantTables` (registry the generated module initializer fills: table, column, value kind); `SqlTenantRowsSetting` (the setting's name and values); `SqlSession` sets `elarion.tenant` with `set_config` when it differs from the value it last set on the connection, forgets it after a rollback, a rollback to a savepoint and a closed connection, resets it before release, and applies it in `PrepareStatement(Async)` for EF Core |
+| `src/Elarion.Sql.PostgreSql` | `EnforceTenantRows()` (throws off PostgreSQL), `TenantRowPolicyProvisioner` run by the migration session at the end of the plan (per table, as its owner when the login is not), the migration session's setting `*`, the login check |
+
+## Outbox (FR-015)
+
+`Elarion.Messaging.Outbox`: version 2 of the stream adds `tenant_id text NULL`; `OutboxMessage.TenantId`; the bus
+records `ITenantContext.TenantId` outside the system scope; the delivery enters `Scope(tenant)` in the consumer scope.
+
+## Tests
+
+- `tests/Elarion.Tests/Generators/SqlTenantRowsGeneratorTests.cs`: the texts of each statement kind, `ELSQL066` to
+  `ELSQL068`, the cache.
+- `tests/Elarion.Tests/Sql/SqlTenantRowsTests.cs`: one scenario per statement kind on SQLite and PostgreSQL
+  (`PostgreSqlTenantRowsTests`), no tenant, system scope, `Scope`, unscoped records.
+- `tests/Elarion.Tests/Sql/PostgreSqlTenantRowPolicyTests.cs`: migrate, idempotence, raw connection, hand-written SQL,
+  EF Core context on the session, pool return.
+- `tests/Elarion.Tests/Messaging/OutboxTenantTests.cs`: the delivery's tenant.
+- `tests/Elarion.Benchmarks/SqlMapping/PostgreSqlSqlTenantRowsBenchmarks.cs`: find by key and a page, scoped and not.
