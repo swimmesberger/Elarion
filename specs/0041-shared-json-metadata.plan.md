@@ -13,9 +13,12 @@ in ADR-0180.
 ## State
 
 - FR-001 to FR-010: built and tested.
-- FR-011: the shared class is written by the same emitter as a module's class, with the same `JsonMetadataServices`
-  calls and `[UnsafeAccessor]` setters the EF-free sample publishes with NativeAOT. No sample uses shared metadata, so
-  no publish verifies it on its own.
+- FR-011: built and verified by the Notebook sample (`samples/Notebook`): two modules over a kernel marked
+  `[assembly: SharedJsonMetadata]`, published with NativeAOT without a trimming or AOT warning. CI's NativeAOT job runs
+  the binary with `samples/Notebook/aot-smoke.sh`, which writes and reads the shared types through both modules (a
+  constructor parameter, a list of a polymorphic base, a nullable enum, a dictionary key). Building the sample found that
+  an enum naming `JsonStringEnumConverter<T>` was refused as a dictionary key (`ELRPC016`), shared or not; the planner
+  now accepts System.Text.Json's enum converters there.
 
 ## Changes
 

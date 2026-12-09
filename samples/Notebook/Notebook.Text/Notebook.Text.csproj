@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Notebook sample — the shared kernel: formatted text that both modules of the application reach, described once by the JSON metadata generated here (ADR-0180).</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <!-- [assembly: SharedJsonMetadata] asks Elarion's generator for the metadata of this assembly's public types, so the
+       assembly references Elarion (the package bundles the generator; building from source, the generator is
+       referenced as an analyzer). It declares no module. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+</Project>

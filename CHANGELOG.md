@@ -1208,6 +1208,12 @@ minor releases may include breaking changes.
   round trip per row and is slower than EF Core's batched `SaveChangesAsync`; use `CopyInAsync` for more than a
   handful of rows. The benchmarks are in `tests/Elarion.Benchmarks` (`--filter "*SqlVersusEfCore*"`). See
   [Against EF Core](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#against-ef-core).
+- **The Notebook sample: shared JSON metadata under NativeAOT** (`samples/Notebook`, ADR-0180). Two modules, Pages and
+  Comments, reach the formatted text of a kernel assembly marked `[assembly: SharedJsonMetadata]`; neither module's
+  generated metadata describes it, and both contribute the kernel's `ElarionSharedJsonMetadata`. The application
+  publishes with NativeAOT without a trimming or AOT warning, and CI runs the native binary against the requests of the
+  sample's tests (`samples/Notebook/aot-smoke.sh`). See
+  [Shared-kernel types](https://elarion.wimmesberger.dev/docs/capabilities/serialization#shared-kernel-types).
 
 ## [0.5.2] - 2026-12-05
 

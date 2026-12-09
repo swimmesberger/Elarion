@@ -117,6 +117,9 @@
     <Project Path="samples/EdgeTelemetry/EdgeTelemetry.Tests/EdgeTelemetry.Tests.csproj"/>
     <Project Path="samples/LiveQuotes/LiveQuotes.Api/LiveQuotes.Api.csproj"/>
     <Project Path="samples/LiveQuotes/LiveQuotes.Tests/LiveQuotes.Tests.csproj"/>
+    <Project Path="samples/Notebook/Notebook.Text/Notebook.Text.csproj"/>
+    <Project Path="samples/Notebook/Notebook.Api/Notebook.Api.csproj"/>
+    <Project Path="samples/Notebook/Notebook.Tests/Notebook.Tests.csproj"/>
     <Project Path="samples/TimeTracking/TimeTracking.Contract/TimeTracking.Contract.csproj"/>
     <Project Path="samples/TimeTracking/TimeTracking/TimeTracking.csproj"/>
     <Project Path="samples/TimeTracking/TimeTracking.Csv/TimeTracking.Csv.csproj"/>

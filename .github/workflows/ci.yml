@@ -138,7 +138,7 @@ jobs:
   aot:
     name: NativeAOT sample
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
 
@@ -162,6 +162,22 @@ jobs:
             echo "::error::The NativeAOT publish reported trimming or AOT warnings."
             exit 1
           fi
+
+      - name: Publish Notebook with NativeAOT
+        # Two modules over a shared kernel marked [assembly: SharedJsonMetadata] (ADR-0180): the formatted text is
+        # described once, by the kernel's generated metadata, and both modules read and write it through it.
+        run: |
+          dotnet publish samples/Notebook/Notebook.Api --configuration Release --runtime linux-x64 \
+            --output artifacts/notebook 2>&1 | tee publish-notebook.log
+          if grep -E "IL[23][0-9]{3}" publish-notebook.log; then
+            echo "::error::The NativeAOT publish reported trimming or AOT warnings."
+            exit 1
+          fi
+
+      - name: Run the Notebook binary
+        # The native binary answers the requests of the sample's tests: the shared JSON metadata works without
+        # reflection, through both modules, over the generated endpoints and the operation wire.
+        run: samples/Notebook/aot-smoke.sh artifacts/notebook/Notebook.Api
 
   npm:
     name: npm (${{ matrix.package }})

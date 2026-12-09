@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <Description>Notebook sample — two modules that share a kernel of formatted-text types, described once by the shared JSON metadata of the kernel's assembly (ADR-0180), in an application published with NativeAOT.</Description>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- Deliberately small: no database, no authentication, two modules that keep their pages and comments in memory. What
+       it shows is the JSON: both modules reach the formatted text of Notebook.Text, neither describes it, and the
+       native binary reads and writes it through the metadata generated once in that assembly. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
+    <ProjectReference Include="..\Notebook.Text\Notebook.Text.csproj"/>
+  </ItemGroup>
+
+  <!-- The generator as an analyzer (building from source; from NuGet it ships inside the Elarion package): the
+       bootstrapper, the handler registrations, the generated endpoints and each module's JSON metadata. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+</Project>
