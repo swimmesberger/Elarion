@@ -1195,6 +1195,14 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A `required` member no longer makes a request's initialized members required** (`Elarion.Schema`): in a request
+  with a `required` member, or a positional record, the schema listed every non-nullable member with an initializer
+  (`int Take { get; init; } = 50`) in `required`, although the server accepts it missing, so the generated client made
+  callers send it. The serializer builds such a type through a parameterized creator, and the export found no instance
+  to read the initializers from; it now builds one through the type's constructor with each parameter's default. A
+  `required` or `[JsonRequired]` member stays required even with an initializer, as the serializer refuses a call
+  without it. Regenerate `rpc-schema.json` and the client. See
+  [Requiredness](https://elarion.wimmesberger.dev/docs/capabilities/transports/schema-generation#requiredness).
 - **The in-memory unit of work warns once per host** (`Elarion`): a host on `UseInMemory()` logged its warning that
   commit and rollback do nothing for every command, since the unit of work is scoped and kept its "warned" flag per
   instance. The flag is now the host's.

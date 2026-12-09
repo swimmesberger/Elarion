@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Dispatch;
@@ -790,26 +791,30 @@ public static class OperationSchemaExporter {
                                            && (TypeUnionContainsNull(node["type"]) || EnumContainsNull(node["enum"])));
     }
 
+    /// <summary>
+    /// Whether a non-nullable request member may be left out because the server supplies a value: a constructor parameter
+    /// default, or an initializer observed on a constructed instance. A member System.Text.Json itself requires (a C#
+    /// <c>required</c> member, <c>[JsonRequired]</c>) has none on the wire, whatever its declaration initializes it to.
+    /// </summary>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
     private static bool HasDefaultValue(
         JsonTypeInfo typeInfo, JsonPropertyInfo property, ref object? probe, ref bool probed) {
-        if (property.AssociatedParameter is { HasDefaultValue: true }) return true;
+        if (property.IsRequired) return false;
+
+        // A constructor parameter binds the member; a member initializer (a required member set in the creator's object
+        // initializer) has no default of its own.
+        if (property.AssociatedParameter is { } parameter)
+            return parameter is { HasDefaultValue: true, IsMemberInitializer: false };
 
         // An initializer is only observable on an instance: construct one once per type and compare the member
         // with the CLR default. An initializer that equals the CLR default (= 0, = false) is indistinguishable
         // from none — declare the member nullable or give it a non-default value.
-        if (property.Get is null || property.AssociatedParameter is not null || typeInfo.CreateObject is not { } create)
-            return false;
+        if (property.Get is null) return false;
 
         if (!probed) {
             probed = true;
-            try {
-                probe = create();
-            }
-            catch (Exception) {
-                probe = null;
-            }
+            probe = Construct(typeInfo);
         }
 
         if (probe is null) return false;
@@ -817,10 +822,55 @@ public static class OperationSchemaExporter {
         try {
             var value = property.Get(probe);
             return value is not null
-                   && !(property.PropertyType.IsValueType && value.Equals(System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(property.PropertyType)));
+                   && !(property.PropertyType.IsValueType && value.Equals(RuntimeHelpers.GetUninitializedObject(property.PropertyType)));
         }
         catch (Exception) {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Constructs an instance of a request type to observe its initializers, or <see langword="null"/> when it cannot be
+    /// built. Metadata with a parameterless creator uses it. A type the serializer builds through a parameterized creator
+    /// — a positional record, or a type with <c>required</c> members, whose metadata has no parameterless creator — is
+    /// built through its constructor with each parameter's default value (the CLR default where it declares none);
+    /// <c>required</c> only binds the compiler, so the initializers run as they do for a call.
+    /// </summary>
+    [RequiresUnreferencedCode(SchemaReflectionMessage)]
+    [RequiresDynamicCode(SchemaReflectionMessage)]
+    private static object? Construct(JsonTypeInfo typeInfo) {
+        try {
+            if (typeInfo.CreateObject is { } create) return create();
+
+            if (typeInfo.ConstructorAttributeProvider is not ConstructorInfo { IsStatic: false } constructor
+                || constructor.DeclaringType is not { IsAbstract: false })
+                return null;
+
+            var arguments = constructor.GetParameters().Select(static parameter => parameter.HasDefaultValue
+                    ? DefaultArgument(parameter)
+                    : ClrDefault(parameter.ParameterType))
+                .ToArray();
+            return constructor.Invoke(arguments);
+        }
+        catch (Exception) {
+            return null;
+        }
+
+        // A parameter's declared default; an enum default is stored as its underlying value, and a value type declared
+        // "= default" has none stored.
+        static object? DefaultArgument(ParameterInfo parameter) {
+            var type = Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType;
+            return parameter.DefaultValue switch {
+                null => Nullable.GetUnderlyingType(parameter.ParameterType) is null ? ClrDefault(parameter.ParameterType) : null,
+                var value when type.IsEnum && value.GetType() != type => Enum.ToObject(type, value),
+                var value => value
+            };
+        }
+
+        static object? ClrDefault(Type type) {
+            return type.IsValueType && Nullable.GetUnderlyingType(type) is null
+                ? RuntimeHelpers.GetUninitializedObject(type)
+                : null;
         }
     }
 

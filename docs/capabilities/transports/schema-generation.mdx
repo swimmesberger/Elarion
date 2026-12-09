@@ -125,10 +125,13 @@ JSON configuration, so names and enum spellings match calls. The generated clien
 
 One rule, in both directions ([ADR-0082](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0082-requiredness-comes-from-nullability-in-both-directions.md)):
 a **non-nullable** property is `required` on the wire, a **nullable** property is optional. The C# `required`
-modifier and `[JsonRequired]` do not change the schema. For **request** types a non-nullable property with a
+modifier and `[JsonRequired]` do not make a nullable member required. For **request** types a non-nullable property with a
 default is also optional to send: a constructor parameter default (`int Size = 10`) or an initializer that yields a
-non-default value (`List<string> Tags { get; init; } = []`). An initializer equal to the CLR default (`= 0`,
-`= false`) is indistinguishable from none, so give such a member a constructor default or make it nullable.
+non-default value (`List<string> Tags { get; init; } = []`), also in a positional record or a type with `required`
+members, which the export builds through its constructor with each parameter's default. An initializer equal to the
+CLR default (`= 0`, `= false`) is indistinguishable from none, so give such a member a constructor default or make it
+nullable. A non-nullable `required` or `[JsonRequired]` member stays required even with an initializer: the
+serializer refuses a call without it.
 
 For **response**, event and error-payload types, every non-nullable member is always written, so it is required.
 Result and event types must therefore not opt members out with `[JsonIgnore(Condition = WhenWritingDefault)]` (or
