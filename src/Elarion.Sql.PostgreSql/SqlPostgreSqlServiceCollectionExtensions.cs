@@ -167,7 +167,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
         services.TryAddSingleton<IMigrationDatabaseFactory>(
             sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey,
-                sp.GetService<PostgreSqlModuleBoundaryOptions>()));
+                sp.GetService<PostgreSqlModuleBoundaryOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp)));
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.
         services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);

@@ -24,7 +24,8 @@ internal sealed class ModuleRoleProvisioner(
     string historyTableName,
     int commandTimeoutSeconds,
     bool exclusive,
-    ILogger logger) {
+    ILogger logger,
+    IReadOnlyList<string>? modulesWithoutSchema = null) {
     private const int RoleStatementAttempts = 5;
 
     private ModuleRolePlan? _plan;
@@ -52,6 +53,13 @@ internal sealed class ModuleRoleProvisioner(
             await ExecuteAsync(statement, cancellationToken);
         if (_plan.DefaultSchema is { } defaultSchemaName)
             await TransferOwnershipAsync(defaultSchemaName, _plan.ApplicationRole, cancellationToken);
+        // A module without a schema has no stream and no role: what it writes is the application's, which a host that
+        // turned the boundaries on would otherwise only learn from the absence of a line.
+        if (modulesWithoutSchema is { Count: > 0 })
+            logger.LogInformation(
+                "{Count} module(s) own no schema ({Modules}): their tables stay with the application role {Role}, so no " +
+                "module boundary applies to them.", modulesWithoutSchema.Count, string.Join(", ", modulesWithoutSchema),
+                _plan.ApplicationRole);
 
         foreach (var module in _plan.Modules.Where(static m => m.Runs)) {
             await EnsureSchemaAsync(module.Schema, cancellationToken);

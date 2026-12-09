@@ -23,10 +23,12 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     private readonly long _advisoryLockKey;
     private readonly ILogger _logger;
     private readonly string? _rolePrefix;
+    private readonly IReadOnlyList<string> _modulesWithoutSchema;
 
     public PostgreSqlMigrationDatabase(string connectionString, MigrationOptions options,
-        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null)
-        : this(options, advisoryLockKey, logger) {
+        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null,
+        IReadOnlyList<string>? modulesWithoutSchema = null)
+        : this(options, advisoryLockKey, logger, modulesWithoutSchema) {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(connectionString).SearchPath);
         _connectionString = connectionString;
@@ -34,18 +36,21 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     }
 
     public PostgreSqlMigrationDatabase(NpgsqlDataSource dataSource, MigrationOptions options,
-        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null)
-        : this(options, advisoryLockKey, logger) {
+        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null,
+        IReadOnlyList<string>? modulesWithoutSchema = null)
+        : this(options, advisoryLockKey, logger, modulesWithoutSchema) {
         ArgumentNullException.ThrowIfNull(dataSource);
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).SearchPath);
         _dataSource = dataSource;
         _rolePrefix = boundaries?.ResolvePrefix(dataSource.ConnectionString);
     }
 
-    private PostgreSqlMigrationDatabase(MigrationOptions options, long advisoryLockKey, ILogger? logger) {
+    private PostgreSqlMigrationDatabase(MigrationOptions options, long advisoryLockKey, ILogger? logger,
+        IReadOnlyList<string>? modulesWithoutSchema) {
         ArgumentNullException.ThrowIfNull(options);
         MigrationTableName.Validate(options.HistoryTableName);
         _options = options;
+        _modulesWithoutSchema = modulesWithoutSchema ?? [];
         _advisoryLockKey = advisoryLockKey;
         _logger = logger ?? NullLogger.Instance;
     }
@@ -79,7 +84,8 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
             LockTimeoutSeconds,
             _logger,
             _rolePrefix,
-            _options.HistoryTableName);
+            _options.HistoryTableName,
+            _modulesWithoutSchema);
     }
 
     /// <summary>

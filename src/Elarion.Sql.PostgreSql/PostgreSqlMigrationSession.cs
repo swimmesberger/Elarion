@@ -34,13 +34,14 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         int lockTimeoutSeconds,
         ILogger logger,
         string? rolePrefix = null,
-        string historyTableName = "elarion_schema_history") {
+        string historyTableName = "elarion_schema_history",
+        IReadOnlyList<string>? modulesWithoutSchema = null) {
         _connection = connection;
         // A host that enforces module boundaries (ADR-0172): each stream runs under its module's database role.
         _roles = rolePrefix is null
             ? null
             : new ModuleRoleProvisioner(connection, rolePrefix, schema, historyTableName, commandTimeoutSeconds, holdsLock,
-                logger);
+                logger, modulesWithoutSchema);
         _lifetime = lifetime;
         _commandTimeoutSeconds = commandTimeoutSeconds;
         _holdsLock = holdsLock;

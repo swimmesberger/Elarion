@@ -34,6 +34,12 @@ minor releases may include breaking changes.
   `CreatedAt` reads `created_at`. A property that matches several columns alike is the new error `ELSQL065`; name its
   column with `[SqlColumn]`. See
   [Records from the schema](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#records-from-the-schema).
+- **`EnforceModuleBoundaries()` names the modules it leaves to the application role** (`Elarion.Sql.PostgreSql`). A
+  module that declares no schema gets no role, and a host whose modules all own no schema got only the application's
+  role, with nothing in the log but `Handed N object(s) of schema public to the database role {prefix}$app`. `db migrate`
+  now logs once, at `Information`, how many modules own no schema and which, and that their tables stay with the
+  application role, so no module boundary applies to them. See
+  [Migrations › Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles).
 - **The calls the composition entry replaced name their replacement** (`Elarion`, `Elarion.AspNetCore`).
   `builder.Services.AddElarion(builder.Configuration)` failed with `CS1503: cannot convert from 'ConfigurationManager' to
   'Action<IElarionBuilder>?'`, which says nothing about the new call. It, `services.AddElarionCurrentUser(…)` and

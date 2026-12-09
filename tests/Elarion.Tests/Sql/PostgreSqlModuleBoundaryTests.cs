@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Hosting;
 using Elarion.Pipeline;
 using Elarion.Migrations;
 using Elarion.Modules;
@@ -269,6 +270,58 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
             .Which.Message.Should().Contain($"login '{login}' is a login with BYPASSRLS");
     }
 
+    // EnforceModuleBoundaries gives a role only to a module with a schema; one without says so once, at provisioning.
+    [Fact]
+    public async Task ModulesWithoutASchema_AreNamedAtProvisioning_AsLeftToTheApplicationRole() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(Ct);
+        var entries = new List<(LogLevel Level, EventId Event, string Message)>();
+        var services = Compose(connectionString, composing => {
+            composing.AddLogging(logging => logging.AddProvider(new CapturingLoggerProvider(entries, category: null)));
+            composing.AddSingleton(new ElarionCompositionDescription {
+                Application = Assembly("Host"),
+                Modules = [
+                    new ElarionComposedModule { Name = "Billing", Assembly = Assembly("Billing"), Schema = "billing" },
+                    new ElarionComposedModule { Name = "Notifications", Assembly = Assembly("Notifications") },
+                    new ElarionComposedModule { Name = "Shipping", Assembly = Assembly("Shipping"), Schema = "shipping" },
+                    new ElarionComposedModule { Name = "Reporting", Assembly = Assembly("Reporting") }
+                ]
+            });
+        });
+
+        await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        List<(LogLevel Level, EventId Event, string Message)> logged;
+        lock (entries) logged = [.. entries.Where(static e => e.Message.Contains("own no schema", StringComparison.Ordinal))];
+        var line = logged.Should().ContainSingle().Which;
+        line.Level.Should().Be(LogLevel.Information);
+        line.Message.Should().Be(
+            $"2 module(s) own no schema (Notifications, Reporting): their tables stay with the application role {_prefix}$app, " +
+            "so no module boundary applies to them.");
+    }
+
+    [Fact]
+    public async Task EveryModuleWithASchema_SaysNothingAboutModulesWithout() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(Ct);
+        var entries = new List<(LogLevel Level, EventId Event, string Message)>();
+        var services = Compose(connectionString, composing => {
+            composing.AddLogging(logging => logging.AddProvider(new CapturingLoggerProvider(entries, category: null)));
+            composing.AddSingleton(new ElarionCompositionDescription {
+                Application = Assembly("Host"),
+                Modules = [new ElarionComposedModule { Name = "Billing", Assembly = Assembly("Billing"), Schema = "billing" }]
+            });
+        });
+
+        await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        lock (entries) entries.Should().NotContain(static e => e.Message.Contains("own no schema", StringComparison.Ordinal));
+    }
+
+    private static ElarionComposedAssembly Assembly(string name) {
+        return new ElarionComposedAssembly { Name = name, Version = "1.0.0" };
+    }
+
     // Runs the startup check of the login as the host runs it, and returns what it logged at any level.
     private async Task<List<(LogLevel Level, EventId Event, string Message)>> RunLoginCheckAsync(string connectionString) {
         var entries = new List<(LogLevel Level, EventId Event, string Message)>();
@@ -287,10 +340,11 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
         lock (entries) return [.. entries];
     }
 
-    private sealed class CapturingLoggerProvider(List<(LogLevel, EventId, string)> entries, string category)
+    // Captures one category, or every one when category is null.
+    private sealed class CapturingLoggerProvider(List<(LogLevel, EventId, string)> entries, string? category)
         : ILoggerProvider {
         public ILogger CreateLogger(string categoryName) {
-            return categoryName == category ? new Logger(entries) : NullLogger.Instance;
+            return category is null || categoryName == category ? new Logger(entries) : NullLogger.Instance;
         }
 
         public void Dispose() {
@@ -317,10 +371,11 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
     }
 
     // Billing keeps invoices private and publishes their totals; Shipping keeps parcels and publishes nothing.
-    private ServiceProvider Compose(string connectionString) {
+    private ServiceProvider Compose(string connectionString, Action<IServiceCollection>? configure = null) {
         var assembly = typeof(PostgreSqlModuleBoundaryTests).Assembly;
         var services = new ServiceCollection();
         services.AddLogging();
+        configure?.Invoke(services);
         services.AddElarionPostgreSql(connectionString);
         services.AddPostgreSqlModuleBoundaries(new PostgreSqlModuleBoundaryOptions { RolePrefix = _prefix });
         services.AddElarionMigrations(options => {

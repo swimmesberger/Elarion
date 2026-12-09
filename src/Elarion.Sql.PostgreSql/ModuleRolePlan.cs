@@ -1,4 +1,6 @@
+using Elarion.Hosting;
 using Elarion.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Sql.PostgreSql;
 
@@ -50,6 +52,16 @@ internal sealed class ModuleRolePlan {
                 stream.Runs))
             .ToList();
         return new ModuleRolePlan(login, ModuleRoleNames.Application(prefix), modules, defaultSchema, historyTableName);
+    }
+
+    /// <summary>
+    /// The composed modules that declare no schema, by name, as the generated composition describes them: they have no
+    /// stream and no role, so what they write is the application role's. Empty for a host composed without the entry.
+    /// </summary>
+    public static IReadOnlyList<string> ModulesWithoutSchema(IServiceProvider services) {
+        return services.GetService<ElarionCompositionDescription>() is { } composition
+            ? [.. composition.Modules.Where(static module => module.Schema is null).Select(static module => module.Name)]
+            : [];
     }
 
     /// <summary>The role a stream's history and steps run as: its module's, or the application's.</summary>

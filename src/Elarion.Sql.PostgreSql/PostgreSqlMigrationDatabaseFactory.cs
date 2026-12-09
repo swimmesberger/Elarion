@@ -15,9 +15,11 @@ namespace Elarion.Sql.PostgreSql;
 internal sealed class PostgreSqlMigrationDatabaseFactory(
     NpgsqlDataSource dataSource,
     long advisoryLockKey,
-    PostgreSqlModuleBoundaryOptions? boundaries = null)
+    PostgreSqlModuleBoundaryOptions? boundaries = null,
+    IReadOnlyList<string>? modulesWithoutSchema = null)
     : IMigrationDatabaseFactory {
     public IMigrationDatabase Create(MigrationOptions options, ILogger? logger) {
-        return new PostgreSqlMigrationDatabase(dataSource, options, advisoryLockKey, logger, boundaries);
+        return new PostgreSqlMigrationDatabase(dataSource, options, advisoryLockKey, logger, boundaries,
+            modulesWithoutSchema);
     }
 }

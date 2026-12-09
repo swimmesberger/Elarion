@@ -587,6 +587,13 @@ login of the connection string unless `RolePrefix` sets it: roles belong to the 
 applications with their own logins never share one. A name longer than 63 bytes keeps its start and ends in `_` and
 eight hex digits of a hash of the whole name.
 
+A module that declares no schema has no stream and no role: its tables are the application's, in the application's
+schema, owned by `{prefix}$app`, and no boundary applies between it and the application or the other modules without a
+schema. `db migrate` says so once, at `Information`, naming them:
+`2 module(s) own no schema (Notifications, Reporting): their tables stay with the application role shop$app, so no module
+boundary applies to them.` A host whose modules all own no schema gets only the application's role. Give a module a
+schema to put it behind a boundary ([Module migration streams](#module-migration-streams)).
+
 **What `db migrate` does**, on every run, every statement idempotent:
 
 1. Checks that the login may create roles (`CREATEROLE`, or a superuser), and stops before any step when it may not.
