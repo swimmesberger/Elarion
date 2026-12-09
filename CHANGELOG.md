@@ -1263,6 +1263,15 @@ minor releases may include breaking changes.
   The generated client then typed `tip: StepTip | null` in one place and `tip?: StepTip | null` in the other. The
   export now reads the nullability from the node the reference points to, so both places are typed alike. Regenerate
   `rpc-schema.json` and the client.
+- **A tenant read before the principal is seeded no longer leaves the request without one** (`Elarion`, ADR-0186). An
+  operation runs in the HTTP request scope, which the application's middleware shares. A middleware ahead of
+  `app.UseElarion()` that touched tenant-scoped state (a user provisioned through EF Core's `SaveChangesAsync`) made the
+  tenant context resolve and cache "no tenant", so every tenant-scoped write of that request threw
+  `TenantScopeViolationException` and handlers read a null tenant. `TenantContext` now caches only a tenant it found,
+  asks the resolver again after an answer of none, and resolves again when the scope is seeded with a different
+  principal (`SeedElarionCurrentUser()`, a promoted connection identity); a found tenant stays the request's. A custom
+  `ITenantResolver` is now asked on every read while it answers none, so it must answer that cheaply. See
+  [Multi-tenancy › When the tenant is read](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#when-the-tenant-is-read).
 - **The in-memory unit of work warns once per host** (`Elarion`): a host on `UseInMemory()` logged its warning that
   commit and rollback do nothing for every command, since the unit of work is scoped and kept its "warned" flag per
   instance. The flag is now the host's.

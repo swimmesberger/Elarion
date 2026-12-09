@@ -86,6 +86,15 @@ A host names one database. A second, different one throws, because two answers t
 `app.UseElarion()` adds Elarion's middleware, which copies the authenticated principal into the scoped
 `ICurrentUser`. Call it after `UseAuthentication()` and before `UseAuthorization()`.
 
+An operation, an `[HttpEndpoint]` and the application's own middleware share **one DI scope, the request's**
+(`HttpContext.RequestServices`): a scoped service a middleware resolves is the instance the handler gets, the same
+`DbContext`, SQL session, `ICurrentUser` and `ITenantContext`. Middleware ahead of `UseElarion()` therefore sees an
+anonymous `ICurrentUser` and no tenant. Scoped state derived from the caller does not keep that early answer: the
+current user is replaced when `UseElarion()` seeds the principal, and the tenant context caches a tenant only once it
+found one, and resolves it again when a different principal is seeded (see
+[Multi-tenancy › When the tenant is read](/docs/capabilities/multi-tenancy#when-the-tenant-is-read)). Work a
+middleware does that needs the caller belongs after `UseElarion()`.
+
 `app.MapElarion()` maps every Elarion route into one prefix-less route group and returns it:
 
 - the modules' `MapEndpoints` hooks and generated `[HttpEndpoint]` routes, gated per module, including hooks the host

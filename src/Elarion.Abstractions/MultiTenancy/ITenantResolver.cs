@@ -14,8 +14,10 @@ namespace Elarion.Abstractions.MultiTenancy;
 /// </remarks>
 public interface ITenantResolver {
     /// <summary>
-    /// Returns the current tenant id, or <see langword="null"/> when the caller belongs to no tenant. Called at
-    /// most once per scope; the result is cached by <see cref="ITenantContext"/>.
+    /// Returns the current tenant id, or <see langword="null"/> when the caller belongs to no tenant. A tenant it
+    /// returns is cached by <see cref="ITenantContext"/> for the scope (until a different principal is seeded into
+    /// it); <see langword="null"/> is not cached, so the resolver is asked again on the next read, and must answer
+    /// that cheaply.
     /// </summary>
     string? Resolve();
 }

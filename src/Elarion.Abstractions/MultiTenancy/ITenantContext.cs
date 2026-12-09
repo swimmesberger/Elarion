@@ -8,7 +8,9 @@ namespace Elarion.Abstractions.MultiTenancy;
 /// <remarks>
 /// <para>
 /// The value is produced by the <see cref="ITenantResolver"/> seam — a claim by default, a membership lookup
-/// or anything else in an application that replaces it — and is resolved at most once per scope. It can also
+/// or anything else in an application that replaces it. Once found it is kept for the scope, until a different
+/// principal is seeded into the scope; a read that finds none asks again next time, because an HTTP operation shares
+/// its request scope with the application's middleware, which may read before the principal is seeded. It can also
 /// be set explicitly with <see cref="Scope"/>, which is what an application does when its own resolution is
 /// asynchronous (a database lookup cannot run inside a query filter) or when a background worker iterates
 /// tenants.

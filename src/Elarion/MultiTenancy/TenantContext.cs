@@ -1,10 +1,11 @@
+using System.Security.Claims;
 using Elarion.Abstractions.MultiTenancy;
 
 namespace Elarion.MultiTenancy;
 
 /// <summary>
-/// The scoped <see cref="ITenantContext"/>: resolves the tenant once per scope through
-/// <see cref="ITenantResolver"/>, and carries the explicit <see cref="Scope"/> and <see cref="SystemScope"/>
+/// The scoped <see cref="ITenantContext"/>: resolves the tenant through <see cref="ITenantResolver"/> and caches it
+/// for the scope once it is found, and carries the explicit <see cref="Scope"/> and <see cref="SystemScope"/>
 /// overrides on top of it.
 /// </summary>
 /// <remarks>
@@ -15,6 +16,16 @@ namespace Elarion.MultiTenancy;
 /// creates a scope per tenant or brackets each one with <see cref="Scope"/>.
 /// </para>
 /// <para>
+/// <b>Only a found tenant is cached.</b> An HTTP operation runs in the request scope, which the application's own
+/// middleware shares: a read before the principal is seeded (by <c>app.UseElarion()</c>), or before routing produced a
+/// route value, finds no tenant yet, and caching that answer would leave the whole request without one. A read that
+/// finds none asks the resolver again next time; it costs the resolver's work, which for the claim resolver is a
+/// look at <c>ICurrentUser.IsAuthenticated</c>. A found tenant is stable for the scope, until the dispatch-scope rail
+/// seeds a different principal into it (a route group that authenticates with its own scheme, a connection whose
+/// identity was promoted): the tenant belongs to the principal it was resolved for, so it is resolved again for the
+/// new one.
+/// </para>
+/// <para>
 /// The instance is scope-affine, not thread-safe: concurrent work inside one scope that enters different
 /// tenants is a bug in the caller, the same way sharing one <c>DbContext</c> across concurrent operations is.
 /// </para>
@@ -23,18 +34,17 @@ namespace Elarion.MultiTenancy;
 public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
     private string? _override;
     private string? _resolved;
-    private bool _hasResolved;
+    private ClaimsPrincipal? _principal;
     private int _systemDepth;
 
     /// <inheritdoc />
     public string? TenantId {
         get {
             if (_override is not null) return _override;
-            if (_hasResolved) return _resolved;
 
-            _resolved = resolver.Resolve();
-            _hasResolved = true;
-            return _resolved;
+            // Null is not cached: a tenant that is not there yet (the principal not seeded, no route value) may be
+            // there on the next read.
+            return _resolved ??= resolver.Resolve();
         }
     }
 
@@ -54,6 +64,19 @@ public sealed class TenantContext(ITenantResolver resolver) : ITenantContext {
         var previous = _override;
         _override = tenantId;
         return new TenantScopeHandle(this, previous);
+    }
+
+    /// <summary>
+    /// Called when the dispatch-scope rail seeds <paramref name="principal"/> into the scope: a principal other than
+    /// the one seeded before drops the tenant resolved so far, so the next read resolves it for the new caller. Seeding
+    /// the same principal again (the operation endpoint seeds the request's principal a second time with its
+    /// idempotency key) keeps it. An explicit <see cref="Scope"/> and a <see cref="SystemScope"/> are not touched.
+    /// </summary>
+    internal void PrincipalSeeded(ClaimsPrincipal? principal) {
+        if (ReferenceEquals(_principal, principal)) return;
+
+        _principal = principal;
+        _resolved = null;
     }
 
     private sealed class SystemScopeHandle(TenantContext owner) : IDisposable {

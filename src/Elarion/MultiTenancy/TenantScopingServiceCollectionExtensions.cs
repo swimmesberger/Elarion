@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.MultiTenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -33,6 +34,8 @@ public static class TenantScopingServiceCollectionExtensions {
 
         services.TryAddScoped<ITenantResolver, ClaimsTenantResolver>();
         services.TryAddScoped<ITenantContext, TenantContext>();
+        // A tenant resolved for one principal is dropped when the scope is seeded with another one.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDispatchScopeInitializer, TenantScopeInitializer>());
         return services;
     }
 }

@@ -211,6 +211,25 @@ app.Use(async (context, next) => {
 Register your own `ITenantResolver` before `AddElarionTenantScoping()` and its `TryAdd` leaves the
 claim-based default out.
 
+### When the tenant is read
+
+An HTTP operation runs in the request scope, which the application's own middleware shares
+([Hosting › The request pipeline](/docs/capabilities/hosting#the-request-pipeline)). A middleware ahead of
+`UseElarion()` that touches tenant-scoped state, a user provisioned through an EF Core `SaveChangesAsync` for
+instance, reads the tenant before the principal is seeded, or before the tenant claim exists. That read finds no
+tenant, and the scope's tenant context keeps no answer from it:
+
+- **A tenant found is kept** for the scope: every later read in the request, the filter's, the stamp's, the
+  handler's, gets the same value without asking the resolver again.
+- **No tenant found is not kept.** The next read asks the resolver again, so the operation that runs after
+  `UseElarion()` sees the tenant of its caller. A resolver must therefore answer "none" cheaply; the claim resolver
+  does, by looking at `ICurrentUser.IsAuthenticated` first.
+- **A different principal starts over.** When the scope is seeded with another principal than before
+  (`SeedElarionCurrentUser()` after a route group's own scheme authenticated, a connection whose identity was
+  promoted), the tenant found for the earlier one is dropped and resolved for the new one. Seeding the same principal
+  again keeps it.
+- An explicit `Scope(tenantId)` and a `SystemScope()` are not affected by any of this.
+
 ## What this does not cover
 
 Both legs sit on the Entity Framework Core path. These bypass them, exactly as they bypass
