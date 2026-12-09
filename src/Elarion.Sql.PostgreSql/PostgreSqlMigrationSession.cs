@@ -23,6 +23,7 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
     private readonly int _lockTimeoutSeconds;
     private readonly ILogger _logger;
     private readonly ModuleRoleProvisioner? _roles;
+    private readonly TenantRowPolicyProvisioner? _tenantRows;
 
     internal PostgreSqlMigrationSession(
         NpgsqlConnection connection,
@@ -35,8 +36,11 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         ILogger logger,
         string? rolePrefix = null,
         string historyTableName = "elarion_schema_history",
-        IReadOnlyList<string>? modulesWithoutSchema = null) {
+        IReadOnlyList<string>? modulesWithoutSchema = null,
+        bool tenantRows = false) {
         _connection = connection;
+        // A host that enforces tenant rows (ADR-0190): the session works in the system scope and keeps the policies.
+        _tenantRows = tenantRows ? new TenantRowPolicyProvisioner(connection, commandTimeoutSeconds, logger) : null;
         // A host that enforces module boundaries (ADR-0172): each stream runs under its module's database role.
         _roles = rolePrefix is null
             ? null
@@ -92,6 +96,8 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         await ExecuteSqlAsync(PgDumpCreateSchema().Replace(sql, "CREATE SCHEMA IF NOT EXISTS $1;"), transaction,
             cancellationToken);
         await ExecuteSqlAsync("RESET ALL", transaction, cancellationToken);
+        // RESET ALL emptied the tenant setting too: the steps after the baseline still see every tenant's rows.
+        if (_tenantRows is not null) await _tenantRows.EnterSystemScopeAsync(cancellationToken);
     }
 
     /// <summary>
@@ -164,8 +170,9 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         return true;
     }
 
-    public Task BeginPlanAsync(MigrationSessionPlan plan, CancellationToken cancellationToken) {
-        return _roles?.BeginAsync(plan, cancellationToken) ?? Task.CompletedTask;
+    public async Task BeginPlanAsync(MigrationSessionPlan plan, CancellationToken cancellationToken) {
+        if (_tenantRows is not null) await _tenantRows.EnterSystemScopeAsync(cancellationToken);
+        if (_roles is not null) await _roles.BeginAsync(plan, cancellationToken);
     }
 
     public Task EnterStreamAsync(string? stream, CancellationToken cancellationToken) {
@@ -176,8 +183,10 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         return _roles?.CompleteAsync(stream, cancellationToken) ?? Task.CompletedTask;
     }
 
-    public Task EndPlanAsync(CancellationToken cancellationToken) {
-        return _roles?.EndAsync(cancellationToken) ?? Task.CompletedTask;
+    public async Task EndPlanAsync(CancellationToken cancellationToken) {
+        if (_roles is not null) await _roles.EndAsync(cancellationToken);
+        // After every stream made its tables: each tenant-scoped one gets its policy (ADR-0190).
+        if (_tenantRows is not null && _holdsLock) await _tenantRows.ProvisionAsync(cancellationToken);
     }
 
     // Exactly pg_dump's line: CREATE SCHEMA, one (possibly quoted) name, a semicolon. Anything else is left alone.

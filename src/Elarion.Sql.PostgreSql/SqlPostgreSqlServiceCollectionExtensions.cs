@@ -165,13 +165,24 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         return services;
     }
 
+    internal static IServiceCollection AddPostgreSqlTenantRows(this IServiceCollection services) {
+        services.TryAddSingleton(SqlTenantRowsSetting.Instance);
+        // A login that skips row-level security (a superuser, BYPASSRLS) is said at startup (ADR-0190).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantRowsLoginCheck>(sp =>
+            new TenantRowsLoginCheck(
+                sp.GetRequiredService<NpgsqlDataSource>(),
+                sp.GetService<ILogger<TenantRowsLoginCheck>>() ?? NullLogger<TenantRowsLoginCheck>.Instance)));
+        return services;
+    }
+
     internal static IServiceCollection AddProviderOverDataSource(this IServiceCollection services, long advisoryLockKey) {
         // The access tier's provider wraps the same NpgsqlDataSource (an upcast to DbDataSource); the migration
         // factory captures it and the advisory-lock key. Both draw from the one core source.
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
         services.TryAddSingleton<IMigrationDatabaseFactory>(
             sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey,
-                sp.GetService<PostgreSqlModuleBoundaryOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp)));
+                sp.GetService<PostgreSqlModuleBoundaryOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
+                sp.GetService<SqlTenantRowsSetting>()));
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.
         services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);

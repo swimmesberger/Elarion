@@ -148,4 +148,44 @@ public static class PostgreSqlElarionBuilderExtensions {
         elarion.Services.AddPostgreSqlModuleBoundaries(options);
         return elarion;
     }
+
+    /// <summary>
+    /// Enforces the rows per tenant in the database too (ADR-0190): <c>db migrate</c> gives the table of every
+    /// <c>[SqlTenantScoped]</c> record row-level security, forced, with the policy <c>elarion_tenant_rows</c>, and the SQL
+    /// session sets <c>elarion.tenant</c> on its connection to the current tenant (<c>*</c> in the system scope, empty
+    /// with neither) before its statements, so a statement that leaves out the tenant predicate (a hand-written query, a
+    /// raw connection, an EF Core query over the same table) still sees only the tenant's rows, and a connection that
+    /// sets no tenant sees none. Call it after <c>UsePostgreSql</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The generated statements scope their rows without it; this is the second guard, for every statement the generator
+    /// did not write. It costs one <c>set_config</c> round trip when the session's tenant changes on a connection, not
+    /// one per statement. Row-level security does not apply to a superuser or a login with <c>BYPASSRLS</c>; the host
+    /// warns at startup (<c>TenantRowsLoginSkipsPolicies</c>) when its login is one.
+    /// </para>
+    /// <para>SQLite has no row-level security: calling this on a host that names another database throws.</para>
+    /// </remarks>
+    /// <param name="elarion">The composition, which names PostgreSQL.</param>
+    /// <returns>The composition, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">The host names no PostgreSQL database.</exception>
+    /// <example>
+    /// <code>
+    /// builder.AddElarion(elarion =&gt; elarion
+    ///     .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
+    ///     .EnforceTenantRows());
+    /// </code>
+    /// </example>
+    public static IElarionBuilder EnforceTenantRows(this IElarionBuilder elarion) {
+        ArgumentNullException.ThrowIfNull(elarion);
+        if (elarion.Database?.Kind != ElarionDatabaseKind.PostgreSql)
+            throw new InvalidOperationException(
+                "EnforceTenantRows gives the tenant-scoped tables PostgreSQL row-level security, and the host names " +
+                (elarion.Database is { } database ? $"a {database.Kind} database" : "no database yet") +
+                ". Call it after UsePostgreSql. SQLite has no row-level security: there the tenant predicate of the " +
+                "generated statements and the ELSQL068 check of fixed-text statements are the guard.");
+
+        elarion.Services.AddPostgreSqlTenantRows();
+        return elarion;
+    }
 }
