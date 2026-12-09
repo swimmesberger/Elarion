@@ -47,7 +47,10 @@ the root's output, `alias.column` for a column read as it is.
    planner keeps, a CTE, a function or `VALUES` scan), an alias of two scans, a scan that is a member of an append (a
    `UNION`, inheritance, partitions, a custom scan such as TimescaleDB's, where the output names the first member's
    column for every member's), every column under `GROUPING SETS`, every other expression, and a view the planner
-   refuses. A column that is not known is nullable to every reader and reported by no check.
+   refuses. A column that is not known is nullable to every reader and reported by no check. *Amended by
+   [ADR-0183](0183-a-view-columns-nullability-follows-subqueries-and-unions.md):* an expression computed below the
+   root, an append's members and a subquery the view's rules name are followed; a custom scan, `GROUPING SETS`, a CTE,
+   a function or `VALUES` scan, and a subquery of a described statement stay unknown.
 5. **The snapshot records it in the column's `nullable`,** with no new member: `false` and `true` for a view column
    the plan proves, and no `nullable` at all for one it does not. The format becomes **2**, so that a reader tells a
    view column a format 1 file called nullable without knowing (every one) from one format 2 proves nullable; both
@@ -82,6 +85,8 @@ A described statement is planned as ADR-0176 plans it, with `GENERIC_PLAN` throu
   names and every column the planner keeps in a subquery; the checks report what is proven, as for a table.
 - **Following a kept subquery into its definition** (`booked_hours.person` of a grouped view read by another view): the
   plan does not name the subquery's columns, and matching them by name fails on an alias. Not known instead.
+  *Reversed by [ADR-0183](0183-a-view-columns-nullability-follows-subqueries-and-unions.md),* which reads the
+  subquery's column names from the view's rewrite rule.
 
 ## Consequences
 

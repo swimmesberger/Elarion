@@ -55,7 +55,11 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
 
             if (planJson is null) return unknown;
 
-            var columns = await PlanAsync(planJson, relation.Columns.Count, cancellationToken);
+            // The subqueries the plan may keep are named by the rules of the view and of the views it reads, and the
+            // outermost by the relation itself (ADR-0183).
+            var subqueries = await SubqueriesAsync(schema, name, cancellationToken);
+            Add(subqueries, relation.Kind == 'v' ? name : "elarion_view", relation.Columns);
+            var columns = await PlanAsync(planJson, relation.Columns.Count, cancellationToken, subqueries);
             return relation.Columns.Select((column, i) => (column, columns[i]))
                 .ToDictionary(c => c.column, c => c.Item2, StringComparer.Ordinal);
         }
@@ -64,8 +68,9 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
         /// The nullability of the first <paramref name="count"/> output columns of a plan (<see cref="PostgreSqlPlanNullability"/>),
         /// each column it reads as it is answered by its relation.
         /// </summary>
-        public async Task<bool?[]> PlanAsync(string planJson, int count, CancellationToken cancellationToken) {
-            if (PostgreSqlPlanNullability.Parse(planJson) is not { } plan) return new bool?[count];
+        public async Task<bool?[]> PlanAsync(string planJson, int count, CancellationToken cancellationToken,
+            IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyList<string>>>? subqueries = null) {
+            if (PostgreSqlPlanNullability.Parse(planJson, subqueries) is not { } plan) return new bool?[count];
 
             var scanned = new Dictionary<(string, string), IReadOnlyDictionary<string, bool?>?>();
             foreach (var (schema, name) in plan.Relations)
@@ -74,6 +79,54 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools {
             return plan.Columns(count, (schema, name, column) =>
                 scanned.GetValueOrDefault((schema, name)) is { } known ? known.GetValueOrDefault(column) : null);
         }
+
+        /// <summary>
+        /// The column names of every subquery the plan of the relation may keep, by alias: each range table entry of the
+        /// rewrite rule of the relation and of every view it reads, read off the rules' node trees (<c>:eref</c>).
+        /// </summary>
+        private async Task<Dictionary<string, IReadOnlyList<IReadOnlyList<string>>>> SubqueriesAsync(string schema,
+            string name, CancellationToken cancellationToken) {
+            var subqueries = new Dictionary<string, IReadOnlyList<IReadOnlyList<string>>>(StringComparer.Ordinal);
+            try {
+                await using var command = new NpgsqlCommand(RulesSql, connection);
+                command.Parameters.Add(new NpgsqlParameter { ParameterName = "schema", Value = schema });
+                command.Parameters.Add(new NpgsqlParameter { ParameterName = "name", Value = name });
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    foreach (var (alias, columns) in PostgreSqlRuleAliases.Read(reader.GetString(0)))
+                        Add(subqueries, alias, columns);
+            }
+            catch (PostgresException) {
+                // Without the rules every kept subquery stays unknown.
+            }
+
+            return subqueries;
+        }
+
+        private static void Add(Dictionary<string, IReadOnlyList<IReadOnlyList<string>>> subqueries, string alias,
+            IReadOnlyList<string> columns) {
+            subqueries[alias] = subqueries.TryGetValue(alias, out var known) ? [.. known, columns] : [columns];
+        }
+
+        /// <summary>
+        /// The rewrite rule of a view or materialized view and of every view it reads, views over views followed; a
+        /// materialized view it reads is scanned as a table, so its rule is not read.
+        /// </summary>
+        private const string RulesSql =
+            """
+            WITH RECURSIVE relations(oid) AS (
+                SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = @schema AND c.relname = @name
+                UNION
+                SELECT d.refobjid
+                FROM relations v
+                JOIN pg_rewrite r ON r.ev_class = v.oid
+                JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+                                AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> v.oid
+                JOIN pg_class rc ON rc.oid = d.refobjid AND rc.relkind = 'v'
+            )
+            SELECT r.ev_action::text FROM relations v JOIN pg_rewrite r ON r.ev_class = v.oid AND r.rulename = '_RETURN'
+            """;
 
         private async Task<Relation?> RelationAsync(string schema, string name, CancellationToken cancellationToken) {
             if (_relations.TryGetValue((schema, name), out var cached)) return cached;

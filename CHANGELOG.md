@@ -72,6 +72,14 @@ minor releases may include breaking changes.
   like a dollar-quoted one. A name the code completes at run time (`$"… FROM billing.{table}"`, `"… FROM billing." +
   table`, `{0}`, `%I`) is no longer read as the part the text holds; module roles refuse such a read at run time.
   See [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
+- **A view column's nullability follows subqueries and unions** (`Elarion.Sql.PostgreSql`, ADR-0183). `db snapshot`
+  follows a view's plan below its root: a subquery in `FROM`, or a grouped view another view joins, by the column names
+  the view's rewrite rule gives it; a `UNION` or `UNION ALL` column is non-null when it is in every branch and nullable
+  when it can be NULL in one; a literal on an outer join's nullable side is nullable. `INTERSECT` and `EXCEPT` never
+  call a column nullable, and `GROUPING SETS`, a custom scan, a CTE and a subquery of a described statement stay
+  unknown. Run `db snapshot` again: a non-null property over a column now proven nullable fails the build
+  (`ELSQL024`, `ELSQL040`), and a record from the schema gets non-null properties for the columns now proven
+  non-null. See [Views](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#views).
 - **A view column's nullability is derived from the view's plan** (`Elarion.Sql.PostgreSql`, `Elarion.Migrations`,
   `Elarion.Sql.Generators`, ADR-0178). `db snapshot` plans each view and materialized view with `EXPLAIN (VERBOSE,
   FORMAT JSON)` and records a column as non-null only when the plan proves it: a `NOT NULL` column of a base table or

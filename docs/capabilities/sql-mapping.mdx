@@ -1007,8 +1007,27 @@ A view column is:
   `COALESCE(…)` with an argument that is non-null, or a cast of such a column;
 - **nullable** when the plan proves that: a nullable column, a column of an outer join's nullable side (whatever its
   table or domain declares), `NULL`;
-- **not known** otherwise: another expression or aggregate (`sum`, `max`, `upper(…)`), a column of a `UNION`, of a
-  grouped view read by another view, of a `GROUPING SETS` grouping, of a function or a CTE.
+- **not known** otherwise: another expression or aggregate (`sum`, `max`, `upper(…)`), a column of a `GROUPING SETS`
+  grouping, of a function, a CTE or a custom scan (TimescaleDB's).
+
+The plan is followed below its root
+([ADR-0183](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0183-a-view-columns-nullability-follows-subqueries-and-unions.md)):
+a subquery in `FROM`, or a grouped view another view joins, is followed to its own output by the column names the
+view's rewrite rule gives it, and a column of a `UNION` or `UNION ALL` is non-null when it is in every branch and
+nullable when it can be NULL in one. A column of `INTERSECT` or `EXCEPT` is never called nullable. A subquery whose
+column names are not certain (two unions of one view naming their branches alike) is not known, and so is a subquery
+the planner keeps in a described statement, which has no rule to name it.
+
+```sql
+-- name, invoices: non-null; total (a sum): not known; kind: non-null in both branches; amount: NULL in one.
+CREATE VIEW billing.entries AS
+  SELECT c.name, s.invoices, s.total, u.kind, u.amount
+  FROM billing.customers c
+  JOIN (SELECT customer_id, sum(total) AS total, count(*) AS invoices FROM billing.invoices GROUP BY customer_id) s
+    ON s.customer_id = c.id
+  JOIN (SELECT customer_id, total AS amount, 'invoice'::text AS kind FROM billing.invoices
+        UNION ALL SELECT id, NULL::numeric, 'opening' FROM billing.customers) u ON u.customer_id = c.id;
+```
 
 | Reader | Non-null column | Nullable column | Not known |
 | --- | --- | --- | --- |

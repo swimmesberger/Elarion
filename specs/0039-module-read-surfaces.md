@@ -352,7 +352,9 @@ The boundary stops accidental coupling, not code that goes around the framework 
 
 - The nullability of a view's columns in the drift check: PostgreSQL keeps none. Built after this spec by
   [ADR-0178](../docs/decisions/0178-a-view-columns-nullability-is-derived-from-its-plan.md), which derives it from the
-  view's plan; no requirement of this spec changes.
+  view's plan, and extended to subqueries and unions by
+  [ADR-0183](../docs/decisions/0183-a-view-columns-nullability-follows-subqueries-and-unions.md)
+  (`PostgreSqlViewNullabilityTests`, `PostgreSqlPlanNullabilityTests`); no requirement of this spec changes.
 - A login or a connection pool per module.
 - Row-level authorization on a read surface.
 - Versioned read surfaces.

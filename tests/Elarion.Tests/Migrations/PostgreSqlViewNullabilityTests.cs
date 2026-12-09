@@ -51,6 +51,51 @@ public sealed class PostgreSqlViewNullabilityTests(PostgreSqlMigrationsFixture f
           SELECT customer_id, count(*) AS invoices FROM billing.invoices GROUP BY ROLLUP (customer_id);
         CREATE MATERIALIZED VIEW billing.paid AS SELECT id, total, paid_at FROM billing.invoices;
         CREATE VIEW billing.over_paid AS SELECT m.id, m.paid_at FROM billing.paid m;
+
+        CREATE VIEW billing.from_subquery AS
+          SELECT c.name, s.invoices, s.total, s.customer_id
+          FROM billing.customers c
+          JOIN (SELECT customer_id, sum(total) AS total, count(*) AS invoices FROM billing.invoices GROUP BY customer_id) s
+            ON s.customer_id = c.id;
+        CREATE VIEW billing.left_subquery AS
+          SELECT c.id, s.invoices
+          FROM billing.customers c
+          LEFT JOIN (SELECT customer_id, count(*) AS invoices FROM billing.invoices GROUP BY customer_id) s
+            ON s.customer_id = c.id;
+        CREATE VIEW billing.over_totals AS
+          SELECT c.name, t.invoices, t.customer_id FROM billing.customers c JOIN billing.totals t ON t.customer_id = c.id;
+        CREATE VIEW billing.labels AS
+          SELECT id, name AS label FROM billing.customers UNION SELECT customer_id, 'invoice' FROM billing.invoices;
+        CREATE VIEW billing.notes AS
+          SELECT id, name AS label FROM billing.customers UNION SELECT id, note FROM billing.invoices;
+        CREATE VIEW billing.unpaid AS
+          SELECT id, note FROM billing.invoices EXCEPT SELECT id, name FROM billing.customers;
+        CREATE VIEW billing.entries AS
+          SELECT c.name, u.amount, u.kind
+          FROM billing.customers c
+          JOIN (SELECT customer_id, total AS amount, 'invoice'::text AS kind FROM billing.invoices
+                UNION ALL SELECT id, NULL::numeric, 'opening' FROM billing.customers) u ON u.customer_id = c.id;
+        CREATE VIEW billing.left_entries AS
+          SELECT c.id, u.amount, u.kind
+          FROM billing.customers c
+          LEFT JOIN (SELECT customer_id, total AS amount, 'invoice'::text AS kind FROM billing.invoices
+                     UNION ALL SELECT id, 0, 'opening' FROM billing.customers) u ON u.customer_id = c.id;
+        CREATE VIEW billing.grouped_union AS
+          SELECT c.name, u.n
+          FROM billing.customers c
+          JOIN (SELECT customer_id, count(*) AS n FROM billing.invoices GROUP BY customer_id
+                UNION ALL SELECT id, 0 FROM billing.customers) u ON u.customer_id = c.id;
+        CREATE VIEW billing.report AS
+          SELECT c.name, s.invoices, s.total, u.kind, u.amount
+          FROM billing.customers c
+          JOIN (SELECT customer_id, sum(total) AS total, count(*) AS invoices FROM billing.invoices GROUP BY customer_id) s
+            ON s.customer_id = c.id
+          JOIN (SELECT customer_id, total AS amount, 'invoice'::text AS kind FROM billing.invoices
+                UNION ALL SELECT id, NULL::numeric, 'opening' FROM billing.customers) u ON u.customer_id = c.id;
+        CREATE MATERIALIZED VIEW billing.counted AS
+          SELECT c.name, s.n
+          FROM billing.customers c
+          JOIN (SELECT customer_id, count(*) AS n FROM billing.invoices GROUP BY customer_id) s ON s.customer_id = c.id;
         """;
 
     private static CancellationToken TestToken => TestContext.Current.CancellationToken;
@@ -78,19 +123,41 @@ public sealed class PostgreSqlViewNullabilityTests(PostgreSqlMigrationsFixture f
             ("id", false), ("note", false), ("paid_at", true), ("plus_one", null), ("state", false), ("nothing", true),
             ("small_id", false));
         Columns(schema, "positions").Should().Equal(("id", false), ("position", false), ("previous", null));
-        // A union's column names its first member's for every member's, and a rollup nulls its grouping column: not known.
-        Columns(schema, "everyone").Should().Equal(("id", null), ("name", null));
+        // A UNION ALL's column is non-null when it is in every member and can be NULL when it can in one (ADR-0183); a
+        // rollup nulls its grouping column: not known.
+        Columns(schema, "everyone").Should().Equal(("id", false), ("name", true));
         Columns(schema, "rolled_up").Should().Equal(("customer_id", null), ("invoices", false));
         // A materialized view from its definition, and a view over it from its derivation.
         Columns(schema, "paid").Should().Equal(("id", false), ("total", false), ("paid_at", true));
         Columns(schema, "over_paid").Should().Equal(("id", false), ("paid_at", true));
+        // ADR-0183: a subquery in FROM is followed to its own output, by its column names; on the nullable side of an
+        // outer join its columns can be NULL. A view the planner keeps as a subquery is followed the same way.
+        Columns(schema, "from_subquery").Should().Equal(
+            ("name", false), ("invoices", false), ("total", null), ("customer_id", false));
+        Columns(schema, "left_subquery").Should().Equal(("id", false), ("invoices", true));
+        Columns(schema, "over_totals").Should().Equal(("name", false), ("invoices", false), ("customer_id", false));
+        // A UNION, as a UNION ALL; EXCEPT never claims a column can be NULL.
+        Columns(schema, "labels").Should().Equal(("id", false), ("label", false));
+        Columns(schema, "notes").Should().Equal(("id", false), ("label", true));
+        Columns(schema, "unpaid").Should().Equal(("id", false), ("note", null));
+        // A UNION ALL in a join, its members' literals and NULL among it, and on the nullable side of an outer join.
+        Columns(schema, "entries").Should().Equal(("name", false), ("amount", true), ("kind", false));
+        Columns(schema, "left_entries").Should().Equal(("id", false), ("amount", true), ("kind", true));
+        Columns(schema, "grouped_union").Should().Equal(("name", false), ("n", false));
+        Columns(schema, "counted").Should().Equal(("name", false), ("n", false));
+        // The example of the SQL mapping page: a grouped subquery and a UNION ALL in one view.
+        Columns(schema, "report").Should().Equal(
+            ("name", false), ("invoices", false), ("total", null), ("kind", false), ("amount", true));
         // A table's columns are as it declares them.
+
         schema.FindTable("billing.customers")!.Columns.Should().OnlyContain(c => !c.NullabilityUnknown);
 
         // The snapshot keeps what was derived, and leaves 'nullable' out where nothing was.
         var read = SchemaSnapshot.Parse(schema.ToJson());
         Columns(read, "totals").Should().Equal(Columns(schema, "totals"));
         Columns(read, "expressions").Should().Equal(Columns(schema, "expressions"));
+        Columns(read, "from_subquery").Should().Equal(Columns(schema, "from_subquery"));
+        Columns(read, "entries").Should().Equal(Columns(schema, "entries"));
     }
 
     [Fact]
@@ -120,9 +187,10 @@ public sealed class PostgreSqlViewNullabilityTests(PostgreSqlMigrationsFixture f
         // A column the view says can be NULL stays nullable where the statement's plan proves nothing.
         Nullability(statements[distinct]).Should().Equal(("total", true, "billing.left_join"));
         Nullability(statements[plain]).Should().Equal(("id", false, "billing.plain"), ("paid_at", true, "billing.plain"));
-        // A column the view proves non-null is NULL for a customer without a match: the statement's own plan decides.
+        // A column the view proves non-null is NULL for a customer without a match: the statement's own plan decides, and
+        // follows the view's literal up through the join's nullable side (ADR-0183).
         Nullability(statements[joinedLiteral]).Should().Equal(
-            ("id", false, "billing.customers"), ("state", null, "billing.expressions"));
+            ("id", false, "billing.customers"), ("state", true, "billing.expressions"));
         Nullability(statements[joinedCount]).Should().Equal(
             ("id", false, "billing.customers"), ("invoices", true, "billing.totals"));
     }

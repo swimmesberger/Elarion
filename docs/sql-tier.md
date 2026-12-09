@@ -723,6 +723,8 @@ flag (2.9).
   `ELSQL024` and `ELSQL040` fire for a read of a column that can be NULL, read surfaces included. The describe of the
   view's definition that ADR-0171 proposed was rejected: it names the column read through a subquery, but not an
   outer join inside it.
+  [ADR-0183](decisions/0183-a-view-columns-nullability-follows-subqueries-and-unions.md) follows the plan below its
+  root: a kept subquery by the column names of the view's rewrite rule, and a union's column through every branch.
 - **How far SQLite goes.** No tool read holds a parity rule: each documents at the feature what one database
   lacks. The proposal follows that. Key statements, the drift check, generated records and the test fixture work
   on both. On SQLite `[SqlVersion]` needs a column, no trigger applies the updated time (2.2), a schema change
