@@ -3,6 +3,7 @@
 ## 2026-12-10
 
 * **Decision**: [ADR-0192](decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md) records that db status compares every registered EF Core model with the schema snapshot, after a second trial move found the two descriptions drifting; [The SQL tier](sql-tier.md) (2.6) marks the gap closed
+* **Update**: [ADR-0190](decisions/0190-the-sql-tier-scopes-rows-per-tenant.md) notes what the tenant row policy guards against: a statement that forgot the tenant, not SQL the application's login runs on purpose or injected SQL, which can set elarion.tenant; why no unforgeable variant was built and why the system value stays '*'; [spec 0042](../specs/0042-sql-tenant-rows.md) narrows its intent and lists it as out of scope, and the multi-tenancy page says it
 * **Creation**: [ADR-0191](decisions/0191-the-current-tenants-rows-are-generated-statements.md), the current tenant's rows are generated statements: TenantRows read with FindManyAsync, deleted with DeleteManyAsync and paged through TenantRows.Select(session), the system scope refused, and the replace composed from the delete and InsertManyAsync in one unit of work; [spec 0042](../specs/0042-sql-tenant-rows.md) gains FR-018 and FR-019 and its [plan](../specs/0042-sql-tenant-rows.plan.md) follows, the glossary gains Tenant rows
 
 ## 2026-12-09

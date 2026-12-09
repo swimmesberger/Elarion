@@ -82,6 +82,22 @@ cascades and `TRUNCATE` are outside policies, a policy can read a setting with `
    goes back to the pool, and applied for an EF Core context on the session too. The policy is dropped from a table that
    is no longer scoped. The migration connection works in `*`. The startup login check warns when the login is a
    superuser or has `BYPASSRLS`. SQLite has no RLS; `EnforceTenantRows` throws there.
+   *Amended 2026-12-10 (what the policy guards against):* the policy trusts `elarion.tenant`, a custom setting that any
+   login sets in its own session with `SET` or `set_config`: a raw connection of the application's login sees no row,
+   and after `SET elarion.tenant = '*'` it sees every tenant's. This is the decision, not a gap in it, in line with
+   [ADR-0181](0181-the-module-boundary-stops-accidental-coupling.md): the policy catches a statement that forgot the
+   tenant filter (hand-written SQL on the session, a connection opened past it, an EF Core context), and does not stop
+   SQL that the application's own login runs on purpose, nor injected SQL, which runs as that login and can set the
+   setting. No unforgeable variant was built, because anything the login can switch, injected SQL can switch too: a
+   role per tenant needs a login that is a member of every tenant role, so `SET ROLE` is the injected statement's as
+   well; a value signed by the application needs a secret in the process and a verification per statement, and still
+   accepts a replayed value. What stops injected SQL is parameterised SQL, which the tier enforces for the statements it
+   describes (every interpolated value is a parameter, there is no constructor from a string, and `ELSQL042` warns on
+   text spliced with `Verbatim`); what isolates tenants against the application's own login is a store per tenant
+   (ADR-0160) or a login per tenant. The system value stays `*`: a value an injected statement cannot guess would not
+   help, since the login reads it in `pg_policy` and in `current_setting` during any system-scope work, and a constant
+   keeps the policy the same in every database. [ADR-0191](0191-the-current-tenants-rows-are-generated-statements.md)
+   adds generated statements of the current tenant's rows, which refuse the system scope.
 9. **Integration events carry the tenant.** The outbox records the publisher's tenant with the message (a nullable
    column added by its migration stream) and delivers inside `ITenantContext.Scope(tenant)`, as the in-memory bus does
    (ADR-0166). Scheduled jobs belong to no tenant; a job that works per tenant enumerates its tenants and enters each

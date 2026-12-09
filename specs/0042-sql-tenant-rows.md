@@ -23,7 +23,7 @@ change a record marked `[SqlTenantScoped]` is rows per tenant: every statement t
 changes only the current tenant's rows and writes rows into the current tenant, a statement without a tenant throws
 instead of returning another tenant's data, the system scope the EF tier uses is the one way across tenants, the build
 warns on hand-written SQL over such a table that never names the tenant column, and on PostgreSQL the database can
-enforce the same rule for every connection.
+enforce the same rule for every connection that does not set the tenant itself.
 
 ## User scenarios
 
@@ -181,6 +181,9 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
 - Tenant fan-out of scheduled jobs by the framework.
 - Row-level security on SQLite, and policies for tables of records that are not scoped.
 - Changing how `TenantContext` resolves the tenant.
+- Isolation from SQL that the application's own login runs on purpose, or from injected SQL: both can set
+  `elarion.tenant` (ADR-0190, amended 2026-12-10). Parameterised SQL prevents injection; a store per tenant or a login
+  per tenant isolates tenants from the application's login.
 
 ## Decisions
 

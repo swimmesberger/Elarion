@@ -1393,6 +1393,12 @@ minor releases may include breaking changes.
   those flags; regenerate to pick it up.
 
 ### Documentation
+- **What the tenant row policy guards against** (`Elarion.Sql.PostgreSql`, ADR-0190). The row-level security of
+  `EnforceTenantRows()` trusts the `elarion.tenant` setting, which the application's own login can set: it catches a
+  statement that forgot the tenant, on the session, a raw connection or an EF Core context, but not SQL the login runs on
+  purpose or injected SQL, which can `SET elarion.tenant = '*'`. The page now says so, and that parameterised SQL (which
+  the tier enforces) stops injection and a store or a login per tenant isolates tenants from the application's login.
+  See [Row-level security](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#row-level-security).
 - **Tenant scoping on EF Core names the composition entry's context** (`Elarion.EntityFrameworkCore`).
   `AddElarionTenantScopingEntityFrameworkCore` said to register the context with `AddDbContext`; with the composition
   entry it is `UseDbContext<T>(…)`. Its documentation and

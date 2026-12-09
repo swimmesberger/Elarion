@@ -250,6 +250,17 @@ Row-level security does not apply to a superuser or a login with `BYPASSRLS`: th
 (`TenantRowsLoginSkipsPolicies`) when its login is one. SQLite has no row-level security; `EnforceTenantRows()` throws
 there, and the predicate and `ELSQL068` are the guard.
 
+**What the policy guards against.** It catches a statement that forgot the tenant: a hand-written query without the
+predicate, a connection opened past the session, an EF Core query. It does not stop SQL that the application's own
+login runs on purpose. `elarion.tenant` is a setting any login sets for itself, so a connection that runs
+`SET elarion.tenant = '*'`, or another tenant's id, sees those rows; the same holds for SQL injected into a statement,
+which runs as that login. That is the line the [module boundary](/docs/concepts/modules) draws too: the framework stops
+accidental reach, not code that goes around it on purpose, and anything the login can switch, an injected statement
+can switch as well. Against injection, the defense is parameterised SQL: the SQL tier binds every interpolated value as
+a parameter, has no statement built from a string, and warns with `ELSQL042` on text spliced with `Verbatim`. Tenants
+that must stay apart even from the application's own login need a [store per tenant](/docs/capabilities/tenant-stores)
+or a login per tenant.
+
 ## Work that spans every tenant
 
 Declare it. A background job crossing tenants is legitimate; *silently omitting a filter* is not, and
