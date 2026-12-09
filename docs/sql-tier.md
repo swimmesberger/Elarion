@@ -412,7 +412,7 @@ strongest form, so the framework offers levels, and names one as its own.
 |---|---|---|---|
 | An instance per tenant | process, configuration and database | the deployment, one instance for each tenant | a single-tenant application; the framework adds nothing and must not stand in the way |
 | A store per tenant | a database on PostgreSQL, a file on SQLite | the framework, inside one instance | the same single-tenant schema and the same handlers; no tenant column anywhere |
-| Rows per tenant | rows in shared tables, by a tenant column | the EF tier's scoping as it exists; on the SQL tier only PostgreSQL row-level security, as a recipe | a tenant column in every table and every key |
+| Rows per tenant | rows in shared tables, by a tenant column | the EF tier's scoping as it exists; on the SQL tier the generated statements, with PostgreSQL row-level security as an opt-in second guard (ADR-0190) | a tenant column in every scoped table |
 
 The second level is the one the framework makes easy and the documentation recommends. It is offered on the SQL
 tier only (the author's answer, 2026-12-05): the EF tier keeps its scoping by filter as it is, as the third
@@ -477,6 +477,15 @@ audit retention, the blob and staged-upload sweeps, the settings' re-protection)
 the loop across stores, `IStoreLoop`. A host with one database registers none, and a worker runs once as before; under
 a store per tenant the work runs in every tenant store the node serves, four at a time, with scopes inside the tenant.
 Actor snapshots stay refused, because an actor has no tenant.
+
+Rows per tenant on the SQL tier followed (2026-12-09, [spec 0042](../specs/0042-sql-tenant-rows.md),
+[ADR-0190](decisions/0190-the-sql-tier-scopes-rows-per-tenant.md)), for an application that keeps one database and
+whose users belong to several tenants: `[SqlTenantScoped]` on a record ends every generated statement by key with the
+tenant predicate, stamps an insert and refuses a row of another tenant, refuses a statement without a tenant, and
+warns about a fixed-text statement over a scoped table that never names the tenant column (`ELSQL068`).
+`EnforceTenantRows()` adds forced PostgreSQL row-level security, kept by `db migrate`, for every statement the
+generator did not write. The outbox carries the tenant to its consumers. Not built: a scheduled job fanned out per
+tenant; on SQLite nothing guards a hand-written statement but the build's warning.
 
 ### 2.9 A deleted row has nowhere to go
 

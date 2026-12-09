@@ -12,10 +12,15 @@ How [spec 0042](0042-sql-tenant-rows.md) is built. The decision and its rejected
 
 ## State
 
-- Declaration, generated texts and runtime scoping (FR-001 to FR-009, FR-016): planned.
-- Build checks (FR-010, FR-011): planned.
-- Row-level security (FR-012 to FR-014): planned.
-- Outbox tenant (FR-015): planned.
+- Declaration, generated texts and runtime scoping (FR-001 to FR-009, FR-016): built (2026-12-09).
+- Build checks (FR-010, FR-011): built. A generator's diagnostic does not heed `#pragma`, so ELSQL068 is suppressed by
+  `[SuppressMessage("Elarion.Sql", "ELSQL068")]` on the member or a type around it, which the generator reads.
+- Row-level security (FR-012 to FR-014): built. The upsert's `WHERE` names the target table's tenant column qualified
+  (`projects.tenant_id = EXCLUDED.tenant_id`): unqualified, PostgreSQL finds it ambiguous.
+- Outbox tenant (FR-015): built.
+- Not verified by a test: an EF Core context enlisted in the session under `EnforceTenantRows()` (the session sets the
+  tenant in `PrepareStatement(Async)`, as for its own statements), the reset of the setting before a pooled connection
+  returns, and the generator's incremental cache with a scoped record.
 
 ## Declaration and runtime scoping (FR-001 to FR-009, FR-016)
 
@@ -58,11 +63,12 @@ records `ITenantContext.TenantId` outside the system scope; the delivery enters 
 
 ## Tests
 
-- `tests/Elarion.Tests/Generators/SqlTenantRowsGeneratorTests.cs`: the texts of each statement kind, `ELSQL066` to
-  `ELSQL068`, the cache.
+- `tests/Elarion.Tests/Generators/SqlTenantRowsGeneratorTests.cs`: the texts of each statement kind, a quoted tenant
+  column, `ELSQL066` to `ELSQL068`.
 - `tests/Elarion.Tests/Sql/SqlTenantRowsTests.cs`: one scenario per statement kind on SQLite and PostgreSQL
   (`PostgreSqlTenantRowsTests`), no tenant, system scope, `Scope`, unscoped records.
-- `tests/Elarion.Tests/Sql/PostgreSqlTenantRowPolicyTests.cs`: migrate, idempotence, raw connection, hand-written SQL,
-  EF Core context on the session, pool return.
-- `tests/Elarion.Tests/Messaging/OutboxTenantTests.cs`: the delivery's tenant.
+- `tests/Elarion.Tests/Sql/PostgreSqlTenantRowPolicyTests.cs`: migrate, a policy taken off a table no record scopes,
+  idempotence, raw connection, hand-written SQL, a row for another tenant refused, the setting across a rollback, the
+  login check.
+- `tests/Elarion.Tests/Messaging/OutboxTenantTests.cs`: the recorded tenant and the delivery's tenant.
 - `tests/Elarion.Benchmarks/SqlMapping/PostgreSqlSqlTenantRowsBenchmarks.cs`: find by key and a page, scoped and not.

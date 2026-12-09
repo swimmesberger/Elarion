@@ -567,6 +567,13 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   it archives the children first, itself, with `db.ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp, ct)`.
   Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A scheduled job
   calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
+- **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
+  query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
+  on insert, and let the generated statements scope, stamp and refuse; a statement without a tenant throws, so work
+  across tenants enters `tenant.SystemScope()` or each `tenant.Scope(id)`. A hand-written statement over the table binds
+  `tenant_id = {db.TenantId<Guid>()}` (`ELSQL068` warns otherwise); a unique constraint of a scoped table includes the
+  tenant column (`ELSQL067`). On PostgreSQL add `.EnforceTenantRows()` after `UsePostgreSql(…)` for row-level security,
+  and connect with a login that is no superuser. A store per tenant (`UsePostgreSqlTenantStores`) needs none of this.
 - **On the SQL tier, page a list with the session, never with `ORDER BY`/`LIMIT`/`OFFSET` written by hand.** The
   request implements `IOffsetPageRequest` or `IKeysetPageRequest`; declare one `private static readonly
   SqlSortMap<Order>` built from the generated columns (`SqlSortMap<Order>.CreateBuilder("createdAt",

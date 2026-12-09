@@ -496,8 +496,36 @@ _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session o
 The level of tenancy the SQL tier makes easy: each tenant's data in a store of its own, a database on PostgreSQL or a
 file on SQLite, inside one instance, with one schema and no tenant column (ADR-0160). The same application runs as an
 **instance per tenant** (one tenant configured, the configured database its store) by configuration only; **rows per
-tenant** is the EF tier's filter.
+tenant** keeps them in shared tables.
 _Avoid_: database per tenant (for the level, which is a file on SQLite), silo, shard, tenant database
+
+**Rows per tenant**:
+The level of tenancy that keeps every tenant's rows in shared tables, told apart by a tenant column: on the EF tier by
+its query filter and `SaveChanges` stamp (ADR-0075), on the SQL tier by **tenant-scoped records** (ADR-0190).
+_Avoid_: shared schema, discriminator column, pooled tenancy
+
+**Tenant-scoped record**:
+A `[SqlRecord]` marked `[SqlTenantScoped]`: its table holds the rows of every tenant by its **tenant column**, every
+statement the generator writes for it runs in the scope's tenant (the **tenant predicate**, the stamped insert), and a
+statement of it without a tenant throws (ADR-0190).
+_Avoid_: multi-tenant record, tenant entity, tenant-aware table
+
+**Tenant column**:
+The column of a tenant-scoped record that names a row's tenant, `tenant_id` unless `[SqlTenantScoped(Column = …)]`
+names another; never assigned by an update (ADR-0190).
+_Avoid_: discriminator, owner column, workspace column (for the concept)
+
+**Tenant predicate**:
+` AND tenant_id = @elarion_tenant`, the end of every generated statement by key, by keys, of many rows and of children of
+a tenant-scoped record, bound to the scope's tenant and dropped in the system scope; `session.TenantId<T>()` binds the
+same tenant in a hand-written statement (ADR-0190).
+_Avoid_: tenant filter (the EF tier's query filter), scope clause
+
+**Tenant row policy**:
+The PostgreSQL row-level security policy `elarion_tenant_rows` that `EnforceTenantRows()` has `db migrate` keep on the
+table of every tenant-scoped record, forced, reading the connection's `elarion.tenant` setting, which the SQL session
+sets: the second guard, for the statements the generator did not write (ADR-0190).
+_Avoid_: RLS filter, tenant policy (unqualified), row security recipe
 
 **Tenant store**:
 One tenant's store under a store per tenant: the database or file the scope's SQL session opens inside that tenant,

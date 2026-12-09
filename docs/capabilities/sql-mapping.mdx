@@ -827,6 +827,15 @@ foreign-key column whose type differs from the parent's key column is `ELSQL036`
 subquery into a [`[SqlJson]`](#json) `List<OrderLine>` property of a projection. For a page or a whole set of
 parents, one statement per level is the default: each row is sent once, and the children keep their own record.
 
+### Rows per tenant
+
+A record marked `[SqlTenantScoped]` keeps the rows of every tenant in one table, by its tenant column: each statement
+by key, by keys, of many rows and of children ends with the tenant predicate, an insert stamps the current tenant, and
+a statement without a tenant throws. `session.TenantId<T>()` binds the tenant in a hand-written statement, and
+`ELSQL068` warns about a fixed-text statement over the table that never names the column. On PostgreSQL,
+`EnforceTenantRows()` adds row-level security. See
+[Multi-tenancy → Rows per tenant on the SQL tier](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
+
 ## Archive tables
 
 A row deleted softly moves to an **archive table** with the same columns, and the live table keeps live rows only

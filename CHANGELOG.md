@@ -9,6 +9,22 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Rows per tenant on the SQL tier** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Messaging.Outbox`, ADR-0190,
+  spec 0042). A `[SqlRecord]` marked `[SqlTenantScoped]` (tenant column `tenant_id`, or `Column = "…"`; a non-nullable
+  `Guid`, `string`, `int` or `long`) keeps every tenant's rows in one table: each generated statement by key, by keys, of
+  many rows, of children and of the archive ends with `AND tenant_id = @elarion_tenant`, bound to the scope's
+  `ITenantContext`; insert, insert many and COPY stamp an unset tenant and refuse a row of another tenant; no update
+  assigns the tenant column; upsert and insert-or-get of a key another tenant holds throw `TenantScopeViolationException`;
+  a statement without a tenant throws; the system scope drops the predicate. `session.TenantId<T>()` binds the tenant in a
+  hand-written statement. New diagnostics: `ELSQL066` (error, an unusable tenant column), `ELSQL067` (warning, a mapped
+  unique constraint without the tenant column), `ELSQL068` (warning, a fixed-text statement over a scoped table that never
+  names the tenant column; suppressed by `[SuppressMessage("Elarion.Sql", "ELSQL068")]` on the member). On PostgreSQL,
+  `UsePostgreSql(…).EnforceTenantRows()` has `db migrate` give each scoped table forced row-level security with the
+  policy `elarion_tenant_rows`, and the SQL session set `elarion.tenant` on its connection, so hand-written statements,
+  raw connections and EF Core queries over those tables see only the tenant's rows; the host warns about a superuser or
+  `BYPASSRLS` login. The outbox records the publisher's tenant (migration 2 of its stream adds `tenant_id`) and delivers
+  to the consumers inside it. A tenant-scoped record's whole-row writes now read the row back (`RETURNING`). See
+  [Multi-tenancy](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
 - **A request member the schema requires but the server does not is a build warning** (`Elarion`, ADR-0184). A settable,
   non-nullable value-type member of a handler's request (`bool StartRaising { get; set; }`) without an initializer,
   `required`, `[JsonRequired]` or `[Required]` is required in `rpc-schema.json`, while the serializer binds its default
