@@ -13,15 +13,13 @@ var builder = WebApplication.CreateSlimBuilder(args);
 // The slim builder leaves HTTPS out; the launch profile serves https://localhost, where Kestrel speaks HTTP/2.
 builder.WebHost.UseKestrelHttpsConfiguration();
 
-// The model's schema, created when the host starts (a demo shortcut; see DatabaseSchemaCreation), before the
-// migration plan below creates the framework stores' tables.
-builder.Services.AddHostedService<DatabaseSchemaCreation>();
-
-// The migration plan: the framework stores written on the SQL session ship their tables as migration streams of their
-// own (the outbox's, the audit trail's and the actor snapshots', ADR-0145), applied before the host reports ready.
-// Registered before AddElarion, so it starts before the outbox worker: hosted services start in registration order. The
-// EF Core model's tables come from DatabaseSchemaCreation above.
-builder.Services.AddElarionMigrations();
+// The migration plan, applied before the host reports ready. The application's stream holds the EF Core model's schema
+// as a script, Migrations/V…__create_schema.sql, which 'dotnet run -- migration add create_schema --from-dbcontext
+// BillingDbContext' wrote from the model (ADR-0188); later changes are scripts of their own. The framework stores
+// written on the SQL session ship their tables as migration streams of their own (the outbox's, the audit trail's and
+// the actor snapshots', ADR-0145). Registered before AddElarion, so it starts before the outbox worker: hosted services
+// start in registration order.
+builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "Billing.Api.Migrations."));
 
 // The composition entry (ADR-0152). The database is named once: PostgreSQL, whose scoped SQL session is the unit of work
 // of every request; the connection string is injected by the Aspire AppHost ("billing"), and the build-time schema tool
@@ -86,6 +84,9 @@ builder.Services.AddOpenTelemetry()
         .AddAspNetCoreInstrumentation()
         .AddOtlpExporter());
 
+// The database commands (db migrate, db status, migration add, …), run with 'dotnet run -- <command>' (ADR-0150).
+if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
+
 var app = builder.Build();
 
 app.UseCors(DevCorsPolicy);
@@ -114,4 +115,5 @@ app.UseAuthorization();
 // /rpc/{operation} (POST /rpc/clients.create), /mcp, and the OpenAPI document and GET /session, which stay anonymous.
 app.MapElarion().RequireAuthorization();
 
-app.Run();
+await app.RunAsync();
+return 0;

@@ -12,6 +12,7 @@
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Migrations.EntityFrameworkCore\Elarion.Migrations.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.EntityFrameworkCore.UnitOfWork\Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Caching\Elarion.Caching.csproj"/>
@@ -28,6 +29,11 @@
     <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <!-- The application's migration scripts; the first is the EF Core model's create script. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations/**/*.sql"/>
   </ItemGroup>
 
   <ItemGroup>
