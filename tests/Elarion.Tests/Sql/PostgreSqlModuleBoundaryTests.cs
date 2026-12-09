@@ -11,6 +11,9 @@ using Elarion.Tests.SqlMapping.BoundarySteps;
 using Elarion.Tests.SqlMapping.BoundarySteps.Billing;
 using Elarion.Tests.SqlMapping.BoundarySteps.Shipping;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
 
@@ -20,8 +23,9 @@ namespace Elarion.Tests.SqlMapping;
 /// Module boundaries enforced by PostgreSQL (ADR-0172, Docker-gated): <c>db migrate</c> gives Billing and Shipping a role
 /// each, and the SQL session runs each module's code under its role, so Shipping reads Billing's read surface but not its
 /// private table, and a call into Billing writes Billing's table, all in one transaction. Code in no module runs as the
-/// application's role, never as the (superuser) login; a code step's own session and a module's stream handler run as
-/// their module's role.
+/// application's role, never as the (superuser) login; a code step's own session, a module's stream handler and a
+/// module's hosted service run as their module's role. The host warns at startup about a login that skips the roles
+/// (ADR-0181).
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fixture)
@@ -231,6 +235,77 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
         var migrate = () => Compose(connectionString).GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
         (await migrate.Should().ThrowAsync<MigrationException>()).WithMessage("*CREATEROLE*");
+    }
+
+    [Fact]
+    public async Task ASuperuserLogin_IsWarnedAtStartup() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(Ct);
+        var login = new NpgsqlConnectionStringBuilder(connectionString).Username;
+
+        var entries = await RunLoginCheckAsync(connectionString);
+
+        var warning = entries.Should().ContainSingle().Which;
+        warning.Level.Should().Be(LogLevel.Warning);
+        warning.Event.Should().Be(new EventId(1, "ModuleBoundaryLoginSkipsRoles"));
+        warning.Message.Should().Contain($"login '{login}' is a superuser").And.Contain("NOSUPERUSER NOBYPASSRLS");
+    }
+
+    [Fact]
+    public async Task ALoginWithoutSuperuserOrBypassRls_IsNotWarned_AndOneWithBypassRlsIs() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var server = await fixture.CreateDatabaseAsync(Ct);
+        var login = _prefix + "_login";
+        await ScalarAsync(server, $"CREATE ROLE {login} LOGIN PASSWORD 'boundary-test'");
+        var connectionString = new NpgsqlConnectionStringBuilder(server) {
+            Username = login, Password = "boundary-test"
+        }.ConnectionString;
+
+        // Nothing at all: no warning, and no failed check either.
+        (await RunLoginCheckAsync(connectionString)).Should().BeEmpty();
+
+        await ScalarAsync(server, $"ALTER ROLE {login} BYPASSRLS");
+        (await RunLoginCheckAsync(connectionString)).Should().ContainSingle()
+            .Which.Message.Should().Contain($"login '{login}' is a login with BYPASSRLS");
+    }
+
+    // Runs the startup check of the login as the host runs it, and returns what it logged at any level.
+    private async Task<List<(LogLevel Level, EventId Event, string Message)>> RunLoginCheckAsync(string connectionString) {
+        var entries = new List<(LogLevel Level, EventId Event, string Message)>();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Debug)
+            .AddProvider(new CapturingLoggerProvider(entries, typeof(ModuleBoundaryLoginCheck).FullName!)));
+        services.AddElarionPostgreSql(connectionString);
+        services.AddPostgreSqlModuleBoundaries(new PostgreSqlModuleBoundaryOptions { RolePrefix = _prefix });
+        var provider = services.BuildServiceProvider();
+        _providers.Add(provider);
+
+        var check = provider.GetServices<IHostedService>().OfType<ModuleBoundaryLoginCheck>().Single();
+        await check.StartAsync(Ct);
+        await check.ExecuteTask!.WaitAsync(Ct);
+        await check.StopAsync(Ct);
+        lock (entries) return [.. entries];
+    }
+
+    private sealed class CapturingLoggerProvider(List<(LogLevel, EventId, string)> entries, string category)
+        : ILoggerProvider {
+        public ILogger CreateLogger(string categoryName) {
+            return categoryName == category ? new Logger(entries) : NullLogger.Instance;
+        }
+
+        public void Dispose() {
+        }
+
+        private sealed class Logger(List<(LogLevel, EventId, string)> entries) : ILogger {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) {
+                lock (entries) entries.Add((logLevel, eventId, formatter(state, exception)));
+            }
+        }
     }
 
     private async Task<ServiceProvider> MigratedAsync() {

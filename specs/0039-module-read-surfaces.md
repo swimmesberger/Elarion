@@ -211,9 +211,9 @@ The boundary stops accidental coupling, not code that goes around the framework 
   context, code in no module, generated code and an `IDesignTimeDbContextFactory<T>` are not reported
   (`ModuleConnectionAnalyzerTests`).
 - Given a host that enforces module boundaries and logs in as a superuser, when it starts, then it logs the warning
-  `ModuleBoundaryLoginSkipsRoles`; with a login that is neither a superuser nor `BYPASSRLS`, it logs none
-  (`PostgreSqlModuleBoundaryTests.ASuperuserLogin_IsWarnedAtStartup`,
-  `ALoginWithoutSuperuserOrBypassRls_IsNotWarned`).
+  `ModuleBoundaryLoginSkipsRoles`; with a login that is neither a superuser nor `BYPASSRLS`, it logs none, and with a
+  `BYPASSRLS` login it warns again (`PostgreSqlModuleBoundaryTests.ASuperuserLogin_IsWarnedAtStartup`,
+  `ALoginWithoutSuperuserOrBypassRls_IsNotWarned_AndOneWithBypassRlsIs`).
 - Given `SECURITY DEFINER` in a module's migration script, when the module builds, then it warns `ELMOD029`; the same
   words in a comment, a string literal, a script of no module or a `.sql` file that is no migration script are not
   reported (`ModuleReadSurfaceGeneratorTests.SecurityDefinerInAModulesMigrationScript_IsWarned`).

@@ -2,7 +2,9 @@ using Elarion.Abstractions.Modules;
 using Elarion.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
 namespace Elarion.Sql.PostgreSql;
@@ -138,8 +140,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
 
     /// <summary>
     /// The registrations behind <c>EnforceModuleBoundaries</c> (ADR-0172): the options the migration databases read, the
-    /// marker that makes the handler pipeline, the scheduler and the event buses track module code, and the roles the SQL
-    /// session takes on for it.
+    /// marker that makes the handler pipeline, the scheduler and the event buses track module code, the roles the SQL
+    /// session takes on for it, and the startup check of the login (ADR-0181).
     /// </summary>
     internal static IServiceCollection AddPostgreSqlModuleBoundaries(this IServiceCollection services,
         PostgreSqlModuleBoundaryOptions options) {
@@ -151,6 +153,11 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
             options.ResolvePrefix(sp.GetRequiredService<NpgsqlDataSource>().ConnectionString),
             sp.GetServices<MigrationStream>()
                 .Concat(sp.GetService<MigrationRunnerFactory>()?.Options.Streams ?? [])));
+        // A login that skips the roles (a superuser, BYPASSRLS) is said at startup (ADR-0181).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ModuleBoundaryLoginCheck>(sp =>
+            new ModuleBoundaryLoginCheck(
+                sp.GetRequiredService<NpgsqlDataSource>(),
+                sp.GetService<ILogger<ModuleBoundaryLoginCheck>>() ?? NullLogger<ModuleBoundaryLoginCheck>.Instance)));
         return services;
     }
 

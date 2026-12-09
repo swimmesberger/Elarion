@@ -113,7 +113,8 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// that says so. The login may take on every role and inherits only the application's. A statement of code in no
     /// module takes on the application's role explicitly, at the cost of one role statement per transaction like a
     /// module's, so it reads the read surfaces and the application's schema and no module's private table even when the
-    /// login is a superuser.
+    /// login is a superuser. A connection opened past the session takes on no role, so the host warns at startup
+    /// (<c>ModuleBoundaryLoginSkipsRoles</c>) when its login is a superuser or has <c>BYPASSRLS</c> (ADR-0181).
     /// </para>
     /// <para>
     /// SQLite has no roles: the build-time checks (<c>ELMOD020</c>, <c>ELMOD021</c>, <c>ELMOD025</c>) are the guard there, and

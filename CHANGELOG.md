@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A login that skips the module roles is warned at startup** (`Elarion.Sql.PostgreSql`, ADR-0181). A host that
+  enforces module boundaries now reads its login's `rolsuper` and `rolbypassrls` when it starts, beside the start, and
+  logs the warning `ModuleBoundaryLoginSkipsRoles` (event id 1) when either is set: the framework's paths take on the
+  module roles whatever the login is, but a connection opened past the SQL session has the login's rights, every module's
+  tables for a superuser. It warns in every environment, Production included, and never stops the start; a check that
+  cannot connect logs at debug level. Connect with a `NOSUPERUSER NOBYPASSRLS` login that has `CREATEROLE`. See
+  [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles).
 - **A connection a module opens past the SQL session is a build warning** (`Elarion`, ADR-0181). Module code that called
   `OpenConnection`, `OpenConnectionAsync`, `CreateConnection`, `CreateCommand` or `CreateBatch` on a `DbDataSource`,
   constructed an `NpgsqlConnection`, or built an EF Core context with `new` or from an `IDbContextFactory<T>` ran outside

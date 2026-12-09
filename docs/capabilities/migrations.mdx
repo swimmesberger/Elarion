@@ -631,6 +631,20 @@ in a module's code both are the build warning
 [`ELMOD028`](/docs/reference/diagnostics#elmod--module-boundaries). Nor is a custom `ISqlDatabase` handle's one-shot
 session (`AddElarionSqlDatabase<TDatabase>`), nor the plan's own migration connection, which takes on each stream's role
 itself and runs the provisioning as the login.
+
+**The login.** Such a connection has the login's own rights. For a login without either attribute below they are the
+application role's; for a superuser they are every module's tables, and row-level security does not apply to a login
+with `BYPASSRLS`. So a host that enforces module boundaries reads the login's `rolsuper` and `rolbypassrls` when it
+starts, beside the start, and logs a warning, `ModuleBoundaryLoginSkipsRoles` (event id 1 of
+`Elarion.Sql.PostgreSql.ModuleBoundaryLoginCheck`), when either is set. It warns in every environment and never stops
+the start: the framework's own paths take on the roles whatever the login is. Connect with a login that is neither,
+with `CREATEROLE` so `db migrate` can provision the roles:
+
+```sql
+CREATE ROLE shop LOGIN PASSWORD '…' CREATEROLE NOSUPERUSER NOBYPASSRLS;
+```
+
+The container image's default `postgres` login is a superuser, so a development host logs the warning.
 Not held to a boundary: a `SECURITY DEFINER` function, which runs with its owner's rights, and the `EXECUTE` right on
 functions, which PostgreSQL grants to `PUBLIC` by default.
 
