@@ -8,7 +8,8 @@ namespace Elarion.Generators;
 /// Writes the JSON metadata of a module's contract types (ADR-0149, stage two): one
 /// <c>{ModuleType}ElarionJsonMetadata</c> class per module, a <c>JsonSerializerContext</c> that answers for the types
 /// <see cref="JsonMetadataPlanner"/> describes, built with the same <c>JsonMetadataServices</c> calls System.Text.Json's
-/// generator writes for them.
+/// generator writes for them. An assembly marked <c>[assembly: SharedJsonMetadata]</c> also gets one
+/// <see cref="SharedClassName"/> class for its shared-kernel types, which the modules leave out of theirs (ADR-0180).
 /// </summary>
 internal static class JsonMetadataEmitter {
     public const string ClassSuffix = "ElarionJsonMetadata";
@@ -18,26 +19,52 @@ internal static class JsonMetadataEmitter {
     private const string Serialization = "global::System.Text.Json.Serialization.";
     private const string Options = "global::System.Text.Json.JsonSerializerOptions";
 
+    /// <summary>The class name of an assembly's shared metadata (ADR-0180), in its root namespace.</summary>
+    public const string SharedClassName = "ElarionSharedJsonMetadata";
+
+    private const string SharedJsonContextFqn = "global::Elarion.Abstractions.Serialization.SharedJsonContext";
+
     /// <summary>The metadata a module's registration contributes.</summary>
     /// <param name="ModuleName">The module's name.</param>
     /// <param name="Namespace">The namespace of the module type (or of a module part's generated type).</param>
     /// <param name="TypeName">The module's simple type name.</param>
-    /// <param name="Source">The generated class.</param>
-    public sealed record Output(string ModuleName, string Namespace, string TypeName, string Source) {
-        public string ClassFqn => "global::" + (Namespace.Length == 0 ? string.Empty : Namespace + ".") + TypeName
-                                  + ClassSuffix;
+    /// <param name="Source">The generated class, or <see langword="null"/> when shared contexts cover every type the
+    /// module reaches.</param>
+    /// <param name="SharedContexts">The shared contexts that cover a type the module reaches, sorted by name.</param>
+    public sealed record Output(
+        string ModuleName, string Namespace, string TypeName, string? Source, EquatableArray<string> SharedContexts) {
+        public string? ClassFqn => Source is null
+            ? null
+            : "global::" + (Namespace.Length == 0 ? string.Empty : Namespace + ".") + TypeName + ClassSuffix;
+    }
+
+    /// <summary>The assembly's shared metadata (ADR-0180): its generated class, which announces itself.</summary>
+    public sealed record SharedOutput(string Namespace, string Source);
+
+    /// <summary>What the generator writes: the metadata of each module, and the assembly's shared metadata.</summary>
+    public sealed record Plan(EquatableArray<Output> Modules, SharedOutput? Shared) {
+        public static readonly Plan Empty = new(EquatableArray<Output>.Empty, null);
     }
 
     /// <summary>
-    /// Plans and writes the metadata of every module of the compilation: for each module, the closure of each root
-    /// <see cref="JsonMetadataPlanner.Describe"/> accepts. A module with no described type gets no class.
+    /// Plans and writes the metadata of the compilation. When the assembly asks for shared metadata
+    /// (<c>[assembly: SharedJsonMetadata]</c>), the closure of its shared roots goes into one
+    /// <see cref="SharedClassName"/> class. For each module, the closure of each root
+    /// <see cref="JsonMetadataPlanner.Describe"/> accepts, without the types a shared context covers; a module with no
+    /// type of its own to describe gets no class.
     /// </summary>
-    public static EquatableArray<Output> Build(Compilation compilation, EquatableArray<ModuleScanner.Module> modules) {
-        if (modules.Count == 0 || JsonMetadataPlanner.Create(compilation) is not { } planner)
-            return EquatableArray<Output>.Empty;
+    public static Plan Build(
+        Compilation compilation, EquatableArray<ModuleScanner.Module> modules, string rootNamespace) {
+        if (JsonMetadataPlanner.Create(compilation) is not { } planner)
+            return Plan.Empty;
 
         var moduleList = modules.ToList();
+        var shared = BuildShared(compilation, planner, moduleList, rootNamespace);
+        if (moduleList.Count == 0)
+            return new Plan(EquatableArray<Output>.Empty, shared);
+
         var closures = new Dictionary<string, HashSet<ITypeSymbol>>(StringComparer.Ordinal);
+        var contexts = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         foreach (var type in AllTypes(compilation.Assembly.GlobalNamespace)) {
             if (ModuleScanner.FindBest(JsonContextDiscovery.NamespaceOf(type), moduleList) is not { } module)
                 continue;
@@ -46,23 +73,80 @@ internal static class JsonMetadataEmitter {
                 if (!closures.TryGetValue(module.Name, out var closure)) {
                     closure = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
                     closures[module.Name] = closure;
+                    contexts[module.Name] = new SortedSet<string>(StringComparer.Ordinal);
                 }
 
-                planner.Describe(root.Type, closure);
+                planner.Describe(root.Type, closure, contexts[module.Name]);
             }
         }
 
         var outputs = new List<Output>();
-        foreach (var module in moduleList)
-            if (closures.TryGetValue(module.Name, out var closure) && closure.Count > 0)
-                outputs.Add(new Output(
-                    module.Name,
-                    module.Namespace,
-                    module.TypeName,
-                    Emit(module.Namespace, module.TypeName + ClassSuffix, closure, planner)));
+        foreach (var module in moduleList) {
+            if (!closures.TryGetValue(module.Name, out var closure))
+                continue;
 
-        return outputs.ToEquatableArray();
+            var used = contexts[module.Name];
+            if (closure.Count == 0 && used.Count == 0)
+                continue;
+
+            outputs.Add(new Output(
+                module.Name,
+                module.Namespace,
+                module.TypeName,
+                closure.Count == 0 ? null : Emit(module.Namespace, module.TypeName + ClassSuffix, closure, planner, null),
+                used.ToEquatableArray()));
+        }
+
+        return new Plan(outputs.ToEquatableArray(), shared);
     }
+
+    /// <summary>The fully qualified name of the shared metadata class of an assembly with this root namespace.</summary>
+    public static string SharedClassFqn(string rootNamespace) =>
+        "global::" + (rootNamespace.Length == 0 ? string.Empty : rootNamespace + ".") + SharedClassName;
+
+    /// <summary>
+    /// The closure of the assembly's shared roots (<see cref="JsonMetadataPlanner.SharedRoots"/>), every type of it
+    /// described, including those another shared context covers: a shared metadata class depends on no other one, so
+    /// a module that contributes it needs nothing more. The planner then counts the types it announces as covered.
+    /// </summary>
+    private static SharedOutput? BuildShared(
+        Compilation compilation, JsonMetadataPlanner planner, List<ModuleScanner.Module> modules, string rootNamespace) {
+        if (CoverShared(compilation, planner, modules, SharedClassFqn(rootNamespace)) is not { } closure)
+            return null;
+
+        var announced = JsonMetadataPlanner.AnnouncedTypes(closure, compilation.Assembly)
+            .Select(Fqn)
+            .OrderBy(static name => name, StringComparer.Ordinal)
+            .ToList();
+        return new SharedOutput(rootNamespace, Emit(rootNamespace, SharedClassName, closure, planner, announced));
+    }
+
+    /// <summary>
+    /// The closure of the assembly's shared roots, which <paramref name="planner"/> then counts as covered by
+    /// <paramref name="contextFqn"/>; <see langword="null"/> when the assembly asks for no shared metadata or has none
+    /// to describe. One rule for the generator and for <c>ELRPC016</c>.
+    /// </summary>
+    public static HashSet<ITypeSymbol>? CoverShared(
+        Compilation compilation,
+        JsonMetadataPlanner planner,
+        IReadOnlyList<ModuleScanner.Module> modules,
+        string contextFqn) {
+        if (compilation.GetTypeByMetadataName(JsonMetadataPlanner.SharedJsonContextAttribute) is null)
+            return null;
+
+        var closure = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var root in planner.SharedRoots(type => IsUnderAModule(type, modules)))
+            planner.Describe(root, closure);
+        if (closure.Count == 0)
+            return null;
+
+        planner.CoverOwnShared(closure, contextFqn);
+        return closure;
+    }
+
+    /// <summary>Whether <paramref name="type"/> belongs to one of <paramref name="modules"/>.</summary>
+    public static bool IsUnderAModule(INamedTypeSymbol type, IReadOnlyList<ModuleScanner.Module> modules) =>
+        ModuleScanner.FindBest(JsonContextDiscovery.NamespaceOf(type), modules) is not null;
 
     /// <summary>Every type declared in <paramref name="container"/>, nested types included.</summary>
     public static IEnumerable<INamedTypeSymbol> AllTypes(INamespaceOrTypeSymbol container) {
@@ -80,8 +164,18 @@ internal static class JsonMetadataEmitter {
 
     private static string Fqn(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
+    /// <param name="namespace">The namespace of the class.</param>
+    /// <param name="className">The class name.</param>
+    /// <param name="closure">The types the class describes.</param>
+    /// <param name="planner">The planner that described them.</param>
+    /// <param name="announced">For shared metadata, the types its <c>[assembly: SharedJsonContext]</c> announces as
+    /// covered (fully qualified, sorted); <see langword="null"/> for a module's.</param>
     private static string Emit(
-        string @namespace, string className, HashSet<ITypeSymbol> closure, JsonMetadataPlanner planner) {
+        string @namespace,
+        string className,
+        HashSet<ITypeSymbol> closure,
+        JsonMetadataPlanner planner,
+        IReadOnlyList<string>? announced) {
         var types = closure.Select(t => (Name: Fqn(t), Shape: planner.ShapeOf(t)))
             .OrderBy(static t => t.Name, StringComparer.Ordinal)
             .ToList();
@@ -94,13 +188,28 @@ internal static class JsonMetadataEmitter {
         sb.AppendLine("#nullable disable warnings");
         sb.AppendLine("#pragma warning disable CS0612, CS0618, CS1591");
         sb.AppendLine();
+        if (announced is not null) {
+            // Read from this assembly's metadata by the generator of every assembly that references it (ADR-0180).
+            sb.Append("[assembly: ").Append(SharedJsonContextFqn).Append("(typeof(")
+                .Append(SharedClassFqn(@namespace)).Append(')');
+            foreach (var name in announced)
+                sb.AppendLine(",").Append("    typeof(").Append(name).Append(')');
+            sb.AppendLine(")]");
+            sb.AppendLine();
+        }
+
         if (@namespace.Length > 0) {
             sb.Append("namespace ").Append(@namespace).AppendLine(";");
             sb.AppendLine();
         }
 
-        sb.AppendLine("/// <summary>The JSON metadata Elarion's generator writes for the module's contract types (ADR-0149). The");
-        sb.AppendLine("/// module's registration contributes <see cref=\"Default\"/>; a host that composes the module's JSON alone may too.</summary>");
+        if (announced is null) {
+            sb.AppendLine("/// <summary>The JSON metadata Elarion's generator writes for the module's contract types (ADR-0149). The");
+            sb.AppendLine("/// module's registration contributes <see cref=\"Default\"/>; a host that composes the module's JSON alone may too.</summary>");
+        } else {
+            sb.AppendLine("/// <summary>The JSON metadata Elarion's generator writes once for this assembly's shared-kernel types (ADR-0180). A");
+            sb.AppendLine("/// module that reaches one of them leaves it out of its own metadata and contributes <see cref=\"Default\"/>.</summary>");
+        }
         sb.Append("public sealed class ").Append(className).Append(" : ").Append(Serialization)
             .Append("JsonSerializerContext, ").Append(Metadata).AppendLine("IJsonTypeInfoResolver");
         sb.AppendLine("{");

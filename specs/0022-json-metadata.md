@@ -121,3 +121,5 @@ metadata wins.
   module gets its metadata.
 - The created context is `internal sealed`: nothing outside the module names it.
 - The generated metadata class is `public`: a test or a client composes it by name, as the samples' tests do.
+- [Spec 0041](0041-shared-json-metadata.md) narrows FR-008: a module's generated metadata leaves out the types a shared
+  JSON context covers, and its registration contributes that context.

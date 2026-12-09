@@ -72,7 +72,7 @@ extra manifest metadata.
 | `AddModuleApi` | The module's generated [module API](/docs/concepts/cross-module-communication) facades. |
 | `AddActors` | The module's [actors](/docs/concepts/actors). |
 | `AddClientEvents` | The module's [client-event](/docs/capabilities/events/client-events) topics. |
-| `AddJsonTypeInfoResolver` | The `JsonSerializerContext` classes that belong to the module, then its generated `{ModuleClass}ElarionJsonMetadata`, each by its `.Default` instance, contributed through `ConfigureElarionJson` — see [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types). |
+| `AddJsonTypeInfoResolver` | The `JsonSerializerContext` classes that belong to the module, then its generated `{ModuleClass}ElarionJsonMetadata`, then each shared JSON context whose types it reaches ([shared-kernel types](/docs/capabilities/serialization#shared-kernel-types)), each by its `.Default` instance, contributed through `ConfigureElarionJson` — see [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types). |
 
 The JSON hook is what makes module composition **self-contained**: registering a module brings its
 `System.Text.Json` metadata along, so a test host that cannot reference the host assembly's generated

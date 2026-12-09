@@ -20,9 +20,21 @@ namespace Elarion.Generators;
 /// way, through the same <c>JsonMetadataServices</c> calls. A root that reaches a shape outside that set is not
 /// described at all, and stays a hand-written context's to list; <see cref="Describe"/> says why.
 /// </para>
+/// <para>
+/// A type a shared JSON context covers (ADR-0180) is left out of a module's closure, and the walk does not go past it:
+/// its metadata comes from that context, which the module contributes instead. A shared context is announced by an
+/// <c>[assembly: SharedJsonContext]</c> of a referenced assembly, or is this assembly's own generated shared metadata
+/// (<c>[assembly: SharedJsonMetadata]</c>, <see cref="CoverOwnShared"/>).
+/// </para>
 /// </remarks>
 internal sealed class JsonMetadataPlanner {
     public const string JsonMetadataServices = "System.Text.Json.Serialization.Metadata.JsonMetadataServices";
+
+    /// <summary>The attribute that asks for an assembly's shared metadata (ADR-0180).</summary>
+    public const string SharedJsonMetadataAttribute = "Elarion.Abstractions.Serialization.SharedJsonMetadataAttribute";
+
+    /// <summary>The attribute that announces a shared JSON context (ADR-0180).</summary>
+    public const string SharedJsonContextAttribute = "Elarion.Abstractions.Serialization.SharedJsonContextAttribute";
 
     private const string StjNamespace = "System.Text.Json.Serialization";
 
@@ -40,6 +52,10 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _converter;
     private readonly bool _hasUnsafeAccessor;
     private readonly Dictionary<ITypeSymbol, TypeShape> _shapes = new(SymbolEqualityComparer.Default);
+
+    // The shared contexts' coverage: a type, and the fully qualified name of the context that describes it.
+    private readonly Dictionary<ITypeSymbol, string> _shared = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<IAssemblySymbol> _sharedRead = new(SymbolEqualityComparer.Default);
 
     private JsonMetadataPlanner(Compilation compilation) {
         _compilation = compilation;
@@ -148,14 +164,26 @@ internal sealed class JsonMetadataPlanner {
     /// be described, and returns <see langword="null"/>; otherwise leaves <paramref name="closure"/> unchanged and
     /// returns why not.
     /// </summary>
-    public string? Describe(ITypeSymbol root, ISet<ITypeSymbol> closure) {
+    /// <param name="root">The root to describe.</param>
+    /// <param name="closure">The types described so far, which the root's closure is added to.</param>
+    /// <param name="shared">Receives the shared contexts that cover a type the root reaches, which the closure then
+    /// leaves out; <see langword="null"/> describes every type the root reaches, shared or not.</param>
+    public string? Describe(ITypeSymbol root, ISet<ITypeSymbol> closure, ISet<string>? shared = null) {
         var found = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var covered = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var contexts = new List<string>();
         var pending = new Stack<ITypeSymbol>();
         pending.Push(Normalize(root));
         while (pending.Count > 0) {
             var type = pending.Pop();
             if (closure.Contains(type) || !found.Add(type))
                 continue;
+
+            if (shared is not null && SharedContextOf(type) is { } context) {
+                covered.Add(type);
+                contexts.Add(context);
+                continue;
+            }
 
             var shape = ShapeOf(type);
             if (shape.Reason is not null)
@@ -166,8 +194,177 @@ internal sealed class JsonMetadataPlanner {
         }
 
         foreach (var type in found)
-            closure.Add(type);
+            if (!covered.Contains(type))
+                closure.Add(type);
+        foreach (var context in contexts)
+            shared!.Add(context);
         return null;
+    }
+
+    /// <summary>
+    /// The roots of this assembly's shared metadata when it asks for it (<c>[assembly: SharedJsonMetadata]</c>): every
+    /// public, non-generic class, record or enum declared under no module, nested types included, that derives from no
+    /// framework type (an attribute, an exception, a converter, a context). Empty when the assembly does not ask.
+    /// </summary>
+    public IEnumerable<INamedTypeSymbol> SharedRoots(Func<INamedTypeSymbol, bool> isUnderAModule) {
+        if (!AsksForSharedMetadata(_compilation.Assembly))
+            yield break;
+
+        foreach (var type in JsonMetadataEmitter.AllTypes(_compilation.Assembly.GlobalNamespace)) {
+            if (type.TypeKind is not (TypeKind.Class or TypeKind.Enum) || type.IsGenericType || type.IsStatic
+                || type.IsImplicitlyDeclared || !IsPublic(type) || isUnderAModule(type) || IsGenerated(type))
+                continue;
+
+            var derivesFromFramework = false;
+            if (type.TypeKind == TypeKind.Class)
+                for (var current = type.BaseType;
+                     current is not null && current.SpecialType != SpecialType.System_Object;
+                     current = current.BaseType)
+                    if (IsSystemType(current))
+                        derivesFromFramework = true;
+
+            if (!derivesFromFramework)
+                yield return type;
+        }
+    }
+
+    /// <summary>Whether <paramref name="assembly"/> asks for shared metadata.</summary>
+    public static bool AsksForSharedMetadata(IAssemblySymbol assembly) {
+        foreach (var attribute in assembly.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == SharedJsonMetadataAttribute)
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Records this assembly's own shared metadata, <paramref name="contextFqn"/>, as covering the types of
+    /// <paramref name="closure"/> it announces (<see cref="AnnouncedTypes"/>), so the modules of this assembly leave
+    /// them out as the modules of a referencing assembly will.
+    /// </summary>
+    public void CoverOwnShared(IEnumerable<ITypeSymbol> closure, string contextFqn) {
+        foreach (var type in AnnouncedTypes(closure, _compilation.Assembly))
+            if (!_shared.ContainsKey(type))
+                _shared[type] = contextFqn;
+    }
+
+    /// <summary>
+    /// The types of <paramref name="types"/> a shared context of <paramref name="assembly"/> announces as covered: a type
+    /// declared in the assembly, or an array, collection or nullable of one (<c>List&lt;Run&gt;</c>, <c>Kind?</c>). A
+    /// primitive or a list of strings stays every module's own, so a module that reaches only those depends on no
+    /// shared context.
+    /// </summary>
+    public static IEnumerable<ITypeSymbol> AnnouncedTypes(IEnumerable<ITypeSymbol> types, IAssemblySymbol assembly) {
+        foreach (var type in types)
+            if (Mentions(type, assembly))
+                yield return Normalize(type);
+    }
+
+    /// <summary>The fully qualified name of the shared context that covers <paramref name="type"/>, or
+    /// <see langword="null"/>.</summary>
+    public string? SharedContextOf(ITypeSymbol type) {
+        type = Normalize(type);
+        foreach (var assembly in AssembliesOf(type))
+            if (!SymbolEqualityComparer.Default.Equals(assembly, _compilation.Assembly) && _sharedRead.Add(assembly))
+                ReadSharedContexts(assembly);
+
+        return _shared.TryGetValue(type, out var context) ? context : null;
+    }
+
+    private void ReadSharedContexts(IAssemblySymbol assembly) {
+        foreach (var attribute in assembly.GetAttributes()) {
+            if (attribute.AttributeClass?.ToDisplayString() != SharedJsonContextAttribute
+                || attribute.ConstructorArguments.Length != 2
+                || attribute.ConstructorArguments[0].Value is not INamedTypeSymbol context
+                || !IsUsableSharedContext(context))
+                continue;
+
+            var listed = new List<ITypeSymbol>();
+            if (attribute.ConstructorArguments[1].Kind == TypedConstantKind.Array)
+                foreach (var value in attribute.ConstructorArguments[1].Values)
+                    if (value.Value is ITypeSymbol type)
+                        listed.Add(type);
+
+            foreach (var serializable in context.GetAttributes())
+                if (serializable.AttributeClass?.ToDisplayString() == JsonContextDiscovery.JsonSerializableAttribute
+                    && serializable.ConstructorArguments.Length > 0
+                    && serializable.ConstructorArguments[0].Value is ITypeSymbol type)
+                    listed.Add(type);
+
+            var fqn = context.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            foreach (var type in AnnouncedTypes(listed, assembly))
+                if (!_shared.ContainsKey(type))
+                    _shared[type] = fqn;
+        }
+    }
+
+    /// <summary>
+    /// Whether a module of another assembly can contribute <paramref name="context"/>: a public, non-generic,
+    /// non-abstract <c>JsonSerializerContext</c> (public along its containing types) with a public static
+    /// <c>Default</c>.
+    /// </summary>
+    public static bool IsUsableSharedContext(INamedTypeSymbol context) {
+        if (context.TypeKind != TypeKind.Class || context.IsAbstract || !IsPublic(context))
+            return false;
+
+        for (var current = context; current is not null; current = current.ContainingType)
+            if (current.IsGenericType)
+                return false;
+
+        var derives = false;
+        for (var current = context.BaseType; current is not null; current = current.BaseType)
+            if (current.ToDisplayString() == JsonContextDiscovery.JsonSerializerContext)
+                derives = true;
+
+        return derives && context.GetMembers("Default").Any(static m =>
+            m is IPropertySymbol { IsStatic: true, DeclaredAccessibility: Accessibility.Public, GetMethod: not null });
+    }
+
+    // A type only generated code declares: the analyzer sees generator output, the generator does not, and both must
+    // find the same roots.
+    private static bool IsGenerated(INamedTypeSymbol type) {
+        foreach (var reference in type.DeclaringSyntaxReferences)
+            if (!reference.SyntaxTree.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase))
+                return false;
+        return type.DeclaringSyntaxReferences.Length > 0;
+    }
+
+    private static bool IsPublic(INamedTypeSymbol type) {
+        for (var current = type; current is not null; current = current.ContainingType)
+            if (current.DeclaredAccessibility != Accessibility.Public)
+                return false;
+        return true;
+    }
+
+    private static bool Mentions(ITypeSymbol type, IAssemblySymbol assembly) {
+        switch (type) {
+            case IArrayTypeSymbol array:
+                return Mentions(array.ElementType, assembly);
+            case INamedTypeSymbol named:
+                if (SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, assembly))
+                    return true;
+                foreach (var argument in named.TypeArguments)
+                    if (Mentions(argument, assembly))
+                        return true;
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static IEnumerable<IAssemblySymbol> AssembliesOf(ITypeSymbol type) {
+        switch (type) {
+            case IArrayTypeSymbol array:
+                foreach (var assembly in AssembliesOf(array.ElementType))
+                    yield return assembly;
+                break;
+            case INamedTypeSymbol named:
+                if (named.ContainingAssembly is { } own)
+                    yield return own;
+                foreach (var argument in named.TypeArguments)
+                    foreach (var assembly in AssembliesOf(argument))
+                        yield return assembly;
+                break;
+        }
     }
 
     /// <summary>The shape of one type, without the types it reaches.</summary>

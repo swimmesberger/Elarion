@@ -294,6 +294,18 @@ framework serializes for a module (handler contracts, events, actor state, `[Sql
 they reach. Contributed after the module's JSON contexts.
 _Avoid_: generated context (System.Text.Json's generator writes contexts), module serializer, reflection metadata
 
+**Shared JSON context**:
+A `JsonSerializerContext` an assembly announces with `[assembly: SharedJsonContext]`, whose types every module leaves
+out of its generated JSON metadata and contributes the context for instead, once. Either the shared JSON metadata or a
+hand-written context of a shared library (ADR-0180).
+_Avoid_: shared resolver, common context, kernel context
+
+**Shared JSON metadata**:
+`ElarionSharedJsonMetadata`, the shared JSON context Elarion's generator writes in an assembly marked
+`[assembly: SharedJsonMetadata]`, for every public type of it under no module that it can describe and every type they
+reach, so a type many modules reach is described once.
+_Avoid_: shared generated metadata, assembly metadata (the manifest's word)
+
 ### Authorization, gating and validation
 
 **Requirement**:

@@ -191,6 +191,11 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
             if (JsonMetadataPlanner.Create(compilation) is not { } planner)
                 return result;
 
+            // The assembly's own shared metadata covers what the generator leaves out of its modules (ADR-0180); the
+            // name of its class does not matter here.
+            JsonMetadataEmitter.CoverShared(
+                compilation, planner, modules.Select(static m => m.Module).ToList(), "shared");
+
             foreach (var type in JsonMetadataEmitter.AllTypes(compilation.Assembly.GlobalNamespace)) {
                 if (result.ModuleOf(type) is null)
                     continue;
@@ -203,7 +208,9 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
                 foreach (var root in roots)
                     if (!result.Descriptions.ContainsKey(root.Type))
                         result.Descriptions[root.Type] = planner.Describe(
-                            root.Type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+                            root.Type,
+                            new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default),
+                            new HashSet<string>(StringComparer.Ordinal));
             }
 
             return result;

@@ -49,7 +49,11 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
     /// <summary>The JSON contexts one module (or the module part) contributes, sorted by name, and the metadata class
     /// Elarion generated for it, if any.</summary>
     private sealed record JsonFiller(
-        string Namespace, string TypeName, EquatableArray<string> ContextFqns, string? MetadataFqn);
+        string Namespace,
+        string TypeName,
+        EquatableArray<string> ContextFqns,
+        string? MetadataFqn,
+        EquatableArray<string> SharedContextFqns);
 
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -93,16 +97,28 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         // JsonMetadataPlanner describes. Planned from the whole compilation, because a root's closure reaches types
         // declared anywhere; the output is the generated text, so an edit that changes no contract type changes
         // nothing downstream.
+        //
+        // An assembly that asks for shared metadata ([assembly: SharedJsonMetadata], ADR-0180) also gets one class for
+        // its shared-kernel types, which the modules of this and every referencing assembly leave out of their own.
         var metadata = moduleList
+            .Combine(ModuleProviders.RootNamespace(context))
             .Combine(context.CompilationProvider)
-            .Select(static (pair, _) => JsonMetadataEmitter.Build(pair.Right, pair.Left))
+            .Select(static (pair, _) => JsonMetadataEmitter.Build(pair.Right, pair.Left.Left, pair.Left.Right))
             .WithTrackingName(TrackingNames.JsonMetadata);
 
-        context.RegisterSourceOutput(metadata, static (spc, items) => {
-            foreach (var item in items)
+        context.RegisterSourceOutput(metadata, static (spc, plan) => {
+            foreach (var item in plan.Modules)
+                if (item.Source is not null)
+                    spc.AddSource(
+                        ModuleDefaultsEmitter.HintName(item.Namespace, item.TypeName, "JsonMetadata"),
+                        SourceText.From(item.Source, Encoding.UTF8));
+
+            if (plan.Shared is { } shared)
                 spc.AddSource(
-                    ModuleDefaultsEmitter.HintName(item.Namespace, item.TypeName, "JsonMetadata"),
-                    SourceText.From(item.Source, Encoding.UTF8));
+                    HintNames.Sanitize(
+                        (shared.Namespace.Length == 0 ? string.Empty : shared.Namespace + ".")
+                        + JsonMetadataEmitter.SharedClassName) + ".g.cs",
+                    SourceText.From(shared.Source, Encoding.UTF8));
         });
 
         var fillers = moduleList
@@ -127,13 +143,14 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
     private static EquatableArray<JsonFiller> AssignContexts(
         EquatableArray<ModuleScanner.Module> modules,
         System.Collections.Immutable.ImmutableArray<JsonContextDiscovery.Context> contexts,
-        EquatableArray<JsonMetadataEmitter.Output> metadata) {
+        JsonMetadataEmitter.Plan plan) {
+        var metadata = plan.Modules;
         if (modules.Count == 0 || contexts.IsDefaultOrEmpty && metadata.Count == 0)
             return EquatableArray<JsonFiller>.Empty;
 
-        var generated = new Dictionary<string, string>(StringComparer.Ordinal);
+        var generated = new Dictionary<string, JsonMetadataEmitter.Output>(StringComparer.Ordinal);
         foreach (var item in metadata)
-            generated[item.ModuleName] = item.ClassFqn;
+            generated[item.ModuleName] = item;
 
         var byModule = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         var moduleList = modules.ToList();
@@ -155,13 +172,14 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         var result = new List<JsonFiller>();
         foreach (var module in moduleList) {
             var hasContexts = byModule.TryGetValue(module.Name, out var set);
-            var hasMetadata = generated.TryGetValue(module.Name, out var metadataFqn);
+            var hasMetadata = generated.TryGetValue(module.Name, out var output);
             if (hasContexts || hasMetadata)
                 result.Add(new JsonFiller(
                     module.Namespace,
                     module.TypeName,
                     hasContexts ? set!.ToEquatableArray() : EquatableArray<string>.Empty,
-                    metadataFqn));
+                    output?.ClassFqn,
+                    output?.SharedContexts ?? EquatableArray<string>.Empty));
         }
 
         return result.ToEquatableArray();
@@ -178,6 +196,14 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
             body.Append("            o.TypeInfoResolvers.Add(").Append(fqn).AppendLine(".Default);");
         if (filler.MetadataFqn is not null)
             body.Append("            o.TypeInfoResolvers.Add(").Append(filler.MetadataFqn).AppendLine(".Default);");
+
+        // A shared context (ADR-0180) describes types the module's metadata leaves out. Every module that reaches one
+        // contributes it, so a host that composes one module alone still resolves them; it is listed once.
+        foreach (var fqn in filler.SharedContextFqns) {
+            body.Append("            if (!o.TypeInfoResolvers.Contains(").Append(fqn).AppendLine(".Default))");
+            body.Append("                o.TypeInfoResolvers.Add(").Append(fqn).AppendLine(".Default);");
+        }
+
         body.Append("        });");
 
         ModuleDefaultsEmitter.EmitFiller(

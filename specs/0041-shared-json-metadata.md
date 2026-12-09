@@ -1,0 +1,106 @@
+---
+type: Specification
+title: "Spec 0041: shared JSON metadata"
+description: "A type many modules reach is described once: an assembly marked [assembly: SharedJsonMetadata] gets one generated metadata class for its shared-kernel types, a hand-written context can be announced with [assembly: SharedJsonContext], and every module leaves the types a shared context covers out of its own generated metadata and contributes the context instead."
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-09T12:00:00Z }
+status: stable
+---
+# Spec 0041: shared JSON metadata
+
+This spec changes the generated JSON metadata of [spec 0022](0022-json-metadata.md), described on the published
+[Serialization](../docs/capabilities/serialization.mdx) page. The decision is
+[ADR-0180](../docs/decisions/0180-shared-json-metadata-is-described-once.md); how it is built is in the
+[plan](0041-shared-json-metadata.plan.md).
+
+## Intent
+
+A module's generated JSON metadata describes every type its contracts reach. When many modules reach the same
+shared-kernel types, each describes them again, though the canonical options use only the first copy: an application
+with 24 modules reaching 13 formatted-text types generated 24 copies of them. With this change a shared-kernel assembly
+asks once for its metadata, or announces a context it wrote, and every module leaves those types out and contributes
+the shared metadata instead, so a type is described once however many modules reach it.
+
+## User scenarios
+
+### A shared assembly describes its types once (P1)
+
+- Given an assembly marked `[assembly: SharedJsonMetadata]` with public records and enums under no module, when it
+  builds, then it holds one `ElarionSharedJsonMetadata` in its root namespace describing them and every type they
+  reach, announced with `[assembly: SharedJsonContext]`.
+- Given the same assembly without the attribute, when it builds, then it holds no shared metadata.
+- Given a public type of it the generator cannot describe, an internal type, a generic type, a static class, an
+  attribute or an exception, when it builds, then the shared metadata does not describe it as a root.
+
+### A module leaves the shared types out (P1)
+
+- Given a module of another assembly whose request reaches shared types as a property, a constructor parameter, a list
+  element, a nullable, a dictionary key and a polymorphic base, when it builds, then its generated metadata describes
+  none of the shared types and its registration contributes the shared metadata.
+- Given that module composed alone into the canonical options, when a request is read and written, then the JSON is
+  what the whole metadata writes, and the shared types' metadata is the shared class's.
+- Given two modules that reach the shared types composed together, then the shared metadata is in the options once.
+- Given a module whose types are all shared, when it builds, then it gets no metadata class of its own and still
+  contributes the shared metadata.
+- Given modules in the assembly that holds the shared types, when it builds, then they leave those types out too.
+- Given a shared library without the attribute, when a module builds, then the module describes the types itself.
+
+### A hand-written context is shared (P2)
+
+- Given a library that announces a public context with `[assembly: SharedJsonContext(typeof(Context))]`, when a module
+  reaches a type the context lists, then the module leaves it out and contributes the context.
+- Given an announced context a module of another assembly cannot contribute, then the module describes its types
+  itself, and the library's build fails with `ELRPC030`.
+
+### The build check agrees (P1)
+
+- Given a module record that reaches a shared type only the shared assembly can describe, when it builds, then
+  `ELRPC016` is not reported; without the shared metadata it is.
+- Given a module record that reaches a type the shared metadata does not describe, when it builds, then `ELRPC016` is
+  reported, as before.
+
+## Requirements
+
+- **FR-001**: An assembly marked `[assembly: SharedJsonMetadata]` MUST get one generated `ElarionSharedJsonMetadata` in
+  its root namespace, a public `JsonSerializerContext` with a public static `Default`, describing every public,
+  non-generic class, record or enum of the assembly under no module that derives from no framework type and whose
+  closure the generator describes, with every type of those closures.
+- **FR-002**: The shared metadata MUST be announced with `[assembly: SharedJsonContext]` listing the types of its closure
+  that are declared in the assembly or are arrays, collections or nullables of them, and no other type.
+- **FR-003**: A module MUST leave a type a usable shared context covers out of its generated metadata, and MUST NOT
+  describe the types reached only through it.
+- **FR-004**: A module whose generated metadata leaves out a type of a shared context MUST contribute that context
+  through its registration, after its own contexts and metadata, at most once in the canonical options however many
+  modules contribute it.
+- **FR-005**: A module whose types are all covered MUST get no generated metadata class.
+- **FR-006**: The modules of the assembly marked `[assembly: SharedJsonMetadata]` MUST leave its shared types out as the
+  modules of a referencing assembly do.
+- **FR-007**: A hand-written context announced with `[assembly: SharedJsonContext]` MUST cover the types its
+  `[JsonSerializable]` attributes and the attribute list, under the rule of FR-002.
+- **FR-008**: An announced context that is not a public, non-generic, non-abstract `JsonSerializerContext` with a public
+  static `Default` MUST be ignored by modules, and MUST be reported as `ELRPC030`, an error, where it is announced.
+- **FR-009**: `ELRPC016` MUST count a type a usable shared context covers as covered, the same way the generator leaves
+  it out.
+- **FR-010**: Reading and writing a module's contract through the canonical options MUST give the same JSON with the
+  shared types left out as with them described by the module, for every shape the generator describes.
+- **FR-011**: The shared metadata MUST work in an application published with NativeAOT and trimming.
+
+## Success criteria
+
+- **SC-001**: For five modules that each reach the same ten shared types, the generated metadata describes each shared
+  type once instead of five times, and the generated code shrinks by more than half.
+- **SC-002**: A module compiled against a shared library and composed alone reads and writes its contract with the
+  same JSON as before.
+- **SC-003**: Every sample builds with zero warnings and its tests pass.
+
+## Out of scope
+
+- Finding the types modules actually reach from the shared assembly, which is compiled before them.
+- Marking single types as shared; the assembly is the unit.
+- Sharing between module assemblies through a `[assembly: ModuleContracts]` assembly, which runs no generator.
+- Counting the types a hand-written shared context reaches without listing them.
+
+## Decisions
+
+- [ADR-0180](../docs/decisions/0180-shared-json-metadata-is-described-once.md): the opt-in, the rule for the roots, the
+  announcement and the rejected alternatives; it amends
+  [ADR-0149](../docs/decisions/0149-json-metadata-is-found-and-checked-per-module.md).

@@ -179,6 +179,7 @@
  ELRPC020   | Elarion.Operations                 | Error    | Declared error cannot be used
  ELRPC021   | Elarion.Operations                 | Error    | Error code declared as a case and with [ProducesError]
  ELRPC022   | Elarion.Operations                 | Error    | [ProducesError] on a module is not read
+ ELRPC030   | Elarion.Operations                 | Error    | Shared JSON context cannot be contributed by a module
  ELTX001    | Elarion.Generators                 | Error    | [Transaction] on a handler without a unit of work of its own
  ELTX002    | Elarion.Generators                 | Error    | [Transaction] lock timeout cannot be read
  ELTX003    | Elarion.Generators                 | Warning  | [Transaction] lock timeout has no effect under idempotency

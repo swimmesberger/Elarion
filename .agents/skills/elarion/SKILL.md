@@ -104,7 +104,11 @@ generators write the metadata of its handlers' requests and responses, stream it
 and classes over primitives, enums, collections and nested records are covered. Only a shape the generator does not
 describe (a struct, a generic object type, a field, extension data) needs a context under the module's namespace;
 build error `ELRPC016` names such a type and why, and its code fix adds the line or creates the context. A test or
-client that wants the module's wire format uses `{ModuleClass}ElarionJsonMetadata.Default` as its resolver.
+client that wants the module's wire format uses `{ModuleClass}ElarionJsonMetadata.Default` as its resolver. Types
+many modules reach (formatted text, money) belong in a shared-kernel assembly marked `[assembly: SharedJsonMetadata]`:
+it gets one `ElarionSharedJsonMetadata`, and the modules leave those types out of theirs and contribute it. A library
+with a hand-written context announces it with `[assembly: SharedJsonContext(typeof(TheContext))]` instead; do not
+list its types in a module context.
 
 A `[Service]` that two modules share lives under no module (inside one it is module-internal,
 `ELMOD002`): it is a kernel service. Do not hand-register it, and declare nothing: the host's

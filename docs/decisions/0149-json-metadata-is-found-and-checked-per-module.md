@@ -6,7 +6,7 @@ status: stable
 ---
 # ADR-0149: JSON metadata is found and checked per module
 
-- Status: Accepted
+- Status: Accepted (amended by [ADR-0180](0180-shared-json-metadata-is-described-once.md))
 - Date: 2026-12-07
 - Amends: [ADR-0023](0023-canonical-json-serialization.md) (the module's resolver hook and the bootstrapper's
   aggregate)
@@ -76,6 +76,10 @@ class serves the rest.
 module declares, the state type behind each `IActorState<T>` an actor of the module takes, and each `[SqlJson]`
 property of the module's `[SqlRecord]` types. The metadata covers each root and every type it reaches, the closure
 System.Text.Json's generator would walk.
+
+*Amended by [ADR-0180](0180-shared-json-metadata-is-described-once.md):* the closure stops at a type a shared JSON
+context covers (`[assembly: SharedJsonContext]`, generated under `[assembly: SharedJsonMetadata]` or written by hand);
+the module's registration contributes that context instead, and `ELRPC016` counts the type as covered.
 
 **It describes the shapes System.Text.Json's generator describes, in the same calls.** Classes and records with a
 public parameterless, single public or `[JsonConstructor]` constructor, `init` and `required` members, settable and

@@ -9,6 +9,18 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **JSON metadata of types many modules share is generated once** (`Elarion`, `Elarion.Abstractions`, ADR-0180). Every
+  module that reached a shared-kernel type described it again in its `{ModuleClass}ElarionJsonMetadata`, though only
+  one copy is used. An assembly marked `[assembly: SharedJsonMetadata]` now gets one
+  `{RootNamespace}.ElarionSharedJsonMetadata` for its public types under no module that the generator can describe,
+  announced with `[assembly: SharedJsonContext]`; a module of that assembly or of one that references it leaves those
+  types out of its own metadata and its registration contributes the shared class, once however many modules do. A
+  library with a hand-written context announces it with `[assembly: SharedJsonContext(typeof(Context))]` and needs only
+  `Elarion.Abstractions`. `ELRPC016` counts a covered type as covered, so a module record that reaches a shared type
+  only the shared assembly can describe (a private setter `[JsonInclude]` includes) builds; `ELRPC030` (error) refuses
+  an announced context no module can contribute. Five modules reaching ten shared types went from 100 described types
+  and 359,220 generated characters to 28 and 116,378. See
+  [Shared-kernel types](https://elarion.wimmesberger.dev/docs/capabilities/serialization#shared-kernel-types).
 - **A read of a schema no module of the application owns does not build** (`Elarion`, `Elarion.Abstractions`,
   ADR-0171). A packaged module that references nothing of a module it reads records the read without an owner, so a
   host that composed it without that module built, and the statement failed at run time. The host's build now reports

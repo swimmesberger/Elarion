@@ -1258,6 +1258,23 @@ See [Settings](/docs/concepts/settings).
 
 - **Generated** in every assembly that references Elarion: `ElarionSettingDefinitions.All`, the declared settings of this assembly plus the public `[SettingDefinitions]` containers of referenced assemblies (from the manifest). The host seeds the runtime catalog with `services.AddElarionSettings(o => o.AddDefinitions(ElarionSettingDefinitions.All))`.
 
+### `[assembly: SharedJsonMetadata]`
+
+- **Package:** `Elarion.Abstractions` (Serialization) · **Applies to:** assembly
+- **Triggers:** the generator writes `{RootNamespace}.ElarionSharedJsonMetadata`, the JSON metadata of every public, non-generic class, record or enum of the assembly under no module that it can describe, with every type they reach, and announces it with `[assembly: SharedJsonContext]`. A module of this assembly or of one that references it leaves those types out of its own generated metadata and contributes the shared class instead ([ADR-0180](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0180-shared-json-metadata-is-described-once.md)). The assembly must reference the `Elarion` package. No parameters.
+
+See [Serialization › Shared-kernel types](/docs/capabilities/serialization#shared-kernel-types).
+
+### `[assembly: SharedJsonContext]`
+
+- **Package:** `Elarion.Abstractions` (Serialization) · **Applies to:** assembly (multiple)
+- **Triggers:** announces a `JsonSerializerContext` of the assembly whose metadata modules share. A module whose contract types reach a type it covers (one its `[JsonSerializable]` attributes or the attribute lists, declared in the assembly or an array, collection or nullable of such a type) leaves that type out of its generated metadata and contributes the context's `Default` once, and `ELRPC016` counts the type as covered. The generator writes it for `[assembly: SharedJsonMetadata]`; write it by hand for a context of a library that references only `Elarion.Abstractions`. A context that is not public, or has no public static `Default`, is `ELRPC030`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `context` | `Type` (ctor) | required | The context, a public `JsonSerializerContext` with a public static `Default`. |
+| `types` | `params Type[]` (ctor) | none | Types the context covers beyond the ones its `[JsonSerializable]` attributes list. |
+
 ### `[UseElarionEntityFrameworkCore]`
 
 - **Package:** `Elarion.EntityFrameworkCore` · **Applies to:** assembly
