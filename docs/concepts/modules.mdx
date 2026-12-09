@@ -494,8 +494,12 @@ Every module with a schema then gets a database role that owns its objects and m
 surfaces. Every path on which the framework runs a module's code (a handler, stream handler, event consumer, scheduled
 job, actor, connection, code migration step, seed, hosted service, and a call through another module's contract) runs its statements
 under its module's role, and code in no module runs under the application's role, never as the login: it reads the read
-surfaces and the application's schema. A read of a private table fails with SQLSTATE `42501`. See
-[Migrations › Module roles](/docs/capabilities/migrations#module-roles).
+surfaces and the application's schema. A read of a private table fails with SQLSTATE `42501`.
+
+The boundary is there to stop accidental coupling between modules, not to sandbox code that goes around the framework
+on purpose. What goes around it is reported rather than blocked: a connection a module opens past the SQL session
+(`ELMOD028`), a `SECURITY DEFINER` routine in a module's migration script (`ELMOD029`), and, at startup, a login that is
+a superuser or has `BYPASSRLS`. See [Migrations › Module roles](/docs/capabilities/migrations#module-roles).
 
 ### In data engineering terms
 

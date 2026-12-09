@@ -570,7 +570,14 @@ builder.AddElarion(elarion => elarion
 ```
 
 It is opt-in, and a host without it runs as before. On SQLite it throws: SQLite has no roles, and the build-time
-checks are the guard there. The [module template](/docs/concepts/modules#a-packaged-module-from-the-template)'s
+checks are the guard there.
+
+**What it is for.** The boundary stops one module from coupling to another's data by accident: a query that names a
+private table, a view built on one, a join a new developer adds without knowing whose table it is. It is not a sandbox
+against code that goes around the framework on purpose: code that opens its own connection, logs in with a superuser, or
+declares a `SECURITY DEFINER` function can read past it. Those edges are reported instead, at build time
+(`ELMOD028`, `ELMOD029`) or at startup (`ModuleBoundaryLoginSkipsRoles`), each described below
+([ADR-0181](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md)). The [module template](/docs/concepts/modules#a-packaged-module-from-the-template)'s
 reference host turns it on.
 
 **The roles.** Every module with a schema gets a `NOLOGIN` role, `{prefix}_{schema}`, that owns the module's objects;

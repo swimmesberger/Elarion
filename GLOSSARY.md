@@ -904,6 +904,14 @@ application's role, `{prefix}$app`, owns the application's stream and the framew
 in no module; `db migrate` creates and grants them all (ADR-0172).
 _Avoid_: module user, module login, schema owner (the login owns the schema)
 
+**Module boundary**:
+The line between one module's data and another's that a module may cross only through a read surface or a module
+contract: checked at build time in the SQL text the build can read (ADR-0171) and, on PostgreSQL with
+`EnforceModuleBoundaries()`, by the module roles (ADR-0172). It stops accidental coupling, not code that goes around the
+framework on purpose; such edges are warnings (`ELMOD028`, `ELMOD029`, the startup check of the login), not refusals
+(ADR-0181).
+_Avoid_: module sandbox, module isolation, tenant boundary (a different line)
+
 **Module code**:
 The handler, stream handler, event consumer, scheduled job, actor, connection handler, migration step, hosted service
 or contract implementation that runs now (`ModuleCode.Current`), whose module's role the SQL session takes on for its

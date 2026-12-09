@@ -174,7 +174,9 @@ every reader in the same change, and write the snapshot with `dotnet run -p:Elar
 database refuse the rest (SQLSTATE 42501): handlers, streams, consumers, jobs, actors, connections, code migration
 steps, seeds, hosted `[Service]`s and contract calls run as their module; anything else runs as the application, which
 reads only the read surfaces, so a hosted service registered by hand runs as its module inside
-`using var code = ModuleCode.Enter(typeof(Self));`.
+`using var code = ModuleCode.Enter(typeof(Self));`. The boundary stops accidental coupling, not deliberate bypass: in a
+module, use the injected `ISqlSession` or `AddElarionDbContext` context, never a connection from the data source or a
+`new`/factory-made `DbContext` (`ELMOD028`), and avoid `SECURITY DEFINER` in migration scripts (`ELMOD029`).
 
 ## Custom endpoints — the escape hatch
 
