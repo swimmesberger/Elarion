@@ -626,8 +626,11 @@ using var code = ModuleCode.Enter(typeof(DraftSweeper));
 ```
 
 A connection the code opens itself from the data source, past the session and the database handles, is not switched,
-nor is a custom `ISqlDatabase` handle's one-shot session (`AddElarionSqlDatabase<TDatabase>`), nor the plan's own
-migration connection, which takes on each stream's role itself and runs the provisioning as the login.
+nor is an EF Core context the session does not enlist (one built with `new` or created from an `IDbContextFactory<T>`):
+in a module's code both are the build warning
+[`ELMOD028`](/docs/reference/diagnostics#elmod--module-boundaries). Nor is a custom `ISqlDatabase` handle's one-shot
+session (`AddElarionSqlDatabase<TDatabase>`), nor the plan's own migration connection, which takes on each stream's role
+itself and runs the provisioning as the login.
 Not held to a boundary: a `SECURITY DEFINER` function, which runs with its owner's rights, and the `EXECUTE` right on
 functions, which PostgreSQL grants to `PUBLIC` by default.
 

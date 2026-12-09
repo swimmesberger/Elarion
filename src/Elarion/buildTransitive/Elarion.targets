@@ -6,6 +6,13 @@
          <ElarionGeneration>false</ElarionGeneration>      the assembly references Elarion for its types only
          <ElarionBootstrapper>true</ElarionBootstrapper>   a test project or a tool that composes a host of its own
          <ElarionBootstrapper>false</ElarionBootstrapper>  an executable that is no Elarion host -->
+  <!-- The module boundary's warnings on code that may go around it on purpose (ADR-0181) stay warnings under
+       TreatWarningsAsErrors: a connection past the SQL session (ELMOD028). The deliberate case is suppressed where it is
+       written, with its reason. -->
+  <PropertyGroup>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELMOD028</WarningsNotAsErrors>
+  </PropertyGroup>
+
   <ItemGroup>
     <CompilerVisibleProperty Include="ElarionGeneration"/>
     <CompilerVisibleProperty Include="ElarionBootstrapper"/>

@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A connection a module opens past the SQL session is a build warning** (`Elarion`, ADR-0181). Module code that called
+  `OpenConnection`, `OpenConnectionAsync`, `CreateConnection`, `CreateCommand` or `CreateBatch` on a `DbDataSource`,
+  constructed an `NpgsqlConnection`, or built an EF Core context with `new` or from an `IDbContextFactory<T>` ran outside
+  the request's unit of work and, on a host that enforces module boundaries, under no module role, without a word. It is
+  now `ELMOD028` (warning), which stays a warning under `TreatWarningsAsErrors`; an injected context registered with
+  `AddElarionDbContext`, code in no module, generated code and an `IDesignTimeDbContextFactory<T>` are not reported. A
+  connection meant to go around the session is suppressed where it is opened. See
+  [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elmod--module-boundaries).
 - **A module's hosted services run as its module code** (`Elarion`, ADR-0181). On a host that enforces module
   boundaries, a module's `[Service]` that is an `IHostedService` or a `BackgroundService` ran as no module's code, so its
   loop ran under the application's role and could not read its own module's tables without `ModuleCode.Enter` by hand.
