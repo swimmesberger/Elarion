@@ -64,6 +64,11 @@ needs no `using`. It composes in this order, once (a second call throws):
 6. The framework's own defaults: the claims current user, authorization, after-commit work, `TimeProvider`, and the
    scheduler when a module has a scheduled job.
 
+A host written before the composition entry called `builder.Services.AddElarion(builder.Configuration)`,
+`builder.Services.AddElarionCurrentUser()` and `app.UseElarionCurrentUser()`. Those calls still compile into an error,
+`CS0619`, whose message names the call that replaced them: `builder.AddElarion(elarion => …)`,
+`elarion.UseCurrentUser(…)` and `app.UseElarion()`.
+
 ### The options
 
 | Option | Package | What it says |
