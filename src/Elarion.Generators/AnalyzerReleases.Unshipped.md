@@ -80,6 +80,7 @@
  ELMOD026   | Elarion.Modules                    | Error    | Invalid [OptionalSource]
  ELMOD027   | Elarion.Modules                    | Error    | A module names a relation in a schema no module of the application owns
  ELMOD028   | Elarion.Modules                    | Warning  | A module opens a database connection past the SQL session
+ ELMOD029   | Elarion.Modules                    | Warning  | A module's migration script declares SECURITY DEFINER
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module

@@ -215,6 +215,53 @@ public sealed class ModuleReadSurfaceGeneratorTests {
         run.Diagnostics.Should().BeEmpty();
     }
 
+    // --- ELMOD029: SECURITY DEFINER in a module's migration script ---------------------------------------------------
+
+    [Fact]
+    public void SecurityDefinerInAModulesMigrationScript_IsWarned() {
+        const string script = "/proj/Analytics/Migrations/V1__totals.sql";
+        var run = RunLocal(
+            AnalyticsWithOptionalPayroll,
+            new InMemoryText(script,
+                """
+                -- Not SECURITY DEFINER: the totals run as the caller.
+                CREATE FUNCTION analytics.totals() RETURNS bigint LANGUAGE sql
+                    Security   Definer
+                    AS $$ SELECT count(*) FROM analytics.rows $$;
+                COMMENT ON FUNCTION analytics.totals() IS 'was SECURITY DEFINER once';
+                /* SECURITY DEFINER */
+                """),
+            // A script of no module, and a .sql file that is no migration script, are not warned.
+            new InMemoryText("/proj/Tools/V1__tool.sql",
+                "CREATE FUNCTION tool() RETURNS int SECURITY DEFINER AS $$ SELECT 1 $$ LANGUAGE sql;"),
+            new InMemoryText("/proj/Analytics/Queries/totals.sql",
+                "CREATE FUNCTION analytics.t() RETURNS int SECURITY DEFINER AS $$ SELECT 1 $$ LANGUAGE sql;"));
+
+        var diagnostic = run.Diagnostics.Should().ContainSingle().Subject;
+        diagnostic.Id.Should().Be("ELMOD029");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Warning);
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should()
+            .StartWith("A migration script of module 'Analytics' declares SECURITY DEFINER");
+        var span = diagnostic.Location.GetLineSpan();
+        span.Path.Should().Be(script);
+        span.StartLinePosition.Line.Should().Be(2);
+        span.StartLinePosition.Character.Should().Be(4);
+    }
+
+    [Fact]
+    public void SecurityInvoker_AndAStringOrARoleNamedDefiner_AreNotWarned() {
+        var run = RunLocal(
+            AnalyticsWithOptionalPayroll,
+            new InMemoryText("/proj/Analytics/Migrations/V1__totals.sql",
+                """
+                CREATE FUNCTION analytics.totals() RETURNS bigint LANGUAGE sql SECURITY INVOKER AS $$ SELECT 1 $$;
+                GRANT USAGE ON SCHEMA analytics TO definer;
+                SELECT 'SECURITY DEFINER';
+                """));
+
+        run.Diagnostics.Should().BeEmpty();
+    }
+
     // --- ELMOD023: an invalid read surface --------------------------------------------------------------------------
 
     [Theory]
@@ -491,6 +538,21 @@ public sealed class ModuleReadSurfaceGeneratorTests {
     }
 
     [Fact]
+    public void ARelationInASchemaNoComposedModuleOwns_InAMigrationScript_IsReportedByTheHost() {
+        // The module's code names nothing of payroll; its migration script builds a view on it.
+        var reports = Image(ReportsModule("SELECT 1"), "Acme.Reports", [], [
+            new InMemoryText("/proj/Reports/Migrations/V1__earnings.sql",
+                "CREATE VIEW reports.earnings AS SELECT sum(amount) FROM payroll.earnings;")
+        ]);
+
+        var run = RunBootstrapper(reports);
+
+        run.Diagnostics.Should().ContainSingle(d => d.Id == "ELMOD027")
+            .Which.GetMessage(CultureInfo.InvariantCulture).Should()
+            .Contain("Module 'Reports' names 'payroll.earnings', in schema 'payroll', which no module of the application owns");
+    }
+
+    [Fact]
     public void ARelationInASchemaNoModuleOwns_IsReportedForTheHostsOwnModule() {
         var run = RunBootstrapper(ReportsModule("SELECT sum(amount) FROM payroll.earnings"));
 
@@ -652,15 +714,24 @@ public sealed class ModuleReadSurfaceGeneratorTests {
     }
 
     private static Compilation Compile(string source, string assemblyName, MetadataReference[] references,
-        IIncrementalGenerator[] generators, out Dictionary<string, string> generated) {
+        IIncrementalGenerator[] generators, out Dictionary<string, string> generated, AdditionalText[]? scripts = null) {
         Compilation compilation = CSharpCompilation.Create(
             assemblyName,
             [CSharpSyntaxTree.ParseText(source, ParseOptions)],
             CreateMetadataReferences().Concat(references),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            generators.Select(static generator => generator.AsSourceGenerator()),
-            parseOptions: ParseOptions);
+        // Scripts are placed as their embedded resource names place them: the root namespace, then the folders under
+        // the project directory.
+        GeneratorDriver driver = scripts is null
+            ? CSharpGeneratorDriver.Create(
+                generators.Select(static generator => generator.AsSourceGenerator()),
+                parseOptions: ParseOptions)
+            : CSharpGeneratorDriver.Create(
+                generators.Select(static generator => generator.AsSourceGenerator()),
+                additionalTexts: scripts,
+                parseOptions: ParseOptions,
+                optionsProvider: new RootNamespaceOptions("Acme",
+                    properties: new Dictionary<string, string> { ["ProjectDir"] = "/proj/" }));
         driver = driver.RunGeneratorsAndUpdateCompilation(
             compilation, out compilation, out var diagnostics, TestContext.Current.CancellationToken);
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
@@ -672,7 +743,12 @@ public sealed class ModuleReadSurfaceGeneratorTests {
     }
 
     private static MetadataReference Image(string source, string assemblyName, params MetadataReference[] references) {
-        var compilation = Compile(source, assemblyName, references, AssemblyGenerators(), out _);
+        return Image(source, assemblyName, references, null);
+    }
+
+    private static MetadataReference Image(string source, string assemblyName, MetadataReference[] references,
+        AdditionalText[]? scripts) {
+        var compilation = Compile(source, assemblyName, references, AssemblyGenerators(), out _, scripts);
         compilation.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .Should().BeEmpty();

@@ -91,6 +91,23 @@ internal static class SqlRelationScanner {
     }
 
     /// <summary>
+    /// Where <paramref name="text"/> declares <c>SECURITY DEFINER</c>, case-insensitive, outside comments and string
+    /// literals (ADR-0181): the start and length of each, from <c>SECURITY</c> through <c>DEFINER</c>.
+    /// </summary>
+    public static List<(int Start, int Length)> FindSecurityDefiner(string text) {
+        var found = new List<(int Start, int Length)>();
+        if (text.IndexOf("definer", StringComparison.OrdinalIgnoreCase) < 0)
+            return found;
+
+        var tokens = Tokenize(text);
+        for (var i = 0; i + 1 < tokens.Count; i++)
+            if (tokens[i] is { Kind: Kind.Word, Text: "security" } && tokens[i + 1] is { Kind: Kind.Word, Text: "definer" })
+                found.Add((tokens[i].Start, tokens[i + 1].Start + tokens[i + 1].Length - tokens[i].Start));
+
+        return found;
+    }
+
+    /// <summary>
     /// Whether a C# string is SQL text: its first word, after whitespace, comments and opening parentheses, is a keyword a
     /// statement or a fragment of one starts with (<c>SELECT</c>, <c>WITH</c>, <c>INSERT</c>, <c>FROM</c>, <c>JOIN</c>,
     /// <c>CREATE</c>, …). Prose such as <c>"Loaded from settings.json"</c> is not, so its <c>from settings.json</c> names

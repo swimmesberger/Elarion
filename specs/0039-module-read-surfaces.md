@@ -216,7 +216,9 @@ The boundary stops accidental coupling, not code that goes around the framework 
   `ALoginWithoutSuperuserOrBypassRls_IsNotWarned_AndOneWithBypassRlsIs`).
 - Given `SECURITY DEFINER` in a module's migration script, when the module builds, then it warns `ELMOD029`; the same
   words in a comment, a string literal, a script of no module or a `.sql` file that is no migration script are not
-  reported (`ModuleReadSurfaceGeneratorTests.SecurityDefinerInAModulesMigrationScript_IsWarned`).
+  reported, nor are `SECURITY INVOKER` and a role named `definer`
+  (`ModuleReadSurfaceGeneratorTests.SecurityDefinerInAModulesMigrationScript_IsWarned`,
+  `SecurityInvoker_AndAStringOrARoleNamedDefiner_AreNotWarned`).
 
 ### See it in a sample (P3)
 

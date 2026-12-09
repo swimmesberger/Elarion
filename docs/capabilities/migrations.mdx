@@ -645,8 +645,14 @@ CREATE ROLE shop LOGIN PASSWORD '…' CREATEROLE NOSUPERUSER NOBYPASSRLS;
 ```
 
 The container image's default `postgres` login is a superuser, so a development host logs the warning.
-Not held to a boundary: a `SECURITY DEFINER` function, which runs with its owner's rights, and the `EXECUTE` right on
-functions, which PostgreSQL grants to `PUBLIC` by default.
+
+**Functions.** Not held to a boundary: a `SECURITY DEFINER` function, which runs with its owner's rights for every
+caller, and the `EXECUTE` right on functions, which PostgreSQL grants to `PUBLIC` by default. A `SECURITY DEFINER`
+routine in a module's migration script is owned by the module's role, so it reads the module's private tables for any
+other module that calls it: the build warns about it,
+[`ELMOD029`](/docs/reference/diagnostics#elmod--module-boundaries). Declare it `SECURITY INVOKER`, or publish what it
+reads on the read surface; when the door is intended, suppress the warning (`<NoWarn>` or
+`dotnet_diagnostic.ELMOD029.severity = none` in a `.globalconfig`) and revoke `EXECUTE` from `PUBLIC`.
 
 **When the composition changes**, the roles follow the streams: a module added gets its role and reads the others'
 surfaces; a module switched off keeps its role and grants, and its data stays readable; a module removed is no longer

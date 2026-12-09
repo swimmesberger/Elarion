@@ -13,7 +13,8 @@ namespace Elarion.Generators;
 /// <see cref="ModuleReadDiscovery.ReadsKey"/> and <see cref="ModuleReadDiscovery.OptionalSourceKey"/>. It reports what
 /// the assembly's own build can decide: a read of a private relation (<c>ELMOD020</c>), a write of another module's
 /// relation (<c>ELMOD021</c>), a migration script naming an optional source (<c>ELMOD022</c>), an invalid read surface
-/// (<c>ELMOD023</c>) and an invalid <c>[OptionalSource]</c> (<c>ELMOD026</c>). The host's bootstrapper checks the rest
+/// (<c>ELMOD023</c>), an invalid <c>[OptionalSource]</c> (<c>ELMOD026</c>) and <c>SECURITY DEFINER</c> in a module's
+/// migration script (<c>ELMOD029</c>, ADR-0181). The host's bootstrapper checks the rest
 /// against the whole composition (<c>ELMOD024</c>, <c>ELMOD025</c>, <c>ELMOD027</c>) and derives the read dependencies
 /// from the manifests.
 /// </summary>
@@ -163,14 +164,33 @@ internal static class ModuleReadDiscovery {
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor SecurityDefiner = new(
+        "ELMOD029",
+        "A module's migration script declares SECURITY DEFINER",
+        "A migration script of module '{0}' declares SECURITY DEFINER: the routine runs with its owner's rights, the "
+        + "role of '{0}', for every caller, and PostgreSQL lets every role execute it by default, so it reads past the "
+        + "module boundary. Declare it SECURITY INVOKER, publish the data on the read surface, or suppress this warning "
+        + "when the routine is meant to be such a door (and revoke EXECUTE from PUBLIC).",
+        Category,
+        DiagnosticSeverity.Warning,
+        true,
+        "The module boundary stops one module from coupling to another's data by accident (ADR-0181). A SECURITY "
+        + "DEFINER function or procedure created by a module's migration script is owned by the module's role and runs "
+        + "with its rights whoever calls it; EXECUTE is granted to PUBLIC unless revoked. Found lexically, case-insensitive, "
+        + "outside comments and string literals, in a module's migration scripts (V…__, B…__, R__).");
+
     /// <summary>A relation named in SQL text, normalized (<c>schema.name</c>), and where.</summary>
     internal sealed record SqlUse(string Relation, bool IsWrite, LocationInfo Location);
 
     /// <summary>The relations one type's string literals or records name, with the type's optional sources.</summary>
     internal sealed record CodeUses(string Namespace, EquatableArray<string> OptionalSources, EquatableArray<SqlUse> Uses);
 
-    /// <summary>The relations one <c>.sql</c> file names.</summary>
-    internal sealed record ScriptUses(string Path, bool IsMigrationScript, EquatableArray<SqlUse> Uses);
+    /// <summary>The relations one <c>.sql</c> file names, and where it declares <c>SECURITY DEFINER</c>.</summary>
+    internal sealed record ScriptUses(
+        string Path,
+        bool IsMigrationScript,
+        EquatableArray<SqlUse> Uses,
+        EquatableArray<LocationInfo> SecurityDefiners);
 
     /// <summary>A module of the compilation with its declared schema.</summary>
     internal sealed record OwnModule(string Name, string Namespace, string? Schema);
@@ -540,19 +560,24 @@ internal static class ModuleReadDiscovery {
 
         var content = text.ToString();
         var uses = SqlRelationScanner.Scan(content);
-        if (uses.Count == 0)
-            return null;
-
         var name = Path.GetFileName(file.Path);
         var isMigrationScript = IsMigrationScriptName(name);
+        // Only a migration script runs with a module's role, so only there is SECURITY DEFINER a door (ADR-0181).
+        var definers = isMigrationScript ? SqlRelationScanner.FindSecurityDefiner(content) : [];
+        if (uses.Count == 0 && definers.Count == 0)
+            return null;
+
+        LocationInfo At(int start, int length) {
+            var span = new TextSpan(start, length);
+            return new LocationInfo(file.Path, span, text.Lines.GetLinePositionSpan(span));
+        }
+
         return new ScriptUses(
             file.Path,
             isMigrationScript,
-            uses.Select(use => {
-                var span = new TextSpan(use.Start, use.Length);
-                return new SqlUse(use.Relation, use.IsWrite,
-                    new LocationInfo(file.Path, span, text.Lines.GetLinePositionSpan(span)));
-            }).Distinct().ToEquatableArray());
+            uses.Select(use => new SqlUse(use.Relation, use.IsWrite, At(use.Start, use.Length))).Distinct()
+                .ToEquatableArray(),
+            definers.Select(definer => At(definer.Start, definer.Length)).ToEquatableArray());
     }
 
     // The migration script names Elarion's runner reads (ADR-0143): V…__name.sql, B…__name.sql and R__name.sql.
@@ -880,6 +905,9 @@ internal static class ModuleReadDiscovery {
             var reader = ModuleScanner.FindBest(ResourceName(script.Path, scope), modules)?.Name;
             foreach (var use in script.Uses)
                 Attribute(reader, use, script.IsMigrationScript, EquatableArray<string>.Empty);
+            if (reader is not null)
+                foreach (var definer in script.SecurityDefiners)
+                    diagnostics.Add(DiagnosticInfo.Create(SecurityDefiner, definer, reader));
         }
 
         Check(reads.Select(static read => (read, true)), optional, known, null, diagnostics);

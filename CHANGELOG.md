@@ -9,6 +9,12 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`SECURITY DEFINER` in a module's migration script is a build warning** (`Elarion`, ADR-0181). Such a routine runs
+  with the module role's rights for every caller, and every role may execute it by default, so it reads past the module
+  boundary. The read scan of a module's migration scripts now reports it as `ELMOD029` (warning), case-insensitive,
+  outside comments and string literals; it stays a warning under `TreatWarningsAsErrors` and is suppressed the normal way
+  when the door is intended. See
+  [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elmod--module-boundaries).
 - **A login that skips the module roles is warned at startup** (`Elarion.Sql.PostgreSql`, ADR-0181). A host that
   enforces module boundaries now reads its login's `rolsuper` and `rolbypassrls` when it starts, beside the start, and
   logs the warning `ModuleBoundaryLoginSkipsRoles` (event id 1) when either is set: the framework's paths take on the
