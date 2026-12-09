@@ -738,7 +738,10 @@ minor releases may include breaking changes.
   values without a copy, a converted key through one array of provider values. `DeleteManyAsync` and
   `UpdateManyAsync` by 1,000 keys allocate a third of what they did (3.6 KB and 4.5 KB), below EF Core's
   `ExecuteDelete` and `ExecuteUpdate`. Code that read `.Length` of the keys reads `.Count`; code that needs an array
-  calls `ToArray()`. A list given to `ByKeys` is read when the statement runs.
+  calls `ToArray()`. A list given to `ByKeys` is read when the statement runs. Where the keys expand into an `IN`
+  list (SQLite), and for a statement without its own binder of the values, the keys are read through a pooled array
+  instead of a new one per statement: `FindManyAsync` and `DeleteManyAsync` by 1,000 `long` keys on SQLite allocate
+  7.8 KB less.
 - **BREAKING: PostgreSQL 16 or later** (`Elarion.Sql.PostgreSql`, ADR-0177). The migrations, `db migrate`,
   `db snapshot` and the other database commands refuse a server older than 16 before they lock or change anything, and
   the message names the version found. The schema snapshot's described statements use `EXPLAIN (GENERIC_PLAN)`, which

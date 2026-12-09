@@ -56,11 +56,11 @@ public abstract class SqlKeysStatement<TKey> where TKey : struct {
     /// <summary>
     /// Adds one array parameter per key column for <paramref name="keys"/>. The generated statement of a one-column key
     /// binds the values the keys were made of as they are, or converts them into one array (ADR-0179); this one binds
-    /// the keys' span.
+    /// the keys' span, without copying keys made of values into a new array.
     /// </summary>
     public virtual void BindArrays(DbCommand command, SqlKeys<TKey> keys) {
         ArgumentNullException.ThrowIfNull(keys);
-        BindArrays(command, keys.AsSpan());
+        keys.BindArrays(command, this);
     }
 
     /// <summary>

@@ -38,6 +38,8 @@
     <!-- SQL row-mapping competitors (ADR-0058 gate). -->
     <PackageReference Include="Dapper"/>
     <PackageReference Include="Dapper.AOT"/>
+    <!-- The keys of a set on a provider without array parameters (SqliteSqlKeysBenchmarks), in memory. -->
+    <PackageReference Include="Microsoft.Data.Sqlite"/>
   </ItemGroup>
 
   <ItemGroup>

@@ -499,7 +499,7 @@ public static class SqlKeyStatements {
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 if (arrays) statement.BindArrays(command, keys);
-                else statement.BindList(command, keys.AsSpan());
+                else keys.BindList(command, statement);
 
                 var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);

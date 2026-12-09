@@ -227,7 +227,7 @@ public static class SqlManyStatements {
             await using (command.ConfigureAwait(false)) {
                 bind?.Invoke(command, state);
                 if (arrays) statement.BindArrays(command, keys);
-                else statement.BindList(command, keys.AsSpan());
+                else keys.BindList(command, statement);
                 return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }

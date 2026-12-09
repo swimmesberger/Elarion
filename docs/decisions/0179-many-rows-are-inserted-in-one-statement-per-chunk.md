@@ -46,7 +46,9 @@ parameter.
    holds an array or a `List<T>` of values as it is, and copies any other sequence into an array once. For a one-column
    key, the generated statement binds the values as its array parameter. They are bound without a copy when the column
    has no converter; a converted key fills one array of provider values. A key without values (a composite key, or keys
-   from `ToList` of key structs) binds as before.
+   from `ToList` of key structs) binds as before. Where the keys expand into an `IN` list (SQLite), the keys of the
+   values are made into a pooled array for the binding and returned after it, so a statement copies none of them into
+   an array of its own; the values are still read when the statement runs.
 
 `CopyInAsync` stays the fastest way to load many rows on PostgreSQL. It does not take a suffix, and it does not run in
 a batch, so `InsertManyAsync` stays the call that does.

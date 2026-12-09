@@ -1,6 +1,9 @@
+using System.Buffers;
 using System.Collections;
 using System.ComponentModel;
+using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace Elarion.Sql;
 
@@ -70,8 +73,22 @@ public abstract class SqlKeys<TKey> : IReadOnlyList<TKey> where TKey : struct {
         return GetEnumerator();
     }
 
-    /// <summary>The keys as one span: the array they are held in, or a copy.</summary>
-    internal abstract ReadOnlySpan<TKey> AsSpan();
+    /// <summary>Adds the parameters of <paramref name="statement"/>'s expanded list of keys to <paramref name="command"/>.</summary>
+    internal void BindList(DbCommand command, SqlKeysStatement<TKey> statement) {
+        Bind(command, statement, list: true);
+    }
+
+    /// <summary>Adds one array parameter per key column of <paramref name="statement"/> to <paramref name="command"/>.</summary>
+    internal void BindArrays(DbCommand command, SqlKeysStatement<TKey> statement) {
+        Bind(command, statement, list: false);
+    }
+
+    /// <summary>
+    /// Hands the keys to the statement's list or array binder as one span: the array they are held in, or, for keys made
+    /// of values, a pooled array filled for this call. The binders copy what they need into the parameters and keep no
+    /// span, so the pooled array is returned when they are done and a statement over the keys allocates no copy of them.
+    /// </summary>
+    private protected abstract void Bind(DbCommand command, SqlKeysStatement<TKey> statement, bool list);
 
     /// <summary>The keys of <paramref name="keys"/>: the instance itself, or any other sequence in an array.</summary>
     internal static SqlKeys<TKey> From(IEnumerable<TKey> keys) {
@@ -89,8 +106,9 @@ public abstract class SqlKeys<TKey> : IReadOnlyList<TKey> where TKey : struct {
 
         public override TKey this[int index] => keys[index];
 
-        internal override ReadOnlySpan<TKey> AsSpan() {
-            return keys;
+        private protected override void Bind(DbCommand command, SqlKeysStatement<TKey> statement, bool list) {
+            if (list) statement.BindList(command, keys);
+            else statement.BindArrays(command, new ReadOnlySpan<TKey>(keys));
         }
     }
 
@@ -101,10 +119,20 @@ public abstract class SqlKeys<TKey> : IReadOnlyList<TKey> where TKey : struct {
 
         public override TKey this[int index] => key(values[index]);
 
-        internal override ReadOnlySpan<TKey> AsSpan() {
-            var keys = new TKey[values.Count];
-            for (var i = 0; i < keys.Length; i++) keys[i] = key(values[i]);
-            return keys;
+        private protected override void Bind(DbCommand command, SqlKeysStatement<TKey> statement, bool list) {
+            // The values are read now, as the statement runs, so a list changed since the keys were made is bound as it is.
+            var count = values.Count;
+            var buffer = ArrayPool<TKey>.Shared.Rent(count);
+            try {
+                for (var i = 0; i < count; i++) buffer[i] = key(values[i]);
+                var keys = new ReadOnlySpan<TKey>(buffer, 0, count);
+                if (list) statement.BindList(command, keys);
+                else statement.BindArrays(command, keys);
+            }
+            finally {
+                // A key that holds a reference (a string id) is cleared, so the pool does not keep the value alive.
+                ArrayPool<TKey>.Shared.Return(buffer, RuntimeHelpers.IsReferenceOrContainsReferences<TKey>());
+            }
         }
     }
 }
