@@ -107,6 +107,32 @@ public static class SqlPagingExtensions {
     }
 
     /// <summary>
+    /// Reads one numbered page of <paramref name="sql"/> with its total, at most <see cref="PageSize.DefaultMax"/> rows:
+    /// <c>QueryOffsetPageAsync(sql, request, sort, ct)</c>.
+    /// </summary>
+    /// <inheritdoc cref="QueryOffsetPageAsync{T}(ISqlStatementSession, SqlStatement, IOffsetPageRequest, SqlSortMap{T}, int, CancellationToken)"/>
+    public static Task<OffsetPage<T>> QueryOffsetPageAsync<T>(
+        this ISqlStatementSession session,
+        SqlStatement sql,
+        IOffsetPageRequest request,
+        SqlSortMap<T> sort,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        return session.QueryOffsetPageAsync(sql, request, sort, PageSize.DefaultMax, cancellationToken);
+    }
+
+    /// <inheritdoc cref="QueryOffsetPageAsync{T}(ISqlStatementSession, SqlStatement, IOffsetPageRequest, SqlSortMap{T}, CancellationToken)"/>
+    public static Task<OffsetPage<T>> QueryOffsetPageAsync<T>(
+        this ISqlStatementSession session,
+        SqlInterpolatedStringHandler sql,
+        IOffsetPageRequest request,
+        SqlSortMap<T> sort,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        return session.QueryOffsetPageAsync(new SqlStatement(sql), request, sort, PageSize.DefaultMax, cancellationToken);
+    }
+
+    /// <summary>
     /// Reads one keyset page of <paramref name="sql"/>: the statement ordered by <paramref name="sort"/>, seeked past
     /// the request's <see cref="IKeysetPageRequest.After"/> cursor (or before its <see cref="IKeysetPageRequest.Before"/>
     /// cursor), and limited to the page's size plus one row, which tells whether a further page exists. The page's
@@ -186,6 +212,62 @@ public static class SqlPagingExtensions {
         CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         return session.QueryKeysetPageAsync(new SqlStatement(sql), request, sort, requestedSort, maxSize,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads one keyset page of <paramref name="sql"/> in the sort's default key, at most
+    /// <see cref="PageSize.DefaultMax"/> rows: <c>QueryKeysetPageAsync(sql, request, sort, ct)</c>.
+    /// </summary>
+    /// <inheritdoc cref="QueryKeysetPageAsync{T}(ISqlStatementSession, SqlStatement, IKeysetPageRequest, SqlSortMap{T}, string?, int, CancellationToken)"/>
+    public static Task<Page<T>> QueryKeysetPageAsync<T>(
+        this ISqlStatementSession session,
+        SqlStatement sql,
+        IKeysetPageRequest request,
+        SqlSortMap<T> sort,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        return session.QueryKeysetPageAsync(sql, request, sort, null, PageSize.DefaultMax, cancellationToken);
+    }
+
+    /// <inheritdoc cref="QueryKeysetPageAsync{T}(ISqlStatementSession, SqlStatement, IKeysetPageRequest, SqlSortMap{T}, CancellationToken)"/>
+    public static Task<Page<T>> QueryKeysetPageAsync<T>(
+        this ISqlStatementSession session,
+        SqlInterpolatedStringHandler sql,
+        IKeysetPageRequest request,
+        SqlSortMap<T> sort,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        return session.QueryKeysetPageAsync(new SqlStatement(sql), request, sort, null, PageSize.DefaultMax,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads one keyset page of <paramref name="sql"/> in the sort the request names, at most
+    /// <see cref="PageSize.DefaultMax"/> rows: <c>QueryKeysetPageAsync(sql, request, sort, query.Sort, ct)</c>.
+    /// </summary>
+    /// <inheritdoc cref="QueryKeysetPageAsync{T}(ISqlStatementSession, SqlStatement, IKeysetPageRequest, SqlSortMap{T}, string?, int, CancellationToken)"/>
+    public static Task<Page<T>> QueryKeysetPageAsync<T>(
+        this ISqlStatementSession session,
+        SqlStatement sql,
+        IKeysetPageRequest request,
+        SqlSortMap<T> sort,
+        string? requestedSort,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        return session.QueryKeysetPageAsync(sql, request, sort, requestedSort, PageSize.DefaultMax, cancellationToken);
+    }
+
+    /// <inheritdoc cref="QueryKeysetPageAsync{T}(ISqlStatementSession, SqlStatement, IKeysetPageRequest, SqlSortMap{T}, string?, CancellationToken)"/>
+    public static Task<Page<T>> QueryKeysetPageAsync<T>(
+        this ISqlStatementSession session,
+        SqlInterpolatedStringHandler sql,
+        IKeysetPageRequest request,
+        SqlSortMap<T> sort,
+        string? requestedSort,
+        CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        return session.QueryKeysetPageAsync(new SqlStatement(sql), request, sort, requestedSort, PageSize.DefaultMax,
             cancellationToken);
     }
 

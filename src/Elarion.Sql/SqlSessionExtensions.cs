@@ -181,6 +181,17 @@ public static class SqlSessionExtensions {
     }
 
     /// <summary>
+    /// Inserts every row via the generated full-row INSERT, as
+    /// <see cref="InsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, string?, CancellationToken)"/> does without a
+    /// suffix: <c>InsertManyAsync(rows, ct)</c>.
+    /// </summary>
+    public static Task<int> InsertManyAsync<T>(
+        this ISqlStatementSession session, IEnumerable<T> rows, CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        return session.InsertManyAsync(rows, sqlSuffix: null, cancellationToken);
+    }
+
+    /// <summary>
     /// Writes every row with PostgreSQL's binary <c>COPY … FROM STDIN</c> (ADR-0174): one statement on the session's
     /// connection, inside its transaction when one is active, streaming the rows as they are enumerated. Every column
     /// that is not <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> is written with the provider conversion its
@@ -190,7 +201,7 @@ public static class SqlSessionExtensions {
     /// <remarks>
     /// The writer is generated under <c>[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]</c>. A record
     /// generated without it, or a connection that is not PostgreSQL's (SQLite), gets
-    /// <see cref="InsertManyAsync{T}"/>'s behavior instead: one command per row in one transaction.
+    /// <see cref="InsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, string?, CancellationToken)"/>'s behavior instead: one command per row in one transaction.
     /// </remarks>
     public static async Task<long> CopyInAsync<T>(
         this ISqlStatementSession session, IEnumerable<T> rows, CancellationToken cancellationToken = default)

@@ -113,6 +113,24 @@ public abstract class SqlPagingTests {
     }
 
     [Fact]
+    public async Task Pages_TakeTheCancellationTokenAfterTheSort_AndHonorIt() {
+        SkipUnlessAvailable();
+        var batch = await SeedAsync(12);
+        await using var session = NewSession();
+
+        (await session.QueryOffsetPageAsync(Orders(batch), Offset(1), Sort, Ct)).Total.Should().Be(12);
+        (await session.QueryKeysetPageAsync(Orders(batch), Keyset(), Sort, Ct)).Items.Should().HaveCount(10);
+        (await session.QueryKeysetPageAsync(Orders(batch), Keyset(), Sort, "amount", Ct)).Items[0].Amount.Should().Be(0);
+
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        var offset = async () => await session.QueryOffsetPageAsync(Orders(batch), Offset(1), Sort, cancelled.Token);
+        var keyset = async () => await session.QueryKeysetPageAsync(Orders(batch), Keyset(), Sort, "amount", cancelled.Token);
+        await offset.Should().ThrowAsync<OperationCanceledException>();
+        await keyset.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
     public async Task OffsetPage_LastPage_ReturnsTheRest_AndHasNoNext() {
         SkipUnlessAvailable();
         var batch = await SeedAsync();

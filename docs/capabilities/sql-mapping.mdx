@@ -478,7 +478,7 @@ decorator.
 | `QueryUnbufferedAsync<T>($"…")` | `IAsyncEnumerable<T>` — unbuffered streaming for large exports |
 | `ExecuteAsync($"…")` / `ExecuteScalarAsync<T>($"…")` | affected rows / first scalar |
 | `InsertAsync(row)` | one full-row insert → the row as stored (`[SqlGenerated]` columns read back with `RETURNING`) |
-| `InsertManyAsync(rows, sqlSuffix?)` | insert of many rows, one statement per chunk on PostgreSQL, all or none (`sqlSuffix` appends `ON CONFLICT …`) → affected rows — [Insert many rows](#insert-many-rows) |
+| `InsertManyAsync(rows, sqlSuffix?)`, `InsertManyAsync(rows, ct)` | insert of many rows, one statement per chunk on PostgreSQL, all or none (`sqlSuffix` appends `ON CONFLICT …`) → affected rows — [Insert many rows](#insert-many-rows) |
 | `CopyInAsync(rows)` | binary `COPY` on PostgreSQL, one statement in the session's transaction; the batched insert elsewhere → rows written — [Copy many rows](#copy-many-rows) |
 | `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | the key statements of a record with `[SqlKey]` — [Rows by key](#rows-by-key) |
 
@@ -982,7 +982,8 @@ keyset list that lets a person pick the sort passes it as `requestedSort`; the k
 their directions; a cursor of another list or another sort, or one a client edited, fails with
 `MalformedCursorException`, which the handler answers as a validation error. A cursor is not a security boundary: the
 statement's own filter decides what a caller sees. The size is clamped to `maxSize` (default `100`), and a size below 1
-reads `20`, as on EF Core.
+reads `20`, as on EF Core. With the default maximum the token can follow the sort, or the requested sort, directly:
+`QueryOffsetPageAsync(sql, query, Sort, ct)`, `QueryKeysetPageAsync(sql, query, Sort, query.Sort, ct)`.
 
 A statement that orders or limits its own rows is still read as a derived table; its order is not the page's. The
 paging calls are extension methods of `Elarion.Sql`, which references the provider-neutral `Elarion.Paging`.

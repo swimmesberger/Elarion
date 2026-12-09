@@ -295,6 +295,21 @@ public abstract class SqlWritesTests {
     }
 
     [Fact]
+    public async Task InsertMany_TakesTheCancellationTokenAfterTheRows_AndHonorsIt() {
+        SkipUnlessAvailable();
+        await using (var session = NewSession())
+            (await session.InsertManyAsync(NewCopies("many-ct-", 2), Ct)).Should().Be(2);
+
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        await using var other = NewSession();
+        var insert = async () => await other.InsertManyAsync(NewCopies("many-ct-cancelled-", 2), cancelled.Token);
+
+        await insert.Should().ThrowAsync<OperationCanceledException>();
+        (await CopiesNamedAsync("many-ct-")).Should().Be(2);
+    }
+
+    [Fact]
     public async Task InsertMany_ARowViolatingAConstraintInTheLastChunk_WritesNoRow() {
         SkipUnlessAvailable();
         var rows = NewCopies("many-dup-", SqlWriteExtensions.ArrayChunkRows + 10);

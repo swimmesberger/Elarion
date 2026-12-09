@@ -1309,6 +1309,13 @@ minor releases may include breaking changes.
   full path it wrote, and warns when the stream will not read the file (an `--output` no prefix covers, or no
   `AddScripts` at all). See
   [migration add](https://elarion.wimmesberger.dev/docs/reference/commands#from-an-ef-core-context).
+- **`InsertManyAsync(rows, ct)` and the paging calls take the cancellation token directly** (`Elarion.Sql`).
+  `InsertManyAsync(rows, string? sqlSuffix = null, CancellationToken = default)` did not compile with a token as its
+  second argument (`CS1503`), and `QueryOffsetPageAsync(sql, request, sort, ct)` and
+  `QueryKeysetPageAsync(sql, request, sort, ct)` failed the same way on their `maxSize`. Overloads now take the token
+  after the rows, after the sort map, and after the requested sort of a keyset page; the calls that name it
+  (`cancellationToken: ct`) are unchanged. See
+  [Reads and writes](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#reads-and-writes).
 - **The tenant column of a record from the schema is no longer `required`** (`Elarion.Sql`, spec 0042). A
   `[SqlRecord(…, FromSchema = true)]` marked `[SqlTenantScoped]` got a `required` tenant property, because its column is
   `NOT NULL` without a default, so `new Row { … }` failed with `CS9035` unless the caller set the tenant the insert
