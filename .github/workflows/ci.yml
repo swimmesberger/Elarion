@@ -48,7 +48,9 @@ jobs:
         run: dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release --no-build --framework net11.0 --output Detailed --report-xunit-trx --report-xunit-trx-filename elarion-results.trx
 
       - name: Pack
-        run: dotnet pack Elarion.slnx --configuration Release --no-build --output artifacts/nuget
+        # -warnaserror: a packaging warning (a NU5xxx, or the Web SDK's warning about packing a sample) fails the job
+        # instead of scrolling past.
+        run: dotnet pack Elarion.slnx --configuration Release --no-build --output artifacts/nuget -warnaserror
 
       - name: Upload NuGet artifacts
         uses: actions/upload-artifact@v7.0.2
