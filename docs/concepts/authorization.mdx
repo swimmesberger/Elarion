@@ -156,7 +156,9 @@ grant one line: `ElarionPermissions.Queries` and `.Commands`, and the same two o
 
 A host that grants nothing and registers no [permission checker](#one-place-for-administrators-hold-everything) of
 its own refuses every call it does not serve anonymously, unless its callers carry the claims. It logs a warning at
-start that names the line to add; `GrantFromClaims()` says the claims are intended and silences it.
+start that names the line to add; `GrantFromClaims()` says the claims are intended and silences it. An application
+whose [catalog](#permission-catalog) holds no permission, because every operation is `[AllowAnonymous]` or names a role,
+a claim, a policy or `[RequireAuthenticated]` instead, has nothing to grant and gets no warning.
 
 ## On whose behalf the application acts
 

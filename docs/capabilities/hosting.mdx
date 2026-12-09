@@ -75,7 +75,7 @@ needs no `using`. It composes in this order, once (a second call throws):
 | `UseInMemory()` | `Elarion` | No database: a unit of work that commits nothing and an idempotency store in process memory. |
 | `UseDbContext<T>((options, connection) => …)` | `Elarion.EntityFrameworkCore.UnitOfWork` | An EF Core context created on the session's connection and enlisted in its transaction. Name the database first. |
 | `UseCurrentUser(user => …)` | `Elarion` | How the current user is read from the caller's claims. |
-| `UseAuthorization(grants => …)` | `Elarion` | Who holds which permission ([Authorization](/docs/concepts/authorization)). Without it the host grants nothing and warns at start. |
+| `UseAuthorization(grants => …)` | `Elarion` | Who holds which permission ([Authorization](/docs/concepts/authorization)). Without it the host grants nothing and, when an operation requires a permission, warns at start. |
 | `UseMcp(mcp => …)` | `Elarion.AspNetCore.Mcp` | The MCP server's options; its name defaults to the application's. |
 | `UseOpenApi(configure, documentName)` | `Elarion.AspNetCore.OpenApi` | The OpenAPI document's name and configuration. |
 

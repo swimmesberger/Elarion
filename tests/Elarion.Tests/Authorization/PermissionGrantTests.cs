@@ -97,15 +97,41 @@ public sealed class PermissionGrantTests {
 
     [Fact]
     public async Task AHostWithoutAGrantWarnsAtStart() {
-        var entries = await StartAsync(services => services.AddElarionAuthorization());
+        var entries = await StartAsync(services => {
+            AddCatalog(services, permissions: ["invoices.create"]);
+            services.AddElarionAuthorization();
+        });
 
         entries.Should().ContainSingle(entry => entry.Level == LogLevel.Warning)
             .Which.Message.Should().Contain("No permission is granted").And.Contain("GrantAll");
     }
 
+    // Regression: an application whose operations are all [AllowAnonymous] has no permission to grant, so a host that
+    // grants nothing is not misconfigured and gets no warning.
+    [Fact]
+    public async Task AHostWithoutAPermissionToGrantDoesNotWarn() {
+        var entries = await StartAsync(services => services.AddElarionAuthorization());
+
+        entries.Should().NotContain(entry => entry.Level == LogLevel.Warning);
+    }
+
+    // A role requirement is decided by the caller's roles, not by a grant.
+    [Fact]
+    public async Task AHostWhoseOperationsRequireOnlyRolesDoesNotWarn() {
+        var entries = await StartAsync(services => {
+            AddCatalog(services, roles: ["admin"]);
+            services.AddElarionAuthorization();
+        });
+
+        entries.Should().NotContain(entry => entry.Level == LogLevel.Warning);
+    }
+
     [Fact]
     public async Task AHostWithAGrantDoesNotWarn() {
-        var entries = await StartAsync(services => services.AddElarionAuthorization(grants => grants.GrantAll("admin")));
+        var entries = await StartAsync(services => {
+            AddCatalog(services, permissions: ["invoices.create"]);
+            services.AddElarionAuthorization(grants => grants.GrantAll("admin"));
+        });
 
         entries.Should().NotContain(entry => entry.Level == LogLevel.Warning);
     }
@@ -113,11 +139,30 @@ public sealed class PermissionGrantTests {
     [Fact]
     public async Task AHostWithItsOwnPermissionCheckerDoesNotWarn() {
         var entries = await StartAsync(services => {
+            AddCatalog(services, permissions: ["invoices.create"]);
             services.AddScoped<IPermissionChecker, DenyAllChecker>();
             services.AddElarionAuthorization();
         });
 
         entries.Should().NotContain(entry => entry.Level == LogLevel.Warning);
+    }
+
+    // What a module's generated catalog registration contributes.
+    private static void AddCatalog(
+        IServiceCollection services,
+        IReadOnlyList<string>? permissions = null,
+        IReadOnlyList<string>? roles = null) {
+        services.AddSingleton(new PermissionCatalogModule {
+            Module = "Invoicing",
+            Permissions = [
+                ..(permissions ?? []).Select(static permission => new PermissionCatalogEntry {
+                    Permission = permission,
+                    Resource = permission[..permission.LastIndexOf('.')],
+                    Verb = permission[(permission.LastIndexOf('.') + 1)..]
+                })
+            ],
+            Roles = roles ?? []
+        });
     }
 
     private static ClaimsPermissionChecker Checker(

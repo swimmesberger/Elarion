@@ -200,7 +200,7 @@ public sealed class CompositionEntryTests {
         var builder = Builder();
         var log = new CapturingLoggerProvider();
         builder.Logging.AddProvider(log);
-        Compose(builder, elarion => elarion.UseInMemory(), static _ => { });
+        Compose(builder, elarion => elarion.UseInMemory(), RequirePermission);
 
         using var host = builder.Build();
         await host.StartAsync(Ct);
@@ -211,13 +211,29 @@ public sealed class CompositionEntryTests {
         await host.StopAsync(Ct);
     }
 
+    // An application whose operations are all [AllowAnonymous] has no permission in its catalog: nothing to grant, no
+    // warning.
+    [Fact]
+    public async Task AHostWithoutUseAuthorization_WhoseOperationsRequireNoPermission_DoesNotWarn() {
+        var builder = Builder();
+        var log = new CapturingLoggerProvider();
+        builder.Logging.AddProvider(log);
+        Compose(builder, elarion => elarion.UseInMemory(), static _ => { });
+
+        using var host = builder.Build();
+        await host.StartAsync(Ct);
+
+        log.Warnings.Should().NotContain(warning => warning.StartsWith("No permission is granted", StringComparison.Ordinal));
+        await host.StopAsync(Ct);
+    }
+
     [Fact]
     public async Task UseAuthorization_GrantsAndDoesNotWarn() {
         var builder = Builder();
         var log = new CapturingLoggerProvider();
         builder.Logging.AddProvider(log);
         Compose(builder, elarion => elarion.UseInMemory().UseAuthorization(grants => grants.GrantAll("admin")),
-            static _ => { });
+            RequirePermission);
 
         using var host = builder.Build();
         await host.StartAsync(Ct);
@@ -344,6 +360,16 @@ public sealed class CompositionEntryTests {
     // What a module's generated registration records for a handler that uses a capability.
     private static void Use(IElarionBuilder elarion, ElarionCapability capability, string handler = "PlaceOrder") {
         elarion.Services.AddSingleton(new ElarionCapabilityUse { Capability = capability, Module = "Orders", Handler = handler });
+    }
+
+    // What a module's generated registration records for an operation that takes its implicit permission.
+    private static void RequirePermission(IElarionBuilder elarion) {
+        elarion.Services.AddSingleton(new PermissionCatalogModule {
+            Module = "Orders",
+            Permissions = [new PermissionCatalogEntry { Permission = "orders.placeOrder", Resource = "orders", Verb = "placeOrder" }],
+            Roles = [],
+            Commands = ["orders.placeOrder"]
+        });
     }
 
     // A web host composed like a generated one: an in-memory database, one route, and the ASP.NET package's default.

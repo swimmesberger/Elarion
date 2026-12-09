@@ -20,7 +20,7 @@ public static class AuthorizationServiceCollectionExtensions {
     /// <c>[AllowAnonymous]</c>, since every other operation requires its permission (ADR-0141); <c>AddElarionIdentity</c>
     /// calls this for you. <paramref name="configure"/> is where the host grants permissions, in one line:
     /// <c>AddElarionAuthorization(grants =&gt; grants.GrantAll("admin"))</c>. A host that grants nothing logs a warning
-    /// at start.
+    /// at start, unless no operation requires a permission (its permission catalog is empty).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -86,11 +86,13 @@ public static class AuthorizationServiceCollectionExtensions {
         // The generated per-module PermissionCatalogModule contributions (registered via ConfigureDefaultServices)
         // aggregate into this catalog, so seeding/admin code can enumerate every [RequirePermission]/[RequireRole].
         services.TryAddSingleton<IPermissionCatalog, PermissionCatalog>();
-        // A host that grants no permission refuses every operation that requires one; say so once, at start.
+        // A host that grants no permission refuses every operation that requires one; say so once, at start, when the
+        // catalog holds a permission to grant.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, PermissionGrantStartupCheck>(sp =>
             new PermissionGrantStartupCheck(
                 sp.GetRequiredService<AuthorizationOptions>(),
                 hasCustomPermissionChecker,
+                sp.GetRequiredService<IPermissionCatalog>(),
                 sp.GetService<ILogger<PermissionGrantStartupCheck>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<PermissionGrantStartupCheck>.Instance)));
         return services;

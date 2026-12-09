@@ -1215,6 +1215,10 @@ minor releases may include breaking changes.
   `elarion_webpush_keys_schema_history`), and is read on the catalog session. Under a store per tenant the key store
   was refused for want of a tenant; on a host with one database nothing moves, and version 1 of the new stream finds
   the table the subscriptions' stream created before.
+- **No grant warning when there is nothing to grant** (`Elarion`, ADR-0141): a host that granted no permission logged
+  "No permission is granted" at start even when every operation was `[AllowAnonymous]`, or guarded only by a role, a
+  claim, a policy or `[RequireAuthenticated]`. The start check now warns only when the permission catalog holds a
+  permission, an operation's implicit one, a `[RequirePermission]` or a `[DeclarePermission]`.
 
 ### Documentation
 - **Elarion.Sql against EF Core** (`Elarion.Sql`). *SQL mapping* → *Performance* gains *Against EF Core*: each side's

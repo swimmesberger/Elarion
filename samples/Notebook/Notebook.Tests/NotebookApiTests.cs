@@ -1,13 +1,17 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Serialization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Notebook.Api.Modules.Comments;
 using Notebook.Api.Modules.Pages;
 using Notebook.Text;
@@ -96,6 +100,19 @@ public sealed class NotebookApiTests : IAsyncLifetime {
             .Be("""{"blocks":[{"type":"paragraph","runs":[{"text":"Agreed","style":"Italic"}]}]}""");
     }
 
+    // Every operation is [AllowAnonymous]: the application has no permission to grant, so the host, which grants none,
+    // starts without the warning that it grants nothing.
+    [Fact]
+    public async Task AnApplicationOfAnonymousOperations_StartsWithoutTheGrantWarning() {
+        var warnings = new WarningCollector();
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureLogging(logging => logging.AddProvider(warnings)));
+        using var client = factory.CreateClient();
+
+        factory.Services.GetRequiredService<IPermissionCatalog>().Permissions.Should().BeEmpty();
+        warnings.Messages.Should().NotContain(message => message.StartsWith("No permission is granted", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task AReactionThatIsNoDeclaredName_IsRefused() {
         using var client = _factory.CreateClient();
@@ -126,5 +143,29 @@ public sealed class NotebookApiTests : IAsyncLifetime {
 
     private static StringContent Json(string json) {
         return new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+    }
+
+    private sealed class WarningCollector : ILoggerProvider, ILogger {
+        public ConcurrentQueue<string> Messages { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) {
+            return this;
+        }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull {
+            return null;
+        }
+
+        public bool IsEnabled(LogLevel logLevel) {
+            return logLevel >= LogLevel.Warning;
+        }
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) {
+            if (IsEnabled(logLevel))
+                Messages.Enqueue(formatter(state, exception));
+        }
+
+        public void Dispose() { }
     }
 }
