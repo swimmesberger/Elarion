@@ -305,6 +305,104 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
             .And.Contain("public string? Email { get; init; }");
     }
 
+    [Fact]
+    public async Task MigrationAddFromDbContext_MigratesAFreshDatabaseToTheSchemaEnsureCreatedMakes_AndBaselineAdoptsOne() {
+        // The script is written from the model alone; the configured database is never touched.
+        var written = await RunAsync(ShopServices(await CreateDatabaseAsync(), null),
+            "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopDbContext));
+        written.ExitCode.Should().Be(0, written.Output);
+        var script = Directory.GetFiles(Path.Combine(ContentRoot, "Migrations"), "V*__create_schema.sql").Single();
+        var version = Path.GetFileName(script)[1..15];
+
+        var ensured = await CreateDatabaseAsync();
+        await using (var context = new ShopDbContext(
+                         new DbContextOptionsBuilder<ShopDbContext>().UseNpgsql(ensured).Options))
+            (await context.Database.EnsureCreatedAsync(TestToken)).Should().BeTrue();
+
+        var migrated = await CreateDatabaseAsync();
+        var migrate = await RunAsync(ShopServices(migrated, script), "db", "migrate");
+        migrate.ExitCode.Should().Be(0, migrate.Output);
+        migrate.Output.Should().Contain("create_schema");
+
+        var expected = await DescribeAsync(ensured);
+        var actual = await DescribeAsync(migrated);
+        expected.Tables.Select(t => t.Name).Should().BeEquivalentTo("shop_customers", "shop_orders");
+        SchemaDrift.Compare(expected, actual).Should().BeEmpty();
+        SchemaDrift.Compare(actual, expected).Should().BeEmpty();
+        (await IndexesAsync(migrated)).Should().Equal(await IndexesAsync(ensured));
+
+        // The database EnsureCreated made has the tables: the script fails there until db baseline records it as run.
+        var refused = await RunAsync(ShopServices(ensured, script), "db", "migrate");
+        refused.ExitCode.Should().Be(1, refused.Output);
+        var baseline = await RunAsync(ShopServices(ensured, script), "db", "baseline", version);
+        baseline.ExitCode.Should().Be(0, baseline.Output);
+        var adopted = await RunAsync(ShopServices(ensured, script), "db", "migrate");
+        adopted.ExitCode.Should().Be(0, adopted.Output);
+        adopted.Output.Should().Contain("nothing to apply");
+        (await RunAsync(ShopServices(ensured, script), "db", "baseline", version)).ExitCode.Should().Be(1,
+            "a database with history is never baselined again");
+    }
+
+    private static ServiceCollection ShopServices(string connectionString, string? script) {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionDbContext<ShopDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddEntityFrameworkCreateScripts();
+        services.AddElarionMigrations(o => {
+            o.ApplyOnStartup = false;
+            if (script is not null) o.AddStepSource(new ScriptFile(script));
+        });
+        return services;
+    }
+
+    private static async Task<SchemaSnapshot> DescribeAsync(string connectionString) {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        await using var provider = services.BuildServiceProvider();
+        return await provider.GetRequiredService<IMigrationDatabaseTools>().DescribeAsync(
+            new SchemaDescribeOptions {
+                ExcludedHistories = [new MigrationHistoryLocation { TableName = "elarion_schema_history" }]
+            },
+            TestToken);
+    }
+
+    private static async Task<IReadOnlyList<string>> IndexesAsync(string connectionString) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(TestToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename LIKE 'shop\\_%' ORDER BY indexdef",
+            connection);
+        var indexes = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(TestToken);
+        while (await reader.ReadAsync(TestToken)) indexes.Add(reader.GetString(0));
+        return indexes;
+    }
+
+    /// <summary>
+    /// A script the test wrote, as a step of the application's stream: an application embeds it, which a test cannot do
+    /// after its assembly is built.
+    /// </summary>
+    private sealed class ScriptFile(string path) : IMigrationStepSource {
+        public MigrationStepSet Discover(IServiceProvider services) {
+            var name = Path.GetFileName(path);
+            MigrationScriptDiscovery.TryParseScriptName(name, out var version, out var description, out var isBaseline,
+                out var error).Should().BeTrue(error);
+            var sql = MigrationChecksum.Normalize(File.ReadAllText(path));
+            return new MigrationStepSet {
+                Steps = [
+                    new ScriptMigrationStep {
+                        ResourceName = name, ScriptName = name, Sql = sql, ContentChecksum = MigrationChecksum.Compute(sql),
+                        NoTransaction = false, ParsedVersion = version, ScriptDescription = description,
+                        IsBaseline = isBaseline
+                    }
+                ],
+                Errors = []
+            };
+        }
+    }
+
     /// <summary>The statements a test has <c>db snapshot</c> describe, in place of the generated list.</summary>
     private sealed class Statements(params string[] texts) : ISchemaStatementSource {
         IReadOnlyCollection<string> ISchemaStatementSource.Statements => texts;

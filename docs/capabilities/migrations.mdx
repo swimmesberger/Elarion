@@ -683,7 +683,9 @@ the run naming the offenders.
 `BaselineAsync(version)` marks an existing schema as already at a version — steps of every kind at or below
 it are treated as applied and never run. It is explicit only (allowed solely while the history is empty);
 there is no `baselineOnMigrate` auto-magic. It creates nothing: for a database that has no schema yet, a
-[baseline script](#starting-a-new-database-from-a-baseline-script) is the one that builds it.
+[baseline script](#starting-a-new-database-from-a-baseline-script) is the one that builds it. The command
+`dotnet run -- db baseline <version> [--stream <name>]` runs it on the configured database
+([Commands](/docs/reference/commands#db-baseline)).
 
 `ValidateAsync` (checksum + pending report, no writes) and `GetPendingAsync` back health checks and
 deploy gates; everything ships in the box, no feature tiers:
@@ -727,7 +729,9 @@ schema snapshot describes statements with `EXPLAIN (GENERIC_PLAN)`.
 | `db reset` | Drops and creates the configured database, then migrates it; with `--seed` also loads the seed data; Development only unless `--force` |
 | `db seed` | Loads the [seed data](#seed-data) into the migrated database; Development only unless `--force` |
 | `db drop-stream <schema>` | Drops the schema of a stream the application [no longer composes](#when-the-composition-changes), with its data and history; Development only unless `--force` |
+| `db baseline <version>` | Marks a database whose schema exists as being at a version of a stream: its steps at or below it are recorded as applied and never run there ([adopting an existing database](#adopting-an-existing-database)) |
 | `migration add <name>` | Writes an empty `Migrations/V{UTC yyyyMMddHHmmss}__{name}.sql` |
+| `migration add <name> --from-dbcontext <context>` | Writes the create script of an EF Core context as the first script of a stream ([from `EnsureCreated`](#from-ensurecreated-to-a-migration-stream)) |
 
 Exit codes are 0 for done, 1 for something to act on or a failed step, 2 for a usage error; `db help` lists the
 options. Every option is on the [Commands](/docs/reference/commands) reference page.
@@ -867,6 +871,56 @@ drops it; the dump command above leaves it out of new ones. Converting the EF mi
 the same versions is refused: a version recorded for an `ef` step cannot be claimed by a `sql` step. An
 application that keeps reading through EF Core has two descriptions of its schema afterwards, the model and the
 scripts, and nothing compares them.
+
+## From EnsureCreated to a migration stream
+
+An EF Core application that never used EF Core's migrations builds its schema with `Database.EnsureCreated()` and
+changes it with code of its own. It moves onto the plan without touching a deployed database
+([ADR-0188](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md)):
+
+1. **Write the create script.** Reference `Elarion.Migrations.EntityFrameworkCore` in the host (with
+   `builder.AddElarion(…)` that is all; a host without it calls `services.AddEntityFrameworkCreateScripts()`), then:
+
+   ```bash
+   dotnet run -- migration add create_schema --from-dbcontext AppDbContext
+   # Wrote Migrations/V20261209101500__create_schema.sql: the schema of MyApp.AppDbContext, …
+   ```
+
+   The script is what `Database.GenerateCreateScript()` writes, the statements `EnsureCreated` runs on an empty
+   database, generated from the model by the context's provider. The context is built over the configured connection
+   string, which is never opened; a host that gets it from an orchestrator passes one
+   (`ConnectionStrings__app="Host=localhost" dotnet run -- …`). `--stream <name>` writes a module's script, into the
+   `Migrations/` folder under the module's namespace when the module is in the host's project (`--output <dir>`
+   otherwise). The command writes the script once: it refuses when the folder holds a script of that name, and on a
+   stream that has versioned steps already.
+2. **Embed it and stop calling `EnsureCreated`.** `<EmbeddedResource Include="Migrations/**/*.sql" />` and
+   `AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."))`. A new database now runs the
+   script.
+3. **Baseline every existing database, once.** A database `EnsureCreated` made has the tables and no history, so the
+   script would fail on its first `CREATE TABLE`. Before the release that carries the script migrates it, record the
+   script as run:
+
+   ```bash
+   dotnet run -- db baseline 20261209101500    # the version in the script's name; --stream <name> for a module's
+   ```
+
+   `db migrate` never does this by itself: a database without history is migrated from the start, and adopting one
+   that has the schema is explicit. The baseline records the version, not the state, so the upgrade code of the old
+   application must have brought the database up to the model first.
+4. **Write every later change as a script** with a later version (`migration add <name>`), and keep the
+   [schema snapshot](#the-schema-snapshot) with them.
+
+**Why a versioned script, not a baseline script.** The create script is the first step of the stream; there are no
+steps behind it to stand for. A versioned script runs on every new database exactly as a baseline script would, and
+its checksum is compared, so an edit after it ran is refused rather than making new databases differ from deployed
+ones. A baseline script would not help a deployed database either: it runs whenever the history is empty, which is the
+case on a database `EnsureCreated` made. `--kind B` writes the create script as a baseline script for the one case it
+fits: a stream that already holds versioned steps whose result the model describes, which it then stands for on a new
+database.
+
+The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) holds its schema this way,
+in `Billing.Api/Migrations/`. As after [leaving EF Core migrations](#leaving-ef-core-migrations), an application that
+keeps reading through EF Core has two descriptions of its schema, the model and the scripts.
 
 ## Options
 

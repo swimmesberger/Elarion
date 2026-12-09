@@ -10,7 +10,7 @@ namespace Elarion.Migrations;
 /// <c>db snapshot</c> and <c>db dump</c> build a second one whose database registrations point at a throwaway
 /// database, so that the whole plan, its code and EF Core steps included, runs there and nowhere else.
 /// </summary>
-internal static class ElarionCommands {
+internal static partial class ElarionCommands {
     public const int Success = 0;
     public const int Failure = 1;
     public const int UsageError = 2;
@@ -35,10 +35,15 @@ internal static class ElarionCommands {
           db drop-stream <schema> [--force]
                                          drop the schema of a stream the application no longer composes, with
                                          its tables, data and history (Development only, unless --force)
+          db baseline <version> [--stream <name>] [--description <text>]
+                                         mark a database whose schema exists as being at <version>: the steps
+                                         at or below it are recorded as applied and never run
           migration add <name> [--output <dir>]
                                          write an empty versioned script V{timestamp}__{name}.sql
+          migration add <name> --from-dbcontext <context> [--stream <name>] [--kind V|B] [--output <dir>]
+                                         write the script that creates the schema of an EF Core context
 
-        On a store per tenant, db migrate, status, seed, reset and drop-stream take one of
+        On a store per tenant, db migrate, status, seed, reset, drop-stream and baseline take one of
           --tenant <id>    the store of one tenant
           --all-tenants    the store of every active tenant
           --catalog        the tenant catalog (not db reset)
@@ -70,7 +75,10 @@ internal static class ElarionCommands {
                 ("db", "reset") => await ResetAsync(context, cancellationToken),
                 ("db", "seed") => await SeedAsync(context, cancellationToken),
                 ("db", "drop-stream") => await DropStreamAsync(context, cancellationToken),
-                ("migration", "add") => await AddMigrationAsync(context),
+                ("db", "baseline") => await BaselineAsync(context, cancellationToken),
+                ("migration", "add") => context.Line.HasOption(FromDbContextOption)
+                    ? await AddMigrationFromModelAsync(context, cancellationToken)
+                    : await AddMigrationAsync(context),
                 (_, "help" or "--help" or "-h") => await HelpAsync(output, Success),
                 _ => await HelpAsync(output, UsageError, $"Unknown command '{string.Join(' ', args)}'.")
             };
@@ -755,6 +763,11 @@ internal sealed class CommandLine {
         // "--force value" read the next word as the flag's value; it is an argument after all.
         if (value is not null) _arguments.Add(value);
         return true;
+    }
+
+    /// <summary>Whether the command line names <paramref name="name"/>, with or without a value.</summary>
+    public bool HasOption(string name) {
+        return _options.ContainsKey(name);
     }
 
     public string? Argument(int index) {

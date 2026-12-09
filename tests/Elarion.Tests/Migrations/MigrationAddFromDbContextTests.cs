@@ -1,0 +1,202 @@
+using AwesomeAssertions;
+using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Migrations;
+using Elarion.Migrations.EntityFrameworkCore;
+using Elarion.Sql.PostgreSql;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
+
+namespace Elarion.Tests.Migrations;
+
+/// <summary>
+/// <c>migration add &lt;name&gt; --from-dbcontext &lt;context&gt;</c> (ADR-0188): the create script of an EF Core
+/// context, written from its model without a database, as the first script of a stream, once. The database half (the
+/// script migrates a fresh database to the schema <c>EnsureCreated</c> makes, <c>db baseline</c> on one it made) is in
+/// <see cref="PostgreSqlSchemaCommandTests"/>.
+/// </summary>
+public sealed class MigrationAddFromDbContextTests : IDisposable {
+    // Never connected to: the script is generated from the model.
+    private const string Unreachable = "Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none";
+
+    private readonly string _contentRoot =
+        Path.Combine(Path.GetTempPath(), "elarion_create_script_" + Guid.CreateVersion7().ToString("N"));
+
+    private static CancellationToken TestToken => TestContext.Current.CancellationToken;
+
+    public void Dispose() {
+        try {
+            Directory.Delete(_contentRoot, true);
+        }
+        catch (DirectoryNotFoundException) {
+            // Nothing was written.
+        }
+    }
+
+    [Fact]
+    public async Task WritesTheContextsCreateScript_AsAVersionedScriptOfTheApplicationsStream() {
+        var (exitCode, output) = await RunAsync(Services(), At(9, 15, 0),
+            "migration", "add", "CreateSchema", "--from-dbcontext", nameof(ShopDbContext));
+
+        exitCode.Should().Be(0, output);
+        var path = Path.Combine(_contentRoot, "Migrations", "V20261209091500__create_schema.sql");
+        var script = await File.ReadAllTextAsync(path, TestToken);
+        script.Should().StartWith(
+            $"-- CreateSchema: the schema of {typeof(ShopDbContext).FullName}, written by 'migration add --from-dbcontext'.\n\n");
+        script.Should().Contain("CREATE TABLE shop_customers").And.Contain("CREATE TABLE shop_orders")
+            .And.Contain("CREATE UNIQUE INDEX").And.NotContain("\r\n");
+        output.Should().Contain("db baseline 20261209091500");
+    }
+
+    [Fact]
+    public async Task RefusesToWriteTheCreateScriptAgain() {
+        (await RunAsync(Services(), At(9, 15, 0), "migration", "add", "create_schema", "--from-dbcontext",
+            typeof(ShopDbContext).FullName!)).ExitCode.Should().Be(0);
+
+        var (exitCode, output) = await RunAsync(Services(), At(9, 16, 0),
+            "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopDbContext));
+
+        exitCode.Should().Be(1, output);
+        output.Should().Contain("V20261209091500__create_schema.sql exists already");
+        Directory.GetFiles(Path.Combine(_contentRoot, "Migrations")).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RefusesAVersionedCreateScript_OnAStreamWithSteps_AndWritesABaselineScriptThere() {
+        var services = Services(withScripts: true);
+
+        var refused = await RunAsync(services, At(9, 15, 0), "migration", "add", "schema", "--from-dbcontext", nameof(ShopDbContext));
+        var baseline = await RunAsync(services, At(9, 15, 0),
+            "migration", "add", "schema", "--from-dbcontext", nameof(ShopDbContext), "--kind", "B");
+
+        refused.ExitCode.Should().Be(1, refused.Output);
+        refused.Output.Should().Contain("has versioned steps already").And.Contain("--kind B");
+        baseline.ExitCode.Should().Be(0, baseline.Output);
+        File.Exists(Path.Combine(_contentRoot, "Migrations", "B20261209091500__schema.sql")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WritesIntoTheFolderOfAModuleStream_EmbeddedFromTheApplicationsProject() {
+        var services = Services();
+        services.AddElarionMigrationStream(new MigrationStream {
+            Name = "Shop", Schema = "shop",
+            Scopes = [new MigrationStreamScope(typeof(ShopDbContext).Assembly, "Elarion.Tests.Modules.Shop")]
+        });
+
+        var (exitCode, output) = await RunAsync(services, At(9, 15, 0),
+            "migration", "add", "create_shop", "--from-dbcontext", nameof(ShopDbContext), "--stream", "Shop");
+
+        exitCode.Should().Be(0, output);
+        File.Exists(Path.Combine(_contentRoot, "Modules", "Shop", "Migrations", "V20261209091500__create_shop.sql"))
+            .Should().BeTrue();
+        output.Should().Contain("of stream 'Shop'").And.Contain("db baseline 20261209091500 --stream Shop");
+    }
+
+    [Fact]
+    public async Task RefusesWhatItCannotDo() {
+        var unknown = await RunAsync(Services(), At(9, 15, 0), "migration", "add", "x", "--from-dbcontext", "Nope");
+        unknown.ExitCode.Should().Be(2, unknown.Output);
+        unknown.Output.Should().Contain(typeof(ShopDbContext).FullName!);
+        (await RunAsync(Services(), At(9, 15, 0), "migration", "add", "x", "--from-dbcontext", nameof(ShopDbContext),
+            "--kind", "R")).ExitCode.Should().Be(2);
+        (await RunAsync(Services(), At(9, 15, 0), "migration", "add", "x", "--from-dbcontext", nameof(ShopDbContext),
+            "--stream", "Nope")).ExitCode.Should().Be(2);
+        (await RunAsync(Services(), At(9, 15, 0), "migration", "add", "x", "--from-dbcontext")).ExitCode.Should().Be(2);
+
+        var withoutGenerator = Services(generator: false);
+        var (exitCode, output) = await RunAsync(withoutGenerator, At(9, 15, 0),
+            "migration", "add", "x", "--from-dbcontext", nameof(ShopDbContext));
+        exitCode.Should().Be(1, output);
+        output.Should().Contain("Elarion.Migrations.EntityFrameworkCore");
+        Directory.Exists(_contentRoot).Should().BeFalse();
+    }
+
+    private static ServiceCollection Services(bool generator = true, bool withScripts = false) {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(Unreachable);
+        services.AddElarionDbContext<ShopDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddElarionMigrations(options => {
+            options.ApplyOnStartup = false;
+            if (withScripts)
+                options.AddScripts(typeof(ShopDbContext).Assembly,
+                    MigrationScriptDiscoveryTests.ScriptPrefix + "Streams.Ordered.App.");
+        });
+        if (generator)
+            services.AddEntityFrameworkCreateScripts();
+        return services;
+    }
+
+    private static FakeTimeProvider At(int hour, int minute, int second) {
+        return new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, hour, minute, second, TimeSpan.Zero));
+    }
+
+    private async Task<(int ExitCode, string Output)> RunAsync(IServiceCollection services, TimeProvider time,
+        params string[] args) {
+        var output = new StringWriter();
+        var environment = new CommandHostEnvironment {
+            ApplicationName = typeof(ShopDbContext).Assembly.GetName().Name!, ContentRootPath = _contentRoot
+        };
+        var exitCode = await ElarionCommands.RunAsync(services, environment, args, output, TestToken, time);
+        return (exitCode ?? -1, output.ToString());
+    }
+
+    private sealed class CommandHostEnvironment : IHostEnvironment {
+        public string EnvironmentName { get; set; } = Environments.Development;
+
+        public required string ApplicationName { get; set; }
+
+        public required string ContentRootPath { get; set; }
+
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+}
+
+/// <summary>A small EF Core model with a foreign key, a unique index, an enum and a decimal, for create scripts.</summary>
+public sealed class ShopDbContext(DbContextOptions<ShopDbContext> options) : DbContext(options) {
+    public DbSet<ShopCustomer> Customers => Set<ShopCustomer>();
+
+    public DbSet<ShopOrder> Orders => Set<ShopOrder>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) {
+        modelBuilder.Entity<ShopCustomer>(customer => {
+            customer.ToTable("shop_customers");
+            customer.Property(c => c.Name).HasMaxLength(200);
+            customer.HasIndex(c => c.Email).IsUnique();
+        });
+        modelBuilder.Entity<ShopOrder>(order => {
+            order.ToTable("shop_orders");
+            order.Property(o => o.Total).HasPrecision(18, 2);
+            order.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
+            order.HasOne<ShopCustomer>().WithMany().HasForeignKey(o => o.CustomerId);
+        });
+    }
+}
+
+public sealed class ShopCustomer {
+    public Guid Id { get; set; }
+
+    public required string Name { get; set; }
+
+    public string? Email { get; set; }
+}
+
+public enum ShopOrderStatus {
+    Open,
+    Paid
+}
+
+public sealed class ShopOrder {
+    public Guid Id { get; set; }
+
+    public Guid CustomerId { get; set; }
+
+    public decimal Total { get; set; }
+
+    public ShopOrderStatus Status { get; set; }
+
+    public DateTimeOffset PlacedAt { get; set; }
+}

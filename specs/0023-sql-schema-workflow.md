@@ -115,6 +115,22 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
 - Given an unknown command, when it runs, then the usage is printed and the exit code is 2; given arguments that do
   not start with `db` or `migration`, the application starts as usual.
 
+### Move off EnsureCreated (P2)
+
+- Given an application that registers an EF Core context, when the developer runs
+  `migration add create_schema --from-dbcontext <context>`, then `Migrations/V{yyyyMMddHHmmss}__create_schema.sql` holds
+  the context's create script, written without opening a connection, and running it through the plan on an empty
+  database gives the tables, columns, keys and indexes `EnsureCreated` gives.
+- Given that script written, when the developer runs the command again, then it refuses with exit code 1 and writes
+  nothing.
+- Given a stream with versioned steps, when the developer runs the command for it, then it refuses with exit code 1
+  and names `--kind B`; with `--kind B` it writes `B{yyyyMMddHHmmss}__{name}.sql`.
+- Given `--stream <name>` of a stream embedded from the application's project, when the command runs, then the script
+  is written to the `Migrations` folder under the stream's namespace.
+- Given a database `EnsureCreated` made and the plan with the create script, when the developer runs `db migrate`, then
+  it fails with exit code 1; after `db baseline <version>`, `db migrate` applies nothing; `db baseline` again refuses
+  with exit code 1.
+
 ### Check a live database in a test (P2)
 
 - Given the application's services after startup migrated the database, when a test calls
@@ -159,6 +175,16 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
 - **FR-019**: `SchemaDrift.CheckAsync` MUST compare a live database with a snapshot by the same rules as `db status`.
 - **FR-020**: The snapshot, the drift check and records from the schema MUST work on PostgreSQL and SQLite.
 - **FR-021**: Nothing of this spec MAY use reflection at run time.
+- **FR-022**: `migration add <name> --from-dbcontext <context>` MUST write the create script of the registered EF Core
+  context of that simple or full name (`Database.GenerateCreateScript()`) as `V{UTC timestamp}__{snake_case name}.sql`
+  of the application's stream, or of `--stream`, without opening a connection; `--kind B` MUST write it as
+  `B{UTC timestamp}__{snake_case name}.sql` (ADR-0188).
+- **FR-023**: That command MUST refuse, with exit code 1 and without writing, when the folder holds a script of that
+  description, when the stream has versioned steps and the kind is `V`, and when no generator of create scripts is
+  registered; and with exit code 2 for an unknown context, an unknown stream or another kind.
+- **FR-024**: `db baseline <version> [--stream <name>]` MUST record the stream as at that version on each database it
+  acts on, so its steps at or below it never run there, and MUST refuse with exit code 1 when the stream's history is
+  not empty.
 
 ## Success criteria
 
@@ -187,3 +213,5 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
 - [ADR-0139](../docs/decisions/0139-a-new-database-starts-from-a-baseline-script.md): the baseline script
   `db dump` writes.
 - [ADR-0143](../docs/decisions/0143-module-migration-streams.md): the streams the snapshot records.
+- [ADR-0188](../docs/decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md): the create
+  script of an EF Core context, a versioned script by default, and `db baseline`.

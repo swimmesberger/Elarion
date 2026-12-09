@@ -322,6 +322,11 @@ The tier is a library. Rails and Laravel are a library and a command line, and t
   application that still reads through EF Core after the move has two descriptions of its schema, EF's model and
   the scripts, and nothing compares them; the drift check of 2.3 covers records, not an EF model. That is the
   cost of moving the migrations before the reads, and the reason to move both.
+- **A way off `EnsureCreated`** ([ADR-0188](decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md),
+  built). An EF Core application that never had migrations has no steps for `db dump` to replay. `migration add
+  create_schema --from-dbcontext <context>` writes the context's create script (what `EnsureCreated` runs) as the
+  stream's first versioned script, and `db baseline <version>` records it as run on each database `EnsureCreated` made;
+  every later change is a script.
 - **Required data as a step of the plan.** A first administrator, roles and reference data are a repeatable step:
   it runs under the plan's lock and again when it changes. Not a hook at every start, which EF Core warns
   against once several instances start together. Development and test data are separate and loaded by `db seed`.

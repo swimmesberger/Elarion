@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
+description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
 ---
 
 The commands run inside the application
@@ -50,7 +50,7 @@ without an option are relative to the content root (the project directory under 
 ## On a store per tenant
 
 On a host with a [store per tenant](/docs/capabilities/tenant-stores), `db migrate`, `db status`, `db seed`,
-`db reset` and `db drop-stream` take one of three options that pick the databases they act on
+`db reset`, `db drop-stream` and `db baseline` take one of three options that pick the databases they act on
 ([ADR-0166](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md)):
 
 | Option | Acts on |
@@ -62,7 +62,7 @@ On a host with a [store per tenant](/docs/capabilities/tenant-stores), `db migra
 Without one, a command acts on the host as a whole: `db migrate` and `db status` on the catalog and then every active
 tenant's store, each under a heading (`Catalog:`, `Tenant 'acme':`); `db seed` on scopes without a tenant, so a seed
 enters the tenants it fills itself; `db reset` drops every tenant store the catalog records, then the catalog;
-`db drop-stream` visits the catalog and then every active tenant's store, as `db migrate` does. Two of
+`db drop-stream` and `db baseline` visit the catalog and then every active tenant's store, as `db migrate` does. Two of
 the options together are a usage error (exit code 2), and so is any of them on a host with one database. A tenant the
 catalog does not know, or an erased one, is exit code 1, and so is the first tenant whose store fails; the heading
 names it. On an [instance per tenant](/docs/capabilities/tenant-stores#an-instance-per-tenant) `--tenant` takes the
@@ -295,6 +295,27 @@ resumes from its history ([When the composition changes](/docs/capabilities/migr
 orphaned  billing.elarion_schema_history: recorded by a stream the application no longer composes; its schema and data are kept. Drop them with 'db drop-stream billing'.
 ```
 
+## db baseline
+
+| Argument or option | Default | Meaning |
+| --- | --- | --- |
+| `<version>` | required | The version the existing schema is at, as a step's name carries it (`20261209101500`, `2`) |
+| `--stream <name>` | the application's stream | The stream to mark (a module's stream by its name) |
+| `--description <text>` | `baseline` | The description of the history row |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the databases to mark |
+
+```bash
+dotnet run -- db baseline 20261209101500
+# Recorded the application's stream as at version 20261209101500: its steps at or below it are taken as applied and never run here.
+```
+
+Marks a database whose schema exists already as being at `<version>` of one stream, with `BaselineAsync`: a
+`baseline` history row, after which the stream's steps of every kind at or below the version are taken as applied and
+never run there, and its baseline scripts never run. It creates nothing. Refused with exit code 1 when the stream's
+history is not empty, so it runs once per database. It is the step that adopts a database
+[`EnsureCreated` made](/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream) before the release
+whose create script would fail there.
+
 ## migration add
 
 ```bash
@@ -306,10 +327,37 @@ dotnet run -- migration add AddStatusToOrders
 | --- | --- | --- |
 | `<name>` | required | The script's description, in any case or with spaces; written in snake case |
 | `--output <dir>` | `Migrations/` | The directory of the script |
+| `--from-dbcontext <context>` | none | Write the create script of this EF Core context (its simple or full type name) instead of an empty script |
+| `--kind V\|B` | `V` | With `--from-dbcontext`: a versioned script, or a baseline script `B{yyyyMMddHHmmss}__{name}.sql` |
+| `--stream <name>` | the application's stream | With `--from-dbcontext`: the stream the script belongs to |
 
 Writes an empty versioned script `V{yyyyMMddHHmmss}__{name}.sql`, the version being the current time in UTC, with
 one comment line. Refuses to overwrite an existing file. The script is picked up when the project embeds
 `Migrations/**/*.sql`.
+
+### From an EF Core context
+
+```bash
+dotnet run -- migration add create_schema --from-dbcontext AppDbContext
+# Wrote Migrations/V20261209101500__create_schema.sql: the schema of MyApp.AppDbContext, as the first versioned script of the application's stream. …
+```
+
+With `--from-dbcontext` the script holds what `Database.GenerateCreateScript()` writes for the context, the
+statements `EnsureCreated` runs on an empty database, after one comment line naming the context: the way
+[from `EnsureCreated` to a migration stream](/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream).
+The context is one the application registers (`UseDbContext`, `AddElarionDbContext`), resolved from the host's
+registrations; its connection is never opened, but the connection string must be configured for the host to build it.
+The option needs `Elarion.Migrations.EntityFrameworkCore`, which `builder.AddElarion(…)` then registers (or
+`services.AddEntityFrameworkCreateScripts()`); without it the command exits with 1 and says so.
+
+- **Where.** The application's stream: `Migrations/` of the content root. `--stream <name>`: the `Migrations/` folder
+  under the stream's namespace when its scripts are embedded from the host's project (`MyApp.Modules.Shop` in
+  `MyApp` is `Modules/Shop/Migrations/`); a stream embedded from another project needs `--output`.
+- **Once.** Refused with exit code 1 when the folder holds a script of that description already, and when the stream
+  has versioned steps and `--kind` is `V`: a script that creates the whole schema would create what they created.
+  `--kind B` writes it as a baseline script that stands for them on a new database.
+- **Usage errors** (exit code 2): a context the application does not register (the message lists those it does), a
+  stream the plan does not have, a `--kind` other than `V` or `B`.
 
 ## In a pipeline
 

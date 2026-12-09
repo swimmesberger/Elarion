@@ -927,6 +927,20 @@ skipped; a database with history never runs it (ADR-0139). Not `BaselineAsync`, 
 schema as being at a version and creates nothing.
 _Avoid_: squashed migration, schema file, initial migration
 
+**Create script**:
+The script `migration add <name> --from-dbcontext <context>` writes from an EF Core context's model: the statements
+`EnsureCreated` runs on an empty database, as the first versioned script of a stream (or, with `--kind B`, as a
+baseline script that stands for the stream's steps). It is how an application whose schema `EnsureCreated` made starts
+a migration stream; a database whose tables exist already is marked with `db baseline <version>` instead of running
+it (ADR-0188).
+_Avoid_: initial migration, schema export, EnsureCreated script
+
+**Baselining**:
+Marking a database whose schema exists as being at a version of a stream, `db baseline <version>` or `BaselineAsync`:
+the steps at or below it are recorded as applied and never run there. Allowed only while the stream's history is
+empty; it creates nothing (ADR-0057, ADR-0188). Not a baseline script, which creates the schema on a new database.
+_Avoid_: baseline on migrate, marking applied, stamping
+
 **Schema snapshot**:
 The committed file `elarion-sql-schema.json` that describes the schema the migration plan produces: tables and views
 with their columns and keys, enum types, and the steps it was written from. `db snapshot` writes it by running the

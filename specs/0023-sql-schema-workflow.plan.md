@@ -18,6 +18,12 @@ read the same snapshot model), then the sample and the documentation. Every FR i
 deferred. What the spec leaves out (`db seed`, drafting a migration from arguments, described queries, a drift check
 of an EF Core model) is not started.
 
+FR-022 to FR-024 (ADR-0188) were built on 2026-12-09: `migration add --from-dbcontext` in
+`Commands/ElarionCommands.Baseline.cs` of `Elarion.Migrations`, over the seam `IModelScriptGenerator`, which
+`Elarion.Migrations.EntityFrameworkCore` implements for `DbContext` and registers from its package defaults
+(`AddEntityFrameworkCreateScripts()` without the composition entry); `db baseline` over `BaselineAsync`. The Billing
+sample's schema moved from a hosted `EnsureCreated` to the script the command wrote.
+
 ## What changes where
 
 | Project | Change |
@@ -105,6 +111,7 @@ generated property is mapped like a declared one.
 | Know when the snapshot is old | `AStaleSnapshot_WarnsOnce_AndSwitchesTheDriftCheckOff`, `AScriptChangedSinceTheSnapshot_MakesItStale_AndOtherSqlFilesDoNot`, `AScriptWithOnlyAnotherLineEnding_IsNotStale`, `AnUnreadableSnapshot_Warns_AndSwitchesTheDriftCheckOff` |
 | Generate a record from the schema | `ARecordFromTheSchema_GetsAPropertyForEveryColumnItDoesNotDeclare`, `…_WithoutASnapshot_Warns_AndKeepsTheBuildGoing`, `…_WithATableTheCurrentSnapshotLacks_OrAColumnItCannotMap_IsAnError`, `…_DeclaresAJsonColumnItself`, `…_OnSqlite_TakesTheRowIdAsAGeneratedKey`, `…_RefusesAPropertyNameThatCollides` |
 | Migrate, reset, dump and add a migration | `Reset_RebuildsTheDatabaseInDevelopment_AndRefusesElsewhere`, `Dump_WritesTheBaselineScriptOfOneStream`, `SqliteSchemaCommandTests.Dump_IsAScriptThatBuildsTheStreamsTables`, `MigrationAdd_WritesAnEmptyVersionedScript`, `UnknownCommand_ExitsWithTheUsageCode_AndOtherArgumentsAreNotCommands` |
+| Move off EnsureCreated | `MigrationAddFromDbContextTests` (the script, written once, the refused `V` and the `B` on a stream with steps, a module's folder, the usage errors); `PostgreSqlSchemaCommandTests.MigrationAddFromDbContext_MigratesAFreshDatabaseToTheSchemaEnsureCreatedMakes_AndBaselineAdoptsOne` (the schema compared with `SchemaDrift.Compare` both ways and `pg_indexes`, then `db baseline` on the database `EnsureCreated` made) |
 | Check a live database in a test | `samples/EdgeTelemetry`: `TelemetryApiTests` compares the database the host migrated with the committed snapshot through `SchemaDrift.CheckAsync` |
 
 The PostgreSQL command tests run `pg_dump` inside the test container (`--tool "docker exec … pg_dump"`), so the

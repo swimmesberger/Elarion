@@ -16,6 +16,18 @@ minor releases may include breaking changes.
   parameter is not reported. Give the member an initializer or make it nullable to make it optional, or mark it
   `required` so a call without it is refused. See
   [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elrpc--operation-generation).
+- **From `EnsureCreated` to a migration stream** (`Elarion.Migrations`, `Elarion.Migrations.EntityFrameworkCore`,
+  ADR-0188). An EF Core application whose schema came from `Database.EnsureCreated()` had no way onto the migration
+  plan but a throwaway program. `dotnet run -- migration add create_schema --from-dbcontext AppDbContext` now writes
+  the context's create script (what `Database.GenerateCreateScript()` writes) as `Migrations/V{timestamp}__create_schema.sql`
+  of the application's stream, or of a module's with `--stream`, without opening a connection; it refuses to write it
+  twice or onto a stream that has versioned steps, where `--kind B` writes it as a baseline script instead.
+  `dotnet run -- db baseline <version> [--stream <name>]` marks a database whose tables exist as being at that version
+  (`BaselineAsync`), so the script never runs there. The option needs `Elarion.Migrations.EntityFrameworkCore`, which
+  registers the generator through `builder.AddElarion(…)` (or `services.AddEntityFrameworkCreateScripts()`); the seam is
+  the new `IModelScriptGenerator` of `Elarion.Migrations`. The Billing sample now creates its schema from such a script
+  instead of a hosted `EnsureCreated`. See
+  [From EnsureCreated to a migration stream](https://elarion.wimmesberger.dev/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream).
 - **A route parameter the request does not receive is a build warning** (`Elarion`). A `POST`/`PUT`/`PATCH`
   `[HttpEndpoint("pages/{slug}")]` binds its request from the JSON body only, so the `{slug}` a client sent was dropped
   without a word, as was a `GET`/`DELETE` token that no member is named like. It is now `ELHTTP008` (warning), with
