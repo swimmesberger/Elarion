@@ -16,6 +16,9 @@
     <!-- The HTTP endpoint dispatch benchmark compares the ADR-0071 generated shape against a TRUE
          RDG-compiled baseline: RDG intercepts the hand-written Map* lambdas in this compilation. -->
     <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <!-- The EF Core comparison's row record from a statement (SqlMapping/VersusEfCore) declares its properties: this
+         project has no schema snapshot to describe its statement, so the record waits for one (ELSQL064) by design. -->
+    <NoWarn>$(NoWarn);ELSQL064</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
