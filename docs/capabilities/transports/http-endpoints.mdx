@@ -260,7 +260,13 @@ The generator classifies every bindable request member at compile time and emits
 - `GET`/`DELETE` bind the request from **route tokens and the query string**: a constructor parameter or
   settable/init property whose name matches a route token (case-insensitively) binds from the route;
   everything else binds from the query string.
-- `POST`/`PUT`/`PATCH` bind the request from the **JSON body**.
+- `POST`/`PUT`/`PATCH` bind the request from the **JSON body**, and from nothing else: a route token such as
+  `{slug}` in `[HttpEndpoint("pages/{slug}")]` on a command reaches no member.
+
+A route token that no member receives would drop the value a client sends in the path, so the build warns
+[`ELHTTP008`](/docs/reference/diagnostics#elhttp--http-endpoint-generation): drop the token, map the handler as `GET` or
+`DELETE` with a member named like it, or bind it with `[FromRoute]` beside a `[FromBody]` payload
+([below](#customizing-binding)).
 
 Requiredness follows the DTO: a `required` member or a non-nullable member without a default must be
 present on the wire; a nullable member is optional (absent → `null`); a constructor parameter default or a

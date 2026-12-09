@@ -456,13 +456,72 @@ internal static partial class HttpEndpointEmission {
         return false;
     }
 
+    /// <summary>
+    /// Reports <see cref="UnboundRouteParameter"/> for every route token whose value no request member receives
+    /// (ELHTTP008). A whole-body endpoint (<c>POST</c>/<c>PUT</c>/<c>PATCH</c> without a binding opt-in) binds no
+    /// route value at all; a member-wise endpoint binds a token only into a member that binds from the route under
+    /// the token's name. Either way the token's value would be dropped without a word.
+    /// </summary>
+    private static void ReportUnboundRouteParameters(
+        INamedTypeSymbol handlerType,
+        AttributeData attribute,
+        string route,
+        string verb,
+        bool memberWise,
+        EquatableArray<BindingMember> members,
+        Action<DiagnosticInfo> report,
+        CancellationToken ct) {
+        Location? location = null;
+        var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var token in RouteTokens(route)) {
+            if (memberWise && BindsFromRoute(members, token))
+                continue;
+
+            if (!reported.Add(token))
+                continue;
+
+            location ??= attribute.ApplicationSyntaxReference?.GetSyntax(ct).GetLocation()
+                         ?? handlerType.Locations.FirstOrDefault();
+            var fix = memberWise
+                ? $"add a request member named '{token}' or one marked [FromRoute(Name = \"{token}\")], or drop the "
+                  + "token from the route"
+                : $"a {verb.ToUpperInvariant()} endpoint binds its request from the JSON body only: drop the token, "
+                  + "map the handler as GET or DELETE, or declare a [FromRoute] member for it and nest the payload in a "
+                  + "[FromBody] member";
+            report(DiagnosticInfo.Create(UnboundRouteParameter, location, handlerType.ToDisplayString(), token, route, fix));
+        }
+    }
+
+    private static bool BindsFromRoute(EquatableArray<BindingMember> members, string token) {
+        foreach (var member in members)
+            if (member.Source == BindingSource.Route
+                && string.Equals(member.LookupName, token, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+        return false;
+    }
+
     /// <summary>The route template's parameter token names, e.g. <c>{id:guid}</c> and <c>{*path}</c> → id, path.</summary>
     private static HashSet<string> RouteTokenNames(string route) {
-        var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return new HashSet<string>(RouteTokens(route), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The route template's parameter token names in template order, without the catch-all marker, constraints,
+    /// default values and the optional marker: <c>{id:guid}</c>, <c>{*path}</c>, <c>{page?}</c> → id, path, page.
+    /// An escaped brace (<c>{{</c>, <c>}}</c>) is a literal, not a token.
+    /// </summary>
+    private static List<string> RouteTokens(string route) {
+        var tokens = new List<string>();
         var index = 0;
         while (index < route.Length) {
             var open = route.IndexOf('{', index);
             if (open < 0) break;
+
+            if (open + 1 < route.Length && route[open + 1] == '{') {
+                index = open + 2;
+                continue;
+            }
 
             var close = route.IndexOf('}', open + 1);
             if (close < 0) break;

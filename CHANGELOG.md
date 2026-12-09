@@ -9,6 +9,12 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A route parameter the request does not receive is a build warning** (`Elarion`). A `POST`/`PUT`/`PATCH`
+  `[HttpEndpoint("pages/{slug}")]` binds its request from the JSON body only, so the `{slug}` a client sent was dropped
+  without a word, as was a `GET`/`DELETE` token that no member is named like. It is now `ELHTTP008` (warning), with
+  constraints, defaults, optional and catch-all tokens read as their name. Drop the token, map the handler as `GET` or
+  `DELETE`, or bind the token with `[FromRoute]` beside a `[FromBody]` payload. See
+  [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elhttp--http-endpoint-generation).
 - **`SECURITY DEFINER` in a module's migration script is a build warning** (`Elarion`, ADR-0181). Such a routine runs
   with the module role's rights for every caller, and every role may execute it by default, so it reads past the module
   boundary. The read scan of a module's migration scripts now reports it as `ELMOD029` (warning), case-insensitive,
