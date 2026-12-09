@@ -194,6 +194,27 @@ Everything that is a choice beyond the options above stays a plain registration 
 implementation of a required port, change capture for the audit trail, an alternative store, an options type's
 `builder.Services.Configure<T>(…)`.
 
+## Logging
+
+Npgsql logs every command it executes at `Information`, under its own categories (`Npgsql.Command` and the rest), not
+under `Microsoft.EntityFrameworkCore`. A host on PostgreSQL that keeps the default level `Information` therefore writes a
+line per statement, with or without EF Core. Raise Npgsql's level in `appsettings.json`, as the samples do:
+
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning",
+      "Microsoft.EntityFrameworkCore": "Warning",
+      "Npgsql": "Warning"
+    }
+  }
+}
+```
+
+Set `"Npgsql": "Information"` for a session where you want to see the statements again.
+
 ## HTTPS and HTTP/2 in development
 
 Serve `https://localhost` in development: Kestrel negotiates HTTP/2 on an HTTPS endpoint, and a browser speaks HTTP/2

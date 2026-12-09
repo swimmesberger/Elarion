@@ -1316,6 +1316,10 @@ minor releases may include breaking changes.
   those flags; regenerate to pick it up.
 
 ### Documentation
+- **Npgsql's command log is quiet in the samples** (Billing, EdgeTelemetry, TimeTracking): their `appsettings.json` sets
+  `"Npgsql": "Warning"`, since Npgsql logs every command at `Information` under its own categories, which
+  `"Microsoft.EntityFrameworkCore": "Warning"` does not reach. [Hosting › Logging](https://elarion.wimmesberger.dev/docs/capabilities/hosting#logging)
+  says so for a host.
 - **Elarion.Sql against EF Core** (`Elarion.Sql`). *SQL mapping* → *Performance* gains *Against EF Core*: each side's
   documented idiom on one schema, data set and connection pool, PostgreSQL 18, for reads (many rows, by key, a join, a
   keyset page), single writes (insert, optimistic update, insert-or-get, unique violation) and many rows (batch insert,
