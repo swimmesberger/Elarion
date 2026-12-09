@@ -1468,8 +1468,8 @@ load**: they are the same on an idle machine.
 | Insert of a taken e-mail address, answer an error | EF Core catch `DbUpdateException` (23505) | 120.2 ± 5.6 μs | 118.2 μs | 8,320 | 1.00 | 33.55 KB | 1.00 |
 | | Elarion `InsertAsync` with [`[SqlUnique]`](#unique-constraints-as-declared-errors) | 139.2 ± 23.2 μs | 109.7 μs | 7,185 | 1.18 | 14.77 KB | 0.44 |
 
-**Many rows** (load 5.5 → 7.3 for the batch inserts, 14.0 → 17.2 for the writes by
-key; the batch inserts go into an empty table, the writes by key change 1,000 of 10,000 orders,
+**Many rows** (load 5.5 → 7.3 for the batch inserts, 8.3 → 12.9 for the same change and the delete by key, 14.0 → 17.2
+for the change of its own; the batch inserts go into an empty table, the writes by key change 1,000 of 10,000 orders,
 both reset before each measured load):
 
 | Write | Call | Mean ± error | Median | Rows/s | Ratio | Allocated | Alloc ratio |
@@ -1482,12 +1482,12 @@ both reset before each measured load):
 | | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 621 ± 59 ms | 621 ms | 161,100 | 0.22 | 7,057 KB | 0.005 |
 | | Elarion `InsertManyAsync` | 706 ± 82 ms | 692 ms | 141,700 | 0.25 | 13,377 KB | 0.010 |
 | | Elarion `CopyInAsync` | 611 ± 74 ms | 595 ms | 163,500 | 0.22 | 4,733 KB | 0.004 |
-| Same change to 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteUpdateAsync` | 5.02 ± 0.76 ms | 4.76 ms | 199,400 | 1.00 | 15.78 KB | 1.00 |
-| | Elarion `UpdateManyAsync(Order.ByKeys(ids), Order.Set.Status(…))` | 5.70 ± 2.58 ms | 4.62 ms | 175,400 | 1.17 | 20.26 KB | 1.28 |
+| Same change to 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteUpdateAsync` | 4.95 ± 0.56 ms | 4.80 ms | 202,200 | 1.00 | 15.78 KB | 1.00 |
+| | Elarion `UpdateManyAsync(Order.ByKeys(ids), Order.Set.Status(…))` | 4.92 ± 0.90 ms | 4.52 ms | 203,400 | 1.01 | 4.48 KB | 0.28 |
 | A change of its own to each of 1,000 rows, versions compared | EF Core load tracked, change, `SaveChangesAsync` | 28.1 ± 6.1 ms | 24.9 ms | 35,600 | 1.00 | 9,158 KB | 1.00 |
 | | Elarion `FindManyAsync` + `UpdateManyAsync(rows)` | 8.2 ± 2.2 ms | 7.2 ms | 121,400 | 0.31 | 811 KB | 0.09 |
-| Delete 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteDeleteAsync` | 2.08 ± 0.60 ms | 1.89 ms | 480,600 | 1.00 | 10.93 KB | 1.00 |
-| | Elarion `DeleteManyAsync(Order.ByKeys(ids))` | 1.90 ± 0.91 ms | 1.58 ms | 526,600 | 0.97 | 19.27 KB | 1.76 |
+| Delete 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteDeleteAsync` | 1.97 ± 0.64 ms | 1.76 ms | 509,000 | 1.00 | 10.93 KB | 1.00 |
+| | Elarion `DeleteManyAsync(Order.ByKeys(ids))` | 1.68 ± 0.61 ms | 1.52 ms | 594,100 | 0.93 | 3.57 KB | 0.33 |
 
 EF Core's `ExecuteUpdateAsync` gives every row it matches the same value, or the same expression over the row's own
 columns; it cannot give each row a value of its own in one statement. The change of its own per row is therefore EF
@@ -1497,10 +1497,11 @@ Core's documented change, load tracked, change, save, which sends one `UPDATE` p
 **Reading the numbers.**
 
 - **Allocations** are where the tiers differ most, and they do not depend on the load: Elarion allocates a third to a
-  half of what EF Core allocates for a read, a tenth to a half for a single write, and a tenth for the change of 1,000
-  loaded rows. The exceptions are the set-based update and delete by key, where Elarion allocates more (1.28× and
-  1.76×, about 5 and 8 KB): the key array that `Order.ByKeys(ids)` builds on every call, against EF Core binding the
-  list it is given. `InsertManyAsync` allocates twice what the EF tier's binary COPY does, and a hundredth of
+  half of what EF Core allocates for a read, a tenth to a half for a single write, a tenth for the change of 1,000
+  loaded rows, and a third or less for the set-based update and delete by key, where `Order.ByKeys(ids)` binds the list
+  of ids it is given as the statement's array parameter
+  ([ADR-0179](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0179-many-rows-are-inserted-in-one-statement-per-chunk.md)).
+  The exception is `InsertManyAsync`, which allocates twice what the EF tier's binary COPY does, and a hundredth of
   `SaveChangesAsync`.
 - **Time** is close where both sides send the same statement for a few rows, as for the set-based update and delete
   and the single update: the database's work dominates, and the tier adds tens of microseconds at most. Elarion is

@@ -380,6 +380,25 @@ public abstract class SqlWritesTests {
     }
 
     [Fact]
+    public async Task ManyByKeys_KeysOfAnArrayAListOrASequence_FindUpdateAndDeleteTheSameRows() {
+        // ADR-0179: the keys of an array or a list bind it as it is, those of another sequence a copy of it.
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        foreach (var name in new[] { "kv-a", "kv-b", "kv-c" })
+            await session.InsertAsync(new WriteSetting { Name = name, Value = "v" }, Ct);
+        string[] array = ["kv-a", "kv-b", "kv-missing"];
+        List<string> list = [.. array];
+
+        (await session.FindManyAsync(WriteSetting.ByKeys(array), Ct)).Select(row => row.Name).Should().Equal("kv-a", "kv-b");
+        (await session.UpdateManyAsync(WriteSetting.ByKeys(list), WriteSetting.Set.Value("w"))).Should().Be(2);
+        (await session.FindManyAsync(WriteSetting.ByKeys(list.Select(static name => name)), Ct))
+            .Select(row => row.Value).Should().Equal("w", "w");
+        (await session.DeleteManyAsync(WriteSetting.ByKeys(array.Where(static name => name != "kv-b")), Ct)).Should().Be(1);
+        (await session.FindManyAsync(WriteSetting.ByKeys(["kv-a", "kv-b", "kv-c"]), Ct))
+            .Select(row => row.Name).Should().Equal("kv-b", "kv-c");
+    }
+
+    [Fact]
     public async Task UpdateManyByKeys_AssignsTheValues_AndIncrementsTheVersion() {
         SkipUnlessAvailable();
         await using var session = NewSession();

@@ -446,8 +446,8 @@ public static class SqlKeyStatements {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(statement);
-        var set = keys as TKey[] ?? [.. keys];
-        if (set.Length == 0) return [];
+        var set = SqlKeys<TKey>.From(keys);
+        if (set.Count == 0) return [];
 
         return await FindManyCoreAsync<T, TKey>(session, set, statement, null, cancellationToken).ConfigureAwait(false);
     }
@@ -474,14 +474,14 @@ public static class SqlKeyStatements {
         // Checked up front, so that an empty set outside a transaction fails like a full one instead of passing.
         SqlSessionLocking.Clause(mode);
         SqlSessionLocking.EnsureLockable(session);
-        var set = keys as TKey[] ?? [.. keys];
-        if (set.Length == 0) return [];
+        var set = SqlKeys<TKey>.From(keys);
+        if (set.Count == 0) return [];
 
         return await FindManyCoreAsync<T, TKey>(session, set, statement, mode, cancellationToken).ConfigureAwait(false);
     }
 
     internal static async ValueTask<List<T>> FindManyCoreAsync<T, TKey>(
-        ISqlStatementSession session, TKey[] keys, SqlKeysStatement<TKey> statement, RowLockMode? mode,
+        ISqlStatementSession session, SqlKeys<TKey> keys, SqlKeysStatement<TKey> statement, RowLockMode? mode,
         CancellationToken cancellationToken)
         where T : ISqlRecord<T>
         where TKey : struct {
@@ -495,11 +495,11 @@ public static class SqlKeyStatements {
             var arrays = SqlProviderDetection.IsNpgsql(connection);
             var commandText = arrays
                 ? mode is { } lockMode ? statement.LockedArrayCommandText(lockMode) : statement.ArrayCommandText
-                : statement.ListCommandText(keys.Length);
+                : statement.ListCommandText(keys.Count);
             var command = CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 if (arrays) statement.BindArrays(command, keys);
-                else statement.BindList(command, keys);
+                else statement.BindList(command, keys.AsSpan());
 
                 var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);

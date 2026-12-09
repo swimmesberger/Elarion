@@ -691,6 +691,12 @@ minor releases may include breaking changes.
   from 125 ms to 7 ms on a local PostgreSQL, faster than EF Core's `SaveChanges` (48 ms); `CopyInAsync` stays the
   fastest bulk load. The generated record gains `InsertManyRows`, `InsertMany` and `BindInsertArrays` under Npgsql.
   See [Insert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#insert-many-rows).
+- **BREAKING: `ByKeys` answers `SqlKeys<TKey>`** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0179). The keys hold the
+  values they were given, and a one-column key binds them as the statement's array parameter: an array or a list of
+  values without a copy, a converted key through one array of provider values. `DeleteManyAsync` and
+  `UpdateManyAsync` by 1,000 keys allocate a third of what they did (3.6 KB and 4.5 KB), below EF Core's
+  `ExecuteDelete` and `ExecuteUpdate`. Code that read `.Length` of the keys reads `.Count`; code that needs an array
+  calls `ToArray()`. A list given to `ByKeys` is read when the statement runs.
 - **BREAKING: PostgreSQL 16 or later** (`Elarion.Sql.PostgreSql`, ADR-0177). The migrations, `db migrate`,
   `db snapshot` and the other database commands refuse a server older than 16 before they lock or change anything, and
   the message names the version found. The schema snapshot's described statements use `EXPLAIN (GENERIC_PLAN)`, which

@@ -49,8 +49,11 @@ public sealed class SqlRelatedRowsGeneratorTests {
         order.Should().Contain("public const string FindByKeysListPrefix = \"SELECT id, customer FROM orders WHERE id IN (\";");
         order.Should().Contain("public const string FindByKeysListSuffix = \") ORDER BY id\";");
         order.Should().Contain("KeysStatement");
+        // ADR-0179: the keys hold the values, which the statement binds as its array parameter as they are.
+        order.Should().Contain("if (!keys.TryGetValues<global::System.Guid>(out var values))")
+            .And.Contain("parameter0.Value = values;");
         Generated(result, "Sample_Domain_Order.SqlRecord.g.cs")
-            .Should().Contain("public static global::Sample.Domain.OrderSqlKey[] ByKeys(global::System.Collections.Generic.IEnumerable<global::System.Guid> values)")
+            .Should().Contain("public static global::Elarion.Sql.SqlKeys<global::Sample.Domain.OrderSqlKey> ByKeys(global::System.Collections.Generic.IEnumerable<global::System.Guid> values)")
             .And.Contain("FindManyAsync");
 
         var line = Generated(result, "Sample_Domain_OrderLine.SqlMapper.g.cs");

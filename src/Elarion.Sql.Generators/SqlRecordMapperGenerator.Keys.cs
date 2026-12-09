@@ -195,7 +195,8 @@ public sealed partial class SqlRecordMapperGenerator {
                                      }
                              """);
         EmitKeysBinders(builder, shape.KeyTypeFqn,
-            [.. shape.Keys.Select(static key => (key, key.PropertyName))], provider, "        ");
+            [.. shape.Keys.Select(static key => (key, key.PropertyName))], provider, "        ",
+            shape.Keys.Count == 1 ? shape.Keys[0].PropertyTypeFqn : null);
         builder.AppendLine("    }");
 
         if (shape.Version is not null) {
@@ -542,10 +543,9 @@ public sealed partial class SqlRecordMapperGenerator {
         return $$"""
 
                      /// <summary>The keys of the rows with these values, for <c>FindManyAsync</c> and <c>FindChildrenAsync</c>.</summary>
-                     public static {{shape.KeyTypeFqn}}[] ByKeys(global::System.Collections.Generic.IEnumerable<{{key.PropertyTypeFqn}}> values) {
-                         global::System.ArgumentNullException.ThrowIfNull(values);
-                         return global::System.Linq.Enumerable.ToArray(global::System.Linq.Enumerable.Select(values, static value => new {{shape.KeyTypeFqn}}(value)));
-                     }
+                     /// <remarks>The keys hold <paramref name="values"/> as they are when it is an array or a list, and bind them as the statement's array parameter on PostgreSQL.</remarks>
+                     public static global::Elarion.Sql.SqlKeys<{{shape.KeyTypeFqn}}> ByKeys(global::System.Collections.Generic.IEnumerable<{{key.PropertyTypeFqn}}> values) =>
+                         global::Elarion.Sql.SqlKeys<{{shape.KeyTypeFqn}}>.Of(values, static value => new {{shape.KeyTypeFqn}}(value));
 
                  """;
     }
@@ -569,12 +569,44 @@ public sealed partial class SqlRecordMapperGenerator {
     }
 
     /// <summary>
+    /// The binder of the keys a one-column key's <c>ByKeys</c> made (ADR-0179): the values they were made of are the
+    /// array parameter as they are when the column binds its value unconverted, else they are converted into one array;
+    /// keys made another way bind through the span.
+    /// </summary>
+    private static void EmitKeyValuesBinder(
+        StringBuilder builder, string keyTypeFqn, ColumnModel column, string valueTypeFqn, SqlProviderKind provider,
+        string indent) {
+        var asIs = ToProvider(column, "value") == "value" && column.ReadTypeFqn == valueTypeFqn;
+        builder.AppendLine();
+        builder.AppendLine($"{indent}public override void BindArrays({Command} command, global::Elarion.Sql.SqlKeys<{keyTypeFqn}> keys) {{");
+        builder.AppendLine($"{indent}    if (!keys.TryGetValues<{valueTypeFqn}>(out var values)) {{");
+        builder.AppendLine($"{indent}        base.BindArrays(command, keys);");
+        builder.AppendLine($"{indent}        return;");
+        builder.AppendLine($"{indent}    }}");
+        builder.AppendLine();
+        if (!asIs) {
+            builder.AppendLine($"{indent}    var values0 = {NewArray(column.ReadTypeFqn, "values.Count")};");
+            builder.AppendLine($"{indent}    for (var i = 0; i < values0.Length; i++) values0[i] = {ToProvider(column, "values[i]")};");
+        }
+
+        builder.AppendLine($"{indent}    var parameter0 = command.CreateParameter();");
+        builder.AppendLine($"{indent}    parameter0.ParameterName = {SourceLiterals.String(column.ColumnName)};");
+        if (NpgsqlArrayParameterType(column, provider, "npgsql0") is { } assignment)
+            builder.AppendLine($"{indent}    if (parameter0 is global::Npgsql.NpgsqlParameter npgsql0) {assignment}");
+        // The values are an array or a List<T>, both of which the provider binds as an array.
+        builder.AppendLine($"{indent}    parameter0.Value = {(asIs ? "values" : "values0")};");
+        builder.AppendLine($"{indent}    command.Parameters.Add(parameter0);");
+        builder.AppendLine($"{indent}}}");
+    }
+
+    /// <summary>
     /// The binders of a statement by a set of keys: <paramref name="columns"/> are the columns the statement compares,
-    /// each with the member of the key struct that holds its value, bound by the column's own conversion.
+    /// each with the member of the key struct that holds its value, bound by the column's own conversion. A one-column
+    /// key also binds the values its <c>ByKeys</c> holds, of <paramref name="valueTypeFqn"/>.
     /// </summary>
     private static void EmitKeysBinders(
         StringBuilder builder, string keyTypeFqn, IReadOnlyList<(ColumnModel Column, string Member)> columns,
-        SqlProviderKind provider, string indent) {
+        SqlProviderKind provider, string indent, string? valueTypeFqn) {
         builder.AppendLine();
         builder.AppendLine($"{indent}public override void BindArrays({Command} command, global::System.ReadOnlySpan<{keyTypeFqn}> keys) {{");
         for (var c = 0; c < columns.Count; c++) {
@@ -590,6 +622,8 @@ public sealed partial class SqlRecordMapperGenerator {
         }
 
         builder.AppendLine($"{indent}}}");
+        if (columns.Count == 1 && valueTypeFqn is not null) EmitKeyValuesBinder(builder, keyTypeFqn, columns[0].Column, valueTypeFqn, provider, indent);
+
         builder.AppendLine();
         builder.AppendLine($"{indent}public override void BindList({Command} command, global::System.ReadOnlySpan<{keyTypeFqn}> keys) {{");
         builder.AppendLine($"{indent}    for (var i = 0; i < keys.Length; i++) {{");

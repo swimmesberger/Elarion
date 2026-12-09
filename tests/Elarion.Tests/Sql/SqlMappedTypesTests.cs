@@ -144,6 +144,20 @@ public abstract class SqlMappedTypesTests {
     }
 
     [Fact]
+    public async Task ManyByKeys_AKeyWithAConverter_ConvertsTheValuesTheKeysHold() {
+        // ADR-0179: the values of a converted key are converted into one array of provider values.
+        SkipUnlessAvailable();
+        var full = await StoreAsync(FullOrder());
+        var sparse = await StoreAsync(SparseOrder());
+        List<TypedOrderId> ids = [full.Id, sparse.Id, TypedOrderId.New()];
+        await using var session = NewSession();
+
+        (await session.FindManyAsync(TypedOrder.ByKeys(ids), Ct)).Should().HaveCount(2);
+        (await session.DeleteManyAsync(TypedOrder.ByKeys(ids), Ct)).Should().Be(2);
+        (await LoadAsync(full.Id)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task UpdateManyRows_EveryMappedTypeAndTheirNullVariants_RoundTrip() {
         // Spec 0040, FR-012 and FR-013: one statement over one array per column on PostgreSQL, a row at a time on SQLite.
         SkipUnlessAvailable();

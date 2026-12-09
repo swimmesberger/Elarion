@@ -33,8 +33,8 @@ public sealed partial class SqlRecordMapperGenerator {
     /// <summary>One property marked <c>[SqlForeignKey]</c>: its parent, the name of its foreign key, and where it is.</summary>
     private sealed record ForeignKeyDeclaration(string PropertyName, string ParentTypeFqn, string Name, LocationInfo Location);
 
-    /// <summary>A column of a resolved foreign key, with the member of the parent's key struct it holds.</summary>
-    private sealed record ForeignKeyColumnModel(ColumnModel Column, string ParentMember);
+    /// <summary>A column of a resolved foreign key, with the member of the parent's key struct it holds and its type.</summary>
+    private sealed record ForeignKeyColumnModel(ColumnModel Column, string ParentMember, string ParentMemberTypeFqn);
 
     /// <summary>A foreign key resolved against its parent: what its emission needs.</summary>
     private sealed record ForeignKeyModel(
@@ -173,7 +173,7 @@ public sealed partial class SqlRecordMapperGenerator {
                 first.Name, parent.TypeFqn, parentKeyType,
                 child.Accessibility == "public" && parent.Accessibility == "public",
                 array, listPrefix, listSuffix,
-                columns.Select((column, i) => new ForeignKeyColumnModel(column, parentKey[i].PropertyName))
+                columns.Select((column, i) => new ForeignKeyColumnModel(column, parentKey[i].PropertyName, parentKey[i].PropertyTypeFqn))
                     .ToImmutableArray().ToEquatableArray()));
         }
 
@@ -265,7 +265,8 @@ public sealed partial class SqlRecordMapperGenerator {
             builder.AppendLine("                return true;");
             builder.AppendLine("            }");
             EmitKeysBinders(builder, key.ParentKeyTypeFqn,
-                [.. key.Columns.Select(static column => (column.Column, column.ParentMember))], output.Provider, "            ");
+                [.. key.Columns.Select(static column => (column.Column, column.ParentMember))], output.Provider, "            ",
+                key.Columns.Count == 1 ? key.Columns[0].ParentMemberTypeFqn : null);
             builder.AppendLine("        }");
         }
 

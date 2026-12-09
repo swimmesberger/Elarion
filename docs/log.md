@@ -2,7 +2,7 @@
 
 ## 2026-12-09
 
-* **Creation**: [ADR-0179](decisions/0179-many-rows-are-inserted-in-one-statement-per-chunk.md), InsertManyAsync as one unnest statement per chunk on PostgreSQL, a batch for array columns and DO UPDATE suffixes; the SQL mapping and data-rate shaping pages, the glossary (Copy-in) and SC-002 of spec 0040 follow
+* **Creation**: [ADR-0179](decisions/0179-many-rows-are-inserted-in-one-statement-per-chunk.md), InsertManyAsync as one unnest statement per chunk on PostgreSQL, a batch for array columns and DO UPDATE suffixes, and keys of ByKeys that hold their values; the SQL mapping and data-rate shaping pages, the glossary (Copy-in) and SC-002 of spec 0040 follow
 
 ## 2026-12-08
 

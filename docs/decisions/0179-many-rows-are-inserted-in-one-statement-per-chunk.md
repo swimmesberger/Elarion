@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0179: Many rows are inserted in one statement per chunk"
-description: "InsertManyAsync sends one INSERT … SELECT * FROM unnest(…) per chunk of 5,000 rows on PostgreSQL for a record without an array column, a DbBatch of single-row inserts per chunk of 1,000 where the provider has one, and one reused command per row elsewhere; a suffix other than DO NOTHING takes the batch; several chunks share a transaction of their own."
+description: "InsertManyAsync sends one INSERT … SELECT * FROM unnest(…) per chunk of 5,000 rows on PostgreSQL for a record without an array column, a DbBatch of single-row inserts per chunk of 1,000 where the provider has one, and one reused command per row elsewhere; a suffix other than DO NOTHING takes the batch; several chunks share a transaction of their own. The keys ByKeys makes hold the values they were given, so a set-based statement binds an array or a list of them as its array parameter without a copy."
 status: stable
 ---
 # ADR-0179: Many rows are inserted in one statement per chunk
@@ -16,7 +16,10 @@ status: stable
 ## Context
 
 The benchmark of idiomatic Elarion.Sql against idiomatic EF Core on PostgreSQL found two gaps. `InsertManyAsync` sent
-one command per row: 1,000 rows took twice as long as EF Core's `SaveChanges`, which batches.
+one command per row: 1,000 rows took twice as long as EF Core's `SaveChanges`, which batches. The set-based delete and
+update by keys allocated 1.3 to 1.8 times what EF Core's `ExecuteDelete` and `ExecuteUpdate` allocate for 1,000 keys,
+because `ByKeys` built an array of key structs, and the statement then copied it into an array of values for the
+parameter.
 
 ## Decision
 
@@ -39,6 +42,11 @@ one command per row: 1,000 rows took twice as long as EF Core's `SaveChanges`, w
    transaction of its own: it is one statement, or one batch, which the server applies atomically. The row count, the
    suffix, the converters, enums, JSON and `[SqlEmbedded]` columns behave as before. An array, or a `List<T>`, is
    sliced without a copy; any other sequence is read one chunk at a time into a pooled buffer.
+5. **The keys of `ByKeys` hold their values.** `ByKeys(values)` answers a `SqlKeys<TKey>`, a read-only list of keys. It
+   holds an array or a `List<T>` of values as it is, and copies any other sequence into an array once. For a one-column
+   key, the generated statement binds the values as its array parameter. They are bound without a copy when the column
+   has no converter; a converted key fills one array of provider values. A key without values (a composite key, or keys
+   from `ToList` of key structs) binds as before.
 
 `CopyInAsync` stays the fastest way to load many rows on PostgreSQL. It does not take a suffix, and it does not run in
 a batch, so `InsertManyAsync` stays the call that does.
@@ -50,6 +58,8 @@ a batch, so `InsertManyAsync` stays the call that does.
   row. EF Core took 2.7 s and copy-in 595 ms. All were measured on a native PostgreSQL 18 on the same machine
   (`SqlVersusEfCoreBatchInsertBenchmarks`). The unnest form allocates 140 KB for 1,000 rows; the batch allocates
   3.3 MB, one parameter object per value.
+- `ByKeys` answers `SqlKeys<TKey>` instead of `TKey[]`: code that read `.Length` reads `.Count`, and code that needed
+  an array calls `ToArray()`. A list given to `ByKeys` is read when the statement runs, not when the keys are made.
 - The insert depends on the record being generated under Npgsql for the array form, as the update of ADR-0175 does.
 
 ## Rejected alternatives
@@ -60,5 +70,7 @@ a batch, so `InsertManyAsync` stays the call that does.
   The array form is one text.
 - **Copy-in inside `InsertManyAsync`**: copy-in takes no `ON CONFLICT` suffix, and one row that exists fails the whole
   copy. The two calls stay separate, and the documentation sends bulk loads to copy-in.
+- **Keeping the array return of `ByKeys` and caching the value array beside it**: the values would be copied out of
+  the keys for every statement, or cached on a type that is an array. A list type of its own carries them.
 - **Chunks of the same size for both forms**: a batch of 5,000 single-row inserts holds 5,000 commands and their
   parameters in memory at once. The array form holds one array per column.

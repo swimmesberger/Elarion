@@ -25,10 +25,11 @@ public static class SqlManyStatements {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(statement);
-        var set = keys as TKey[] ?? [.. keys];
-        if (set.Length == 0) return 0;
+        var set = SqlKeys<TKey>.From(keys);
+        if (set.Count == 0) return 0;
 
-        return await ExecuteCoreAsync(session, set, statement, "", null, cancellationToken).ConfigureAwait(false);
+        return await ExecuteCoreAsync<object?, TKey>(session, set, statement, "", null, null, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -52,11 +53,14 @@ public static class SqlManyStatements {
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(where);
         var head = SqlKeyStatements.ComposeAssignments<T, TKey>(assignments, prefix, increment);
-        var set = keys as TKey[] ?? [.. keys];
-        if (set.Length == 0) return 0;
+        var set = SqlKeys<TKey>.From(keys);
+        if (set.Count == 0) return 0;
 
-        return await ExecuteCoreAsync(session, set, where, head,
-            command => SqlKeyStatements.BindAssignments<T, TKey>(command, assignments), cancellationToken).ConfigureAwait(false);
+        // A static binder and its state, so that the call allocates no closure.
+        return await ExecuteCoreAsync(session, set, where, head, assignments,
+                static (command, assignments) => SqlKeyStatements.BindAssignments<T, TKey>(command, assignments),
+                cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -181,7 +185,7 @@ public static class SqlManyStatements {
         var staleKeys = new TKey[stale.Count];
         for (var i = 0; i < stale.Count; i++) staleKeys[i] = T.KeyOf(rows[stale[i]]);
         var existing = new HashSet<TKey>();
-        foreach (var row in await SqlKeyStatements.FindManyCoreAsync<T, TKey>(session, staleKeys, keys, null, cancellationToken)
+        foreach (var row in await SqlKeyStatements.FindManyCoreAsync<T, TKey>(session, SqlKeys<TKey>.From(staleKeys), keys, null, cancellationToken)
                      .ConfigureAwait(false))
             existing.Add(T.KeyOf(row));
 
@@ -209,21 +213,21 @@ public static class SqlManyStatements {
         return set;
     }
 
-    private static async ValueTask<int> ExecuteCoreAsync<TKey>(
-        ISqlStatementSession session, TKey[] keys, SqlKeysStatement<TKey> statement, string head,
-        Action<DbCommand>? bind, CancellationToken cancellationToken)
+    private static async ValueTask<int> ExecuteCoreAsync<TState, TKey>(
+        ISqlStatementSession session, SqlKeys<TKey> keys, SqlKeysStatement<TKey> statement, string head,
+        TState state, Action<DbCommand, TState>? bind, CancellationToken cancellationToken)
         where TKey : struct {
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
             // As the rows by keys (ADR-0157): one array per key column on PostgreSQL, an expanded list elsewhere.
             var arrays = SqlProviderDetection.IsNpgsql(connection);
-            var commandText = head + (arrays ? statement.ArrayCommandText : statement.ListCommandText(keys.Length));
+            var commandText = head + (arrays ? statement.ArrayCommandText : statement.ListCommandText(keys.Count));
             var command = SqlKeyStatements.CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
-                bind?.Invoke(command);
+                bind?.Invoke(command, state);
                 if (arrays) statement.BindArrays(command, keys);
-                else statement.BindList(command, keys);
+                else statement.BindList(command, keys.AsSpan());
                 return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
