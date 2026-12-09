@@ -1446,6 +1446,9 @@ load**: they are the same on an idle machine.
 | | EF Core `FindAsync` (tracked) | 74.0 ± 1.7 μs | 72.8 μs | 13,508 | 1.06 | 12.01 KB | 1.21 |
 | | EF Core compiled query | 68.0 ± 3.9 μs | 62.9 μs | 14,698 | 0.97 | 4.34 KB | 0.44 |
 | | Elarion `FindAsync(Order.ByKey(id))` | 127.7 ± 30.9 μs | 80.5 μs | 7,832 | 1.83 | 3.03 KB | 0.30 |
+| One row by key, run again at load 12.9 → 9.7 | EF Core `AsNoTracking().FirstOrDefaultAsync` | 69.7 ± 1.4 μs | 69.8 μs | 14,340 | 1.00 | 9.57 KB | 1.00 |
+| | EF Core compiled query | 62.7 ± 1.2 μs | 62.8 μs | 15,951 | 0.90 | 4.35 KB | 0.45 |
+| | Elarion `FindAsync(Order.ByKey(id))` | 55.1 ± 1.1 μs | 54.9 μs | 18,151 | 0.79 | 3.06 KB | 0.32 |
 | Join of three tables, 100 rows | EF Core LINQ `Select` over navigations | 1,432 ± 471 μs | 537 μs | 698 | 1.00 | 51.93 KB | 1.00 |
 | | EF Core compiled query | 2,517 ± 246 μs | 2,375 μs | 397 | 4.79 | 40.43 KB | 0.78 |
 | | Elarion row record from a statement | 242.6 ± 20.7 μs | 225.0 μs | 4,122 | 0.46 | 22.35 KB | 0.43 |
@@ -1509,9 +1512,10 @@ Core's documented change, load tracked, change, save, which sends one `UPDATE` p
   exception against an exception and a second query) and the change of each of 1,000 rows (one statement against
   batched updates). Reading many rows, where the mapping runs once per row, it is ahead by 9 % at 1,000 rows and 16 %
   at 100,000.
-- **Where EF Core is close or ahead.** By key, EF Core's no-tracking query and its compiled query were as fast as
-  `FindAsync` or faster: the Elarion median is 11 μs above EF Core's, and its mean is outlier-heavy, so this run does not
-  separate them. The single insert and the declared unique error are even by median. EF Core's compiled query is the
+- **Where EF Core is close or ahead.** By key, the first run put the Elarion median 11 μs above EF Core's, with an
+  outlier-heavy mean, while the load rose to 42. Run again at a load of about 10, `FindAsync` was the fastest of the
+  three by median (54.9 μs against 62.8 μs for the compiled query), and a profile of the call spends almost all of it
+  in Npgsql: the first run's gap was the load, not the tier. The single insert and the declared unique error are even by median. EF Core's compiled query is the
   fastest keyset page by median; the Elarion page, which also decodes the request's cursor and encodes the page's,
   is at parity with the plain LINQ page. The join group was measured while the load rose to its peak (42), and EF
   Core's two columns show it (the compiled query should not be slower than the uncompiled one): read its ratios as
