@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-09
+
+* **Creation**: [ADR-0179](decisions/0179-many-rows-are-inserted-in-one-statement-per-chunk.md), InsertManyAsync as one unnest statement per chunk on PostgreSQL, a batch for array columns and DO UPDATE suffixes; the SQL mapping and data-rate shaping pages, the glossary (Copy-in) and SC-002 of spec 0040 follow
+
 ## 2026-12-08
 
 * **Creation**: [PostgreSQL's parser and analyzer in process](research/2026-12-08-postgresql-parser-and-analyzer-in-process.md) — libpg_query is the raw parser without analysis, tools without a database rebuild a catalog and keep gaps, and a real PostgreSQL runs without a container; checking described statements earlier is parked, with a pointer from [The SQL tier as the main path](sql-tier.md)

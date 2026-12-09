@@ -256,6 +256,107 @@ public abstract class SqlWritesTests {
         (await CopiesNamedAsync("dup-")).Should().Be(0);
     }
 
+    // ---- Insert many rows (ADR-0179) ----------------------------------------------------------------------
+
+    public static TheoryData<int, string> ChunkBoundaries => new() {
+        { 1, "array" },
+        { SqlWriteExtensions.ArrayChunkRows, "array" },
+        { SqlWriteExtensions.ArrayChunkRows + 1, "list" },
+        { SqlWriteExtensions.BatchChunkRows + 1, "sequence" },
+        { 2 * SqlWriteExtensions.ArrayChunkRows + 1, "sequence" }
+    };
+
+    [Theory]
+    [MemberData(nameof(ChunkBoundaries))]
+    public async Task InsertMany_EveryRowAcrossChunks_IsWritten_AndAGeneratedColumnIsLeftToTheDatabase(int count, string source) {
+        SkipUnlessAvailable();
+        var prefix = $"many-{source}-{count}-";
+        var copies = NewCopies(prefix, count);
+        IEnumerable<WriteCopy> rows = source switch {
+            "array" => copies,
+            "list" => copies.ToList(),
+            _ => copies.Select(static row => row)
+        };
+        await using var session = NewSession();
+
+        var written = await session.InsertManyAsync(rows, cancellationToken: Ct);
+
+        written.Should().Be(count);
+        (await CopiesNamedAsync(prefix)).Should().Be(count);
+    }
+
+    [Fact]
+    public async Task InsertMany_NoRow_SendsNothing_AndAnswersZero() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+
+        (await session.InsertManyAsync(Array.Empty<WriteCopy>(), cancellationToken: Ct)).Should().Be(0);
+        (await session.InsertManyAsync(Enumerable.Empty<WriteCopy>(), " ON CONFLICT DO NOTHING", Ct)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task InsertMany_ARowViolatingAConstraintInTheLastChunk_WritesNoRow() {
+        SkipUnlessAvailable();
+        var rows = NewCopies("many-dup-", SqlWriteExtensions.ArrayChunkRows + 10);
+        await using var session = NewSession();
+
+        var insert = async () => await session.InsertManyAsync(rows.Select(static row => row).Append(rows[0]), cancellationToken: Ct);
+
+        await insert.Should().ThrowAsync<DbException>();
+        (await CopiesNamedAsync("many-dup-")).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task InsertMany_InsideAUnitOfWork_JoinsItsTransaction() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        IUnitOfWork unitOfWork = session;
+        await using (await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            (await session.InsertManyAsync(NewCopies("many-rolled-", 3), cancellationToken: Ct)).Should().Be(3);
+            (await CountInSessionAsync(session, "many-rolled-%")).Should().Be(3);
+            // Disposed without a commit: the insert is rolled back with the rest of the unit of work.
+        }
+
+        (await CopiesNamedAsync("many-rolled-")).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task InsertMany_OnConflictDoNothing_SkipsAStoredKeyAndAKeyGivenTwice() {
+        SkipUnlessAvailable();
+        var stored = NewCopies("many-skip-", 1)[0];
+        var fresh = NewCopies("many-skip-", 2);
+        await using var session = NewSession();
+        await session.InsertAsync(stored, Ct);
+
+        var written = await session.InsertManyAsync(
+            [stored with { Name = "many-skip-again" }, fresh[0], fresh[1], fresh[1] with { Name = "many-skip-twice" }],
+            " ON CONFLICT DO NOTHING", Ct);
+
+        written.Should().Be(2);
+        (await CopiesNamedAsync("many-skip-")).Should().Be(3);
+        (await session.FindAsync(WriteCopy.ByKey(fresh[1].Id), Ct))!.Name.Should().Be(fresh[1].Name);
+    }
+
+    [Fact]
+    public async Task InsertMany_OnConflictDoUpdate_AppliesToEachRowInTurn() {
+        // A DO UPDATE suffix keeps one insert per row: the second row with a key updates the row the first inserted,
+        // where one statement over every row would fail on a row it affects twice.
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+
+        var written = await session.InsertManyAsync(
+            [
+                new WriteSetting { Name = "many-upsert-a", Value = "1" },
+                new WriteSetting { Name = "many-upsert-b", Value = "1" },
+                new WriteSetting { Name = "many-upsert-a", Value = "2" }
+            ],
+            " ON CONFLICT (name) DO UPDATE SET value = excluded.value", Ct);
+
+        written.Should().Be(3);
+        (await session.FindAsync(WriteSetting.ByKey("many-upsert-a"), Ct))!.Value.Should().Be("2");
+        (await session.FindAsync(WriteSetting.ByKey("many-upsert-b"), Ct))!.Value.Should().Be("1");
+    }
+
     private static async Task<long> CountInSessionAsync(SqlSession session, string pattern) {
         return await session.ExecuteScalarAsync<long>(
             $"SELECT count(*) FROM {WriteCopy.Table} WHERE name LIKE {pattern}", Ct);

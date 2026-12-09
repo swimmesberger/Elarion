@@ -245,6 +245,47 @@ public sealed class SqlWritesGeneratorTests {
             .NotContain(text => text.Contains("CopyIn", StringComparison.Ordinal));
     }
 
+    // ---- Insert many rows over arrays (ADR-0179) -----------------------------------------------------------
+
+    [Fact]
+    public void InsertMany_UnnestsOneArrayPerColumnThatIsNotGenerated() {
+        var result = Generate(Record(Copy), CopySnapshot);
+
+        result.Diagnostics.Should().BeEmpty();
+        var mapper = Generated(result, "Sample_Domain_CopyRow.SqlMapper.g.cs");
+        mapper.Should()
+            .Contain("InsertManyRows = \"INSERT INTO copies (id, quantity, discount_amount, discount_currency, note) "
+                     + "SELECT * FROM unnest(@id, @quantity, @discount_amount, @discount_currency, @note)\"")
+            .And.Contain("public InsertManyWriter() : base(InsertManyRows, Insert)")
+            .And.Contain("NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Jsonb");
+        mapper.Substring(mapper.IndexOf("BindInsertArrays(", StringComparison.Ordinal)).Should().NotContain("row.Created");
+        Generated(result, "Sample_Domain_CopyRow.SqlRecord.g.cs").Should()
+            .Contain("ISqlRecord<CopyRow>.InsertMany => global::Sample.Domain.CopyRowSqlMapper.InsertMany;");
+    }
+
+    [Fact]
+    public void InsertMany_AnArrayColumnOrThePortableProvider_WritesNoInsertOverArrays() {
+        const string withArray =
+            """
+            [SqlRecord("copies")]
+            public sealed partial record CopyRow {
+                [SqlKey] public required Guid Id { get; init; }
+                public string[] Tags { get; init; } = [];
+            }
+            """;
+        var arrays = Generate(Record(withArray));
+        var portable = Driver(CopySnapshot)
+            .RunGenerators(CreateCompilation(Record(Copy), null,
+                "[assembly: Elarion.Sql.UseElarionSql(Provider = Elarion.Sql.SqlProvider.Portable)]"),
+                TestContext.Current.CancellationToken)
+            .GetRunResult();
+
+        arrays.GeneratedTrees.Select(tree => tree.GetText().ToString()).Should()
+            .NotContain(text => text.Contains("InsertMany", StringComparison.Ordinal));
+        portable.GeneratedTrees.Select(tree => tree.GetText().ToString()).Should()
+            .NotContain(text => text.Contains("InsertMany", StringComparison.Ordinal));
+    }
+
     private static string Record(string body) {
         return $$"""
                  #nullable enable

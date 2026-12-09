@@ -213,6 +213,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         EmitCopyMembers(builder, model, provider);
 
+        EmitInsertManyMembers(builder, model, provider);
+
         builder.AppendLine("}");
 
         if (model.HasKey) EmitKeyType(builder, model);
@@ -251,7 +253,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
                                  static void global::Elarion.Sql.ISqlRecord<{{model.TypeName}}>.BindInsertParameters(global::System.Data.Common.DbCommand command, {{model.TypeName}} row) =>
                                      {{mapperRef}}.Instance.BindInsertParameters(command, row);
-                             {{(provider == SqlProviderKind.Npgsql && model.Columns.Any(static column => !column.IsGenerated) ? $"\n    static global::Elarion.Sql.SqlCopyIn<{model.TypeName}>? global::Elarion.Sql.ISqlRecord<{model.TypeName}>.CopyIn => {mapperRef}.Copy;\n" : "")}}
+                             {{(provider == SqlProviderKind.Npgsql && model.Columns.Any(static column => !column.IsGenerated) ? $"\n    static global::Elarion.Sql.SqlCopyIn<{model.TypeName}>? global::Elarion.Sql.ISqlRecord<{model.TypeName}>.CopyIn => {mapperRef}.Copy;\n" : "")}}{{(HasInsertArrays(model, provider) ? $"\n    static global::Elarion.Sql.SqlManyRows<{model.TypeName}>? global::Elarion.Sql.ISqlRecord<{model.TypeName}>.InsertMany => {mapperRef}.InsertMany;\n" : "")}}
 
                                  /// <summary>The table name as a trusted SQL fragment, for composing hand-written SQL.</summary>
                                  public static global::Elarion.Sql.SqlStatement Table { get; } =

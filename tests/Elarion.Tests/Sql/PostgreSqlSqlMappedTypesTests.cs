@@ -178,6 +178,27 @@ public sealed class PostgreSqlSqlMappedTypesTests(PostgreSqlSqlMappedTypesFixtur
     }
 
     [Fact]
+    public async Task InsertMany_ARecordWithArrayColumns_SendsABatchOfInserts_AndRoundTrips() {
+        // ADR-0179: unnest would take the arrays apart, so the record has no insert over arrays and sends a batch.
+        SkipUnlessAvailable();
+        GetInsertMany<TypedPostgresRow>().Should().BeNull();
+        var full = FullRow();
+        var sparse = new TypedPostgresRow { Id = TypedOrderId.New(), Tags = [], Seats = NpgsqlRange<int>.Empty };
+        await using var session = NewSession();
+
+        (await session.InsertManyAsync([full, sparse], cancellationToken: Ct)).Should().Be(2);
+
+        (await session.FindAsync(TypedPostgresRow.ByKey(full.Id), Ct)).Should().BeEquivalentTo(full with {
+            Instants = [new DateTimeOffset(2026, 7, 1, 8, 0, 0, TimeSpan.Zero)]
+        });
+        (await session.FindAsync(TypedPostgresRow.ByKey(sparse.Id), Ct)).Should().BeEquivalentTo(sparse);
+    }
+
+    private static SqlManyRows<T>? GetInsertMany<T>() where T : ISqlRecord<T> {
+        return T.InsertMany;
+    }
+
+    [Fact]
     public async Task OverwriteMany_ARecordWithArrayColumns_WritesRowByRow() {
         // Spec 0040, FR-013: unnest would take the arrays apart, so the overwrite sends one update per row.
         SkipUnlessAvailable();

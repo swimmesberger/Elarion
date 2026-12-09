@@ -124,6 +124,52 @@ public sealed partial class SqlRecordMapperGenerator {
         builder.AppendLine("    }");
     }
 
+    /// <summary>
+    /// Whether the record inserts many rows as one statement over arrays on PostgreSQL (ADR-0179): under the Npgsql
+    /// provider, with a column to write and no array column among them, which <c>unnest</c> would take apart.
+    /// </summary>
+    private static bool HasInsertArrays(SqlRecordModel model, SqlProviderKind provider) {
+        return provider == SqlProviderKind.Npgsql
+               && model.Columns.Any(static column => !column.IsGenerated)
+               && model.Columns.All(static column => column.IsGenerated || column.Kind != ColumnKind.Array);
+    }
+
+    /// <summary>The insert of many rows on PostgreSQL: one array per column that is not [SqlGenerated], unnested in order.</summary>
+    private static string InsertManySql(SqlRecordModel model) {
+        var written = model.Columns.Where(static column => !column.IsGenerated).ToList();
+        return $"INSERT INTO {model.TableName} ({string.Join(", ", written.Select(static column => column.ColumnName))}) "
+               + $"SELECT * FROM unnest({string.Join(", ", written.Select(static column => "@" + column.ColumnName))})";
+    }
+
+    /// <summary>The mapper's insert of many rows over arrays, for <c>InsertManyAsync</c> on PostgreSQL (ADR-0179).</summary>
+    private static void EmitInsertManyMembers(StringBuilder builder, SqlRecordModel model, SqlProviderKind provider) {
+        if (!HasInsertArrays(model, provider)) return;
+
+        var type = model.TypeFqn;
+        builder.AppendLine($$"""
+
+                                 /// <summary>The insert of many rows on PostgreSQL: one statement over one array per column that is not [SqlGenerated] (ADR-0179).</summary>
+                                 public const string InsertManyRows = {{SourceLiterals.String(InsertManySql(model))}};
+
+                                 /// <summary>The writer of many new rows, for <c>InsertManyAsync</c>.</summary>
+                                 public static global::Elarion.Sql.SqlManyRows<{{type}}> InsertMany { get; } = new InsertManyWriter();
+
+                                 private sealed class InsertManyWriter : global::Elarion.Sql.SqlManyRows<{{type}}> {
+                                     public InsertManyWriter() : base(InsertManyRows, Insert) {
+                                     }
+
+                                     public override void BindArrays(global::System.Data.Common.DbCommand command, global::System.ReadOnlySpan<{{type}}> rows) =>
+                                         Instance.BindInsertArrays(command, rows);
+                                 }
+
+                                 /// <summary>Adds one array parameter per column of <see cref="InsertManyRows"/>, holding every row's value.</summary>
+                                 public void BindInsertArrays(global::System.Data.Common.DbCommand command, global::System.ReadOnlySpan<{{type}}> rows) {
+                             """);
+        var written = model.Columns.Where(static column => !column.IsGenerated).ToList();
+        for (var c = 0; c < written.Count; c++) EmitManyArray(builder, written[c], c, provider);
+        builder.AppendLine("    }");
+    }
+
     /// <summary>One array parameter of the write of many rows: every row's provider value of the column, NULL as null.</summary>
     private static void EmitManyArray(StringBuilder builder, ColumnModel column, int c, SqlProviderKind provider) {
         const string indent = "        ";

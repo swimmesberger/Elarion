@@ -128,6 +128,22 @@ public abstract class SqlMappedTypesTests {
     }
 
     [Fact]
+    public async Task InsertMany_EveryMappedTypeAndTheirNullVariants_RoundTrip() {
+        // ADR-0179: one statement over one array per column on PostgreSQL, one insert per row on SQLite.
+        SkipUnlessAvailable();
+        TypedOrder[] orders = [FullOrder(), SparseOrder()];
+        await using (var session = NewSession()) {
+            (await session.InsertManyAsync(orders, cancellationToken: Ct)).Should().Be(2);
+        }
+
+        (await LoadAsync(orders[0].Id)).Should().Be(orders[0]);
+        (await LoadAsync(orders[1].Id)).Should().Be(orders[1]);
+        (await ColumnAsync("status", orders[0].Id)).Should().Be("Shipped");
+        (await ColumnAsync("code", orders[0].Id)).Should().Be("4321");
+        (await ColumnAsync("ship_street", orders[1].Id)).Should().Be(DBNull.Value);
+    }
+
+    [Fact]
     public async Task UpdateManyRows_EveryMappedTypeAndTheirNullVariants_RoundTrip() {
         // Spec 0040, FR-012 and FR-013: one statement over one array per column on PostgreSQL, a row at a time on SQLite.
         SkipUnlessAvailable();

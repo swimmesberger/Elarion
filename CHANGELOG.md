@@ -682,6 +682,15 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **`InsertManyAsync` sends one statement per chunk of rows** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0179). On
+  PostgreSQL, a record generated under the Npgsql provider and without an array column is inserted with
+  `INSERT … SELECT * FROM unnest(…)`, one array parameter per column, 5,000 rows per statement. A record with an array
+  column, a record generated without Npgsql, and a suffix that does not end in `DO NOTHING` send a `DbBatch` of one-row
+  inserts, 1,000 rows per batch. SQLite reuses one command per row. When the rows take more than one chunk and no
+  transaction is open, the insert opens its own, so it stays all or none; a single chunk opens none. 1,000 rows went
+  from 125 ms to 7 ms on a local PostgreSQL, faster than EF Core's `SaveChanges` (48 ms); `CopyInAsync` stays the
+  fastest bulk load. The generated record gains `InsertManyRows`, `InsertMany` and `BindInsertArrays` under Npgsql.
+  See [Insert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#insert-many-rows).
 - **BREAKING: PostgreSQL 16 or later** (`Elarion.Sql.PostgreSql`, ADR-0177). The migrations, `db migrate`,
   `db snapshot` and the other database commands refuse a server older than 16 before they lock or change anything, and
   the message names the version found. The schema snapshot's described statements use `EXPLAIN (GENERIC_PLAN)`, which

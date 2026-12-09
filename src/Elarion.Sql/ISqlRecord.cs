@@ -46,4 +46,11 @@ public interface ISqlRecord<TSelf> where TSelf : ISqlRecord<TSelf> {
     /// record has none, and <c>CopyInAsync</c> then inserts the rows one command each.
     /// </summary>
     static virtual SqlCopyIn<TSelf>? CopyIn => null;
+
+    /// <summary>
+    /// The record's insert of many rows as one statement over one array per column (ADR-0179), generated under the
+    /// Npgsql provider for a record without an array column; <see langword="null"/> when the record has none, and
+    /// <c>InsertManyAsync</c> then sends a batch of inserts, one per row.
+    /// </summary>
+    static virtual SqlManyRows<TSelf>? InsertMany => null;
 }

@@ -140,8 +140,10 @@ typeof(EmailTaken))]`.
 
 - **SC-001**: A handler that inserts a row with a taken e-mail address returns the declared error without a
   `try`/`catch`.
-- **SC-002**: Copying 10 000 rows on PostgreSQL is at least ten times faster than `InsertManyAsync` (measured numbers
-  on the [SQL mapping](../docs/capabilities/sql-mapping.mdx) page).
+- **SC-002**: Copying 10 000 rows on PostgreSQL is at least ten times faster than inserting them one command per row,
+  as `InsertManyAsync` did when this spec was written (measured numbers on the
+  [SQL mapping](../docs/capabilities/sql-mapping.mdx) page). Since ADR-0179, `InsertManyAsync` sends one statement per
+  chunk of rows on PostgreSQL and is within a few tens of percent of the copy; the copy stays the fastest call.
 - **SC-003**: Changing the status of a set of orders is one statement whatever the number of keys.
 - **SC-004**: A projection of a joined query has no property written by hand.
 

@@ -72,7 +72,7 @@ command/transaction/`BindParameters` ceremony:
 
 ```csharp
 Order stored = await db.InsertAsync(order, ct);                    // one row, returned as stored
-await db.InsertManyAsync(orders, " ON CONFLICT DO NOTHING", ct);   // batch, one transaction
+await db.InsertManyAsync(orders, " ON CONFLICT DO NOTHING", ct);   // one statement per 5,000 rows
 await db.CopyInAsync(imported, ct);                                // binary COPY on PostgreSQL
 long open = await db.ExecuteScalarAsync<long>($"SELECT count(*) FROM {Order.Table} WHERE status = {OrderStatus.Open}", ct);
 ```
@@ -443,12 +443,31 @@ decorator.
 | `QueryUnbufferedAsync<T>($"…")` | `IAsyncEnumerable<T>` — unbuffered streaming for large exports |
 | `ExecuteAsync($"…")` / `ExecuteScalarAsync<T>($"…")` | affected rows / first scalar |
 | `InsertAsync(row)` | one full-row insert → the row as stored (`[SqlGenerated]` columns read back with `RETURNING`) |
-| `InsertManyAsync(rows, sqlSuffix?)` | batch insert in one transaction (one command per row on the auto-prepared statement; `sqlSuffix` appends `ON CONFLICT …`) → affected rows |
+| `InsertManyAsync(rows, sqlSuffix?)` | insert of many rows, one statement per chunk on PostgreSQL, all or none (`sqlSuffix` appends `ON CONFLICT …`) → affected rows — [Insert many rows](#insert-many-rows) |
 | `CopyInAsync(rows)` | binary `COPY` on PostgreSQL, one statement in the session's transaction; the batched insert elsewhere → rows written — [Copy many rows](#copy-many-rows) |
 | `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | the key statements of a record with `[SqlKey]` — [Rows by key](#rows-by-key) |
 
-`InsertManyAsync` is a *convenience* batch (Npgsql auto-prepare), not bulk COPY: for hundreds of rows and more, use
-`CopyInAsync`.
+### Insert many rows
+
+`InsertManyAsync(rows, sqlSuffix?)` inserts the rows in as few statements as the database allows
+([ADR-0179](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0179-many-rows-are-inserted-in-one-statement-per-chunk.md)):
+
+- **On PostgreSQL**, for a record generated under the Npgsql provider and without an array column, one
+  `INSERT INTO t (…) SELECT * FROM unnest(@a, @b, …)` per 5,000 rows, with one array parameter per column that is not
+  `[SqlGenerated]`. The text is the same for every count of rows, so the server prepares it once.
+- **As a batch of one-row inserts**, 1,000 per batch, for a record with an array column (`unnest` would take its
+  values apart into rows), a record generated without the Npgsql provider, and a `sqlSuffix` that does not end in
+  `DO NOTHING`. `ON CONFLICT … DO UPDATE` fails when one statement touches a row twice; in a batch, each row is its own
+  statement, and a key given twice is updated in turn. `DO NOTHING` skips a key given twice in one statement, so it
+  keeps the single statement.
+- **On SQLite**, which has no `DbBatch`, one reused command per row inside one transaction.
+
+When the rows take more than one statement or batch, and no transaction is open, the insert runs in a transaction of
+its own, so a failure in the last chunk writes no row. Inside a unit of work it joins the session's transaction. No
+row sends no statement and answers 0.
+
+`CopyInAsync` is still faster from some thousands of rows, and allocates less than half. It takes no `ON CONFLICT` suffix, so
+`InsertManyAsync` is the call when a row may already exist.
 
 `QueryUnbufferedAsync` streams **client-side**: Npgsql reads rows off the socket incrementally, so
 client memory stays bounded (roughly one row at a time) regardless of result size — there is no
@@ -482,21 +501,23 @@ type in the [schema snapshot](#the-schema-snapshot-in-the-build), else the value
 `int4` column, which the drift check accepts, needs the snapshot; without one the copy fails at the first row.
 
 On SQLite, or for a record generated without the Npgsql provider, `CopyInAsync` inserts the rows as `InsertManyAsync`
-does, one command per row in one transaction, so a handler writes the same call on both databases. A copy has no
+does, so a handler writes the same call on both databases. A copy has no
 conflict handling: a row that violates a constraint fails the whole copy, and a unique violation is never a declared
 error here. A command listener does not see the copy, which is not a `DbCommand`.
 
 The benchmark (`tests/Elarion.Benchmarks`, `--filter "*SqlCopyIn*"`) loads rows of six columns into an empty table,
 against `InsertManyAsync` and a hand-written `NpgsqlBinaryImporter` loop. Medians of ten loads (Apple M4 Pro, .NET 11,
-PostgreSQL 18 on the same machine; 2026-12):
+PostgreSQL 18 on the same machine, load 9.7 → 14.5; 2026-12-09):
 
 | Rows | `InsertManyAsync` | `CopyInAsync` | Hand-written importer | Allocated (`InsertManyAsync` → `CopyInAsync`) |
 | --- | --- | --- | --- | --- |
-| 1,000 | 430 ms | 9.3 ms | 12.9 ms | 2,392 KB → 51 KB |
-| 10,000 | 1,559 ms | 10.2 ms | 11.3 ms | 23,908 KB → 473 KB |
+| 1,000 | 2.6 ms | 3.5 ms | 3.4 ms | 118 KB → 51 KB |
+| 10,000 | 15.3 ms | 9.7 ms | 9.6 ms | 1,141 KB → 473 KB |
 
-The copy is at parity with the hand-written importer, and the batched insert pays a round trip and a commit wait
-per row. A run in a container runtime measured the same order (10,000 rows: 2.7 s against 62 ms for the importer).
+The copy is at parity with the hand-written importer. `InsertManyAsync` sends one `unnest` statement per 5,000 rows
+([Insert many rows](#insert-many-rows)): at 1,000 rows it is as fast as the copy within the noise of a loaded machine,
+at 10,000 the copy is 1.6 times faster, and the copy always allocates less than half. Before ADR-0179,
+`InsertManyAsync` sent one command per row: 430 ms for 1,000 rows and 1,559 ms for 10,000.
 
 ## Rows by key
 
@@ -1306,7 +1327,7 @@ commit one by one. A scope's `ISqlSession` belongs to one database for the whole
 data source after the first statement is refused.
 
 **A write cannot silently escape its transaction.** Every write on this surface enlists the session's
-transaction automatically (`InsertManyAsync` without one opens its own — a batch is atomic on its own), and
+transaction automatically (`InsertManyAsync` of more than one chunk without one opens its own, so its chunks are all or none), and
 there is no raw-connection twin of these methods to reach for by accident: the only way to run against your
 own connection is `AsSqlSession(transaction?)`, which makes the transaction decision explicit at wrap time.
 What used to be a documented footgun — a record-level write on a raw connection running outside the
@@ -1447,19 +1468,20 @@ load**: they are the same on an idle machine.
 | Insert of a taken e-mail address, answer an error | EF Core catch `DbUpdateException` (23505) | 120.2 ± 5.6 μs | 118.2 μs | 8,320 | 1.00 | 33.55 KB | 1.00 |
 | | Elarion `InsertAsync` with [`[SqlUnique]`](#unique-constraints-as-declared-errors) | 139.2 ± 23.2 μs | 109.7 μs | 7,185 | 1.18 | 14.77 KB | 0.44 |
 
-**Many rows** (load 9.9 → 13.7 for the batch inserts, 14.0 → 17.2 for the writes by key; the batch inserts go into an
-empty table, the writes by key change 1,000 of 10,000 orders, both reset before each measured load):
+**Many rows** (load 5.5 → 7.3 for the batch inserts, 14.0 → 17.2 for the writes by
+key; the batch inserts go into an empty table, the writes by key change 1,000 of 10,000 orders,
+both reset before each measured load):
 
 | Write | Call | Mean ± error | Median | Rows/s | Ratio | Allocated | Alloc ratio |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Insert 1,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 49.4 ± 34.0 ms | 42.6 ms | 20,200 | 1.00 | 13,115 KB | 1.00 |
-| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 10.2 ± 2.2 ms | 10.1 ms | 98,500 | 0.24 | 75.4 KB | 0.006 |
-| | Elarion `InsertManyAsync` | 74.1 ± 44.9 ms | 65.7 ms | 13,500 | 1.77 | 3,011 KB | 0.23 |
-| | Elarion `CopyInAsync` | 8.5 ± 3.1 ms | 7.7 ms | 117,100 | 0.20 | 51.8 KB | 0.004 |
-| Insert 100,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 3,011 ± 177 ms | 3,048 ms | 33,200 | 1.00 | 1,306,747 KB | 1.00 |
-| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 663 ± 205 ms | 603 ms | 150,900 | 0.22 | 7,064 KB | 0.005 |
-| | Elarion `InsertManyAsync` | 6,753 ± 846 ms | 6,542 ms | 14,800 | 2.25 | 300,701 KB | 0.23 |
-| | Elarion `CopyInAsync` | 752 ± 119 ms | 747 ms | 132,900 | 0.25 | 4,729 KB | 0.004 |
+| Insert 1,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 48.6 ± 30.0 ms | 47.8 ms | 20,600 | 1.00 | 13,115 KB | 1.00 |
+| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 9.7 ± 1.7 ms | 9.9 ms | 102,700 | 0.24 | 75.4 KB | 0.006 |
+| | Elarion `InsertManyAsync` | 8.7 ± 3.8 ms | 7.1 ms | 114,600 | 0.21 | 139.8 KB | 0.011 |
+| | Elarion `CopyInAsync` | 7.6 ± 2.9 ms | 6.9 ms | 130,900 | 0.18 | 51.8 KB | 0.004 |
+| Insert 100,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 2,824 ± 347 ms | 2,727 ms | 35,400 | 1.00 | 1,306,739 KB | 1.00 |
+| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 621 ± 59 ms | 621 ms | 161,100 | 0.22 | 7,057 KB | 0.005 |
+| | Elarion `InsertManyAsync` | 706 ± 82 ms | 692 ms | 141,700 | 0.25 | 13,377 KB | 0.010 |
+| | Elarion `CopyInAsync` | 611 ± 74 ms | 595 ms | 163,500 | 0.22 | 4,733 KB | 0.004 |
 | Same change to 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteUpdateAsync` | 5.02 ± 0.76 ms | 4.76 ms | 199,400 | 1.00 | 15.78 KB | 1.00 |
 | | Elarion `UpdateManyAsync(Order.ByKeys(ids), Order.Set.Status(…))` | 5.70 ± 2.58 ms | 4.62 ms | 175,400 | 1.17 | 20.26 KB | 1.28 |
 | A change of its own to each of 1,000 rows, versions compared | EF Core load tracked, change, `SaveChangesAsync` | 28.1 ± 6.1 ms | 24.9 ms | 35,600 | 1.00 | 9,158 KB | 1.00 |
@@ -1478,7 +1500,8 @@ Core's documented change, load tracked, change, save, which sends one `UPDATE` p
   half of what EF Core allocates for a read, a tenth to a half for a single write, and a tenth for the change of 1,000
   loaded rows. The exceptions are the set-based update and delete by key, where Elarion allocates more (1.28× and
   1.76×, about 5 and 8 KB): the key array that `Order.ByKeys(ids)` builds on every call, against EF Core binding the
-  list it is given.
+  list it is given. `InsertManyAsync` allocates twice what the EF tier's binary COPY does, and a hundredth of
+  `SaveChangesAsync`.
 - **Time** is close where both sides send the same statement for a few rows, as for the set-based update and delete
   and the single update: the database's work dominates, and the tier adds tens of microseconds at most. Elarion is
   ahead where it sends fewer statements or round trips: the insert of an existing key (one statement without an
@@ -1492,11 +1515,11 @@ Core's documented change, load tracked, change, save, which sends one `UPDATE` p
   is at parity with the plain LINQ page. The join group was measured while the load rose to its peak (42), and EF
   Core's two columns show it (the compiled query should not be slower than the uncompiled one): read its ratios as
   unsettled, not as a fivefold gap.
-- **`InsertManyAsync` makes one round trip per row**, in one transaction: it is slower than EF Core's batched
-  `SaveChangesAsync` (1.8× at 1,000 rows, 2.3× at 100,000). For more than a handful of rows use
-  [`CopyInAsync`](#copy-many-rows), which is four to five times faster than `SaveChangesAsync` and allocates a fraction
-  of a percent of it. At 100,000 rows the EF tier's `ExecuteInsertAsync` was faster than `CopyInAsync` by median (603
-  against 747 ms); both are binary COPY, and at 1,000 rows `CopyInAsync` was ahead.
+- **`InsertManyAsync` sends one statement per 5,000 rows** ([Insert many rows](#insert-many-rows)): it is four to
+  seven times faster than EF Core's batched `SaveChangesAsync` (0.21× at 1,000 rows, 0.25× at 100,000), and within
+  20 % of binary COPY. Before ADR-0179 it sent one command per row and was 1.8× to 2.3× slower than `SaveChangesAsync`.
+  For a bulk load, [`CopyInAsync`](#copy-many-rows) is still the fastest call and allocates a third of it; the EF tier's
+  `ExecuteInsertAsync` and `CopyInAsync` are both binary COPY and at parity.
 
 An earlier run against PostgreSQL 17 in a container runtime, where a round trip costs about 200 μs, found the same
 allocations, the find by key and the join at parity in time (0.98× and 1.00×), and the keyset page at 1.56× with a
