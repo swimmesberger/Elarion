@@ -25,7 +25,7 @@ namespace Elarion.Sql;
 public sealed class SqlColumn<TRecord> : ISqlColumnText {
     /// <summary>Creates the token of the column <paramref name="name"/> of the table <paramref name="table"/>.</summary>
     /// <param name="table">The record's table, as its statements name it.</param>
-    /// <param name="name">The column, as the record maps it.</param>
+    /// <param name="name">The column, as the record's statements name it: quoted where its name needs it (ADR-0185).</param>
     public SqlColumn(string table, string name) {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -43,7 +43,7 @@ public sealed class SqlColumn<TRecord> : ISqlColumnText {
     /// <summary>The record's table, as its statements name it.</summary>
     public string Table { get; }
 
-    /// <summary>The column's name.</summary>
+    /// <summary>The column's name as SQL text: <c>created_at</c>, or <c>"CreatedAt"</c> for a name that needs quotes.</summary>
     public string Name { get; }
 
     /// <summary>

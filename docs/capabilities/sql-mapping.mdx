@@ -89,7 +89,7 @@ Per `[SqlRecord]` type, a sealed `partial` `{Type}SqlMapper` **and** a self-mapp
 | `Read` / `Read(reader, in Ordinals)` | mapper | One row → `T`. Ordinals resolve **by name once per result set**, then typed `GetFieldValue<T>` per row — no name lookups, no boxing, no per-column `await`. |
 | `ReadAll` / `ReadAllAsync` / `ReadAllStreamAsync` | mapper | All rows → `List<T>` (ordinals once), or an unbuffered `IAsyncEnumerable<T>` stream. |
 | `BindParameters(command, row)` | mapper | One typed `DbParameter` per column, named like the column. `null` → `DBNull`. |
-| `TableName`, `Columns.*`, `Columns.All`, `Columns.AllParameters`, `Columns.AllAssignments`, `Insert`, `Select` | mapper | `const string`s for composing hand-written SQL (`AllAssignments` = the `UPDATE … SET` list; `Insert`/`Select` are clause-free — pure column enumeration, compose as consts, never a predicate). |
+| `TableName`, `Columns.*`, `Columns.All`, `Columns.AllParameters`, `Columns.AllAssignments`, `Insert`, `Select` | mapper | `const string`s for composing hand-written SQL, names [quoted where needed](#names-and-quoting) (`AllAssignments` = the `UPDATE … SET` list; `Insert`/`Select` are clause-free — pure column enumeration, compose as consts, never a predicate). |
 | `Instance` | mapper | The cached singleton. |
 | `Order.SqlMapper`, `Order.InsertCommandText` | **row** | The self-mapping contract (`ISqlRecord<Order>`) the query extensions resolve `T.SqlMapper` through. |
 | `Order.Table`, `Order.Select` | **row** | Typed trusted `SqlStatement` fragments (`Verbatim`) — splice them into interpolations with no `:raw`; forgetting the marker is impossible. |
@@ -109,7 +109,8 @@ canonical JSON accessor at startup (a hosted service), so a `[SqlJson]` host wir
 Conventions and knobs:
 
 - Names default to **snake_case** (property `CreatedAt` → `created_at`; type `OrderLine` → table
-  `order_line`, no pluralization guessed). Override with `[SqlRecord("orders")]` / `[SqlColumn("…")]`.
+  `order_line`, no pluralization guessed). Override with `[SqlRecord("orders")]` / `[SqlColumn("…")]`, which take
+  the name as the database spells it: see [Names and quoting](#names-and-quoting).
 - `[SqlIgnore]` excludes a property; get-only (derived) members are skipped automatically.
 - **Positional records** construct through their primary constructor; nominal records with
   `required`/`init` members through an object initializer — no parameterless-constructor requirement.
@@ -121,6 +122,40 @@ Conventions and knobs:
   `DateOnly`, `TimeOnly`, `TimeSpan`, `char`, `byte[]`, enums, types with a converter, flattened value objects,
   and on PostgreSQL arrays, network addresses and ranges; `Nullable<T>` of all of these, and nullable reference
   types. Anything else: `[SqlJson]` or `[SqlIgnore]` — or `ELSQL001`. See [Mapped types](#mapped-types).
+
+### Names and quoting
+
+A name in `[SqlRecord]` and `[SqlColumn]` is the identifier's **real spelling**, the name the database catalog
+holds, not SQL text
+([ADR-0185](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0185-sql-names-are-their-real-spelling-and-quoted-where-needed.md)).
+The generator quotes it wherever SQL needs quotes: a name that matches `[a-z_][a-z0-9_$]*` and is no reserved word is
+written as it is, any other in double quotes with an embedded `"` doubled. So a table as EF Core creates it on Npgsql
+is mapped by its own names:
+
+```csharp
+[SqlRecord("WorkspaceMembers")]
+public sealed partial record WorkspaceMember {
+    [SqlKey, SqlColumn("Id")] public required Guid Id { get; init; }
+    [SqlColumn("UserId")] public required string UserId { get; init; }
+    [SqlColumn("user")] public required string Owner { get; init; }   // a reserved word
+}
+// FindByKey: SELECT "Id", "UserId", "user" FROM "WorkspaceMembers" WHERE "Id" = @Id
+```
+
+- A name given already quoted (`[SqlRecord("\"WorkspaceMembers\"")]`) is the same name.
+- In a qualified name each part is quoted on its own: `[SqlRecord("Billing.Invoices")]` writes `"Billing"."Invoices"`,
+  `[SqlRecord("billing.Invoices")]` writes `billing."Invoices"`.
+- Every generated text quotes the same way: the key statements, the writes of many rows, the copy, `Select`,
+  `Table`, the mapper's `Columns.*` constants and the column tokens (`Order.SqlColumns.*`), so a hand-written
+  statement built from tokens needs no quotes of its own. On SQLite the rule is the same.
+- A parameter is named after the column, with any character that is not a letter, digit or `_` replaced by `_`
+  (`"Unit Price"` binds `@Unit_Price`).
+- Lower-case snake_case names are written exactly as before.
+
+With a [schema snapshot](#the-schema-snapshot-in-the-build), a name is matched against the snapshot exactly first;
+when nothing matches exactly and one name differs only in case, that is the table or column, and the SQL uses the
+snapshot's spelling. Without a snapshot, a name that is not lower case is quoted as written: `[SqlRecord("Orders")]`
+over the table `orders` needs the real spelling, `[SqlRecord("orders")]`.
 
 ## Mapped types
 
@@ -964,7 +999,9 @@ the two
 ([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)):
 `dotnet run -- db snapshot` writes it from the scripts, and `Elarion.Sql` hands it to the generator together with
 the embedded migration scripts. Nothing to configure when the file sits next to the project file; a project
-without it is not checked.
+without it is not checked. Records in a library whose snapshot sits next to the host point the library at it:
+`<ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../MyApp.Host/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>`
+(the file name stays `elarion-sql-schema.json`).
 
 The workflow for a new column: write the script, run `db snapshot`, commit both, then use the column in a record. An
 application that reads another module's read surface runs it as `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`
@@ -1068,7 +1105,11 @@ columns are `[SqlGenerated]`, and a non-null `int` or `bigint` column named `ver
 `INTEGER PRIMARY KEY` is the row id, a key the database generates.
 
 A property the record declares is not generated; it is checked like any other. That is where a converted type, an
-enum, a different name, a JSON column or logic goes:
+enum, a different name, a JSON column or logic goes. A declared property without `[SqlColumn]` maps to the column
+of its own name, else the one whose name differs only in case, else its snake_case name (`CreatedAt` reads `CreatedAt`,
+`createdat` or `created_at`); a property that matches several columns alike (`CODE` and `code`) is `ELSQL065`, settled
+with `[SqlColumn]`. A [row record from a statement](#row-records-from-a-statement) matches its declared properties
+the same way.
 
 ```csharp
 [SqlRecord("orders", FromSchema = true, Omit = ["legacy_code"])]

@@ -28,6 +28,12 @@ minor releases may include breaking changes.
   the new `IModelScriptGenerator` of `Elarion.Migrations`. The Billing sample now creates its schema from such a script
   instead of a hosted `EnsureCreated`. See
   [From EnsureCreated to a migration stream](https://elarion.wimmesberger.dev/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream).
+- **A declared property of a record shaped by the snapshot maps by its own name** (`Elarion.Sql`, ADR-0185). In a
+  `FromSchema` or `FromStatement` record, a property without `[SqlColumn]` maps to the column of its name, else the
+  one that differs only in case, else its snake_case name, so `public required string UserId` reads `"UserId"` and
+  `CreatedAt` reads `created_at`. A property that matches several columns alike is the new error `ELSQL065`; name its
+  column with `[SqlColumn]`. See
+  [Records from the schema](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#records-from-the-schema).
 - **A route parameter the request does not receive is a build warning** (`Elarion`). A `POST`/`PUT`/`PATCH`
   `[HttpEndpoint("pages/{slug}")]` binds its request from the JSON body only, so the `{slug}` a client sent was dropped
   without a word, as was a `GET`/`DELETE` token that no member is named like. It is now `ELHTTP008` (warning), with
@@ -786,6 +792,17 @@ minor releases may include breaking changes.
   that implements a `Microsoft` interface (`IEntityTypeConfiguration<T>`, `IHostedService`) are no longer roots. A
   module that reached such a type describes it itself, as it did without the attribute. See
   [Shared-kernel types](https://elarion.wimmesberger.dev/docs/capabilities/serialization#shared-kernel-types).
+- **SQL names are their real spelling and quoted where needed** (`Elarion.Sql`, ADR-0185). The generated statements
+  wrote every table, schema and column name as given, so a table EF Core created on Npgsql (`"WorkspaceMembers"`,
+  `"UserId"`) was unreachable: PostgreSQL folded the names to lower case. A name in `[SqlRecord]` and `[SqlColumn]` is
+  now the identifier's real spelling (a name given quoted is the same name; each part of a qualified name is its own),
+  and every generated text quotes it unless it is a lower-case regular name and no reserved word: the key statements,
+  the writes of many rows, the copy, `Select`, `Table`, the mapper's `Columns.*` constants and the column tokens. The
+  snapshot is matched exactly, then by the one name that differs only in case, whose spelling the SQL adopts. Lower-case
+  snake_case schemas produce the same SQL as before. **Behavior change:** without a snapshot, a mixed-case name that
+  relied on folding (`[SqlRecord("Orders")]` over `orders`) is now quoted and must be written as the database spells
+  it; `Columns.*` holds the quoted text, so pass the real name to `GetOrdinal`. See
+  [Names and quoting](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#names-and-quoting).
 - **`InsertManyAsync` sends one statement per chunk of rows** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0179). On
   PostgreSQL, a record generated under the Npgsql provider and without an array column is inserted with
   `INSERT … SELECT * FROM unnest(…)`, one array parameter per column, 5,000 rows per statement. A record with an array

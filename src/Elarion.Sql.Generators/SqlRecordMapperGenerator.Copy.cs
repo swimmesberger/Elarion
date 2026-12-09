@@ -8,7 +8,7 @@ namespace Elarion.Sql.Generators;
 public sealed partial class SqlRecordMapperGenerator {
     /// <summary>The <c>COPY … FROM STDIN (FORMAT BINARY)</c> of the columns that are not [SqlGenerated].</summary>
     private static string CopySql(SqlRecordModel model) {
-        var written = model.Columns.Where(static column => !column.IsGenerated).Select(static column => column.ColumnName);
+        var written = model.Columns.Where(static column => !column.IsGenerated).Select(static column => column.SqlName);
         return $"COPY {model.TableName} ({string.Join(", ", written)}) FROM STDIN (FORMAT BINARY)";
     }
 

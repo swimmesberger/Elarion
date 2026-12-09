@@ -21,11 +21,11 @@ public sealed partial class SqlRecordMapperGenerator {
                 .. model.Columns.Where(static column => !column.IsKey && !column.IsGenerated && !column.IsVersion)
             ];
             HasGenerated = model.Columns.Any(static column => column.IsGenerated);
-            KeyPredicate = string.Join(" AND ", Keys.Select(static key => key.ColumnName + " = @" + key.ColumnName));
-            if (Version is not null) VersionPredicate = Version.ColumnName + " = @" + Version.ColumnName;
+            KeyPredicate = string.Join(" AND ", Keys.Select(static key => key.SqlName + " = @" + key.Parameter));
+            if (Version is not null) VersionPredicate = Version.SqlName + " = @" + Version.Parameter;
 
             if (Version is { IsGenerated: false })
-                Increment = Version.ColumnName + " = " + Version.ColumnName + " + 1";
+                Increment = Version.SqlName + " = " + Version.SqlName + " + 1";
 
             Returning = " RETURNING " + AllColumns(model);
             KeyTypeName = model.TypeName + "SqlKey";
@@ -65,10 +65,10 @@ public sealed partial class SqlRecordMapperGenerator {
         // InsertOrGetAsync inserts the key, so a key the database assigns has none (ADR-0173).
         public bool HasInsertOrGet => !Keys.Any(static key => key.IsGenerated);
 
-        public string ConflictTarget => string.Join(", ", Keys.Select(static key => key.ColumnName));
+        public string ConflictTarget => string.Join(", ", Keys.Select(static key => key.SqlName));
 
         public string AssignmentList(IEnumerable<ColumnModel> columns) {
-            var assignments = columns.Select(static column => column.ColumnName + " = @" + column.ColumnName).ToList();
+            var assignments = columns.Select(static column => column.SqlName + " = @" + column.Parameter).ToList();
             if (Increment is not null) assignments.Add(Increment);
 
             return string.Join(", ", assignments);
@@ -76,7 +76,7 @@ public sealed partial class SqlRecordMapperGenerator {
     }
 
     private static string AllColumns(SqlRecordModel model) {
-        return string.Join(", ", model.Columns.Select(static column => column.ColumnName));
+        return string.Join(", ", model.Columns.Select(static column => column.SqlName));
     }
 
     /// <summary>The full-row INSERT over every column that is not [SqlGenerated].</summary>
@@ -84,8 +84,8 @@ public sealed partial class SqlRecordMapperGenerator {
         var written = model.Columns.Where(static column => !column.IsGenerated).ToList();
         if (written.Count == 0) return $"INSERT INTO {model.TableName} DEFAULT VALUES";
 
-        return $"INSERT INTO {model.TableName} ({string.Join(", ", written.Select(static c => c.ColumnName))}) "
-               + $"VALUES ({string.Join(", ", written.Select(static c => "@" + c.ColumnName))})";
+        return $"INSERT INTO {model.TableName} ({string.Join(", ", written.Select(static c => c.SqlName))}) "
+               + $"VALUES ({string.Join(", ", written.Select(static c => "@" + c.Parameter))})";
     }
 
     private static string RecordInterface(SqlRecordModel model) {
@@ -105,7 +105,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
         Constant("The find by key (ADR-0137).", "FindByKey", $"{select} WHERE {shape.KeyPredicate}");
         var (arrayText, listPrefix, listSuffix) =
-            KeysTexts(select, shape.Keys, string.Join(", ", shape.Keys.Select(static key => key.ColumnName)));
+            KeysTexts(select, shape.Keys, string.Join(", ", shape.Keys.Select(static key => key.SqlName)));
         Constant("The rows by keys on PostgreSQL: one array parameter per key column, in key order (ADR-0157).",
             "FindByKeys", arrayText);
         Constant("The rows by keys elsewhere, up to the expanded list of keys.", "FindByKeysListPrefix", listPrefix);
@@ -134,11 +134,11 @@ public sealed partial class SqlRecordMapperGenerator {
                 "InsertOrGet", InsertSql(model) + $" ON CONFLICT ({shape.ConflictTarget}) DO NOTHING" + shape.Returning);
 
         if (shape.HasUpsert) {
-            var conflict = $" ON CONFLICT ({string.Join(", ", shape.Keys.Select(static key => key.ColumnName))}) ";
+            var conflict = $" ON CONFLICT ({shape.ConflictTarget}) ";
             var action = shape.Assignable.Count == 0
                 ? "DO NOTHING"
                 : "DO UPDATE SET " + string.Join(", ",
-                    shape.Assignable.Select(static column => column.ColumnName + " = EXCLUDED." + column.ColumnName));
+                    shape.Assignable.Select(static column => column.SqlName + " = EXCLUDED." + column.SqlName));
             Constant("The insert that replaces the row with the same key.", "Upsert",
                 InsertSql(model) + conflict + action + (shape.HasGenerated ? shape.Returning : ""));
         }
@@ -558,12 +558,12 @@ public sealed partial class SqlRecordMapperGenerator {
         string select, IReadOnlyList<ColumnModel> columns, string? orderBy) {
         var order = string.IsNullOrEmpty(orderBy) ? "" : " ORDER BY " + orderBy;
         if (columns.Count == 1) {
-            var column = columns[0].ColumnName;
-            return ($"{select} WHERE {column} = ANY(@{column}){order}", $"{select} WHERE {column} IN (", ")" + order);
+            var column = columns[0].SqlName;
+            return ($"{select} WHERE {column} = ANY(@{columns[0].Parameter}){order}", $"{select} WHERE {column} IN (", ")" + order);
         }
 
-        var names = string.Join(", ", columns.Select(static column => column.ColumnName));
-        var arrays = string.Join(", ", columns.Select(static column => "@" + column.ColumnName));
+        var names = string.Join(", ", columns.Select(static column => column.SqlName));
+        var arrays = string.Join(", ", columns.Select(static column => "@" + column.Parameter));
         return ($"{select} WHERE ({names}) IN (SELECT * FROM unnest({arrays})){order}",
             $"{select} WHERE ({names}) IN (VALUES ", ")" + order);
     }
@@ -590,7 +590,7 @@ public sealed partial class SqlRecordMapperGenerator {
         }
 
         builder.AppendLine($"{indent}    var parameter0 = command.CreateParameter();");
-        builder.AppendLine($"{indent}    parameter0.ParameterName = {SourceLiterals.String(column.ColumnName)};");
+        builder.AppendLine($"{indent}    parameter0.ParameterName = {SourceLiterals.String(column.Parameter)};");
         if (NpgsqlArrayParameterType(column, provider, "npgsql0") is { } assignment)
             builder.AppendLine($"{indent}    if (parameter0 is global::Npgsql.NpgsqlParameter npgsql0) {assignment}");
         // The values are an array or a List<T>, both of which the provider binds as an array.
@@ -614,7 +614,7 @@ public sealed partial class SqlRecordMapperGenerator {
             builder.AppendLine($"{indent}    var values{c} = {NewArray(column.ReadTypeFqn, "keys.Length")};");
             builder.AppendLine($"{indent}    for (var i = 0; i < keys.Length; i++) values{c}[i] = {ToProvider(column, "keys[i]." + member)};");
             builder.AppendLine($"{indent}    var parameter{c} = command.CreateParameter();");
-            builder.AppendLine($"{indent}    parameter{c}.ParameterName = {SourceLiterals.String(column.ColumnName)};");
+            builder.AppendLine($"{indent}    parameter{c}.ParameterName = {SourceLiterals.String(column.Parameter)};");
             if (NpgsqlArrayParameterType(column, provider, "npgsql" + c) is { } assignment)
                 builder.AppendLine($"{indent}    if (parameter{c} is global::Npgsql.NpgsqlParameter npgsql{c}) {assignment}");
             builder.AppendLine($"{indent}    parameter{c}.Value = values{c};");

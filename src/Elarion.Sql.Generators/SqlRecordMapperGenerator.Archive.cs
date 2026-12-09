@@ -63,7 +63,7 @@ public sealed partial class SqlRecordMapperGenerator {
                 if (argument.Key == "RetentionDays" && argument.Value.Value is int days)
                     retentionDays = days;
 
-            return (archiveTable ?? ArchiveTableOf(table), retentionDays);
+            return (SqlNames.Relation(archiveTable ?? ArchiveTableOf(table)), retentionDays);
         }
 
         return (null, 0);
@@ -103,10 +103,13 @@ public sealed partial class SqlRecordMapperGenerator {
         if (reasons.Count > 0 || !model.HasKey || !model.EmitSelfMapping)
             return model with { ArchiveTable = null, Diagnostics = diagnostics.ToEquatableArray() };
 
-        if (input.Schema is { Stale: false } schema && schema.FindTable(model.TableName) is { IsView: false } live)
+        if (input.Schema is { Stale: false } schema && schema.FindTable(model.TableName) is { IsView: false } live) {
             CheckArchive(model, schema, live, archiveTable, diagnostics);
+            // The archive table in the snapshot's spelling, as the live table is (ADR-0185).
+            if (schema.FindTable(archiveTable) is { } archive) archiveTable = SpelledAs(archiveTable, archive);
+        }
 
-        return model with { Diagnostics = diagnostics.ToEquatableArray() };
+        return model with { ArchiveTable = archiveTable, Diagnostics = diagnostics.ToEquatableArray() };
     }
 
     /// <summary>The drift check of an archive table (ADR-0155): the pair of tables, and what the record moves.</summary>
@@ -179,7 +182,7 @@ public sealed partial class SqlRecordMapperGenerator {
         }
 
         foreach (var column in live.Columns)
-            if (!model.Columns.Any(c => SameName(c.ColumnName, column.Name)) && !model.Omit.Any(o => SameName(o, column.Name)))
+            if (!model.Columns.Any(c => c.ColumnName == column.Name) && !IsOmitted(model, live, column))
                 diagnostics.Add(DiagnosticInfo.Create(ArchiveLosesColumn, model.Location, model.TypeFqn, column.Name,
                     live.QualifiedName));
     }
@@ -232,8 +235,8 @@ public sealed partial class SqlRecordMapperGenerator {
                                      {{SourceLiterals.String(model.TableName)}},
                                      {{SourceLiterals.String(model.ArchiveTable!)}},
                                      {{SourceLiterals.String(AllColumns(model))}},
-                                     {{SourceLiterals.String(string.Join(", ", moved.Select(static column => column.ColumnName)))}},
-                                     {{SourceLiterals.String(string.Join(", ", restored.Select(static column => column.ColumnName)))}},
+                                     {{SourceLiterals.String(string.Join(", ", moved.Select(static column => column.SqlName)))}},
+                                     {{SourceLiterals.String(string.Join(", ", restored.Select(static column => column.SqlName)))}},
                                      {{(overrides ? "true" : "false")}},
                                      {{SourceLiterals.String(shape.KeyPredicate)}},
                                      {{(shape.VersionPredicate is null ? "null" : SourceLiterals.String(shape.VersionPredicate))}},

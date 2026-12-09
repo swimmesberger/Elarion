@@ -74,26 +74,26 @@ public sealed partial class SqlRecordMapperGenerator {
 
         // Column-name constants: hand-written SQL composes without stringly duplication.
         builder.AppendLine();
-        builder.AppendLine("    /// <summary>The mapped column names, for composing hand-written SQL.</summary>");
+        builder.AppendLine("    /// <summary>The mapped column names as SQL names them (quoted where needed), for composing hand-written SQL.</summary>");
         builder.AppendLine("    public static class Columns {");
         foreach (var column in columns)
             builder.AppendLine(
-                $"        public const string {column.Name} = {SourceLiterals.String(column.ColumnName)};");
+                $"        public const string {column.Name} = {SourceLiterals.String(column.SqlName)};");
 
         builder.AppendLine();
         builder.AppendLine("        /// <summary>All mapped columns, comma-separated, in declaration order.</summary>");
         builder.AppendLine(
-            $"        public const string All = {SourceLiterals.String(string.Join(", ", columns.Select(static c => c.ColumnName)))};");
+            $"        public const string All = {SourceLiterals.String(string.Join(", ", columns.Select(static c => c.SqlName)))};");
         builder.AppendLine();
         builder.AppendLine(
             "        /// <summary>One named placeholder per column, matching <c>BindParameters</c>.</summary>");
         builder.AppendLine(
-            $"        public const string AllParameters = {SourceLiterals.String(string.Join(", ", columns.Select(static c => "@" + c.ColumnName)))};");
+            $"        public const string AllParameters = {SourceLiterals.String(string.Join(", ", columns.Select(static c => "@" + c.Parameter)))};");
         builder.AppendLine();
         builder.AppendLine(
             "        /// <summary>The mechanical <c>UPDATE … SET</c> list: every column assigned its placeholder.</summary>");
         builder.AppendLine(
-            $"        public const string AllAssignments = {SourceLiterals.String(string.Join(", ", columns.Select(static c => c.ColumnName + " = @" + c.ColumnName)))};");
+            $"        public const string AllAssignments = {SourceLiterals.String(string.Join(", ", columns.Select(static c => c.SqlName + " = @" + c.Parameter)))};");
         builder.AppendLine("    }");
 
         // Statement constants: only the statements with ZERO query logic — a full-row INSERT and the
@@ -101,7 +101,7 @@ public sealed partial class SqlRecordMapperGenerator {
         // being consts, suffixes compose at compile time ("… ON CONFLICT DO NOTHING", "… WHERE …").
         var insert = InsertSql(model);
         var select =
-            $"SELECT {string.Join(", ", columns.Select(static c => c.ColumnName))} FROM {model.TableName}";
+            $"SELECT {string.Join(", ", columns.Select(static c => c.SqlName))} FROM {model.TableName}";
         builder.AppendLine($$"""
 
                                  /// <summary>
@@ -141,7 +141,7 @@ public sealed partial class SqlRecordMapperGenerator {
         builder.AppendLine("        public Ordinals(global::System.Data.Common.DbDataReader reader) {");
         foreach (var column in columns)
             builder.AppendLine(
-                $"            {column.Name} = reader.GetOrdinal(Columns.{column.Name});");
+                $"            {column.Name} = reader.GetOrdinal({(column.SqlName == column.ColumnName ? "Columns." + column.Name : SourceLiterals.String(column.ColumnName))});");
 
         builder.AppendLine("        }");
         builder.AppendLine("    }");
@@ -276,7 +276,7 @@ public sealed partial class SqlRecordMapperGenerator {
             builder.AppendLine($$"""
                                          /// <summary>The column <c>{{XmlText(column.ColumnName)}}</c>.</summary>
                                          public static global::Elarion.Sql.SqlColumn<{{model.TypeName}}> {{column.Name}} { get; } =
-                                             new({{SourceLiterals.String(model.TableName)}}, {{SourceLiterals.String(column.ColumnName)}});
+                                             new({{SourceLiterals.String(model.TableName)}}, {{SourceLiterals.String(column.SqlName)}});
                                  """);
         }
 
@@ -497,7 +497,10 @@ public sealed partial class SqlRecordMapperGenerator {
             var column = columns[i];
             builder.AppendLine();
             builder.AppendLine("        parameter = command.CreateParameter();");
-            builder.AppendLine($"        parameter.ParameterName = {columnsClass}.{column.Name};");
+            // The column's constant is its parameter's name too, unless the name is quoted (ADR-0185).
+            builder.AppendLine(column.SqlName == column.Parameter
+                ? $"        parameter.ParameterName = {columnsClass}.{column.Name};"
+                : $"        parameter.ParameterName = {SourceLiterals.String(column.Parameter)};");
             if (NpgsqlParameterType(column, provider, "npgsql" + i) is { } assignment)
                 builder.AppendLine($"        if (parameter is global::Npgsql.NpgsqlParameter npgsql{i}) {assignment}");
 

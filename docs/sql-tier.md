@@ -674,6 +674,15 @@ From the author, after both: a store per tenant as the level the framework makes
 with an instance per tenant and shared rows as the other two (2.8), and archive tables in place of a deleted
 flag (2.9).
 
+From the first application that moved a module from EF Core onto the tier, on 2026-12-09: its tables have the names
+EF Core gives them on Npgsql (`"WorkspaceMembers"`, `"UserId"`), which PostgreSQL reaches only quoted, and every
+generated statement failed on them. Eight of the nine applications keep their data through EF Core, so this is the
+shape a move to the tier starts from. A name in an attribute is now the identifier's real spelling, quoted wherever
+SQL needs it, matched against the snapshot exactly and then without case, and a declared property of a record shaped
+by the snapshot maps by its own name
+([ADR-0185](decisions/0185-sql-names-are-their-real-spelling-and-quoted-where-needed.md)). Nothing in the survey
+showed it, because the one application on the tier uses lower-case names.
+
 ## 6. Open questions
 
 - **`down` migrations.** The plan rolls forward, and this page keeps that. Rails, Laravel, Django and EF Core

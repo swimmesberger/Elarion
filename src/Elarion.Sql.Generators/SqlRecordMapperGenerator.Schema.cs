@@ -104,6 +104,15 @@ public sealed partial class SqlRecordMapperGenerator {
         DiagnosticSeverity.Warning,
         true);
 
+    private static readonly DiagnosticDescriptor ColumnNameAmbiguous = new(
+        "ELSQL065",
+        "A property matches several columns",
+        "Property '{0}.{1}' has no [SqlColumn], and the columns {2} of '{3}' match its name alike; name its column "
+        + "with [SqlColumn]",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
     private static readonly Regex MigrationScriptName = new(@"^(?:[VB][0-9][0-9._]*|R)__.+\.sql$", RegexOptions.CultureInvariant);
 
     private sealed record SchemaInput(SchemaModel? Schema, EquatableArray<DiagnosticInfo> Diagnostics) {
@@ -120,10 +129,28 @@ public sealed partial class SqlRecordMapperGenerator {
         bool Stale) {
         public bool IsPostgreSql => Provider == "postgresql";
 
+        /// <summary>
+        /// The table <paramref name="name"/> (SQL text, as a record names it) refers to: its real spelling, else the only
+        /// table that differs from it in case alone (ADR-0185). A name without a schema is in the default schema.
+        /// </summary>
         public SchemaTableModel? FindTable(string name) {
-            var (schema, table) = SplitName(name);
-            schema ??= DefaultSchema;
-            return Tables.FirstOrDefault(t => SameName(t.Schema, schema) && SameName(t.Name, table));
+            var parts = SqlNames.Parts(name);
+            var table = parts[parts.Count - 1];
+            var schema = parts.Count >= 2 ? parts[parts.Count - 2] : DefaultSchema;
+            SchemaTableModel? folded = null;
+            var foldedCount = 0;
+            foreach (var candidate in Tables) {
+                if (string.Equals(candidate.Name, table, StringComparison.Ordinal)
+                    && string.Equals(candidate.Schema, schema, StringComparison.Ordinal))
+                    return candidate;
+
+                if (!SameName(candidate.Name, table) || !SameName(candidate.Schema, schema)) continue;
+
+                folded = candidate;
+                foldedCount++;
+            }
+
+            return foldedCount == 1 ? folded : null;
         }
 
         public SchemaEnumModel? FindEnum(string name) {
@@ -142,9 +169,12 @@ public sealed partial class SqlRecordMapperGenerator {
         EquatableArray<string> UniqueKeys) {
         public string QualifiedName => Schema is null ? Name : Schema + "." + Name;
 
+        /// <summary>
+        /// The column <paramref name="name"/> (a real spelling) refers to: the column of that spelling, else the only one
+        /// that differs from it in case alone (ADR-0185).
+        /// </summary>
         public SchemaColumnModel? FindColumn(string name) {
-            var (_, column) = SplitName(name);
-            return Columns.FirstOrDefault(c => SameName(c.Name, column));
+            return SqlNames.Find(Columns, static c => c.Name, name);
         }
 
         // The unique constraints and unique indexes by name (ADR-0173); empty in a snapshot written before they were recorded.
@@ -361,6 +391,16 @@ public sealed partial class SqlRecordMapperGenerator {
         var properties = new List<GeneratedPropertyModel>();
         var checking = schema is { Stale: false };
 
+        // The snapshot's spelling of the table and of every column the record names (ADR-0185).
+        if (table is not null) {
+            var reportedNames = diagnostics.Count;
+            columns = ResolveColumnNames(model, [.. table.Columns.Select(static c => c.Name)], columns, model.FromSchema,
+                table.QualifiedName, diagnostics);
+            model = model with { TableName = SpelledAs(model.TableName, table), Columns = columns.ToEquatableArray() };
+            if (diagnostics.Count > reportedNames)
+                return model with { Emit = false, EmitSelfMapping = false, Diagnostics = diagnostics.ToEquatableArray() };
+        }
+
         if (model.FromSchema) {
             if (schema is { Stale: false } && table is null) {
                 diagnostics.Add(DiagnosticInfo.Create(TableNotInSnapshot, model.Location, model.TypeFqn, model.TableName));
@@ -408,10 +448,80 @@ public sealed partial class SqlRecordMapperGenerator {
         return model with {
             Columns = columns.ToEquatableArray(),
             GeneratedProperties = properties.ToEquatableArray(),
-            SelectSql = "SELECT " + string.Join(", ", columns.Select(static c => c.ColumnName)) + " FROM " + model.TableName,
+            SelectSql = "SELECT " + string.Join(", ", columns.Select(static c => c.SqlName)) + " FROM " + model.TableName,
             HasKey = hasKey,
             Diagnostics = diagnostics.ToEquatableArray()
         };
+    }
+
+    /// <summary>
+    /// The columns of a record with the names of its table or its statement's result (ADR-0185). A column the record
+    /// names is the one of that spelling, else the only one that differs from it in case alone, whose spelling it takes,
+    /// so that the SQL quotes the name as the database spells it. With <paramref name="byProperty"/> (a record whose
+    /// columns come from the snapshot), a property without <c>[SqlColumn]</c> maps the column named like the property:
+    /// its exact name, else its name in another case, else its name in snake_case, exactly or in another case; two
+    /// columns that match alike are ELSQL065. Two properties that end up on one column are ELSQL002.
+    /// </summary>
+    private static List<ColumnModel> ResolveColumnNames(SqlRecordModel model, IReadOnlyList<string> available,
+        List<ColumnModel> columns, bool byProperty, string source, List<DiagnosticInfo> diagnostics) {
+        var resolved = new List<ColumnModel>(columns.Count);
+        foreach (var column in columns) {
+            string? name;
+            if (byProperty && column is { NameFromProperty: true, MemberName: null }) {
+                var matches = MatchProperty(available, column.PropertyName);
+                if (matches.Count > 1) {
+                    diagnostics.Add(DiagnosticInfo.Create(ColumnNameAmbiguous, column.Location, model.TypeFqn,
+                        column.PropertyName, string.Join(", ", matches.Select(static m => "'" + m + "'")), source));
+                    resolved.Add(column);
+                    continue;
+                }
+
+                name = matches.Count == 1 ? matches[0] : null;
+            }
+            else {
+                name = SqlNames.Find(available, static n => n, column.ColumnName);
+            }
+
+            resolved.Add(name is null || name == column.ColumnName ? column : column with { ColumnName = name });
+        }
+
+        for (var i = 0; i < resolved.Count; i++)
+        for (var j = i + 1; j < resolved.Count; j++)
+            if (string.Equals(resolved[i].ColumnName, resolved[j].ColumnName, StringComparison.Ordinal))
+                diagnostics.Add(DiagnosticInfo.Create(DuplicateColumnName, model.Location, model.TypeFqn,
+                    Label(resolved[i]), Label(resolved[j]), resolved[i].ColumnName));
+
+        return resolved;
+
+        static string Label(ColumnModel column) {
+            return column.MemberName is null ? column.PropertyName : column.PropertyName + "." + column.MemberName;
+        }
+    }
+
+    /// <summary>The columns named like a property, at the first rule that finds any: exact, another case, snake_case.</summary>
+    private static List<string> MatchProperty(IReadOnlyList<string> available, string property) {
+        var snake = ToSnakeCase(property);
+        foreach (var (wanted, comparison) in new[] {
+                     (property, StringComparison.Ordinal), (property, StringComparison.OrdinalIgnoreCase),
+                     (snake, StringComparison.Ordinal), (snake, StringComparison.OrdinalIgnoreCase)
+                 }) {
+            var matches = available.Where(name => string.Equals(name, wanted, comparison)).Distinct(StringComparer.Ordinal).ToList();
+            if (matches.Count > 0) return matches;
+        }
+
+        return [];
+    }
+
+    /// <summary>A record's table name in the snapshot's spelling, with a schema when the record names one.</summary>
+    private static string SpelledAs(string name, SchemaTableModel table) {
+        return SqlNames.Parts(name).Count >= 2 && table.Schema is not null
+            ? SqlNames.Relation(table.Schema, table.Name)
+            : SqlNames.Quote(table.Name);
+    }
+
+    /// <summary>Whether the record's <c>Omit</c> names <paramref name="column"/> of <paramref name="table"/>, by the rule of any name.</summary>
+    private static bool IsOmitted(SqlRecordModel model, SchemaTableModel table, SchemaColumnModel column) {
+        return model.Omit.Any(omitted => table.FindColumn(SqlNames.Unquote(omitted)) == column);
     }
 
     /// <summary>The properties of a record from the schema: one per column the record does not declare or omit.</summary>
@@ -425,8 +535,8 @@ public sealed partial class SqlRecordMapperGenerator {
         taken.Add("InsertCommandText");
 
         foreach (var column in table.Columns) {
-            if (columns.Any(c => SameName(c.ColumnName, column.Name))) continue;
-            if (model.Omit.Any(o => SameName(o, column.Name))) continue;
+            if (columns.Any(c => c.ColumnName == column.Name)) continue;
+            if (IsOmitted(model, table, column)) continue;
 
             var mapped = MapSchemaType(schema, column.Type, provider);
             if (mapped is null) {
@@ -474,7 +584,7 @@ public sealed partial class SqlRecordMapperGenerator {
         // The primary key is the key, unless the record declares one.
         if (!declaredKey && table.PrimaryKey.Count > 0) {
             var keyColumns = table.PrimaryKey
-                .Select(key => columns.FindIndex(c => SameName(c.ColumnName, key)))
+                .Select(key => columns.FindIndex(c => c.ColumnName == key))
                 .ToList();
             if (keyColumns.All(index => index >= 0 && columns[index] is { IsNullable: false, Kind: not (ColumnKind.Json or ColumnKind.Array) }))
                 foreach (var index in keyColumns)

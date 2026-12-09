@@ -86,7 +86,8 @@ public sealed partial class SqlRecordMapperGenerator {
                         result.HasMappingAttribute = true;
                         if (attribute.ConstructorArguments.Length > 0
                             && attribute.ConstructorArguments[0].Value is string name)
-                            result.ColumnName = name;
+                            // The column's real spelling; a name written quoted is the same name (ADR-0185).
+                            result.ColumnName = SqlNames.Unquote(name);
 
                         foreach (var argument in attribute.NamedArguments)
                             if (argument.Key == "TypeName" && argument.Value.Value is string typeName

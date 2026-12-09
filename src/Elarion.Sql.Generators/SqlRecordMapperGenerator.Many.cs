@@ -22,13 +22,13 @@ public sealed partial class SqlRecordMapperGenerator {
         var columns = ManyRowsColumns(shape);
         string Value(ColumnModel column) => ManyAlias + ".p" + columns.IndexOf(column);
 
-        var set = shape.Assignable.Select(column => column.ColumnName + " = " + Value(column)).ToList();
+        var set = shape.Assignable.Select(column => column.SqlName + " = " + Value(column)).ToList();
         if (shape.Increment is not null) set.Add(shape.Increment);
-        var where = shape.Keys.Select(key => key.ColumnName + " = " + Value(key)).ToList();
-        if (shape.Version is { } version) where.Add(version.ColumnName + " = " + Value(version));
+        var where = shape.Keys.Select(key => key.SqlName + " = " + Value(key)).ToList();
+        if (shape.Version is { } version) where.Add(version.SqlName + " = " + Value(version));
 
         return $"UPDATE {model.TableName} SET {string.Join(", ", set)} "
-               + $"FROM unnest({string.Join(", ", columns.Select(static column => "@" + column.ColumnName))}) "
+               + $"FROM unnest({string.Join(", ", columns.Select(static column => "@" + column.Parameter))}) "
                + $"AS {ManyAlias}({string.Join(", ", columns.Select((_, i) => "p" + i))}) "
                + $"WHERE {string.Join(" AND ", where)}"
                + (shape.Version is null ? "" : shape.Returning);
@@ -137,8 +137,8 @@ public sealed partial class SqlRecordMapperGenerator {
     /// <summary>The insert of many rows on PostgreSQL: one array per column that is not [SqlGenerated], unnested in order.</summary>
     private static string InsertManySql(SqlRecordModel model) {
         var written = model.Columns.Where(static column => !column.IsGenerated).ToList();
-        return $"INSERT INTO {model.TableName} ({string.Join(", ", written.Select(static column => column.ColumnName))}) "
-               + $"SELECT * FROM unnest({string.Join(", ", written.Select(static column => "@" + column.ColumnName))})";
+        return $"INSERT INTO {model.TableName} ({string.Join(", ", written.Select(static column => column.SqlName))}) "
+               + $"SELECT * FROM unnest({string.Join(", ", written.Select(static column => "@" + column.Parameter))})";
     }
 
     /// <summary>The mapper's insert of many rows over arrays, for <c>InsertManyAsync</c> on PostgreSQL (ADR-0179).</summary>
@@ -184,7 +184,7 @@ public sealed partial class SqlRecordMapperGenerator {
         builder.AppendLine($"{indent}    values{c}[i] = {assign};");
         builder.AppendLine($"{indent}}}");
         builder.AppendLine($"{indent}var parameter{c} = command.CreateParameter();");
-        builder.AppendLine($"{indent}parameter{c}.ParameterName = {SourceLiterals.String(column.ColumnName)};");
+        builder.AppendLine($"{indent}parameter{c}.ParameterName = {SourceLiterals.String(column.Parameter)};");
         if (NpgsqlArrayParameterType(column, provider, "npgsql" + c) is { } assignment)
             builder.AppendLine($"{indent}if (parameter{c} is global::Npgsql.NpgsqlParameter npgsql{c}) {assignment}");
         builder.AppendLine($"{indent}parameter{c}.Value = values{c};");

@@ -25,7 +25,7 @@ public sealed partial class SqlRecordMapperGenerator {
                && column.DataTypeName is null
                && column.NpgsqlDbType is null
                && SortableReadTypes.Contains(column.ReadTypeFqn)
-               && IsSortIdentifier(column.ColumnName);
+               && IsSortIdentifier(column.SqlName);
     }
 
     // SqlSortColumn.IsIdentifier's rule: a plain identifier, or a double-quoted one without a quote inside.
@@ -63,7 +63,7 @@ public sealed partial class SqlRecordMapperGenerator {
             builder.AppendLine($$"""
                                          /// <summary>The column <c>{{column.ColumnName}}</c>.</summary>
                                          public static global::Elarion.Sql.SqlSortColumn<{{model.TypeName}}> {{column.Name}} { get; } =
-                                             global::Elarion.Sql.SqlSortColumn.Of<{{model.TypeName}}, {{column.ReadTypeFqn}}>({{SourceLiterals.String(column.ColumnName)}}, static row => {{BindValue(column, "row")}});
+                                             global::Elarion.Sql.SqlSortColumn.Of<{{model.TypeName}}, {{column.ReadTypeFqn}}>({{SourceLiterals.String(column.SqlName)}}, static row => {{BindValue(column, "row")}});
                                  """);
 
         builder.AppendLine("    }");

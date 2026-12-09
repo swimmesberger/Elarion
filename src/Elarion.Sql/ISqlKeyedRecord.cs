@@ -29,7 +29,8 @@ public interface ISqlKeyedRecord<TSelf, TKey> : ISqlRecord<TSelf>
     static abstract void BindUpdateParameters(DbCommand command, TSelf row);
 
     /// <summary>
-    /// The column a <see cref="SqlAssignment{TRecord}"/> with this index assigns: a column that is neither part of
+    /// The column a <see cref="SqlAssignment{TRecord}"/> with this index assigns, as SQL text names it (quoted where its
+    /// name needs it, ADR-0185): a column that is neither part of
     /// the key, nor <see cref="SqlGeneratedAttribute">[SqlGenerated]</see>, nor the version. Throws
     /// <see cref="ArgumentOutOfRangeException"/> for an index the record does not have, so a partial update names
     /// generated columns only, never a caller's string.

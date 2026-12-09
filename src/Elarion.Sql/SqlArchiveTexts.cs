@@ -80,7 +80,7 @@ public sealed class SqlArchiveTexts {
         SelectArchived = $"SELECT {selectedColumns}, {ArchivedAtColumn}, {ArchivedByColumn} FROM {archiveTable}";
         FindArchivedByKey = $"{SelectArchived} WHERE {keyPredicate} ORDER BY {ArchivedAtColumn} DESC";
         InsertArchived =
-            $"INSERT INTO {archiveTable} ({stamped}) VALUES ({string.Join(", ", movedColumns.Split(", ").Select(static column => "@" + column))}, @{ArchivedAtColumn}, @{ArchivedByColumn})";
+            $"INSERT INTO {archiveTable} ({stamped}) VALUES ({string.Join(", ", movedColumns.Split(", ").Select(static column => "@" + SqlParameterNames.Of(column)))}, @{ArchivedAtColumn}, @{ArchivedByColumn})";
         Purge = $"DELETE FROM {archiveTable} WHERE {ArchivedAtColumn} < @{ArchivedBeforeParameter}";
     }
 

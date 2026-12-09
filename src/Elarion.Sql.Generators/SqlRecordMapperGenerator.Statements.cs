@@ -525,7 +525,7 @@ public sealed partial class SqlRecordMapperGenerator {
                         var column = record.Columns.FirstOrDefault(c => c.Name == part.Member);
                         if (column is null) return new ResolvedStatement(null, EquatableArray<DiagnosticInfo>.Empty);
 
-                        builder.Append(part.Qualified ? record.TableName + "." + column.ColumnName : column.ColumnName);
+                        builder.Append(part.Qualified ? record.TableName + "." + column.SqlName : column.SqlName);
                     }
 
                     break;
@@ -567,7 +567,7 @@ public sealed partial class SqlRecordMapperGenerator {
         LocationInfo location, List<DiagnosticInfo> diagnostics) {
         foreach (var column in record.Columns) {
             var label = column.MemberName is null ? column.PropertyName : column.PropertyName + "." + column.MemberName;
-            var result = description.Columns.FirstOrDefault(c => SameName(c.Name, column.ColumnName));
+            var result = SqlNames.Find(description.Columns, static c => c.Name, column.ColumnName);
             if (result is null) {
                 diagnostics.Add(DiagnosticInfo.Create(ResultColumnMissing, location, record.TypeFqn, label, column.ColumnName));
                 continue;

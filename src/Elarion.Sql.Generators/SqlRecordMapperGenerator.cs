@@ -396,6 +396,16 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         // The column's type in a PostgreSQL schema snapshot, which the COPY writer writes the value as (ADR-0174).
         public string? SnapshotType { get; init; }
+
+        // Whether ColumnName is the property's name in snake_case, not one [SqlColumn] gives: a record whose columns come
+        // from the snapshot maps such a property by the snapshot's names instead (ADR-0185).
+        public bool NameFromProperty { get; init; }
+
+        // The column as SQL text names it: bare, or double-quoted when its real spelling needs it (ADR-0185).
+        public string SqlName => SqlNames.Quote(ColumnName);
+
+        // The name of the parameter that binds the column's value.
+        public string Parameter => SqlNames.Parameter(ColumnName);
     }
 
     /// <summary>
@@ -530,7 +540,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         string? tableName = null;
         if (ctx.Attributes.Length > 0 && ctx.Attributes[0].ConstructorArguments.Length > 0
                                       && ctx.Attributes[0].ConstructorArguments[0].Value is string explicitTable)
-            tableName = explicitTable;
+            // The name's real spelling, as SQL text: quoted where it needs to be (ADR-0185).
+            tableName = SqlNames.Relation(explicitTable);
 
         var fromSchema = false;
         string? fromStatement = null;
@@ -588,7 +599,7 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         var hasKey = keyDiagnostics.Count == 0 && bound.Any(static column => column.IsKey);
 
         var resolvedTable = tableName ?? ToSnakeCase(typeName);
-        var selectSql = "SELECT " + string.Join(", ", bound.Select(static c => c.ColumnName)) + " FROM " +
+        var selectSql = "SELECT " + string.Join(", ", bound.Select(static c => c.SqlName)) + " FROM " +
                         resolvedTable;
 
         // Self-mapping (ISqlRecord<T>) needs a partial to add the static members and no member-name
@@ -794,7 +805,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                     || property.Type.NullableAnnotation == NullableAnnotation.Annotated,
                 IsKey = attributes.IsKey,
                 IsGenerated = attributes.IsGenerated,
-                IsVersion = attributes.IsVersion
+                IsVersion = attributes.IsVersion,
+                NameFromProperty = attributes.ColumnName is null
             }
         ];
     }

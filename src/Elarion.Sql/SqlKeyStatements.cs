@@ -614,7 +614,7 @@ public static class SqlKeyStatements {
                 var name = T.AssignableColumn(offset);
                 if (!first) builder.Append(", ");
                 first = false;
-                builder.Append(name).Append(" = @").Append(name);
+                builder.Append(name).Append(" = @").Append(SqlParameterNames.Of(name));
             }
         }
 
@@ -645,7 +645,7 @@ public static class SqlKeyStatements {
             if (assignment.Values is { } values) {
                 for (var offset = 0; offset < values.Length; offset++) {
                     var parameter = command.CreateParameter();
-                    parameter.ParameterName = T.AssignableColumn(assignment.Column + offset);
+                    parameter.ParameterName = SqlParameterNames.Of(T.AssignableColumn(assignment.Column + offset));
                     parameter.Value = values[offset] ?? DBNull.Value;
                     assignment.ConfigureColumn?.Invoke(parameter, offset);
                     command.Parameters.Add(parameter);
@@ -655,7 +655,7 @@ public static class SqlKeyStatements {
             }
 
             var single = command.CreateParameter();
-            single.ParameterName = T.AssignableColumn(assignment.Column);
+            single.ParameterName = SqlParameterNames.Of(T.AssignableColumn(assignment.Column));
             single.Value = assignment.Value ?? DBNull.Value;
             assignment.Configure?.Invoke(single);
             command.Parameters.Add(single);

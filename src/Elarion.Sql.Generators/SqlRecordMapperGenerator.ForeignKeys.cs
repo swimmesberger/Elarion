@@ -89,7 +89,7 @@ public sealed partial class SqlRecordMapperGenerator {
         var keys = new List<ForeignKeyModel>();
         var childKey = child.Columns.Where(static column => column.IsKey).ToList();
         var select = "SELECT " + AllColumns(child) + " FROM " + child.TableName;
-        var orderBy = childKey.Count == 0 ? null : string.Join(", ", childKey.Select(static column => column.ColumnName));
+        var orderBy = childKey.Count == 0 ? null : string.Join(", ", childKey.Select(static column => column.SqlName));
 
         foreach (var group in child.ForeignKeys.GroupBy(static declaration => declaration.Name, StringComparer.Ordinal)) {
             var declarations = group.ToList();

@@ -147,7 +147,7 @@ public sealed partial class SqlRecordMapperGenerator {
                     builder.Append(record.SelectSql);
                 }
                 else if (part.Kind == StatementPartKind.ColumnToken && column is not null) {
-                    builder.Append(part.Qualified ? record.TableName + "." + column.ColumnName : column.ColumnName);
+                    builder.Append(part.Qualified ? record.TableName + "." + column.SqlName : column.SqlName);
                 }
                 else {
                     problem = "its statement uses " + (part.Kind == StatementPartKind.RecordSelect ? "the Select" : "a column token")
@@ -215,9 +215,15 @@ public sealed partial class SqlRecordMapperGenerator {
         foreach (var reserved in ReservedMemberNames) taken.Add(reserved);
         taken.Add("InsertCommandText");
 
+        // The declared properties on the result's columns, by the rule of any name (ADR-0185).
         var reported = diagnostics.Count;
+        columns = ResolveColumnNames(model, [.. description.Columns.Select(static c => c.Name)], columns, true,
+            "the statement's result", diagnostics);
+        if (diagnostics.Count > reported) return Off();
+
+        model = model with { Columns = columns.ToEquatableArray() };
         foreach (var result in description.Columns) {
-            if (model.Columns.Any(c => SameName(c.ColumnName, result.Name))) continue;
+            if (model.Columns.Any(c => c.ColumnName == result.Name)) continue;
 
             var mapped = MapSchemaType(schema!, result.Type, provider);
             if (mapped is null) {
@@ -272,7 +278,7 @@ public sealed partial class SqlRecordMapperGenerator {
         return model with {
             Columns = columns.ToEquatableArray(),
             GeneratedProperties = properties.ToEquatableArray(),
-            SelectSql = "SELECT " + string.Join(", ", columns.Select(static c => c.ColumnName)) + " FROM " + model.TableName,
+            SelectSql = "SELECT " + string.Join(", ", columns.Select(static c => c.SqlName)) + " FROM " + model.TableName,
             HasKey = false,
             Diagnostics = diagnostics.ToEquatableArray()
         };

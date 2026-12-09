@@ -50,3 +50,4 @@
  ELSQL062 | Elarion.Sql | Error    | A constraint [SqlUnique] maps belongs to another table in the schema snapshot
  ELSQL063 | Elarion.Sql | Error    | A row record from a statement names no usable statement, or has a result column it cannot map or name
  ELSQL064 | Elarion.Sql | Warning  | A row record from a statement has no readable snapshot, a stale one, or one without the statement's description
+ ELSQL065 | Elarion.Sql | Error    | A property without [SqlColumn] of a record whose columns come from the snapshot matches several columns alike

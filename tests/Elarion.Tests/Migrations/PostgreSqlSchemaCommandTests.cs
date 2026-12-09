@@ -403,6 +403,64 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         }
     }
 
+    [Fact]
+    public async Task Snapshot_DescribesAStatementOverAQuotedTable_AndTheGeneratorReadsItsSpelling() {
+        // ADR-0185: a table as EF Core creates it on Npgsql. The scanner registers the statement with its quoted names,
+        // db snapshot describes it, and the generator matches the snapshot's names by their real spelling.
+        const string record =
+            """"
+            #nullable enable
+            using System;
+            using Elarion.Sql;
+
+            namespace Sample.Workspaces;
+
+            [SqlRecord("WorkspaceMembers", FromSchema = true)]
+            public sealed partial record WorkspaceMember {
+                public required string Role { get; init; }
+            }
+
+            [SqlRecord(FromStatement = nameof(Query))]
+            public sealed partial record MemberUser {
+                public static SqlStatement Query(Guid workspace) => new(
+                    $"""SELECT m."UserId", m.joined_at FROM "WorkspaceMembers" m WHERE m."WorkspaceId" = {workspace}""");
+            }
+            """";
+        var connectionString = await CreateDatabaseAsync();
+        var registered = RowRecordGeneration.RegisteredStatements(record);
+        registered.Should().Equal(
+            """SELECT m."UserId", m.joined_at FROM "WorkspaceMembers" m WHERE m."WorkspaceId" = @p0""");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionMigrations(o => {
+            o.ApplyOnStartup = false;
+            o.AddCodeMigrations(new StreamSteps.Contacts.ContactsStep("1",
+                """
+                CREATE TABLE "WorkspaceMembers" (
+                    "Id" uuid PRIMARY KEY, "WorkspaceId" uuid NOT NULL, "UserId" text NOT NULL, "Role" text NOT NULL,
+                    joined_at timestamptz NULL)
+                """));
+        });
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements([.. registered])));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        var text = await File.ReadAllTextAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        var snapshot = SchemaSnapshot.Parse(text);
+        snapshot.FindTable("public.WorkspaceMembers")!.Columns.Select(c => c.Name).Should()
+            .Equal("Id", "WorkspaceId", "UserId", "Role", "joined_at");
+        snapshot.Statements.Should().ContainSingle().Which.Columns.Select(c => (c.Name, c.Nullable)).Should()
+            .Equal(("UserId", false), ("joined_at", true));
+        var (errors, generated) = RowRecordGeneration.Compile(record, text);
+        errors.Should().BeEmpty();
+        generated.Should().Contain("public required string UserId { get; init; }")
+            .And.Contain("public global::System.DateTimeOffset? JoinedAt { get; init; }")
+            .And.Contain("public required global::System.Guid WorkspaceId { get; init; }")
+            .And.Contain("FROM \\\"WorkspaceMembers\\\"");
+    }
+
     /// <summary>The statements a test has <c>db snapshot</c> describe, in place of the generated list.</summary>
     private sealed class Statements(params string[] texts) : ISchemaStatementSource {
         IReadOnlyCollection<string> ISchemaStatementSource.Statements => texts;
