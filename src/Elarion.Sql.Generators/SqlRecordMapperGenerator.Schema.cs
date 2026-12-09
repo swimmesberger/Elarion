@@ -533,6 +533,7 @@ public sealed partial class SqlRecordMapperGenerator {
         var taken = new HashSet<string>(model.MemberNames, StringComparer.Ordinal) { model.TypeName };
         foreach (var reserved in ReservedMemberNames) taken.Add(reserved);
         taken.Add("InsertCommandText");
+        var tenant = TenantColumnName(model, table.Columns.Select(static c => c.Name));
 
         foreach (var column in table.Columns) {
             if (columns.Any(c => c.ColumnName == column.Name)) continue;
@@ -576,9 +577,11 @@ public sealed partial class SqlRecordMapperGenerator {
                     ElementValueFqn = element,
                     NpgsqlDbType = null
                 });
+            // The tenant column of a tenant-scoped record is stamped by the insert (ADR-0190): a new row leaves it unset.
+            var stamped = column.Name == tenant;
             properties.Add(new GeneratedPropertyModel(
-                name, propertyType, !nullable && !generated && !version, !nullable && !isValueType && (generated || version),
-                column.Comment));
+                name, propertyType, !nullable && !generated && !version && !stamped,
+                !nullable && !isValueType && (generated || version || stamped), column.Comment));
         }
 
         // The primary key is the key, unless the record declares one.

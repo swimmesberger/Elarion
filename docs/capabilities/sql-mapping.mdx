@@ -1110,7 +1110,8 @@ The generator writes one `init` property per column into the record's partial ha
 - typed by the column (`text` → `string`, `timestamptz` → `DateTimeOffset`, `integer[]` → `int[]` under the Npgsql
   provider), nullable when the column is, and for a view unless its plan proves the column non-null (see
   [Views](#views));
-- `required` when the column is `NOT NULL` and the database does not fill it.
+- `required` when the column is `NOT NULL` and the database does not fill it, except the tenant column of a
+  [tenant-scoped record](#rows-per-tenant), which the insert stamps.
 
 The primary key becomes the key (with [`ByKey`, `Set` and the key statements](#rows-by-key)), identity and computed
 columns are `[SqlGenerated]`, and a non-null `int` or `bigint` column named `version` is the version. On SQLite an
@@ -1282,7 +1283,7 @@ record's mapper:
 - nullable unless the description says the column cannot be NULL: a column of a `NOT NULL` table column is not, a
   column of the outer side of an outer join is, and an expression (`count(l.id)`) is, because the description does
   not know. A column of a view is not when the statement's plan proves it (see [Views](#views)). A non-nullable
-  property is `required`.
+  property is `required`, except a tenant column.
 
 A property the record declares is not generated and is checked against its result column (`ELSQL038` to `ELSQL040`):
 that is where an enum, a converted type, a JSON column, a narrower nullability or another name goes. A row record maps

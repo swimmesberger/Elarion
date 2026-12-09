@@ -119,6 +119,20 @@ public sealed class SqlRowStatementGeneratorTests {
     }
 
     [Fact]
+    public void TheTenantColumnOfATenantScopedRowRecord_IsNotRequired() {
+        // Spec 0042, FR-001: the tenant column is stamped, never a member a caller must set.
+        var scoped = Row.Replace("[SqlRecord(FromStatement = nameof(Query))]",
+            "[SqlRecord(FromStatement = nameof(Query))]\n[SqlTenantScoped(Column = \"device_id\")]");
+
+        var (errors, generated) = Compile(Usings + scoped, Snapshot(statements: [QueryDescribed]));
+
+        errors.Should().BeEmpty();
+        generated.Should().Contain("public string DeviceId { get; init; } = default!;")
+            .And.NotContain("public required string DeviceId")
+            .And.Contain("public required string Name { get; init; }");
+    }
+
+    [Fact]
     public void WithoutItsDescription_TheRecordWaits_WithAWarning() {
         var keeps = Row.Replace(
             "public sealed partial record DeviceReading {",

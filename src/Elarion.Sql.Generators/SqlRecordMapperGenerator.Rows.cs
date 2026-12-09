@@ -222,6 +222,7 @@ public sealed partial class SqlRecordMapperGenerator {
         if (diagnostics.Count > reported) return Off();
 
         model = model with { Columns = columns.ToEquatableArray() };
+        var tenant = TenantColumnName(model, description.Columns.Select(static c => c.Name));
         foreach (var result in description.Columns) {
             if (model.Columns.Any(c => c.ColumnName == result.Name)) continue;
 
@@ -263,7 +264,9 @@ public sealed partial class SqlRecordMapperGenerator {
                     ElementValueFqn = element,
                     NpgsqlDbType = null
                 });
-            properties.Add(new GeneratedPropertyModel(name, propertyType, !nullable, false,
+            // The tenant column of a tenant-scoped record is stamped, not given (ADR-0190).
+            var stamped = result.Name == tenant;
+            properties.Add(new GeneratedPropertyModel(name, propertyType, !nullable && !stamped, !nullable && !isValueType && stamped,
                 "The result column '" + result.Name + "'"
                 + (result.Table is not null && result.Column is not null ? ", read from " + result.Table + "." + result.Column : "")
                 + ", of the statement '" + model.FromStatement + "'."));

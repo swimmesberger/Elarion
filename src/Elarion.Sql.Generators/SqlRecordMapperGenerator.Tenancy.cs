@@ -74,6 +74,17 @@ public sealed partial class SqlRecordMapperGenerator {
         return null;
     }
 
+    /// <summary>
+    /// The name of the tenant column among the <paramref name="available"/> columns of a record whose properties the
+    /// generator writes (from the schema or a statement), or null when the record is not tenant-scoped or none matches.
+    /// Its generated property is not <c>required</c>: the insert stamps the current tenant into a row that leaves it unset.
+    /// </summary>
+    private static string? TenantColumnName(SqlRecordModel model, IEnumerable<string> available) {
+        return model.TenantDeclaration is { } declaration
+            ? SqlNames.Find(available, static name => name, declaration.Column)
+            : null;
+    }
+
     /// <summary>Checks the tenant column against the record's complete columns (ELSQL066) and records it.</summary>
     private static SqlRecordModel CompleteTenant(SqlRecordModel model) {
         if (model.TenantDeclaration is not { } declaration || !model.Emit) return model;

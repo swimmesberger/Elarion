@@ -1,7 +1,14 @@
+using System.Reflection;
 using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Migrations;
 using Elarion.Sql;
+using Elarion.Sql.Generators;
 using Elarion.Tests.Infrastructure;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Text;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Xunit;
@@ -18,6 +25,9 @@ public sealed class PostgreSqlTenantRowsFixture : IAsyncLifetime {
     public string SkipReason { get; private set; } = "";
 
     public NpgsqlDataSource DataSource => _dataSource ?? throw new InvalidOperationException("Fixture unavailable.");
+
+    public string ConnectionString =>
+        _container?.GetConnectionString() ?? throw new InvalidOperationException("Fixture unavailable.");
 
     public async ValueTask InitializeAsync() {
         try {
@@ -47,6 +57,8 @@ public sealed class PostgreSqlTenantRowsFixture : IAsyncLifetime {
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlTenantRowsTests(PostgreSqlTenantRowsFixture fixture)
     : SqlTenantRowsTests, IClassFixture<PostgreSqlTenantRowsFixture> {
+    private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
+
     protected override bool IsAvailable => fixture.IsAvailable;
 
     protected override string SkipReason => fixture.SkipReason;
@@ -96,5 +108,76 @@ public sealed class PostgreSqlTenantRowsTests(PostgreSqlTenantRowsFixture fixtur
         var asB = await b.UpdateManyAsync(
             tasks.Select(t => t with { Title = "b", TenantId = Guid.Parse(TenantB), Version = t.Version + 1 }), Ct);
         asB.IsSuccess.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ARecordFromTheSchema_IsInsertedWithoutItsTenant_AndTheInsertStampsIt() {
+        // The tenant column of a record from the schema is generated without 'required' (spec 0042, FR-001): a new row
+        // compiles without it, and the insert stamps the current tenant.
+        SkipUnlessAvailable();
+        const string source =
+            """
+            #nullable enable
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Sql;
+
+            namespace Sample.TenantSchema;
+
+            [SqlRecord("tenant_projects", FromSchema = true)]
+            [SqlTenantScoped]
+            public sealed partial record SchemaProject;
+
+            public static class Scenario {
+                public static async Task<string> RunAsync(ISqlSession db, CancellationToken ct) {
+                    var stored = await db.InsertAsync(new SchemaProject { Id = Guid.CreateVersion7(), Name = "from the schema" }, ct);
+                    var found = await db.FindAsync(SchemaProject.ByKey(stored.Id), ct);
+                    return stored.TenantId + "|" + found!.TenantId;
+                }
+            }
+            """;
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(fixture.ConnectionString);
+        await using var provider = services.BuildServiceProvider();
+        var described = await provider.GetRequiredService<IMigrationDatabaseTools>()
+            .DescribeAsync(new SchemaDescribeOptions(), Ct);
+
+        var scenario = Compile(source, described with { Statements = [] }).GetType("Sample.TenantSchema.Scenario")!;
+        await using var a = As(TenantA);
+        var run = (Task<string>)scenario.GetMethod("RunAsync")!.Invoke(null, [a, Ct])!;
+
+        (await run).Should().Be(TenantA + "|" + TenantA);
+    }
+
+    private static Assembly Compile(string source, SchemaSnapshot snapshot) {
+        var compilation = CSharpCompilation.Create(
+            "Elarion.Tests.TenantSchema.Sample" + Guid.CreateVersion7().ToString("N"),
+            [CSharpSyntaxTree.ParseText(source, ParseOptions, cancellationToken: Ct)],
+            [
+                .. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+                .Select(path => SharedMetadataReferences.FromFile(path)),
+                SharedMetadataReferences.FromFile(typeof(SqlRecordAttribute).Assembly.Location),
+                SharedMetadataReferences.FromFile(typeof(Elarion.Paging.SortKeySet).Assembly.Location),
+                SharedMetadataReferences.FromFile(typeof(Elarion.Abstractions.AppError).Assembly.Location)
+            ],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        CSharpGeneratorDriver.Create([new SqlRecordMapperGenerator().AsSourceGenerator()],
+                [new InMemoryText("/app/" + SchemaSnapshot.FileName, snapshot.ToJson())], ParseOptions)
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics, Ct);
+        diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        using var stream = new MemoryStream();
+        var emit = output.Emit(stream, cancellationToken: Ct);
+        emit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        return Assembly.Load(stream.ToArray());
+    }
+
+    private sealed class InMemoryText(string path, string text) : AdditionalText {
+        public override string Path => path;
+
+        public override SourceText GetText(CancellationToken cancellationToken = default) {
+            return SourceText.From(text);
+        }
     }
 }

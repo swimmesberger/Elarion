@@ -47,6 +47,15 @@ public sealed class SqlTenantRowsGeneratorTests {
                 PrimaryKey = ["id"]
             },
             new SchemaTable {
+                Schema = "public", Name = "labels",
+                Columns = [
+                    new SchemaColumn { Name = "code", Type = "text" },
+                    new SchemaColumn { Name = "workspace", Type = "text" },
+                    new SchemaColumn { Name = "text", Type = "text" }
+                ],
+                PrimaryKey = ["code"]
+            },
+            new SchemaTable {
                 Schema = "public", Name = "users",
                 Columns = [new SchemaColumn { Name = "id", Type = "uuid" }, new SchemaColumn { Name = "name", Type = "text" }],
                 PrimaryKey = ["id"]
@@ -157,6 +166,59 @@ public sealed class SqlTenantRowsGeneratorTests {
                 }
             }
             """).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheTenantColumnOfARecordFromTheSchema_IsNotRequired_SoANewRowLeavesItToTheStamp() {
+        var source = Record(
+            """
+            [SqlRecord("projects", FromSchema = true)]
+            [SqlTenantScoped]
+            public sealed partial record Project;
+
+            [SqlRecord("labels", FromSchema = true)]
+            [SqlTenantScoped(Column = "workspace")]
+            public sealed partial record Label;
+            """);
+
+        var result = Generate(source);
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result, "Sample_Domain_Project.SqlSchema.g.cs").Should()
+            .Contain("public global::System.Guid TenantId { get; init; }")
+            .And.NotContain("required global::System.Guid TenantId")
+            .And.Contain("public required global::System.Guid Id { get; init; }")
+            .And.Contain("public required string Name { get; init; }");
+        Generated(result, "Sample_Domain_Label.SqlSchema.g.cs").Should()
+            .Contain("public string Workspace { get; init; } = default!;");
+        CompileErrors(source,
+            """
+            namespace Sample.Domain {
+                using Elarion.Sql;
+
+                public static class Usage {
+                    public static async System.Threading.Tasks.Task Run(ISqlStatementSession db) {
+                        await db.InsertAsync(new Project { Id = System.Guid.CreateVersion7(), Name = "a" });
+                        await db.InsertAsync(new Label { Code = "a", Text = "a" });
+                    }
+                }
+            }
+            """).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ADeclaredTenantProperty_StaysAsDeclared() {
+        var result = Generate(Record(
+            """
+            [SqlRecord("projects", FromSchema = true)]
+            [SqlTenantScoped]
+            public sealed partial record Project {
+                public required Guid TenantId { get; init; }
+            }
+            """));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result, "Sample_Domain_Project.SqlSchema.g.cs").Should().NotContain("TenantId");
     }
 
     [Theory]

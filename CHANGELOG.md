@@ -1309,6 +1309,13 @@ minor releases may include breaking changes.
   full path it wrote, and warns when the stream will not read the file (an `--output` no prefix covers, or no
   `AddScripts` at all). See
   [migration add](https://elarion.wimmesberger.dev/docs/reference/commands#from-an-ef-core-context).
+- **The tenant column of a record from the schema is no longer `required`** (`Elarion.Sql`, spec 0042). A
+  `[SqlRecord(…, FromSchema = true)]` marked `[SqlTenantScoped]` got a `required` tenant property, because its column is
+  `NOT NULL` without a default, so `new Row { … }` failed with `CS9035` unless the caller set the tenant the insert
+  stamps. The generated tenant property of a scoped record from the schema, or from a statement, is now a plain `init`
+  property with its default, which the insert replaces with the current tenant. A tenant property the record declares
+  stays as declared. See
+  [Rows per tenant on the SQL tier](https://elarion.wimmesberger.dev/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
 - **A `required` member no longer makes a request's initialized members required** (`Elarion.Schema`): in a request
   with a `required` member, or a positional record, the schema listed every non-nullable member with an initializer
   (`int Take { get; init; } = 50`) in `required`, although the server accepts it missing, so the generated client made

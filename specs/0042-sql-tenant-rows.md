@@ -47,6 +47,9 @@ string Name)`, two tenants A and B with rows each, a request in tenant A.
 
 - Given a new row whose tenant is unset, when the handler inserts it, inserts many, or copies them in, then the rows
   are stored with A's tenant, and the row the insert returns carries it.
+- Given `[SqlRecord("projects", FromSchema = true)] [SqlTenantScoped]`, when the handler writes
+  `new Project { Id = id, Name = name }` without the tenant and inserts it, then it compiles and the row is stored with
+  A's tenant.
 - Given a new row with B's tenant, when the handler inserts it in tenant A, then `TenantScopeViolationException` is
   thrown and nothing is written; for insert many and COPY, no row of the batch is written.
 - Given the key of a row of B, when the handler upserts a row with that key in tenant A, then B's row is unchanged and
@@ -102,7 +105,8 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
 - **FR-001**: `[SqlTenantScoped]` MUST mark a `[SqlRecord]` whose table holds rows per tenant, with the tenant column
   `tenant_id` unless `Column` names another; the record MUST map that column as a non-nullable `Guid`, `string`,
   `int` or `long` that is not generated, the version, JSON, an array or flattened, else the build MUST fail with
-  `ELSQL066`.
+  `ELSQL066`. A tenant property the generator writes (a record from the schema or from a statement) MUST NOT be
+  `required`, so that a new row can leave the tenant to the insert's stamp.
 - **FR-002**: Every generated statement of a scoped record that names rows by key (find, find locked, exists, delete,
   partial update, rows by keys, children by keys, delete and update of many rows, archive, restore and archived reads
   by key) MUST match only rows of the current tenant.

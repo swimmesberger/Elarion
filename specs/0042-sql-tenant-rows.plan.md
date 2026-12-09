@@ -13,6 +13,9 @@ How [spec 0042](0042-sql-tenant-rows.md) is built. The decision and its rejected
 ## State
 
 - Declaration, generated texts and runtime scoping (FR-001 to FR-009, FR-016): built (2026-12-09).
+- The tenant property of a record from the schema or a statement is not `required` (FR-001): built (2026-12-10), after
+  a trial found `new Row { … }` failing with `CS9035`. `TenantColumnName` in `Tenancy.cs` names the column, and
+  `Schema.cs` and `Rows.cs` write its property without `required` (with `= default!` for a `string`).
 - Build checks (FR-010, FR-011): built. A generator's diagnostic does not heed `#pragma`, so ELSQL068 is suppressed by
   `[SuppressMessage("Elarion.Sql", "ELSQL068")]` on the member or a type around it, which the generator reads.
 - Row-level security (FR-012 to FR-014): built. The upsert's `WHERE` names the target table's tenant column qualified
