@@ -1129,6 +1129,18 @@ minor releases may include breaking changes.
   was refused for want of a tenant; on a host with one database nothing moves, and version 1 of the new stream finds
   the table the subscriptions' stream created before.
 
+### Documentation
+- **Elarion.Sql against EF Core** (`Elarion.Sql`). *SQL mapping* → *Performance* gains *Against EF Core*: each side's
+  documented idiom on one schema, data set and connection pool, PostgreSQL 18, for reads (many rows, by key, a join, a
+  keyset page), single writes (insert, optimistic update, insert-or-get, unique violation) and many rows (batch insert,
+  set-based update and delete, a change per row), with time, throughput, allocations and ratios against EF Core.
+  Elarion allocates about half or less of what EF Core does for every read and single write, and more only for the set-based
+  update and delete by key; times are close where both send the same statement, and Elarion is ahead where it sends
+  fewer. `InsertManyAsync` makes one
+  round trip per row and is slower than EF Core's batched `SaveChangesAsync`; use `CopyInAsync` for more than a
+  handful of rows. The benchmarks are in `tests/Elarion.Benchmarks` (`--filter "*SqlVersusEfCore*"`). See
+  [Against EF Core](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#against-ef-core).
+
 ## [0.5.2] - 2026-12-05
 
 ### Added

@@ -1372,6 +1372,138 @@ a shared container runtime, which ranged from 0.7 to 3 ms per call for both side
 | `FindManyAsync(keys, RowLockMode.NoKeyUpdate)` | 4.49 KB → 4.37 KB (0.97×) |
 | `FindChildrenAsync(OrderLine.ForeignKeys.Order, orders)` with `Of(order)` per order | 19.99 KB → 22.38 KB (1.12×): the per-parent lists the grouping keeps |
 
+### Against EF Core
+
+The comparison suite
+([`tests/Elarion.Benchmarks/SqlMapping/VersusEfCore`](https://github.com/swimmesberger/Elarion/tree/main/tests/Elarion.Benchmarks/SqlMapping/VersusEfCore),
+`--filter "*SqlVersusEfCore*"`) puts each side's documented idiom against the other's: Elarion through the SQL
+session and the generated record API, EF Core through a `DbContext` with LINQ, `AsNoTracking()` for reads, change
+tracking and `SaveChangesAsync` for single writes, `ExecuteUpdateAsync`/`ExecuteDeleteAsync` for set-based writes and
+`AddRange` + `SaveChangesAsync` for batches. Both sides use one schema (customers, products and orders, with an
+identity key, a numeric version and a unique e-mail constraint), one data set and one `NpgsqlDataSource`, so one
+connection pool. Each operation is one unit of work, as a request is: Elarion opens a session from `ISqlDatabase`
+(`OpenSessionAsync`), EF Core takes a context from a `PooledDbContextFactory`, its documented setup for throughput.
+Everything auto-commits; the framework's unit-of-work transaction is not part of the measurement.
+
+```csharp
+// Elarion: one row by key, and the update of a row loaded at its version.
+await using var db = await database.OpenSessionAsync();
+var order = await db.FindAsync(CmpOrder.ByKey(id));
+Result<CmpOrder> saved = await db.UpdateAsync(order! with { Quantity = quantity });
+
+// EF Core: the same, tracked, with the version as an application-managed concurrency token.
+await using var context = factory.CreateDbContext();
+var entity = await context.Orders.FindAsync(id);
+entity!.Quantity = quantity;
+entity.Version++;
+await context.SaveChangesAsync();
+```
+
+EF Core is the baseline of every group: a ratio below 1 means Elarion took less time or allocated less. The extra EF
+columns are EF's documented faster idioms where it has one: a compiled query (`EF.CompileAsyncQuery`) for the small
+reads, and the EF tier's binary COPY ([`ExecuteInsertAsync`](/docs/capabilities/bulk-operations)) for the batch.
+Op/s is BenchmarkDotNet's, from the mean; rows/s is the rows of one operation times Op/s.
+
+**Setup and caveat.** Apple M4 Pro (14 cores, 48 GB), macOS 26.5, .NET 11.0.0 with runtime async (the repository's
+default), Server GC; PostgreSQL 18.7 running natively on the same machine with its default configuration, over
+localhost TCP; EF Core 10.0.15 with Npgsql.EntityFrameworkCore.PostgreSQL 10.0.3; BenchmarkDotNet 0.16.0-preview.2,
+the default job for the single-operation groups, ten measured loads for the batch inserts and thirty for the
+1,000-row writes; 2026-12-09. **The machine was not idle**: an IDE and other work ran beside the benchmarks, and
+the load average (1 minute) is given with each table. Under such load a mean collects outliers, so each table gives
+the median as well, and a time difference within the error is no difference. **Allocations do not depend on the
+load**: they are the same on an idle machine.
+
+**Reads** (load 4.7 → 8.7 for the many rows, 8.7 → 42.1 for the rest):
+
+| Read | Call | Mean ± error | Median | Op/s (rows/s) | Ratio | Allocated | Alloc ratio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 rows | EF Core `AsNoTracking().ToListAsync()` | 446.5 ± 8.5 μs | 444.7 μs | 2,240 (2.24 M) | 1.00 | 406.98 KB | 1.00 |
+| | Elarion `QueryAsync<Order>` | 405.6 ± 7.6 μs | 405.2 μs | 2,465 (2.47 M) | 0.91 | 201.71 KB | 0.50 |
+| 100,000 rows | EF Core `AsNoTracking().ToListAsync()` | 43.38 ± 0.84 ms | 43.16 ms | 23.1 (2.31 M) | 1.00 | 41,114 KB | 1.00 |
+| | Elarion `QueryAsync<Order>` | 36.53 ± 0.43 ms | 36.57 ms | 27.4 (2.74 M) | 0.84 | 20,882 KB | 0.51 |
+| One row by key | EF Core `AsNoTracking().FirstOrDefaultAsync` | 69.9 ± 1.4 μs | 69.6 μs | 14,312 | 1.00 | 9.94 KB | 1.00 |
+| | EF Core `FindAsync` (tracked) | 74.0 ± 1.7 μs | 72.8 μs | 13,508 | 1.06 | 12.01 KB | 1.21 |
+| | EF Core compiled query | 68.0 ± 3.9 μs | 62.9 μs | 14,698 | 0.97 | 4.34 KB | 0.44 |
+| | Elarion `FindAsync(Order.ByKey(id))` | 127.7 ± 30.9 μs | 80.5 μs | 7,832 | 1.83 | 3.03 KB | 0.30 |
+| Join of three tables, 100 rows | EF Core LINQ `Select` over navigations | 1,432 ± 471 μs | 537 μs | 698 | 1.00 | 51.93 KB | 1.00 |
+| | EF Core compiled query | 2,517 ± 246 μs | 2,375 μs | 397 | 4.79 | 40.43 KB | 0.78 |
+| | Elarion row record from a statement | 242.6 ± 20.7 μs | 225.0 μs | 4,122 | 0.46 | 22.35 KB | 0.43 |
+| Keyset page of 50 | EF Core `Where`/`OrderBy`/`Take` | 155.4 ± 10.1 μs | 147.9 μs | 6,434 | 1.00 | 41.71 KB | 1.00 |
+| | EF Core compiled query | 138.3 ± 18.5 μs | 114.9 μs | 7,230 | 0.91 | 24.55 KB | 0.59 |
+| | Elarion `QueryKeysetPageAsync` | 139.7 ± 11.5 μs | 127.7 μs | 7,159 | 0.92 | 17.30 KB | 0.41 |
+
+**Single-row writes** (load 42.1 → 9.9):
+
+| Write | Call | Mean ± error | Median | Op/s | Ratio | Allocated | Alloc ratio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Insert, key from the database | EF Core `Add` + `SaveChangesAsync` | 228.1 ± 37.0 μs | 190.6 μs | 4,384 | 1.00 | 19.31 KB | 1.00 |
+| | Elarion `InsertAsync` | 290.9 ± 76.1 μs | 183.8 μs | 3,438 | 1.47 | 5.67 KB | 0.29 |
+| Update under optimistic concurrency | EF Core load tracked, change, `SaveChangesAsync` | 178.4 ± 8.2 μs | 174.2 μs | 5,605 | 1.00 | 25.26 KB | 1.00 |
+| | Elarion `FindAsync` + `UpdateAsync(order with { … })` | 152.2 ± 3.6 μs | 152.4 μs | 6,570 | 0.87 | 8.31 KB | 0.33 |
+| | EF Core `ExecuteUpdateAsync` (no load, no version compared) | 107.3 ± 2.7 μs | 108.6 μs | 9,316 | 0.61 | 12.23 KB | 0.48 |
+| | Elarion `UpdateAsync(Order.ByKey(id), Order.Set.Quantity(q))` (no load, no version compared) | 98.2 ± 4.6 μs | 95.6 μs | 10,180 | 0.56 | 2.98 KB | 0.12 |
+| Insert of a key that exists, answer the stored row | EF Core catch `DbUpdateException` (23505), then load | 276.6 ± 36.6 μs | 228.3 μs | 3,615 | 1.00 | 42.64 KB | 1.00 |
+| | Elarion `InsertOrGetAsync` | 140.6 ± 10.8 μs | 129.2 μs | 7,112 | 0.56 | 5.26 KB | 0.12 |
+| Insert of a taken e-mail address, answer an error | EF Core catch `DbUpdateException` (23505) | 120.2 ± 5.6 μs | 118.2 μs | 8,320 | 1.00 | 33.55 KB | 1.00 |
+| | Elarion `InsertAsync` with [`[SqlUnique]`](#unique-constraints-as-declared-errors) | 139.2 ± 23.2 μs | 109.7 μs | 7,185 | 1.18 | 14.77 KB | 0.44 |
+
+**Many rows** (load 9.9 → 13.7 for the batch inserts, 14.0 → 17.2 for the writes by key; the batch inserts go into an
+empty table, the writes by key change 1,000 of 10,000 orders, both reset before each measured load):
+
+| Write | Call | Mean ± error | Median | Rows/s | Ratio | Allocated | Alloc ratio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Insert 1,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 49.4 ± 34.0 ms | 42.6 ms | 20,200 | 1.00 | 13,115 KB | 1.00 |
+| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 10.2 ± 2.2 ms | 10.1 ms | 98,500 | 0.24 | 75.4 KB | 0.006 |
+| | Elarion `InsertManyAsync` | 74.1 ± 44.9 ms | 65.7 ms | 13,500 | 1.77 | 3,011 KB | 0.23 |
+| | Elarion `CopyInAsync` | 8.5 ± 3.1 ms | 7.7 ms | 117,100 | 0.20 | 51.8 KB | 0.004 |
+| Insert 100,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 3,011 ± 177 ms | 3,048 ms | 33,200 | 1.00 | 1,306,747 KB | 1.00 |
+| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 663 ± 205 ms | 603 ms | 150,900 | 0.22 | 7,064 KB | 0.005 |
+| | Elarion `InsertManyAsync` | 6,753 ± 846 ms | 6,542 ms | 14,800 | 2.25 | 300,701 KB | 0.23 |
+| | Elarion `CopyInAsync` | 752 ± 119 ms | 747 ms | 132,900 | 0.25 | 4,729 KB | 0.004 |
+| Same change to 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteUpdateAsync` | 5.02 ± 0.76 ms | 4.76 ms | 199,400 | 1.00 | 15.78 KB | 1.00 |
+| | Elarion `UpdateManyAsync(Order.ByKeys(ids), Order.Set.Status(…))` | 5.70 ± 2.58 ms | 4.62 ms | 175,400 | 1.17 | 20.26 KB | 1.28 |
+| A change of its own to each of 1,000 rows, versions compared | EF Core load tracked, change, `SaveChangesAsync` | 28.1 ± 6.1 ms | 24.9 ms | 35,600 | 1.00 | 9,158 KB | 1.00 |
+| | Elarion `FindManyAsync` + `UpdateManyAsync(rows)` | 8.2 ± 2.2 ms | 7.2 ms | 121,400 | 0.31 | 811 KB | 0.09 |
+| Delete 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteDeleteAsync` | 2.08 ± 0.60 ms | 1.89 ms | 480,600 | 1.00 | 10.93 KB | 1.00 |
+| | Elarion `DeleteManyAsync(Order.ByKeys(ids))` | 1.90 ± 0.91 ms | 1.58 ms | 526,600 | 0.97 | 19.27 KB | 1.76 |
+
+EF Core's `ExecuteUpdateAsync` gives every row it matches the same value, or the same expression over the row's own
+columns; it cannot give each row a value of its own in one statement. The change of its own per row is therefore EF
+Core's documented change, load tracked, change, save, which sends one `UPDATE` per row in batches, against Elarion's one
+`UPDATE … FROM unnest(…)` that writes all rows at their version or none.
+
+**Reading the numbers.**
+
+- **Allocations** are where the tiers differ most, and they do not depend on the load: Elarion allocates a third to a
+  half of what EF Core allocates for a read, a tenth to a half for a single write, and a tenth for the change of 1,000
+  loaded rows. The exceptions are the set-based update and delete by key, where Elarion allocates more (1.28× and
+  1.76×, about 5 and 8 KB): the key array that `Order.ByKeys(ids)` builds on every call, against EF Core binding the
+  list it is given.
+- **Time** is close where both sides send the same statement for a few rows, as for the set-based update and delete
+  and the single update: the database's work dominates, and the tier adds tens of microseconds at most. Elarion is
+  ahead where it sends fewer statements or round trips: the insert of an existing key (one statement without an
+  exception against an exception and a second query) and the change of each of 1,000 rows (one statement against
+  batched updates). Reading many rows, where the mapping runs once per row, it is ahead by 9 % at 1,000 rows and 16 %
+  at 100,000.
+- **Where EF Core is close or ahead.** By key, EF Core's no-tracking query and its compiled query were as fast as
+  `FindAsync` or faster: the Elarion median is 11 μs above EF Core's, and its mean is outlier-heavy, so this run does not
+  separate them. The single insert and the declared unique error are even by median. EF Core's compiled query is the
+  fastest keyset page by median; the Elarion page, which also decodes the request's cursor and encodes the page's,
+  is at parity with the plain LINQ page. The join group was measured while the load rose to its peak (42), and EF
+  Core's two columns show it (the compiled query should not be slower than the uncompiled one): read its ratios as
+  unsettled, not as a fivefold gap.
+- **`InsertManyAsync` makes one round trip per row**, in one transaction: it is slower than EF Core's batched
+  `SaveChangesAsync` (1.8× at 1,000 rows, 2.3× at 100,000). For more than a handful of rows use
+  [`CopyInAsync`](#copy-many-rows), which is four to five times faster than `SaveChangesAsync` and allocates a fraction
+  of a percent of it. At 100,000 rows the EF tier's `ExecuteInsertAsync` was faster than `CopyInAsync` by median (603
+  against 747 ms); both are binary COPY, and at 1,000 rows `CopyInAsync` was ahead.
+
+An earlier run against PostgreSQL 17 in a container runtime, where a round trip costs about 200 μs, found the same
+allocations, the find by key and the join at parity in time (0.98× and 1.00×), and the keyset page at 1.56× with a
+deviation of half its mean: a difference no run so far has reproduced. Not measured: tracked reads other than
+`FindAsync`, EF Core without context pooling, statements inside the framework's unit of work, and the build with
+compiler state machines instead of runtime async.
+
 ## Observability
 
 `Elarion.Sql` deliberately ships **no telemetry of its own**: a mapper at hand-written parity has
