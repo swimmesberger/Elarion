@@ -140,9 +140,12 @@ Once the snapshot is current, every EF Core context the application registers is
 ([the drift check of an EF Core model](/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot)), without a
 database: for each table both describe, a column one side lacks or spells otherwise, another type or nullability,
 another primary key, or a unique key the model declares and the snapshot lacks (`model`). A context without a
-difference says so in one line, with the number of tables compared, as the database does. A table only one side knows,
-a context whose tables are all unknown to the snapshot, or one that cannot be built is a `note`, which does not count
-as a problem.
+difference says so in one line, with the number of tables compared, as the database does. A `note`, which does not
+count as a problem, names what is not compared: the tables a context maps that the snapshot does not describe (one
+note per context); a context none of whose tables the snapshot describes, or whose database is another provider, or
+that cannot be built; and, in one note after the contexts, the snapshot's tables that no context maps, of the streams
+and schemas that hold a compared table. Views, the tables of other streams and of schemas no context maps are not
+listed.
 
 ```bash
 dotnet run -- db status
@@ -150,6 +153,7 @@ dotnet run -- db status
 # model     column public.orders.total is in the snapshot but not in AppDbContext.
 # note      AppDbContext maps public.legacy_imports, which the snapshot does not describe; not compared.
 # ReportingDbContext matches the schema snapshot (4 table(s) compared).
+# note      The snapshot describes public.audit_entries, public.invoices, which no EF Core context maps: the SQL tier's own tables, or tables a context no longer maps; not compared.
 ```
 
 Exit code 1 when any line other than `orphaned` and `note` is printed. Without a snapshot file the comparison is skipped and said so. On a store per

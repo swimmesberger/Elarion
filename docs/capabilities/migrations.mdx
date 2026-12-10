@@ -814,8 +814,13 @@ The snapshot is the truth; the model is what follows it.
   key the model declares that the database lacks. Names are matched by their real spelling; on PostgreSQL a name that
   differs only in case is a difference, because EF Core quotes every name. Types are compared by the catalog's name
   without a length or precision (`character varying(200)` is `varchar`), which the snapshot does not record either.
-- **What not.** A table only one side knows is a `note`: the SQL tier's own tables, a context of another database, a
-  model table the plan does not create. Defaults, foreign keys and indexes that are not unique are not compared.
+- **What not.** A table only one side knows is not compared and does not fail `db status`; a `note` names it. A
+  table a context maps that the snapshot does not describe (one the plan does not create) is named in a note of that
+  context, and a context none of whose tables the snapshot describes (a context of another database) gets one note
+  instead. The snapshot's tables that no context maps (the SQL tier's own tables, or a table a context stopped
+  mapping) are named in one note after the contexts, but only those in the stream and schema of a table a context
+  maps: views, other streams' tables (the framework's stores) and schemas no context maps are left out. Defaults,
+  foreign keys and indexes that are not unique are not compared.
 
 In a test, against the committed file:
 

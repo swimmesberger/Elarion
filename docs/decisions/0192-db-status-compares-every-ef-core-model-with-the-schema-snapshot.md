@@ -56,6 +56,16 @@ Three questions: where the check runs, what it compares, and what it does with a
    and a context of another database knows none of its tables. A model table the snapshot lacks is listed as a `note`
    naming it; a context none of whose tables is in the snapshot gets one `note` and is not compared. A context whose
    provider is not the snapshot's is not compared either, with a note.
+
+   *Amended 2026-12-10:* a trial move found that only the model's side was noted, though the page said a table only
+   one side knows is a note. The snapshot's side is now noted too: after the contexts, one `note` names the snapshot's
+   tables that no context maps, but only those in a stream and schema that hold a table a context was compared with.
+   Every table the snapshot has would name the framework's stores (their own streams) and the schemas of other
+   modules, which no context is about; the tables beside a compared one are the SQL tier's own tables of the same part
+   of the schema, and a table a context stopped mapping by mistake, which a reader should see. Views are left out, as
+   EF Core does not map them for comparison. It stays a note: the SQL tier's tables live only in the snapshot on
+   purpose. Rejected: a note per context, which names a table another context maps. A context that matches now says
+   so in one line with the number of tables compared, so the output shows that the comparison ran.
 6. **The EF half is a seam.** `IModelSchemaDescriber` in `Elarion.Migrations` describes a registered model as a
    `SchemaSnapshot` in the spelling of its provider; `Elarion.Migrations.EntityFrameworkCore` implements it for
    `DbContext` over `IDesignTimeModel` and the relational model, and registers it with the create script generator in

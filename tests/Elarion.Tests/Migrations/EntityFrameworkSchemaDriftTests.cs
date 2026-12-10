@@ -114,6 +114,46 @@ public sealed class EntityFrameworkSchemaDriftTests(SqliteMigrationsFixture fixt
     }
 
     [Fact]
+    public void TheSnapshotsTablesNoModelMaps_AreThoseBesideTheComparedOnes() {
+        // Beside the compared tables: the same stream and schema. Another stream's table, another schema's, and a view
+        // are not the models' business.
+        var snapshot = ShopSnapshot() with {
+            Tables = [
+                .. ShopSnapshot().Tables,
+                Table("public", "audit_entries", ["id"], Column("id", "int8")),
+                Table("public", "order_totals", [], Column("total", "numeric")) with { Kind = SchemaTableKind.View },
+                Table("public", "elarion_outbox_messages", ["id"], Column("id", "int8")) with { Stream = "Elarion.Outbox" },
+                Table("reporting", "daily_sales", ["day"], Column("day", "date"))
+            ]
+        };
+        var matched = new List<SchemaTable>();
+
+        SchemaDrift.CompareModelWithNotes(snapshot, EntityFrameworkSchemaDrift.Describe(Shop()), nameof(ShopDbContext),
+            [], matched).Should().BeEmpty();
+
+        matched.Select(t => t.QualifiedName).Should().BeEquivalentTo("public.shop_customers", "public.shop_orders");
+        SchemaDrift.UnmappedTables(snapshot, matched).Select(t => t.QualifiedName).Should().Equal("public.audit_entries");
+        SchemaDrift.UnmappedTables(snapshot, []).Should().BeEmpty("nothing compared, nothing beside it");
+    }
+
+    [Fact]
+    public async Task DbStatus_NotesTheSqlTiersOwnTable_WithoutFailing() {
+        // The plan also creates a table the SQL tier owns, which no context maps.
+        var services = SqliteShopServices(fixture.CreateConnectionString(),
+            "CREATE TABLE audit_entries (id INTEGER PRIMARY KEY, message TEXT NOT NULL);");
+
+        (await RunAsync(services, "db", "snapshot")).ExitCode.Should().Be(0);
+        (await RunAsync(services, "db", "migrate")).ExitCode.Should().Be(0);
+        var status = await RunAsync(services, "db", "status");
+
+        status.ExitCode.Should().Be(0, status.Output);
+        Lines(status.Output, "note      ").Should().Equal(
+            "The snapshot describes audit_entries, which no EF Core context maps: the SQL tier's own tables, or tables a "
+            + "context no longer maps; not compared.");
+        status.Output.Should().Contain("ShopDbContext matches the schema snapshot (2 table(s) compared).");
+    }
+
+    [Fact]
     public void AQuotedPascalCaseTableInASchema_IsMatchedByItsRealSpelling() {
         var described = EntityFrameworkSchemaDrift.Describe(Ledger());
         described.Tables.Should().ContainSingle().Which.Columns.Select(c => (c.Name, c.Type)).Should().BeEquivalentTo([
@@ -283,11 +323,14 @@ public sealed class EntityFrameworkSchemaDriftTests(SqliteMigrationsFixture fixt
             TestToken);
     }
 
-    /// <summary>A host on SQLite whose plan creates ShopDbContext's tables from its create script, and registers the context.</summary>
-    private static ServiceCollection SqliteShopServices(string connectionString) {
+    /// <summary>
+    /// A host on SQLite whose plan creates ShopDbContext's tables from its create script (with <paramref name="sqlTier"/>'s
+    /// statements after it), and registers the context.
+    /// </summary>
+    private static ServiceCollection SqliteShopServices(string connectionString, string? sqlTier = null) {
         string script;
         using (var context = new ShopDbContext(new DbContextOptionsBuilder<ShopDbContext>().UseSqlite("Data Source=:memory:").Options))
-            script = context.Database.GenerateCreateScript();
+            script = context.Database.GenerateCreateScript() + (sqlTier is null ? "" : "\n" + sqlTier);
 
         var services = new ServiceCollection();
         services.AddLogging();

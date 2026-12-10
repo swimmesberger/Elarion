@@ -1310,6 +1310,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`db status` and `db snapshot` note the snapshot's tables no EF Core context maps** (`Elarion.Migrations`,
+  ADR-0192, spec 0023, FR-026). The page said a table only one side knows is a note, but only a model's table the
+  snapshot lacks was. One `note` after the contexts now names the snapshot's tables that no context maps, in the
+  stream and schema of a table a context was compared with (the SQL tier's own tables, or one a context stopped
+  mapping); views, other streams' tables and other schemas are left out. It does not fail `db status`. See
+  [An EF Core model and the snapshot](https://elarion.wimmesberger.dev/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot).
 - **`db status` and `db snapshot` say when an EF Core model matches the snapshot** (`Elarion.Migrations`, ADR-0192,
   spec 0023, FR-026). A context that agreed with the schema snapshot printed nothing, so the output did not show that
   it was compared at all. Each such context now prints one line, `AppDbContext matches the schema snapshot (9 table(s)

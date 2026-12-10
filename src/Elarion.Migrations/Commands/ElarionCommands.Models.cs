@@ -10,7 +10,9 @@ namespace Elarion.Migrations;
 internal static partial class ElarionCommands {
     /// <summary>
     /// Compares every model the application registers and an <see cref="IModelSchemaDescriber"/> reads with
-    /// <paramref name="snapshot"/>, and prints each difference (<c>model</c>) and what was not compared (<c>note</c>).
+    /// <paramref name="snapshot"/>, and prints each difference (<c>model</c>), a line for each context that matches, and
+    /// what was not compared (<c>note</c>): a model's tables the snapshot lacks, and the snapshot's tables no context maps
+    /// beside those they do.
     /// </summary>
     /// <returns>The number of differences.</returns>
     private static async Task<int> CompareModelsAsync(CommandContext context, IServiceProvider provider,
@@ -25,6 +27,7 @@ internal static partial class ElarionCommands {
             .OrderBy(t => t.FullName, StringComparer.Ordinal)
             .ToList();
         var differences = 0;
+        var compared = new List<SchemaTable>();
         foreach (var modelType in models) {
             SchemaSnapshot described;
             try {
@@ -49,7 +52,16 @@ internal static partial class ElarionCommands {
                     $"{modelType.Name} matches the schema snapshot ({matched.Count} table(s) compared).");
             foreach (var note in notes) await context.Output.WriteLineAsync($"note      {note}");
             differences += found.Count;
+            compared.AddRange(matched);
         }
+
+        // The other side: the snapshot's tables beside the compared ones that no context maps. The SQL tier's own tables
+        // are among them by design, so it is a note; a table a context stopped mapping by mistake is too.
+        var unmapped = SchemaDrift.UnmappedTables(snapshot, compared);
+        if (unmapped.Count > 0)
+            await context.Output.WriteLineAsync(
+                $"note      The snapshot describes {string.Join(", ", unmapped.Select(t => t.QualifiedName))}, which no EF "
+                + "Core context maps: the SQL tier's own tables, or tables a context no longer maps; not compared.");
 
         return differences;
     }

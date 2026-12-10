@@ -155,7 +155,9 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
   prints a `model` line for each and exits with 1; `db snapshot` prints the same lines against the snapshot it wrote
   and exits with 0.
 - Given a table only the model or only the snapshot describes, when `db status` runs, then it is not a difference; a
-  model table the snapshot lacks is a `note`.
+  model table the snapshot lacks is a `note`, and so, in one `note` after the contexts, are the snapshot's tables no
+  context maps in the stream and schema of a compared table; views, other streams' tables and other schemas' tables
+  are not named.
 - Given a PascalCase table in a PascalCase schema, as EF Core creates it on Npgsql, when it is compared, then it matches
   the snapshot's table of the same spelling, and a snapshot that spells it in lower case is a difference.
 
@@ -223,7 +225,8 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
   keys the model declares), print each difference and exit with 1 on one, and print for a context without a
   difference one line saying it matches the snapshot, with the number of tables compared; `db snapshot` MUST print the same
   differences against the snapshot it wrote and still exit with 0; a table only one side describes MUST NOT be a
-  difference; `EntityFrameworkSchemaDrift.Compare` MUST compare a context by the same rules (ADR-0192).
+  difference, and MUST be named in a `note` when the model maps it, or when no context maps it and it is a table of
+  the stream and schema of a compared table; `EntityFrameworkSchemaDrift.Compare` MUST compare a context by the same rules (ADR-0192).
 - **FR-027**: When a schema snapshot exists (the content root's, or `--snapshot <file>`) and records the stream,
   `migration add <name> --from-dbcontext <context>` MUST compare the tables the create script creates with the tables
   and views the snapshot records for that stream, and when the script lacks any MUST refuse with exit code 2, naming

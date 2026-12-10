@@ -12,7 +12,8 @@ public static partial class SchemaDrift {
     /// The differences between the tables <paramref name="model"/> maps and the same tables in
     /// <paramref name="snapshot"/>: a column one side lacks or spells differently, another type or nullability, another
     /// primary key, a unique key the model declares and the database lacks. A table only one side knows is not compared;
-    /// the SQL tier's own tables are in the snapshot alone, and a context of another database knows none of them.
+    /// the SQL tier's own tables are in the snapshot alone, and a context of another database knows none of them. The
+    /// commands name such tables in notes.
     /// </summary>
     /// <remarks>
     /// Names are matched as ADR-0185 matches the SQL tier's names: exactly, then by the one name that differs only in
@@ -72,6 +73,21 @@ public static partial class SchemaDrift {
                 : $"{modelName} maps {string.Join(", ", unknown)}, which the snapshot does not describe; not compared.");
 
         return differences;
+    }
+
+    /// <summary>
+    /// The snapshot's tables no compared model maps, beside the tables they do: of a stream and a schema that holds a
+    /// table in <paramref name="matched"/>. A table elsewhere (another stream's, a schema no model maps) is not the
+    /// models' business, and a view is not compared as EF Core maps one.
+    /// </summary>
+    /// <param name="snapshot">The schema snapshot.</param>
+    /// <param name="matched">The snapshot's tables the models were compared with.</param>
+    internal static IReadOnlyList<SchemaTable> UnmappedTables(SchemaSnapshot snapshot, IReadOnlyCollection<SchemaTable> matched) {
+        var compared = new HashSet<SchemaTable>(matched, ReferenceEqualityComparer.Instance);
+        return [
+            .. snapshot.Tables.Where(t => t.Kind == SchemaTableKind.Table && !compared.Contains(t)
+                                          && matched.Any(m => m.Stream == t.Stream && SchemaNames.Same(m.Schema, t.Schema)))
+        ];
     }
 
     private static void CompareModelTable(SchemaTable expected, SchemaTable model, string modelName, bool exact,

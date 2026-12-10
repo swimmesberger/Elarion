@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+* **Update**: [ADR-0192](decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md) amended: the snapshot's tables no EF Core context maps, beside the compared ones, are named in one note, and a context that matches says so, after a trial move found both sides of the check silent
 * **Update**: [ADR-0188](decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md) amended: `migration add --from-dbcontext` checks the create script against the tables the schema snapshot records for the stream and refuses a partial one unless `--partial`, after a trial move wrote a baseline script without the tables moved to the SQL tier
 * **Update**: [ADR-0188](decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md) notes that the script folder is now found from the stream's script sources (ADR-0192)
 * **Decision**: [ADR-0192](decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md) records that db status compares every registered EF Core model with the schema snapshot, after a second trial move found the two descriptions drifting; [The SQL tier](sql-tier.md) (2.6) marks the gap closed
