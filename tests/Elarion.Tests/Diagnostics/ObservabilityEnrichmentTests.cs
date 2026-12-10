@@ -40,9 +40,11 @@ public sealed class ObservabilityEnrichmentTests {
 
         await Trace([UserEnricher(user)]).HandleAsync(new Request(), TestContext.Current.CancellationToken);
 
-        meters.Measurements.Should().Contain(m => m.InstrumentName == "handler.execution.count");
-        meters.Measurements.Should().OnlyContain(m => !m.Tags.ContainsKey("user.id"));
-        meters.Measurements.Should().OnlyContain(m => !m.Tags.ContainsKey("user.roles"));
+        // The handler "H" only: the meter listener is process-global and sees other tests' handlers too.
+        var own = meters.Measurements.Where(m => m.HasTag("elarion.handler", "H")).ToList();
+        own.Should().Contain(m => m.InstrumentName == "handler.execution.count");
+        own.Should().OnlyContain(m => !m.Tags.ContainsKey("user.id"));
+        own.Should().OnlyContain(m => !m.Tags.ContainsKey("user.roles"));
     }
 
     [Fact]

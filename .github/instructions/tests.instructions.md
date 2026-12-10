@@ -11,6 +11,9 @@ The rules for everything under `tests/`. This file is their source; `AGENTS.md` 
   `Arrange`/`Act`/`Assert` comments.
 - Keep tests deterministic. Timing-sensitive tests are appropriate only when concurrency, scheduling, or a
   timing contract is itself under test.
+- `ActivityCollector` and `MeterCollector` listen process-wide, and test classes run in parallel: an assertion that
+  something is absent, single or counted names what only this test emits (its own handler tag, or a root
+  `Activity` it starts and the collected spans' `TraceId`).
 - Generator changes require generator tests, inspectable deterministic output, and the incremental cache test
   described above. Run the affected generator suite after each change.
 - Test database behavior against **real PostgreSQL through Testcontainers**, never EF Core InMemory. InMemory
