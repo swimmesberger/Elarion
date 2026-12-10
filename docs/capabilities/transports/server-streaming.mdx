@@ -72,8 +72,8 @@ enumeration. The generator discovers the handler under its module and gives it a
 stream pipeline.
 
 <Callout type="info">
-  A stream handler is not exposed by <code>[Handler]</code> over JSON-RPC/MCP and it is not a generated
-  <code>[HttpEndpoint]</code> route. JSON-RPC and MCP remain single-response. HTTP/SSE and gRPC expose this
+  A stream handler is not exposed by <code>[Handler]</code> on the operation wire or MCP and it is not a generated
+  <code>[HttpEndpoint]</code> route. The operation wire and MCP remain single-response. HTTP/SSE and gRPC expose this
   contract explicitly.
 </Callout>
 
@@ -95,9 +95,10 @@ public static partial class ReportsModule {
 }
 ```
 
-The host still maps all module-owned routes through `MapElarionEndpoints`, and it calls
+The host still maps all module-owned routes through `app.MapElarion()`, and its `builder.AddElarion(…)` calls
 `AddElarionHttpJson()` so minimal APIs use the same canonical, source-generated JSON resolver chain as
-the rest of Elarion. Register the item type in the module or host JSON context as usual.
+the rest of Elarion. The module's generated JSON metadata covers the item type, as it covers a handler's
+response.
 
 `ToStreamResult` starts the decorated handler only when ASP.NET executes the result:
 

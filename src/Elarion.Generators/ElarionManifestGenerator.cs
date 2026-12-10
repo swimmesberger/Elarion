@@ -31,6 +31,20 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Warning,
         true);
 
+    /// <summary>
+    /// An assembly names a module with <c>[assembly: ModulePart]</c> or <c>[assembly: ModuleContracts]</c> and declares
+    /// an <c>[AppModule]</c> too, or names a module in both roles. An assembly belongs to one module in one role
+    /// (ADR-0140): the module's own assembly declares the module, a part extends it, a contract assembly exports it.
+    /// </summary>
+    public static readonly DiagnosticDescriptor ConflictingModuleRole = new(
+        "ELMOD015",
+        "An assembly belongs to a module in more than one role",
+        "Assembly '{0}' {1}; an assembly declares a module, is a part of one, or is the contract of one, and only one "
+        + "of these",
+        "Elarion.Modules",
+        DiagnosticSeverity.Error,
+        true);
+
     /// <summary>A discovered item plus the (value-equatable) diagnostics its transform produced — diagnostics
     /// are data (ADR-0006): raw <see cref="Diagnostic"/>s pin syntax trees and defeat caching.</summary>
     private sealed record ManifestItem<T>(T? Model, EquatableArray<DiagnosticInfo> Diagnostics);
@@ -90,10 +104,13 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         // This generator owns the diagnostics for those declarations.
         var scopedRpcMethods = rpcMethods
             .Combine(ModuleProviders.CollectModules(context))
+            .Combine(HandlerDecoratorDiscovery.Collect(context)
+                .Combine(ModuleProviders.IsHost(context)))
             .Combine(context.CompilationProvider)
             .Combine(ModuleProviders.RootNamespace(context))
             .Select(static (source, ct) =>
-                ApplyErrorScopes(source.Left.Left.Left, source.Left.Left.Right, source.Left.Right, source.Right, ct))
+                ApplyErrorScopes(source.Left.Left.Left.Left, source.Left.Left.Left.Right, source.Left.Left.Right.Left,
+                    source.Left.Left.Right.Right, source.Left.Right, source.Right, ct))
             .WithTrackingName("ManifestRpcErrorScopes");
 
         var resourceFilters = context.SyntaxProvider
@@ -125,8 +142,24 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .Select(static (guard, _) => guard!)
             .Collect();
 
-        var permissions = requiredPermissions.Combine(declaredPermissions)
-            .Select(static (pair, _) => pair.Left.AddRange(pair.Right).ToEquatableArray())
+        // The permission each operation requires by default (ADR-0141), resolved against the current compilation like
+        // the handler registration generator resolves the one it enforces.
+        var operationPermissions = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                static (node, _) => node is ClassDeclarationSyntax { BaseList: not null },
+                static (ctx, ct) => HandlerCandidates.Identify(ctx, ct))
+            .Where(static candidate => candidate is not null)
+            .Collect()
+            .Select(static (candidates, _) => HandlerCandidates.FlattenSortedDistinct(candidates))
+            .Combine(ModuleProviders.CollectModules(context))
+            .Combine(context.CompilationProvider)
+            .Select(static (source, ct) => PermissionDiscovery.ResolveOperationPermissions(
+                source.Left.Left, source.Left.Right, source.Right, ct))
+            .WithTrackingName("ManifestOperationPermissions");
+
+        var permissions = requiredPermissions.Combine(declaredPermissions).Combine(operationPermissions)
+            .Select(static (pair, _) =>
+                pair.Left.Left.AddRange(pair.Left.Right).AddRange(pair.Right.AsImmutableArray).ToEquatableArray())
             .WithTrackingName("ManifestPermissions");
 
         var roles = context.SyntaxProvider
@@ -187,19 +220,33 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .Select(static (groups, _) => groups.ToEquatableArray())
             .WithTrackingName("ManifestBackendFeatureFlags");
 
+        // The module model (ADR-0140): the part this assembly is, the dependencies its modules' types inject, and the
+        // roles the assembly attributes claim.
+        var scanned = ModuleProviders.CollectModules(context);
+        var dependencies = ModuleDependencyDiscovery.Collect(context, scanned);
+        var part = ModuleProviders.ModulePart(context);
+        var assemblyRoles = context.CompilationProvider
+            .Select(static (compilation, _) => ReadRoles(compilation))
+            .WithTrackingName("ManifestModuleRoles");
+        var moduleModel = dependencies.Combine(part).Combine(assemblyRoles)
+            .Select(static (source, _) => new ModuleModel(source.Left.Left, source.Left.Right, source.Right))
+            .WithTrackingName("ManifestModuleModel");
+
         var output = modules.Combine(moduleEndpointHooks).Combine(httpEndpoints).Combine(scopedRpcMethods)
             .Combine(resourceFilters).Combine(permissions).Combine(roles).Combine(featureVariants)
             .Combine(configurationVariants).Combine(settingContainers).Combine(codeFlags).Combine(backendFlags)
+            .Combine(moduleModel)
             .Select(static (source, ct) => {
-                var (((((((((((moduleEntries, moduleEndpointsItems), httpEndpointEntries), rpcMethodEntries),
+                var ((((((((((((moduleEntries, moduleEndpointsItems), httpEndpointEntries), rpcMethodEntries),
                     resourceFilterEntries), permissionGuards), roleGuards), featureVariantGroups),
-                    configurationVariantGroups), settingContainerEntries), codeFlagGroups), backendFlagGroups) = source;
+                    configurationVariantGroups), settingContainerEntries), codeFlagGroups), backendFlagGroups),
+                    model) = source;
                 ct.ThrowIfCancellationRequested();
                 return BuildManifestOutput(
                     moduleEntries, moduleEndpointsItems, httpEndpointEntries, rpcMethodEntries,
                     resourceFilterEntries, permissionGuards, roleGuards,
                     featureVariantGroups, configurationVariantGroups, settingContainerEntries, codeFlagGroups,
-                    backendFlagGroups);
+                    backendFlagGroups, model);
             })
             .WithTrackingName("Manifest");
 
@@ -259,6 +306,8 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
     private static EquatableArray<ManifestItem<RpcMethodEmission.Model>> ApplyErrorScopes(
         EquatableArray<ManifestItem<RpcMethodEmission.Model>> items,
         EquatableArray<ModuleScanner.Module> modules,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decorators,
+        bool isHost,
         Compilation compilation,
         string rootNamespace,
         CancellationToken ct) {
@@ -268,7 +317,8 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .ToEquatableArray();
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
         var scoped = ClientRequirementScopes.Apply(
-            ErrorContractScopes.Apply(models, modules, compilation, diagnostics.Add, ct), modules, compilation,
+            ErrorContractScopes.Apply(models, modules, decorators, isHost, compilation, diagnostics.Add, ct), modules,
+            compilation,
             rootNamespace, ct);
 
         var result = new List<ManifestItem<RpcMethodEmission.Model>>(items.Length + 1);
@@ -294,8 +344,10 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         EquatableArray<EquatableArray<ElarionManifest.Variant>> configurationVariantGroups,
         EquatableArray<ElarionManifest.SettingContainer> settingContainerEntries,
         EquatableArray<EquatableArray<FeatureFlagDiscovery.Declaration>> codeFlagGroups,
-        EquatableArray<EquatableArray<FeatureFlagDiscovery.Declaration>> backendFlagGroups) {
+        EquatableArray<EquatableArray<FeatureFlagDiscovery.Declaration>> backendFlagGroups,
+        ModuleModel model) {
         var diagnostics = new List<DiagnosticInfo>();
+        ReportConflictingRoles(model.Roles, moduleEntries, diagnostics);
         foreach (var item in moduleEndpointsItems)
         foreach (var diagnostic in item.Diagnostics)
             diagnostics.Add(diagnostic);
@@ -311,7 +363,18 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         // Same-compilation duplicate module names are reported here — this generator always runs — and only
         // the deterministic winner is published, so downstream manifest consumers never see the duplicate.
         var modules = ModuleScanner.DeduplicateByName(
-            moduleEntries, static m => m.ModuleName, static m => m.TypeFqn, diagnostics);
+                moduleEntries, static m => m.ModuleName, static m => m.TypeFqn, diagnostics)
+            .Select(module => module with {
+                DependsOn = ModuleDependencyDiscovery.Of(model.Dependencies, module.ModuleName)
+            })
+            .ToList();
+        var modulePart = model.Part is { } part
+            ? new ElarionManifest.ModulePart(
+                part.Name,
+                "global::" + (part.Namespace.Length > 0 ? part.Namespace + "." : string.Empty)
+                           + ModuleDefaultsEmitter.SiblingClassName(part.TypeName),
+                ModuleDependencyDiscovery.Of(model.Dependencies, part.Name))
+            : null;
 
         var moduleEndpointHooks = moduleEndpointsItems
             .Where(static item => item.Model is not null)
@@ -329,11 +392,12 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         var permissionSet = new HashSet<ElarionManifest.Permission>();
         foreach (var guard in permissionGuards)
         foreach (var value in guard.Values)
-            permissionSet.Add(new ElarionManifest.Permission(guard.Namespace, value.Resource, value.Verb));
+            permissionSet.Add(new ElarionManifest.Permission(guard.Namespace, value.Resource, value.Verb, guard.Kind));
         var permissions = permissionSet
             .OrderBy(static p => p.Resource, StringComparer.Ordinal)
             .ThenBy(static p => p.Verb, StringComparer.Ordinal)
             .ThenBy(static p => p.Namespace, StringComparer.Ordinal)
+            .ThenBy(static p => p.Kind)
             .ToArray();
 
         var roleSet = new HashSet<ElarionManifest.Role>();
@@ -371,7 +435,7 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .ThenBy(static f => f.IsCode)
             .ToArray();
 
-        if (modules.Count == 0 && moduleEndpointHooks.Length == 0 && httpEndpoints.Length == 0
+        if (modulePart is null && modules.Count == 0 && moduleEndpointHooks.Length == 0 && httpEndpoints.Length == 0
             && rpcMethods.Length == 0 && resourceFilters.IsEmpty && permissions.Length == 0 && roles.Length == 0
             && variants.Length == 0 && settingContainerEntries.IsEmpty && featureFlags.Length == 0)
             return new ManifestOutput(null, diagnostics.ToEquatableArray());
@@ -385,6 +449,9 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         sb.AppendLine();
         AppendAssemblyMetadata(sb, ElarionManifest.SchemaKey, ElarionManifest.SchemaVersion);
         var registrars = new List<ElarionManifest.ResourceFilter>();
+
+        if (modulePart is not null)
+            AppendAssemblyMetadata(sb, ElarionManifest.ModulePartKey, ElarionManifest.EncodeModulePart(modulePart));
 
         foreach (var module in modules.OrderBy(static m => m.ModuleName, StringComparer.Ordinal)
                      .ThenBy(static m => m.TypeFqn, StringComparer.Ordinal))
@@ -459,6 +526,55 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         sb.AppendLine("    }");
         sb.AppendLine("}");
         if (lastDot >= 0) sb.AppendLine("}");
+    }
+
+    /// <summary>The module model of the assembly: the derived dependencies of its modules, the part it is, and the roles
+    /// its assembly attributes claim.</summary>
+    private sealed record ModuleModel(
+        EquatableArray<ModuleDependencyDiscovery.ModuleDependencies> Dependencies,
+        ModuleScanner.Module? Part,
+        AssemblyRoles Roles);
+
+    /// <summary>The modules the assembly names as a part and as a contract (ADR-0140).</summary>
+    private sealed record AssemblyRoles(string AssemblyName, string? Part, string? Contracts);
+
+    private static AssemblyRoles ReadRoles(Compilation compilation) {
+        string? part = null;
+        string? contracts = null;
+        foreach (var attribute in compilation.Assembly.GetAttributes()) {
+            if (attribute.ConstructorArguments.Length != 1 ||
+                attribute.ConstructorArguments[0].Kind == TypedConstantKind.Array ||
+                attribute.ConstructorArguments[0].Value is not string name)
+                continue;
+
+            switch (attribute.AttributeClass?.ToDisplayString()) {
+                case ElarionGeneratorConventions.ModulePartAttribute:
+                    part ??= name;
+                    break;
+                case ElarionGeneratorConventions.ModuleContractsAttribute:
+                    contracts ??= name;
+                    break;
+            }
+        }
+
+        return new AssemblyRoles(compilation.AssemblyName ?? string.Empty, part, contracts);
+    }
+
+    private static void ReportConflictingRoles(
+        AssemblyRoles roles, EquatableArray<ElarionManifest.Module> modules, List<DiagnosticInfo> diagnostics) {
+        var declared = string.Join(", ", modules.Select(static m => "'" + m.ModuleName + "'").Distinct());
+        if (roles.Part is not null && roles.Contracts is not null)
+            diagnostics.Add(DiagnosticInfo.Create(
+                ConflictingModuleRole, (Location?)null, roles.AssemblyName,
+                $"is a part of module '{roles.Part}' and the contract of module '{roles.Contracts}'"));
+        if (roles.Part is not null && modules.Length > 0)
+            diagnostics.Add(DiagnosticInfo.Create(
+                ConflictingModuleRole, (Location?)null, roles.AssemblyName,
+                $"is a part of module '{roles.Part}' and declares the module {declared}"));
+        if (roles.Contracts is not null && modules.Length > 0)
+            diagnostics.Add(DiagnosticInfo.Create(
+                ConflictingModuleRole, (Location?)null, roles.AssemblyName,
+                $"is the contract of module '{roles.Contracts}' and declares the module {declared}"));
     }
 
     private static void AppendAssemblyMetadata(StringBuilder sb, string key, string value) {

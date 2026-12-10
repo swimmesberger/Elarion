@@ -6,11 +6,16 @@ namespace Elarion.Abstractions.Caching;
 /// <remarks>
 /// Only successful <c>Result&lt;T&gt;</c> responses are cached. Failed results are returned to
 /// the caller but deliberately not stored.
+/// <para>
+/// Without tags the entry is tagged with the query's resources (ADR-0141): the prefix of its operation name up to the
+/// last dot plus what <c>[Reads]</c> declares, so <c>[Handler("invoices.list")] [Cacheable]</c> is tagged
+/// <c>invoices</c> and every command whose name starts with <c>invoices.</c> evicts it. Name tags only for what differs.
+/// </para>
 /// </remarks>
-/// <param name="tags">Logical cache tags used for grouping and invalidation.</param>
+/// <param name="tags">Logical cache tags used for grouping and invalidation; empty for the query's resources.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
 public sealed class CacheableAttribute(params string[] tags) : Attribute {
-    /// <summary>Logical cache tags used for grouping and invalidation.</summary>
+    /// <summary>Logical cache tags used for grouping and invalidation; empty for the query's resources.</summary>
     public string[] Tags { get; } = tags;
 
     /// <summary>

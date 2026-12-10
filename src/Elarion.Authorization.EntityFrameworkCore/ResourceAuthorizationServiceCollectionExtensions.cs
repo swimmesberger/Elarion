@@ -1,31 +1,30 @@
 using System.Linq.Expressions;
 using Elarion.Abstractions.Authorization;
+using Elarion.Authorization.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Authorization.EntityFrameworkCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers the EF Core resource-grants backend for data-level authorization.</summary>
+/// <summary>Registers the EF Core side of data-level authorization.</summary>
 public static class ResourceAuthorizationServiceCollectionExtensions {
     /// <summary>
-    /// Registers the resource-grants source and store over <typeparamref name="TDbContext"/>, and the
-    /// grants-backed <see cref="IResourceAuthorizer"/> for <c>[RequireResource]</c> point checks (replacing the
-    /// core fail-closed default). A resource type with a filter check
-    /// (<see cref="AddElarionResourceFilterCheck{TDbContext,TEntity,TKey}"/>) is still answered by that check. The context must map <see cref="ResourceGrantEntity"/> (via
-    /// <c>[GenerateElarionResourceGrants]</c> or a hand-written <c>ApplyElarionResourceGrants</c> call). Named
-    /// consistently with <c>AddElarionIdentity</c> / <c>AddElarionOutbox</c> / <c>AddElarionSettings</c>.
+    /// Registers <see cref="IResourceGrantSource"/> over <typeparamref name="TDbContext"/>, the shares a generated
+    /// <c>[ResourceFilter(Shared = true)]</c> rule queries. The context maps them with
+    /// <c>modelBuilder.ApplyElarionResourceGrants()</c>; the table, the <c>IResourceGrantStore</c> that writes it and the
+    /// grants-backed <c>[RequireResource]</c> point check come from <c>AddElarionPostgreSqlResourceGrants()</c>
+    /// (<c>Elarion.Authorization.PostgreSql</c>, ADR-0145).
     /// </summary>
+    /// <param name="services">The service collection.</param>
     /// <typeparam name="TDbContext">The context whose model includes <see cref="ResourceGrantEntity"/>.</typeparam>
-    public static IServiceCollection AddElarionResourceAuthorization<TDbContext>(this IServiceCollection services)
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionResourceGrantFilters<TDbContext>(this IServiceCollection services)
         where TDbContext : DbContext {
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddScoped<IResourceGrantSource, DbContextResourceGrantSource<TDbContext>>();
-        services.TryAddScoped<IResourceGrantStore, EfCoreResourceGrantStore<TDbContext>>();
-        // Replace the core fail-closed default so it wins regardless of registration order.
-        services.Replace(ServiceDescriptor.Scoped<IResourceAuthorizer, GrantResourceAuthorizer>());
-
         return services;
     }
 

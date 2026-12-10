@@ -18,6 +18,12 @@
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
   </ItemGroup>
 
+  <!-- Paging over IQueryable (ToKeysetPageAsync, ToOffsetPageAsync) counts and reads through EF Core, so it lives here
+       over the provider-neutral paging primitives, which the SQL tier shares (ADR-0158). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Paging\Elarion.Paging.csproj"/>
+  </ItemGroup>
+
   <!-- Bundle the EF Core source generator's analyzer into this marker package. NuGet analyzer assets
        are not transitive, so shipping the generator inside the package that a configuration assembly
        already references (the [EntityConfiguration] marker package) makes the marker reference

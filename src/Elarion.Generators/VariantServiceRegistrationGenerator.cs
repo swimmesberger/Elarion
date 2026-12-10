@@ -24,7 +24,6 @@ public sealed class VariantServiceRegistrationGenerator : IIncrementalGenerator 
     private const string ConfigurationVariantAttributeMetadataName =
         "Elarion.Abstractions.Features.ConfigurationVariantAttribute";
 
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateModuleServicesAttribute";
     private const string DefaultKeySentinelExpr = "global::Elarion.Abstractions.Features.VariantServiceKeys.Default";
 
     private static readonly DiagnosticDescriptor DuplicateVariantKey = new(
@@ -127,7 +126,7 @@ public sealed class VariantServiceRegistrationGenerator : IIncrementalGenerator 
             .WithTrackingName(TrackingNames.ConfigurationVariants);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var combined = featureVariants.Combine(configurationVariants).Combine(modules).Combine(trigger)
             .WithTrackingName(TrackingNames.Combined);
@@ -347,7 +346,7 @@ public sealed class VariantServiceRegistrationGenerator : IIncrementalGenerator 
         var registrationMethod = group.IsConfiguration
             ? "AddElarionConfigurationVariantService"
             : "AddElarionVariantService";
-        sb.AppendLine("        global::Elarion.Abstractions.Features.VariantServiceCollectionExtensions");
+        sb.AppendLine("        global::Microsoft.Extensions.DependencyInjection.VariantServiceCollectionExtensions");
         sb.AppendLine(
             $"            .{registrationMethod}<{group.ContractFqn}>(services, {FormatLiteral(group.SelectorKey)}, {group.DefaultKeyExpr});");
 
@@ -374,7 +373,7 @@ public sealed class VariantServiceRegistrationGenerator : IIncrementalGenerator 
         foreach (var group in groups) {
             ModuleScanner.Module? best = null;
             foreach (var module in modules) {
-                if (!ModuleScanner.IsInScope(group.Namespace, module.Namespace) ||
+                if (!ModuleScanner.Contains(module, group.Namespace) ||
                     (best is not null && module.Namespace.Length <= best.Namespace.Length))
                     continue;
 

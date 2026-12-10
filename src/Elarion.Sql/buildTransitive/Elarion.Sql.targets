@@ -1,0 +1,46 @@
+<Project>
+  <!--
+    Elarion.Sql build integration (ADR-0150): hands the schema snapshot and the migration scripts to the SQL generator.
+
+    The generator checks every [SqlRecord] against the snapshot (the drift check) and writes the properties of a record
+    from the schema. It compares the embedded migration scripts with the steps the snapshot was written from: a script
+    added or changed since is reported as ELSQL027 and switches the drift check off, as does an unreadable snapshot
+    (ELSQL028); a record from the schema without its table then keeps only the properties it declares (ELSQL030). The
+    three stay warnings under TreatWarningsAsErrors, because 'db snapshot', the command that writes the snapshot again,
+    needs the build; 'db status' fails on a stale snapshot instead.
+
+    A project with a PostgreSQL snapshot also registers its fixed-text statements, which 'db snapshot' describes into the
+    snapshot (ADR-0159); the generator checks each statement against its description. A statement the snapshot does not
+    describe yet is ELSQL041, a warning for the same reason, as is ELSQL064, a row record from a statement that waits
+    for its description.
+
+    A read of another module's read surface (ADR-0171) does not leave the check silently: a statement over it that a
+    current or unreadable snapshot does not describe is the error ELSQL043, a record over it without a readable snapshot
+    (or a record from the schema without any) the error ELSQL044. A stale snapshot stays the warning ELSQL027. A project
+    with no snapshot that reads another module's surface gets the warning ELSQL045 once. The build 'db snapshot' runs on
+    sets ElarionSqlSnapshotBuild=true, so that the errors it clears do not block it.
+
+    Properties (optional):
+      ElarionSqlSchemaSnapshot   The snapshot file. Default: elarion-sql-schema.json in the project directory. A
+                                 library of records whose application holds the snapshot points at that file. The file
+                                 name must stay elarion-sql-schema.json.
+      ElarionSqlSnapshotBuild    true for the build 'db snapshot' runs on (dotnet run with
+                                 -p:ElarionSqlSnapshotBuild=true): ELSQL043 and ELSQL044 fall back to the warnings
+                                 ELSQL041 and ELSQL030. Default: false.
+  -->
+  <PropertyGroup>
+    <ElarionSqlSchemaSnapshot Condition="'$(ElarionSqlSchemaSnapshot)' == ''">$(MSBuildProjectDirectory)/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELSQL027;ELSQL028;ELSQL030;ELSQL041;ELSQL045</WarningsNotAsErrors>
+    <!-- A mapped constraint the snapshot does not record yet (ADR-0173), and a row record that waits for its description (ADR-0176). -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELSQL061;ELSQL064</WarningsNotAsErrors>
+    <!-- Tenant rows (ADR-0190): a unique constraint without the tenant column, and hand-written SQL that never names it. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELSQL067;ELSQL068</WarningsNotAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <CompilerVisibleProperty Include="ElarionSqlSnapshotBuild"/>
+    <AdditionalFiles Include="$(ElarionSqlSchemaSnapshot)" Condition="Exists('$(ElarionSqlSchemaSnapshot)')"/>
+    <!-- The generator keeps the ones named like migration scripts (V…__, R__, B…__). -->
+    <AdditionalFiles Include="@(EmbeddedResource->WithMetadataValue('Extension', '.sql'))"/>
+  </ItemGroup>
+</Project>

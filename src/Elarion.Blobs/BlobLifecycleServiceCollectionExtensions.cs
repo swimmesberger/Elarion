@@ -1,8 +1,10 @@
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Blobs;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
-namespace Elarion.Blobs;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the provider-neutral pending-blob garbage collection. Provider packages call this from

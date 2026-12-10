@@ -125,6 +125,15 @@ public sealed class AuditScope(TimeProvider? timeProvider = null) : IAuditScope 
     }
 
     /// <inheritdoc />
+    public void SetResourceId(string id) {
+        if (!_frames.TryPeek(out var frame))
+            return;
+
+        frame.ResourceType ??= frame.DefaultResourceType;
+        frame.ResourceId = id;
+    }
+
+    /// <inheritdoc />
     public void AddChange(AuditChange change) {
         if (_frames.TryPeek(out var frame))
             frame.Changes.Add(change);

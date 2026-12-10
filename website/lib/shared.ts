@@ -1,7 +1,7 @@
 export const appName = 'Elarion';
 export const appTagline = 'Application framework for .NET';
 export const appDescription =
-  'Elarion is a source-generated .NET application framework for modular handlers, HTTP, JSON-RPC, MCP, background work, realtime, and PostgreSQL-backed infrastructure.';
+  'Elarion is a source-generated .NET application framework for modular handlers, HTTP endpoints and operations, MCP, background work, realtime, and PostgreSQL-backed infrastructure.';
 
 export const docsRoute = '/docs';
 export const docsImageRoute = '/og/docs';

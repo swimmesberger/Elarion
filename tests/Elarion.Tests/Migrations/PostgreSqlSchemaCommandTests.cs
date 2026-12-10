@@ -1,0 +1,525 @@
+using AwesomeAssertions;
+using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Migrations;
+using Elarion.Migrations.EntityFrameworkCore;
+using Elarion.Sql.PostgreSql;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+using Xunit;
+
+namespace Elarion.Tests.Migrations;
+
+/// <summary>
+/// The database commands on PostgreSQL (Docker-gated). The throwaway database lives on the same server; <c>db dump</c>
+/// runs the container's own <c>pg_dump</c>, so that the test does not depend on the client tools of the machine.
+/// </summary>
+[Trait("Category", "Integration")]
+public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fixture)
+    : SchemaCommandScenarios, IClassFixture<PostgreSqlMigrationsFixture> {
+    // The read a page of 'SELECT id, name, email FROM contacts.people WHERE id = @p0' runs, as the generator registers it.
+    private const string PageRead = Elarion.Sql.SqlPagingExtensions.PagePrefix
+                                    + "SELECT id, name, email FROM contacts.people WHERE id = @p0"
+                                    + Elarion.Sql.SqlPagingExtensions.PageSuffix;
+
+    protected override string ScriptPrefix => MigrationScriptDiscoveryTests.ScriptPrefix + "Streams.";
+
+    protected override string CountTablesSql =>
+        "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')";
+
+    protected override string? DumpTool => fixture.IsAvailable
+        ? $"docker exec -e PGUSER -e PGPASSWORD -e PGDATABASE {fixture.ContainerId} pg_dump"
+        : null;
+
+    protected override async Task<string> CreateDatabaseAsync() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        return await fixture.CreateDatabaseAsync(TestToken);
+    }
+
+    protected override void AddProvider(IServiceCollection services, string connectionString) {
+        services.AddElarionPostgreSql(connectionString);
+    }
+
+    protected override async Task ExecuteAsync(string connectionString, string sql) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(TestToken);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(TestToken);
+    }
+
+    protected override async Task<long> CountAsync(string connectionString, string sql) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(TestToken);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(TestToken), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    protected override string Table(string schema, string table) => $"{schema}.{table}";
+
+    protected override Task<long> CountScratchDatabasesAsync(string connectionString, string output) {
+        return CountAsync(connectionString, "SELECT count(*) FROM pg_database WHERE datname LIKE 'elarion\\_scratch\\_%'");
+    }
+
+    [Fact]
+    public async Task Snapshot_RunsCodeAndEfCoreSteps_OnTheThrowawayDatabase() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionDbContext<MigrationPlanEntityFrameworkTests.WidgetDbContext>(
+            (options, connection) => options.UseNpgsql(connection));
+        services.AddCodeMigration<MigrationPlanEntityFrameworkTests.WidgetSlugBackfill>();
+        services.AddElarionMigrations(o => {
+            o.ApplyOnStartup = false;
+            o.AddEntityFrameworkMigrations<MigrationPlanEntityFrameworkTests.WidgetDbContext>();
+        });
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        var snapshot = await SchemaSnapshot.ReadFileAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        snapshot.Streams.Single().Steps.Select(s => $"{s.Kind}:{s.Name}").Should().Equal(
+            "ef:20260901000100_CreateWidgets", "code:WidgetSlugBackfill", "ef:20260901000300_RequireSlug");
+        var widgets = snapshot.Tables.Should().ContainSingle().Which;
+        widgets.QualifiedName.Should().Be("public.widgets");
+        widgets.FindColumn("slug")!.Nullable.Should().BeFalse("the contract migration ran after the backfill");
+        widgets.FindColumn("id")!.Type.Should().Be("int4");
+        (await CountAsync(connectionString, CountTablesSql)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Snapshot_DescribesTheApplicationsStatements_OnTheThrowawayDatabase() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements(
+            "SELECT id, name, email FROM contacts.people WHERE id = @p0",
+            "SELECT count(*) AS n FROM contacts.people WHERE id = ANY(@p0)",
+            "SELECT p.name, i.id AS invoice FROM billing.invoices i LEFT JOIN contacts.people p ON p.id = i.person_id",
+            "SELECT phone FROM contacts.people",
+            "SELECT id FROM nowhere",
+            PageRead)));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        output.Should().Contain("Described 6 statement(s); the database refuses 2")
+            .And.Contain("refused   42703").And.Contain("refused   42P01");
+        var snapshot = await SchemaSnapshot.ReadFileAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        var statements = snapshot.Statements.Should().NotBeNull().And.HaveCount(6).And.Subject!.ToDictionary(s => s.Text);
+
+        // A page's derived-table read (ADR-0168): PostgreSQL follows each column through the derived table to its table.
+        var page = statements[PageRead];
+        page.Parameters.Should().Equal("int8");
+        page.Columns.Select(c => (c.Name, c.Type, c.Nullable, c.Table, c.Column)).Should().Equal(
+            ("id", "int8", false, "contacts.people", "id"),
+            ("name", "text", false, "contacts.people", "name"),
+            ("email", "text", true, "contacts.people", "email"));
+
+        var byId = statements["SELECT id, name, email FROM contacts.people WHERE id = @p0"];
+        byId.Error.Should().BeNull();
+        byId.Parameters.Should().Equal("int8");
+        byId.Columns.Select(c => (c.Name, c.Type, c.Nullable, c.Table, c.Column)).Should().Equal(
+            ("id", "int8", false, "contacts.people", "id"),
+            ("name", "text", false, "contacts.people", "name"),
+            ("email", "text", true, "contacts.people", "email"));
+
+        var count = statements["SELECT count(*) AS n FROM contacts.people WHERE id = ANY(@p0)"];
+        count.Parameters.Should().Equal("_int8");
+        count.Columns.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new { Name = "n", Type = "int8", Nullable = (bool?)null, Table = (string?)null, Column = (string?)null },
+            "a computed column has no table column, so its nullability is not known");
+
+        var joined = statements[
+            "SELECT p.name, i.id AS invoice FROM billing.invoices i LEFT JOIN contacts.people p ON p.id = i.person_id"];
+        joined.Parameters.Should().BeEmpty();
+        // name is NOT NULL in its table, but the left join's inner side reads NULL without a match (ADR-0176).
+        joined.Columns.Select(c => (c.Name, c.Nullable, c.Table, c.Column)).Should().Equal(
+            ("name", true, "contacts.people", "name"), ("invoice", false, "billing.invoices", "id"));
+
+        statements["SELECT phone FROM contacts.people"].Error!.Code.Should().Be("42703");
+        statements["SELECT id FROM nowhere"].Error!.Code.Should().Be("42P01");
+        (await CountScratchDatabasesAsync(connectionString, output)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Status_ExitsNonZero_WhenAStatementIsNotDescribedInTheSnapshot() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements("SELECT id FROM contacts.people")));
+        (await RunAsync(services, "db", "snapshot")).ExitCode.Should().Be(0);
+        (await RunAsync(services, "db", "migrate")).ExitCode.Should().Be(0);
+        (await RunAsync(services, "db", "status")).ExitCode.Should().Be(0);
+
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(
+            new Statements("SELECT id FROM contacts.people", "SELECT name\nFROM contacts.people")));
+        var (exitCode, output) = await RunAsync(services, "db", "status");
+
+        exitCode.Should().Be(1, output);
+        output.Should().Contain("stale     statement not described: SELECT name FROM contacts.people")
+            .And.Contain("write it again with 'db snapshot'");
+    }
+
+    [Fact]
+    public async Task Snapshot_DescribesNoStatement_WhenTheApplicationHasNone() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements()));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        output.Should().Contain("Described 0 statement(s).");
+        var snapshot = await SchemaSnapshot.ReadFileAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        snapshot.Statements.Should().NotBeNull().And.BeEmpty(
+            "an empty list says the statements were described, which lets the build report one that was not");
+    }
+
+    [Fact]
+    public async Task Describe_ReadsTypesKeysChecksEnumsAndComments_AndLeavesOutWhatIsNotTheApplicationsSchema() {
+        var connectionString = await CreateDatabaseAsync();
+        await ExecuteAsync(connectionString,
+            """
+            CREATE TYPE mood AS ENUM ('sad', 'happy');
+            CREATE DOMAIN email AS text NOT NULL;
+            CREATE TABLE things (
+              id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+              serial_no serial,
+              code varchar(20) NOT NULL UNIQUE,
+              tags text[],
+              feeling mood,
+              contact email,
+              kind text NOT NULL DEFAULT 'a' CHECK (kind IN ('a', 'b')),
+              total numeric GENERATED ALWAYS AS (id * 2) STORED,
+              a int, b int
+            );
+            CREATE UNIQUE INDEX ux_things_ab ON things (b, a);
+            CREATE UNIQUE INDEX ux_things_partial ON things (a) WHERE a > 0;
+            COMMENT ON TABLE things IS 'A thing.';
+            COMMENT ON COLUMN things.code IS 'The code.';
+            CREATE VIEW thing_codes AS SELECT id, code FROM things;
+            CREATE TABLE elarion_schema_history (id int);
+            CREATE TABLE "__EFMigrationsHistory" (id int);
+            CREATE TABLE events (at date NOT NULL) PARTITION BY RANGE (at);
+            CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+            """);
+        await using var provider = Services(connectionString).BuildServiceProvider();
+        var tools = provider.GetRequiredService<IMigrationDatabaseTools>();
+
+        var schema = await tools.DescribeAsync(new SchemaDescribeOptions {
+            ExcludedHistories = [new MigrationHistoryLocation { TableName = "elarion_schema_history" }]
+        }, TestToken);
+
+        schema.DefaultSchema.Should().Be("public");
+        schema.Tables.Select(t => t.QualifiedName).Should().Equal("public.events", "public.thing_codes", "public.things");
+        schema.FindTable("thing_codes")!.Kind.Should().Be(SchemaTableKind.View);
+        var things = schema.FindTable("things")!;
+        things.Comment.Should().Be("A thing.");
+        things.PrimaryKey.Should().Equal("id");
+        things.UniqueKeys.Select(k => string.Join(",", k)).Should().Equal("b,a", "code");
+        things.UniqueConstraints.Should().BeEquivalentTo(new[] {
+            new SchemaUniqueConstraint { Name = "things_code_key", Columns = ["code"] },
+            new SchemaUniqueConstraint { Name = "things_pkey", Columns = ["id"], Primary = true },
+            new SchemaUniqueConstraint { Name = "ux_things_ab", Columns = ["b", "a"] },
+            new SchemaUniqueConstraint { Name = "ux_things_partial", Columns = ["a"], Partial = true }
+        }, options => options.WithStrictOrdering());
+        Column("id").Should().BeEquivalentTo(new { Type = "int8", Nullable = false, Identity = true });
+        Column("serial_no").Should().BeEquivalentTo(new { Type = "int4", Identity = true });
+        Column("code").Should().BeEquivalentTo(new { Type = "varchar", Comment = "The code." });
+        Column("tags").Should().BeEquivalentTo(new { Type = "_text", Nullable = true });
+        Column("feeling").Type.Should().Be("mood");
+        Column("contact").Should().BeEquivalentTo(new { Type = "text", Nullable = false }, "a domain is described by its base type");
+        Column("kind").Values.Should().Equal("a", "b");
+        Column("total").Generated.Should().BeTrue();
+        schema.Enums.Should().ContainSingle().Which.Labels.Should().Equal("sad", "happy");
+
+        SchemaColumn Column(string name) => things.FindColumn(name)!;
+    }
+
+    [Fact]
+    public async Task Snapshot_MarksTheOuterSideOfAJoinNullable_InAStatementWithParameters() {
+        // Regression: the generic plan was asked for the text with its @p0, which PostgreSQL refuses.
+        const string text = "SELECT p.name, i.id AS invoice FROM billing.invoices i LEFT JOIN contacts.people p "
+                            + "ON p.id = i.person_id WHERE i.id >= @p0 AND p.email IS DISTINCT FROM @p1";
+        var connectionString = await CreateDatabaseAsync();
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements(text)));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        var snapshot = await SchemaSnapshot.ReadFileAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        var joined = snapshot.Statements.Should().ContainSingle().Which;
+        joined.Parameters.Should().Equal("int8", "text");
+        joined.Columns.Select(c => (c.Name, c.Nullable)).Should().Equal(("name", true), ("invoice", false));
+    }
+
+    [Fact]
+    public async Task Snapshot_DescribesARowRecordsStatement_FromWhichTheGeneratorWritesItsProperties() {
+        // Spec 0040, FR-014 to FR-016 end to end: the generator registers the row record's statement, db snapshot
+        // describes it on PostgreSQL, and the generator writes the record's properties from that description.
+        const string record =
+            """"
+            #nullable enable
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Sql;
+
+            namespace Sample.Billing;
+
+            [SqlRecord(FromStatement = nameof(Query))]
+            public sealed partial record InvoicePayer {
+                public static SqlStatement Query(long minimum) => new(
+                    $"""
+                     SELECT i.id AS invoice, p.name AS payer_name, p.email FROM billing.invoices i
+                     LEFT JOIN contacts.people p ON p.id = i.person_id WHERE i.id >= {minimum}
+                     """);
+            }
+
+            public static class Payers {
+                public static async Task<string?> FirstAsync(ISqlSession db, CancellationToken ct) {
+                    var rows = await db.QueryAsync<InvoicePayer>(InvoicePayer.Query(1), ct);
+                    long invoice = rows[0].Invoice;
+                    return invoice + rows[0].PayerName + rows[0].Email;
+                }
+            }
+            """";
+        var connectionString = await CreateDatabaseAsync();
+        var registered = RowRecordGeneration.RegisteredStatements(record);
+        registered.Should().Equal(
+            "SELECT i.id AS invoice, p.name AS payer_name, p.email FROM billing.invoices i\n"
+            + "LEFT JOIN contacts.people p ON p.id = i.person_id WHERE i.id >= @p0");
+        var services = Services(connectionString);
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements([.. registered])));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        var snapshot = await File.ReadAllTextAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        var (errors, generated) = RowRecordGeneration.Compile(record, snapshot);
+        errors.Should().BeEmpty();
+        // name is NOT NULL in contacts.people, but the left join's inner side reads NULL without a match.
+        generated.Should().Contain("public required long Invoice { get; init; }")
+            .And.Contain("public string? PayerName { get; init; }")
+            .And.Contain("public string? Email { get; init; }");
+    }
+
+    [Fact]
+    public async Task MigrationAddFromDbContext_MigratesAFreshDatabaseToTheSchemaEnsureCreatedMakes_AndBaselineAdoptsOne() {
+        // The script is written from the model alone; the configured database is never touched.
+        var written = await RunAsync(ShopServices(await CreateDatabaseAsync(), null),
+            "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopDbContext));
+        written.ExitCode.Should().Be(0, written.Output);
+        var script = Directory.GetFiles(Path.Combine(ContentRoot, "Migrations"), "V*__create_schema.sql").Single();
+        var version = Path.GetFileName(script)[1..15];
+
+        var ensured = await CreateDatabaseAsync();
+        await using (var context = new ShopDbContext(
+                         new DbContextOptionsBuilder<ShopDbContext>().UseNpgsql(ensured).Options))
+            (await context.Database.EnsureCreatedAsync(TestToken)).Should().BeTrue();
+
+        var migrated = await CreateDatabaseAsync();
+        var migrate = await RunAsync(ShopServices(migrated, script), "db", "migrate");
+        migrate.ExitCode.Should().Be(0, migrate.Output);
+        migrate.Output.Should().Contain("create_schema");
+
+        var expected = await DescribeAsync(ensured);
+        var actual = await DescribeAsync(migrated);
+        expected.Tables.Select(t => t.Name).Should().BeEquivalentTo("shop_customers", "shop_orders");
+        SchemaDrift.Compare(expected, actual).Should().BeEmpty();
+        SchemaDrift.Compare(actual, expected).Should().BeEmpty();
+        (await IndexesAsync(migrated)).Should().Equal(await IndexesAsync(ensured));
+
+        // The database EnsureCreated made has the tables: the script fails there until db baseline records it as run.
+        var refused = await RunAsync(ShopServices(ensured, script), "db", "migrate");
+        refused.ExitCode.Should().Be(1, refused.Output);
+        var baseline = await RunAsync(ShopServices(ensured, script), "db", "baseline", version);
+        baseline.ExitCode.Should().Be(0, baseline.Output);
+        var adopted = await RunAsync(ShopServices(ensured, script), "db", "migrate");
+        adopted.ExitCode.Should().Be(0, adopted.Output);
+        adopted.Output.Should().Contain("nothing to apply");
+        (await RunAsync(ShopServices(ensured, script), "db", "baseline", version)).ExitCode.Should().Be(1,
+            "a database with history is never baselined again");
+    }
+
+    [Fact]
+    public async Task SnapshotAndStatus_CompareEveryEfModelWithTheSnapshot_InTheCatalogsTypesAndSpelling() {
+        var connectionString = await CreateDatabaseAsync();
+        // The plan creates both contexts' tables from their create scripts, as after a move off EnsureCreated; the
+        // ledger's is a PascalCase table in a PascalCase schema, with an array column.
+        var scripts = Directory.CreateDirectory(Path.Combine(ContentRoot, "Scripts")).FullName;
+        var shopScript = Path.Combine(scripts, "V1__shop.sql");
+        var ledgerScript = Path.Combine(scripts, "V2__ledger.sql");
+        await using (var shop = new ShopDbContext(new DbContextOptionsBuilder<ShopDbContext>().UseNpgsql(connectionString).Options))
+            await File.WriteAllTextAsync(shopScript, shop.Database.GenerateCreateScript(), TestToken);
+        await using (var ledger = new LedgerDbContext(new DbContextOptionsBuilder<LedgerDbContext>().UseNpgsql(connectionString).Options))
+            await File.WriteAllTextAsync(ledgerScript, ledger.Database.GenerateCreateScript(), TestToken);
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionDbContext<ShopDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddElarionDbContext<LedgerDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddEntityFrameworkCreateScripts();
+        services.AddElarionMigrations(o => {
+            o.ApplyOnStartup = false;
+            o.AddStepSource(new ScriptFile(shopScript)).AddStepSource(new ScriptFile(ledgerScript));
+        });
+
+        // The models agree with the catalog's own description of the schema their scripts made.
+        var written = await RunAsync(services, "db", "snapshot");
+        written.ExitCode.Should().Be(0, written.Output);
+        written.Output.Should().NotContain("model ").And.NotContain("note ");
+        (await RunAsync(services, "db", "migrate")).ExitCode.Should().Be(0);
+        var agreeing = await RunAsync(services, "db", "status");
+        agreeing.ExitCode.Should().Be(0, agreeing.Output);
+        agreeing.Output.Should().NotContain("model ");
+        // Each context that agrees says so, with the number of tables compared, in both commands.
+        foreach (var output in new[] { written.Output, agreeing.Output })
+            output.Should().Contain("LedgerDbContext matches the schema snapshot (1 table(s) compared).")
+                .And.Contain("ShopDbContext matches the schema snapshot (2 table(s) compared).");
+
+        // A baseline script from one context would stand for the whole stream, and the snapshot records the other's
+        // table in it too: refused, naming the table, unless --partial.
+        var partial = await RunAsync(services, "migration", "add", "baseline", "--from-dbcontext", nameof(ShopDbContext),
+            "--kind", "B", "--output", Path.Combine(ContentRoot, "Baseline"));
+        partial.ExitCode.Should().Be(2, partial.Output);
+        partial.Output.Should().Contain("lacks 1 of the 3 table(s) and view(s)").And.Contain(": Billing.Invoices.");
+
+        // A model that did not follow the scripts fails db status, line by line.
+        services.AddElarionDbContext<DriftedShopDbContext>((options, connection) => options.UseNpgsql(connection));
+        var drifted = await RunAsync(services, "db", "status");
+        drifted.ExitCode.Should().Be(1, drifted.Output);
+        drifted.Output.Split('\n').Where(l => l.StartsWith("model ", StringComparison.Ordinal))
+            .Select(l => l["model     ".Length..].TrimEnd('\r'))
+            .Should().BeEquivalentTo(
+                "column public.shop_customers.Email is nullable in the snapshot, NOT NULL in DriftedShopDbContext.",
+                "column public.shop_orders.\"Amount\" of DriftedShopDbContext is missing from the snapshot.",
+                "column public.shop_orders.Total is in the snapshot but not in DriftedShopDbContext.",
+                "column public.shop_orders.Status has the type varchar in the snapshot, int4 in DriftedShopDbContext.");
+    }
+
+    private static ServiceCollection ShopServices(string connectionString, string? script) {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionDbContext<ShopDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddEntityFrameworkCreateScripts();
+        services.AddElarionMigrations(o => {
+            o.ApplyOnStartup = false;
+            if (script is not null) o.AddStepSource(new ScriptFile(script));
+        });
+        return services;
+    }
+
+    private static async Task<SchemaSnapshot> DescribeAsync(string connectionString) {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        await using var provider = services.BuildServiceProvider();
+        return await provider.GetRequiredService<IMigrationDatabaseTools>().DescribeAsync(
+            new SchemaDescribeOptions {
+                ExcludedHistories = [new MigrationHistoryLocation { TableName = "elarion_schema_history" }]
+            },
+            TestToken);
+    }
+
+    private static async Task<IReadOnlyList<string>> IndexesAsync(string connectionString) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(TestToken);
+        await using var command = new NpgsqlCommand(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename LIKE 'shop\\_%' ORDER BY indexdef",
+            connection);
+        var indexes = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(TestToken);
+        while (await reader.ReadAsync(TestToken)) indexes.Add(reader.GetString(0));
+        return indexes;
+    }
+
+    /// <summary>
+    /// A script the test wrote, as a step of the application's stream: an application embeds it, which a test cannot do
+    /// after its assembly is built.
+    /// </summary>
+    private sealed class ScriptFile(string path) : IMigrationStepSource {
+        public MigrationStepSet Discover(IServiceProvider services) {
+            var name = Path.GetFileName(path);
+            MigrationScriptDiscovery.TryParseScriptName(name, out var version, out var description, out var isBaseline,
+                out var error).Should().BeTrue(error);
+            var sql = MigrationChecksum.Normalize(File.ReadAllText(path));
+            return new MigrationStepSet {
+                Steps = [
+                    new ScriptMigrationStep {
+                        ResourceName = name, ScriptName = name, Sql = sql, ContentChecksum = MigrationChecksum.Compute(sql),
+                        NoTransaction = false, ParsedVersion = version, ScriptDescription = description,
+                        IsBaseline = isBaseline
+                    }
+                ],
+                Errors = []
+            };
+        }
+    }
+
+    [Fact]
+    public async Task Snapshot_DescribesAStatementOverAQuotedTable_AndTheGeneratorReadsItsSpelling() {
+        // ADR-0185: a table as EF Core creates it on Npgsql. The scanner registers the statement with its quoted names,
+        // db snapshot describes it, and the generator matches the snapshot's names by their real spelling.
+        const string record =
+            """"
+            #nullable enable
+            using System;
+            using Elarion.Sql;
+
+            namespace Sample.Workspaces;
+
+            [SqlRecord("WorkspaceMembers", FromSchema = true)]
+            public sealed partial record WorkspaceMember {
+                public required string Role { get; init; }
+            }
+
+            [SqlRecord(FromStatement = nameof(Query))]
+            public sealed partial record MemberUser {
+                public static SqlStatement Query(Guid workspace) => new(
+                    $"""SELECT m."UserId", m.joined_at FROM "WorkspaceMembers" m WHERE m."WorkspaceId" = {workspace}""");
+            }
+            """";
+        var connectionString = await CreateDatabaseAsync();
+        var registered = RowRecordGeneration.RegisteredStatements(record);
+        registered.Should().Equal(
+            """SELECT m."UserId", m.joined_at FROM "WorkspaceMembers" m WHERE m."WorkspaceId" = @p0""");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionMigrations(o => {
+            o.ApplyOnStartup = false;
+            o.AddCodeMigrations(new StreamSteps.Contacts.ContactsStep("1",
+                """
+                CREATE TABLE "WorkspaceMembers" (
+                    "Id" uuid PRIMARY KEY, "WorkspaceId" uuid NOT NULL, "UserId" text NOT NULL, "Role" text NOT NULL,
+                    joined_at timestamptz NULL)
+                """));
+        });
+        services.Replace(ServiceDescriptor.Singleton<ISchemaStatementSource>(new Statements([.. registered])));
+
+        var (exitCode, output) = await RunAsync(services, "db", "snapshot");
+
+        exitCode.Should().Be(0, output);
+        var text = await File.ReadAllTextAsync(Path.Combine(ContentRoot, SchemaSnapshot.FileName), TestToken);
+        var snapshot = SchemaSnapshot.Parse(text);
+        snapshot.FindTable("public.WorkspaceMembers")!.Columns.Select(c => c.Name).Should()
+            .Equal("Id", "WorkspaceId", "UserId", "Role", "joined_at");
+        snapshot.Statements.Should().ContainSingle().Which.Columns.Select(c => (c.Name, c.Nullable)).Should()
+            .Equal(("UserId", false), ("joined_at", true));
+        var (errors, generated) = RowRecordGeneration.Compile(record, text);
+        errors.Should().BeEmpty();
+        generated.Should().Contain("public required string UserId { get; init; }")
+            .And.Contain("public global::System.DateTimeOffset? JoinedAt { get; init; }")
+            .And.Contain("public required global::System.Guid WorkspaceId { get; init; }")
+            .And.Contain("FROM \\\"WorkspaceMembers\\\"");
+    }
+
+    /// <summary>The statements a test has <c>db snapshot</c> describe, in place of the generated list.</summary>
+    private sealed class Statements(params string[] texts) : ISchemaStatementSource {
+        IReadOnlyCollection<string> ISchemaStatementSource.Statements => texts;
+    }
+}

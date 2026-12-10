@@ -25,12 +25,12 @@ export function PipelineDiagram() {
       viewBox="0 0 960 330"
       className="h-auto w-full"
       role="img"
-      aria-label="Every transport — JSON-RPC, REST, MCP, scheduled jobs, and events — enters one pipeline: observability, authorization, feature gate, validation, resilience, transaction, caching, then your handler. After the handler, domain events dispatch inline in the same transaction and integration events deliver after commit. Each optional stage attaches only when the handler asks for it."
+      aria-label="Every transport — operations, REST, MCP, scheduled jobs, and events — enters one pipeline: observability, authorization, feature gate, validation, resilience, transaction, caching, then your handler. After the handler, domain events dispatch inline in the same transaction and integration events deliver after commit. Each optional stage attaches only when the handler asks for it."
       xmlns="http://www.w3.org/2000/svg"
     >
       {/* the transports enter as one arrow */}
       <text x={30} y={132} fontSize={11} letterSpacing="0.1em" fill="var(--color-fd-muted-foreground)">
-        JSON-RPC
+        OPERATIONS
       </text>
       <text x={30} y={150} fontSize={11} letterSpacing="0.1em" fill="var(--color-fd-muted-foreground)">
         REST · MCP

@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Builder;
+using Elarion.Identity;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -8,7 +10,6 @@ using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
 using Elarion.AspNetCore;
 using Elarion.AspNetCore.Identity;
-using Elarion.JsonRpc;
 using Elarion.JsonRpc.Mcp;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,9 +20,9 @@ namespace Elarion.Tests.AspNetCore;
 
 /// <summary>
 /// Regression for the feedback bug: a handler injecting <c>ICurrentUser</c> must see the authenticated
-/// principal under <b>every</b> transport — plain HTTP endpoints, JSON-RPC (single and batch), and MCP —
-/// even though the dispatchers run each call in a fresh DI child scope. No <c>IHttpContextAccessor</c>,
-/// no <c>AsyncLocal</c>: JSON-RPC/HTTP inherit the request-scope snapshot; MCP seeds from the per-message
+/// principal under <b>every</b> transport — plain HTTP endpoints, the operation wire, and MCP —
+/// although MCP runs each call in a DI scope of its own. No <c>IHttpContextAccessor</c>,
+/// no <c>AsyncLocal</c>: the operation wire and HTTP read the request-scope snapshot; MCP seeds from the per-message
 /// principal.
 /// </summary>
 public sealed class CurrentUserTransportTests {
@@ -57,53 +58,31 @@ public sealed class CurrentUserTransportTests {
     }
 
     [Fact]
-    public async Task JsonRpc_Single_HandlerReadsAuthenticatedCurrentUser() {
+    public async Task Operation_HandlerReadsAuthenticatedCurrentUser() {
         await using var provider = BuildProvider();
-        // The endpoint captures ctx.User into the dispatch context, so no middleware is required here.
-        var context = CreateContext(
-            provider,
-            """{ "jsonrpc": "2.0", "method": "whoami", "params": {}, "id": 1 }""",
-            "user-42");
+        using var requestScope = provider.CreateScope();
+        var context = CreateContext(requestScope.ServiceProvider, "{}", "user-42");
+        await SeedRequestScopeAsync(context);
 
-        await JsonRpcEndpoint.HandleRpc(context);
+        // The operation runs in the request scope, where UseElarion seeded the current user.
+        await new OperationEndpoint(Route(provider), SerializerOptions).InvokeAsync(context);
 
-        var result = ReadResponse(context).RootElement.GetProperty("result");
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        var result = ReadResponse(context).RootElement;
         result.GetProperty("userId").GetString().Should().Be("user-42");
         result.GetProperty("authenticated").GetBoolean().Should().BeTrue();
     }
 
     [Fact]
-    public async Task JsonRpc_Batch_EachItemReadsAuthenticatedCurrentUser() {
-        await using var provider = BuildProvider();
-        var context = CreateContext(
-            provider,
-            """
-            [
-              { "jsonrpc": "2.0", "method": "whoami", "params": {}, "id": 1 },
-              { "jsonrpc": "2.0", "method": "whoami", "params": {}, "id": 2 }
-            ]
-            """,
-            "user-99");
-
-        await JsonRpcEndpoint.HandleRpc(context);
-
-        var response = ReadResponse(context);
-        response.RootElement.GetArrayLength().Should().Be(2);
-        foreach (var item in response.RootElement.EnumerateArray())
-            item.GetProperty("result").GetProperty("userId").GetString().Should().Be("user-99");
-    }
-
-    [Fact]
     public async Task Mcp_ToolCall_HandlerReadsAuthenticatedCurrentUser() {
         await using var provider = BuildProvider();
-        var dispatcher = provider.GetRequiredService<JsonRpcDispatcher>();
-        // MCP has no request scope; ElarionMcpServerTool captures RequestContext.User into the context, and the
-        // current-user initializer seeds ICurrentUser from that captured principal — the same path as JSON-RPC.
+                // MCP has no request scope; ElarionMcpServerTool captures RequestContext.User into the context, and the
+        // current-user initializer seeds ICurrentUser from that captured principal — the snapshot the request scope gets from the middleware elsewhere.
         var context = new DispatchScopeContext();
         context.Set<ClaimsPrincipal>(Authenticated("user-mcp"));
 
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher.Registry, HandlerTransports.Mcp, "whoami",
+            provider.GetRequiredService<HandlerDispatcher>(), HandlerTransports.Mcp, "whoami",
             JsonSerializer.SerializeToElement(new { }, SerializerOptions), provider, SerializerOptions, context,
             TestContext.Current.CancellationToken);
 
@@ -118,17 +97,22 @@ public sealed class CurrentUserTransportTests {
     };
 
     private static ServiceProvider BuildProvider() {
-        var dispatcher = new JsonRpcDispatcher(SerializerOptions)
+        var dispatcher = new HandlerDispatcher()
             .Map<WhoAmIQuery, WhoAmIResponse>("whoami")
             .Freeze();
 
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.ClearProviders());
-        services.AddElarionJsonRpc();
         services.AddSingleton(dispatcher);
-        services.AddElarionCurrentUser();
+        services.AddElarionClaimsCurrentUser();
         services.AddScoped<IHandler<WhoAmIQuery, Result<WhoAmIResponse>>, WhoAmIHandler>();
         return services.BuildServiceProvider();
+    }
+
+    private static HandlerRoute Route(IServiceProvider provider) {
+        provider.GetRequiredService<HandlerDispatcher>().TryGetRoute("whoami", HandlerTransports.Rpc, out var route)
+            .Should().BeTrue();
+        return route;
     }
 
     private static ClaimsPrincipal Authenticated(string userId) {
@@ -146,7 +130,7 @@ public sealed class CurrentUserTransportTests {
         return context;
     }
 
-    // Simulates app.UseElarionCurrentUser(): the middleware seeds the current-user snapshot into the request
+    // Simulates app.UseElarion(): the middleware seeds the current-user snapshot into the request
     // scope (context.RequestServices), where the HTTP handler resolves it.
     private static Task SeedRequestScopeAsync(HttpContext context) {
         return new CurrentUserMiddleware(_ => Task.CompletedTask).InvokeAsync(context);

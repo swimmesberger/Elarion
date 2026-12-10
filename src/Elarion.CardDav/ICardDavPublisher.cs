@@ -60,8 +60,8 @@ internal sealed class CardDavPublisher(
     IEnumerable<CardDavLiveSourceRegistration> liveSources)
     : ICardDavPublisher {
     private IDavCollectionStore Store => field ??= services.GetService<IDavCollectionStore>() ?? throw new InvalidOperationException(
-        "No IDavCollectionStore is registered, so contacts cannot be published. Call AddElarionWebDavEntityFrameworkCore<TDbContext>() "
-        + "(Elarion.WebDav.EntityFrameworkCore), AddElarionInMemoryDavStore() for tests, or serve the source live with "
+        "No IDavCollectionStore is registered, so contacts cannot be published. Call AddElarionPostgreSqlWebDav() "
+        + "(Elarion.WebDav.PostgreSql), AddElarionInMemoryDavStore() for tests, or serve the source live with "
         + "AddElarionCardDavLiveSource<TQuery, TAddressBooks>().");
 
     public async ValueTask<bool> PublishAsync(CardDavAddress address, Contact contact, CancellationToken cancellationToken = default) {

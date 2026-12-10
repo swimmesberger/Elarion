@@ -130,7 +130,6 @@ public sealed class SqlMapperIntegrationTests(PostgreSqlSqlMapperFixture fixture
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(fixture.ConnectionString);
-        services.AddElarionSqlSession();
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ISqlSession>();
@@ -300,8 +299,9 @@ public sealed class SqlMapperIntegrationTests(PostgreSqlSqlMapperFixture fixture
 
         // Single-row insert via the generated full-row INSERT — no command/parameter ceremony.
         var first = new SqlPositionalRow(Guid.CreateVersion7(), "a", 1);
+        // A record without [SqlGenerated] columns gets back the row it inserted.
         var inserted = await db.InsertAsync(first, cancellationToken: Ct);
-        inserted.Should().Be(1);
+        inserted.Should().Be(first);
 
         // Batch insert owns the transaction + reused command; the suffix composes ON CONFLICT.
         var batch = new[] {
@@ -368,6 +368,9 @@ public sealed class SqlMapperIntegrationTests(PostgreSqlSqlMapperFixture fixture
         provider.GetRequiredService<ISqlRowMapper<SqlItem>>().Should().BeOfType<SqlItemSqlMapper>();
         provider.GetRequiredService<ISqlRowMapper<SqlPositionalRow>>()
             .Should().BeSameAs(SqlPositionalRowSqlMapper.Instance);
+        // The archived row of a record with an archive table (spec 0028) is registered with its record.
+        provider.GetRequiredService<ISqlRowMapper<ArchiveOrderArchived>>()
+            .Should().BeSameAs(ArchiveOrderArchivedSqlMapper.Instance);
     }
 
     [Fact]

@@ -26,6 +26,9 @@ framework bindings and routing recipes are their own pages:
   <Card title="Routing" href="/docs/concepts/frontend-modules/routing">
     Module-owned route subtrees, the `redirectUnless` guard, and the TanStack Start SSR shim.
   </Card>
+  <Card title="UI packages" href="/docs/concepts/frontend-modules/ui-packages">
+    The shell contract, list and command state on the generated client, and the data table, command form and dialogs.
+  </Card>
   <Card title="Angular" href="/docs/concepts/frontend-modules/angular">
     `provideContributions`, signal-based slots, and a self-owned `*extensionSlot` directive.
   </Card>
@@ -65,12 +68,14 @@ permission (see [TypeScript client › Method requirements](/docs/capabilities/t
 
 ## What you import vs. what you own
 
-The package ships the *machinery* with fixed semantics; the application owns the *points* and the shell —
-Elarion deliberately ships no UI kit and no router integration:
+The package ships the *machinery* with fixed semantics; the application owns its *points* and the shell — the
+contributions package ships no components and no router integration. The components, and the shell contract with
+the shell's own points, are in the [UI packages](/docs/concepts/frontend-modules/ui-packages), which an
+application may use or not:
 
 | You import (fixed semantics) | You own (copy from the sample) |
 | --- | --- |
-| `defineExtensionPoint`, `defineModule`, `contribute`, `ItemOf`/`ContextOf` | Your extension points (`sidebarItems`, …) and payload types |
+| `defineExtensionPoint`, `defineModule`, `contribute`, `ItemOf`/`ContextOf` | Your extension points (`clientRowActions`, …) and payload types; the shell's own points come from the [shell contract](/docs/concepts/frontend-modules/ui-packages#the-shell-contract) when you use it |
 | The `when` evaluator and its strict AND semantics | The kit instantiation binding your (generated or hand-authored) vocabulary |
 | `createContributionRegistry` (filter + deterministic order + id validation) | The app shell that renders each slot |
 | `createStaticCapabilities` (the no-snapshot `CapabilityReader`) | The real snapshot wiring once `elarion.session` exists |
@@ -106,10 +111,12 @@ rejects every value. A backend without permissions/flags/roles binds `{ module: 
 stray `when: { permission: … }` is a compile error — see
 [No auth, no session snapshot yet](#no-auth-no-session-snapshot-yet) for the full recipe.
 
-Declare points where the slot's owner lives — the shell for a sidebar, a module for its own surface. The
-payload shape is deliberately **yours**: whatever your shell needs to render an entry (keep `to` a plain
-string so the point stays router-agnostic data — the shell is the one place that hands it to a router
-link):
+Declare points where the slot's owner lives — the shell for a sidebar, a module for its own surface. With the
+[UI packages](/docs/concepts/frontend-modules/ui-packages), the shell's points are the shell contract's
+(`shellNavigation`, …), whose payloads Elarion defines so a packaged module can contribute to any application's
+shell. Without them, or for a place of your own, the payload shape is **yours**: whatever your shell needs to
+render an entry (keep `to` a plain string so the point stays router-agnostic data — the shell is the one place
+that hands it to a router link):
 
 ```ts title="platform/points.ts"
 import type { LucideIcon } from "lucide-react"
@@ -251,7 +258,9 @@ site; the Billing sample's client row actions do exactly that.
 ### Pattern: one navigation point, a desktop sidebar and a phone tab bar
 
 A phone shell (bottom tab bar + a "More" sheet) does not need a second navigation point. Keep the one
-`sidebarItems` point and let each contribution say how it ranks on a phone — the shell picks the tabs:
+navigation point and let each contribution say how it ranks on a phone — the shell picks the tabs. The shell
+contract's `shellNavigation` has this rank as `phoneTab` and ships the picker as `phoneTabs(items, max)`; an
+app-owned point does the same:
 
 ```ts title="platform/points.ts"
 export interface SidebarItem {
@@ -276,16 +285,20 @@ Rank rather than flag: `useContributions` has already dropped what the user may 
 scoped role whose top-ranked areas are hidden falls through to the next ranked ones and still gets a full
 tab bar — a boolean `mobile: true` leaves gaps instead. Don't promote unranked items to fill the bar; the
 "More" sheet renders every visible item, grouped exactly like the desktop sidebar, so nothing becomes
-unreachable. The rank stays app data on an app-owned payload (ADR-0032) — Elarion ships no shell.
+unreachable. Elarion ships no shell layout: the tab bar and the sheet are the application's.
 
 ## Reference usage
 
-The [Billing sample's web app](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing/web) is
-the living reference: module folders, the shell-owned sidebar point, the cross-module row-action point,
-snapshot-gated routes, and the composition root — start a new app by copying its app-owned half.
+The [Billing sample's web app](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing/Billing.Web) is
+the living reference: module folders, navigation contributed to the shell contract's `shellNavigation`, the
+cross-module row-action point, snapshot-gated routes, the composition root, and pages on the
+[UI packages](/docs/concepts/frontend-modules/ui-packages) — start a new app by copying its app-owned half.
 
 ## See also
 
 - [Client capabilities](/docs/concepts/client-capabilities) — the snapshot and typed vocabulary `when` clauses evaluate against.
 - [Cross-module communication](/docs/concepts/cross-module-communication) — the backend boundary model this mirrors.
-- [ADR-0032](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0032-frontend-contribution-model.md) — decisions and non-goals (no micro-frontends, no C#-declared UI, no UI kit, no bespoke router).
+- [ADR-0032](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0032-frontend-contribution-model.md) — decisions and non-goals (no micro-frontends, no C#-declared UI, no bespoke router); its "no UI kit" is amended by [ADR-0112](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0112-elarion-ships-ui-components.md).
+- [UI packages](/docs/concepts/frontend-modules/ui-packages) — the shell contract and the bound components.
+- [Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules) — a module's UI as an npm package, found
+  among the application's dependencies by the `elarionUiModules()` Vite plugin and mounted by its route factory.

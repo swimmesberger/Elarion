@@ -22,8 +22,10 @@ included), generated mappers, ~120–160 ms start to first response — is
 
 The core property: **if it builds, it maps**. A `[SqlRecord]` type gets an explicit generated mapper;
 a type without one has no mapper to call. There is no reflection twin to fall back to — an unmapped
-type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL011`), never a
-runtime surprise.
+type, an unsupported property, a duplicate column are compile errors (`ELSQL001`–`ELSQL020`, `ELSQL031`,
+`ELSQL035`), never a runtime surprise. With a [schema snapshot](#the-schema-snapshot-in-the-build) in the project, so
+is a record that does not match its table, an archive table that does not match its live table, or a foreign key
+that does not match the key it references (`ELSQL021`–`ELSQL026`, `ELSQL032`–`ELSQL034`, `ELSQL036`).
 
 ## Quick start
 
@@ -37,7 +39,7 @@ public sealed partial record Order {
     public required Guid Id { get; init; }
     public required string CustomerName { get; init; }
     public string? Note { get; init; }
-    public required OrderStatus Status { get; init; }   // enums map via their underlying type
+    public required OrderStatus Status { get; init; }   // stored by its name: 'Open', 'Closed'
     public DateTimeOffset CreatedAt { get; init; }
 }
 ```
@@ -69,10 +71,14 @@ Write with the same self-mapping on the same injected session — no
 command/transaction/`BindParameters` ceremony:
 
 ```csharp
-await db.InsertAsync(order, ct);                                   // one row
-await db.InsertManyAsync(orders, " ON CONFLICT DO NOTHING", ct);   // batch, one transaction
+Order stored = await db.InsertAsync(order, ct);                    // one row, returned as stored
+await db.InsertManyAsync(orders, " ON CONFLICT DO NOTHING", ct);   // one statement per 5,000 rows
+await db.CopyInAsync(imported, ct);                                // binary COPY on PostgreSQL
 long open = await db.ExecuteScalarAsync<long>($"SELECT count(*) FROM {Order.Table} WHERE status = {OrderStatus.Open}", ct);
 ```
+
+Mark the key with `[SqlKey]` and a row is loaded, saved and deleted without a statement — see
+[Rows by key](#rows-by-key).
 
 ## What the generator emits
 
@@ -83,10 +89,17 @@ Per `[SqlRecord]` type, a sealed `partial` `{Type}SqlMapper` **and** a self-mapp
 | `Read` / `Read(reader, in Ordinals)` | mapper | One row → `T`. Ordinals resolve **by name once per result set**, then typed `GetFieldValue<T>` per row — no name lookups, no boxing, no per-column `await`. |
 | `ReadAll` / `ReadAllAsync` / `ReadAllStreamAsync` | mapper | All rows → `List<T>` (ordinals once), or an unbuffered `IAsyncEnumerable<T>` stream. |
 | `BindParameters(command, row)` | mapper | One typed `DbParameter` per column, named like the column. `null` → `DBNull`. |
-| `TableName`, `Columns.*`, `Columns.All`, `Columns.AllParameters`, `Columns.AllAssignments`, `Insert`, `Select` | mapper | `const string`s for composing hand-written SQL (`AllAssignments` = the `UPDATE … SET` list; `Insert`/`Select` are clause-free — pure column enumeration, compose as consts, never a predicate). |
+| `TableName`, `Columns.*`, `Columns.All`, `Columns.AllParameters`, `Columns.AllAssignments`, `Insert`, `Select` | mapper | `const string`s for composing hand-written SQL, names [quoted where needed](#names-and-quoting) (`AllAssignments` = the `UPDATE … SET` list; `Insert`/`Select` are clause-free — pure column enumeration, compose as consts, never a predicate). |
 | `Instance` | mapper | The cached singleton. |
 | `Order.SqlMapper`, `Order.InsertCommandText` | **row** | The self-mapping contract (`ISqlRecord<Order>`) the query extensions resolve `T.SqlMapper` through. |
 | `Order.Table`, `Order.Select` | **row** | Typed trusted `SqlStatement` fragments (`Verbatim`) — splice them into interpolations with no `:raw`; forgetting the marker is impossible. |
+| `Order.SqlColumns.*` | **row** | One column token (`SqlColumn<Order>`) per mapped column, with `.Qualified` for `orders.created_at`: it splices as the column's name, and is what [`SqlOrderBy`](#sorting-by-a-column-a-request-names) takes. |
+| `Order.ByKey(…)`, `Order.Set.*`, `OrderSqlKey` | **row** (with `[SqlKey]`) | The key factory, one typed assignment per assignable column, and the key struct the key statements take — see [Rows by key](#rows-by-key). |
+| `FindByKey`, `DeleteByKey`, `UpdateByKeyAndVersion`, `OverwriteByKey`, `Upsert`, … | mapper (with `[SqlKey]`) | The key statements' text: the only generated statements with a predicate, and that predicate is the key, with the version. |
+| `FindAsync`, `FindManyAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | `{Type}SqlKeyStatements` (with `[SqlKey]`) | Typed extension methods on `ISqlSession`; which exist depends on the record, so a call the record cannot make does not build. |
+| `Order.ByKeys(…)`, `FindByKeys` | row, mapper (with `[SqlKey]`) | The keys of a set, for a key of one column, and the text of [rows by keys](#rows-by-keys). |
+| `OrderLine.ForeignKeys.Order` | **row** (with `[SqlForeignKey]`) | The foreign key that loads and groups the [children by keys](#children-by-keys). |
+| `Order.SortBy.*` | **row** (with a sortable column) | One `SqlSortColumn<Order>` per column that can order a page — see [Pages](#pages). |
 
 One generated `AddElarionSqlMappers()` per assembly registers every mapper as an `ISqlRowMapper<T>`
 singleton — a mapper is still a *value you pass around* (the explicit-mapper overloads remain for
@@ -96,7 +109,8 @@ canonical JSON accessor at startup (a hosted service), so a `[SqlJson]` host wir
 Conventions and knobs:
 
 - Names default to **snake_case** (property `CreatedAt` → `created_at`; type `OrderLine` → table
-  `order_line`, no pluralization guessed). Override with `[SqlRecord("orders")]` / `[SqlColumn("…")]`.
+  `order_line`, no pluralization guessed). Override with `[SqlRecord("orders")]` / `[SqlColumn("…")]`, which take
+  the name as the database spells it: see [Names and quoting](#names-and-quoting).
 - `[SqlIgnore]` excludes a property; get-only (derived) members are skipped automatically.
 - **Positional records** construct through their primary constructor; nominal records with
   `required`/`init` members through an object initializer — no parameterless-constructor requirement.
@@ -104,9 +118,164 @@ Conventions and knobs:
   ([serialization](/docs/capabilities/serialization), ADR-0023) — AOT-strict, one JSON config
   everywhere. Under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]` JSON parameters bind
   as `jsonb`.
-- Supported column types: the numeric/text/boolean primitives, `Guid`, `DateTime`, `DateTimeOffset`,
-  `DateOnly`, `TimeOnly`, `TimeSpan`, `char`, `byte[]`, enums (underlying type), `Nullable<T>` of all
-  of these, and nullable reference types. Anything else: `[SqlJson]` or `[SqlIgnore]` — or `ELSQL001`.
+- Supported column types: the numeric/text/boolean primitives, `uint` (PostgreSQL's `xid`, for `xmin`), `Guid`, `DateTime`, `DateTimeOffset`,
+  `DateOnly`, `TimeOnly`, `TimeSpan`, `char`, `byte[]`, enums, types with a converter, flattened value objects,
+  and on PostgreSQL arrays, network addresses and ranges; `Nullable<T>` of all of these, and nullable reference
+  types. Anything else: `[SqlJson]` or `[SqlIgnore]` — or `ELSQL001`. See [Mapped types](#mapped-types).
+
+### Names and quoting
+
+A name in `[SqlRecord]` and `[SqlColumn]` is the identifier's **real spelling**, the name the database catalog
+holds, not SQL text
+([ADR-0185](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0185-sql-names-are-their-real-spelling-and-quoted-where-needed.md)).
+The generator quotes it wherever SQL needs quotes: a name that matches `[a-z_][a-z0-9_$]*` and is no reserved word is
+written as it is, any other in double quotes with an embedded `"` doubled. So a table as EF Core creates it on Npgsql
+is mapped by its own names:
+
+```csharp
+[SqlRecord("WorkspaceMembers")]
+public sealed partial record WorkspaceMember {
+    [SqlKey, SqlColumn("Id")] public required Guid Id { get; init; }
+    [SqlColumn("UserId")] public required string UserId { get; init; }
+    [SqlColumn("user")] public required string Owner { get; init; }   // a reserved word
+}
+// FindByKey: SELECT "Id", "UserId", "user" FROM "WorkspaceMembers" WHERE "Id" = @Id
+```
+
+- A name given already quoted (`[SqlRecord("\"WorkspaceMembers\"")]`) is the same name.
+- In a qualified name each part is quoted on its own: `[SqlRecord("Billing.Invoices")]` writes `"Billing"."Invoices"`,
+  `[SqlRecord("billing.Invoices")]` writes `billing."Invoices"`.
+- Every generated text quotes the same way: the key statements, the writes of many rows, the copy, `Select`,
+  `Table`, the mapper's `Columns.*` constants and the column tokens (`Order.SqlColumns.*`), so a hand-written
+  statement built from tokens needs no quotes of its own. On SQLite the rule is the same.
+- A parameter is named after the column, with any character that is not a letter, digit or `_` replaced by `_`
+  (`"Unit Price"` binds `@Unit_Price`).
+- Lower-case snake_case names are written exactly as before.
+
+With a [schema snapshot](#the-schema-snapshot-in-the-build), a name is matched against the snapshot exactly first;
+when nothing matches exactly and one name differs only in case, that is the table or column, and the SQL uses the
+snapshot's spelling. Without a snapshot, a name that is not lower case is quoted as written: `[SqlRecord("Orders")]`
+over the table `orders` needs the real spelling, `[SqlRecord("orders")]`.
+
+## Mapped types
+
+Every type below maps through code the generator writes, in the mapper, the key statements and `Set` alike, with
+no reflection and nothing to register at startup
+([spec 0017](https://github.com/swimmesberger/Elarion/blob/main/specs/0017-sql-mapped-types.md),
+[ADR-0144](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0144-mapped-types-are-generated-conversions.md)).
+A hand-written statement binds the same values the same way: see
+[Values in hand-written statements](#values-in-hand-written-statements).
+
+### Enums
+
+An enum is stored **by its name** (`text`), the default every surveyed application chose. The first declared name
+of a value is written, every declared name is read, so an alias (`Canceled = Cancelled`) reads either spelling. A
+column holding a name the enum does not declare fails the read with `InvalidOperationException`; a value without a
+name (`(OrderStatus)42`) fails the write with `ArgumentOutOfRangeException`. A `[Flags]` enum is stored as its
+number, since its combinations have no name.
+
+To store a number instead, declare it, from the most specific:
+
+```csharp
+[SqlEnum(SqlEnumStorage.Number)] public Priority Priority { get; init; }   // this one column
+[SqlEnum(SqlEnumStorage.Number)] public enum Priority { Low = 1, High = 2 }   // the type, everywhere
+[assembly: UseElarionSql(EnumStorage = SqlEnumStorage.Number)]               // the assembly's default
+```
+
+A property's `[SqlEnum]` changes its record's generated code only; a hand-written statement binds an enum by its
+type's rule. Asking for the name of a `[Flags]` enum is `ELSQL018`.
+
+### Converters: strongly typed ids and value objects of one value
+
+A converter is a pair of static methods, `ISqlConverter<TValue, TProvider>`, that the generator calls directly. A
+type may convert itself:
+
+```csharp
+public readonly record struct OrderId(Guid Value) : ISqlConverter<OrderId, Guid> {
+    public static Guid ToProvider(OrderId value) => value.Value;
+    public static OrderId FromProvider(Guid value) => new(value);
+}
+```
+
+or a converter is declared once for the assembly, for a type you cannot or do not want to change, or on one
+property for that column only:
+
+```csharp
+[assembly: SqlConverter(typeof(CustomerCodeConverter))]                   // every CustomerCode column
+
+[SqlConverter(typeof(CentsConverter))] public decimal Fee { get; init; }   // this column: decimal ↔ bigint
+```
+
+The property's converter wins, then the assembly's, then the type's own. The provider type must be a built-in
+column type; an assembly converter for a built-in type (`int`, `string`, …) would silently change every such column
+and is refused. Both are `ELSQL016`, as is a property converter for another type and a second assembly converter for
+one type. A converted key works with every key statement: `Order.ByKey(orderId)`.
+
+### Dates, times and instants
+
+`DateOnly`, `TimeOnly`, `TimeSpan`, `DateTime` and `DateTimeOffset` map on PostgreSQL (`date`, `time`, `interval`,
+`timestamp`, `timestamptz`) and SQLite (text). **Every `DateTimeOffset` binds as its UTC instant**, in generated code
+and in hand-written statements: `timestamptz` accepts no other offset, and SQLite compares the text it stores, which
+orders correctly only when every value has the same offset. A value read back has offset zero.
+
+### Flattened value objects
+
+`[SqlEmbedded]` stores a value object of several values in one column per mapped property of its type:
+
+```csharp
+public readonly record struct Money(decimal Amount, string Currency);
+
+[SqlEmbedded] public required Money Total { get; init; }                     // total_amount, total_currency
+[SqlEmbedded(Prefix = "ship_")] public Address? ShipTo { get; init; }        // ship_street, ship_city, …
+```
+
+The prefix defaults to the property's column name and `_`; `Prefix = ""` uses the members' own names, and a
+member's `[SqlColumn]` names its column. The value object is read through its constructor or its initializer, like
+a record. A null value object is stored as null in every column and read as null when every column is null; a row
+where only some are null, and a column the type declares non-null is among them, fails the read. `Order.Set.Total(…)`
+assigns all of its columns in one statement. One level only: a value object holds no key, version, generated, JSON
+or flattened member, and is itself none of those (`ELSQL019`; `ELSQL013` for a key). A collection of value objects
+stays `[SqlJson]`.
+
+### JSON
+
+`[SqlJson]` (above) works on both databases, in the key statements and in `Set`; under the Npgsql provider the
+parameter is `jsonb`. A JSON column cannot be a key (`ELSQL013`).
+
+### Types only PostgreSQL has
+
+Under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; elsewhere each is `ELSQL017`:
+
+| Property | Column |
+| --- | --- |
+| `T[]`, `List<T>`, `IReadOnlyList<T>` of a column type, an enum or a converted type | `T[]` (`text[]`, `uuid[]`, …); enums by name, converted elements by their provider value |
+| `IPAddress`, `NpgsqlInet` / `IPNetwork`, `NpgsqlCidr` / `PhysicalAddress` | `inet` / `cidr` / `macaddr` |
+| `NpgsqlRange<T>` of `int`, `long`, `decimal`, `DateTime`, `DateOnly`, `DateTimeOffset` | the matching range type: `int4range`, `int8range`, `numrange`, `daterange`, `tstzrange`, … |
+| `[SqlColumn(TypeName = "citext")] string`, `[SqlColumn(TypeName = "mood")] Mood` | `citext`, a PostgreSQL enum type: the generated statements send their parameters as that type |
+
+An array element is not nullable, not `byte`, `char`, `uint` or `byte[]`, and not another collection (`ELSQL001`);
+an array is not a key (`ELSQL013`). `UsePostgreSql(connectionString)` enables arrays, ranges and network types
+on its data source; a host that builds its own `NpgsqlSlimDataSourceBuilder`-built source calls `EnableArrays()`,
+`EnableRanges()` and `EnableNetworkTypes()` itself. A data type name applies to the generated statements only: a
+hand-written statement casts, `WHERE email = {email}::citext`. The Npgsql settings of a parameter apply only to an
+Npgsql parameter, so an assembly under that provider still runs its other records on SQLite.
+
+### Values in hand-written statements
+
+Each assembly's generated code registers, when the assembly loads, how its types bind: the converted types its
+records map or its assembly declares, and its enums. A value of such a type binds as its column stores it, alone,
+in an `IN` list and in `SqlArray.Of`:
+
+```csharp
+await db.QueryAsync<Order>($"{Order.Select} WHERE id = {orderId} AND status IN {statuses}", ct);
+// @p0 = the Guid of orderId, @p1… = 'Open', 'Shipped'
+```
+
+An enum that no record and no `[SqlEnum]` of a loaded assembly maps is refused when the statement is built
+(`NotSupportedException`): PostgreSQL binds no CLR enum, and SQLite would compare its number with a column that may
+hold its name. Declare `[SqlEnum]` on an enum that only hand-written statements use. A type that converts itself
+binds converted once its assembly maps it in a record or declares its converter. Two assemblies that register one
+type must agree; the one loaded last wins.
 
 ## Safe SQL interpolation
 
@@ -119,7 +288,8 @@ SqlStatement where = new($"WHERE status = {status} AND id IN {ids}");
 var page = await db.QueryAsync<Order>($"{Order.Select} {where} LIMIT {limit}", ct);
 ```
 
-- A **scalar** hole binds as a `@pN` parameter — there is no string concatenation to get wrong.
+- A **scalar** hole binds as a `@pN` parameter — there is no string concatenation to get wrong. An enum, a
+  converted type and a `DateTimeOffset` bind as their columns store them ([Mapped types](#values-in-hand-written-statements)).
 - A **collection** hole expands to a parenthesized parameter list for `IN`. An **empty** collection
   throws at build time: no SQL spelling keeps both `IN` (match nothing) and `NOT IN` (match
   everything) correct for the empty set, so guard the query instead of shipping silently wrong rows.
@@ -127,9 +297,14 @@ var page = await db.QueryAsync<Order>($"{Order.Select} {where} LIMIT {limit}", c
   [Array parameters](#array-parameters).
 - A **`SqlStatement`** hole splices as a fragment with its parameters renumbered — a reusable `WHERE`
   piece is just a value. A pure-literal fragment (`Verbatim`, `Order.Select`) inlines with no cost.
-- Trusted identifiers (a validated sort column) splice via **`SqlStatement.Verbatim(col)`** — never a
-  raw `string`. There is no `:raw` format and no `SqlStatement(string)` constructor: a plain string
-  interpolated into a query always binds as a parameter, so injection is structurally impossible.
+- A **column token** (`{Order.SqlColumns.CreatedAt}`) splices as the column's name. A sort column
+  from a request goes through [`SqlOrderBy`](#sorting-by-a-column-a-request-names), which takes tokens only.
+- Other trusted text (a schema name from configuration) splices via **`SqlStatement.Verbatim(text)`** —
+  never a raw `string`. There is no `:raw` format and no `SqlStatement(string)` constructor: a plain string
+  interpolated into a query always binds as a parameter, so injection is structurally impossible. Text that
+  is not a compile-time constant passed to `Verbatim` (or to a hand-made `SqlColumn<T>`) is the warning
+  `ELSQL042`; where it is trusted, suppress it on that member with a justification:
+  `[SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The schema comes from configuration.")]`.
 
 ### Array parameters
 
@@ -156,8 +331,8 @@ scalar binary value.
 </Callout>
 
 Array parameters need a provider with array types. PostgreSQL binds the matching array type
-(`long[]` → `bigint[]`, `Guid[]` → `uuid[]`, …); `AddElarionPostgreSql(connectionString)` enables the
-array mappings its slim data-source builder leaves out, and a host that passes its own
+(`long[]` → `bigint[]`, `Guid[]` → `uuid[]`, …); `UsePostgreSql(connectionString)` enables the
+array mappings its slim data-source builder leaves out, and a host that builds its own
 `NpgsqlSlimDataSourceBuilder`-built source calls `EnableArrays()` itself. Every other provider (SQLite
 included) fails with `NotSupportedException` when the statement is bound, before anything executes —
 use `IN {collection}` there.
@@ -182,6 +357,49 @@ Each predicate's interpolated values become parameters — the obvious thing to 
 `SqlWhere` knows only the `WHERE`/`AND` joiners; `OR`, grouping, and joins are hand-written SQL inside
 a predicate fragment. Its build-path cost is a small per-call constant (~2.4 KB for three predicates,
 zero per row); there is no cheaper *safe* way to build a dynamic `WHERE`.
+
+### Sorting by a column a request names
+
+A list endpoint often lets the client choose the sort. The column must reach the statement as a column the record
+maps, never as the request's text: map the request's value to a column token in a `switch`, and build a
+`SqlOrderBy` from it. `SqlOrderBy` takes tokens only, is immutable (a default order can be a static field) and
+splices as `ORDER BY a ASC, b DESC`; a `null` order splices nothing.
+
+```csharp
+var orderBy = query.Sort switch {
+    "name"  => SqlOrderBy.Ascending(Device.SqlColumns.Name),
+    "-name" => SqlOrderBy.Descending(Device.SqlColumns.Name),
+    _       => SqlOrderBy.Descending(Device.SqlColumns.RegisteredAt)
+};
+var where = new SqlWhere();
+if (query.Kind is { } kind) where.And($"kind = {kind}");
+
+var page = await db.QueryAsync<Device>(
+    $"{Device.Select} {where} {orderBy.ThenAscending(Device.SqlColumns.DeviceId)} LIMIT {query.Limit}", ct);
+// … WHERE (kind = @p0) ORDER BY registered_at DESC, device_id ASC LIMIT @p1
+```
+
+End an order with a unique column (`ThenAscending(…Id)`), so that rows the sort ties come back in the same order on
+every page. `By(token, descending)` and `ThenBy` take the direction as a value; `Terms` lists the columns,
+directions and null orders. Name the columns a client may sort by in the `switch`: sorting by every column is rarely
+meant (an unindexed column, a column whose order says what it holds). In a join,
+`Order.SqlColumns.CreatedAt.Qualified` sorts by `orders.created_at`. A list that returns a page sorts with a
+`SqlSortMap` instead (see [Pages](#pages)), which parses and validates the request's sort and seeks a keyset cursor.
+
+**NULLs and the reverse order.** A nullable column puts its NULLs where the database does unless the order says
+otherwise: PostgreSQL last when ascending and first when descending, SQLite the opposite. Every method takes a
+`SqlNullOrder` for the same order on both (SQLite reads `NULLS FIRST` and `NULLS LAST` since 3.30, older than the one
+`Microsoft.Data.Sqlite` bundles). `Reversed()` gives the exact reverse of an order: every direction flips, and so does
+an explicit null order; a term that leaves its NULLs to the database stays so, because both databases move them to the
+other end with the direction.
+
+```csharp
+var bySeen = SqlOrderBy.Descending(Device.SqlColumns.LastSeenAt, SqlNullOrder.Last)
+    .ThenAscending(Device.SqlColumns.DeviceId);
+// ORDER BY last_seen_at DESC NULLS LAST, device_id ASC
+var oldestFirst = bySeen.Reversed();
+// ORDER BY last_seen_at ASC NULLS FIRST, device_id DESC
+```
 
 ## Reads and writes
 
@@ -259,17 +477,32 @@ decorator.
 | `QuerySingleOrDefaultAsync<T>($"…")` | single row or `default`; **throws** on more than one |
 | `QueryUnbufferedAsync<T>($"…")` | `IAsyncEnumerable<T>` — unbuffered streaming for large exports |
 | `ExecuteAsync($"…")` / `ExecuteScalarAsync<T>($"…")` | affected rows / first scalar |
-| `InsertAsync(row)` | one full-row insert |
-| `InsertManyAsync(rows, sqlSuffix?)` | batch insert in one transaction (one command per row on the auto-prepared statement; `sqlSuffix` appends `ON CONFLICT …`) |
+| `InsertAsync(row)` | one full-row insert → the row as stored (`[SqlGenerated]` columns read back with `RETURNING`) |
+| `InsertManyAsync(rows, sqlSuffix?)`, `InsertManyAsync(rows, ct)` | insert of many rows, one statement per chunk on PostgreSQL, all or none (`sqlSuffix` appends `ON CONFLICT …`) → affected rows — [Insert many rows](#insert-many-rows) |
+| `CopyInAsync(rows)` | binary `COPY` on PostgreSQL, one statement in the session's transaction; the batched insert elsewhere → rows written — [Copy many rows](#copy-many-rows) |
+| `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | the key statements of a record with `[SqlKey]` — [Rows by key](#rows-by-key) |
 
-`InsertManyAsync` is a *convenience* batch (Npgsql auto-prepare), not bulk COPY — for high-throughput
-bulk load on the **EF tier**, use the binary-COPY path ([bulk operations](/docs/capabilities/bulk-operations),
-ADR-0051). That path is EF-only (its entry is `DbSet<T>`, its metadata comes from the EF model) and is
-**not** AOT-compatible (it compiles per-column writers at runtime via `System.Linq.Expressions`), so the
-EF-free/AOT tier has no binary-COPY path today. A **source-generated** COPY for this tier — the
-`[SqlRecord]` generator emitting per-column `NpgsqlBinaryImporter` writes the same way it emits
-`BindParameters`, AOT-clean and reflection-free, with the EF tier's upsert vocabulary — is proposed in
-[ADR-0068](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0068-aot-sql-binary-copy.md).
+### Insert many rows
+
+`InsertManyAsync(rows, sqlSuffix?)` inserts the rows in as few statements as the database allows
+([ADR-0179](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0179-many-rows-are-inserted-in-one-statement-per-chunk.md)):
+
+- **On PostgreSQL**, for a record generated under the Npgsql provider and without an array column, one
+  `INSERT INTO t (…) SELECT * FROM unnest(@a, @b, …)` per 5,000 rows, with one array parameter per column that is not
+  `[SqlGenerated]`. The text is the same for every count of rows, so the server prepares it once.
+- **As a batch of one-row inserts**, 1,000 per batch, for a record with an array column (`unnest` would take its
+  values apart into rows), a record generated without the Npgsql provider, and a `sqlSuffix` that does not end in
+  `DO NOTHING`. `ON CONFLICT … DO UPDATE` fails when one statement touches a row twice; in a batch, each row is its own
+  statement, and a key given twice is updated in turn. `DO NOTHING` skips a key given twice in one statement, so it
+  keeps the single statement.
+- **On SQLite**, which has no `DbBatch`, one reused command per row inside one transaction.
+
+When the rows take more than one statement or batch, and no transaction is open, the insert runs in a transaction of
+its own, so a failure in the last chunk writes no row. Inside a unit of work it joins the session's transaction. No
+row sends no statement and answers 0.
+
+`CopyInAsync` is still faster from some thousands of rows, and allocates less than half. It takes no `ON CONFLICT` suffix, so
+`InsertManyAsync` is the call when a row may already exist.
 
 `QueryUnbufferedAsync` streams **client-side**: Npgsql reads rows off the socket incrementally, so
 client memory stays bounded (roughly one row at a time) regardless of result size — there is no
@@ -283,42 +516,842 @@ remain the escape hatch for hand-written mappers of non-`[SqlRecord]` shapes. Un
 connection is opened for the call and closed afterwards (Dapper semantics); an already-open connection —
 the scoped session's, or one you wrapped — is left open.
 
+### Copy many rows
+
+`CopyInAsync(rows)` writes a record's rows with PostgreSQL's binary `COPY … FROM STDIN`
+([ADR-0174](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0174-binary-copy-on-the-sql-session.md)):
+one statement on the session's connection, inside its transaction when a unit of work is open, streaming the rows as
+they are enumerated. It answers the number of rows written.
+
+```csharp
+// One statement for the whole import; rolled back with the unit of work like any other write.
+var written = await db.CopyInAsync(readings, ct);
+```
+
+Under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]` the generator writes the copy of each record: every
+column that is not `[SqlGenerated]`, each value converted as its parameter is (enums, converters, JSON, arrays,
+flattened value objects) and written with a PostgreSQL type. Binary COPY sends a value's bytes as they are, so the type
+must be the column's own: the one the parameter binds with (`[SqlColumn(TypeName = "…")]`, `jsonb`), else the column's
+type in the [schema snapshot](#the-schema-snapshot-in-the-build), else the value's default. A `long` property of an
+`int4` column, which the drift check accepts, needs the snapshot; without one the copy fails at the first row.
+
+On SQLite, or for a record generated without the Npgsql provider, `CopyInAsync` inserts the rows as `InsertManyAsync`
+does, so a handler writes the same call on both databases. A copy has no
+conflict handling: a row that violates a constraint fails the whole copy, and a unique violation is never a declared
+error here. A command listener does not see the copy, which is not a `DbCommand`.
+
+The benchmark (`tests/Elarion.Benchmarks`, `--filter "*SqlCopyIn*"`) loads rows of six columns into an empty table,
+against `InsertManyAsync` and a hand-written `NpgsqlBinaryImporter` loop. Medians of ten loads (Apple M4 Pro, .NET 11,
+PostgreSQL 18 on the same machine, load 9.7 → 14.5; 2026-12-09):
+
+| Rows | `InsertManyAsync` | `CopyInAsync` | Hand-written importer | Allocated (`InsertManyAsync` → `CopyInAsync`) |
+| --- | --- | --- | --- | --- |
+| 1,000 | 2.6 ms | 3.5 ms | 3.4 ms | 118 KB → 51 KB |
+| 10,000 | 15.3 ms | 9.7 ms | 9.6 ms | 1,141 KB → 473 KB |
+
+The copy is at parity with the hand-written importer. `InsertManyAsync` sends one `unnest` statement per 5,000 rows
+([Insert many rows](#insert-many-rows)): at 1,000 rows it is as fast as the copy within the noise of a loaded machine,
+at 10,000 the copy is 1.6 times faster, and the copy always allocates less than half. Before ADR-0179,
+`InsertManyAsync` sent one command per row: 430 ms for 1,000 rows and 1,559 ms for 10,000.
+
+## Rows by key
+
+A record that marks its key gets the **key statements**
+([ADR-0137](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0137-the-sql-tier-generates-the-statements-by-key.md)):
+it loads, updates and deletes one row, inserts or replaces it, and changes single columns of it, with no statement
+text in the handler. The only predicate the generator writes is that key, with the record's version; every other
+statement stays the SQL you write.
+
+```csharp
+[SqlRecord("orders")]
+public sealed partial record Order {
+    [SqlKey] public required Guid Id { get; init; }
+    public required OrderStatus Status { get; init; }
+    public DateTimeOffset? ShippedAt { get; init; }
+    [SqlVersion] public int Version { get; init; }
+}
+```
+
+Three attributes, all on properties:
+
+| Attribute | Means |
+| --- | --- |
+| `[SqlKey]` | The key. Several marked properties form one composite key, in declaration order. Not nullable, not `[SqlJson]`, not `[SqlIgnore]` (`ELSQL013`). |
+| `[SqlVersion]` | The version that makes a lost update visible: an `int` or `long` the statements increment, or a value the database maintains (with `[SqlGenerated]`). One per record, on a record with a key, not on a key property (`ELSQL014`, `ELSQL015`). |
+| `[SqlGenerated]` | The database assigns the value: an identity key, a default, a computed column, `xmin`. Insert, upsert and update never send it; insert and update read it back with `RETURNING`. |
+
+The key is named by the record: `Order.ByKey(id)` (or `OrderLine.ByKey(orderId, line)` for a composite key)
+returns the generated `OrderSqlKey` struct, and the statements take it. They are extension methods on
+`ISqlSession`, so they run on the session's connection and join its transaction like every other call.
+
+```csharp
+// Load, change, save: no SQL. The update compares the version the row was read at.
+Order? order = await db.FindAsync(Order.ByKey(id), ct);
+if (order is null) return AppError.NotFound("No such order.");
+Result<Order> saved = await db.UpdateAsync(order with { Status = OrderStatus.Shipped }, ct);
+return saved;   // the row as stored (version + 1), or Conflict "concurrency.conflict", or NotFound
+
+// Change single columns without loading the row: true when the row existed.
+bool existed = await db.UpdateAsync(Order.ByKey(id), Order.Set.Status(OrderStatus.Shipped), Order.Set.ShippedAt(now));
+
+// Delete by key: true when a row was deleted; a missing row is not an error, and no version is compared.
+bool deleted = await db.DeleteAsync(Order.ByKey(id), ct);
+```
+
+| Call | For | Answers |
+| --- | --- | --- |
+| `FindAsync(Order.ByKey(id))` | every keyed record | the row, or `null` |
+| `FindAsync(Order.ByKey(id), expectedVersion)` | a record with a version | the row; `Conflict` (`concurrency.conflict`) when its version differs; `NotFound` |
+| `FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate)` | every keyed record, in a transaction | the row, held until the transaction ends, or `null` |
+| `FindAsync(Order.ByKey(id), expectedVersion, mode)` | a record with a version, in a transaction | as the find with a version, with the row held |
+| `DeleteAsync(Order.ByKey(id))` | every keyed record | whether a row was deleted; compares no version |
+| `UpdateAsync(Order.ByKey(id), Order.Set.X(v), …)` | every keyed record with an assignable column | whether the row existed; increments a numeric version, compares nothing |
+| `UpdateAsync(order)` | a record with a version | the row as stored; `Conflict` when the stored row has another version; `NotFound` when it is gone |
+| `UpdateAsync(order, Order.Set.X(v), …)` | a record with a version | as above, writing only the named columns |
+| `DeleteAsync(order)` | a record with a version | success; `Conflict`; `NotFound` |
+| `OverwriteAsync(country)` | a keyed record **without** a version | the row as stored, whatever was written since it was read; `NotFound` |
+| `UpsertAsync(country)` | a keyed record without a version whose key is not `[SqlGenerated]` | the row as stored (`INSERT … ON CONFLICT (key) DO UPDATE`) |
+| `InsertOrGetAsync(country)` | a keyed record whose key is not `[SqlGenerated]` | `SqlInsertOrGet<T>(Row, Inserted)`: the inserted row, or the row that already had the key, unchanged (`ON CONFLICT (key) DO NOTHING`, then the find by key) |
+
+**A lost update is a value.** A statement by row of a versioned record that affects no row runs one more
+statement on the same connection and transaction to tell the two failures apart: a row with the key means
+`AppError.Conflict` with the code `concurrency.conflict` (`ErrorCodes.ConcurrencyConflict`, `409` over HTTP), none
+means `AppError.NotFound` (`404`). A handler returns that result as it is. The extra statement runs on the failure
+path only; the success path is one round trip.
+
+**A whole-row update needs a version.** The tier has no change tracker, so a whole-row update writes every column,
+also the ones the handler never meant to touch, with the values of its earlier read. `UpdateAsync(row)` therefore
+exists for a record with `[SqlVersion]` only. A record without one has the partial update and `OverwriteAsync`,
+whose name says that whatever was written in between is lost. Which methods exist follows from the record, so the
+wrong call does not build: an `UpsertAsync` of a versioned record, an `UpdateAsync(row)` of an unversioned one, a
+`FindAsync` of a record without a key, an `Order.Set.Id(…)` for a key column.
+
+**An edit a person made** spans two requests: the response that showed the order carried its version, and the
+command that saves the edit carries it back. `FindAsync(Order.ByKey(command.Id), command.Version, ct)` returns the
+row only when it is still at that version, and the `UpdateAsync` that follows compares the version again:
+
+```csharp
+public async ValueTask<Result<Order>> HandleAsync(RenameOrder command, CancellationToken ct) {
+    var order = await db.FindAsync(Order.ByKey(command.Id), command.Version, ct);
+    if (!order.IsSuccess) return order;
+
+    return await db.UpdateAsync(order.Value with { Name = command.Name }, ct);
+}
+```
+
+**Values the database assigns** come back with the row. `InsertAsync` of a record with `[SqlKey, SqlGenerated]
+long Id` sends no `id` and returns the row with the key the database assigned; a column default or a computed
+column is read back the same way. On PostgreSQL the system column `xmin` serves as a version no migration has to
+add — under `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`, which binds its `uint` as `xid`:
+
+```csharp
+[SqlColumn("xmin"), SqlVersion, SqlGenerated] public uint Version { get; init; }
+```
+
+A numeric version runs on both PostgreSQL and SQLite; `xmin` exists on PostgreSQL only.
+
+**Assignments carry values, never SQL.** `Order.Set` has one method per column that is neither key, nor
+`[SqlGenerated]`, nor the version. A partial update fails before anything is sent when it names no column or one
+column twice. An expression such as `count = count + 1` stays a hand-written statement. To pass a cancellation token,
+give the assignments as a collection: `db.UpdateAsync(Order.ByKey(id), [Order.Set.Status(s)], ct)`.
+
+**A row held while it changes.** A find with a `RowLockMode` reads the row and holds it until the session's
+transaction ends, so two commands that load, decide and write the same row run one after the other instead of both
+deciding on the same state:
+
+```csharp
+var order = await db.FindAsync(Order.ByKey(command.Id), RowLockMode.NoKeyUpdate, ct);
+if (order is null) return AppError.NotFound("No such order.");
+return await db.UpdateAsync(order with { Status = OrderStatus.Shipped }, ct);
+```
+
+The mode is always written: `NoKeyUpdate` for a row that is changed next, `Update` for one that is deleted or whose
+key changes, `Share` and `KeyShare` to keep writers out while reading. On PostgreSQL the find gets the mode's
+row-lock clause; on SQLite the command's write transaction already holds the database, so the find runs as it is.
+The find refuses to run without a transaction and on another database. The modes, the advisory locks
+(`db.AdvisoryLockAsync(scope, key)`) and what a lock means on SQLite are on the
+[Coordination](/docs/capabilities/coordination#row-and-advisory-locks) page.
+
+The generated members reserve six more names on every record, `ByKey`, `ByKeys`, `Set`, `ForeignKeys`,
+`SortBy` and `TenantRows` (`ELSQL011`).
+
+### Unique constraints as declared errors
+
+A unique violation is a failure a caller should see, so a record maps the constraint to a
+[declared error](/docs/concepts/results-and-errors#declared-errors-the-cases-of-the-result) and the writes answer it as a case of their result
+([ADR-0173](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0173-unique-constraints-are-declared-errors.md)):
+
+```csharp
+[DeclaredError("clients.email_taken", ErrorKind.Conflict, Message = "The e-mail address is taken.")]
+public sealed record ClientEmailTaken(string Email);
+
+[SqlRecord("clients")]
+[SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]
+public sealed partial record Client {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string Email { get; init; }
+    [SqlVersion] public int Version { get; init; }
+}
+
+// No try/catch: the violation is the ClientEmailTaken case, built from the row.
+public async ValueTask<Result<Client, ClientEmailTaken>> HandleAsync(CreateClient command, CancellationToken ct) =>
+    await db.InsertAsync(new Client { Id = Guid.CreateVersion7(), Email = command.Email }, ct);
+```
+
+`[SqlUnique]` names the constraint or unique index as the database knows it, once per constraint, up to six, each with
+its own error type. The generator builds the error from the row: each constructor parameter and required member takes
+the record's property of the same name. `InsertAsync`, `UpsertAsync`, `UpdateAsync(row)`, `OverwriteAsync(row)` and
+`InsertOrGetAsync(row)` of such a record answer `Result<T, TError…>`: the row, a mapped error, or the `AppError` case
+(the conflict and not-found errors as before). A violation of a constraint the record does not map still throws, as do
+the partial update, `InsertManyAsync` and `CopyInAsync`, which have no whole row to build the error from.
+
+Inside a unit of work on PostgreSQL the statement runs behind a savepoint sent in the same round trip, so the
+transaction goes on after a mapped violation; SQLite rolls back only the failed statement. On SQLite the constraint is
+named by its index: declare it with `CREATE UNIQUE INDEX name …`, since a `UNIQUE` table constraint gets an automatic
+name and a primary key over the rowid has no index. The schema snapshot records every table's unique constraints and
+indexes by name: a mapped one the table does not have is the warning `ELSQL061`, one of another table the error
+`ELSQL062`, and a mapping the generator cannot build `ELSQL060`.
+
+### Many rows by key
+
+A keyed record writes a set of rows with one statement
+([ADR-0175](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0175-many-rows-by-key-are-one-statement.md)):
+
+```csharp
+int deleted = await db.DeleteManyAsync(Order.ByKeys(ids), ct);                          // whatever their version
+int changed = await db.UpdateManyAsync(Order.ByKeys(ids), Order.Set.Status(OrderStatus.Shipped)); // + version + 1
+int written = await db.OverwriteManyAsync(tags, ct);                                    // a record without a version
+Result<List<Order>> saved = await db.UpdateManyAsync(editedOrders, ct);                 // all at their version, or none
+```
+
+`DeleteManyAsync` and `UpdateManyAsync(keys, assignments)` take the keys as the [rows by keys](#rows-by-keys) do: one
+array per key column on PostgreSQL, composite keys through `unnest`, an expanded `IN` list on SQLite. Both answer the
+number of rows affected and compare no version; a key no row has is not an error.
+
+`OverwriteManyAsync(rows)` and the versioned `UpdateManyAsync(rows)` are one `UPDATE … FROM unnest(…)` on PostgreSQL,
+with one array per key, assigned and version column. The versioned write is all or none: when one row has another
+version or is gone, nothing is written and the answer is the `concurrency.conflict` error, whose data is
+`StaleRowsData { Changed, Missing }`, the zero-based positions of those rows in the list given. Inside a unit of work it
+runs behind a savepoint, so the transaction goes on. On success it answers the rows as stored, in the order given. On
+SQLite, and for a record with an array column (which `unnest` would take apart), the same writes send the one-row
+update once per row inside one savepoint or transaction, with the same answers. A key given twice is refused with
+`ArgumentException` before any statement.
+
+## Related rows
+
+The tier maps rows and no relationships: a record holds the columns of its table, never the rows of another. A
+handler that needs an order with its lines, or a page of orders with theirs, loads the parents, then **the children
+by the parents' keys** in one statement, and reads them grouped by parent — the default of Rails `includes`, Laravel
+`with` and Django `prefetch_related`
+([ADR-0157](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0157-rows-and-children-are-loaded-by-keys.md)).
+No navigation property, no lazy loading, no join is generated.
+
+### Rows by keys
+
+Every keyed record loads several rows by their keys in one statement:
+
+```csharp
+List<Order> orders = await db.FindManyAsync(Order.ByKeys(command.Ids), ct);
+List<OrderLine> lines = await db.FindManyAsync([OrderLine.ByKey(orderId, 1), OrderLine.ByKey(orderId, 2)], ct);
+```
+
+The rows come in ascending key order. A key no row has is left out, a key given twice yields its row once, and no key
+sends no statement. `Order.ByKeys(ids)` exists for a key of one column; a composite key builds its keys with
+`ByKey`. On PostgreSQL the statement binds one array per key column, `WHERE id = ANY(@id)` or, for a composite key,
+`WHERE (order_id, line) IN (SELECT * FROM unnest(@order_id, @line))`, so its text is the same for every number of keys
+and its plan is cached. On SQLite the keys expand into an `IN` list of parameters, at most 32,766 per statement;
+the set is not split.
+
+With a `RowLockMode` the rows are held until the transaction ends, taken in key order so that two commands that lock
+overlapping sets wait instead of deadlocking (see
+[Several rows or keys](/docs/capabilities/coordination#several-rows-or-keys)):
+
+```csharp
+List<Invoice> invoices = await db.FindManyAsync(Invoice.ByKeys(command.Ids), RowLockMode.NoKeyUpdate, ct);
+```
+
+### Children by keys
+
+A child record declares the column that holds its parent's key:
+
+```csharp
+[SqlRecord("order_lines")]
+public sealed partial record OrderLine {
+    [SqlKey, SqlForeignKey(typeof(Order))] public required Guid OrderId { get; init; }
+    [SqlKey] public required int Line { get; init; }
+    public required string Sku { get; init; }
+}
+```
+
+The generator writes `OrderLine.ForeignKeys.Order`: the statement that loads the lines of a set of orders, and how a
+line names its order. A handler loads and groups with it:
+
+```csharp
+List<Order> orders = await db.QueryAsync<Order>($"{Order.Select} WHERE customer_id = {customerId} ORDER BY created_at", ct);
+SqlChildren<Order, OrderSqlKey, OrderLine> lines = await db.FindChildrenAsync(OrderLine.ForeignKeys.Order, orders, ct);
+
+return orders.Select(order => new OrderView(order, lines.Of(order))).ToList();
+```
+
+`lines.Of(order)` is the order's lines in the child's key order, empty when it has none; enumerating `lines` yields
+every line. `FindChildrenAsync` also takes the parents' keys (`Order.ByKeys(ids)`) when the parents are not loaded.
+The children of the children are a second call with the children as parents. A statement of your own that filters
+or orders the children differently groups its rows the same way:
+
+```csharp
+var open = await db.QueryAsync<OrderLine>(
+    $"{OrderLine.Select} WHERE order_id = ANY({SqlArray.Of(ids)}) AND quantity > 0 ORDER BY sku", ct);
+SqlChildren<Order, OrderSqlKey, OrderLine> byOrder = OrderLine.ForeignKeys.Order.Group(open);
+```
+
+| On the foreign key | Means |
+| --- | --- |
+| `[SqlForeignKey(typeof(Order))]` | The property holds the key of `Order`, a `[SqlRecord]` with `[SqlKey]` in the same project. The foreign key is named after the parent type: `ForeignKeys.Order`. |
+| `Name = "Customer"` | Names the foreign key, so a record with two foreign keys to one parent tells them apart: `ForeignKeys.Customer`. |
+| Several properties with one `Name` | A composite parent key, in the order of the parent's key properties. |
+| A nullable property | A child whose foreign key is null belongs to no parent and is in no group. |
+
+The property has the type of the parent's key and is stored the same way. A parent whose key is a strongly typed id
+(`OrderId`, a [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value)) makes its children's foreign
+key an `OrderId` too, so one record's key cannot be passed for another's. A record may reference itself (a category
+and its parent category). The database's own `REFERENCES` constraint is the migration's; the attribute neither needs
+nor creates one.
+
+`[SqlForeignKey]` that does not fit is the compile error `ELSQL035`: a property that is not a column of its own or is
+JSON or an array, a parent that is not a `[SqlRecord]` of this project or has no key, a count of properties that
+does not match the parent's key, a property whose type or storage differs from the parent's key, one name over two
+parents, or a name that is no member name. With a current [schema snapshot](#the-schema-snapshot-in-the-build), a
+foreign-key column whose type differs from the parent's key column is `ELSQL036`.
+
+**One statement or two.** A handler that shows one order with its lines can load both in one statement, a `json_agg`
+subquery into a [`[SqlJson]`](#json) `List<OrderLine>` property of a projection. For a page or a whole set of
+parents, one statement per level is the default: each row is sent once, and the children keep their own record.
+
+### Rows per tenant
+
+A record marked `[SqlTenantScoped]` keeps the rows of every tenant in one table, by its tenant column: each statement
+by key, by keys, of many rows and of children ends with the tenant predicate, an insert stamps the current tenant, and
+a statement without a tenant throws. `session.TenantId<T>()` binds the tenant in a hand-written statement, and
+`ELSQL068` warns about a fixed-text statement over the table that never names the column, a
+[row record's](#row-records-from-a-statement) included: a row record maps no table and is not marked itself. On PostgreSQL,
+`EnforceTenantRows()` adds row-level security.
+
+Such a record also gets `TenantRows`, every row of the current tenant, with the names of the rows by keys
+([ADR-0191](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0191-the-current-tenants-rows-are-generated-statements.md)):
+
+| Call | Statement |
+| --- | --- |
+| `FindManyAsync(Project.TenantRows, ct)`, `FindManyAsync(Project.TenantRows, orderBy, ct)` | `SELECT … FROM projects WHERE tenant_id = @elarion_tenant`, with the `SqlOrderBy` appended → `List<Project>` |
+| `DeleteManyAsync(Project.TenantRows, ct)` | `DELETE FROM projects WHERE tenant_id = @elarion_tenant` → rows deleted |
+| `Project.TenantRows.Select(db)` | the read as a `SqlStatement` with the session's tenant bound, to [page](#pages) or to narrow |
+
+The system scope has no current tenant, so these refuse it with `TenantScopeViolationException` rather than reading or
+deleting every tenant's rows. Replacing the tenant's rows is `DeleteManyAsync(Project.TenantRows, ct)` and
+`InsertManyAsync(rows, ct)` in one unit of work. See
+[Multi-tenancy → Rows per tenant on the SQL tier](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier).
+
+## Archive tables
+
+A row deleted softly moves to an **archive table** with the same columns, and the live table keeps live rows only
+([ADR-0155](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0155-a-deleted-row-moves-to-an-archive-table.md)).
+No query of the live table needs a "not deleted" predicate, and a unique constraint or a foreign key on it means what
+it says. A record with a key declares its archive:
+
+```csharp
+[SqlRecord("orders")]
+[SqlArchive(RetentionDays = 365)]              // the archive is orders_archive; [SqlArchive("old_orders")] names it
+public sealed partial record Order {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string Customer { get; init; }
+    [SqlVersion] public int Version { get; init; }
+}
+```
+
+The archive table has every column of the live table, with the same types and nullability and without identity or
+computed columns, plus `archived_at` (an instant, not null) and `archived_by` (text, nullable). It has no primary key,
+unique key or foreign key, so archiving never fails on one and a key may be archived more than once. On PostgreSQL:
+
+```sql
+CREATE TABLE orders_archive (LIKE orders, archived_at timestamptz NOT NULL, archived_by text NULL);
+```
+
+On SQLite, repeat the columns without `PRIMARY KEY`, `REFERENCES`, `DEFAULT` and `GENERATED`, and add the two. A
+migration that changes the live table changes the archive in the same script; `migration add` does not draft it.
+
+| Call | Does |
+| --- | --- |
+| `ArchiveAsync(Order.ByKey(id), stamp)` | moves the row into the archive with the stamp; answers whether a row moved; compares no version |
+| `ArchiveAsync(order, stamp)` | the same for the row as loaded; a record with a version only; a changed row is `concurrency.conflict`, a missing one not found |
+| `RestoreAsync(Order.ByKey(id))` | moves the archived row back; answers whether a row moved |
+| `FindArchivedAsync(Order.ByKey(id))` | the archived rows of the key, newest first, as `OrderArchived` |
+| `ArchiveWhereAsync<T>($"…", stamp)`, `RestoreWhereAsync<T>($"…")` | move every row the predicate matches in one statement; answer their number |
+| `OrderArchived.PurgeExpiredAsync(db, now)` | deletes the rows archived longer ago than `RetentionDays`; a record with a retention only |
+
+All of them run in the session's transaction. On PostgreSQL a move is one statement (`WITH moved AS (DELETE …
+RETURNING …) INSERT … SELECT … FROM moved`), so the row archived is exactly the row deleted. On SQLite a move is a
+copy and a delete in the session's transaction, or in one of its own when the session has none. `DeleteAsync` stays a
+real delete.
+
+**The stamp** is an argument: `new SqlArchiveStamp(at, by)`, or `SqlArchiveStamp.Of(timeProvider, currentUser)`,
+which takes the time from `TimeProvider` and the user id of an authenticated caller. Rows archived together share one
+stamp.
+
+**Children are archived by the handler.** Nothing moves a row the call does not name, so an order's lines go with a
+predicate the handler writes, in the same unit of work:
+
+```csharp
+public async ValueTask<Result> HandleAsync(ArchiveOrder command, CancellationToken ct) {
+    var stamp = SqlArchiveStamp.Of(time, currentUser);
+    await db.ArchiveWhereAsync<OrderLine>($"order_id = {command.Id}", stamp, ct);
+    if (!await db.ArchiveAsync(Order.ByKey(command.Id), stamp, ct))
+        return AppError.NotFound($"Order {command.Id} was not found.");
+    return Result.Success();
+}
+```
+
+The predicate is interpolated safely, as in any [hand-written statement](#safe-sql-interpolation); an empty one fails
+before anything is sent. Archive the children first when a foreign key references the parent.
+
+**What moves.** A move copies every column the record maps but PostgreSQL's system columns (an `xmin` version). A
+record with an archive must therefore map every column of its table (`ELSQL034`), or leave one out with `Omit`. A
+restore writes back every copied column but a `[SqlGenerated]` one outside the key, which the database assigns again;
+a key the database assigned keeps its value (`OVERRIDING SYSTEM VALUE` on PostgreSQL). A restore of a key a live row
+has again, or of a key archived twice, fails with the database's unique violation and moves nothing. Keys assigned in
+code (UUID version 7) are never reused.
+
+**Reading the archive.** `OrderArchived` is the generated record of an archived row: `Order` as archived,
+`ArchivedAt` and `ArchivedBy`. It is a SQL record, so `OrderArchived.Table` and `OrderArchived.Select` serve
+hand-written queries (a list of deleted orders) and `InsertAsync(new OrderArchived(order, at, by))` writes one by hand.
+The version of an archived row means nothing: `xmin` reads the archive row's own.
+
+**Retention.** `RetentionDays` gives `OrderArchived.Retention` and `PurgeExpiredAsync`; a
+[scheduled job](/docs/capabilities/scheduling) calls it. Erasing one person's data before that is a hand-written
+`UPDATE` or `DELETE` on the archive table.
+
+`[SqlArchive]` on a record without a key, on one that maps `archived_at` or `archived_by`, on one whose archive is its
+own table, or with a negative retention is `ELSQL031`. With a schema snapshot, the build checks the archive table
+against its live table (the [drift check](#the-drift-check)). The generated `OrderArchived` and
+`OrderArchivedSqlMapper` take two names in the record's namespace.
+
+## Pages
+
+A list handler on the SQL session pages as one on EF Core does ([Pagination](/docs/capabilities/pagination)): the
+request implements `IOffsetPageRequest` or `IKeysetPageRequest`, the response is `OffsetPage<T>` or `Page<T>`, and a
+static sort map names the keys a client may sort by. The handler writes its query as it would without paging, one
+`SELECT` of the record's columns with its filter, and the session does the rest:
+
+```csharp
+[Handler("orders.list")]
+[HttpEndpoint("orders")]
+[ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
+public sealed class ListOrders(ISqlSession db) : IHandler<ListOrders.Query, Result<OffsetPage<Order>>> {
+    public sealed record Query : IQuery, IOffsetPageRequest {
+        public required Guid CustomerId { get; init; }
+        public int Page { get; init; } = 1;
+        public int Size { get; init; } = 20;
+        public string? Sort { get; init; }
+    }
+
+    private static readonly SqlSortMap<Order> Sort = SqlSortMap<Order>
+        .CreateBuilder("createdAt", Order.SortBy.CreatedAt, SortDirection.Descending)   // the default key
+        .ThenBy(Order.SortBy.Id, SortDirection.Descending)                             // a unique tiebreaker
+        .Add("status", Order.SortBy.Status).ThenBy(Order.SortBy.Id)
+        .Build();
+
+    public async ValueTask<Result<OffsetPage<Order>>> HandleAsync(Query query, CancellationToken ct) {
+        if (Sort.Validate(query.Sort) is { } badSort) return badSort;
+
+        return await db.QueryOffsetPageAsync<Order>(
+            $"{Order.Select} WHERE customer_id = {query.CustomerId}", query, Sort, maxSize: 100, ct);
+    }
+}
+```
+
+`QueryOffsetPageAsync` counts the statement, then reads the page: `SELECT * FROM (…) AS elarion_page ORDER BY
+created_at DESC, id DESC LIMIT @p1 OFFSET @p2`, the count `SELECT count(*) FROM (…) AS elarion_count`. With no
+matching row it skips the second statement. `QueryKeysetPageAsync` reads one row more than the page to know whether
+there is a next one, and seeks past the request's `After` cursor (or before its `Before` cursor) with the sort
+columns' values the cursor carries: `WHERE (created_at, id) < (@p1, @p2)` when every key runs the same way, which an
+index on the filter and the sort serves on PostgreSQL and SQLite, and the expanded `OR` form for mixed directions.
+`QueryCountAsync` counts a statement on its own, for a keyset list that shows a total (`page with { Total = … }`).
+PostgreSQL and SQLite flatten the derived table, so the page uses the indexes the hand-written statement would.
+
+**Sortable columns.** The generator writes `Order.SortBy.Column` for every column that can order a page: not
+nullable, not JSON, not an array or binary, no declared database type, and stored as a number, `bool`, text, `Guid` or
+a date or time. Each carries its column name and reads the value the mapper stores — a typed id's provider value, an
+enum's name or number, an instant in UTC — so the order and the cursor agree with the database. A `SqlSortMap<T>` takes
+only `T`'s sortable columns: a column of another record, a nullable column or a name as text does not compile, and the
+client's sort text reaches the statement only as a column name the generator wrote. A nullable column cannot be a key:
+a keyset seek compares with `>` and `<`, which never match a NULL, so a nullable key would need a disjunction per
+column that an index serves poorly and a null marker in the cursor. Select `coalesce(…)` into a record of its own when
+a paged list needs it; a list that is not paged sorts by a nullable column with
+[`SqlOrderBy` and an explicit null order](#sorting-by-a-column-a-request-names).
+
+**The sort.** `SqlSortMap<T>` and the EF tier's `SortMap<T>` share their grammar (`key`, `+key`, `-key`, up to three
+comma-separated keys by default), their fallback to the default key, `Validate` with `paging.sort_key_unknown`, and
+their export in the schema (`sortKeys`, `maxSortLevels`), so the generated client and `useList` work with either. A
+keyset list that lets a person pick the sort passes it as `requestedSort`; the keyset request has no sort.
+
+**Cursors.** A keyset cursor carries the sort columns' values and a tag of the record, the columns, their types and
+their directions; a cursor of another list or another sort, or one a client edited, fails with
+`MalformedCursorException`, which the handler answers as a validation error. A cursor is not a security boundary: the
+statement's own filter decides what a caller sees. The size is clamped to `maxSize` (default `100`), and a size below 1
+reads `20`, as on EF Core. With the default maximum the token can follow the sort, or the requested sort, directly:
+`QueryOffsetPageAsync(sql, query, Sort, ct)`, `QueryKeysetPageAsync(sql, query, Sort, query.Sort, ct)`.
+
+A statement that orders or limits its own rows is still read as a derived table; its order is not the page's. The
+paging calls are extension methods of `Elarion.Sql`, which references the provider-neutral `Elarion.Paging`.
+
+`Order.SortBy` and the [column tokens](#sorting-by-a-column-a-request-names) `Order.SqlColumns` name the same columns
+for two uses: a column token splices a column into a statement you write (`SqlOrderBy`, any mapped column), a sortable
+column also reads the column's value from a row for a keyset cursor, so only the columns a cursor can carry have one.
+
+**Described pages.** A paging call's statement written as a fixed-text interpolated string is
+[described](#described-statements) like any other query, as the derived-table read the call runs:
+`SELECT * FROM (…) AS elarion_page` for `QueryOffsetPageAsync` and `QueryKeysetPageAsync`, checked against the record
+the page reads (named, or inferred from the `SqlSortMap<T>`), and `SELECT count(*) FROM (…) AS elarion_count` for
+`QueryCountAsync`, checked for refusal only. The order, the seek and the limit a request adds are not part of the
+description: they name only the record's sortable columns, which the check finds in the result with their types and
+without NULLs, and parameters. A paging call given a `SqlStatement` built elsewhere, or a statement with a `SqlWhere`,
+is not described.
+
+## The schema snapshot in the build
+
+A table is described in a migration script and again in its record. The
+[schema snapshot](/docs/capabilities/migrations#the-schema-snapshot), `elarion-sql-schema.json`, is what connects
+the two
+([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)):
+`dotnet run -- db snapshot` writes it from the scripts, and `Elarion.Sql` hands it to the generator together with
+the embedded migration scripts. Nothing to configure when the file sits next to the project file; a project
+without it is not checked. Records in a library whose snapshot sits next to the host point the library at it:
+`<ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../MyApp.Host/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>`
+(the file name stays `elarion-sql-schema.json`).
+
+The workflow for a new column: write the script, run `db snapshot`, commit both, then use the column in a record. An
+application that reads another module's read surface runs it as `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`
+([below](#reading-another-modules-read-surface)).
+
+### The drift check
+
+Every `[SqlRecord]` whose table is in the snapshot is compared with it when the project builds. A table that an EF Core
+context still maps while its records move to the SQL tier is compared on the other side too: `db status` checks the
+context's model against the same snapshot
+([An EF Core model and the snapshot](/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot)). Each mismatch
+of a record is a compile error at the property, or for an archive table at `[SqlArchive]`:
+
+| Mismatch | Diagnostic |
+| --- | --- |
+| The record names a table (or has a key) the snapshot does not have | `ELSQL021` |
+| A property maps a column the table does not have | `ELSQL022` |
+| The column's type does not hold the property's type (`int` over `text`, an enum by name over an `integer`) | `ELSQL023` |
+| A non-null property over a nullable column, or a nullable property over a `NOT NULL` column the database does not fill | `ELSQL024` |
+| The key is neither the primary key nor a unique key of the table | `ELSQL025` |
+| An enum stored by name has names the column's `CHECK … IN (…)` or its PostgreSQL enum type refuses, or the column allows a value the enum cannot read | `ELSQL026` |
+| A record with [`[SqlArchive]`](#archive-tables): the archive table is not in the snapshot | `ELSQL032` |
+| The archive table lacks a column of the live table, has it with another type or nullability, has an identity or computed column, lacks `archived_at` (an instant, `NOT NULL`) or `archived_by` (text), has a column of its own that is `NOT NULL` without a default, has a primary or unique key, or is a view | `ELSQL033` |
+| The live table of a record with an archive has a column the record does not map, and so would lose it | `ELSQL034` |
+| A [foreign-key](#children-by-keys) column has another type than the parent's key column it references (on SQLite, another affinity) | `ELSQL036` |
+
+Types are compared by what the column holds: on PostgreSQL a `long` fits `bigint`, a `string` fits `text`,
+`varchar` and `citext`, a `[SqlJson]` value fits `jsonb`, `json` or `text`; on SQLite the declared type's affinity
+decides. A column with `[SqlColumn(TypeName = "…")]` must have that type, and an enum stored by name over a
+PostgreSQL enum type needs it, because the statements bind text otherwise. A record over a view is checked for
+columns, types and, where `db snapshot` derived it, nullability (see [Views](#views)), never for its key. A
+projection that names no table (`[SqlRecord]` on the row of an aggregate query) is not checked.
+
+#### Views
+
+PostgreSQL keeps no `NOT NULL` for a view's columns, so on PostgreSQL `db snapshot` derives each one from the view's
+plan
+([ADR-0178](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0178-a-view-columns-nullability-is-derived-from-its-plan.md)).
+A view column is:
+
+- **non-null** when the plan proves it: a `NOT NULL` column read as it is, off the nullable side of every outer join
+  (through views over views and materialized views), a literal, `count(…)`, `row_number()` and the other ranks,
+  `COALESCE(…)` with an argument that is non-null, or a cast of such a column;
+- **nullable** when the plan proves that: a nullable column, a column of an outer join's nullable side (whatever its
+  table or domain declares), `NULL`;
+- **not known** otherwise: another expression or aggregate (`sum`, `max`, `upper(…)`), a column of a `GROUPING SETS`
+  grouping, of a function, a CTE or a custom scan (TimescaleDB's).
+
+The plan is followed below its root
+([ADR-0183](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0183-a-view-columns-nullability-follows-subqueries-and-unions.md)):
+a subquery in `FROM`, or a grouped view another view joins, is followed to its own output by the column names the
+view's rewrite rule gives it, and a column of a `UNION` or `UNION ALL` is non-null when it is in every branch and
+nullable when it can be NULL in one. A column of `INTERSECT` or `EXCEPT` is never called nullable. A subquery whose
+column names are not certain (two unions of one view naming their branches alike) is not known, and so is a subquery
+the planner keeps in a described statement, which has no rule to name it.
+
+```sql
+-- name, invoices: non-null; total (a sum): not known; kind: non-null in both branches; amount: NULL in one.
+CREATE VIEW billing.entries AS
+  SELECT c.name, s.invoices, s.total, u.kind, u.amount
+  FROM billing.customers c
+  JOIN (SELECT customer_id, sum(total) AS total, count(*) AS invoices FROM billing.invoices GROUP BY customer_id) s
+    ON s.customer_id = c.id
+  JOIN (SELECT customer_id, total AS amount, 'invoice'::text AS kind FROM billing.invoices
+        UNION ALL SELECT id, NULL::numeric, 'opening' FROM billing.customers) u ON u.customer_id = c.id;
+```
+
+| Reader | Non-null column | Nullable column | Not known |
+| --- | --- | --- | --- |
+| A record from the schema | non-null property | nullable property | nullable property |
+| A record with a non-null property | checked | `ELSQL024` | not checked |
+| A statement read into a non-null property | checked | `ELSQL040` | not checked |
+
+A nullable property over a non-null view column is not reported: a view is read, not written. The snapshot leaves
+`nullable` out of a column that is not known; a snapshot of format 1, written before this, knows no view column, and
+the build reads it as before until `db snapshot` writes it again. On SQLite a view's columns are not known.
+
+The generator also compares the embedded migration scripts with the steps the snapshot was written from. A script
+added or changed since (its name and checksum are not in the file) makes the snapshot **stale**: the warning
+`ELSQL027` is reported once and nothing is checked until `db snapshot` runs again. An unreadable file, such as one
+with merge conflict markers, is the warning `ELSQL028`. Both stay warnings under `TreatWarningsAsErrors`, because
+`db snapshot` needs the build; `db status` fails on a stale snapshot, so the pipeline stops instead.
+
+### Records from the schema
+
+A record can take its properties from its table:
+
+```csharp
+/// <summary>A device waiting for provisioning.</summary>
+[SqlRecord("device_provisioning", FromSchema = true)]
+public sealed partial record ProvisioningRow;
+```
+
+The generator writes one `init` property per column into the record's partial half:
+
+- named in PascalCase (`queued_at` → `QueuedAt`), documented by the column's comment;
+- typed by the column (`text` → `string`, `timestamptz` → `DateTimeOffset`, `integer[]` → `int[]` under the Npgsql
+  provider), nullable when the column is, and for a view unless its plan proves the column non-null (see
+  [Views](#views));
+- `required` when the column is `NOT NULL` and the database does not fill it, except the tenant column of a
+  [tenant-scoped record](#rows-per-tenant), which the insert stamps.
+
+The primary key becomes the key (with [`ByKey`, `Set` and the key statements](#rows-by-key)), identity and computed
+columns are `[SqlGenerated]`, and a non-null `int` or `bigint` column named `version` is the version. On SQLite an
+`INTEGER PRIMARY KEY` is the row id, a key the database generates.
+
+A property the record declares is not generated; it is checked like any other. That is where a converted type, an
+enum, a different name, a JSON column or logic goes. A declared property without `[SqlColumn]` maps to the column
+of its own name, else the one whose name differs only in case, else its snake_case name (`CreatedAt` reads `CreatedAt`,
+`createdat` or `created_at`); a property that matches several columns alike (`CODE` and `code`) is `ELSQL065`, settled
+with `[SqlColumn]`. A [row record from a statement](#row-records-from-a-statement) matches its declared properties
+the same way.
+
+```csharp
+[SqlRecord("orders", FromSchema = true, Omit = ["legacy_code"])]
+public sealed partial record Order {
+    public required OrderStatus Status { get; init; }       // an enum stored by name, checked against the column
+    [SqlJson] public required OrderNote Note { get; init; } // jsonb is never generated: its type is yours
+}
+```
+
+`Omit` leaves a column out, for the release of a rolling deployment in which the column still exists and is no
+longer used. A column the generator cannot map (`jsonb`, a PostgreSQL enum type, a type without a CLR
+counterpart) or whose property name collides with a member is `ELSQL029`: declare that property. A record from the
+schema whose table is not yet in the snapshot builds with the warning `ELSQL030` and only the properties it
+declares, so that the build `db snapshot` needs succeeds; a current snapshot that lacks the table is `ELSQL021`.
+
+### Described statements
+
+On PostgreSQL, `db snapshot` also describes the application's statements: it asks the throwaway database to prepare
+each one, without running it, and writes what it answers into the snapshot, beside the tables
+([ADR-0159](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)).
+A description holds the statement's text, the types of its parameters, and its result columns: each column's type,
+and for a column read straight from a table, that table, the column and whether it allows NULL. The build then checks
+every statement against its description:
+
+| Finding | Diagnostic |
+| --- | --- |
+| The database refuses the statement (a table or column that does not exist, a syntax error): the SQLSTATE and message | `ELSQL037` |
+| A statement read into a `[SqlRecord]` by its own mapper: a mapped column the result does not have | `ELSQL038` |
+| A result column whose type does not hold the property's type | `ELSQL039` |
+| A non-null property over a result column read from a nullable table column, or a view column that can be NULL (select `COALESCE(…)` or make the property nullable) | `ELSQL040` |
+| The statement is not in the snapshot (new or changed since `db snapshot`) | `ELSQL041` (warning) |
+
+Only a **fixed-text statement** is described: an interpolated string passed directly to `QueryAsync`,
+`QueryFirstOrDefaultAsync`, `QuerySingleOrDefaultAsync`, `QueryUnbufferedAsync`, `ExecuteAsync` or
+`ExecuteScalarAsync`, or to one of the paging calls `QueryOffsetPageAsync`, `QueryKeysetPageAsync` and
+`QueryCountAsync` (described as the derived-table read the call runs, see [Described pages](#pages)), whose holes are
+values, collections, `SqlArray`, a record's `Table`, `Select` and column tokens, `Verbatim` of a constant, or
+`SqlStatement.Empty`. Its text is the same on every call, so the build knows it:
+
+```csharp
+// Described: the text is fixed; the two values are parameters.
+var rows = await db.QueryAsync<ReadingRow>(
+    $"{ReadingRow.Select} WHERE device_id = {deviceId} AND metric = {metric} ORDER BY recorded_at", ct);
+```
+
+<Callout type="warn">
+  A statement composed at run time is **not described** and not checked: one with a `SqlWhere`, a `SqlOrderBy`, a
+  fragment held in a variable or returned by a method, or a hole typed `object`. Its text depends on the call, and
+  no build sees every combination; sqlx, sqlc and Prisma stop at fixed text for the same reason. A renamed column in
+  such a statement is found when it runs, so cover it with a test against a real database, or read through a view
+  with a generated record.
+</Callout>
+
+`ELSQL041` stays a warning under `TreatWarningsAsErrors`, because `db snapshot` needs the build; `db status` fails on
+an undescribed statement instead, so the pipeline stops. The first `db snapshot` of a project that had no snapshot
+can describe nothing yet (the build registers the statements only once the file exists): run it twice. Parameter
+types are recorded, not compared: PostgreSQL converts between the numeric types, and an enum or a converted value binds
+as its column stores it. Not checked: statements on SQLite, a write's or a hand-passed mapper's result against a record
+(only `ELSQL037` and `ELSQL041` apply), and an expression over a column of an outer join's nullable side.
+
+A column read from the nullable side of an outer join can be NULL whatever its table declares. `db snapshot` on
+PostgreSQL plans each statement with `EXPLAIN (VERBOSE, GENERIC_PLAN, FORMAT JSON)` and records such a column as
+nullable: the inner side of a `LEFT JOIN`, the outer side of a `RIGHT JOIN`, both sides of a `FULL JOIN`
+([ADR-0176](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0176-a-row-record-is-written-from-its-statement-s-description.md)).
+A non-nullable property for it is then `ELSQL040`. This needs PostgreSQL 16 or later. A result column read from a
+view takes the nullability the statement's own plan proves, in which the view is expanded, or, where it proves
+nothing, the view column's: nullable when that can be NULL, not known otherwise ([Views](#views)).
+
+### Reading another module's read surface
+
+A module reads another module's data through the relations that module publishes as its
+[read surface](/docs/concepts/modules#reading-across-modules), usually views. The surface has no version: its owner
+changes the view in a migration and every reader must follow in the same change. The drift check is what finds the
+readers, so for a read of another module's surface it never switches itself off silently
+([ADR-0171](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0171-modules-read-each-other-through-read-surfaces.md)):
+
+```csharp
+// A typed row over TimeTracking's surface, declared in the reading module.
+[SqlRecord("time_tracking.booked_hours", FromSchema = true)]
+internal sealed partial record BookedHours;
+
+var rows = await db.QueryAsync<BookedHours>($"{BookedHours.Select} WHERE person = {person}", ct);
+```
+
+| The owner changes the view | The reader's build reports |
+| --- | --- |
+| The view is gone | `ELSQL021` for a record, `ELSQL037` for a statement |
+| A column is gone or renamed | `ELSQL022`, `ELSQL037` (SQLSTATE 42703) or `ELSQL038`; `CS1061` where C# uses a property of a record from the schema |
+| A column's type changed | `ELSQL023` or `ELSQL039`; `CS0029` where C# assigns a property of a record from the schema |
+
+Where the check would otherwise go quiet, a read of another module's surface is an error. Another module is any module
+other than the one whose namespace holds the calling type, and code in no module.
+
+| Case | Diagnostic |
+| --- | --- |
+| A fixed-text statement reads it, and a current or unreadable PostgreSQL snapshot does not describe the statement | `ELSQL043` (error); any other statement stays `ELSQL041` |
+| A record maps it and the snapshot cannot be read, or the record is from the schema and the project has no snapshot | `ELSQL044` (error); any other record stays `ELSQL028` or `ELSQL030` |
+| The project has no snapshot and reads it | `ELSQL045` (warning, once) |
+| The snapshot is stale | `ELSQL027` (warning), as for every record |
+
+Clear the errors by writing the snapshot. The build `db snapshot` runs on needs to succeed before the snapshot can
+describe the new statement, so pass the property that turns `ELSQL043` and `ELSQL044` back into the warnings `ELSQL041`
+and `ELSQL030` for that build:
+
+```bash
+dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot
+```
+
+**A packaged module** does not hold the migrations of the modules it reads, so a snapshot of its own cannot describe
+their views. Point `ElarionSqlSchemaSnapshot` at the snapshot of an application that composes it and its sources; its build then checks
+its statements and records against the views as that application's migrations leave them, and fails when one of them
+changes:
+
+```xml
+<PropertyGroup>
+  <ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../MyApp.Api/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
+</PropertyGroup>
+```
+
+**The nullability of a surface's columns is checked** where `db snapshot` derives it from the view's plan
+([Views](#views)): a non-null property over a column of the surface that can be NULL is `ELSQL024` for a record and
+`ELSQL040` for a statement, and a record from the schema gets non-null properties for the columns the view guarantees.
+A column the plan proves nothing about (a sum, a column of a grouped view read by another view) gives a nullable
+property and is not reported.
+
+### Row records from a statement
+
+A projection of a joined read takes its properties from its statement's description, as a record from the schema
+takes them from its table
+([ADR-0176](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0176-a-row-record-is-written-from-its-statement-s-description.md)).
+`FromStatement` names a static member of the record that returns `new SqlStatement($"…")` of one fixed-text
+interpolated string; a method's parameters are bound as values:
+
+```csharp
+[SqlRecord(FromStatement = nameof(Query))]
+public sealed partial record InvoiceLine {
+    public static SqlStatement Query(CustomerId customer) => new(
+        $"""
+         SELECT i.id, i.total, p.name AS payer_name, count(l.id) AS lines
+         FROM {Invoice.Table} i
+         LEFT JOIN people p ON p.id = i.payer
+         LEFT JOIN invoice_lines l ON l.invoice = i.id
+         WHERE i.customer = {customer}
+         GROUP BY i.id, i.total, p.name
+         """);
+}
+
+var lines = await db.QueryAsync<InvoiceLine>(InvoiceLine.Query(customer), ct);
+var payer = lines[0].PayerName; // string?: the outer side of the left join
+```
+
+The build registers the statement's text with the other fixed-text statements, and `db snapshot` describes it. The
+generator then writes one `init` property per result column into the record's partial half, in the same pass as the
+record's mapper:
+
+- named in PascalCase (`payer_name` → `PayerName`), documented with the column and the table column it reads;
+- typed by the result column as a record from the schema is (`int8` → `long`, `timestamptz` → `DateTimeOffset`);
+- nullable unless the description says the column cannot be NULL: a column of a `NOT NULL` table column is not, a
+  column of the outer side of an outer join is, and an expression (`count(l.id)`) is, because the description does
+  not know. A column of a view is not when the statement's plan proves it (see [Views](#views)). A non-nullable
+  property is `required`.
+
+A property the record declares is not generated and is checked against its result column (`ELSQL038` to `ELSQL040`):
+that is where an enum, a converted type, a JSON column, a narrower nullability or another name goes. A row record maps
+no table and has no key; it is read, not written. For the same reason it is not [`[SqlTenantScoped]`](#rows-per-tenant)
+(`ELSQL066`): a statement over a scoped table puts the tenant filter in its text (`WHERE i.tenant_id = {tenant}`), and
+`ELSQL068` warns when it does not.
+
+A new row record is written in two steps: declare it and build, which warns with `ELSQL064` until the snapshot
+describes the statement, run `db snapshot`, then write the code that reads its properties. Until then the record has
+the properties it declares, and no mapper if it declares none. A member that is not one fixed-text `SqlStatement`, a
+statement that uses the `Select` or a column token of a record whose columns come from the snapshot, a SQLite
+snapshot, a table name, a key, or a result column the generator cannot map or name (two columns `name`: alias one) is
+`ELSQL063`; a statement the database refuses is `ELSQL037`.
+
 ## Transactions (unit of work)
 
 Because a handler injects `ISqlSession` — one connection pinned for the request scope — several
 statements can run in one transaction. That is what makes a command that writes more than once atomic.
-This tier supplies the same `IUnitOfWork` seam the EF tier does, so the framework
-[`TransactionDecorator`](/docs/capabilities/entity-framework) wraps a command handler in one
-commit/rollback with no per-handler transaction code. On PostgreSQL, `Elarion.Sql.PostgreSql` registers
+The session **is** the scope's `IUnitOfWork`, on this tier and on the EF tier alike, so the pipeline's
+[transaction stage](/docs/concepts/persistence-and-transactions#let-the-framework-own-the-boundary) wraps a
+command handler in one commit/rollback with no per-handler transaction code, and an EF Core context registered with
+`UseDbContext` joins the same transaction. On PostgreSQL, `Elarion.Sql.PostgreSql` registers
 one **central data source** — the shared core, EF Core's `DbContext` analogue — that the access tier and
 [migrations](/docs/capabilities/migrations) both draw from, so the database is configured once:
 
 ```csharp
-// Pick the provider once — one NpgsqlDataSource shared by every subsystem (command logging auto-wired):
-builder.Services.AddElarionPostgreSql(connectionString);
-// ...then the neutral registrations name no provider:
-builder.Services.AddElarionSqlUnitOfWork();
+// The neutral registrations name no provider:
 builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
+// Pick the provider once — one NpgsqlDataSource shared by every subsystem (command logging auto-wired),
+// and the scoped session that is the unit of work:
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
-`AddElarionSqlUnitOfWork()` registers the scoped `ISqlSession` and replaces the default no-op
-`IUnitOfWork` with `SqlUnitOfWork`, which opens the transaction on the session's shared connection. The
-handler calls the convenience surface on the session; every read and write runs on that connection and
-enlists the open transaction automatically. (A read-only host that never writes can register just
-`AddElarionSqlSession()` — the session with per-call auto-commit, no transaction machinery.)
+Every registration of the database below also registers the scoped session, as `ISqlSession`, as the `IUnitOfWork`
+and as `ISqlSessionEnlistment`, all one instance per scope; there is no second call. In a composed host, `UsePostgreSql`
+and `UseSqlite` make the first two of these calls for you.
+The handler calls the convenience surface on the session; every read and write runs on that connection and enlists
+the open transaction automatically. Outside a transaction a statement runs on its own (auto-commit).
 
 **`ISqlDatabase` is the application's database handle — the tier's `DbContext`/`IDbContextFactory`
 counterpart, and the only thing the session resolves, so there is no ambient `DbDataSource` the tier
 assumes.** `Elarion.Sql` itself stays Npgsql-free; the Npgsql binding lives in `Elarion.Sql.PostgreSql`.
-Register it with one of:
+A composed host names it in `builder.AddElarion(…)`; the `Add…` methods underneath remain for a host that builds the
+source itself. Register it with one of:
 
 | Registration | Package | Use it when |
 | --- | --- | --- |
-| `AddElarionPostgreSql(connectionString)` | `Elarion.Sql.PostgreSql` | the common PostgreSQL host — one central `NpgsqlDataSource` shared by the access tier and migrations |
-| `AddElarionSqlite(connectionString)` | `Elarion.Sql.Sqlite` | a single-node / edge SQLite host — a `DbDataSource` over `Microsoft.Data.Sqlite` plus migrations, the same shape as PostgreSQL |
-| `AddElarionSqlDatabase(sp => …)` | `Elarion.Sql` | build and own a `DbDataSource` yourself (any provider) |
+| `UsePostgreSql(connectionString)` (over `AddElarionPostgreSql`) | `Elarion.Sql.PostgreSql` | the common PostgreSQL host — one central `NpgsqlDataSource` shared by the access tier and migrations; its optional `configure` delegate adjusts the `NpgsqlSlimDataSourceBuilder` |
+| `UseSqlite(connectionString)` (over `AddElarionSqlite`) | `Elarion.Sql.Sqlite` | a single-node / edge SQLite host — a `DbDataSource` over `Microsoft.Data.Sqlite` plus migrations, the same shape as PostgreSQL |
+| `AddElarionSqlDatabase(sp => …)` | `Elarion.Sql` | build and own a `DbDataSource` yourself (any provider); name its kind with `elarion.UseDatabase(new ElarionDatabase { Kind = …, ConnectionString = … })`, since a composed host that names no database refuses to start |
 | `AddElarionSqlDatabase()` | `Elarion.Sql` | a `DbDataSource` is already in the container (`AddNpgsqlDataSource`) |
-| `AddElarionSqlDatabase<T>()` | `Elarion.Sql` | route per scope — a tenant's database, a read replica: `T.GetDataSource()` reads the current tenant from `ICurrentUser` |
+| `UsePostgreSqlTenantStores(connectionString)`, `UseSqliteTenantStores(connectionString, directory)` (over `AddElarionPostgreSqlTenantStores`, `AddElarionSqliteTenantStores`) | `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite` | [a store per tenant](/docs/capabilities/tenant-stores): the connection string is the tenant catalog, and the session routes to the scope's tenant's database or file |
+| `AddElarionSqlDatabase<T>()` | `Elarion.Sql` | route per scope yourself — a read replica: `T.GetDataSource()` decides per scope |
 
 Beyond feeding the scoped session, the handle is directly usable: `db.OpenSessionAsync(ct)` opens an
 **owning** one-shot session over a fresh pooled connection (autonomous per-call semantics, disposed with
@@ -355,18 +1388,36 @@ public sealed class PlaceOrder(ISqlSession db) {
   releases it, rollback discards only the inner writes) — PostgreSQL forbids a second physical
   transaction on one connection.
 - **Lock timeout.** `UnitOfWorkOptions.LockTimeout` applies `SET LOCAL lock_timeout` on PostgreSQL
-  (how `[Idempotent]` fast-fails a concurrent duplicate to a 409 instead of blocking); other ADO.NET
-  providers ignore it, the closest semantics they can offer.
-- **No change tracker.** Unlike EF there is no pending-change buffer to flush — the handler's
-  statements have already executed on the connection inside the transaction, so commit only commits.
-- **Without it.** With neither `AddElarionSqlUnitOfWork()` nor `AddElarionSqlSession()` registered, a
-  command handler that injects `ISqlSession` fails to resolve at activation; and if only the session is
-  registered, the framework's `IUnitOfWork` stays the core no-op (commit/rollback do nothing, logged
-  once) so a failed multi-write command is **not** rolled back. Register `AddElarionSqlUnitOfWork()` on
-  any EF-free host whose handlers write.
+  (five seconds for a command by default, see
+  [declaring the transaction](/docs/concepts/persistence-and-transactions#declaring-the-transaction); how
+  `[Idempotent]` fast-fails a concurrent duplicate to a 409 instead of blocking); other ADO.NET providers ignore it,
+  the closest semantics they can offer.
+- **Locks.** A [row lock](#rows-by-key) and the advisory locks (`AdvisoryLockAsync`, `TryAdvisoryLockAsync`,
+  `AdvisoryLockAllAsync`) are held by the session's transaction until it ends, and are refused outside one
+  ([Coordination](/docs/capabilities/coordination#row-and-advisory-locks)).
+- **No change tracker.** The session buffers nothing — the handler's statements have already executed on
+  the connection inside the transaction. Before it commits, it asks what enlisted in it to write what it holds back:
+  an EF Core context saves its tracked changes.
+- **Enlistment.** `ISqlSessionEnlistment.Enlist(ISqlSessionParticipant)` adds a participant that joins every
+  transaction the session begins, is flushed before each commit, is told when the transaction ended and about every
+  savepoint. `UseDbContext` enlists each EF Core context this way; a participant of your own (a second
+  library's change buffer) uses the same seam. `ISqlSessionEnlistment.FlushAsync()` flushes every participant at
+  once, without a commit: code that must see the handler's pending writes before it writes its own row (the audit
+  trail, whose change capture runs when a context saves) calls it.
+- **Without it.** With no database registered, a handler that injects `ISqlSession` fails to resolve at
+  activation, and the framework's `IUnitOfWork` stays the core no-op (commit/rollback do nothing, logged once).
+
+**The catalog session.** `ISqlCatalogSession` is the scoped session on the database that belongs to no tenant, and
+`ISqlCatalogDatabase` its handle for one-shot sessions (`OpenSessionAsync`, `BeginTransactionAsync`). Both sessions
+derive from `ISqlStatementSession`, which carries the statement surface, so every generated statement and every
+`QueryAsync` runs on either; neither converts to the other, so a service that asks for one cannot be handed the other.
+On a host with one database the catalog session *is* the scope's `ISqlSession`, in its transaction; under
+[a store per tenant](/docs/capabilities/tenant-stores) it is a session of its own on the catalog, whose statements
+commit one by one. A scope's `ISqlSession` belongs to one database for the whole scope: a router that answers another
+data source after the first statement is refused.
 
 **A write cannot silently escape its transaction.** Every write on this surface enlists the session's
-transaction automatically (`InsertManyAsync` without one opens its own — a batch is atomic on its own), and
+transaction automatically (`InsertManyAsync` of more than one chunk without one opens its own, so its chunks are all or none), and
 there is no raw-connection twin of these methods to reach for by accident: the only way to run against your
 own connection is `AsSqlSession(transaction?)`, which makes the transaction decision explicit at wrap time.
 What used to be a documented footgun — a record-level write on a raw connection running outside the
@@ -409,6 +1460,168 @@ Representative numbers (Apple M4 Pro, .NET 10, PostgreSQL 17 in a container; 202
 | Dapper.AOT | 719 μs (1.02×) | 51.9 ms (1.00×) | 200.0 μs (1.02×) | 217.4 KB (1.00×) / 2.60 KB |
 | EF Core (no-tracking) | 820 μs (1.17×) | 58.9 ms (1.13×) | 250.6 μs (1.27×) | 409.7 KB (1.89×) / 10.05 KB (3.78×) |
 
+The key statements have their own gate (`--filter "*SqlKeyStatement*"`): each against the interpolated statement a
+handler would write in its place, on the same session. They bind the key through the generated binder instead of
+building a statement per call, so they allocate less and run within noise (Apple M4 Pro, .NET 11, PostgreSQL 17;
+2026-12):
+
+| Call | Hand-written | Key statement | Allocated (hand-written → key statement) |
+| --- | --- | --- | --- |
+| `FindAsync(Order.ByKey(id))` | 171.8 μs | 170.0 μs (0.99×) | 2.41 KB → 1.69 KB (0.70×) |
+| `UpdateAsync(row)` (version compared, row read back) | 195.1 μs | 192.2 μs (0.99×) | 3.47 KB → 2.52 KB (0.73×) |
+| `UpdateAsync(Order.ByKey(id), Order.Set.X(v))` | 177.0 μs | 184.4 μs (1.04×, within noise) | 2.28 KB → 2.06 KB (0.90×) |
+| `DeleteAsync(Order.ByKey(id))` | 170.1 μs | 166.7 μs (0.98×) | 1.77 KB → 1.26 KB (0.71×) |
+
+[Related rows](#related-rows) have theirs (`--filter "*RelatedRows*"`): twenty parents with five children each,
+against `WHERE id = ANY({SqlArray.Of(ids)})` and, for the children, the same statement over `parent_id` grouped with
+`ToLookup`. Allocations per call (Apple Silicon, .NET 11, PostgreSQL 17; 2026-12); the times were within the noise of
+a shared container runtime, which ranged from 0.7 to 3 ms per call for both sides:
+
+| Call | Hand-written → generated, allocated |
+| --- | --- |
+| `FindManyAsync(Order.ByKeys(ids))` | 4.36 KB → 4.34 KB (0.99×) |
+| `FindManyAsync(keys, RowLockMode.NoKeyUpdate)` | 4.49 KB → 4.37 KB (0.97×) |
+| `FindChildrenAsync(OrderLine.ForeignKeys.Order, orders)` with `Of(order)` per order | 19.99 KB → 22.38 KB (1.12×): the per-parent lists the grouping keeps |
+
+### Against EF Core
+
+The comparison suite
+([`tests/Elarion.Benchmarks/SqlMapping/VersusEfCore`](https://github.com/swimmesberger/Elarion/tree/main/tests/Elarion.Benchmarks/SqlMapping/VersusEfCore),
+`--filter "*SqlVersusEfCore*"`) puts each side's documented idiom against the other's: Elarion through the SQL
+session and the generated record API, EF Core through a `DbContext` with LINQ, `AsNoTracking()` for reads, change
+tracking and `SaveChangesAsync` for single writes, `ExecuteUpdateAsync`/`ExecuteDeleteAsync` for set-based writes and
+`AddRange` + `SaveChangesAsync` for batches. Both sides use one schema (customers, products and orders, with an
+identity key, a numeric version and a unique e-mail constraint), one data set and one `NpgsqlDataSource`, so one
+connection pool. Each operation is one unit of work, as a request is: Elarion opens a session from `ISqlDatabase`
+(`OpenSessionAsync`), EF Core takes a context from a `PooledDbContextFactory`, its documented setup for throughput.
+Everything auto-commits; the framework's unit-of-work transaction is not part of the measurement.
+
+```csharp
+// Elarion: one row by key, and the update of a row loaded at its version.
+await using var db = await database.OpenSessionAsync();
+var order = await db.FindAsync(CmpOrder.ByKey(id));
+Result<CmpOrder> saved = await db.UpdateAsync(order! with { Quantity = quantity });
+
+// EF Core: the same, tracked, with the version as an application-managed concurrency token.
+await using var context = factory.CreateDbContext();
+var entity = await context.Orders.FindAsync(id);
+entity!.Quantity = quantity;
+entity.Version++;
+await context.SaveChangesAsync();
+```
+
+EF Core is the baseline of every group: a ratio below 1 means Elarion took less time or allocated less. The extra EF
+columns are EF's documented faster idioms where it has one: a compiled query (`EF.CompileAsyncQuery`) for the small
+reads, and the EF tier's binary COPY ([`ExecuteInsertAsync`](/docs/capabilities/bulk-operations)) for the batch.
+Op/s is BenchmarkDotNet's, from the mean; rows/s is the rows of one operation times Op/s.
+
+**Setup and caveat.** Apple M4 Pro (14 cores, 48 GB), macOS 26.5, .NET 11.0.0 with runtime async (the repository's
+default), Server GC; PostgreSQL 18.7 running natively on the same machine with its default configuration, over
+localhost TCP; EF Core 10.0.15 with Npgsql.EntityFrameworkCore.PostgreSQL 10.0.3; BenchmarkDotNet 0.16.0-preview.2,
+the default job for the single-operation groups, ten measured loads for the batch inserts and thirty for the
+1,000-row writes; 2026-12-09. **The machine was not idle**: an IDE and other work ran beside the benchmarks, and
+the load average (1 minute) is given with each table. Under such load a mean collects outliers, so each table gives
+the median as well, and a time difference within the error is no difference. **Allocations do not depend on the
+load**: they are the same on an idle machine.
+
+**Reads** (load 4.7 → 8.7 for the many rows, 8.7 → 42.1 for the rest):
+
+| Read | Call | Mean ± error | Median | Op/s (rows/s) | Ratio | Allocated | Alloc ratio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 rows | EF Core `AsNoTracking().ToListAsync()` | 446.5 ± 8.5 μs | 444.7 μs | 2,240 (2.24 M) | 1.00 | 406.98 KB | 1.00 |
+| | Elarion `QueryAsync<Order>` | 405.6 ± 7.6 μs | 405.2 μs | 2,465 (2.47 M) | 0.91 | 201.71 KB | 0.50 |
+| 100,000 rows | EF Core `AsNoTracking().ToListAsync()` | 43.38 ± 0.84 ms | 43.16 ms | 23.1 (2.31 M) | 1.00 | 41,114 KB | 1.00 |
+| | Elarion `QueryAsync<Order>` | 36.53 ± 0.43 ms | 36.57 ms | 27.4 (2.74 M) | 0.84 | 20,882 KB | 0.51 |
+| One row by key | EF Core `AsNoTracking().FirstOrDefaultAsync` | 69.9 ± 1.4 μs | 69.6 μs | 14,312 | 1.00 | 9.94 KB | 1.00 |
+| | EF Core `FindAsync` (tracked) | 74.0 ± 1.7 μs | 72.8 μs | 13,508 | 1.06 | 12.01 KB | 1.21 |
+| | EF Core compiled query | 68.0 ± 3.9 μs | 62.9 μs | 14,698 | 0.97 | 4.34 KB | 0.44 |
+| | Elarion `FindAsync(Order.ByKey(id))` | 127.7 ± 30.9 μs | 80.5 μs | 7,832 | 1.83 | 3.03 KB | 0.30 |
+| One row by key, run again at load 12.9 → 9.7 | EF Core `AsNoTracking().FirstOrDefaultAsync` | 69.7 ± 1.4 μs | 69.8 μs | 14,340 | 1.00 | 9.57 KB | 1.00 |
+| | EF Core compiled query | 62.7 ± 1.2 μs | 62.8 μs | 15,951 | 0.90 | 4.35 KB | 0.45 |
+| | Elarion `FindAsync(Order.ByKey(id))` | 55.1 ± 1.1 μs | 54.9 μs | 18,151 | 0.79 | 3.06 KB | 0.32 |
+| Join of three tables, 100 rows | EF Core LINQ `Select` over navigations | 1,432 ± 471 μs | 537 μs | 698 | 1.00 | 51.93 KB | 1.00 |
+| | EF Core compiled query | 2,517 ± 246 μs | 2,375 μs | 397 | 4.79 | 40.43 KB | 0.78 |
+| | Elarion row record from a statement | 242.6 ± 20.7 μs | 225.0 μs | 4,122 | 0.46 | 22.35 KB | 0.43 |
+| Keyset page of 50 | EF Core `Where`/`OrderBy`/`Take` | 155.4 ± 10.1 μs | 147.9 μs | 6,434 | 1.00 | 41.71 KB | 1.00 |
+| | EF Core compiled query | 138.3 ± 18.5 μs | 114.9 μs | 7,230 | 0.91 | 24.55 KB | 0.59 |
+| | Elarion `QueryKeysetPageAsync` | 139.7 ± 11.5 μs | 127.7 μs | 7,159 | 0.92 | 17.30 KB | 0.41 |
+
+**Single-row writes** (load 42.1 → 9.9):
+
+| Write | Call | Mean ± error | Median | Op/s | Ratio | Allocated | Alloc ratio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Insert, key from the database | EF Core `Add` + `SaveChangesAsync` | 228.1 ± 37.0 μs | 190.6 μs | 4,384 | 1.00 | 19.31 KB | 1.00 |
+| | Elarion `InsertAsync` | 290.9 ± 76.1 μs | 183.8 μs | 3,438 | 1.47 | 5.67 KB | 0.29 |
+| Update under optimistic concurrency | EF Core load tracked, change, `SaveChangesAsync` | 178.4 ± 8.2 μs | 174.2 μs | 5,605 | 1.00 | 25.26 KB | 1.00 |
+| | Elarion `FindAsync` + `UpdateAsync(order with { … })` | 152.2 ± 3.6 μs | 152.4 μs | 6,570 | 0.87 | 8.31 KB | 0.33 |
+| | EF Core `ExecuteUpdateAsync` (no load, no version compared) | 107.3 ± 2.7 μs | 108.6 μs | 9,316 | 0.61 | 12.23 KB | 0.48 |
+| | Elarion `UpdateAsync(Order.ByKey(id), Order.Set.Quantity(q))` (no load, no version compared) | 98.2 ± 4.6 μs | 95.6 μs | 10,180 | 0.56 | 2.98 KB | 0.12 |
+| Insert of a key that exists, answer the stored row | EF Core catch `DbUpdateException` (23505), then load | 276.6 ± 36.6 μs | 228.3 μs | 3,615 | 1.00 | 42.64 KB | 1.00 |
+| | Elarion `InsertOrGetAsync` | 140.6 ± 10.8 μs | 129.2 μs | 7,112 | 0.56 | 5.26 KB | 0.12 |
+| Insert of a taken e-mail address, answer an error | EF Core catch `DbUpdateException` (23505) | 120.2 ± 5.6 μs | 118.2 μs | 8,320 | 1.00 | 33.55 KB | 1.00 |
+| | Elarion `InsertAsync` with [`[SqlUnique]`](#unique-constraints-as-declared-errors) | 139.2 ± 23.2 μs | 109.7 μs | 7,185 | 1.18 | 14.77 KB | 0.44 |
+
+**Many rows** (load 5.5 → 7.3 for the batch inserts, 8.3 → 12.9 for the same change and the delete by key, 14.0 → 17.2
+for the change of its own; the batch inserts go into an empty table, the writes by key change 1,000 of 10,000 orders,
+both reset before each measured load):
+
+| Write | Call | Mean ± error | Median | Rows/s | Ratio | Allocated | Alloc ratio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Insert 1,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 48.6 ± 30.0 ms | 47.8 ms | 20,600 | 1.00 | 13,115 KB | 1.00 |
+| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 9.7 ± 1.7 ms | 9.9 ms | 102,700 | 0.24 | 75.4 KB | 0.006 |
+| | Elarion `InsertManyAsync` | 8.7 ± 3.8 ms | 7.1 ms | 114,600 | 0.21 | 139.8 KB | 0.011 |
+| | Elarion `CopyInAsync` | 7.6 ± 2.9 ms | 6.9 ms | 130,900 | 0.18 | 51.8 KB | 0.004 |
+| Insert 100,000 rows | EF Core `AddRange` + `SaveChangesAsync` | 2,824 ± 347 ms | 2,727 ms | 35,400 | 1.00 | 1,306,739 KB | 1.00 |
+| | EF Core `ExecuteInsertAsync` (Elarion EF tier, binary COPY) | 621 ± 59 ms | 621 ms | 161,100 | 0.22 | 7,057 KB | 0.005 |
+| | Elarion `InsertManyAsync` | 706 ± 82 ms | 692 ms | 141,700 | 0.25 | 13,377 KB | 0.010 |
+| | Elarion `CopyInAsync` | 611 ± 74 ms | 595 ms | 163,500 | 0.22 | 4,733 KB | 0.004 |
+| Same change to 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteUpdateAsync` | 4.95 ± 0.56 ms | 4.80 ms | 202,200 | 1.00 | 15.78 KB | 1.00 |
+| | Elarion `UpdateManyAsync(Order.ByKeys(ids), Order.Set.Status(…))` | 4.92 ± 0.90 ms | 4.52 ms | 203,400 | 1.01 | 4.48 KB | 0.28 |
+| A change of its own to each of 1,000 rows, versions compared | EF Core load tracked, change, `SaveChangesAsync` | 28.1 ± 6.1 ms | 24.9 ms | 35,600 | 1.00 | 9,158 KB | 1.00 |
+| | Elarion `FindManyAsync` + `UpdateManyAsync(rows)` | 8.2 ± 2.2 ms | 7.2 ms | 121,400 | 0.31 | 811 KB | 0.09 |
+| Delete 1,000 rows by key | EF Core `Where(ids.Contains).ExecuteDeleteAsync` | 1.97 ± 0.64 ms | 1.76 ms | 509,000 | 1.00 | 10.93 KB | 1.00 |
+| | Elarion `DeleteManyAsync(Order.ByKeys(ids))` | 1.68 ± 0.61 ms | 1.52 ms | 594,100 | 0.93 | 3.57 KB | 0.33 |
+
+EF Core's `ExecuteUpdateAsync` gives every row it matches the same value, or the same expression over the row's own
+columns; it cannot give each row a value of its own in one statement. The change of its own per row is therefore EF
+Core's documented change, load tracked, change, save, which sends one `UPDATE` per row in batches, against Elarion's one
+`UPDATE … FROM unnest(…)` that writes all rows at their version or none.
+
+**Reading the numbers.**
+
+- **Allocations** are where the tiers differ most, and they do not depend on the load: Elarion allocates a third to a
+  half of what EF Core allocates for a read, a tenth to a half for a single write, a tenth for the change of 1,000
+  loaded rows, and a third or less for the set-based update and delete by key, where `Order.ByKeys(ids)` binds the list
+  of ids it is given as the statement's array parameter
+  ([ADR-0179](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0179-many-rows-are-inserted-in-one-statement-per-chunk.md)).
+  The exception is `InsertManyAsync`, which allocates twice what the EF tier's binary COPY does, and a hundredth of
+  `SaveChangesAsync`.
+- **Time** is close where both sides send the same statement for a few rows, as for the set-based update and delete
+  and the single update: the database's work dominates, and the tier adds tens of microseconds at most. Elarion is
+  ahead where it sends fewer statements or round trips: the insert of an existing key (one statement without an
+  exception against an exception and a second query) and the change of each of 1,000 rows (one statement against
+  batched updates). Reading many rows, where the mapping runs once per row, it is ahead by 9 % at 1,000 rows and 16 %
+  at 100,000.
+- **Where EF Core is close or ahead.** By key, the first run put the Elarion median 11 μs above EF Core's, with an
+  outlier-heavy mean, while the load rose to 42. Run again at a load of about 10, `FindAsync` was the fastest of the
+  three by median (54.9 μs against 62.8 μs for the compiled query), and a profile of the call spends almost all of it
+  in Npgsql: the first run's gap was the load, not the tier. The single insert and the declared unique error are even by median. EF Core's compiled query is the
+  fastest keyset page by median; the Elarion page, which also decodes the request's cursor and encodes the page's,
+  is at parity with the plain LINQ page. The join group was measured while the load rose to its peak (42), and EF
+  Core's two columns show it (the compiled query should not be slower than the uncompiled one): read its ratios as
+  unsettled, not as a fivefold gap.
+- **`InsertManyAsync` sends one statement per 5,000 rows** ([Insert many rows](#insert-many-rows)): it is four to
+  seven times faster than EF Core's batched `SaveChangesAsync` (0.21× at 1,000 rows, 0.25× at 100,000), and within
+  20 % of binary COPY. Before ADR-0179 it sent one command per row and was 1.8× to 2.3× slower than `SaveChangesAsync`.
+  For a bulk load, [`CopyInAsync`](#copy-many-rows) is still the fastest call and allocates a third of it; the EF tier's
+  `ExecuteInsertAsync` and `CopyInAsync` are both binary COPY and at parity.
+
+An earlier run against PostgreSQL 17 in a container runtime, where a round trip costs about 200 μs, found the same
+allocations, the find by key and the join at parity in time (0.98× and 1.00×), and the keyset page at 1.56× with a
+deviation of half its mean: a difference no run so far has reproduced. Not measured: tracked reads other than
+`FindAsync`, EF Core without context pooling, statements inside the framework's unit of work, and the build with
+compiler state machines instead of runtime async.
+
 ## Observability
 
 `Elarion.Sql` deliberately ships **no telemetry of its own**: a mapper at hand-written parity has
@@ -433,9 +1646,13 @@ host wires all of it (OTLP-gated) and its e2e test asserts the span nesting.
 
 No change tracking, no LINQ or query translation, no relationship/graph mapping, no query
 generation — SQL stays hand-written; the generated constants (columns and the clause-free
-`Insert`/`Select` statements) remove the boilerplate, not the SQL: nothing generated ever contains a
-predicate. No
-query-builder DSL (rejected as LINQ-to-SQL-by-another-name, ADR-0058). The planned follow-up is the
-**schema-derived metamodel and drift verification**: a design-time tool introspects a real PostgreSQL
-brought to schema by any means and writes a committed `elarion-sql-schema.json`; the generator then
-validates every `[SqlRecord]` against the actual schema at build time.
+`Insert`/`Select` statements) remove the boilerplate, not the SQL. The one predicate the generator writes is a
+record's key, with its version ([Rows by key](#rows-by-key)), a set of keys or of a declared foreign key's values
+([Related rows](#related-rows)), and an archive's own time in its purge ([Archive tables](#archive-tables)); a
+statement with any other predicate, a join, another ordering or a set-based update stays hand-written. A set-based
+move into an archive takes the caller's predicate as written. A page orders, seeks and limits the handler's
+statement by the generated sortable columns ([Pages](#pages)), and changes nothing inside it. No navigation property and no lazy loading: children
+are a second call and a grouping the handler reads. No
+query-builder DSL (rejected as LINQ-to-SQL-by-another-name, ADR-0058). The schema is checked, not generated
+from records: the [schema snapshot](#the-schema-snapshot-in-the-build) follows the migration scripts, never the
+other way round, and no migration is drafted from a record.

@@ -45,6 +45,10 @@ Two different jobs meet at the composition root, and the recommended split treat
   backend host adding a `ProjectReference`. This keeps TanStack Router's full inference; a glob-composed
   tree types as `AnyRoute[]` and silently degrades far more than navigation (see the callout below).
 
+A module that arrives as an npm package, a [packaged UI module](/docs/concepts/frontend-modules/packaged-ui-modules),
+follows the same split: the `elarionUiModules()` Vite plugin discovers its manifest beside the glob, and its route
+factory costs the one typed line, `...timeTracking(rootRoute)`.
+
 The file layout matters because modules call `getParentRoute: () => rootRoute` while the composition root
 imports the modules — so `rootRoute` must live in its **own** file or the two form an import cycle:
 
@@ -222,4 +226,9 @@ A module's sidebar entry is then one manifest item (the Invoicing example on the
 else: no shell edit, no registration call. The same pattern serves any shell surface (top nav, settings
 sections, dashboards, command palettes): define a point, render `useContributions`/`<ExtensionSlot>`
 where it lives. The shell's *look* is deliberately yours — copy the sample's `AppShell` or shadcn's
-blocks as a starting point rather than importing one from Elarion (the no-UI-kit non-goal).
+blocks as a starting point; Elarion ships no shell layout.
+
+With the [UI packages](/docs/concepts/frontend-modules/ui-packages), the sidebar maps the shell contract's
+`shellNavigation` point instead of a point of your own: its items carry a label key, an icon, a target, a section
+and a phone tab rank, and a packaged module contributes to it in every application. The Billing sample's
+`AppShell` does exactly that.

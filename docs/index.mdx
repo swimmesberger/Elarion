@@ -5,7 +5,7 @@ icon: BookOpen
 ---
 
 Elarion is a .NET application framework for **module-based handler pipelines and deterministic,
-compile-time wiring**. Its focused packages add HTTP, JSON-RPC and MCP transports; background work;
+compile-time wiring**. Its focused packages add HTTP, operation and MCP transports; background work;
 events and realtime delivery; PostgreSQL-backed coordination and persistence; device connections;
 and optional EF Core or NativeAOT-friendly SQL data access.
 
@@ -35,7 +35,8 @@ public sealed class GetClient(AppDbContext db)
 }
 ```
 
-That single class is a use case, a registered service, a JSON-RPC method, an MCP tool for AI agents,
+That single class is a use case, a registered service, an operation at its own URL
+(`/rpc/clients.get`), an MCP tool for AI agents,
 and (optionally) a schema-exported TypeScript contract — with no entry added to any `Program.cs`
 registration list.
 
@@ -53,11 +54,11 @@ registration list.
   </Card>
   <Card title="Transport-neutral results" href="/docs/concepts/results-and-errors">
     Handlers return `Result<T>` with a transport-agnostic `AppError`. The host maps failures to
-    JSON-RPC, HTTP, or any other protocol.
+    HTTP problem details, MCP, or any other protocol.
   </Card>
-  <Card title="End-to-end JSON-RPC" href="/docs/capabilities/transports/json-rpc">
-    Mark a handler with `[Handler]`, export a schema at build time, and generate a typed
-    TypeScript + Zod client — without hand-writing DTOs.
+  <Card title="End-to-end operations" href="/docs/capabilities/transports/operations">
+    Mark a handler with `[Handler]`, serve it at its own URL, export a schema at build time, and
+    generate a typed TypeScript + Zod client — without hand-writing DTOs.
   </Card>
   <Card title="AI-native, no extra code" href="/docs/capabilities/transports/mcp">
     Expose the same `[Handler]` handlers to AI agents as an MCP server. Tool names, descriptions,
@@ -75,7 +76,7 @@ registration list.
   </Card>
   <Card title="Declarative authorization" href="/docs/concepts/authorization">
     Gate any handler with `[RequirePermission]`/`[RequireRole]`/`[RequireClaim]`/`[RequirePolicy]` — the
-    generator auto-attaches the decorator, so the same rules apply under JSON-RPC, MCP, and HTTP.
+    generator auto-attaches the decorator, so the same rules apply on the operation wire, MCP, and HTTP.
     Opt-in deny-by-default, and no ASP.NET coupling.
   </Card>
   <Card title="Resource & data-level access control" href="/docs/concepts/resource-authorization">
@@ -88,7 +89,7 @@ registration list.
     Azure-backed storage in the host.
   </Card>
   <Card title="Observable by default" href="/docs/capabilities/telemetry">
-    JSON-RPC, scheduling, caching, and resilience emit OpenTelemetry-compatible traces and metrics
+    Handlers, scheduling, caching, and resilience emit OpenTelemetry-compatible traces and metrics
     through `System.Diagnostics` — no SDK dependency forced on you.
   </Card>
 </Cards>
@@ -148,12 +149,12 @@ components live below a namespace boundary, attributes declare their role, sensi
 the common path — implemented with .NET source generation instead of runtime classpath scanning.
 
 For the full reasoning behind each design decision — compile-time generation, handlers as the
-use-case boundary, result-based errors, JSON-RPC for internal APIs, and a thin host — see
+use-case boundary, result-based errors, operations for internal APIs, and a thin host — see
 [Design & philosophy](/docs/why-elarion).
 
 ## When Elarion is a good fit
 
-- You are building a modular application or service and want feature modules to be self-contained.
+- You are building a modular application or service and want modules to be self-contained.
 - You value deterministic startup, AOT compatibility, and inspectable generated code over runtime
   reflection.
 - You want a typed RPC contract shared between a .NET backend and a TypeScript frontend.
@@ -174,7 +175,7 @@ full trade-off table.
     Add the packages and generators to an application and host project.
   </Card>
   <Card title="Quickstart" href="/docs/getting-started/quickstart">
-    Build your first module, handler, and JSON-RPC endpoint end to end.
+    Build your first module, handler, and operation end to end.
   </Card>
   <Card title="Core concepts" href="/docs/concepts">
     Handlers, results, modules, services, validation, pipelines, and caching.

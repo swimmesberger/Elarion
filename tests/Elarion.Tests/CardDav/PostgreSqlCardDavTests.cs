@@ -1,25 +1,28 @@
 using AwesomeAssertions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.CardDav;
 using Elarion.Contacts;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
-using Elarion.WebDav.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
+using Elarion.WebDav.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Elarion.Tests.CardDav;
 
-/// <summary>Publishing contacts in the handler's transaction and serving them from several nodes, on the EF store over real PostgreSQL.</summary>
+/// <summary>Publishing contacts in the handler's transaction and serving them from several nodes, on the PostgreSQL store over the SQL session, in a host with EF Core and in one without.</summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlCardDavTests(PostgreSqlDavStoreFixture fixture) : IClassFixture<PostgreSqlDavStoreFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    public static TheoryData<StoreHost> Hosts => [StoreHost.EntityFrameworkCore, StoreHost.Sql];
+
     // Each test publishes into an address book of its own key, so the tests share the database without seeing each other.
-    private CardDavTestHarness Node(string key) {
+    private static CardDavTestHarness Node(StoreHost kind, string connectionString, string key) {
         var harness = CardDavTestHarness.Create(services => {
-            services.AddDbContext<DavStoreIntegrationDbContext>(o => o.UseNpgsql(fixture.ConnectionString));
-            services.AddElarionWebDavEntityFrameworkCore<DavStoreIntegrationDbContext>();
+            PostgreSqlDavStoreFixture.AddDatabase(services, kind, connectionString);
+            services.AddElarionPostgreSqlWebDav();
         });
         harness.Directory.Override = [new PublishedAddressBookInfo(key, "Customers")];
         return harness;
@@ -27,24 +30,23 @@ public sealed class PostgreSqlCardDavTests(PostgreSqlDavStoreFixture fixture) : 
 
     private static string NewKey() => "k" + Guid.NewGuid().ToString("N")[..12];
 
-    [Fact]
-    public async Task GivenACustomerPublishedInItsHandler_WhenTheTransactionCommits_ThenTheContactIsInTheAddressBook_AndWhenItRollsBackItIsNot() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [MemberData(nameof(Hosts))]
+    public async Task GivenACustomerPublishedInItsHandler_WhenTheTransactionCommits_ThenTheContactIsInTheAddressBook_AndWhenItRollsBackItIsNot(StoreHost kind) {
+        var connectionString = await fixture.ConnectionStringAsync(kind);
         var key = NewKey();
-        await using var harness = Node(key);
+        await using var harness = Node(kind, connectionString, key);
         var address = new CardDavAddress("customers", key);
         var path = $"/addressbooks/alice/customers.{key}/";
 
         await using (var scope = harness.Services.CreateAsyncScope()) {
-            var context = scope.ServiceProvider.GetRequiredService<DavStoreIntegrationDbContext>();
-            await using var transaction = await context.Database.BeginTransactionAsync(Ct);
+            await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
             await scope.ServiceProvider.GetRequiredService<ICardDavPublisher>().PublishAsync(address, CardDavTestData.Person("rolled-back", "Rolled", "Back"), Ct);
             await transaction.RollbackAsync(Ct);
         }
 
         await using (var scope = harness.Services.CreateAsyncScope()) {
-            var context = scope.ServiceProvider.GetRequiredService<DavStoreIntegrationDbContext>();
-            await using var transaction = await context.Database.BeginTransactionAsync(Ct);
+            await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
             await scope.ServiceProvider.GetRequiredService<ICardDavPublisher>().PublishAsync(address, CardDavTestData.Person("committed", "Com", "Mitted"), Ct);
             (await harness.SendAsync("GET", path + "committed.vcf")).Status.Should().Be(404, "it is not committed yet");
             await transaction.CommitAsync(Ct);
@@ -55,12 +57,13 @@ public sealed class PostgreSqlCardDavTests(PostgreSqlDavStoreFixture fixture) : 
         sync.SyncToken.Should().EndWith(":1");
     }
 
-    [Fact]
-    public async Task GivenTwoNodes_WhenAClientSyncsAlternatelyAgainstBoth_ThenEachAnswerContinuesThePreviousOne() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [MemberData(nameof(Hosts))]
+    public async Task GivenTwoNodes_WhenAClientSyncsAlternatelyAgainstBoth_ThenEachAnswerContinuesThePreviousOne(StoreHost kind) {
+        var connectionString = await fixture.ConnectionStringAsync(kind);
         var key = NewKey();
-        await using var nodeA = Node(key);
-        await using var nodeB = Node(key);
+        await using var nodeA = Node(kind, connectionString, key);
+        await using var nodeB = Node(kind, connectionString, key);
         var path = $"/addressbooks/alice/customers.{key}/";
         var href = "/dav" + path;
 
@@ -76,11 +79,12 @@ public sealed class PostgreSqlCardDavTests(PostgreSqlDavStoreFixture fixture) : 
         third.Responses[href + "one.vcf"].Child(DavNames.D.Status)!.Text.Should().Contain("404");
     }
 
-    [Fact]
-    public async Task GivenA300ContactAddressBook_WhenReplacedWith299OneChanged_ThenASyncReceivesExactlyOneChangeAndOneRemoval() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [MemberData(nameof(Hosts))]
+    public async Task GivenA300ContactAddressBook_WhenReplacedWith299OneChanged_ThenASyncReceivesExactlyOneChangeAndOneRemoval(StoreHost kind) {
+        var connectionString = await fixture.ConnectionStringAsync(kind);
         var key = NewKey();
-        await using var harness = Node(key);
+        await using var harness = Node(kind, connectionString, key);
         var address = new CardDavAddress("customers", key);
         var path = $"/addressbooks/alice/customers.{key}/";
         await harness.PublisherAsync(p => p.ReplaceAsync(address,
@@ -95,11 +99,12 @@ public sealed class PostgreSqlCardDavTests(PostgreSqlDavStoreFixture fixture) : 
         delta.Responses.Keys.Should().BeEquivalentTo("/dav" + path + "c7.vcf", "/dav" + path + "c299.vcf");
     }
 
-    [Fact]
-    public async Task AnAddressBookAndACalendarOfOneSourceNameAndKey_AreDistinctCollectionsInTheStore() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [MemberData(nameof(Hosts))]
+    public async Task AnAddressBookAndACalendarOfOneSourceNameAndKey_AreDistinctCollectionsInTheStore(StoreHost kind) {
+        var connectionString = await fixture.ConnectionStringAsync(kind);
         var key = NewKey();
-        await using var harness = Node(key);
+        await using var harness = Node(kind, connectionString, key);
         await harness.PublishAsync("customers", key, CardDavTestData.Person("c-1", "Anna", "Berger"));
 
         await using var scope = harness.Services.CreateAsyncScope();
@@ -110,11 +115,12 @@ public sealed class PostgreSqlCardDavTests(PostgreSqlDavStoreFixture fixture) : 
         states[1].SyncSeq.Should().Be(0);
     }
 
-    [Fact]
-    public async Task AddressbookQuery_ParsesTheStoredCardsAndAnswersTheMatches() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [MemberData(nameof(Hosts))]
+    public async Task AddressbookQuery_ParsesTheStoredCardsAndAnswersTheMatches(StoreHost kind) {
+        var connectionString = await fixture.ConnectionStringAsync(kind);
         var key = NewKey();
-        await using var harness = Node(key);
+        await using var harness = Node(kind, connectionString, key);
         await harness.PublishAsync("customers", key, CardDavTestData.Person("anna", "Anna", "Berger", "anna@example.com"));
         await harness.PublishAsync("customers", key, new Contact { Uid = "org", FormattedName = "Example GmbH", Kind = ContactKind.Organization });
 

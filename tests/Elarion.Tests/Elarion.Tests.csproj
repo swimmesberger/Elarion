@@ -43,7 +43,7 @@
     <!-- Workbooks saved by other applications, which the spreadsheet reader tests read from the output directory. -->
     <None Include="Spreadsheets/Fixtures/**" CopyToOutputDirectory="PreserveNewest"/>
     <!-- The timeout-tag cases the generated TypeScript client is tested with; ClientTagAnalyzerTests reads the same. -->
-    <None Include="../../src/elarion-jsonrpc-client-generator/tests/timeout-tag-cases.json"
+    <None Include="../../src/elarion-client-generator/tests/timeout-tag-cases.json"
           Link="Analyzers/Fixtures/timeout-tag-cases.json" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
   <ItemGroup>
@@ -53,9 +53,7 @@
     <ProjectReference Include="../../src/Elarion.Grpc.AspNetCore/Elarion.Grpc.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Actors/Elarion.Actors.csproj"/>
     <ProjectReference Include="../../src/Elarion.Actors.PostgreSql/Elarion.Actors.PostgreSql.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Actors.PostgreSql.Generators/Elarion.Actors.PostgreSql.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.Coordination.PostgreSql/Elarion.Coordination.PostgreSql.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Coordination.PostgreSql.Generators/Elarion.Coordination.PostgreSql.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.Mcp/Elarion.AspNetCore.Mcp.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.SchemaGeneration.Tool/Elarion.AspNetCore.SchemaGeneration.Tool.csproj" ReferenceOutputAssembly="false" PrivateAssets="all"/>
@@ -75,27 +73,24 @@
     <ProjectReference Include="../../src/Elarion.Connections.Tcp/Elarion.Connections.Tcp.csproj"/>
     <ProjectReference Include="../../src/Elarion.Connections.Simulation/Elarion.Connections.Simulation.csproj"/>
     <ProjectReference Include="../../src/Elarion.Devices/Elarion.Devices.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Devices.EntityFrameworkCore/Elarion.Devices.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Devices.EntityFrameworkCore.Generators/Elarion.Devices.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Devices.PostgreSql/Elarion.Devices.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords/Elarion.AppPasswords.csproj"/>
     <ProjectReference Include="../../src/Elarion.AppPasswords.AspNetCore/Elarion.AppPasswords.AspNetCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.AppPasswords.EntityFrameworkCore/Elarion.AppPasswords.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.AppPasswords.EntityFrameworkCore.Generators/Elarion.AppPasswords.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.AppPasswords.PostgreSql/Elarion.AppPasswords.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.CalDav/Elarion.CalDav.csproj"/>
     <ProjectReference Include="../../src/Elarion.CardDav/Elarion.CardDav.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebDav/Elarion.WebDav.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebDav.AspNetCore/Elarion.WebDav.AspNetCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.WebDav.EntityFrameworkCore/Elarion.WebDav.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.WebDav.EntityFrameworkCore.Generators/Elarion.WebDav.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.WebDav.PostgreSql/Elarion.WebDav.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebPush/Elarion.WebPush.csproj"/>
     <ProjectReference Include="../../src/Elarion.WebPush.AspNetCore/Elarion.WebPush.AspNetCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.WebPush.EntityFrameworkCore/Elarion.WebPush.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.WebPush.EntityFrameworkCore.Generators/Elarion.WebPush.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.WebPush.Sql/Elarion.WebPush.Sql.csproj"/>
     <ProjectReference Include="../../src/Elarion.JsonRpc/Elarion.JsonRpc.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Schema/Elarion.Schema.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.OpenApi/Elarion.AspNetCore.OpenApi.csproj"/>
     <ProjectReference Include="../../src/Elarion.Paging/Elarion.Paging.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings/Elarion.Settings.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Settings.EntityFrameworkCore/Elarion.Settings.EntityFrameworkCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.Configuration/Elarion.Settings.Configuration.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.PostgreSql/Elarion.Settings.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.DataProtection/Elarion.Settings.DataProtection.csproj"/>
@@ -118,32 +113,32 @@
                       ReferenceOutputAssembly="false"/>
     <ProjectReference Include="../../src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql.Sqlite/Elarion.Sql.Sqlite.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Sql.Tenancy/Elarion.Sql.Tenancy.csproj"/>
     <ProjectReference Include="../../src/Elarion.Migrations.EntityFrameworkCore/Elarion.Migrations.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Messaging.InMemory/Elarion.Messaging.InMemory.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Generators/Elarion.EntityFrameworkCore.Generators.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Design/Elarion.EntityFrameworkCore.Design.csproj"/>
     <ProjectReference Include="../../src/Elarion.Authorization.EntityFrameworkCore/Elarion.Authorization.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Authorization.EntityFrameworkCore.Generators/Elarion.Authorization.EntityFrameworkCore.Generators.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Idempotency.EntityFrameworkCore.Generators/Elarion.Idempotency.EntityFrameworkCore.Generators.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Messaging.Outbox.Generators/Elarion.Messaging.Outbox.Generators.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Settings.EntityFrameworkCore.Generators/Elarion.Settings.EntityFrameworkCore.Generators.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Blobs.PostgreSql.Generators/Elarion.Blobs.PostgreSql.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Authorization.PostgreSql/Elarion.Authorization.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Generators/Elarion.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Generators.CodeFixes/Elarion.Generators.CodeFixes.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore/Elarion.EntityFrameworkCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.UnitOfWork/Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.LeasedWork/Elarion.EntityFrameworkCore.LeasedWork.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Idempotency.EntityFrameworkCore/Elarion.Idempotency.EntityFrameworkCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Auditing.EntityFrameworkCore/Elarion.Auditing.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Auditing.EntityFrameworkCore.Generators/Elarion.Auditing.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Auditing.PostgreSql/Elarion.Auditing.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.FeatureFlags.OpenFeature/Elarion.FeatureFlags.OpenFeature.csproj"/>
     <ProjectReference Include="../../src/Elarion.FeatureFlags.FeatureManagement/Elarion.FeatureFlags.FeatureManagement.csproj"/>
     <ProjectReference Include="../../src/Elarion.Caching/Elarion.Caching.csproj"/>
     <ProjectReference Include="../../src/Elarion.Caching.PostgreSql/Elarion.Caching.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Resilience/Elarion.Resilience.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Testing/Elarion.Testing.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Testing.Sql/Elarion.Testing.Sql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Typst/Elarion.Typst.csproj"/>
     <ProjectReference Include="../../src/Elarion.Validation/Elarion.Validation.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Scheduling.EntityFrameworkCore/Elarion.Scheduling.EntityFrameworkCore.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Scheduling.EntityFrameworkCore.Generators/Elarion.Scheduling.EntityFrameworkCore.Generators.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Scheduling.PostgreSql/Elarion.Scheduling.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.Identity/Elarion.AspNetCore.Identity.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.ProxyIdentity/Elarion.AspNetCore.ProxyIdentity.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.Identity/Elarion.EntityFrameworkCore.Identity.csproj"/>

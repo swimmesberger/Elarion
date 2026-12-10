@@ -1,33 +1,33 @@
-// The application shell. The sidebar is not hard-coded: it renders whatever the enabled modules
-// contributed to the `sidebarItems` point, so adding a module never edits this file — the
-// review-isolation test of ADR-0032, extended to the frontend.
+// The application shell. The sidebar is not hard-coded: it renders whatever the enabled modules contributed
+// to the shell's navigation point (`shellNavigation`, owned by the shell contract of
+// @swimmesberger/elarion-ui-headless), so adding a module never edits this file: the review-isolation test of
+// ADR-0032, extended to the frontend. How the items look is this app's; what an item carries is the contract's.
 import {Link, Outlet} from "@tanstack/react-router"
 import {useContributions} from "@swimmesberger/elarion-contributions/react"
-import {sidebarItems} from "@/platform/points"
+import {shellNavigation, useLabels} from "@swimmesberger/elarion-ui-headless/react"
 
 export function AppShell() {
-  const items = useContributions(sidebarItems)
+  const items = useContributions(shellNavigation)
+  const labels = useLabels()
   return (
     <div className="flex min-h-screen">
-      <aside className="w-56 shrink-0 border-r border-[var(--color-border)] px-3 py-6">
+      <aside className="w-56 shrink-0 border-r px-3 py-6">
         <div className="mb-6 px-3">
           <Link to="/">
-            <h1 className="text-lg font-semibold">Billing</h1>
+            <span className="text-lg font-semibold">Billing</span>
           </Link>
-          <p className="text-xs text-[var(--color-muted-foreground)]">Elarion sample</p>
+          <p className="text-xs text-muted-foreground">Elarion sample</p>
         </div>
         <nav className="flex flex-col gap-1">
           {items.map((item) => (
             <Link
               key={item.id}
               to={item.to}
-              className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-[var(--color-muted-foreground)] hover:bg-[var(--color-accent)] hover:text-[var(--color-foreground)]"
-              activeProps={{
-                className: "bg-[var(--color-accent)] font-medium text-[var(--color-foreground)]",
-              }}
+              className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+              activeProps={{className: "bg-accent font-medium text-foreground"}}
             >
-              <item.icon className="h-4 w-4"/>
-              {item.label}
+              {item.icon !== undefined && <item.icon className="h-4 w-4" aria-hidden/>}
+              {labels.t(item.label)}
             </Link>
           ))}
         </nav>

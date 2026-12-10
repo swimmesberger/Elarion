@@ -10,7 +10,7 @@ namespace Elarion.EntityFrameworkCore.Generators;
 
 /// <summary>
 /// Source generator that fills a partial <c>DbContext</c> class marked with <c>[GenerateDbSets]</c> with
-/// <c>DbSet&lt;T&gt;</c> properties and a <c>ConfigureEntities(ModelBuilder)</c> method. The DbSets are a
+/// <c>DbSet&lt;T&gt;</c> properties and a <c>ConfigureElarion(ModelBuilder)</c> method. The DbSets are a
 /// concern of the <em>implementation</em> (the concrete context), not of an interface — the database is
 /// application logic that handlers use directly, so there is no generated context abstraction. The entity
 /// set is driven entirely by <c>[EntityConfiguration]</c> classes — each implemented
@@ -211,7 +211,7 @@ public sealed class DbContextGenerator : IIncrementalGenerator {
         TargetInfo target,
         ImmutableArray<EntityInfo> entities,
         ImmutableArray<ConfigInfo> configs) {
-        // Every [GenerateDbSets] context gets a ConfigureEntities method (the host calls it from
+        // Every [GenerateDbSets] context gets a ConfigureElarion method (the host calls it from
         // OnModelCreating) and the neutral OnEntitiesConfigured seam — even with no [EntityConfiguration]
         // entities, so an Identity-only context still composes (the Identity generator implements the seam).
         var sb = new StringBuilder();
@@ -254,10 +254,11 @@ public sealed class DbContextGenerator : IIncrementalGenerator {
 
         sb.AppendLine();
         sb.AppendLine("    /// <summary>");
-        sb.AppendLine("    /// Applies all entity configurations. AOT-compatible (no reflection).");
-        sb.AppendLine("    /// Call this from OnModelCreating.");
+        sb.AppendLine("    /// Applies the application's entity configurations and the tables of every [GenerateElarion*] feature");
+        sb.AppendLine("    /// on this context, without reflection. Call it from OnModelCreating:");
+        sb.AppendLine("    /// <c>protected override void OnModelCreating(ModelBuilder modelBuilder) =&gt; ConfigureElarion(modelBuilder);</c>");
         sb.AppendLine("    /// </summary>");
-        sb.AppendLine("    private void ConfigureEntities(ModelBuilder modelBuilder) {");
+        sb.AppendLine("    private void ConfigureElarion(ModelBuilder modelBuilder) {");
 
         var configIndex = 0;
         foreach (var config in configs) {
@@ -295,7 +296,7 @@ public sealed class DbContextGenerator : IIncrementalGenerator {
         sb.AppendLine();
         sb.AppendLine("    /// <summary>");
         sb.AppendLine(
-            "    /// Extensibility seam invoked at the end of <see cref=\"ConfigureEntities\"/> so other source");
+            "    /// Extensibility seam invoked at the end of <see cref=\"ConfigureElarion\"/> so other source");
         sb.AppendLine("    /// generators can append model configuration. Elides to a no-op when unimplemented.");
         sb.AppendLine("    /// </summary>");
         sb.AppendLine("    partial void OnEntitiesConfigured(ModelBuilder modelBuilder);");

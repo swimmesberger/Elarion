@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Migrations;
 using Elarion.Migrations.EntityFrameworkCore;
 using Elarion.Sql.PostgreSql;
@@ -55,6 +56,28 @@ public sealed class MigrationPlanEntityFrameworkTests(PostgreSqlMigrationsFixtur
     }
 
     [Fact]
+    public async Task Migrate_RunsTheEfStepsOfAContextOnTheSqlSession() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(TestToken);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        // The session is only asynchronously disposable; discovering the context's migrations must not dispose it
+        // synchronously.
+        services.AddElarionDbContext<WidgetDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddCodeMigration<WidgetSlugBackfill>();
+        services.AddElarionMigrations(o => {
+            o.ApplyOnStartup = false;
+            o.AddEntityFrameworkMigrations<WidgetDbContext>();
+        });
+        await using var provider = services.BuildServiceProvider();
+
+        var applied = await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(TestToken);
+
+        applied.Select(a => $"{a.Step.Kind}:{a.Outcome}").Should().Equal("ef:Applied", "code:Applied", "ef:Applied");
+    }
+
+    [Fact]
     public async Task Migrate_AdoptsADatabaseEfAlreadyMigrated_RecordingItsEfStepsAsSatisfied() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var connectionString = await fixture.CreateDatabaseAsync(TestToken);
@@ -95,6 +118,59 @@ public sealed class MigrationPlanEntityFrameworkTests(PostgreSqlMigrationsFixtur
             (await ScalarAsync(connectionString, "SELECT count(*) FROM pg_indexes WHERE indexname = 'ix_raw_items_name'"))
                 .Should().Be(1L);
         }
+    }
+
+    [Fact]
+    public async Task LeavingEfMigrations_ADeployedDatabaseKeepsItsHistory_AndRunsOnlyTheNewScript() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(TestToken);
+        await using (var provider = BuildProvider(connectionString))
+            await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(TestToken);
+
+        var withoutEf = CreateEfExitRunner(connectionString);
+
+        (await withoutEf.ValidateAsync(TestToken)).IsValid.Should().BeTrue();
+        var applied = await withoutEf.MigrateAsync(TestToken);
+        applied.Select(a => a.Step.Name).Should().Equal("V20261001000000__add_widget_color.sql");
+        (await ScalarAsync(connectionString, "SELECT count(*) FROM widgets WHERE color IS NULL")).Should().Be(2L);
+        (await StringsAsync(connectionString, "SELECT kind FROM elarion_schema_history ORDER BY installed_rank"))
+            .Should().Equal("ef", "code", "ef", "sql");
+    }
+
+    [Fact]
+    public async Task LeavingEfMigrations_ANewDatabaseStartsFromTheBaselineScript_WithoutEf() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(TestToken);
+
+        var applied = await CreateEfExitRunner(connectionString).MigrateAsync(TestToken);
+
+        applied.Select(a => $"{a.Step.Name}:{a.Outcome}").Should().Equal(
+            "B20260901000300__baseline.sql:Baseline", "V20261001000000__add_widget_color.sql:Applied");
+        (await ScalarAsync(connectionString, "SELECT count(*) FROM information_schema.columns WHERE table_name = 'widgets'"))
+            .Should().Be(4L);
+        (await ScalarAsync(connectionString, "SELECT to_regclass('\"__EFMigrationsHistory\"') IS NULL")).Should().Be(true);
+    }
+
+    [Fact]
+    public async Task LeavingEfMigrations_ADatabaseBehindTheLastEfMigration_IsRefused() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await fixture.CreateDatabaseAsync(TestToken);
+        var withoutEf = CreateEfExitRunner(connectionString);
+        // A history that ends at the first EF migration, as a database that missed the later releases has it.
+        await withoutEf.BaselineAsync("20260901000100", cancellationToken: TestToken);
+
+        var act = () => withoutEf.MigrateAsync(TestToken);
+
+        (await act.Should().ThrowAsync<MigrationException>()).Which.Message.Should()
+            .Contain("ends at version 20260901000100").And.Contain("B20260901000300__baseline.sql");
+    }
+
+    /// <summary>The plan after the move: no EF step source, a baseline script at the last EF version, a new script.</summary>
+    private static IMigrationRunner CreateEfExitRunner(string connectionString) {
+        var options = new MigrationOptions();
+        options.AddScripts(typeof(MigrationPlanEntityFrameworkTests).Assembly,
+            MigrationScriptDiscoveryTests.ScriptPrefix + "EfExit.");
+        return new PostgreSqlMigrationRunner(connectionString, options);
     }
 
     private static ServiceProvider BuildRawSqlProvider(string connectionString) {

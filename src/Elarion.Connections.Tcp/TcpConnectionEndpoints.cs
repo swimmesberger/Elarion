@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Modules;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -81,9 +82,12 @@ public sealed class TcpConnectionEndpoints(IServiceProvider services) : IHostedS
             throw new ArgumentException("ListenEndPoint is required.", nameof(configure));
 
         TcpConnectionServiceCollectionExtensions.ValidateShared(options);
-        return ApplyAsync(name, TcpEndpointMode.Listener, (report, token) => TcpEndpointLoops.RunListenerAsync(
-            options, services.GetRequiredService<THandler>(), Registry, DefaultInvokeTimeout, Time,
-            Logger("TcpListener"), token, report), ct);
+        return ApplyAsync(name, TcpEndpointMode.Listener, (report, token) => {
+            // Every connection of the endpoint runs as the code of its handler's module (ADR-0172).
+            using var code = ModuleCode.EnterIfTracked(services, typeof(THandler));
+            return TcpEndpointLoops.RunListenerAsync(options, services.GetRequiredService<THandler>(), Registry,
+                DefaultInvokeTimeout, Time, Logger("TcpListener"), token, report);
+        }, ct);
     }
 
     /// <summary>Applies (starts or reconfigures) a dial-out endpoint under <paramref name="name"/>.</summary>
@@ -103,9 +107,11 @@ public sealed class TcpConnectionEndpoints(IServiceProvider services) : IHostedS
             throw new ArgumentException("Port must be a valid TCP port.", nameof(configure));
 
         TcpConnectionServiceCollectionExtensions.ValidateShared(options);
-        return ApplyAsync(name, TcpEndpointMode.Dialer, (report, token) => TcpEndpointLoops.RunDialerAsync(
-            options, services.GetRequiredService<THandler>(), Registry, DefaultInvokeTimeout, Time, Logger("TcpDialer"),
-            token, report), ct);
+        return ApplyAsync(name, TcpEndpointMode.Dialer, (report, token) => {
+            using var code = ModuleCode.EnterIfTracked(services, typeof(THandler));
+            return TcpEndpointLoops.RunDialerAsync(options, services.GetRequiredService<THandler>(), Registry,
+                DefaultInvokeTimeout, Time, Logger("TcpDialer"), token, report);
+        }, ct);
     }
 
     /// <summary>

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Test support for Elarion applications, referenced by an application's test project only: ConcurrentCalls sends a command, or runs any call, many times at once, each in its own scope and released together, and returns every result, so a test can state what concurrent writers get ("exactly one succeeds, the others conflict") against a real database (ADR-0151).</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+  </ItemGroup>
+
+</Project>

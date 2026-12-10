@@ -1,39 +1,39 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Sql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-/// Registers the EF-free SQL tier's scoped data-access services. Wiring is two steps, mirroring the EF tier
-/// (<c>AddDbContext</c> then <c>AddElarionUnitOfWork&lt;TDbContext&gt;</c>):
-/// <list type="number">
-/// <item>register the <see cref="ISqlDatabase"/> — the application's database handle and the single source of
-/// truth for which data source the tier uses — with an <c>AddElarionSqlDatabase</c> overload (a provider
-/// package's <c>AddElarionPostgreSql</c>/<c>AddElarionSqlite</c> does it for you); and</item>
-/// <item>register the tier with <see cref="AddElarionSqlSession"/> (session only, per-call auto-commit) or
-/// <see cref="AddElarionSqlUnitOfWork"/> (transactional, so the framework decorators commit a handler's writes
-/// atomically).</item>
-/// </list>
-/// The session depends on the database handle and nothing else — the tier never resolves a
-/// <see cref="DbDataSource"/> itself, so there is no hidden second registration to get wrong.
+/// Registers the database the SQL tier talks to, and with it the scoped SQL session that is the unit of work of every
+/// request scope (ADR-0142). An <c>AddElarionSqlDatabase</c> overload registers the <see cref="ISqlDatabase"/>, the
+/// single source of truth for which data source the tier uses, and the session over it: the scoped
+/// <see cref="ISqlSession"/> a handler injects, the <see cref="ISqlSessionEnlistment"/> an EF Core context joins
+/// through, and the <see cref="IUnitOfWork"/> the framework decorators commit, all one instance. A provider package's
+/// <c>AddElarionPostgreSql</c> or <c>AddElarionSqlite</c> calls it for you.
 /// </summary>
 public static class SqlServiceCollectionExtensions {
     /// <summary>
     /// Registers the default <see cref="ISqlDatabase"/> over a <see cref="DbDataSource"/> already in the
     /// container — for a host that registered one idiomatically (Npgsql's <c>AddNpgsqlDataSource</c>). Use a
     /// <see cref="AddElarionSqlDatabase(IServiceCollection, Func{IServiceProvider, DbDataSource})">factory</see>
-    /// overload instead to build and own the source here.
+    /// overload instead to build and own the source here. Registers the scoped session over it as well.
     /// </summary>
     public static IServiceCollection AddElarionSqlDatabase(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddSingleton<ISqlDatabase>(
-            sp => new DataSourceSqlDatabase(sp.GetRequiredService<DbDataSource>()));
+            sp => new DataSourceSqlDatabase(sp.GetRequiredService<DbDataSource>(), sp.GetService<ISqlSessionRoles>()));
+        // One database: it is also the catalog (ADR-0160).
+        services.TryAddSingleton<ISqlCatalogDatabase>(
+            sp => new DataSourceCatalogDatabase(sp.GetRequiredService<DbDataSource>(), sp.GetService<ISqlSessionRoles>()));
 
-        return services;
+        return services.AddSession();
     }
 
     /// <summary>
@@ -55,7 +55,8 @@ public static class SqlServiceCollectionExtensions {
     /// <summary>
     /// Registers a custom scoped <see cref="ISqlDatabase"/> — for per-request routing, where
     /// <see cref="ISqlDatabase.GetDataSource"/> reads the current tenant from <c>ICurrentUser</c>
-    /// (or similar) and returns that tenant's or replica's pooled data source.
+    /// (or similar) and returns that tenant's or replica's pooled data source. Registers the scoped session over it
+    /// as well.
     /// </summary>
     public static IServiceCollection AddElarionSqlDatabase<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TDatabase>(
@@ -64,39 +65,56 @@ public static class SqlServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddScoped<ISqlDatabase, TDatabase>();
+        // The catalog is the database the scope routes to, unless the host keeps it apart (ADR-0160).
+        services.TryAddScoped<ISqlCatalogDatabase>(sp => new RoutedCatalogDatabase(sp.GetRequiredService<ISqlDatabase>(),
+            sp.GetService<ISqlSessionRoles>()));
+        return services.AddSession();
+    }
+
+    /// <summary>
+    /// Keeps the <b>catalog</b>, the store that belongs to no tenant, in a database of its own (ADR-0160): the
+    /// <see cref="ISqlCatalogDatabase"/> hands out <paramref name="catalog"/>'s data source, and the scoped
+    /// <see cref="ISqlCatalogSession"/> becomes a session of its own on it, beside the scope's <see cref="ISqlSession"/>.
+    /// That session is not the unit of work: there is no transaction across two databases, so each of its statements
+    /// commits on its own. Replaces the catalog registrations an <c>AddElarionSqlDatabase</c> overload made, in either
+    /// order. A store per tenant (<c>Elarion.Sql.Tenancy</c>) calls it; a host with one database does not.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="catalog">The catalog's data source; the caller who registered it owns it.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionSqlCatalogDatabase(
+        this IServiceCollection services, Func<IServiceProvider, DbDataSource> catalog) {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(catalog);
+
+        services.RemoveAll<ISqlCatalogDatabase>();
+        services.RemoveAll<ISqlCatalogSession>();
+        services.AddSingleton<ISqlCatalogDatabase>(
+            sp => new DataSourceCatalogDatabase(catalog(sp), sp.GetService<ISqlSessionRoles>()));
+        services.AddScoped<ISqlCatalogSession>(
+            sp => new SqlSession(new CatalogAsDatabase(sp.GetRequiredService<ISqlCatalogDatabase>()),
+                sp.GetService<ISqlSessionRoles>(), sp.GetService<ITenantContext>()));
         return services;
     }
 
     /// <summary>
-    /// Registers the scoped <see cref="ISqlSession"/> a handler injects. Requires an
-    /// <see cref="ISqlDatabase"/> (register one with an <c>AddElarionSqlDatabase*</c> method).
-    /// With no unit of work registered every call runs autonomously (per-call auto-commit), the same semantics a
-    /// pooled connection gives; call <see cref="AddElarionSqlUnitOfWork"/> for transactional handlers.
+    /// The scoped session over the registered <see cref="ISqlDatabase"/>: one instance per scope, resolved as the
+    /// <see cref="ISqlSession"/>, the <see cref="ISqlSessionEnlistment"/>, the <see cref="IUnitOfWork"/> and, while the
+    /// catalog is not kept apart, the <see cref="ISqlCatalogSession"/>. It
+    /// replaces any unit of work registered before (the in-memory no-op that <c>AddElarionIdempotency</c> adds), and
+    /// one registered after it with <c>TryAdd</c> does not replace it.
     /// </summary>
-    public static IServiceCollection AddElarionSqlSession(this IServiceCollection services) {
-        ArgumentNullException.ThrowIfNull(services);
-
-        // The session is the shared state (connection + current transaction); ISqlSession and (when registered)
-        // the unit of work resolve the SAME scoped instance so a handler's reads/writes and the transaction act
-        // on one connection.
-        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>()));
+    private static IServiceCollection AddSession(this IServiceCollection services) {
+        // With ISqlSessionRoles (a host that enforces module boundaries, ADR-0172) the session switches roles; it scopes
+        // tenant rows to the scope's ITenantContext, and sets the tenant for row-level security with SqlTenantRowsSetting
+        // (ADR-0190).
+        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ISqlSessionRoles>(),
+            sp.GetService<ITenantContext>(), sp.GetService<SqlTenantRowsSetting>()));
         services.TryAddScoped<ISqlSession>(sp => sp.GetRequiredService<SqlSession>());
-
-        return services;
-    }
-
-    /// <summary>
-    /// Registers the scoped session (<see cref="AddElarionSqlSession"/>) and a <see cref="SqlUnitOfWork"/> as the
-    /// scoped <see cref="IUnitOfWork"/>, replacing any default (in-memory no-op) unit of work so a handler's
-    /// raw-SQL writes commit atomically. Requires an <see cref="ISqlDatabase"/>.
-    /// </summary>
-    public static IServiceCollection AddElarionSqlUnitOfWork(this IServiceCollection services) {
-        ArgumentNullException.ThrowIfNull(services);
-
-        services.AddElarionSqlSession();
+        services.TryAddScoped<ISqlSessionEnlistment>(sp => sp.GetRequiredService<SqlSession>());
+        services.TryAddScoped<ISqlCatalogSession>(sp => sp.GetRequiredService<SqlSession>());
         services.RemoveAll<IUnitOfWork>();
-        services.AddScoped<IUnitOfWork>(sp => new SqlUnitOfWork(sp.GetRequiredService<SqlSession>()));
-
+        services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<SqlSession>());
         return services;
     }
 }

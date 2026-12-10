@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Elarion.Abstractions.Serialization;
 
 /// <summary>

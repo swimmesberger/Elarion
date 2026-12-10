@@ -1,0 +1,23 @@
+<Project>
+  <!-- Elarion generates in every assembly that references this package (ADR-0152); an application assembly (an
+       executable that is no test project) also gets the bootstrapper. Two properties change that, and the generator
+       reads them together with the test SDKs' IsTestProject:
+
+         <ElarionGeneration>false</ElarionGeneration>      the assembly references Elarion for its types only
+         <ElarionBootstrapper>true</ElarionBootstrapper>   a test project or a tool that composes a host of its own
+         <ElarionBootstrapper>false</ElarionBootstrapper>  an executable that is no Elarion host -->
+  <!-- The module boundary's warnings on code that may go around it on purpose (ADR-0181) stay warnings under
+       TreatWarningsAsErrors: a connection past the SQL session (ELMOD028) and a SECURITY DEFINER routine in a module's
+       migration script (ELMOD029). The deliberate case is suppressed where it is written, with its reason. So does a
+       name without a schema that several schemas hold (ELMOD030, ADR-0182): the snapshot cannot tell which one the
+       connection reads, so the build asks for the schema without failing. -->
+  <PropertyGroup>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELMOD028;ELMOD029;ELMOD030</WarningsNotAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <CompilerVisibleProperty Include="ElarionGeneration"/>
+    <CompilerVisibleProperty Include="ElarionBootstrapper"/>
+    <CompilerVisibleProperty Include="IsTestProject"/>
+  </ItemGroup>
+</Project>

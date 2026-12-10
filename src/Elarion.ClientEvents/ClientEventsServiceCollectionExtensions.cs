@@ -1,9 +1,11 @@
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Serialization;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.ClientEvents;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.ClientEvents;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the client-event runtime: topic catalog, publisher, and the in-process fan-out default.</summary>
 public static class ClientEventsServiceCollectionExtensions {
@@ -59,6 +61,3 @@ public static class ClientEventsServiceCollectionExtensions {
         return services;
     }
 }
-
-/// <summary>The topics one <c>AddElarionClientEvents</c> call declared; the catalog composes all of them.</summary>
-internal sealed record ClientEventTopicRegistration(IReadOnlyList<ClientEventTopic> Topics);

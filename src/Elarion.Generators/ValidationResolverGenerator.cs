@@ -21,11 +21,10 @@ namespace Elarion.Generators;
 /// (<c>AddValidators</c>), so a disabled module contributes no validation metadata.
 /// </para>
 /// <para>
-/// Two API shapes are emitted, chosen from what the compilation references. Against Microsoft.Extensions.Validation
-/// 10 the info subclasses derive from its public walker base classes. Version 11 no longer exposes those (its own
-/// generator compiles the walker into each application), so against the net11 build of <c>Elarion.Validation</c> —
-/// which carries that walker as <c>Elarion.Validation.Metadata</c> — they derive from Elarion's copy and implement
-/// the split <c>IValidatableTypeInfo</c>/<c>IValidatableParameterInfo</c> resolver contract.
+/// Microsoft.Extensions.Validation 11 does not expose its walker base classes (its own generator compiles the
+/// walker into each application), so the emitted info subclasses derive from the copy <c>Elarion.Validation</c>
+/// carries as <c>Elarion.Validation.Metadata</c> and implement the split
+/// <c>IValidatableTypeInfo</c>/<c>IValidatableParameterInfo</c> resolver contract.
 /// </para>
 /// <para>
 /// A type marked <c>[ValidationRoot]</c> (validated outside a handler request) is a root too, of the module whose
@@ -41,19 +40,16 @@ namespace Elarion.Generators;
 /// <c>[ValidationRoot]</c> type.
 /// </para>
 /// <para>
-/// Trigger: annotate the Application assembly with <c>[assembly: UseElarion]</c> or
-/// <c>[assembly: GenerateModuleHandlers]</c> (validation registration is a handler concern and follows the
-/// handler trigger).
+/// Runs wherever generation is on: every assembly that references the Elarion package, unless its
+/// <c>ElarionGeneration</c> build property is <c>false</c> (ADR-0152).
 /// </para>
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ValidationResolverGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName =
-        "Elarion.Abstractions.GenerateModuleHandlersAttribute";
 
     /// <summary>The reference probe: present only when the compilation references <c>Elarion.Validation</c>.</summary>
     private const string ElarionValidationExtensionsMetadataName =
-        "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
+        "Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions";
 
     private const string ValidationRootAttributeMetadataName =
         "Elarion.Abstractions.Validation.ValidationRootAttribute";
@@ -61,24 +57,14 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
     private const string ValidationAttributeFqn =
         "global::System.ComponentModel.DataAnnotations.ValidationAttribute";
 
-    /// <summary>The probe for the walker the net11 build of <c>Elarion.Validation</c> carries.</summary>
-    private const string ElarionWalkerMetadataName = "Elarion.Validation.Metadata.ValidatableTypeInfo";
-
     /// <summary>The validation contracts and walker base classes the emitted resolver binds against.</summary>
     private sealed record ApiShape(
         string TypeInfoContractFqn,
         string ParameterInfoContractFqn,
         string TypeInfoBaseFqn,
         string PropertyInfoBaseFqn) {
-        /// <summary>Microsoft.Extensions.Validation 10: one info contract and public walker base classes.</summary>
-        public static readonly ApiShape Version10 = new(
-            "global::Microsoft.Extensions.Validation.IValidatableInfo",
-            "global::Microsoft.Extensions.Validation.IValidatableInfo",
-            "global::Microsoft.Extensions.Validation.ValidatableTypeInfo",
-            "global::Microsoft.Extensions.Validation.ValidatablePropertyInfo");
-
         /// <summary>Microsoft.Extensions.Validation 11: split info contracts and Elarion's copy of the walker.</summary>
-        public static readonly ApiShape Version11 = new(
+        public static readonly ApiShape Current = new(
             "global::Microsoft.Extensions.Validation.IValidatableTypeInfo",
             "global::Microsoft.Extensions.Validation.IValidatableParameterInfo",
             "global::Elarion.Validation.Metadata.ValidatableTypeInfo",
@@ -90,9 +76,9 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
         "Validation attributes are not enforced without Elarion.Validation",
         "Handler '{0}' has request type '{1}' carrying validation attributes, but the compilation does not "
         + "reference Elarion.Validation, so the constraints appear in exported schemas but are not enforced at "
-        + "run time; reference Elarion.Validation and call AddElarionValidation()",
+        + "run time; reference Elarion.Validation",
         "Elarion.Abstractions.Validation",
-        DiagnosticSeverity.Warning,
+        DiagnosticSeverity.Error,
         true);
 
     // Same id and title as ValidationNotEnforcedDescriptor: one rule, worded for a root that has no handler.
@@ -100,10 +86,9 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
         "ELVAL002",
         "Validation attributes are not enforced without Elarion.Validation",
         "Validation root '{0}' carries validation attributes, but the compilation does not reference "
-        + "Elarion.Validation, so no validation metadata is generated for it; reference Elarion.Validation and call "
-        + "AddElarionValidation()",
+        + "Elarion.Validation, so no validation metadata is generated for it; reference Elarion.Validation",
         "Elarion.Abstractions.Validation",
-        DiagnosticSeverity.Warning,
+        DiagnosticSeverity.Error,
         true);
 
     private static readonly DiagnosticDescriptor RootOutsideModulesDescriptor = new(
@@ -130,7 +115,6 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
         string ModuleName,
         string ModuleNamespace,
         string ModuleTypeName,
-        bool UsesElarionWalker,
         EquatableArray<ValidatableTypeModel> Types);
 
     private sealed record ValidationModel(
@@ -195,7 +179,7 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Roots);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         // Stage two combines the compilation deliberately: a request type's validatable graph spans files
         // (property types and their attributes live anywhere), so the walk must re-derive on compilation
@@ -236,7 +220,6 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
 
         var hasElarionValidation =
             compilation.GetTypeByMetadataName(ElarionValidationExtensionsMetadataName) is not null;
-        var usesElarionWalker = compilation.GetTypeByMetadataName(ElarionWalkerMetadataName) is not null;
         var walkContext = new ValidatableTypeWalker.Context(compilation.Assembly);
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
 
@@ -333,8 +316,7 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
             if (types.IsEmpty)
                 continue;
 
-            moduleModels.Add(new ModuleResolverModel(module.Name, module.Namespace, module.TypeName,
-                usesElarionWalker, types));
+            moduleModels.Add(new ModuleResolverModel(module.Name, module.Namespace, module.TypeName, types));
         }
 
         return new ValidationModel(moduleModels.ToImmutable(), diagnostics.ToImmutable());
@@ -376,7 +358,7 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
 
     private static void EmitModuleResolver(SourceProductionContext spc, ModuleResolverModel module) {
         var resolverName = $"{module.ModuleName}ValidatableInfoResolver";
-        var shape = module.UsesElarionWalker ? ApiShape.Version11 : ApiShape.Version10;
+        var shape = ApiShape.Current;
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
         sb.AppendLine("// Source: Elarion.Generators.ValidationResolverGenerator");
@@ -419,7 +401,7 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
             module.ModuleTypeName,
             ModuleDefaultsEmitter.AddValidatorsMethod,
             "Validators",
-            $"global::Elarion.Validation.ElarionValidationServiceCollectionExtensions.AddElarionValidationResolver(services, new {nsPrefix}{resolverName}());");
+            $"global::Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions.AddElarionValidationResolver(services, new {nsPrefix}{resolverName}());");
     }
 
     private static void AppendTryGetValidatableTypeInfo(StringBuilder sb, ModuleResolverModel module, ApiShape shape) {
@@ -525,8 +507,8 @@ public sealed class ValidationResolverGenerator : IIncrementalGenerator {
     }
 
     private static void AppendInfoSubclasses(StringBuilder sb, ApiShape shape) {
-        // The constructor signatures below bind against the walker's protected base constructors — identical in
-        // Microsoft.Extensions.Validation 10 and Elarion's copy for 11; the DynamicallyAccessedMembers annotations
+        // The constructor signatures below bind against the protected base constructors of Elarion's copy of the
+        // Microsoft.Extensions.Validation 11 walker; the DynamicallyAccessedMembers annotations
         // mirror the base parameters so the trimmer keeps what the runtime walker touches.
         sb.AppendLine(
             $"    private sealed class ElarionValidatableTypeInfo : {shape.TypeInfoBaseFqn}");

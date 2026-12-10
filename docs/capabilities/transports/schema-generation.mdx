@@ -3,9 +3,30 @@ title: Schema generation
 description: Export rpc-schema.json automatically during dotnet build with the Elarion.AspNetCore.SchemaGeneration MSBuild package.
 ---
 
-`rpc-schema.json` is the contract that drives the [TypeScript client](/docs/capabilities/transports/typescript-client).
-You can export it in code with `JsonRpcSchemaExporter`, or — more conveniently — have it written
-automatically during `dotnet build`.
+`rpc-schema.json` is the contract of the [operation wire](/docs/capabilities/transports/operations) that drives the
+[TypeScript client](/docs/capabilities/transports/typescript-client). You can export it in code with
+`OperationSchemaExporter` (in `Elarion.Schema`), or — more conveniently — have it written automatically during
+`dotnet build`. The schema's `title` is `Elarion operation schema`.
+
+At the top, the schema says where the operations are and, for a schema of one module, which module it holds:
+
+```json
+{
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "Invoicing",
+  "methods": {
+    "invoices.create": { "module": "Invoicing", "params": { "…": "…" }, "result": { "…": "…" } }
+  }
+}
+```
+
+- `prefix` is the path the host mapped the operations at (`MapElarionOperations`, or `/rpc` through `MapElarion()`).
+  The generated client takes it as its default URL (`rpcPrefix`); its `url` option overrides it. Exported in code
+  without `OperationSchemaExportOptions.Prefix`, the member is omitted and the client assumes `/rpc`.
+- `module` on a method names the [module](/docs/concepts/modules) that declares the operation; a handler under no
+  module has none.
+- `module` at the top is written only for a [schema of one module](#one-modules-schema).
 
 Beyond each operation's request/response shapes, the exported schema carries `[Description]` texts, the
 `idempotent` flag for [`[Idempotent]`](/docs/concepts/idempotency) operations, and the request DTOs'
@@ -16,10 +37,11 @@ under `x-elarion-error-messages`, keyed by constraint keyword (see
 [Error messages](/docs/concepts/validation#error-messages)).
 
 Each method also lists its **declared error contract** (ADR-0080) under `errors`: stable code → `kind` (the kind's
-default code such as `not_found`) and, when the error carries a typed payload, the `data` schema. Handlers declare
-errors with [`[ProducesError]`](/docs/reference/result-and-errors#produceserror--the-declared-error-contract); the
-framework adds validation, authorization, feature-gate and idempotency failures where they are statically known. The
-block is omitted for a method that declares none.
+default code such as `not_found`) and, when the error carries a typed payload, the `data` schema. A handler declares
+its own errors as the cases of its result, each case with its own type as the payload, and forwarded or decorator
+errors with `[ProducesError]` ([the declared error contract](/docs/reference/result-and-errors#the-declared-error-contract));
+the framework adds validation, authorization, feature-gate and idempotency failures where they are statically known.
+The block is omitted for a method that declares none.
 
 ```json
 "errors": {
@@ -33,8 +55,8 @@ A method also says what a client may know **before** calling it, each member omi
 `memberPermissions` a client decides from a call's params (below), and `serverChecks` for a policy, claim or resource
 requirement only the server can evaluate; `readOnly` for an `IQuery`
 request; and `tags`, the handler's [`[ClientTag]`](/docs/reference/attributes#clienttag) hints. They are computed at
-compile time from the same declarations the authorization decorator enforces (an `[ElarionAuthorizationDefaults]`
-in scope sets `authenticated`), and the generated client exposes them as
+compile time from the same declarations the authorization decorator enforces (a handler that declares nothing lists
+its operation's own permission, which is its name, and sets `authenticated`), and the generated client exposes them as
 [`rpcMethodInfo`](/docs/capabilities/transports/typescript-client#method-requirements-and-ui-gating). The schema
 ships with the client, so it shows every method's required permission names, the same vocabulary the `capabilities`
 block lists.
@@ -72,8 +94,8 @@ when nothing declares it, so a schema without declarations is byte-identical:
 | Where | What | Declared by |
 | --- | --- | --- |
 | `methods.{m}.presets.{name}` | A named params value: every required member, and every other member that differs from the request's default (`null` where the preset clears one), in the wire form. | [`[RequestPreset]`](/docs/reference/attributes#requestpreset) on a static readonly field of the handler |
-| `methods.{m}.sortKeys` | The keys of the handler's sort map in declaration order: `key`, `direction` (`ascending`/`descending`, what a bare key applies) and `default: true` on the default key. | One static [`SortMap`](/docs/capabilities/pagination#offset-pagination) field on the handler |
-| `methods.{m}.maxSortLevels` | How many keys one sort may combine (the map's `MaxLevels`, 3 unless the builder sets another). Exported with `sortKeys`. | The same `SortMap` |
+| `methods.{m}.sortKeys` | The keys of the handler's sort map in declaration order: `key`, `direction` (`ascending`/`descending`, what a bare key applies) and `default: true` on the default key. | One static [`SortMap`](/docs/capabilities/pagination#offset-pagination) or [`SqlSortMap`](/docs/capabilities/pagination#pages-on-the-sql-session) field on the handler |
+| `methods.{m}.maxSortLevels` | How many keys one sort may combine (the map's `MaxLevels`, 3 unless the builder sets another). Exported with `sortKeys`. | The same sort map |
 | `constants.{module}.{name}` | A module's exported constants, module and member camel-cased (`Billing.MaxAmount` → `constants.billing.maxAmount`). | [`[ClientConstants]`](/docs/reference/attributes#clientconstants) on a static class of the module |
 | an upload member's `x-elarion-max-bytes`, `x-elarion-content-types`, `x-elarion-file-extensions` | Its declared limits, next to `x-elarion-upload` (on the items of a collection). The method's `errors` then list `upload.not_found` and, per declared limit, `upload.too_large`, `upload.content_type` or `upload.file_extension` with the limit as typed `data`. | [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) |
 
@@ -103,10 +125,27 @@ JSON configuration, so names and enum spellings match calls. The generated clien
 
 One rule, in both directions ([ADR-0082](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0082-requiredness-comes-from-nullability-in-both-directions.md)):
 a **non-nullable** property is `required` on the wire, a **nullable** property is optional. The C# `required`
-modifier and `[JsonRequired]` do not change the schema. For **request** types a non-nullable property with a
-default is also optional to send: a constructor parameter default (`int Size = 10`) or an initializer that yields a
-non-default value (`List<string> Tags { get; init; } = []`). An initializer equal to the CLR default (`= 0`,
-`= false`) is indistinguishable from none, so give such a member a constructor default or make it nullable.
+modifier and `[JsonRequired]` do not make a nullable member required. For **request** types a non-nullable property with a
+default is also optional to send: a constructor parameter default (`int Size = 10`) or a declared initializer
+(`int Take { get; init; } = 50`, `List<string> Tags { get; init; } = []`), also in a positional record or a type with
+`required` members. A non-nullable `required` or `[JsonRequired]` member stays required even with an initializer: the
+serializer refuses a call without it. A member reached a second time in one request or result (a type nested twice, or
+a recursive type) is exported as a `$ref` to its first schema and is exactly as optional there.
+
+An initializer counts when it states a value, also one equal to the CLR default: `bool StartRaising { get; set; } =
+false` and `Condition Condition { get; set; } = Condition.Strong` (the first member) are optional to send. Elarion's
+generated JSON metadata reads them from the declaration
+([ADR-0184](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0184-a-request-members-initializer-is-read-from-source.md)).
+`= null`, `= default` and `= default(T)`, with or without `!`, state no value, so `string Name { get; set; } = null!`
+stays required. A request described by a hand-written `JsonSerializerContext` or the reflection resolver is instead
+probed on one constructed instance, where an initializer equal to the CLR default is indistinguishable from none: give
+such a member a constructor default or make it nullable.
+
+A settable, non-nullable value-type member without an initializer (`bool StartRaising { get; set; }`) is required in
+the schema, but the serializer binds `false` when a caller leaves it out. The build warns about it with
+[`ELRPC023`](/docs/reference/diagnostics#elrpc--operation-generation): give it an initializer or make it nullable to
+make it optional, or mark it `required` so a call without it is refused. A constructor parameter is not reported, since
+the serializer requires it itself unless it has a default.
 
 For **response**, event and error-payload types, every non-nullable member is always written, so it is required.
 Result and event types must therefore not opt members out with `[JsonIgnore(Condition = WhenWritingDefault)]` (or
@@ -138,8 +177,8 @@ public sealed record Command(
 ```
 
 A nullable member that System.Text.Json itself requires — a constructor parameter without a default, a `required`
-or `[JsonRequired]` member — then stays required: leaving it out fails with invalid params (`-32602`, or 400 over
-HTTP) before the handler runs, and an explicit `null` still clears. A member with a default (`= null`, or a plain
+or `[JsonRequired]` member — then stays required: leaving it out fails with a validation error (`400` on the
+operation wire and over HTTP, invalid params `-32602` over MCP) before the handler runs, and an explicit `null` still clears. A member with a default (`= null`, or a plain
 `init` property) stays optional. The schema lists the member in `required` with a type that admits `null`, so MCP
 clients see it and the generated client types it `T | null` (Zod `.nullable()`): a current client must pass it.
 Requests without the marker keep the rule above.
@@ -156,28 +195,55 @@ Add the schema generation package as private build tooling in the host project:
 </ItemGroup>
 
 <PropertyGroup>
-  <ElarionJsonRpcGenerateSchema>true</ElarionJsonRpcGenerateSchema>
-  <ElarionJsonRpcSchemaOutputPath>$(MSBuildProjectDirectory)/../../rpc-schema.json</ElarionJsonRpcSchemaOutputPath>
+  <ElarionGenerateSchema>true</ElarionGenerateSchema>
+  <ElarionSchemaOutputPath>$(MSBuildProjectDirectory)/../../rpc-schema.json</ElarionSchemaOutputPath>
 </PropertyGroup>
 ```
 
 The package imports MSBuild targets that run after the host compiles. The target launches the built
-application, captures the host immediately after `builder.Build()`, resolves the registered
-`JsonRpcDispatcher`, and writes the schema using the dispatcher's runtime serializer options.
-**Application code after `builder.Build()` does not run** during generation.
+application and runs its entry point until the host has started, inert: the server is a no-op that listens on no
+port, the lifetime waits for nothing, and no hosted service runs except the web host's own, which builds the request
+pipeline. It then resolves the registered `HandlerDispatcher`, reads the prefix from the routes of the operations'
+endpoints, and writes the schema with the application's canonical serializer options.
+
+**Application code between `builder.Build()` and `app.Run()` runs** during generation, because the mapping calls
+that decide the prefix live there. Work that needs infrastructure (a database, a broker, a remote API) belongs in a
+hosted service, which the export does not start, or behind
+[`OperationSchemaGeneration.IsRunning`](#guarding-startup-work).
+
+## One module's schema
+
+`--module <name>` exports the schema of one module: its operations, its entry in the capability modules with its
+exposed feature flags, its permissions, the roles its handlers require, its constants, and `"module"` at the top
+([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
+The client-event topics carry no module and are exported whole. The name is the module's name as declared
+(`Invoicing`), compared exactly. A module with no operation on the wire is refused, so a typo does not write an empty
+client. Pass the option through `ElarionSchemaGenerationOptions`:
+
+```xml
+<PropertyGroup>
+  <ElarionGenerateSchema>true</ElarionGenerateSchema>
+  <ElarionSchemaOutputPath>$(MSBuildProjectDirectory)/../web/invoicing-schema.json</ElarionSchemaOutputPath>
+  <ElarionSchemaGenerationOptions>--module Invoicing</ElarionSchemaGenerationOptions>
+</PropertyGroup>
+```
+
+The [generated client](/docs/capabilities/transports/typescript-client) of that schema is the module's own client and
+exports `rpcModule`. A packaged module's reference host uses it to ship the client its UI package calls. In code, set
+`OperationSchemaExportOptions.Module`.
 
 ## Properties
 
 | Property | Default | Purpose |
 | --- | --- | --- |
-| `ElarionJsonRpcGenerateSchema` | `false` | Enables the package targets. |
-| `ElarionJsonRpcGenerateSchemaOnBuild` | same as `ElarionJsonRpcGenerateSchema` | Controls automatic generation during `dotnet build`. |
-| `ElarionJsonRpcSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact schema file path. |
-| `ElarionJsonRpcSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Used with `ElarionJsonRpcSchemaFileName` when no explicit path is set. |
-| `ElarionJsonRpcSchemaFileName` | `rpc-schema.json` | File name used with the output directory. |
-| `ElarionJsonRpcSchemaEnvironment` | `Development` | Value for `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` while loading the app. |
-| `ElarionJsonRpcSchemaApplicationArguments` | empty | Arguments passed to the app entry point after `--`. |
-| `ElarionJsonRpcSchemaGenerationOptions` | empty | Extra tool arguments for advanced scenarios. |
+| `ElarionGenerateSchema` | `false` | Enables the package targets. |
+| `ElarionGenerateSchemaOnBuild` | same as `ElarionGenerateSchema` | Controls automatic generation during `dotnet build`. |
+| `ElarionSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact schema file path. |
+| `ElarionSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Used with `ElarionSchemaFileName` when no explicit path is set. |
+| `ElarionSchemaFileName` | `rpc-schema.json` | File name used with the output directory. |
+| `ElarionSchemaEnvironment` | `Development` | Value for `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` while loading the app. |
+| `ElarionSchemaApplicationArguments` | empty | Arguments passed to the app entry point after `--`. |
+| `ElarionSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` ([one module's schema](#one-modules-schema)). |
 
 ## Manual generation
 
@@ -185,27 +251,33 @@ The same target can be invoked directly:
 
 ```bash
 dotnet msbuild src/MyApp.Api/MyApp.Api.csproj \
-  -t:GenerateElarionJsonRpcSchema \
-  -p:ElarionJsonRpcGenerateSchema=true
+  -t:GenerateElarionSchema \
+  -p:ElarionGenerateSchema=true
 ```
 
 ## Guarding startup work
 
-Because the application is loaded during the build, guard expensive or external startup work.
-`JsonRpcSchemaGeneration.IsRunning` checks the Elarion marker environment variable and the schema
-generation tool's entry assembly name:
+Because the application runs during the build until its host starts, the code between `builder.Build()` and
+`app.Run()` runs too. Move work that touches infrastructure into a hosted service, which the export does not start:
+
+```csharp
+builder.Services.AddHostedService<DatabaseSchemaCreation>();   // runs when the host really starts
+```
+
+Where that does not fit, guard it. `OperationSchemaGeneration.IsRunning` checks the Elarion marker environment variable
+and the schema generation tool's entry assembly name:
 
 ```csharp
 var app = builder.Build();
 
-if (!JsonRpcSchemaGeneration.IsRunning) {
+if (!OperationSchemaGeneration.IsRunning) {
     await app.Services.GetRequiredService<IStartupTask>().RunAsync();
 }
 ```
 
 ## Requirements
 
-Schema generation requires the host to register a **frozen** `JsonRpcDispatcher` before
-`builder.Build()`. If the dispatcher is missing, unfrozen, or empty, the build target fails with an
-actionable error instead of writing a stale schema. See [Hosting](/docs/capabilities/hosting) for the
-registration.
+Schema generation requires the host to compose the **frozen** `HandlerDispatcher` with `builder.AddElarion(…)`. If
+the dispatcher is missing, unfrozen, or has no operation on the wire (or none of the module asked for), the build
+target fails with an actionable error instead of writing a stale schema. See [Hosting](/docs/capabilities/hosting)
+for the composition.

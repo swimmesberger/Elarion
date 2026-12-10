@@ -1,0 +1,34 @@
+using System.ComponentModel;
+using System.Data.Common;
+
+namespace Elarion.Sql;
+
+/// <summary>
+/// The binary COPY writer of a record (ADR-0174), generated under
+/// <c>[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]</c> and reached through
+/// <see cref="ISqlRecord{TSelf}.CopyIn"/>. Call <see cref="SqlSessionExtensions.CopyInAsync{T}"/> instead; this type is
+/// the seam that keeps <c>Elarion.Sql</c> free of a provider reference.
+/// </summary>
+/// <typeparam name="T">The record the writer copies.</typeparam>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public abstract class SqlCopyIn<T> {
+    /// <summary>Whether the writer can copy on <paramref name="connection"/> (a PostgreSQL connection).</summary>
+    public abstract bool CanCopy(DbConnection connection);
+
+    /// <summary>
+    /// Copies <paramref name="rows"/> on the open <paramref name="connection"/>, inside its current transaction, and
+    /// answers the number of rows written.
+    /// </summary>
+    public abstract ValueTask<long> CopyAsync(DbConnection connection, IEnumerable<T> rows,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Copies <paramref name="rows"/> of a tenant-scoped record (ADR-0190), writing each row's tenant through
+    /// <paramref name="tenant"/>: stamped when unset, refused when another, so a refused row aborts the copy before it
+    /// completes. The writer of a record that is not tenant-scoped ignores it.
+    /// </summary>
+    public virtual ValueTask<long> CopyAsync(DbConnection connection, IEnumerable<T> rows, SqlTenantStamp tenant,
+        CancellationToken cancellationToken) {
+        return CopyAsync(connection, rows, cancellationToken);
+    }
+}

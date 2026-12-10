@@ -1,8 +1,12 @@
-using Microsoft.Extensions.DependencyInjection;
+using Elarion;
+using Elarion.Blobs;
+using Elarion.Blobs.AspNetCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
-namespace Elarion.Blobs.AspNetCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the services backing the direct blob-upload endpoints.
@@ -26,7 +30,7 @@ public static class BlobUploadServiceCollectionExtensions {
     /// <para>
     /// The endpoints additionally require an <see cref="IBlobStore"/> (for example
     /// <c>AddElarionPostgreSqlBlobLifecycle</c>) and an <c>ICurrentUser</c> (for example
-    /// <c>AddElarionCurrentUser</c> or the optional Identity integration) to be registered by the host.
+    /// <c>builder.AddElarion()</c> or the optional Identity integration) to be registered by the host.
     /// </para>
     /// </remarks>
     public static IServiceCollection AddElarionBlobUploads(

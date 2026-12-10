@@ -1,20 +1,27 @@
+using Elarion;
+using Elarion.Abstractions.Modules;
 using Elarion.Migrations;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Sql;
+using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
-namespace Elarion.Sql.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// The single PostgreSQL provider registration for the EF-free tier:
 /// <see cref="AddElarionPostgreSql(IServiceCollection, string, System.Action{NpgsqlSlimDataSourceBuilder}, string, long)"/> picks
 /// PostgreSQL for <b>every</b> subsystem at once. It registers one central <see cref="NpgsqlDataSource"/> — the
 /// shared core, analogous to how a <c>DbContext</c> is central in EF Core — plus the
-/// <see cref="ISqlDatabase"/> the <see cref="ISqlSession"/> access tier opens from and the
-/// <see cref="IMigrationDatabaseFactory"/> the neutral <c>AddElarionMigrations</c> resolves. The neutral
-/// <c>AddElarionSqlUnitOfWork</c> and <c>AddElarionMigrations</c> then wire the subsystems without naming a
-/// provider, so swapping databases is a one-line change here. Keeps <c>Elarion.Sql</c> and
+/// <see cref="ISqlDatabase"/> with the scoped <see cref="ISqlSession"/> that is the unit of work of every request
+/// scope (ADR-0142), and the <see cref="IMigrationDatabaseFactory"/> the neutral <c>AddElarionMigrations</c>
+/// resolves. An EF Core context joins the same session with <c>AddElarionDbContext</c>, so swapping databases is a
+/// one-line change here. Keeps <c>Elarion.Sql</c> and
 /// <c>Elarion.Migrations</c> free of any Npgsql reference (ADR-0058).
 /// </summary>
 public static class SqlPostgreSqlServiceCollectionExtensions {
@@ -22,9 +29,9 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     /// Registers a container-owned <see cref="NpgsqlDataSource"/> built from <paramref name="connectionString"/>
     /// (command logging wired from the container's logger factory, array type mappings enabled so
     /// <see cref="SqlArray"/> parameters bind as PostgreSQL arrays) and, over it, the
-    /// <see cref="ISqlDatabase"/> (for the access tier) and the
+    /// <see cref="ISqlDatabase"/> and the scoped session that is the unit of work (for the access tier), and the
     /// <see cref="IMigrationDatabaseFactory"/> (for migrations). Pair with the neutral
-    /// <c>AddElarionSqlUnitOfWork()</c> and <c>AddElarionMigrations(configure)</c>.
+    /// <c>AddElarionMigrations(configure)</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">The connection string of the database.</param>
@@ -51,7 +58,6 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     /// builder.Services.AddElarionPostgreSql(connectionString,
     ///     db => { if (builder.Environment.IsDevelopment()) db.EnableParameterLogging(); },
     ///     schema: "app");
-    /// builder.Services.AddElarionSqlUnitOfWork();
     /// builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
     /// </code>
     /// </example>
@@ -65,16 +71,26 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         var resolvedConnectionString = ApplySearchPath(connectionString, schema);
-        services.TryAddSingleton<NpgsqlDataSource>(sp => {
-            var builder = new NpgsqlSlimDataSourceBuilder(resolvedConnectionString);
-            builder.UseLoggerFactory(sp.GetService<ILoggerFactory>());
-            // The slim builder leaves array mappings out; SqlArray parameters (= ANY(@p0)) need them.
-            builder.EnableArrays();
-            configure?.Invoke(builder);
-            return builder.Build();
-        });
+        services.TryAddSingleton<NpgsqlDataSource>(sp => BuildDataSource(sp, resolvedConnectionString, configure));
+        // The database commands and the drift check (ADR-0150); a throwaway database is built the same way.
+        services.TryAddSingleton<IMigrationDatabaseTools>(sp => new PostgreSqlMigrationDatabaseTools(
+            sp.GetRequiredService<NpgsqlDataSource>(), resolvedConnectionString, configure));
 
         return services.AddProviderOverDataSource(advisoryLockKey);
+    }
+
+    /// <summary>The central data source over <paramref name="connectionString"/>, as the registration builds it.</summary>
+    internal static NpgsqlDataSource BuildDataSource(IServiceProvider services, string connectionString,
+        Action<NpgsqlSlimDataSourceBuilder>? configure) {
+        var builder = new NpgsqlSlimDataSourceBuilder(connectionString);
+        builder.UseLoggerFactory(services.GetService<ILoggerFactory>());
+        // The slim builder leaves array, range and network mappings out; SqlArray parameters (= ANY(@p0)) and
+        // the array, range and inet columns of a [SqlRecord] need them (spec 0017).
+        builder.EnableArrays();
+        builder.EnableRanges();
+        builder.EnableNetworkTypes();
+        configure?.Invoke(builder);
+        return builder.Build();
     }
 
     /// <summary>
@@ -96,11 +112,14 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     /// <summary>
     /// The <see cref="NpgsqlDataSource"/> overload of
     /// <see cref="AddElarionPostgreSql(IServiceCollection, string, Action{NpgsqlSlimDataSourceBuilder}, string, long)"/>
-    /// for a host that already built its data source; it is registered as the shared core (the container does not
-    /// dispose an externally-created instance). There is no <c>schema</c> argument here — the data source's own
+    /// for a host that already built its data source; it is registered as the shared core. The caller who built it owns
+    /// it: the container never disposes it, under either service type it is resolved as (<see cref="NpgsqlDataSource"/>
+    /// and <see cref="System.Data.Common.DbDataSource"/>), so a data source shared by several service providers, as a
+    /// test run shares one, outlives each of them; dispose it yourself when you are done. There is no <c>schema</c> argument here — the data source's own
     /// <c>Search Path</c> is the setting, and migrations read it from there. A source built with
     /// <see cref="NpgsqlSlimDataSourceBuilder"/> needs <c>EnableArrays()</c> for <see cref="SqlArray"/>
-    /// parameters; <see cref="NpgsqlDataSourceBuilder"/> and <c>NpgsqlDataSource.Create</c> include them.
+    /// parameters and array columns, and <c>EnableRanges()</c> and <c>EnableNetworkTypes()</c> for range and network
+    /// columns; <see cref="NpgsqlDataSourceBuilder"/> and <c>NpgsqlDataSource.Create</c> include them.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="dataSource">The data source to use as the shared core.</param>
@@ -112,16 +131,61 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(dataSource);
 
+        // Instances, not factories: the container disposes a singleton it created through a factory, even one that only
+        // hands out an instance it was given, and this one belongs to the caller.
         services.TryAddSingleton(dataSource);
+        services.TryAddSingleton<System.Data.Common.DbDataSource>(dataSource);
+        // The data source's connection string carries no password unless it persists it: a throwaway database
+        // for db snapshot and db dump then needs the server to accept the connection without one.
+        services.TryAddSingleton<IMigrationDatabaseTools>(sp => new PostgreSqlMigrationDatabaseTools(
+            sp.GetRequiredService<NpgsqlDataSource>(), dataSource.ConnectionString, null));
         return services.AddProviderOverDataSource(advisoryLockKey);
     }
 
-    private static IServiceCollection AddProviderOverDataSource(this IServiceCollection services, long advisoryLockKey) {
+    /// <summary>
+    /// The registrations behind <c>EnforceModuleBoundaries</c> (ADR-0172): the options the migration databases read, the
+    /// marker that makes the handler pipeline, the scheduler and the event buses track module code, the roles the SQL
+    /// session takes on for it, and the startup check of the login (ADR-0181).
+    /// </summary>
+    internal static IServiceCollection AddPostgreSqlModuleBoundaries(this IServiceCollection services,
+        PostgreSqlModuleBoundaryOptions options) {
+        services.TryAddSingleton(options);
+        services.TryAddSingleton(ModuleCodeTracking.Instance);
+        // The streams of the plan: those the modules' registrations add to the container, and those the host adds to the
+        // migration options.
+        services.TryAddSingleton<ISqlSessionRoles>(sp => new PostgreSqlModuleRoles(
+            options.ResolvePrefix(sp.GetRequiredService<NpgsqlDataSource>().ConnectionString),
+            sp.GetServices<MigrationStream>()
+                .Concat(sp.GetService<MigrationRunnerFactory>()?.Options.Streams ?? [])));
+        // A login that skips the roles (a superuser, BYPASSRLS) is said at startup (ADR-0181).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ModuleBoundaryLoginCheck>(sp =>
+            new ModuleBoundaryLoginCheck(
+                sp.GetRequiredService<NpgsqlDataSource>(),
+                sp.GetService<ILogger<ModuleBoundaryLoginCheck>>() ?? NullLogger<ModuleBoundaryLoginCheck>.Instance)));
+        return services;
+    }
+
+    internal static IServiceCollection AddPostgreSqlTenantRows(this IServiceCollection services) {
+        services.TryAddSingleton(SqlTenantRowsSetting.Instance);
+        // A login that skips row-level security (a superuser, BYPASSRLS) is said at startup (ADR-0190).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TenantRowsLoginCheck>(sp =>
+            new TenantRowsLoginCheck(
+                sp.GetRequiredService<NpgsqlDataSource>(),
+                sp.GetService<ILogger<TenantRowsLoginCheck>>() ?? NullLogger<TenantRowsLoginCheck>.Instance)));
+        return services;
+    }
+
+    internal static IServiceCollection AddProviderOverDataSource(this IServiceCollection services, long advisoryLockKey) {
         // The access tier's provider wraps the same NpgsqlDataSource (an upcast to DbDataSource); the migration
         // factory captures it and the advisory-lock key. Both draw from the one core source.
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
         services.TryAddSingleton<IMigrationDatabaseFactory>(
-            sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey));
+            sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey,
+                sp.GetService<PostgreSqlModuleBoundaryOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
+                sp.GetService<SqlTenantRowsSetting>()));
+        // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
+        // assemblies.
+        services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);
         return services;
     }
 }

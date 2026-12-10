@@ -8,6 +8,7 @@ using Elarion.JsonRpc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.JsonRpc;
 
@@ -29,7 +30,7 @@ public sealed class ErrorContractSchemaTests {
         var dispatcher = new JsonRpcDispatcher(options ?? Options);
         register(dispatcher);
         dispatcher.Freeze();
-        return JsonNode.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options ?? Options))!.AsObject();
+        return JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options ?? Options))!.AsObject();
     }
 
     private static Result<Pong> Ok(Ping _, IServiceProvider __, CancellationToken ___) =>

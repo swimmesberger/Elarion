@@ -5,7 +5,7 @@ namespace Elarion.Actors;
 /// <b>actor home</b> — the only instance allowed to activate <c>[Actor(Placement = ActorPlacementMode.SingleHome)]</c>
 /// actors. When no lease is registered, single-homing is declared but not enforced (the local-dev /
 /// single-instance case); registering an implementation (e.g.
-/// <c>AddElarionPostgreSqlActorHome&lt;TDbContext&gt;()</c>) turns the declaration into a gate.
+/// <c>AddElarionPostgreSqlActorHome()</c>) turns the declaration into a gate.
 /// The default implementation is a view over a named
 /// <see cref="Elarion.Abstractions.Coordination.IRoleLease"/> (ADR-0049) bound via
 /// <c>AddElarionActorHome("actors")</c> — the generic leader-election primitive is the role lease;

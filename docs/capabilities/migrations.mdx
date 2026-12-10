@@ -1,6 +1,6 @@
 ---
 title: Migrations
-description: One migration plan for both host tiers — SQL scripts, C# code steps and EF Core migrations share one version sequence, one history and one lock. Startup-applied, roll-forward, PostgreSQL and SQLite providers.
+description: One migration plan for both host tiers — SQL scripts, C# code steps and EF Core migrations share one version sequence, one history and one lock, and a module that owns a schema brings its own stream. Startup-applied, roll-forward, with database commands and a checked-in schema snapshot; PostgreSQL and SQLite providers.
 ---
 
 Elarion applies schema **and data** changes through one **migration plan**
@@ -11,7 +11,7 @@ A plan is made of typed **steps** contributed by step **sources**:
 
 | Step kind | Source | Declared as |
 | --- | --- | --- |
-| `sql` | Embedded scripts | `V{version}__{description}.sql` (once, ordered) and `R__{description}.sql` (repeatable) |
+| `sql` | Embedded scripts | `V{version}__{description}.sql` (once, ordered), `R__{description}.sql` (repeatable) and `B{version}__{description}.sql` (a baseline script, new databases only) |
 | `code` | `ICodeMigration` implementations | A C# class with a `Version`, discovered at compile time |
 | `ef` | EF Core migrations (`Elarion.Migrations.EntityFrameworkCore`) | The `20260713093000_AddDevices` migrations of a `DbContext` |
 
@@ -20,6 +20,10 @@ The runner merges **every** step of **every** source into **one version-ordered 
 release a single ordered plan instead of three tools and a deployment-ordering convention: the expand
 migration, the C# backfill and the contract migration run in that order, once per database, no matter how
 many instances start together.
+
+A module that owns a schema brings its migrations as a **stream** of their own: its own version sequence and
+history, in its schema, run by the same plan under the same lock before the application's steps
+([Module migration streams](#module-migration-streams)). Everything below holds within a stream.
 
 The engine is **database-neutral**; a provider package supplies the SQL and locking:
 
@@ -58,19 +62,20 @@ apart from the registration method:
 </ItemGroup>
 ```
 
-Registration is two steps and identical across providers: pick the database with the provider call, then
-register migrations with the neutral `AddElarionMigrations` — the only line that differs is the provider.
+Registration is two steps and identical across providers: register migrations with the neutral
+`AddElarionMigrations`, then name the database in the composition entry — the only line that differs is the
+provider.
 
 ```csharp
-// PostgreSQL — the same call also wires the SQL access tier, on one shared NpgsqlDataSource:
-builder.Services.AddElarionPostgreSql(builder.Configuration.GetConnectionString("Default")!);
-
-// ...or SQLite (single-node / edge):
-builder.Services.AddElarionSqlite(builder.Configuration.GetConnectionString("Default")!);  // "Data Source=app.db"
-
-// Neutral — names no provider:
+// Neutral — names no provider. Before AddElarion, so the plan runs before the framework's workers start:
 builder.Services.AddElarionMigrations(
     o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
+
+// PostgreSQL — the same call also wires the SQL access tier, on one shared NpgsqlDataSource:
+builder.AddElarion(elarion => elarion.UsePostgreSql(builder.Configuration.GetConnectionString("Default")));
+
+// ...or SQLite (single-node / edge):
+builder.AddElarion(elarion => elarion.UseSqlite(builder.Configuration.GetConnectionString("Default")));  // "Data Source=app.db"
 ```
 
 `AddElarionMigrations` registers `IMigrationRunner` plus a hosted service that applies pending migrations
@@ -81,6 +86,14 @@ PostgreSQL provider call also has an `NpgsqlDataSource` overload for hosts that 
 
 Scripts are plain SQL in your database's own dialect — the runner never rewrites them, so write
 PostgreSQL for the PostgreSQL provider and SQLite for the SQLite provider.
+
+One more line gives the application its [database commands](#database-commands) (`dotnet run -- db status`,
+`db snapshot`, `migration add`, …); add it after the registrations and before `Build()`:
+
+```csharp
+if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
+var app = builder.Build();
+```
 
 ## Code steps
 
@@ -150,16 +163,72 @@ The semantics mirror a transactional SQL script:
 A recorded step whose class was later deleted is simply ignored — removing a conversion once it rolled out
 everywhere is the intended cleanup.
 
+## Required data
+
+Data the application cannot run without — a first administrator, the roles, reference data such as countries or
+order statuses — is **required data**, and it is a step of the plan
+([ADR-0154](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0154-test-support-and-required-data.md)):
+a repeatable step that runs under the plan's lock after the versioned steps, and again whenever it changes. Not a
+hook at every start, which races once several instances start together.
+
+It takes one of two forms. A repeatable script `R__statuses.sql` is required data written in SQL; it runs again when
+its checksum changes. A C# class implements `IRequiredData`, and runs again when its `Revision` changes:
+
+```csharp
+public sealed class Roles(IPasswordHasher hasher) : IRequiredData {
+    public string Revision => "2";   // change it when the rows below change
+    public string Description => "the roles and the first administrator";
+
+    public async Task ExecuteAsync(MigrationStepContext context, CancellationToken ct) {
+        await context.ExecuteSqlAsync(
+            "INSERT INTO roles (name) VALUES ('admin'), ('clerk') ON CONFLICT (name) DO NOTHING", ct);
+        // … the first administrator, with context.GetRequiredService<T>() for anything else …
+    }
+}
+
+builder.Services.AddRequiredData<Roles>();   // or o.AddRequiredData(new Roles(…)) in the options
+```
+
+Write it to run again: insert what is missing, update what changed (`ON CONFLICT … DO UPDATE`), never assume an empty
+table. Its step has the kind `data`, its type's name as its name, and its revision as its checksum; two required data
+types of one name are refused. It runs in the application's stream, in a transaction with its history row.
+
+`IMigrationRunner.RunRepeatableStepsAsync` runs every repeatable step again, required data included, on a database
+with nothing pending; the [test fixture](/docs/capabilities/testing) calls it after it empties the tables.
+
+## Seed data
+
+Development and demo data — sample customers, a test login — is **seed data**, kept apart from required data: it is
+no step of the plan, never runs at start, and never reaches production by accident. `db seed` loads it, and
+`db reset --seed` rebuilds the development database with it:
+
+```csharp
+public sealed class DemoCustomers : ISeedData {
+    public string Description => "three demo customers";
+
+    public async Task SeedAsync(IServiceProvider services, CancellationToken ct) {
+        var customers = services.GetRequiredService<ICustomers>();
+        // … through the application's own services, so the rows are what the application would write …
+    }
+}
+
+builder.Services.AddSeedData<DemoCustomers>();
+```
+
+Each seed runs in a scope of its own, in registration order. `db seed` refuses a database with a pending step, and
+runs in the Development environment only unless `--force`. A test loads it with the fixture's `SeedAsync`.
+
 ## EF Core migrations as steps
 
 The EF tier keeps its **EF migrations** — `dotnet ef migrations add` and the model snapshot are unchanged —
 but runs them through the plan instead of `Database.MigrateAsync()`:
 
 ```csharp
-builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(cs));
-builder.Services.AddElarionPostgreSql(cs);                       // the plan's connection and advisory lock
 builder.Services.AddCodeMigration<BackfillOrderTotals>();
 builder.Services.AddElarionMigrations(o => o.AddEntityFrameworkMigrations<AppDbContext>());
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(cs)                                                  // the session, the plan's connection and lock
+    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
 ```
 
 Each EF migration becomes one step versioned by the timestamp in its id (`20260901110000_OrdersAddTotal`
@@ -190,12 +259,13 @@ Scripts are embedded resources (discovery reads the assembly manifest — AOT-sa
 | --- | --- |
 | `V{version}__{description}.sql` | Versioned: applied exactly once, in version order |
 | `R__{description}.sql` | Repeatable: re-applied whenever its checksum changes, after all versioned scripts, in name order |
+| `B{version}__{description}.sql` | Baseline script: the schema after the step of its version, run only on a database whose history is empty ([below](#starting-a-new-database-from-a-baseline-script)) |
 
 - **Use timestamp versions** (`V20260713093000__add_devices.sql`): they make branch-merge collisions
   structurally rare instead of policing them at deploy time — and they are the same timestamps code steps
   and EF migrations carry, which is what lets the three interleave.
 - A version belongs to **one step across all kinds**: a script and a code step claiming the same version fail
-  validation naming both.
+  validation naming both. A baseline script is the exception: it carries the version of the step it ends with.
 - Multi-segment versions separate segments with single underscores (`V1_2__…` is version 1.2) — file
   names cannot contain dots, because folder paths become dot-separated resource-name segments.
 - Validation is **fail-closed and total**: within the configured scope (assembly + optional resource
@@ -227,7 +297,8 @@ and for every step kind.
 
 ### The history table
 
-One table, `elarion_schema_history`, one row per step:
+One table per stream, `elarion_schema_history`, one row per step. The application's stream keeps it where the
+connection points; a module's stream keeps it in the module's schema:
 
 | Column | Meaning |
 | --- | --- |
@@ -237,7 +308,7 @@ One table, `elarion_schema_history`, one row per step:
 | `step_name` | Script file name, code-migration type name, EF migration id |
 | `description` | Human-readable description |
 | `checksum` | SHA-256 of a script's normalized content; null for code and EF steps |
-| `outcome` | `applied`, `satisfied`, `baseline`, or `failed` |
+| `outcome` | `applied`, `satisfied`, `baseline` (from `BaselineAsync` or a baseline script), or `failed` |
 | `applied_at`, `duration_ms` | Server timestamp and measured duration |
 
 A history table written by the earlier script-only runner (`script_name`, `state`, no `kind`) is **upgraded in
@@ -268,6 +339,7 @@ IMigrationRunner runner = app.Services.GetRequiredService<IMigrationRunner>();
 
 await runner.ResolveFailedAsync("20260713093000", ResolveAction.Retry);       // rerun the fixed script
 await runner.ResolveFailedAsync("20260713093000", ResolveAction.MarkApplied); // schema was completed by hand
+await runner.ResolveFailedAsync("3", ResolveAction.Retry, stream: "TimeTracking"); // a step of a module's stream
 ```
 
 A deliberate in-code decision at the call site — not a CLI habit. An unknown directive (a typo like
@@ -285,8 +357,8 @@ keep the application's objects in a schema of their own — **without putting a 
 name it on the provider registration:
 
 ```csharp
-builder.Services.AddElarionPostgreSql(
-    builder.Configuration.GetConnectionString("Default")!, schema: "app");
+builder.AddElarion(elarion => elarion.UsePostgreSql(
+    builder.Configuration.GetConnectionString("Default"), schema: "app"));
 ```
 
 There is no migration option for this, deliberately. The schema is the connection's `Search Path`, so **one
@@ -309,6 +381,302 @@ Give them distinct `advisoryLockKey` values to let them migrate concurrently.
 SQLite has no schema concept — its "schema names" are ATTACHed database files — so use a separate database
 file per tenant there instead.
 
+A module's schema is a different thing: it lives on the application's connection, next to the application's
+objects, and its history is its own ([below](#module-migration-streams)).
+
+## Module migration streams
+
+A module that owns its data declares its schema, and its migrations become a **stream** of their own
+([ADR-0143](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0143-module-migration-streams.md)):
+
+```csharp
+[AppModule("TimeTracking", Schema = "time_tracking")]
+public static partial class TimeTrackingModule;
+```
+
+```text
+TimeTracking/Migrations/V1__create_time_entries.sql   -- CREATE TABLE time_tracking.time_entries (…)
+TimeTracking/Migrations/V2__add_billable.sql
+```
+
+- **Its own versions.** The module's `V1` is version 1 of the module, whatever the application's scripts or
+  another module's are numbered. Duplicates, ordering, out-of-order checks, baseline scripts, repeatable scripts
+  and failed rows are judged within the stream.
+- **Its own history, in its schema.** On PostgreSQL `time_tracking.elarion_schema_history`, created with the schema
+  when missing. SQLite has no schemas: there the history is the table `time_tracking_elarion_schema_history`, and
+  the module's scripts prefix their tables the same way. The application's stream keeps its history where it
+  always was.
+- **Found through the module.** The generated `AddElarion` registers the stream, so the host calls
+  `AddElarionMigrations()` without an `AddScripts` for the module. A step belongs to the stream by the module's
+  membership ([ADR-0140](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0140-the-module-model.md)):
+  an embedded script whose resource name starts with the module's namespace (`TimeTracking.Migrations.…`, so
+  embed `Migrations/**/*.sql` in the module's project), anything in a part assembly
+  (`[assembly: ModulePart]`), a code step by its type, an EF Core migration by its `DbContext`.
+- **In module order, the application last.** Streams run in the modules' dependency order, ties by name, one
+  stream after another, never interleaved. A module that reads another module's
+  [read surface](/docs/concepts/modules#reading-across-modules) depends on it too (`MigrationStream.DependsOn`), so
+  a view over another module's view is created after it; the application's own steps run after every module's. Every stream is
+  read and validated before any step runs; a failing step stops the run, and the streams before it stay complete.
+- **On the application's one connection, under one lock.** A module's handler and the application's share
+  transactions, and one migration lock serializes everything.
+- **A switched-off module still migrates.** The stream is registered outside the module's switch: its tables stay
+  current for the day the module is switched on. A code step or EF context the module registers in its own
+  services is switched with it; scripts always run. What happens when a module is removed or comes back is
+  [below](#when-the-composition-changes).
+
+`GetPendingAsync`, `ValidateAsync` and `MigrateAsync` report the stream of each step (`MigrationStepInfo.Stream`,
+`MigrationValidationError.Stream`, `null` for the application's). `BaselineAsync` and `ResolveFailedAsync` take a
+`stream:` argument. A failure names the stream and the call that resolves it.
+
+A baseline script of a module's stream is a dump of the module's schema without its history:
+
+```bash
+pg_dump --schema-only --no-owner --no-privileges --schema=time_tracking \
+  --exclude-table='*.elarion_schema_history' --file=B2__time_tracking.sql "$DATABASE_URL"
+```
+
+and the application's baseline script leaves the modules' schemas out (`--exclude-schema=time_tracking`).
+
+A stream can also be declared by hand, for steps that belong to no module:
+`options.AddStream(new MigrationStream { Name = "Audit", Schema = "audit", Scopes = [new(typeof(AuditStep).Assembly, "MyApp.Audit")] })`,
+or `services.AddElarionMigrationStream(…)`, which is what the bootstrapper emits.
+
+**The framework's stores bring streams of their own.** A store written once against the SQL session
+([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md))
+registers its stream and its steps in its registration call, so the host only calls `AddElarionMigrations()`. These
+streams keep their tables in the application's schema and name their history table instead
+(`MigrationStream.HistoryTableName`):
+
+The outbox, idempotency, actor-snapshot and audit-trail registrations are made by `builder.AddElarion(…)` when their
+packages are referenced and the host names PostgreSQL; the others are host calls.
+
+| Registration | Stream | History table | Tables |
+| --- | --- | --- | --- |
+| `AddElarionOutbox()` | `Elarion.Outbox` | `elarion_outbox_schema_history` | `elarion_outbox_messages` |
+| `AddElarionPostgreSqlIdempotency()` | `Elarion.Idempotency` | `elarion_idempotency_schema_history` | `elarion_idempotency_keys` |
+| `AddElarionPostgreSqlSchedulerClaims()` | `Elarion.Scheduling` | `elarion_scheduler_schema_history` | `elarion_scheduler_claims` |
+| `AddElarionPostgreSqlRoleLease(…)`, `AddElarionPostgreSqlRolePartition(…)` | `Elarion.Coordination` | `elarion_coordination_schema_history` | `elarion_role_leases` |
+| `AddElarionPostgreSqlActorSnapshots()` | `Elarion.Actors` | `elarion_actor_schema_history` | `elarion_actor_snapshots` |
+| `AddElarionPostgreSqlAppPasswords()` | `Elarion.AppPasswords` | `elarion_app_passwords_schema_history` | `elarion_app_passwords` |
+| `AddElarionPostgreSqlDeviceIdentity()` | `Elarion.Devices` | `elarion_devices_schema_history` | `elarion_device_keys`, `elarion_device_pairing_codes` |
+| `AddElarionPostgreSqlAuditing()` | `Elarion.Auditing` | `elarion_audit_schema_history` | `elarion_audit_log` |
+| `AddElarionPostgreSqlResourceGrants()` | `Elarion.ResourceGrants` | `elarion_resource_grants_schema_history` | `elarion_resource_grants` |
+| `AddElarionPostgreSqlWebDav()` | `Elarion.WebDav` | `elarion_webdav_schema_history` | `elarion_dav_collections`, `elarion_dav_objects`, `elarion_dav_changes` |
+| `AddElarionPostgreSqlBlobStore()` | `Elarion.Blobs` | `elarion_blobs_schema_history` | `stored_blobs`, `blob_contents` |
+| `AddElarionPostgreSqlStagedUploads()` | `Elarion.Blobs.StagedUploads` | `elarion_staged_uploads_schema_history` | `staged_uploads` |
+| `AddElarionSqlSettings()` | `Elarion.Settings` | `elarion_settings_schema_history` | `elarion_settings` |
+| `AddElarionSqlWebPush()` | `Elarion.WebPush` | `elarion_webpush_schema_history` | `elarion_push_subscriptions` |
+| `AddElarionSqlWebPush()` | `Elarion.WebPush.Keys` (catalog) | `elarion_webpush_keys_schema_history` | `elarion_vapid_keys` |
+
+Version 1 of each creates its tables and indexes only where they are missing, so a database whose EF Core migrations
+created them keeps them and their rows. Each refuses, by name, a database it does not support: the settings and Web
+Push stores support PostgreSQL and SQLite, the others PostgreSQL only.
+
+### The catalog's steps and the tenant's
+
+Under [a store per tenant](/docs/capabilities/tenant-stores) a stream belongs to one of two sets of steps:
+`MigrationStream.Store` is `MigrationStore.Tenant` (the default, and the application's own stream) or
+`MigrationStore.Catalog`. The host's plan runs the catalog's set on the tenant catalog first, then the tenant's set on
+every active tenant's store, a few at a time, and records in the catalog where each store stands; a node refuses a
+tenant whose store is behind its plan. On a host with one database both sets run there, in the order above.
+
+The scheduler claims, the role leases, app passwords and device identity are the catalog's; every other store above
+is the tenant's, because it commits with the tenant's data. `MigrationStreamInfo.Store` says which set a stream of
+`DescribePlan()` belongs to, and `MigrationRunnerFactory` builds a runner of one set over a database of your choosing.
+
+**Moving an existing module into a stream.** Until a module declares its schema, nothing changes. A module whose
+steps already ran in the application's stream moves in one release: declare the schema, delete its old steps (a
+deployed database keeps their rows, and the plan ignores a recorded step that is no longer planned), and start
+its stream with a step that moves its tables into the schema where they exist and creates them where they do not.
+If the module's old steps were newer than every step the application's stream keeps, that stream is
+[ahead of its plan](#a-downgrade-is-refused) on a deployed database: add a step of the application's own in the same
+release, or set `AheadOfPlan = AheadOfPlanPolicy.Ignore` for that one deployment.
+
+```sql
+-- TimeTracking/Migrations/V1__own_schema.sql
+DO $$
+BEGIN
+  IF to_regclass('public.time_entries') IS NOT NULL THEN
+    ALTER TABLE public.time_entries SET SCHEMA time_tracking;
+  ELSE
+    CREATE TABLE time_tracking.time_entries (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY /* … */);
+  END IF;
+END $$;
+```
+
+## When the composition changes
+
+The modules an application composes change between deployments, never while it runs. A module may be absent at
+first, composed in one release, switched off by configuration, removed in a later release and composed again after
+that. Every one of these keeps the database's history:
+
+| The module is | Its stream | Its schema and data |
+| --- | --- | --- |
+| Absent | Not in the plan | None |
+| Composed | Runs with the plan | Created and kept current |
+| Switched off | Still runs | Kept current |
+| Removed | Orphaned: `db status` reports it | Kept until `db drop-stream` drops them |
+| Composed again | Resumes from its recorded history | As the module left them |
+
+- **Switched off keeps its steps and its data, on purpose.** A module switched off is still composed: its stream
+  runs and its tables stay. A module may be off for a while, for a user whose subscription plan leaves it out for
+  example, and it finds its data when it is switched on again. Switching off never drops anything.
+- **Removed leaves an orphaned stream.** A history table that no stream of the plan keeps its history in belongs to
+  a module the application no longer composes. Nothing drops it on its own: `db status` and `db migrate` list it as
+  `orphaned` and do not fail, `ValidateAsync` returns it in `MigrationValidationResult.Orphaned`, and
+  `IMigrationRunner.FindOrphanedStreamsAsync` finds it alone. Every stream of the plan counts as composed, both sets
+  of steps on a [store per tenant](#the-catalogs-steps-and-the-tenants).
+- **Dropping it is a deliberate step.** `db drop-stream <schema>` (`IMigrationRunner.DropStreamAsync`) drops the
+  schema with its tables, data and history on PostgreSQL; on SQLite, which has no schemas, it drops the history
+  table and leaves the stream's tables to you. It refuses a stream of the plan, switched off or not, a schema without
+  history, and, outside Development, a call without `--force`
+  ([Commands](/docs/reference/commands#db-drop-stream)).
+- **Composed again, it resumes.** Its history is still in the database, so only the steps it does not record run.
+  After `db drop-stream` it starts again from its first step.
+- **Its readers follow.** A module that reads a switched-off module's read surface keeps reading the data it kept; a
+  module that reads a removed one does not build unless it reads it as an
+  [optional source](/docs/concepts/modules#optional-sources), which then answers not-found
+  ([Switched off is not absent](/docs/concepts/modules#switched-off-is-not-absent)).
+- **Its role follows**, on a host that [enforces module boundaries](#module-roles): kept while the module is switched
+  off, dropped by `db drop-stream`, created again when the module comes back.
+
+### A downgrade is refused
+
+A stream whose history records a version above every version its plan knows, its versioned steps and its baseline
+scripts, was migrated by a newer release of that module or of the application than the one deployed now. Running
+the older plan on it would be a downgrade. `ValidateAsync` reports it and `MigrateAsync` refuses before any step
+runs, naming the stream, the newest recorded version and its step, and the newest version the plan knows: deploy the
+release that wrote it, or a newer one. A recorded row below the newest known version that the plan no longer holds
+does not count: it is a step that was deleted or squashed into a [baseline
+script](#starting-a-new-database-from-a-baseline-script). A failed row blocks as a failed row.
+
+`AheadOfPlan = AheadOfPlanPolicy.Ignore` plans the stream as if the newer rows were not there. It has one legitimate
+use: the deployment that [moves a module out of the application's stream](#the-catalogs-steps-and-the-tenants),
+when the module's old steps were the newest of that stream.
+
+## Module roles
+
+The build checks what a module reads of another module's schema in the SQL text it can see
+([Reading across modules](/docs/concepts/modules#reading-across-modules)), with or without a schema, in `COPY` and in
+a trigger's `ON`. On PostgreSQL a host can make the database refuse what it cannot see: a name composed at run time
+(interpolated, concatenated, PL/pgSQL's `EXECUTE`), a table named without its schema in a project without the schema
+snapshot, DDL on another module's table other than a trigger, a module built without Elarion's generators
+([ADR-0172](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)):
+
+```csharp
+builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)          // or UsePostgreSqlTenantStores(…)
+    .EnforceModuleBoundaries());              // o => o.RolePrefix = "shop" to name the roles yourself
+```
+
+It is opt-in, and a host without it runs as before. On SQLite it throws: SQLite has no roles, and the build-time
+checks are the guard there.
+
+**What it is for.** The boundary stops one module from coupling to another's data by accident: a query that names a
+private table, a view built on one, a join a new developer adds without knowing whose table it is. It is not a sandbox
+against code that goes around the framework on purpose: code that opens its own connection, logs in with a superuser, or
+declares a `SECURITY DEFINER` function can read past it. Those edges are reported instead, at build time
+(`ELMOD028`, `ELMOD029`) or at startup (`ModuleBoundaryLoginSkipsRoles`), each described below
+([ADR-0181](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md)). The [module template](/docs/concepts/modules#a-packaged-module-from-the-template)'s
+reference host turns it on.
+
+**The roles.** Every module with a schema gets a `NOLOGIN` role, `{prefix}_{schema}`, that owns the module's objects;
+the application gets `{prefix}$app`, which owns the application's stream and the framework's stores. The prefix is the
+login of the connection string unless `RolePrefix` sets it: roles belong to the whole PostgreSQL server, so two
+applications with their own logins never share one. A name longer than 63 bytes keeps its start and ends in `_` and
+eight hex digits of a hash of the whole name.
+
+A module that declares no schema has no stream and no role: its tables are the application's, in the application's
+schema, owned by `{prefix}$app`, and no boundary applies between it and the application or the other modules without a
+schema. `db migrate` says so once, at `Information`, naming them:
+`2 module(s) own no schema (Notifications, Reporting): their tables stay with the application role shop$app, so no module
+boundary applies to them.` A host whose modules all own no schema gets only the application's role. Give a module a
+schema to put it behind a boundary ([Module migration streams](#module-migration-streams)).
+
+**What `db migrate` does**, on every run, every statement idempotent:
+
+1. Checks that the login may create roles (`CREATEROLE`, or a superuser), and stops before any step when it may not.
+2. Creates the missing roles and grants the login membership in each: the login may take on every role (`SET TRUE`)
+   and inherits only the application's, so even a connection that takes on no role has the application's rights and
+   never a module's. The grant's options need PostgreSQL 16, Elarion's minimum
+   ([ADR-0177](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0177-postgresql-16-is-the-minimum.md)).
+3. Grants each module's role `USAGE` and `CREATE` on its schema and every other role `USAGE`, and hands the objects the login owns in a
+   module's schema (created before enforcement was on) to the module's role.
+4. Runs each stream's steps under its role (`SET ROLE`), so the objects a module's migrations create are its own.
+5. After each module's stream, revokes whatever the other roles held on its tables and sequences and grants them
+   `SELECT` on the relations of its read surface that exist; a relation that left the surface is taken back, and one
+   the migrations did not create is a warning.
+6. At the end, lets every module role read and write the tables of the application's schema and use its sequences,
+   now and later, because the framework's stores (the outbox, idempotency records, the audit trail) are written inside
+   every module's transaction; the application's history table stays the application's.
+
+A view runs with its owner's rights, so a reader reads the surface view without any right on the tables under it.
+
+**At run time** the code of a module runs as its module's code (`ModuleCode`): every handler, stream handler (its
+startup and every step of its sequence), event consumer, scheduled job and seed; an actor's activation, turns and
+deactivation, as the module of the actor type; a connection, as the module of its handler (the handshake, the codec
+and what it does outside a handler), each connection observer as its own; a code migration step, as the module of its
+stream, so a session it resolves from `context.Services` creates objects its stream's role owns; a module's hosted
+service (a `[Service]` that is an `IHostedService` or a `BackgroundService`), from its start to its stop, with its loop
+and the work it starts (a `Task.Run`, a timer); and a call through another module's contract, whose generated forwarder
+enters the implementation's module. The SQL session takes on that
+module's role before each statement: inside a transaction with `SET LOCAL ROLE`, so a rollback to a savepoint takes it
+back and a nested unit of work of another module puts the caller's role back when it commits; outside a transaction
+with `SET ROLE`, reset before the connection goes back to the pool. A one-shot session or transaction opened from
+`ISqlDatabase` or `ISqlCatalogDatabase` (`OpenSessionAsync`, `BeginTransactionAsync`) switches the same way, and an EF
+Core context enlisted in the session follows. Every module shares one connection pool. A read of another module's
+private table fails with SQLSTATE `42501`.
+
+**Code in no module runs as the application's role.** A statement of no module's code (the framework's own work, the
+application's code outside its modules, a test) runs as `{prefix}$app`, set explicitly like a module's role, never as
+the bare login: it reads every module's read surface and the application's schema, never a module's private tables,
+whatever the login is, a superuser or the owner of the module schemas included. It costs what a module's statements
+cost: one `SET LOCAL ROLE` per transaction, or one `SET ROLE` and one `RESET ROLE` per connection a scope holds outside
+a transaction. Code that none of the paths above starts and that must run as a module, a hosted service the host
+registers by hand (`AddHostedService<T>()`) or a thread of its own, enters its module's code by hand:
+
+```csharp
+using var code = ModuleCode.Enter(typeof(DraftSweeper));
+```
+
+A connection the code opens itself from the data source, past the session and the database handles, is not switched,
+nor is an EF Core context the session does not enlist (one built with `new` or created from an `IDbContextFactory<T>`):
+in a module's code both are the build warning
+[`ELMOD028`](/docs/reference/diagnostics#elmod--module-boundaries). Nor is a custom `ISqlDatabase` handle's one-shot
+session (`AddElarionSqlDatabase<TDatabase>`), nor the plan's own migration connection, which takes on each stream's role
+itself and runs the provisioning as the login.
+
+**The login.** Such a connection has the login's own rights. For a login without either attribute below they are the
+application role's; for a superuser they are every module's tables, and row-level security does not apply to a login
+with `BYPASSRLS`. So a host that enforces module boundaries reads the login's `rolsuper` and `rolbypassrls` when it
+starts, beside the start, and logs a warning, `ModuleBoundaryLoginSkipsRoles` (event id 1 of
+`Elarion.Sql.PostgreSql.ModuleBoundaryLoginCheck`), when either is set. It warns in every environment and never stops
+the start: the framework's own paths take on the roles whatever the login is. Connect with a login that is neither,
+with `CREATEROLE` so `db migrate` can provision the roles:
+
+```sql
+CREATE ROLE shop LOGIN PASSWORD '…' CREATEROLE NOSUPERUSER NOBYPASSRLS;
+```
+
+The container image's default `postgres` login is a superuser, so a development host logs the warning.
+
+**Functions.** Not held to a boundary: a `SECURITY DEFINER` function, which runs with its owner's rights for every
+caller, and the `EXECUTE` right on functions, which PostgreSQL grants to `PUBLIC` by default. A `SECURITY DEFINER`
+routine in a module's migration script is owned by the module's role, so it reads the module's private tables for any
+other module that calls it: the build warns about it,
+[`ELMOD029`](/docs/reference/diagnostics#elmod--module-boundaries). Declare it `SECURITY INVOKER`, or publish what it
+reads on the read surface; when the door is intended, suppress the warning (`<NoWarn>` or
+`dotnet_diagnostic.ELMOD029.severity = none` in a `.globalconfig`) and revoke `EXECUTE` from `PUBLIC`.
+
+**When the composition changes**, the roles follow the streams: a module added gets its role and reads the others'
+surfaces; a module switched off keeps its role and grants, and its data stays readable; a module removed is no longer
+granted anything new, and `db drop-stream` drops its role after what the role owns and holds in the database
+(`DROP OWNED BY`, and each grantor takes back what it granted the role on its tables, the application role on the
+tables of the application's schema). On a [store per tenant](#the-catalogs-steps-and-the-tenants) every tenant's database is provisioned,
+and the roles, which the server shares, serve all of them; `db drop-stream` keeps a role that another tenant's database
+still uses, with a warning, until the last one drops the stream.
+
 ## Out-of-order scripts
 
 When a merge lands a step versioned below one already applied, the default policy is **`Warn`**: the
@@ -321,7 +689,10 @@ the run naming the offenders.
 
 `BaselineAsync(version)` marks an existing schema as already at a version — steps of every kind at or below
 it are treated as applied and never run. It is explicit only (allowed solely while the history is empty);
-there is no `baselineOnMigrate` auto-magic.
+there is no `baselineOnMigrate` auto-magic. It creates nothing: for a database that has no schema yet, a
+[baseline script](#starting-a-new-database-from-a-baseline-script) is the one that builds it. The command
+`dotnet run -- db baseline <version> [--stream <name>]` runs it on the configured database
+([Commands](/docs/reference/commands#db-baseline)).
 
 `ValidateAsync` (checksum + pending report, no writes) and `GetPendingAsync` back health checks and
 deploy gates; everything ships in the box, no feature tiers:
@@ -330,13 +701,278 @@ deploy gates; everything ships in the box, no feature tiers:
 IMigrationRunner runner = app.Services.GetRequiredService<IMigrationRunner>();
 
 // One-time adoption of an existing database (history must be empty):
-await runner.BaselineAsync("20260713093000", "adopt existing schema", ct);
+await runner.BaselineAsync("20260713093000", "adopt existing schema", cancellationToken: ct);
+
+// The same for a module's stream, whose history is its own:
+await runner.BaselineAsync("2", "adopt the time_tracking tables", stream: "TimeTracking", cancellationToken: ct);
 
 // Health check / deploy gate — read-only:
 MigrationValidationResult validation = await runner.ValidateAsync(ct);
 if (!validation.IsValid) Report(validation.Errors);          // checksum drift, malformed scripts
 IReadOnlyList<MigrationStepInfo> pending = await runner.GetPendingAsync(ct);
 ```
+
+## Database commands
+
+The commands live **in the application**, as in Rails, Laravel and Django
+([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md)):
+the application is never searched for, and the plan's code steps, EF Core steps and module streams run as they do
+at start. `RunElarionCommandAsync`, the application's command line in Elarion core, runs a command when the
+arguments start with `db` or `migration` (or `composition`) and returns its exit code; for any other arguments it
+returns `null` and the application starts as usual. A command builds its own
+service provider from the builder's registrations and starts no hosted service.
+
+On PostgreSQL the commands and the migration at start need **PostgreSQL 16 or later**
+([ADR-0177](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0177-postgresql-16-is-the-minimum.md)):
+an older server is refused before anything is locked or changed, with the version found in the message, because the
+schema snapshot describes statements with `EXPLAIN (GENERIC_PLAN)`.
+
+| Command | What it does |
+| --- | --- |
+| `db migrate` | Applies every pending step and lists them; what a pipeline runs when the application does not migrate at start (`ApplyOnStartup = false`) |
+| `db status` | Lists pending and invalid steps and orphaned streams, checks that the [schema snapshot](#the-schema-snapshot) records every step and describes every fixed-text statement, and compares the database and every registered EF Core model with it; exit code 1 when anything is pending, invalid, stale or drifted |
+| `db snapshot` | Runs the whole plan on a throwaway database and writes `elarion-sql-schema.json`, with the application's fixed-text statements described on it (PostgreSQL) |
+| `db dump` | Runs the whole plan on a throwaway database and writes a [baseline script](#starting-a-new-database-from-a-baseline-script) of one stream |
+| `db reset` | Drops and creates the configured database, then migrates it; with `--seed` also loads the seed data; Development only unless `--force` |
+| `db seed` | Loads the [seed data](#seed-data) into the migrated database; Development only unless `--force` |
+| `db drop-stream <schema>` | Drops the schema of a stream the application [no longer composes](#when-the-composition-changes), with its data and history; Development only unless `--force` |
+| `db baseline <version>` | Marks a database whose schema exists as being at a version of a stream: its steps at or below it are recorded as applied and never run there ([adopting an existing database](#adopting-an-existing-database)) |
+| `migration add <name>` | Writes an empty `V{UTC yyyyMMddHHmmss}__{name}.sql` into the folder the stream reads its scripts from (`--stream <name>` for a module's) |
+| `migration add <name> --from-dbcontext <context>` | Writes the create script of an EF Core context as the first script of a stream ([from `EnsureCreated`](#from-ensurecreated-to-a-migration-stream)) |
+
+Exit codes are 0 for done, 1 for something to act on or a failed step, 2 for a usage error; `db help` lists the
+options. Every option is on the [Commands](/docs/reference/commands) reference page.
+
+```bash
+dotnet run -- migration add AddStatusToOrders   # Migrations/V20261207093000__add_status_to_orders.sql
+# write the script, then:
+dotnet run -- db snapshot                        # commit the script and elarion-sql-schema.json together
+dotnet run -- db status                          # in CI, against the migrated database: non-zero stops the pipeline
+```
+
+### The schema snapshot
+
+`elarion-sql-schema.json` is the checked-in description of the schema the plan produces: every stream with its
+steps and their checksums, every table and view with its columns (type, nullability, default, identity, computed,
+comment, the values a `CHECK … IN (…)` allows), its primary key, its unique keys and the stream that created it,
+and on PostgreSQL every enum type with its labels and every
+[described statement](/docs/capabilities/sql-mapping#described-statements) of the application. A view column's
+nullability is derived from the view's plan on PostgreSQL and left out where the plan proves nothing
+([Views](/docs/capabilities/sql-mapping#views)). It is sorted and written with LF line endings, so a schema
+change reads as a diff in review. The file says its `format`: this version writes 2 and reads 1 and 2.
+
+`db snapshot` writes it from the **scripts and a throwaway database**, never from the configured one: it creates a
+database beside it (`elarion_scratch_…` on the same PostgreSQL server, a temporary file on SQLite), runs the whole
+plan there with the application's own registrations, describes the result and drops the database. A developer's
+database with experiments or another branch's steps does not leak into the file. `--database <connection string>`
+migrates an empty database you provide instead, and leaves it in place. The credentials need the right to create a database; on PostgreSQL it is created through the
+`postgres` database and dropped `WITH (FORCE)`. History tables, `__EFMigrationsHistory`, partitions and the objects
+of extensions (TimescaleDB's internals, for example) are left out.
+
+The SQL generator reads the file and checks every `[SqlRecord]` against it at build time, and can write a record's
+properties from it ([SQL mapping](/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build)). `db status`
+checks it at run time; a test can run the same comparison on the services of a migrated host:
+
+```csharp
+var snapshot = await SchemaSnapshot.ReadFileAsync("elarion-sql-schema.json", ct);
+IReadOnlyList<SchemaDifference> drift = await SchemaDrift.CheckAsync(app.Services, snapshot, ct);
+```
+
+Things to know:
+
+- **Write it after every script.** A script not recorded in the snapshot with its checksum makes it stale: the
+  build warns (`ELSQL027`) and stops checking records, and `db status` fails.
+- **And after a new statement.** On PostgreSQL a fixed-text statement the snapshot does not describe is the
+  warning `ELSQL041`, and `db status` names it and fails. A statement that reads another module's
+  [read surface](/docs/capabilities/sql-mapping#reading-another-modules-read-surface) is the error `ELSQL043` instead,
+  so write the snapshot with `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`, which turns that error back
+  into the warning for the build the command needs. The first snapshot of a project describes its statements
+  only on the second run, because the build registers them once the file exists. A paging call's statement is
+  described too, as the derived-table read the call runs
+  ([SQL mapping](/docs/capabilities/sql-mapping#pages)).
+- **A merge conflict** in the file is resolved by taking either side and running `db snapshot` again.
+- **One file for the application.** Module and store streams are in it too; each table names its stream.
+- **A library of records** whose application holds the snapshot points `ElarionSqlSchemaSnapshot` at that file
+  ([Configuration](/docs/reference/configuration#sql-schema-snapshot-msbuild)).
+
+### An EF Core model and the snapshot
+
+An application that moves from EF Core to the SQL tier one table at a time keeps reading and writing the tables not
+yet moved through its context, so those tables have two descriptions: the scripts, with the snapshot written from
+them, and the EF model. The drift check compares the two
+([ADR-0192](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md)).
+The snapshot is the truth; the model is what follows it.
+
+- **Where.** `db status` compares every EF Core context the application registers with a current snapshot and fails
+  on a difference (`model` lines), so the pipeline that runs it catches a script the model did not follow, or a model
+  changed without a script. A context without a difference gets one line instead,
+  `AppDbContext matches the schema snapshot (9 table(s) compared).`, so the output shows that it was compared.
+  `db snapshot` prints the same lines against the snapshot it wrote, without failing. It
+  needs `Elarion.Migrations.EntityFrameworkCore`, which `builder.AddElarion(…)` registers; no database is asked.
+- **What.** For each table the model and the snapshot both describe: a column one side lacks (a renamed column is
+  two lines), a table or column the model spells otherwise, the type, the nullability, the primary key, and a unique
+  key the model declares that the database lacks. Names are matched by their real spelling; on PostgreSQL a name that
+  differs only in case is a difference, because EF Core quotes every name. Types are compared by the catalog's name
+  without a length or precision (`character varying(200)` is `varchar`), which the snapshot does not record either.
+- **What not.** A table only one side knows is not compared and does not fail `db status`; a `note` names it. A
+  table a context maps that the snapshot does not describe (one the plan does not create) is named in a note of that
+  context, and a context none of whose tables the snapshot describes (a context of another database) gets one note
+  instead. The snapshot's tables that no context maps (the SQL tier's own tables, or a table a context stopped
+  mapping) are named in one note after the contexts, but only those in the stream and schema of a table a context
+  maps: views, other streams' tables (the framework's stores) and schemas no context maps are left out. Defaults,
+  foreign keys and indexes that are not unique are not compared.
+
+In a test, against the committed file:
+
+```csharp
+await using var scope = app.Services.CreateAsyncScope();
+var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+var snapshot = await SchemaSnapshot.ReadFileAsync("elarion-sql-schema.json", ct);
+EntityFrameworkSchemaDrift.Compare(context, snapshot).Should().BeEmpty();
+```
+
+## Starting a new database from a baseline script
+
+A new database runs every step since the first: every test database, every developer's database, every new
+tenant. A **baseline script** replaces that history with one file
+([ADR-0139](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0139-a-new-database-starts-from-a-baseline-script.md)). It holds the schema as it is after the step of its version, and:
+
+- it runs only on a database whose history is **empty**, first, in one transaction with its history row (outcome
+  `baseline`); every versioned step of every kind at or below its version is then skipped, and the steps above it
+  and the repeatable scripts run as usual;
+- a database that has history **never runs it** and does not notice it;
+- with several baseline scripts, only the one with the highest version runs.
+
+Give it the version of the last step it holds: `B20261201120000__baseline.sql` is the state after the step
+`20261201120000`. `db dump` writes it: it runs the whole plan on a throwaway database, dumps the application's
+stream (or `--stream <name>`) with the database's own tool and writes `Migrations/B{newest version}__baseline.sql`;
+embed it **unchanged**. On PostgreSQL it runs `pg_dump`, which must be on the `PATH` (`--tool "<command line>"` runs
+another, for example inside a container); the connection reaches it through the `PG*` environment variables. On
+SQLite it dumps in process.
+
+```bash
+dotnet run -- db dump                       # the application's stream
+dotnet run -- db dump --stream Contacts     # a module's stream
+```
+
+By hand, from a database the plan migrated, the same dump is:
+
+```bash
+# PostgreSQL: the whole database, without the two history tables
+pg_dump --schema-only --no-owner --no-privileges \
+  --exclude-table='*.elarion_schema_history' --exclude-table='*."__EFMigrationsHistory"' \
+  --file=B20261201120000__baseline.sql "$DATABASE_URL"
+```
+
+```bash
+# SQLite: the schema table, without SQLite's own objects and the history tables
+sqlite3 app.db "SELECT sql || ';' FROM sqlite_schema WHERE sql IS NOT NULL
+  AND name NOT LIKE 'sqlite_%' AND tbl_name NOT LIKE '%elarion_schema_history'
+  AND tbl_name <> '__EFMigrationsHistory'
+  ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, rowid" \
+  > B20261201120000__baseline.sql
+```
+
+The runner handles what `pg_dump` writes for a restore into an empty database rather than for a migration: it
+drops the `\restrict` and `\unrestrict` client lines, sends `CREATE SCHEMA <name>;` as `CREATE SCHEMA IF NOT
+EXISTS`, and resets the session's settings after the script (the dump empties the search path), so the steps
+after it run in the schema of your `Search Path`. Any other line that starts with a backslash fails validation.
+The patterns need `*.` because a table name without a schema only matches the default search path. Do not use
+`--schema` alone: it leaves out the extensions your tables use; a database that holds several schemas dumps one
+with `--schema=<name>` plus `--extension=<name>` for each extension. The SQLite shell's `.schema` is not usable:
+it cannot leave the history table out.
+
+Things to know:
+
+- **Old steps may go.** Once every deployed database has run the steps a baseline script stands for, delete them;
+  the plan ignores a recorded step that is no longer planned.
+- **A database too far behind is refused.** When a database's history ends below the newest baseline script and
+  the plan no longer holds the steps between, migrating and validating fail and say so. Migrate that database with
+  a release that still holds those steps.
+- **Data is not in a schema dump.** Rows that old steps inserted (roles, reference data) go into the baseline
+  script as `INSERT`s or into a repeatable script.
+- **`pg_dump` names the schema.** A baseline script made by it runs into the schema it was dumped from.
+- **Dump from the main line.** A step merged after the dump, with a version at or below the baseline script's,
+  runs on deployed databases and is skipped on new ones.
+- **Its checksum is recorded, never compared.** Editing a baseline script after it ran changes nothing for the
+  databases that ran it. It is always transactional: `-- elarion: no-transaction` fails validation.
+
+## Leaving EF Core migrations
+
+An application that runs its EF Core migrations through the plan can stop, without touching a deployed database
+and without converting a migration:
+
+1. Write a baseline script with the version of the **last EF migration**, with `db dump` or from a database the
+   plan migrated (`B20260901000300__baseline.sql` after `20260901000300_RequireSlug`).
+2. Remove `AddEntityFrameworkMigrations<TContext>()` from `AddElarionMigrations`, and with it the migrations and
+   the model snapshot if nothing else needs them.
+3. Write every later schema change as a SQL script with a later version.
+
+A deployed database keeps its `ef` rows, skips the baseline script and runs the new scripts. A new database runs
+the baseline script and never meets EF. `__EFMigrationsHistory` stays on deployed databases until a later script
+drops it; the dump command above leaves it out of new ones. Converting the EF migrations one by one into scripts of
+the same versions is refused: a version recorded for an `ef` step cannot be claimed by a `sql` step. An
+application that keeps reading through EF Core has two descriptions of its schema afterwards, the model and the
+scripts; `db status` [compares them](#an-ef-core-model-and-the-snapshot).
+
+## From EnsureCreated to a migration stream
+
+An EF Core application that never used EF Core's migrations builds its schema with `Database.EnsureCreated()` and
+changes it with code of its own. It moves onto the plan without touching a deployed database
+([ADR-0188](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md)):
+
+1. **Write the create script.** Reference `Elarion.Migrations.EntityFrameworkCore` in the host (with
+   `builder.AddElarion(…)` that is all; a host without it calls `services.AddEntityFrameworkCreateScripts()`), then:
+
+   ```bash
+   dotnet run -- migration add create_schema --from-dbcontext AppDbContext
+   # Wrote Migrations/V20261209101500__create_schema.sql: the schema of MyApp.AppDbContext, …
+   ```
+
+   The script is what `Database.GenerateCreateScript()` writes, the statements `EnsureCreated` runs on an empty
+   database, generated from the model by the context's provider. The context is built over the configured connection
+   string, which is never opened; a host that gets it from an orchestrator passes one
+   (`ConnectionStrings__app="Host=localhost" dotnet run -- …`). The script goes where the stream reads its scripts
+   from: the folder of an `AddScripts(assembly, prefix)` source, in the project that builds that assembly, which may be
+   another project than the host's; `--stream <name>` writes a module's script into the `Migrations/` folder under the
+   module's namespace. The command prints the full path it wrote, warns when the stream will not read the file there,
+   and exits with 2, asking for `--output <dir>`, when it cannot find that project
+   ([the rules](/docs/reference/commands#from-an-ef-core-context)). It writes the script once: it refuses when the
+   folder holds a script of that name, and on a stream that has versioned steps already. When a
+   [schema snapshot](#the-schema-snapshot) records the stream, a script that lacks any of the tables or views it
+   records there (tables already moved to the SQL tier, which the context no longer creates) is refused with exit
+   code 2, naming them: a new database built from it would lack them. `--partial` writes it anyway, with a warning
+   naming them, for their statements to be added to it by hand.
+2. **Embed it and stop calling `EnsureCreated`.** `<EmbeddedResource Include="Migrations/**/*.sql" />` and
+   `AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."))`. A new database now runs the
+   script.
+3. **Baseline every existing database, once.** A database `EnsureCreated` made has the tables and no history, so the
+   script would fail on its first `CREATE TABLE`. Before the release that carries the script migrates it, record the
+   script as run:
+
+   ```bash
+   dotnet run -- db baseline 20261209101500    # the version in the script's name; --stream <name> for a module's
+   ```
+
+   `db migrate` never does this by itself: a database without history is migrated from the start, and adopting one
+   that has the schema is explicit. The baseline records the version, not the state, so the upgrade code of the old
+   application must have brought the database up to the model first.
+4. **Write every later change as a script** with a later version (`migration add <name>`, which writes it beside
+   the create script, in the same folder of the stream's scripts), and keep the
+   [schema snapshot](#the-schema-snapshot) with them.
+
+**Why a versioned script, not a baseline script.** The create script is the first step of the stream; there are no
+steps behind it to stand for. A versioned script runs on every new database exactly as a baseline script would, and
+its checksum is compared, so an edit after it ran is refused rather than making new databases differ from deployed
+ones. A baseline script would not help a deployed database either: it runs whenever the history is empty, which is the
+case on a database `EnsureCreated` made. `--kind B` writes the create script as a baseline script for the one case it
+fits: a stream that already holds versioned steps whose result the model describes, which it then stands for on a new
+database.
+
+The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) holds its schema this way,
+in `Billing.Api/Migrations/`. As after [leaving EF Core migrations](#leaving-ef-core-migrations), an application that
+keeps reading through EF Core has two descriptions of its schema, the model and the scripts, which `db status`
+[compares](#an-ef-core-model-and-the-snapshot).
 
 ## Options
 
@@ -346,9 +982,12 @@ At least one step source is required. The neutral options apply to every provide
 | --- | --- | --- |
 | `AddScripts(assembly, prefix?)` | — | Assemblies + optional resource-name prefix to scan for SQL scripts |
 | `AddCodeMigrations(...)` / `AddCodeMigration<T>()` | — | Code steps (the options form is for non-DI use) |
+| `AddRequiredData(...)` / `AddRequiredData<T>()` | — | [Required data](#required-data) (the options form is for non-DI use) |
 | `AddStepSource(source)` | — | A further step source, e.g. `AddEntityFrameworkMigrations<TContext>()` |
-| `HistoryTableName` | `elarion_schema_history` | The runner-created history table |
+| `AddStream(stream)` | — | A [migration stream](#module-migration-streams) declared by hand; a module's is registered by the bootstrapper |
+| `HistoryTableName` | `elarion_schema_history` | The runner-created history table, in every stream's place |
 | `OutOfOrder` | `Warn` | `Warn` (apply + log) or `Deny` (fail the run) |
+| `AheadOfPlan` | `Deny` | `Deny` (refuse [a downgrade](#a-downgrade-is-refused)) or `Ignore` (plan without the newer rows, for one deployment) |
 | `ApplyOnStartup` | `true` | Register the migrate-before-ready hosted service |
 | `CommandTimeout` | none | Per-command timeout; long DDL is normal, so unlimited by default. **PostgreSQL only** — SQLite has no server-side statement timeout, so it is ignored there |
 | `LockTimeout` | none | How long to wait for the migration lock (unlimited: serialize behind a long migration) |
@@ -361,7 +1000,8 @@ connection, not to the migration set. SQLite adds neither.
 ## What it deliberately is not
 
 No undo, no repair, no placeholders/variable substitution, no dialect *setting*, no feature tiers, no
-repeatable code steps, no step dependency graph — order is the version, and that is the whole model. A new
+repeatable code steps other than required data, no step dependency graph — order is the version within a stream and the module order
+between streams, and that is the whole model. A new
 database engine is a new **provider package** implementing the `IMigrationDatabase` seam — never a
 `Dialect` flag on one runner; a new kind of step is a new **step source** implementing `IMigrationStepSource`.
 If you need any of the rejected features, replace the tool (Flyway or Evolve in CI) rather than growing this

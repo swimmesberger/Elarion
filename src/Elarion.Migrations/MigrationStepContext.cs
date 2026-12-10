@@ -26,8 +26,9 @@ public sealed class MigrationStepContext {
     /// A fresh scope per step, disposed afterwards: resolve a <c>DbContext</c>, an <c>ISqlSession</c> or any
     /// scoped service here. Services resolved from it use their <em>own</em> connections, outside
     /// <see cref="Transaction"/> — their writes are not rolled back when the step fails, so a conversion that
-    /// goes through them must be idempotent. A runner constructed without a service provider exposes an empty
-    /// one.
+    /// goes through them must be idempotent. The step runs as its stream's module code (<c>ModuleCode</c>), so under
+    /// enforced module boundaries (ADR-0172) a session resolved here runs as the stream's role and the objects it creates
+    /// are owned by it. A runner constructed without a service provider exposes an empty one.
     /// </summary>
     public IServiceProvider Services { get; }
 
@@ -56,6 +57,10 @@ public sealed class MigrationStepContext {
     public Task ExecuteSqlAsync(string sql, CancellationToken cancellationToken = default) {
         ArgumentException.ThrowIfNullOrEmpty(sql);
         return _session.ExecuteSqlAsync(sql, Transaction, cancellationToken);
+    }
+
+    internal Task ExecuteBaselineScriptAsync(string sql, CancellationToken cancellationToken) {
+        return _session.ExecuteBaselineScriptAsync(sql, Transaction!, cancellationToken);
     }
 
     /// <summary>Resolves a required service from <see cref="Services"/>.</summary>

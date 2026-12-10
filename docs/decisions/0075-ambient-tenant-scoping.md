@@ -130,6 +130,10 @@ application synthesize a fake claim, which is what the reporting application had
 Two tenant claims resolve to `null` rather than the first: picking one would make an isolation boundary depend
 on claim ordering.
 
+(Amended by [ADR-0186](0186-the-tenant-context-keeps-only-a-tenant-it-found.md): the tenant context caches a tenant
+it found, asks the resolver again after an answer of none, and resolves again when a different principal is seeded
+into the scope.)
+
 ### `[ResourceFilter]` moves to `Elarion.Abstractions`
 
 `ResourceFilterAttribute<T>`, `WhereAuthorized`, and `IQueryAuthorizer<T>.Matches` move from `Elarion.Paging`

@@ -2,7 +2,7 @@
 name: elarion
 description: >-
   Build application features on the Elarion .NET framework the intended way: business logic in
-  [Handler] classes inside modules, REST/JSON-RPC/MCP exposed via attributes, wiring emitted by
+  [Handler] classes inside modules, operations/REST/MCP exposed via attributes, wiring emitted by
   source generators. Use this skill whenever the solution references Elarion packages (Elarion,
   Elarion.Abstractions, Elarion.AspNetCore, Elarion.EntityFrameworkCore, @swimmesberger/elarion-*)
   and you are adding or changing features, endpoints, handlers, entities, events, scheduled jobs,
@@ -14,7 +14,7 @@ description: >-
 # Building on Elarion
 
 Elarion is a modular .NET application framework: vertical feature modules, handler-based CQRS,
-`Result<T>` error flow, source-generated wiring, and three parallel transports (JSON-RPC, REST, MCP)
+`Result<T>` error flow, source-generated wiring, and three parallel transports (the operation wire, REST, MCP)
 projected from the same handler. Two things follow for you:
 
 1. **Don't write Elarion code from memory.** The API is newer than your training data and changes
@@ -53,15 +53,17 @@ namespace MyApp.Application.Modules.Clients;
 public static partial class ClientsModule { }
 ```
 
-A handler is the unit of work. One class serves JSON-RPC, MCP, and (opt-in) REST:
+A handler is the unit of work. One class serves the operation wire, MCP, and (opt-in) REST. New code reads and
+writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers; an application that
+already uses EF Core injects its context instead, and both commit in the same transaction:
 
 ```csharp
 namespace MyApp.Application.Modules.Clients.Handlers;
 
-[Handler("clients.get")]            // JSON-RPC method + MCP tool (name optional: {module}.{operation})
+[Handler("clients.get")]            // operation (QUERY|POST /rpc/clients.get) + MCP tool; requires the permission "clients.get"
 [HttpEndpoint("clients/{id}")]      // REST opt-in: GET inferred from IQuery, ICommand → POST
-public sealed class GetClient(AppDbContext db)
-    : IHandler<GetClient.Query, Result<GetClient.Response>> {
+public sealed class GetClient(ISqlSession db)
+    : IHandler<GetClient.Query, Result<GetClient.Response, ClientNotFound>> {   // its own error is in its type
 
     public sealed record Query : IQuery {
         public required Guid Id { get; init; }
@@ -69,25 +71,51 @@ public sealed class GetClient(AppDbContext db)
 
     public sealed record Response(Guid Id, string Name);
 
-    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var client = await db.Clients.FirstOrDefaultAsync(c => c.Id == query.Id, ct);
+    public async ValueTask<Result<Response, ClientNotFound>> HandleAsync(Query query, CancellationToken ct) {
+        var client = await db.FindAsync(ClientRow.ByKey(query.Id), ct);   // generated find by [SqlKey]
         return client is null
-            ? AppError.NotFound($"Client {query.Id} not found.")   // implicit → Result<Response>
+            ? new ClientNotFound(query.Id)                 // a case of the result; AppError stays the open case
             : new Response(client.Id, client.Name);
     }
 }
+
+// A declared error: its code and kind; the type is the typed payload in the schema and the TS client (ADR-0170).
+[DeclaredError("clients.not_found", ErrorKind.NotFound, Message = "The client does not exist.")]
+public sealed record ClientNotFound(Guid ClientId);
 ```
 
 **Register nothing.** Source generators discover handlers, services (`[Service]`), validators,
-jobs, and event consumers, and gate all of it per module (`Modules:{Name}:Enabled`). If a handler
-"isn't found" at runtime, the cause is its namespace not being under a module, the module being
-disabled, or a build diagnostic you skipped — never a missing `AddScoped`.
+jobs, and event consumers, and gate all of it per module. If a handler "isn't found" at runtime, the cause is its
+namespace not being under a module, the module being switched off, or a build diagnostic you skipped — never a
+missing `AddScoped`. A module is always on unless the host names it in `[assembly: SwitchableModules("Clients")]`;
+only then does `Modules:{Name}:Enabled` switch it off.
+
+**Modules over assemblies.** A type belongs to the module whose `[AppModule]` namespace contains it, or to the module
+its assembly names: `[assembly: ModuleContracts("TimeTracking")]` on a contract assembly (every public type there is
+the module's contract; it references `Elarion.Abstractions` only) and `[assembly: ModulePart("TimeTracking")]` on a
+provider assembly (its services register and are switched with the module). The host adds a reference and nothing
+else (`samples/TimeTracking` is that shape; `dotnet new elarion-module` creates it). **Dependencies are derived**: a
+module that injects another module's contract depends on it; there is no `DependsOn`. The bootstrapper orders modules
+by what they inject, and the host refuses to start when an enabled module depends on one that is switched off.
+
+**JSON metadata is generated per module.** Do not write a `JsonSerializerContext` for a module's contract types: the
+generators write the metadata of its handlers' requests and responses, stream items, events, actor state and
+`[SqlJson]` properties into `{ModuleClass}ElarionJsonMetadata`, and the module's registration contributes it. Records
+and classes over primitives, enums, collections and nested records are covered. Only a shape the generator does not
+describe (a struct, a generic object type, a field, extension data) needs a context under the module's namespace;
+build error `ELRPC016` names such a type and why, and its code fix adds the line or creates the context. A test or
+client that wants the module's wire format uses `{ModuleClass}ElarionJsonMetadata.Default` as its resolver. Types
+many modules reach (formatted text, money) belong in a shared-kernel assembly marked `[assembly: SharedJsonMetadata]`:
+it gets one `ElarionSharedJsonMetadata`, and the modules leave those types out of theirs and contribute it. An
+application whose modules and shared types share one assembly marks that assembly the same way; only the types its
+modules reach are described, not its entities or services. A library
+with a hand-written context announces it with `[assembly: SharedJsonContext(typeof(TheContext))]` instead; do not
+list its types in a module context.
 
 A `[Service]` that two modules share lives under no module (inside one it is module-internal,
-`ELMOD002`): it is a kernel service. Do not hand-register it; declare once per assembly
-`[GenerateKernelServiceRegistration] public static partial IServiceCollection AddKernelServices(this IServiceCollection services);`
-and call it from the host. It registers every `[Service]` of the assembly under no module, never gated;
-without it the build warns `ELSG021` for each such service.
+`ELMOD002`): it is a kernel service. Do not hand-register it, and declare nothing: the host's
+`builder.AddElarion(…)` registers every `[Service]` under no module, of the host and of every referenced Elarion
+assembly, never gated.
 
 For module-less infrastructure seams (N implementations of one contract composed into a dispatch
 table at boot — packet bindings, codec catalogs, pipeline stages), don't wrap them in a fake module:
@@ -98,24 +126,60 @@ composition root, exactly once. It is unconditional (never config-gated) and
 `TryAddEnumerable`-idempotent. See the services concept ("module services vs. contract sets") for
 when to use which.
 
-Host wiring is a few generated calls (copy the current form from the quickstart doc — these names
-have evolved before). Project layout is your choice: the bootstrapper discovers handlers from
-referenced module assemblies **and from the host compilation itself**, so a tiny app can be one
-project (`Program.cs` + modules + the trigger — `samples/LiveQuotes` is that shape); prefer the
+Host wiring is one composition entry (ADR-0152; copy the current form from the quickstart doc — these
+names have evolved before). Referencing `Elarion` turns generation on, with no attribute; an executable
+that is no test project gets the bootstrapper (`ElarionBootstrapper=true|false` overrides,
+`ElarionGeneration=false` turns generation off). Project layout is your choice: the bootstrapper
+discovers handlers from referenced module assemblies **and from the host compilation itself**, so a tiny
+app can be one project (`Program.cs` + modules — `samples/LiveQuotes` is that shape); prefer the
 host + application split (`samples/Billing`) as the app grows:
 
 ```csharp
-[assembly: GenerateModuleBootstrapper]                              // once, in the host
+builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))   // or UseSqlite / UseInMemory()
+    .UseAuthorization(grants => grants.GrantAll("admin")));          // who holds the operations' permissions
+builder.Services.AddElarionSqlMappers();            // the generated [SqlRecord] mappers of this assembly
 
-builder.Services.AddElarion(builder.Configuration);                 // modules + canonical JSON
-builder.Services.AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers);
-app.MapElarionEndpoints(app.Configuration);                         // all [HttpEndpoint] routes, gated
-app.MapElarionJsonRpc();
+var app = builder.Build();
+app.UseAuthentication();
+app.UseElarion();                                   // the current user, after authentication
+app.UseAuthorization();
+app.MapElarion().RequireAuthorization();            // every Elarion route: [HttpEndpoint], /rpc/{operation}, /session, MCP, OpenAPI
 ```
 
-`MapElarionEndpoints` returns the route group it mapped into, so `.RequireAuthorization()` on it guards every
-Elarion route at once; routes of `[AllowAnonymous]` handlers carry `.AllowAnonymous()` and stay open — no
-path-prefix exception lists.
+Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionOutbox`, the
+PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
+the registration, and a composed module that uses a capability whose package is missing refuses the host at start
+with one line per gap (`The host cannot start:` …). Options with a first-registration-wins shape (the outbox, the
+idempotency purge, audit retention) are set by calling that method *before* `AddElarion`. `MapElarion()` returns
+the route group, so `.RequireAuthorization()` on it guards every Elarion route at once; routes of
+`[AllowAnonymous]` handlers carry `.AllowAnonymous()` and stay open — no path-prefix exception lists.
+
+When a module needs something the host or another module must supply, mark a public interface in its contract
+assembly (or its own assembly or a part) `[RequiredPort]` (exactly one implementation, or the host refuses to start)
+or `[ExtensionPoint]` (any number, injected as `IEnumerable<T>`), and register the implementation as a `[Service]`
+where it lives (ADR-0153; `ELMOD016`/`ELMOD017` report a port in no module or not public).
+
+When a module must read or join another module's data in SQL (a report, statistics), read the owner's **read
+surface** (ADR-0171): the owner publishes views over its private tables with `[ReadSurface("billing.invoices")]` on its
+module class or contract assembly, created by its own migrations, and the reader names them schema-qualified in its SQL
+(`[SqlRecord("billing.invoices", FromSchema = true)]` for a typed row). Declare no dependency: the build derives it from
+the SQL, orders the migration streams by it and never ties the switches. Write through the owner's operations or
+contract, never the view (`ELMOD021`); a private relation is `ELMOD020`/`ELMOD025`, named with its schema or without
+one (resolved against the schema snapshot; `ELMOD030` when several schemas hold the name: write the schema). A module the application may lack
+is read only in a handler marked `[OptionalSource("Payroll")]`, which answers not-found while it is absent, and never in
+a migration (`ELMOD022`); anything else reading an uncomposed module is `ELMOD024`, or `ELMOD027` in the host when no
+module it references owns the schema. An extension's schema (`cron`) or a non-`public` application schema is declared
+with `[assembly: ExternalSchema("cron")]`. No `_v1` views: change the view, fix
+every reader in the same change, and write the snapshot with `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`
+(`ELSQL043`/`ELSQL044` until you do). On PostgreSQL `.EnforceModuleBoundaries()` after `UsePostgreSql(…)` makes the
+database refuse the rest (SQLSTATE 42501): handlers, streams, consumers, jobs, actors, connections, code migration
+steps, seeds, hosted `[Service]`s and contract calls run as their module; anything else runs as the application, which
+reads only the read surfaces, so a hosted service registered by hand runs as its module inside
+`using var code = ModuleCode.Enter(typeof(Self));`. The boundary stops accidental coupling, not deliberate bypass: in a
+module, use the injected `ISqlSession` or `AddElarionDbContext` context, never a connection from the data source or a
+`new`/factory-made `DbContext` (`ELMOD028`), and avoid `SECURITY DEFINER` in migration scripts (`ELMOD029`).
 
 ## Custom endpoints — the escape hatch
 
@@ -159,7 +223,7 @@ column, use the table. When one of those shapes fits, don't hand-roll a `Channel
 lock-guarded singleton — that's `Elarion.Actors`:
 
 ```csharp
-[Actor]                              // requires [assembly: GenerateActors] (or [UseElarion])
+[Actor]                              // generated in every assembly that references Elarion
 public sealed class OrderFulfillmentActor(IActorContext<Guid> context, IEmailSender email) {
     private FulfillmentState _state;                        // plain fields, never locked
 
@@ -191,9 +255,9 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   snapshot change the stale activation passivates and the turn transparently re-runs once on the
   reloaded snapshot (so write turns as reapplyable mutations; side effects before the write are
   at-least-once); only sustained conflicts surface as `ActorSnapshotConcurrencyException`. Backend: reference
-  `Elarion.Actors.PostgreSql`, put `[GenerateElarionActorSnapshots]` on the `[GenerateDbSets]` context,
-  and call `services.AddElarionPostgreSqlActorSnapshots<AppDbContext>()`; register `TState` in the
-  module's `JsonSerializerContext`. Manual load/flush via `IActorLifecycle.OnActivateAsync/OnDeactivateAsync`
+  `Elarion.Actors.PostgreSql` (the host's `builder.AddElarion(…)` registers the store when it names PostgreSQL) and
+  register `AddElarionMigrations()` (written on the SQL session, its table in the migration stream `Elarion.Actors`, with or
+  without EF Core); `TState`'s JSON metadata is generated with the module's, like every contract type. Manual load/flush via `IActorLifecycle.OnActivateAsync/OnDeactivateAsync`
   remains the escape hatch for storage the seam doesn't fit.
 - The generated facade is `I{ClassName-minus-Actor}`; methods must return
   `Task`/`Task<T>`/`ValueTask`/`ValueTask<T>`/`IAsyncEnumerable<T>` (ELACT002 otherwise). Actors are
@@ -225,16 +289,16 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
 - **Single-node by design**: in-memory activations on N nodes are N independent states (with
   `IActorState` they share one ETag-guarded snapshot row — safe, but optimistic). For one
   authoritative activation app-wide, mark it `[Actor(Placement = ActorPlacementMode.SingleHome)]` and register the home
-  lease (`AddElarionPostgreSqlActorHome<AppDbContext>()` + `[GenerateElarionRoleLeases]` on the
-  context — the home is the `"actors"` role of the generic `IRoleLease` leader-election primitive in
-  `Elarion.Coordination.PostgreSql`): one instance is elected home, calls elsewhere fail with
+  lease (`AddElarionPostgreSqlActorHome()` after `AddElarionMigrations()` — the home is the `"actors"` role of the
+  generic `IRoleLease` leader-election primitive in `Elarion.Coordination.PostgreSql`, written on the SQL session
+  with its table in the migration stream `Elarion.Coordination`, with or without EF Core): one instance is elected home, calls elsewhere fail with
   `ActorNotHomedException` (for HTTP endpoints, bridge with the role-holder proxy —
   `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
   on every instance; installs nothing without a lease, and the prefix list is the future ingress rule), and
   event delivery follows the lease automatically: each generated actor-consumer outbox target group records
-  the `"actors"` target role, so only the holder claims it (plain `AddElarionOutbox<T>()`, no gate to wire).
+  the `"actors"` target role, so only the holder claims it (the plain outbox the host gets with its database, no gate to wire).
   Keyed actors that need spread instead use `Placement = ActorPlacementMode.VirtualShards` +
-  `AddElarionPostgreSqlActorSharding<AppDbContext>()` (fixed `actors:partition-N` role leases, ADR-0061).
+  `AddElarionPostgreSqlActorSharding()` (fixed `actors:partition-N` role leases, ADR-0061).
   Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
   For true placement/forwarding move to Orleans/Akka.NET/Proto.Actor instead of bending this.
   Stateless parallelism never belongs in actors — that's handlers + `Task.WhenAll`.
@@ -304,8 +368,8 @@ it if the codec defers work. Hot value-type requests use the explicit-generic `I
 (the marker overload boxes a struct request).
 
 Don't hand-roll device provisioning — `Elarion.Devices` owns the identity chain (ADR-0054):
-`AddElarionDeviceIdentityEntityFrameworkCore<TDbContext>()` + `[GenerateElarionDeviceIdentity]` on the
-context gives you `IDevicePairingService` (issue a single-use CSPRNG pairing code — device id
+`AddElarionPostgreSqlDeviceIdentity()` (`Elarion.Devices.PostgreSql`, on the SQL session; its tables come from its own
+migration stream) gives you `IDevicePairingService` (issue a single-use CSPRNG pairing code — device id
 pre-assigned at issue; redeem atomically mints the per-device key; codes stored hashed) and
 `HmacChallengeVerifier` for the in-socket handshake: `CreateNonce()` → send → device answers
 `HMAC-SHA256(key, nonce)` → `VerifyAsync(deviceId, nonce, mac)` returns the device `ClaimsPrincipal`
@@ -314,14 +378,14 @@ app-owned and must be rate-limited; sweep expired codes with a `[ScheduledJob]` 
 `IPairingCodeStore.DeleteExpiredAsync`.
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
-`AddElarionAppPasswordsEntityFrameworkCore<TDbContext>(section)` + `[GenerateElarionAppPasswords]` on the context, your own
+`AddElarionPostgreSqlAppPasswords(section)` (`Elarion.AppPasswords.PostgreSql`, on the SQL session; its table comes from its own migration stream), your own
 own-account handlers calling `IAppPasswords.CreateAsync(user.UserId, name, AppPasswordScope.Dav, ct)` (secret returned
 once), `ListAsync` and `RevokeAsync`, and `AddAuthentication().AddElarionAppPasswordAuthentication()` with
 `AddElarionIdentityAppPasswordPrincipals<TUser>()` or `o.Events.OnCreatePrincipal`. Name the scheme only on the DAV
 routes, never as the default. An app with its own credential table keeps it behind `o.Events.OnVerifyCredential`.
 
 Don't hand-roll a CalDAV server, a change log or an ICS feed endpoint — `Elarion.CalDav` publishes calendars
-(ADR-0111): `AddElarionWebDavEntityFrameworkCore<TDbContext>(section)` + `[GenerateElarionDavStore]`,
+(ADR-0111): `AddElarionPostgreSqlWebDav(section)` (the store on the SQL session; its tables come from its own migration stream),
 `AddElarionCalDav(section)`, `app.MapElarionDav()`. Who sees which calendar is a query handler of an
 `ICalDavSource<TSelf>` request (static `SourceName`; `[RequirePermission]`/resource rules apply), registered with
 `AddElarionCalDavSource<TQuery>()` in the module's `ConfigureServices`; the handler that changes the data calls
@@ -341,9 +405,9 @@ book per viewer: register a live source, `AddElarionCardDavLiveSource<TQuery, TB
 `WhereAuthorized` (CTag only, no sync token); an application with only live books registers no DAV store. Keep URLs of a replaced server with `PublishedAddressBookInfo.Segment` / `PublishedCalendarInfo.Segment`.
 
 Don't hand-roll Web Push either — `Elarion.WebPush` owns notifying users whose app is **closed** (ADR-0076):
-`AddElarionWebPushEntityFrameworkCore<TDbContext>(o => o.Subject = "mailto:…")` + `[GenerateElarionWebPush]`
-on the context, three `[Handler]`s delegating to `WebPushSubscriptionService` (subscribe, unsubscribe, public key — so your
-pipeline applies) that `app.MapElarionWebPush()` binds over HTTP (or call them from JSON-RPC), plus `AddElarionSettingsDataProtection()`
+`AddElarionSqlWebPush(o => o.Subject = "mailto:…")` (`Elarion.WebPush.Sql`, on the SQL session; its tables come
+from its migration stream, so nothing goes on the context), three `[Handler]`s delegating to `WebPushSubscriptionService` (subscribe, unsubscribe, public key — so your
+pipeline applies) that `app.MapElarionWebPush()` binds over HTTP (or call them as operations), plus `AddElarionSettingsDataProtection()`
 (the VAPID private key is protected at rest),
 then `IWebPushSender.SendToUsersAsync(userIds, new WebPushMessage { Title, Body, Url, Tag }, ct)` from the
 consumer/job that owns the trigger — dead subscriptions are cleaned up for you. Browser side:
@@ -358,40 +422,57 @@ personal data, `network-first` for an SPA shell), `registerServiceWorker('/sw.js
 load, and `createUpdateWatcher({ currentVersion })` wired to the router's resolved navigations — it reloads into a new
 deploy only on a path change with no dialog open or field focused, never on a foreground return. Behind an
 authenticating proxy (Cloudflare Access, IAP, oauth2-proxy) pass `createSessionRenewal()`'s `fetch` to the generated
-JSON-RPC client and its `eventSource` to the generated events client: an expired proxy session then renews with one
+operation client and its `eventSource` to the generated events client: an expired proxy session then renews with one
 reload instead of failing as a CORS error — don't hand-roll an `X-Requested-With`/reload-on-401 wrapper.
 
 ## Rules that don't change
 
-- **Errors are values.** Return `Result<T>`; fail with `AppError.Validation / NotFound / Conflict /
-  Forbidden / Unauthorized / BusinessRule / Internal`. Implicit conversions accept both the response
-  and the error. Exceptions are for bugs; every transport translates `AppError` itself. Declare the codes a
-  handler returns with `[ProducesError]` so the schema and TS client type them (Development logs undeclared ones):
-  shared kind-default codes go once on the assembly or `[AppModule]` class, and a failure a decorator adds goes on
-  the decorator.
+- **Errors are values, and a handler's own errors are in its type** (ADR-0170). Return `Result<T>`, or
+  `Result<T, TError1, …>` (up to six) when the handler has errors of its own: each is a small type marked
+  `[DeclaredError("clients.not_found", ErrorKind.NotFound)]`, and the handler returns it directly
+  (`return new ClientNotFound(query.Id);`). The schema and the TS client take the cases as the operation's errors with
+  the case as typed `data`; a caller in process switches over the result exhaustively. `AppError.Validation /
+  NotFound / Conflict / Forbidden / Unauthorized / BusinessRule / Internal` stays the open case, for what the handler
+  does not own. Exceptions are for bugs; every transport translates `AppError` itself. `[ProducesError]` declares
+  only what a case cannot: an error the handler forwards by code from a service (`paging.sort_key_unknown`,
+  `settings.pinned`), on the handler, and a failure a decorator adds, on the decorator. Never on a module or the
+  assembly (`ELRPC022`). A decision is `[RequiresDecision]`, not a case.
 - **Validation is two-tier.** Standard `System.ComponentModel.DataAnnotations` on the request DTO
-  (enforced at runtime *and* exported to OpenAPI/JSON-RPC/Zod schemas). Cross-field, async, or DB
+  (enforced at runtime *and* exported to OpenAPI, the operation schema and Zod). Cross-field, async, or DB
   checks belong in the handler, inside its transaction. No FluentValidation, no pre-handler async
   validator — on .NET 11 that includes `AsyncValidationAttribute` and `IAsyncValidatableObject`: they run in
   Elarion's validation decorator, before the transaction, so a uniqueness or existence check there is a race
   (`ELVAL003`).
-- **C# 15 (net11 projects only).** Unions (`union Pet(Cat, Dog)`), `closed` classes, `[with(...), ..]`
+- **C# 15.** Unions (`union Pet(Cat, Dog)`), `closed` classes, `[with(...), ..]`
   collection arguments, extension indexers, and labeled `break`/`continue` are newer than most training data;
-  they exist only when the project targets `net11.0` (C# 14 on `net10.0`). Use `closed` records and unions for
+  an application on Elarion targets `net11.0`, so they are available. Use `closed` records and unions for
   domain logic and actor state — prefer a `null` arm over `_` when switching on a union, since a `default` union
-  holds `null`. Do not use a union as a handler's return type instead of `Result<T>`. Union-typed DTO properties are
+  holds `null`. A handler's result with declared errors is the framework's union `Result<T, TError…>`, not a union
+  of your own (see *Errors are values*). Union-typed DTO properties are
   supported (schema `anyOf`, TypeScript/Zod unions, validation of the active case), but a union with two or more
   object cases needs `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]` and a distinguishing
   property per case, or System.Text.Json cannot deserialize it; no `ElarionFile` inside a union.
-- **Authorization sits on the handler.** `[RequirePermission("resource", "verb")]`,
-  `[RequireRole]`, `[RequirePolicy]`, `[FeatureGate]` — class-level, enforced identically on every
-  transport. When the permission depends on a request member (one handler serving several record kinds), use
+- **Authorization is on by default and sits on the handler** (ADR-0141). A handler that declares nothing requires a
+  signed-in caller holding the permission named like its operation (`[Handler("invoices.create")]` requires
+  `invoices.create`; a bare `[Handler]` its inferred name), and a permission nobody was granted refuses every caller.
+  The host says who holds permissions in one line (`UseAuthorization(grants => grants.GrantAll("admin"))`,
+  `GrantAllToAuthenticated()`, …). Annotate only what differs: `[AllowAnonymous]` opens a handler,
+  `[RequireAuthenticated]` is any signed-in caller, and `[RequirePermission("resource", "verb")]`, `[RequireRole]`,
+  `[RequirePolicy]`, `[FeatureGate]` replace the default — class-level, enforced identically on every
+  transport. There is no `[ElarionAuthorizationDefaults]`. When the permission depends on a request member (one handler serving several record kinds), use
   `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [...])]` with `[PermissionResource("…")]` on each enum
   member — never an unguarded handler that checks inside. A `[FeatureGate]` name must be a declared flag: `[FeatureFlag]` on an `IFeatureFlagResolver`
   class (code-defined) or `[BackendFeatureFlag]` (owned by the host's backend), with `ExposeToClient` for the
   session snapshot — there is no `[ClientFeatures]`. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
   `ConfigureEndpointGroup`), never the business gate. A cross-cutting rule that keys off a handler marker is an
   `IGlobalAuthorizationRule` reading `context.GetHandlerAttribute<T>()`, not an app decorator.
+- **The pipeline is fixed; decorators pick a slot.** The framework's stages (authorization, validation,
+  idempotency, the transaction stage, …) need no declaration — there is no `[DecoratorList]`, no pipeline attribute and
+  no `[assembly: DefaultPipeline]`, and you never list `TransactionDecorator`. An application decorator is an open
+  generic `IHandler<,>` marked `[HandlerDecorator(PipelineSlot.Outer | Admitted | Inner)]`: it wraps every handler of its
+  module (or of its assembly, outside a module), narrowed by generic constraints and `AppliesTo(HandlerMetadata)`.
+  `HostWide = true`, only in the host assembly and without generic constraints, wraps the handlers of referenced
+  assemblies too. A decorator of a referenced library is not picked up; compose it inside one of yours.
 - **Row visibility is declared once.** `[ResourceFilter<T>]` (with `BypassPermission` for admins — it lifts owner and
   sharing rules, never the tenant scope) filters lists;
   data that belongs to a record (notes, files) uses `WhereAuthorizedVia(...)` on its owner's filter; extra rules are
@@ -409,30 +490,167 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `code: "internal"` with a support `reference`; word it with `ConfigureElarionUnexpectedErrors`, never with an
   exception decorator or `IExceptionHandler`. "Not blank" is `[Required]` on the string (exported as a not-blank
   pattern), not a custom attribute.
-- **Inject the concrete `DbContext`.** No repository layer, no `IAppDbContext`. Entities pair an
-  `IEntityTypeConfiguration<T>` marked `[EntityConfiguration]` with `[GenerateDbSets]` on the
-  DbContext. Commands already run in a framework transaction — don't open your own. When a rule needs a lock,
+- **Inject the session or the concrete `DbContext`, nothing in between.** The SQL tier (`ISqlSession`, `[SqlRecord]`)
+  is where new code goes and is the only tier for NativeAOT; EF Core stays for an application built on it. No
+  repository layer, no `IAppDbContext`. On EF, entities pair an `IEntityTypeConfiguration<T>` marked
+  `[EntityConfiguration]` with `[GenerateDbSets]` on the DbContext. Commands already run in a framework transaction —
+  don't open your own. When a rule needs a lock,
   use `db.LockRowAsync<TEntity>(id, RowLockMode…)` or `db.AdvisoryLockAsync(scope, key)` inside that transaction,
-  never hand-written `FOR UPDATE`/`pg_advisory_xact_lock` SQL (one key scheme, `elarion.` scopes reserved).
-- **References between records stay in the database.** Modules share one schema, so data owned by one module (notes,
-  files) keeps a real foreign key to another module's record and is removed by `ON DELETE CASCADE`. For data attached to
+  never hand-written `FOR UPDATE`/`pg_advisory_xact_lock` SQL (one key scheme, `elarion.` scopes reserved). Always
+  write the mode (`NoKeyUpdate` before changing the row, `Update` before deleting it); the locks work on PostgreSQL
+  and SQLite. A command that reads to keep a rule (the next number from a count, no overlap) or checks before it
+  inserts declares what excludes it instead of locking by hand: `[Exclusive("settlement", nameof(Command.SettlementId))]`
+  on the handler (several members are several keys; no member is one constant key). Commands with the same scope and
+  key run one after another, the lock is taken before the handler runs, and a wait past the lock timeout answers
+  `concurrency.locked`. Never `[Exclusive]` or a lock in a query or a `[NoTransaction]` handler (`ELTX004`, `ELTX009`).
+  Don't catch `DbUpdateConcurrencyException`, a serialization failure, a deadlock or a lock timeout, and write no
+  translator for them: the framework answers a command that lost to a concurrent one with a `Conflict` coded
+  `concurrency.conflict` (reload first), `concurrency.contended` or `concurrency.locked` (send again), already in
+  the command's declared errors. A serialization failure or deadlock first runs the whole command again (three runs
+  by default), so never call another system (HTTP, mail) inside the transaction — use after-commit work or an
+  integration event, or declare `[Transaction(Retries = 0)]`. Isolation level, lock timeout (five seconds by default)
+  and runs are declared with `[Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]` on the
+  outermost command; `[TransactionIsolation]` no longer exists.
+- **One unit of work per request: the SQL session.** Name the database once in the composition entry
+  (`UsePostgreSql`, `UseSqlite`), and each context on it with
+  `UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))`, never with
+  `AddDbContext` or a pool. A handler may inject the context, `ISqlSession` or both: everything commits together.
+  When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
+  with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`;
+  Identity's tables come from `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
+- **The framework's stores are written on the SQL session and are not in your model.** The outbox, idempotency and
+  the inbox, the audit trail and the actor snapshots (registered by the composition entry when their package is
+  referenced), the scheduling claims (`AddElarionPostgreSqlSchedulerClaims()`), the resource grants
+  (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
+  WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
+  `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and device identity name
+  no context, work with or without EF Core, and bring their tables as migration streams of their own (ADR-0145):
+  register `AddElarionMigrations()` before them, and map nothing of theirs on the context. Settings and Web Push run on
+  PostgreSQL or SQLite, the others on PostgreSQL. `[Audited]` entities add their changes to the audit record with
+  `AddElarionAuditChangeCapture<AppDbContext>()`.
+- **On the SQL tier (`Elarion.Sql`), load and save a row by its key, not by hand-written SQL.** Mark the key
+  `[SqlKey]` and give a row that is loaded, changed and saved whole a `[SqlVersion]`; then
+  `db.FindAsync(Order.ByKey(id), ct)`, `db.UpdateAsync(order with { … }, ct)` (a `Result<T>` — return a
+  `concurrency.conflict` or not-found as it is) and `db.UpdateAsync(Order.ByKey(id), Order.Set.Status(s))` replace
+  the statements. Carry the version a screen showed in the command and pass it to `FindAsync(key, version, ct)`. A
+  record without a version has `OverwriteAsync`/`UpsertAsync`, not `UpdateAsync(row)`. Other predicates, joins and
+  set-based updates stay interpolated SQL. To hold a row while changing it, find it with a mode,
+  `db.FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate, ct)`; for a key no row holds, `db.AdvisoryLockAsync(scope,
+  key, ct)` — never `FOR UPDATE` written into a statement.
+- **On the SQL tier, answer a unique violation as a declared error, never by catching the exception.** Map the
+  constraint or unique index on the record, `[SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]`, where
+  `ClientEmailTaken` is a `[DeclaredError]` whose members are named like the record's properties; then
+  `db.InsertAsync(row, ct)` (and `UpsertAsync`, `UpdateAsync(row)`, `OverwriteAsync(row)`) answers
+  `Result<Client, ClientEmailTaken>` and the handler returns it. On SQLite declare the index with
+  `CREATE UNIQUE INDEX name`. To insert a row unless its key exists, `db.InsertOrGetAsync(row, ct)` answers the row as
+  stored and whether it was inserted.
+- **On the SQL tier, write many rows with `db.CopyInAsync(rows, ct)`, not a loop of inserts.** It is one binary
+  `COPY` on PostgreSQL inside the unit of work (the batched insert on SQLite), written by the generator under
+  `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; keep the schema snapshot current so each value goes out
+  with its column's type. A violation fails the whole copy, so copy rows that cannot conflict.
+- **On the SQL tier, write a selection with one call, never a loop of key statements.** `db.DeleteManyAsync(keys, ct)`,
+  `db.UpdateManyAsync(keys, Order.Set.Status(…))`, `db.OverwriteManyAsync(rows, ct)`, and for a versioned record
+  `db.UpdateManyAsync(rows, ct)`, which writes all rows at their versions or none and answers `concurrency.conflict`
+  with `StaleRowsData` (the positions of the changed and missing rows) for the handler to return.
+- **On the SQL tier, load related rows by keys, never one query per parent.** Several rows by key:
+  `db.FindManyAsync(Order.ByKeys(ids), ct)`, and with a `RowLockMode` to lock a set (in key order, so never lock
+  rows one by one in request order). For children, put `[SqlForeignKey(typeof(Order))]` on the child's column of the
+  parent key (same type as the parent's key; a strongly typed id stays that id), then
+  `var lines = await db.FindChildrenAsync(OrderLine.ForeignKeys.Order, orders, ct)` and read `lines.Of(order)`. A
+  hand-written child query (another filter or order) groups with `OrderLine.ForeignKeys.Order.Group(rows)`. Do not
+  add navigation properties or a `ToLookup` of your own.
+- **On the SQL tier, delete softly by moving the row to an archive table, never with a flag.** Put
+  `[SqlArchive]` (optionally `RetentionDays = n`) on the keyed record, create `orders_archive` in the same script as
+  `orders` (on PostgreSQL `CREATE TABLE orders_archive (LIKE orders, archived_at timestamptz NOT NULL, archived_by
+  text NULL)`) and run `db snapshot`. A handler calls `db.ArchiveAsync(Order.ByKey(id), SqlArchiveStamp.Of(time,
+  currentUser), ct)` (or `ArchiveAsync(order, stamp)` to compare the version) and `db.RestoreAsync(Order.ByKey(id))`;
+  it archives the children first, itself, with `db.ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp, ct)`.
+  Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A scheduled job
+  calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
+- **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
+  query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
+  on insert, and let the generated statements scope, stamp and refuse; a statement without a tenant throws, so work
+  across tenants enters `tenant.SystemScope()` or each `tenant.Scope(id)`. List the tenant's rows with
+  `db.FindManyAsync(Project.TenantRows, orderBy, ct)`, page `Project.TenantRows.Select(db)`, and replace them with
+  `DeleteManyAsync(Project.TenantRows, ct)` plus `InsertManyAsync(rows, ct)` in the unit of work (refused in the system
+  scope). Any other hand-written statement over the table binds
+  `tenant_id = {db.TenantId<Guid>()}` (`ELSQL068` warns otherwise); a unique constraint of a scoped table includes the
+  tenant column (`ELSQL067`). On PostgreSQL add `.EnforceTenantRows()` after `UsePostgreSql(…)` for row-level security,
+  and connect with a login that is no superuser. A store per tenant (`UsePostgreSqlTenantStores`) needs none of this.
+- **On the SQL tier, page a list with the session, never with `ORDER BY`/`LIMIT`/`OFFSET` written by hand.** The
+  request implements `IOffsetPageRequest` or `IKeysetPageRequest`; declare one `private static readonly
+  SqlSortMap<Order>` built from the generated columns (`SqlSortMap<Order>.CreateBuilder("createdAt",
+  Order.SortBy.CreatedAt, SortDirection.Descending).ThenBy(Order.SortBy.Id, SortDirection.Descending)…Build()`, ending
+  every key's tiebreakers with the key), and return `await db.QueryOffsetPageAsync<Order>($"{Order.Select} WHERE …",
+  query, Sort, maxSize: 100, ct)` or `QueryKeysetPageAsync` with the same statement. Put `[ProducesError(
+  PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]` on the class and `if (Sort.Validate(query.Sort) is { } bad)
+  return bad;` first; answer a `MalformedCursorException` of a keyset page as a validation error. A nullable column has
+  no `SortBy` member: select `coalesce(…)` into a record of its own. A generic page response needs a line in the
+  module's JSON context (`ELRPC016`). Write the statement in the call as an interpolated string, so that it is
+  described in the snapshot and checked at build time; a hand-written order over a nullable column outside a page
+  passes `SqlNullOrder.First` or `Last` to `SqlOrderBy`, so both databases agree where NULLs go.
+- **The migration script is the schema's truth; the snapshot follows it.** The host calls
+  `if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;` before `Build()`. A schema
+  change is `dotnet run -- migration add <Name>`, the SQL, then `dotnet run -- db snapshot`, and the script and
+  `elarion-sql-schema.json` are committed together; only then does a record use the new column. Never edit the
+  snapshot by hand or write it from your own database. A `[SqlRecord]` that only mirrors a table is
+  `[SqlRecord("t", FromSchema = true)] public sealed partial record T;`; declare a property only to change its type
+  (an enum, a converter, `[SqlJson]` for `jsonb`) or its name. A projection of a joined read is a row record from a
+  statement: `[SqlRecord(FromStatement = nameof(Query))] public sealed partial record Row { public static SqlStatement
+  Query(Id id) => new($"SELECT … LEFT JOIN … WHERE x = {id}"); }`, read with `QueryAsync<Row>(Row.Query(id), ct)`;
+  build, run `db snapshot`, and only then use its generated properties (`ELSQL064` until then). An `ELSQL021`–`ELSQL026` error is drift: fix the
+  record or write a script, never suppress it. `ELSQL027` means the snapshot is stale: run `db snapshot`. CI runs
+  `db status` against the migrated database.
+- **Test what concurrent commands get.** Reference `Elarion.Testing` in the test project and, against a real
+  database, `await ConcurrentCalls.SendAsync(host.Services, command, count: 8)`; assert that one result succeeds and
+  the others are `concurrency.conflict`. A test that sends one request at a time proves nothing about races.
+- **Test against the application's database, through the fixture.** Reference `Elarion.Testing.Sql` (and
+  `Elarion.Testing.PostgreSql` for PostgreSQL) in the test project, subclass `ElarionTestFixture` once per
+  application, start the real host in `StartHostAsync` with `database.ConnectionString` (or `database.Redirect(services)`
+  for a host built by hand), and share it as a class fixture. Run handlers in `await host.BeginScopeAsync(user)`, which
+  rolls back; a test that sends HTTP requests or waits for a background service calls `await host.ResetAsync()` first.
+  Skip on `host.UnavailableReason`. Never write a container fixture, an in-memory database or a hand-rolled cleanup.
+- **Required data is a plan step, seed data is not.** Rows the application cannot run without (roles, a first admin,
+  reference data) are an `R__` script or an `IRequiredData` (`AddRequiredData<T>()`, bump `Revision` when the rows
+  change), written to run again. Demo data is an `ISeedData` (`AddSeedData<T>()`), loaded by `dotnet run -- db seed`.
+  Never seed in a start hook.
+- **References between records stay in the database.** Modules that share the application's schema (no `Schema` on
+  `[AppModule]`) keep a real foreign key from data owned by one module (notes, files) to another module's record,
+  removed by `ON DELETE CASCADE`; a module with a schema of its own is referenced by ID, read through its read surface
+  and announces deletions with an integration event. For data attached to
   several kinds of records, use an exclusive arc (one nullable FK per kind plus `CHECK (num_nonnulls(...) = 1)`) or a
   shared identity table, never an `(OwnerKind, OwnerId)` pair cleaned up in application code.
 - **In-process calls are typed.** Inject `IHandler<TReq, Result<TRes>>` (or `IHandlerSender`) so a
-  rename is a compile error; never dispatch by string name. A request declared with a self-typed marker
+  rename is a compile error; never dispatch by string name. For a handler with declared errors, inject its own result
+  type (`IHandler<TReq, Result<TRes, ClientNotFound>>`) to get the case back and switch over it exhaustively. A request declared with a self-typed marker
   (`Query : IQuery<Query, Response>`) gets fully inferred dispatch — `sender.SendAsync(new Query(id), ct)`
   with no generic arguments. Cross-module calls go through a
   `[ModuleContract]` — the analyzer (ELMOD002) flags reaching into another module's internals.
 - **Two event planes.** Same-transaction reaction → domain event (inline, a failure rolls the
   command back). After-commit side effect → integration event (outbox, retried, deduped). Pub/sub
   only — no request/reply over the bus.
-- **One canonical serializer.** JSON comes from source-generated contexts composed via
-  `ConfigureElarionJson`; never register a bare `JsonSerializerOptions` in DI. Reflection
-  serialization is off by default — a "type not supported" JSON error means a missing
-  `[JsonSerializable]` context entry, not a reason to enable reflection.
-- **Frontend calls the generated client.** `rpc-schema.json` (exported at build) →
-  `@swimmesberger/elarion-jsonrpc-client-generator` → typed client with Zod validation. Don't
-  hand-write fetch wrappers for RPC methods.
+- **One canonical serializer.** JSON comes from source-generated metadata: a module's is generated and its contexts are
+  found under its namespace, anything else is composed via `ConfigureElarionJson`; never register a bare `JsonSerializerOptions` in DI. Reflection
+  serialization is off by default — a "type not supported" JSON error means a type outside every module's contracts
+  that needs a `[JsonSerializable]` context entry, not a reason to enable reflection.
+- **Frontend calls the generated client.** `rpc-schema.json` (exported at build by `Elarion.AspNetCore.SchemaGeneration`
+  with `<ElarionGenerateSchema>true</ElarionGenerateSchema>`; in code `OperationSchemaExporter` from `Elarion.Schema`) →
+  `npx elarion-client-generator` (`@swimmesberger/elarion-client-generator`) → typed client with Zod validation. Don't
+  hand-write fetch wrappers for operations. The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
+  `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169).
+- **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`HandlerTransports.Rpc`) has its own
+  URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served
+  under `QUERY` as well as `POST`, never `GET`. The body is the request DTO with `Content-Type: application/json` (else
+  `415`); the answer is `200` with the response DTO, `204` without a value, or problem details with `code`, `data` and
+  `reference` and the status of the error kind (`operation.not_found` 404, `request.method_not_allowed` 405,
+  `request.unsupported_media_type` 415 when no handler ran). An `[Idempotent]` call's key is the `Idempotency-Key`
+  header. Send independent calls in parallel: the wire has no envelope, no batch and no numeric error code, so code
+  that posts to `/rpc` with a method name in the body, calls `$batch` or `MapElarionJsonRpc`, or reads `params._meta`
+  is written for an Elarion that no longer exists. `MapElarion()`
+  maps the operations at `/rpc`; to move them or add a rate limit, call `app.MapElarionOperations("/api")` (it returns
+  the route group) before `MapElarion()`. The generated client's `RpcError` has `status`, `kind`, `code`, `data`,
+  `reference` and `isNotFound`/`isConflict`/`isValidation`/… getters — branch on `code` or a getter, never on a
+  number. JSON-RPC remains only in `Elarion.JsonRpc`, as MCP's format and `JsonRpcDispatcher` for a custom transport.
 
 ## Research the current API — don't guess
 
@@ -460,9 +678,11 @@ High-value pages (paths under `/docs/`, same layout in the repo's `docs/`):
 | Host wiring, first feature | `getting-started/quickstart`, `getting-started/project-structure` |
 | Handlers, pipeline, services | `concepts/handlers`, `concepts/decorator-pipelines`, `concepts/services` |
 | Modules, hooks, gating | `concepts/modules`, `capabilities/hosting` |
-| REST / JSON-RPC / MCP / OpenAPI | `capabilities/transports/` |
+| REST / operations / MCP / OpenAPI | `capabilities/transports/` (the operation wire: `capabilities/transports/operations`) |
 | Validation / authorization | `concepts/validation`, `concepts/authorization`, `concepts/resource-authorization` |
 | EF, transactions, pagination, rules in queries | `capabilities/entity-framework`, `concepts/persistence-and-transactions`, `capabilities/pagination`, `concepts/rules` |
+| SQL tier (AOT row mapping, rows by key, the drift check, records from the schema) | `capabilities/sql-mapping` |
+| Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |
 | Bulk insert (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |
 | Events, outbox, idempotency | `capabilities/events/`, `concepts/idempotency` |
@@ -486,7 +706,10 @@ High-value pages (paths under `/docs/`, same layout in the repo's `docs/`):
   that's an `[Actor]`;
 - FluentValidation just appeared in a `.csproj`;
 - a handler carries `[Authorize]` instead of `[RequirePermission]`;
-- a `try/catch` returns an error DTO instead of a failed `Result<T>`.
+- a `try/catch` returns an error DTO instead of a failed `Result<T>`;
+- a migration script is committed without `elarion-sql-schema.json`, or a migration file is named by hand;
+- a module's SQL names another module's private table, writes through its view, or copies its rows through events
+  into a table of its own, instead of reading its read surface.
 
 Each of these has a framework-intended counterpart described above — use it, and check the docs
 page from the table when the exact signature matters.

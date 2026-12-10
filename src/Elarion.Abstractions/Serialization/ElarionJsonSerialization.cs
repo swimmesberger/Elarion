@@ -37,9 +37,9 @@ internal sealed class ElarionJsonSerialization : IElarionJsonSerialization {
             $"No JSON metadata for '{type}': it is in none of the resolvers composed into Elarion's canonical " +
             "JsonSerializerOptions, and the reflection fallback is off. Add the type to a source-generated " +
             "JsonSerializerContext and contribute that context with ConfigureElarionJson(o => " +
-            "o.TypeInfoResolvers.Add(MyJsonContext.Default)) — a module's context is contributed automatically by " +
-            "its generated ConfigureDefaultServices, so a container composed without that module's registration " +
-            "(or without AddElarion) never sees it.");
+            "o.TypeInfoResolvers.Add(MyJsonContext.Default)) — a module's generated metadata and its contexts are " +
+            "contributed automatically by its generated ConfigureDefaultServices, so a container composed without " +
+            "that module's registration (or without AddElarion) never sees them.");
     }
 
     private static JsonSerializerOptions Build(IEnumerable<ElarionJsonConfigurator> configurators) {
@@ -62,9 +62,9 @@ internal sealed class ElarionJsonSerialization : IElarionJsonSerialization {
         // contributed; then transport envelopes (contributed first within the ordinary list), then
         // module/host contexts.
         //
-        // The same resolver instance may be contributed twice — a module contributes its own context through the
-        // generated ConfigureDefaultServices, and the host bootstrapper contributes every enabled module's context
-        // again through GetAllJsonTypeInfoResolvers. Appending it once keeps the chain (and its first-match order)
+        // The same resolver instance may be contributed twice — a module contributes its own contexts through the
+        // generated ConfigureDefaultServices, and a host or a test host may contribute one of them again (a shared
+        // context several modules list, a module composed twice). Appending it once keeps the chain (and its first-match order)
         // exactly what a single contribution would produce. Identity is by instance, which is why a contribution
         // should hand over a stable resolver — a generated context's .Default singleton is one.
         foreach (var resolver in config.OverrideTypeInfoResolvers) AddOnce(options, resolver);

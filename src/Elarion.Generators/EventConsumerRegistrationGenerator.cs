@@ -12,8 +12,6 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName =
-        "Elarion.Abstractions.GenerateEventConsumersAttribute";
 
     private const string ConsumeEventAttributeMetadataName =
         "Elarion.Abstractions.Messaging.ConsumeEventAttribute";
@@ -161,7 +159,7 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Consumers);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var combined = results.Combine(modules).Combine(trigger).WithTrackingName(TrackingNames.Combined);
 
@@ -754,8 +752,10 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         return string.Join(", ", consumer.Parameters.Select(parameter => parameter switch {
             ParameterKind.Message => $"({consumer.EventTypeFqn}){messageVariable}",
             ParameterKind.Context => "context",
+            // The typed view, not a cast: a bus that knows the event type only at runtime (the outbox) passes an
+            // untyped context, and building a typed one there would need reflection.
             ParameterKind.ContextGeneric =>
-                $"(global::Elarion.Abstractions.Messaging.IEventContext<{consumer.EventTypeFqn}>)context",
+                $"global::Elarion.Abstractions.Messaging.EventContextExtensions.AsTyped<{consumer.EventTypeFqn}>(context)",
             _ => "ct"
         }));
     }

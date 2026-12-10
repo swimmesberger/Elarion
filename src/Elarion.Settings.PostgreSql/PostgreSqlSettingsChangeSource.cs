@@ -14,9 +14,9 @@ namespace Elarion.Settings.PostgreSql;
 /// </summary>
 /// <remarks>
 /// <see cref="Publish"/> sends <c>pg_notify</c> on a dedicated pooled connection and is <b>best-effort</b>: a
-/// database failure is logged, never thrown, because the write it announces has already succeeded. The EF Core
-/// settings store does not go through <see cref="Publish"/> at all — it notifies through
-/// <c>PostgreSqlTransactionalSettingsChangeNotifier</c> on its own connection, so a transactional write is
+/// database failure is logged, never thrown, because the write it announces has already succeeded. The settings
+/// store on the SQL session does not go through <see cref="Publish"/> at all — it notifies through
+/// <c>PostgreSqlTransactionalSettingsChangeNotifier</c> on the write's own session, so a transactional write is
 /// delivered only on commit.
 /// </remarks>
 public sealed class PostgreSqlSettingsChangeSource : ISettingsChangeSource, ISettingsChangePublisher, IDisposable,

@@ -1,12 +1,14 @@
 using Elarion.Abstractions;
+using Elarion.AspNetCore;
 using Elarion.Session;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Elarion.AspNetCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
 /// Maps the framework-shipped client-capability bootstrap onto a REST endpoint. Like every framework-owned

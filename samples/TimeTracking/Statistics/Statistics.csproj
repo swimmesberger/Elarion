@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>TimeTracking sample — the Statistics module, a packaged composing module: it reads the read surfaces of TimeTracking (a required source) and Payroll (an optional source) in SQL, and references neither module's implementation.</Description>
+  </PropertyGroup>
+
+  <!-- Statistics references TimeTracking's contract, where TimeTracking publishes its read surface, and nothing of
+       Payroll: the optional source is only SQL text, so the module builds and runs in an application without Payroll.
+       It injects no type of the contract; its dependency on TimeTracking is derived from the SQL it reads (ADR-0171). -->
+  <ItemGroup>
+    <ProjectReference Include="..\TimeTracking.Contract\TimeTracking.Contract.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <!-- The module's migration scripts, embedded under its namespace (Statistics.Migrations.*): the statistics schema's
+       own stream, which runs after TimeTracking's because the module reads TimeTracking's surface. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations/**/*.sql"/>
+  </ItemGroup>
+
+  <!-- A packaged module that reads another module's read surface points at the snapshot of the application that
+       composes both (ADR-0171): the build then checks every statement over time_tracking.booked_hours against the view
+       as TimeTracking's migrations leave it, and fails when TimeTracking changes the surface (ELSQL043); without a
+       snapshot it could check nothing (ELSQL045). Elarion.Sql's targets, which read the property, are imported by
+       samples/Directory.Build.targets. -->
+  <PropertyGroup>
+    <ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../TimeTracking.Api/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
+  </PropertyGroup>
+
+</Project>

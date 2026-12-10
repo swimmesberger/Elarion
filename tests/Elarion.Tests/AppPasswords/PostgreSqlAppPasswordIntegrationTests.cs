@@ -1,27 +1,34 @@
 using System.Net;
 using AwesomeAssertions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
-using Elarion.AppPasswords.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
+using Elarion.AppPasswords.PostgreSql;
+using Elarion.Sql.PostgreSql;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Elarion.Tests.AppPasswords;
 
-/// <summary>The EF app-password store on real PostgreSQL, and both adoption paths' data contract.</summary>
+/// <summary>
+/// The app-password store, written once against the SQL session (ADR-0145), on real PostgreSQL in both hosts it must
+/// work in unchanged, and the adoption path's data contract. The table comes from the store's migration stream.
+/// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlAppPasswordIntegrationTests(PostgreSqlAppPasswordFixture fixture)
     : IClassFixture<PostgreSqlAppPasswordFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    [Fact]
-    public async Task CreateListVerifyRevoke_RoundTrips() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var provider = CreateProvider();
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task CreateListVerifyRevoke_RoundTrips(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
         var userId = NewUserId();
-        var appPasswords = provider.CreateScope().ServiceProvider.GetRequiredService<IAppPasswords>();
+        await using var scope = host.CreateScope();
+        var appPasswords = scope.Get<IAppPasswords>();
 
         var dav = (await appPasswords.CreateAsync(userId, "iPhone", AppPasswordScope.Dav, Ct)).Value;
         var feed = (await appPasswords.CreateAsync(userId, "Outlook", AppPasswordScope.CalendarFeed("shifts", "u-1"), Ct)).Value;
@@ -45,51 +52,75 @@ public sealed class PostgreSqlAppPasswordIntegrationTests(PostgreSqlAppPasswordF
         (await appPasswords.ListAsync(userId, Ct)).Should().ContainSingle();
     }
 
-    [Fact]
-    public async Task TheTable_HasThePublishedNamesAndAUniqueHashIndex() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task ACreationInARolledBackUnitOfWork_IsKept(StoreHost kind) {
+        // The store works on a session of its own: issuing a credential is not part of the request's business
+        // transaction, as it was not with the EF Core store's scope of its own.
+        var host = await fixture.GetHostAsync(kind);
+        var userId = NewUserId();
+        await using (var scope = host.CreateScope()) {
+            await using var unitOfWork = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+            await scope.Get<IAppPasswords>().CreateAsync(userId, "iPhone", AppPasswordScope.Dav, Ct);
+            await unitOfWork.RollbackAsync(Ct);
+        }
 
-        var columns = await context.Database
-            .SqlQueryRaw<string>(
-                "SELECT column_name AS \"Value\" FROM information_schema.columns WHERE table_name = 'elarion_app_passwords' ORDER BY column_name")
-            .ToListAsync(Ct);
-        var uniqueIndexes = await context.Database
-            .SqlQueryRaw<string>(
-                "SELECT indexdef AS \"Value\" FROM pg_indexes WHERE tablename = 'elarion_app_passwords' AND indexdef LIKE 'CREATE UNIQUE INDEX%'")
-            .ToListAsync(Ct);
-
-        columns.Should().Equal("created_at", "hash", "id", "last_used_at", "name", "scope", "user_id");
-        uniqueIndexes.Should().Contain(definition => definition.Contains("(hash)"));
+        await using var verify = host.CreateScope();
+        (await verify.Get<IAppPasswords>().ListAsync(userId, Ct)).Should().ContainSingle();
     }
 
     [Fact]
-    public async Task ConcurrentCreations_NeverPassTheCap() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var nodeA = CreateProvider(options => options.MaxPerUser = 3);
-        await using var nodeB = CreateProvider(options => options.MaxPerUser = 3);
+    public async Task TheTable_HasThePublishedNamesAUniqueHashIndexAndIdentitySizedUserIds() {
+        var host = await fixture.GetHostAsync(StoreHost.Sql);
+
+        var columns = await host.ScalarAsync<string>(
+            "SELECT string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.columns "
+            + "WHERE table_name = 'elarion_app_passwords'");
+        var uniqueIndexes = await host.ScalarAsync<string>(
+            "SELECT string_agg(indexdef, ';') FROM pg_indexes "
+            + "WHERE tablename = 'elarion_app_passwords' AND indexdef LIKE 'CREATE UNIQUE INDEX%'");
+        var userIdLength = await host.ScalarAsync<int>(
+            "SELECT character_maximum_length FROM information_schema.columns "
+            + "WHERE table_name = 'elarion_app_passwords' AND column_name = 'user_id'");
+
+        columns.Should().Be("created_at,hash,id,last_used_at,name,scope,user_id");
+        uniqueIndexes.Should().Contain("(hash)");
+        // Bounded like ASP.NET Core Identity's keys, so an Identity user id always fits.
+        userIdLength.Should().Be(AppPasswordOptions.MaxUserIdLength).And.Be(256);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task ConcurrentCreations_NeverPassTheCap(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var nodeA = fixture.CreatePeer(host, CapAt(3));
+        await using var nodeB = fixture.CreatePeer(host, CapAt(3));
         var userId = NewUserId();
 
         var results = await Task.WhenAll(Enumerable.Range(0, 12).Select(async index => {
             var node = index % 2 == 0 ? nodeA : nodeB;
-            await using var scope = node.CreateAsyncScope();
-            return await scope.ServiceProvider.GetRequiredService<IAppPasswords>()
-                .CreateAsync(userId, $"device {index}", AppPasswordScope.Dav, Ct);
+            await using var scope = node.CreateScope();
+            return await scope.Get<IAppPasswords>().CreateAsync(userId, $"device {index}", AppPasswordScope.Dav, Ct);
         }));
 
         results.Count(result => result.IsSuccess).Should().Be(3);
         results.Where(result => !result.IsSuccess).Should()
             .OnlyContain(result => result.Error.Code == AppPasswordErrorCodes.LimitReached);
-        var appPasswords = nodeA.CreateScope().ServiceProvider.GetRequiredService<IAppPasswords>();
-        (await appPasswords.ListAsync(userId, Ct)).Should().HaveCount(3);
+        await using var verify = nodeA.CreateScope();
+        (await verify.Get<IAppPasswords>().ListAsync(userId, Ct)).Should().HaveCount(3);
     }
 
-    [Fact]
-    public async Task TheLastUse_IsWrittenAtMostOncePerInterval() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task TheLastUse_IsWrittenAtMostOncePerInterval(StoreHost kind) {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 27, 9, 0, 0, TimeSpan.Zero));
-        await using var provider = CreateProvider(time: time);
-        var appPasswords = provider.CreateScope().ServiceProvider.GetRequiredService<IAppPasswords>();
+        var shared = await fixture.GetHostAsync(kind);
+        await using var host = fixture.CreatePeer(shared, services => services.AddSingleton<TimeProvider>(time));
+        await using var scope = host.CreateScope();
+        var appPasswords = scope.Get<IAppPasswords>();
         var userId = NewUserId();
         var issued = (await appPasswords.CreateAsync(userId, "iPhone", AppPasswordScope.Dav, Ct)).Value;
 
@@ -104,7 +135,7 @@ public sealed class PostgreSqlAppPasswordIntegrationTests(PostgreSqlAppPasswordF
         (await appPasswords.ListAsync(userId, Ct))[0].LastUsedAt.Should().Be(time.GetUtcNow());
 
         // The store's own condition holds when a node with a stale read writes anyway.
-        var store = provider.GetRequiredService<IAppPasswordStore>();
+        var store = host.Services.GetRequiredService<IAppPasswordStore>();
         await store.TouchAsync(issued.Password.Id, time.GetUtcNow().AddMinutes(1), time.GetUtcNow().AddMinutes(-15), Ct);
         (await appPasswords.ListAsync(userId, Ct))[0].LastUsedAt.Should().Be(time.GetUtcNow());
     }
@@ -113,22 +144,19 @@ public sealed class PostgreSqlAppPasswordIntegrationTests(PostgreSqlAppPasswordF
     [InlineData("elap_")]
     [InlineData("legacy_")]
     public async Task Adoption_ARowCopiedWithItsHash_VerifiesThroughTheDefaultCredentialCheck(string secretPrefix) {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var shared = await fixture.GetHostAsync(StoreHost.Sql);
         var userId = NewUserId();
         var secret = secretPrefix + "Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5";
         var id = Guid.CreateVersion7();
-        await using (var context = fixture.CreateContext()) {
-            // The migration step of an adopting application: plain SQL, the old row's hash unchanged.
-            await context.Database.ExecuteSqlRawAsync(
-                "INSERT INTO elarion_app_passwords (id, user_id, name, scope, hash, created_at, last_used_at) "
-                + "VALUES ({0}, {1}, 'Thunderbird', 'dav', {2}, now() - interval '400 days', NULL)",
-                [id, userId, AppPasswordsTests.IndependentHash(secret)], Ct);
-        }
+        // The migration step of an adopting application: plain SQL, the old row's hash unchanged.
+        await shared.ScalarAsync<object>(
+            "INSERT INTO elarion_app_passwords (id, user_id, name, scope, hash, created_at, last_used_at) "
+            + "VALUES ($1, $2, 'Thunderbird', 'dav', $3, now() - interval '400 days', NULL) RETURNING 1",
+            id, userId, AppPasswordsTests.IndependentHash(secret));
 
         await using var host = await AppPasswordTestHost.StartAsync(services => {
-            services.AddDbContext<AppPasswordIntegrationDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
-            services.AddElarionAppPasswordsEntityFrameworkCore<AppPasswordIntegrationDbContext>(
-                configure: options => options.SecretPrefix = "new_");
+            services.AddElarionPostgreSql(shared.ConnectionString);
+            services.AddElarionPostgreSqlAppPasswords(configure: options => options.SecretPrefix = "new_");
         });
 
         var response = await host.GetAsync("/dav/whoami", "someone@example.com", secret);
@@ -139,15 +167,18 @@ public sealed class PostgreSqlAppPasswordIntegrationTests(PostgreSqlAppPasswordF
         issued.Secret.Should().StartWith("new_");
     }
 
+    private static Action<IServiceCollection> CapAt(int maxPerUser) {
+        return services => services.Configure<AppPasswordOptions>(options => options.MaxPerUser = maxPerUser);
+    }
+
     private static string NewUserId() {
         return Guid.CreateVersion7().ToString();
     }
+}
 
-    private ServiceProvider CreateProvider(Action<AppPasswordOptions>? configure = null, TimeProvider? time = null) {
-        var services = new ServiceCollection();
-        if (time is not null) services.AddSingleton(time);
-        services.AddDbContext<AppPasswordIntegrationDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
-        services.AddElarionAppPasswordsEntityFrameworkCore<AppPasswordIntegrationDbContext>(configure: configure);
-        return services.BuildServiceProvider();
+/// <summary>The app-password store on the shared store fixture: its table created by the store's migration stream.</summary>
+public sealed class PostgreSqlAppPasswordFixture : PostgreSqlStoreFixture {
+    protected override void AddStore(IServiceCollection services) {
+        services.AddElarionPostgreSqlAppPasswords();
     }
 }

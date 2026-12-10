@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Sql;
 
 namespace EdgeTelemetry.Api.Modules.Telemetry;
@@ -51,6 +50,38 @@ public sealed partial record MetricBucket {
     public required double MaxValue { get; init; }
 }
 
+/// <summary>
+/// A registered device — a row with a key and a version (ADR-0137). The generator adds <c>DeviceRow.ByKey(id)</c>
+/// and the key statements, so the handlers load, change and save a device without writing a statement, and a save
+/// from a stale read answers <c>409</c> with the code <c>concurrency.conflict</c> instead of overwriting.
+/// </summary>
+[SqlRecord("devices")]
+public sealed partial record DeviceRow {
+    [SqlKey] public required string DeviceId { get; init; }
+
+    public required string Name { get; init; }
+
+    /// <summary>Stored by its name in a <c>text</c> column; the generated mapper converts it both ways.</summary>
+    public DeviceKind Kind { get; init; }
+
+    [SqlVersion] public int Version { get; init; }
+}
+
+/// <summary>
+/// A device waiting to be provisioned: a record from the schema (ADR-0150). It declares nothing; the generator writes
+/// <c>DeviceId</c>, <c>Name</c> and <c>QueuedAt</c> from the <c>device_provisioning</c> table in the schema snapshot
+/// (<c>elarion-sql-schema.json</c>, written by <c>dotnet run -- db snapshot</c>), and its primary key is the key.
+/// </summary>
+[SqlRecord("device_provisioning", FromSchema = true)]
+public sealed partial record ProvisioningRow;
+
+/// <summary>What a device is: written to the database and to JSON by its name.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DeviceKind>))]
+public enum DeviceKind {
+    Sensor,
+    Gateway
+}
+
 /// <summary>One ingested sample; the server defaults the timestamp.</summary>
 public sealed record ReadingInput {
     public required string DeviceId { get; init; }
@@ -65,18 +96,3 @@ public sealed record ReadingInput {
 }
 
 public sealed record IngestResult(int Written);
-
-/// <summary>
-/// The module's source-generated JSON context — the bootstrapper collects it into the canonical
-/// options (ADR-0023), so minimal-API binding, the <c>Result&lt;T&gt;</c> error envelope, and the
-/// <c>[SqlJson]</c> column all read one configuration. Reflection stays off everywhere
-/// (<c>JsonSerializerIsReflectionEnabledByDefault=false</c>).
-/// </summary>
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
-[JsonSerializable(typeof(ReadingInput[]))]
-[JsonSerializable(typeof(ReadingRow))]
-[JsonSerializable(typeof(List<ReadingRow>))]
-[JsonSerializable(typeof(List<MetricBucket>))]
-[JsonSerializable(typeof(IngestResult))]
-[JsonSerializable(typeof(ImportReadingsSpreadsheet.Command), TypeInfoPropertyName = "ImportReadingsSpreadsheetCommand")]
-public sealed partial class TelemetryJsonContext : JsonSerializerContext;

@@ -22,7 +22,7 @@ using Xunit;
 namespace Elarion.Tests.AspNetCore;
 
 /// <summary>
-/// End-to-end test: boots a real Kestrel host with <c>MapElarionMcp()</c> (and deliberately no <c>MapJsonRpc()</c>),
+/// End-to-end test: boots a real Kestrel host with <c>MapElarionMcp()</c> (and deliberately no operation wire),
 /// then drives it with a real MCP client over Streamable HTTP — proving the MCP surface works on its own.
 /// </summary>
 public sealed class ElarionMcpEndToEndTests {
@@ -52,7 +52,7 @@ public sealed class ElarionMcpEndToEndTests {
 
             // A cross-site no-cors fetch with a text/plain body that is an MCP envelope: Accept is a CORS-safelisted
             // header, so the browser sends this without a preflight and with the site's cookies. The MCP transport
-            // refuses the non-JSON content type itself (like /rpc does), so MapElarionMcp needs no extra check.
+            // refuses the non-JSON content type itself (like the operation wire does), so MapElarionMcp needs no extra check.
             using var formPost = new HttpRequestMessage(HttpMethod.Post, "/mcp") {
                 Content = new StringContent(
                     """{"jsonrpc":"2.0","method":"tools/call","params":{"name":"echo","arguments":{"name":"x"}},"id":1,"x":"="}""",
@@ -72,7 +72,7 @@ public sealed class ElarionMcpEndToEndTests {
     }
 
     [Fact]
-    public async Task McpServer_ListsAndCallsTools_OverHttp_WithoutJsonRpcEndpoint() {
+    public async Task McpServer_ListsAndCallsTools_OverHttp_WithoutTheOperationWire() {
         var ct = TestContext.Current.CancellationToken;
         await using var app = await StartMcpOnlyHostAsync(ct);
 
@@ -122,12 +122,9 @@ public sealed class ElarionMcpEndToEndTests {
         // The plain test DTOs are not in a source-gen context, so opt the canonical serializer into reflection.
         builder.Services.ConfigureElarionJson(o => o.EnableReflectionFallback = true);
 
-        // Both transports must share ONE registration delegate — the bus is a single shared singleton.
-        static HandlerDispatcher RegisterHandlers(HandlerDispatcher dispatcher) {
-            return dispatcher.Map<EchoCommand, EchoResponse>("echo");
-        }
-
-        builder.Services.AddElarionJsonRpc(RegisterHandlers);
+        // Both transports adapt ONE dispatcher — the bus is a single shared singleton, which the composition entry
+        // builds once in an application; a hand-composed host registers it itself.
+        builder.Services.AddSingleton(new HandlerDispatcher().Map<EchoCommand, EchoResponse>("echo").Freeze());
         builder.Services.AddElarionMcp(
             new RpcMcpMetadataSource([
                 new RpcMcpMethodMetadata {
@@ -136,11 +133,10 @@ public sealed class ElarionMcpEndToEndTests {
                     Description = "Echoes a greeting."
                 }
             ]),
-            RegisterHandlers,
             o => o.ServerName = "Test");
 
         var app = builder.Build();
-        app.MapElarionMcp(); // /mcp only — MapJsonRpc() is intentionally NOT called
+        app.MapElarionMcp(); // /mcp only — MapElarionOperations() is intentionally NOT called
         await app.StartAsync(ct);
         return app;
     }

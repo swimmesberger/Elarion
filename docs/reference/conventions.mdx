@@ -55,13 +55,16 @@ These rules are load-bearing for the generators in `Elarion.Generators`.
 ### Framework API naming
 
 Framework registration and wiring methods follow a single prefix convention: **DI registration methods are
-named `AddElarionX`** (`AddElarionScheduler`, `AddElarionOutbox<TDbContext>`, `AddElarionResilience`,
+named `AddElarionX`** (`AddElarionScheduler`, `AddElarionOutbox`, `AddElarionResilience`,
 `AddElarionInMemoryEventBus<TContext>`, …), and **EF Core model-wiring methods are `UseElarionX` /
-`ApplyElarionX`** (`UseElarionOutbox`, `UseElarionSettings`, `UseElarionBlobStorage`, `UseElarionStagedUploads`,
-`ApplyElarionIdempotencyKeys`, `ApplyElarionResourceGrants`, `ApplyElarionIdentity`). The model-wiring methods
-share the same override shape — optional `tableName` (plus `contentTableName` for blobs; Identity takes a
-`tablePrefix` instead) and `schema` parameters and a `snakeCase` toggle (default `true`) — and each has a
-`[GenerateElarionX]` attribute counterpart for `[GenerateDbSets]` contexts.
+`ApplyElarionX`** (`ApplyElarionIdentity`, `ApplyElarionTenantScoping`). A model-wiring method that maps tables takes
+the same overrides — a `tablePrefix` (Identity) and `schema` parameter and a `snakeCase` toggle (default `true`) — and
+each has a `[GenerateElarionX]` attribute counterpart for `[GenerateDbSets]` contexts. The framework's stores (the
+outbox, idempotency, the scheduling claims, the audit trail, the role leases, the actor snapshots, app passwords, device
+identity, resource grants, settings, Web Push, WebDAV, the PostgreSQL blob and staged-upload stores) have neither: they
+are written once against the SQL session (ADR-0145), are not part of the application's model, and their tables come
+from migration streams of their own. The one exception is `ApplyElarionResourceGrants()`, a read mapping of the grants
+table for the `[ResourceFilter] Shared` rule, with no overrides and excluded from EF Core migrations.
 
 ### Module namespace containment (longest prefix)
 
@@ -104,7 +107,8 @@ A handler annotated with `[Handler]`/`[HttpEndpoint]` that does not implement `I
 verb is given, the verb is inferred from the request's CQRS marker (`ICommand` → POST, `IQuery` → GET);
 neither marker present without an explicit verb reports `ELHTTP004`. A `Result<ElarionFile>` response maps
 as a [file download](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads) over HTTP and
-as the canonical [base64 envelope](/docs/capabilities/transports/json-rpc#file-payloads) over JSON-RPC/MCP.
+as the canonical [base64 envelope](/docs/capabilities/transports/operations#file-payloads) on the operation wire and
+MCP.
 
 The `[Handler]` operation name is **optional**: `[Handler]` alone is valid. When omitted, the name is
 inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a
@@ -142,7 +146,7 @@ the compilation references `Elarion.Validation`) and the handler generator auto-
 
 ## Auto-wiring: `ConfigureDefaultServices`
 
-Under `[GenerateModuleBootstrapper]`, a module's discovered **handlers (including stream handlers), services,
+In a composed host (`builder.AddElarion(…)`), a module's discovered **handlers (including stream handlers), services,
 validation metadata, scheduled jobs, event consumers, and other generated module content** are registered automatically — you do **not** hand-write `Add{Module}…()` calls.
 
 - `ModuleDefaultServicesGenerator` emits, per `[AppModule]`, a sibling `static partial class
@@ -165,19 +169,14 @@ public static partial class ClientsModule {
     // Optional: only for extra, non-generated wiring.
     public static void ConfigureServices(IServiceCollection services, IConfiguration configuration) =>
         services.Configure<ClientOptions>(configuration.GetSection("Clients"));
-
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() => ClientsJsonContext.Default;
 }
 ```
 
-`GetJsonTypeInfoResolver()` must be **pure and return a stable instance** — the `.Default` singleton above, or a
-`static readonly` field built once. The framework invokes it up to twice per host startup (the module's own
-registration and the bootstrapper's aggregate both contribute it) and collapses duplicates by *reference*, so a
-body that mints a resolver per call — typically `JsonTypeInfoResolver.Combine(A.Default, B.Default)` — is
-contributed twice. Hoist such a combination into a `static readonly` field and return that.
+A module needs no JSON hook either: every `JsonSerializerContext` under the module's namespace (or in a module part)
+is the module's, and its generated registration contributes it
+([serialization](/docs/capabilities/serialization#a-modules-json-contexts)).
 
-The convention-based module hooks (`ConfigureServices`, `MapEndpoints`, `GetJsonTypeInfoResolver`,
-`ConfigureEndpointGroup`) and the core-vs-feature distinction are covered in
+The convention-based module hooks (`ConfigureServices`, `MapEndpoints`, `ConfigureEndpointGroup`) and the core-vs-feature distinction are covered in
 [Modules](/docs/concepts/modules); the registration mechanics in
 [Source generation](/docs/concepts/source-generation). The two endpoint hooks may also be declared for a
 module from outside its assembly with
@@ -200,7 +199,7 @@ The boundary that matters: **the application declares intent; the host wires pla
 The **application never references the host or infrastructure**. Application modules may depend only on
 abstractions — DI, configuration, `IEndpointRouteBuilder`, and `System.Text.Json` metadata. They must **not**
 depend on the API host, `WebApplicationBuilder`, concrete infrastructure classes, or deployment-specific
-packages. A module must never call `builder.Build()`, `app.UseAuthentication()`, `app.MapElarionJsonRpc()`, or
+packages. A module must never call `builder.Build()`, `app.UseAuthentication()`, `app.MapElarion()`, or
 configure concrete providers — those belong to the host.
 
 <Callout type="info">
@@ -208,14 +207,14 @@ configure concrete providers — those belong to the host.
   `[Resilient]`, and `[FeatureGate]`/`[FeatureVariant]` attributes live in `Elarion.Abstractions` (and request
   validation uses standard `DataAnnotations` attributes), so application
   modules declare *intent* with attributes alone. The runtime that backs them ships in separate provider packages —
-  `Elarion.Caching` (`AddElarionHandlerCaching()`), `Elarion.Resilience` (`AddElarionResilience()`), and
-  `Elarion.FeatureFlags.OpenFeature` / `Elarion.FeatureFlags.FeatureManagement`
-  (`AddElarionOpenFeature()` / `AddElarionFeatureManagement(configuration)`) — which the **host** references and
-  wires. The application project stays on Abstractions-only attributes (pay-for-what-you-use,
+  `Elarion.Caching`, `Elarion.Resilience`, and `Elarion.FeatureFlags.OpenFeature` /
+  `Elarion.FeatureFlags.FeatureManagement` (`AddElarionOpenFeature()` / `AddElarionFeatureManagement(configuration)`)
+  — which the **host** references; `builder.AddElarion(…)` registers caching and resilience because the package is
+  referenced, and a module that uses a capability whose package is missing refuses the host at start. The application project stays on Abstractions-only attributes (pay-for-what-you-use,
   [ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)).
   Request validation is the one deliberate exception: the **application** project references
-  `Elarion.Validation` so the per-module validation resolvers are generated (`ELVAL002` warns otherwise), and
-  the host calls `AddElarionValidation()`.
+  `Elarion.Validation` so the per-module validation resolvers are generated (`ELVAL002` fails the build otherwise),
+  and the host registers the validator without a call.
 </Callout>
 
 <Callout type="info">
@@ -229,7 +228,7 @@ configure concrete providers — those belong to the host.
 
 <Cards>
   <Card title="Modules" href="/docs/concepts/modules">
-    Module hooks, core vs. feature modules, and feature-flag gating.
+    Module hooks, membership across assemblies, derived dependencies, and switchable modules.
   </Card>
   <Card title="Source generation" href="/docs/concepts/source-generation">
     How the generators discover types and emit registration code.

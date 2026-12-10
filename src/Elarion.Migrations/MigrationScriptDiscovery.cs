@@ -37,7 +37,8 @@ internal static class MigrationScriptDiscovery {
     private static ScriptMigrationStep? TryRead(Assembly assembly, string resourceName,
         List<MigrationValidationError> errors) {
         var scriptName = ExtractFileName(resourceName);
-        if (!TryParseScriptName(scriptName, out var version, out var description, out var nameError)) {
+        if (!TryParseScriptName(scriptName, out var version, out var description, out var isBaseline,
+                out var nameError)) {
             errors.Add(new MigrationValidationError { StepName = resourceName, Message = nameError });
             return null;
         }
@@ -65,15 +66,68 @@ internal static class MigrationScriptDiscovery {
             return null;
         }
 
+        var sql = normalized;
+        if (isBaseline) {
+            if (noTransaction) {
+                errors.Add(new MigrationValidationError {
+                    StepName = resourceName,
+                    Message = $"Baseline script '{resourceName}' carries '-- elarion: no-transaction'. A baseline "
+                              + "script always runs in one transaction with its history row: a half-applied baseline "
+                              + "would leave a database that no later run can repair."
+                });
+                return null;
+            }
+
+            if (!TryRemoveDumpClientLines(normalized, out sql, out var clientLineError)) {
+                errors.Add(new MigrationValidationError
+                    { StepName = resourceName, Message = $"Baseline script '{resourceName}': {clientLineError}" });
+                return null;
+            }
+        }
+
         return new ScriptMigrationStep {
             ResourceName = resourceName,
+            SourceAssembly = assembly,
             ScriptName = scriptName,
             ParsedVersion = version,
             ScriptDescription = description,
-            Sql = normalized,
+            Sql = sql,
+            // Over the file as it is, so the recorded checksum is the checksum of the file in the repository.
             ContentChecksum = MigrationChecksum.Compute(normalized),
-            NoTransaction = noTransaction
+            NoTransaction = noTransaction,
+            IsBaseline = isBaseline
         };
+    }
+
+    /// <summary>
+    /// Removes the two client lines <c>pg_dump</c> writes into a plain-format dump, <c>\restrict &lt;key&gt;</c> and
+    /// <c>\unrestrict &lt;key&gt;</c>: they are <c>psql</c> meta-commands, which no server accepts, and the key is
+    /// random per dump. Any other line that starts with a backslash is a meta-command the runner cannot run, so it
+    /// fails validation instead of failing half-way through a run (spec 0012, FR-013).
+    /// </summary>
+    internal static bool TryRemoveDumpClientLines(string normalizedSql, out string sql, out string error) {
+        error = "";
+        var lines = normalizedSql.Split('\n');
+        var kept = new List<string>(lines.Length);
+        for (var i = 0; i < lines.Length; i++) {
+            var line = lines[i];
+            if (!line.StartsWith('\\')) {
+                kept.Add(line);
+                continue;
+            }
+
+            if (line.StartsWith("\\restrict ", StringComparison.Ordinal)
+                || line.StartsWith("\\unrestrict ", StringComparison.Ordinal))
+                continue;
+
+            sql = normalizedSql;
+            error = $"line {i + 1} is a client command ('{line.Split(' ')[0]}') that the migration runner cannot "
+                    + "run. Write the script with 'pg_dump --schema-only' in plain format, or remove the line.";
+            return false;
+        }
+
+        sql = string.Join('\n', kept);
+        return true;
     }
 
     /// <summary>
@@ -88,9 +142,10 @@ internal static class MigrationScriptDiscovery {
     }
 
     internal static bool TryParseScriptName(string scriptName, out MigrationVersion? version, out string description,
-        out string error) {
+        out bool isBaseline, out string error) {
         version = null;
         description = "";
+        isBaseline = false;
         error = "";
         var stem = scriptName[..^".sql".Length];
 
@@ -105,26 +160,28 @@ internal static class MigrationScriptDiscovery {
             return true;
         }
 
-        if (stem.StartsWith('V')) {
+        if (stem.StartsWith('V') || stem.StartsWith('B')) {
+            var prefix = stem[0];
             var separator = stem.IndexOf("__", StringComparison.Ordinal);
             if (separator <= 1 || separator + 2 >= stem.Length) {
-                error = $"Migration script '{scriptName}' does not match 'V{{version}}__{{description}}.sql'.";
+                error = $"Migration script '{scriptName}' does not match '{prefix}{{version}}__{{description}}.sql'.";
                 return false;
             }
 
             var versionPart = stem[1..separator];
             if (!MigrationVersion.TryParse(versionPart, out version)) {
                 error =
-                    $"Migration script '{scriptName}' has an invalid version '{versionPart}'; expected numeric segments separated by '_' (e.g. 'V20260713093000__…' or 'V1_2__…').";
+                    $"Migration script '{scriptName}' has an invalid version '{versionPart}'; expected numeric segments separated by '_' (e.g. '{prefix}20260713093000__…' or '{prefix}1_2__…').";
                 return false;
             }
 
             description = stem[(separator + 2)..].Replace('_', ' ');
+            isBaseline = prefix == 'B';
             return true;
         }
 
         error =
-            $"Migration script '{scriptName}' does not match 'V{{version}}__{{description}}.sql' or 'R__{{description}}.sql'. "
+            $"Migration script '{scriptName}' does not match 'V{{version}}__{{description}}.sql', 'B{{version}}__{{description}}.sql' or 'R__{{description}}.sql'. "
             + "Every .sql resource in a configured script source must be a migration script (fail-closed; nothing is skipped).";
         return false;
     }

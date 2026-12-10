@@ -1,10 +1,13 @@
 using System.Security.Claims;
+using Elarion.AspNetCore.Identity;
 using Elarion.Authorization;
+using Elarion.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 
-namespace Elarion.AspNetCore.Identity;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Wires ASP.NET Core Identity for an Elarion host: <c>AddIdentity</c> + EF stores against the application's
@@ -36,7 +39,7 @@ public static class ElarionIdentityServiceCollectionExtensions {
         if (options.AddDefaultTokenProviders) identityBuilder.AddDefaultTokenProviders();
 
         // Identity issues the standard ClaimTypes; map the current-user snapshot to them (overridable).
-        services.AddElarionCurrentUser(currentUser => {
+        services.AddElarionClaimsCurrentUser(currentUser => {
             currentUser.UserIdClaimType = ClaimTypes.NameIdentifier;
             currentUser.EmailClaimType = ClaimTypes.Email;
             currentUser.RoleClaimType = ClaimTypes.Role;

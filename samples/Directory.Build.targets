@@ -1,0 +1,16 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))"/>
+
+  <!-- The samples reference the generator as a project, not through the Elarion package, so the package's build file
+       that makes the generation properties visible to the compiler is imported here. -->
+  <Import Project="$(MSBuildThisFileDirectory)../src/Elarion/buildTransitive/Elarion.targets"/>
+
+  <!-- Likewise Elarion.Sql's build file, which a package consumer gets from the package's buildTransitive folder: it hands
+       the migration scripts and the schema snapshot to the generators and keeps the snapshot diagnostics warnings
+       (ADR-0150). It is imported into every sample, as the package reaches nearly every sample project transitively,
+       and because an import condition sees properties only, not project references. A project without SQL embeds no
+       script and has no snapshot next to it, so the targets hand its generators no file; they only add the snapshot
+       diagnostics to WarningsNotAsErrors. A module whose application holds the snapshot sets ElarionSqlSchemaSnapshot
+       to that file. -->
+  <Import Project="$(MSBuildThisFileDirectory)../src/Elarion.Sql/buildTransitive/Elarion.Sql.targets"/>
+</Project>

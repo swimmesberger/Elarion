@@ -1,17 +1,19 @@
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
 using Elarion.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Identity;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the transport-neutral, claims-based <see cref="ICurrentUser"/> implementation
 /// (<see cref="ClaimsPrincipalCurrentUser"/>) and its dispatch-scope initializer. No ASP.NET dependency, so a
 /// gRPC, console, or any custom transport gets <c>ICurrentUser</c> + authorization by referencing only
-/// <c>Elarion</c>. An HTTP host typically calls <c>AddElarionCurrentUser</c> (which delegates here) plus
-/// <c>UseElarionCurrentUser</c>.
+/// <c>Elarion</c>. The composition entry registers it (ADR-0152); an HTTP host adds <c>app.UseElarion()</c>, which copies the
+/// request's principal into it.
 /// </summary>
 public static class ClaimsCurrentUserServiceCollectionExtensions {
     /// <summary>

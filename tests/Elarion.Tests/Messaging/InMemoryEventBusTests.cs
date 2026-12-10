@@ -1,9 +1,11 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Results;
 using Elarion.Messaging;
 using Elarion.Messaging.InMemory;
+using Elarion.MultiTenancy;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -137,6 +139,76 @@ public sealed class InMemoryEventBusTests {
         // consumer-visible contract (IEventContext.MessageId, the inbox key) matches the outbox tier.
         contextMessageId.Should().NotBeNull();
         seededKey.Should().Be(contextMessageId!.Value.ToString("N"));
+
+        await pump.StopAsync(cts.Token);
+    }
+
+    // ADR-0166: the consumer runs in a scope inside the publisher's tenant, as the outbox delivers.
+    [Theory]
+    [InlineData("acme", "acme")]
+    [InlineData(null, null)]
+    [InlineData("system", null)]
+    public async Task IntegrationEvent_RunsItsConsumersInThePublishersTenant(string? publisherTenant, string? seen) {
+        using var cts = new CancellationTokenSource(WaitTimeout);
+        var consumerTenant = "unset";
+        var probe = new EventSubscriptionDescriptor {
+            EventType = typeof(SampleIntegrationEvent),
+            Plane = EventPlane.Integration,
+            ServiceType = typeof(EventRecorder),
+            Order = 0,
+            InvokeAsync = (sp, _, _, _) => {
+                var tenant = sp.GetRequiredService<ITenantContext>();
+                consumerTenant = tenant.IsSystemScope ? "system" : tenant.TenantId;
+                sp.GetRequiredService<EventRecorder>().Add("probed");
+                return ValueTask.CompletedTask;
+            }
+        };
+        await using var provider = BuildProvider(
+            services => {
+                services.AddScoped<ITenantResolver, NoTenantResolver>();
+                services.AddElarionTenantScoping();
+            },
+            probe);
+        var pump = provider.GetServices<IHostedService>().Single();
+        await pump.StartAsync(cts.Token);
+
+        using (var scope = provider.CreateScope()) {
+            var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+            using var entered = publisherTenant switch {
+                null => null,
+                "system" => tenant.SystemScope(),
+                _ => tenant.Scope(publisherTenant)
+            };
+            await scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>()
+                .PublishAsync(new SampleIntegrationEvent("t"), cts.Token);
+            await scope.ServiceProvider.GetRequiredService<EventDispatchScope>().FlushAsync(cts.Token);
+        }
+
+        await provider.GetRequiredService<EventRecorder>().WaitForAsync(1, cts.Token);
+        consumerTenant.Should().Be(seen);
+
+        await pump.StopAsync(cts.Token);
+    }
+
+    [Fact]
+    public async Task IntegrationEvent_WithATenantIsDeliveredOnAHostWithoutTenantScoping() {
+        using var cts = new CancellationTokenSource(WaitTimeout);
+        await using var provider = BuildProvider(Subscriber(typeof(SampleIntegrationEvent), 0, "integration"));
+        var pump = provider.GetServices<IHostedService>().Single();
+        await pump.StartAsync(cts.Token);
+
+        using (var scope = provider.CreateScope()) {
+            var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
+            dispatch.Add(new EventEnvelope(
+                new SampleIntegrationEvent("x"), typeof(SampleIntegrationEvent),
+                new EventContext<SampleIntegrationEvent>(
+                    new SampleIntegrationEvent("x"), Guid.CreateVersion7(), EventPlane.Integration, Guid.CreateVersion7()),
+                TenantId: "acme"));
+            await dispatch.FlushAsync(cts.Token);
+        }
+
+        await provider.GetRequiredService<EventRecorder>().WaitForAsync(1, cts.Token);
+        provider.GetRequiredService<EventRecorder>().Items.Should().Equal("integration:x");
 
         await pump.StopAsync(cts.Token);
     }
@@ -320,6 +392,12 @@ public sealed class InMemoryEventBusTests {
     private sealed class FailingHandler : IHandler<SampleDomainEvent> {
         public ValueTask<Result> HandleAsync(SampleDomainEvent request, CancellationToken ct) {
             return ValueTask.FromResult(Result.Failure(AppError.Conflict("nope")));
+        }
+    }
+
+    private sealed class NoTenantResolver : ITenantResolver {
+        public string? Resolve() {
+            return null;
         }
     }
 

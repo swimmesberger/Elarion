@@ -10,7 +10,7 @@ namespace Elarion.Tests.Generators;
 /// The <see cref="HandlerRegistrationGenerator"/> half of declarative request validation (ADR-0027): the
 /// framework <c>ValidationDecorator</c> auto-attaches for any handler whose request type graph carries
 /// DataAnnotations validation metadata, positioned just inside the feature gate
-/// (tracing → authorization → feature gate → validation → [DefaultPipeline] list → handler).
+/// (tracing → authorization → feature gate → validation → Admitted slot → … → transaction → handler).
 /// </summary>
 public sealed class ValidationDecoratorGeneratorTests {
     private const string Preamble =
@@ -23,7 +23,6 @@ public sealed class ValidationDecoratorGeneratorTests {
         using Elarion.Abstractions.Features;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]
@@ -69,27 +68,22 @@ public sealed class ValidationDecoratorGeneratorTests {
     }
 
     [Fact]
-    public void ValidationWrapsDefaultPipelineDecorators() {
-        // The [DefaultPipeline]-style [DecoratorList] chain (e.g. the transaction) runs INSIDE validation: an
-        // invalid request must fail before it can open a transaction or touch the pipeline.
+    public void ValidationWrapsTheAdmittedSlotAndTheTransaction() {
+        // The Admitted slot and the transaction stage run INSIDE validation (ADR-0146): an invalid request must fail
+        // before it can open a transaction or reach an application decorator that assumes an admitted call.
         const string source = Preamble +
                               """
-
-                              [assembly: Sample.App.AppPipeline]
 
                               namespace Sample.App {
                                   [AppModule("App")]
                                   public static class AppModule { }
 
-                                  public sealed class FakeTransactionDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
+                                  [Elarion.Abstractions.Pipeline.HandlerDecorator(Elarion.Abstractions.Pipeline.PipelineSlot.Admitted)]
+                                  public sealed class AdmittedDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                                       : IHandler<TRequest, TResponse> {
                                       public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                                           inner.HandleAsync(request, ct);
                                   }
-
-                                  [Elarion.Abstractions.Pipeline.DecoratorList(typeof(FakeTransactionDecorator<,>))]
-                                  [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class)]
-                                  public sealed class AppPipelineAttribute : System.Attribute { }
 
                                   public sealed record CreateThingCommand : ICommand {
                                       [StringLength(100)]
@@ -108,10 +102,50 @@ public sealed class ValidationDecoratorGeneratorTests {
         var (result, _) = Run(source);
         var generated = GetGenerated(result, "Sample_App_CreateThingHandler.g.cs");
 
-        generated.Should().Contain("FakeTransactionDecorator<");
-        generated.IndexOf("FakeTransactionDecorator", StringComparison.Ordinal)
-            .Should().BeLessThan(generated.IndexOf("ValidationDecorator", StringComparison.Ordinal));
+        var validation = generated.IndexOf("new global::Elarion.Pipeline.ValidationDecorator<", StringComparison.Ordinal);
+        generated.IndexOf("new global::Elarion.Pipeline.TransactionDecorator<", StringComparison.Ordinal)
+            .Should().BePositive().And.BeLessThan(validation);
+        generated.IndexOf("new global::Sample.App.AdmittedDecorator<", StringComparison.Ordinal)
+            .Should().BePositive().And.BeLessThan(validation);
 
+        AssertCompiles(source, generated);
+    }
+
+    [Fact]
+    public void AnOptionalDecoratorDependency_IsResolvedSoftly() {
+        // A decorator dependency with a default value (`INote? note = null`) is resolved softly: a container without it
+        // still builds the pipeline, while the dependency without a default stays required.
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public interface INote { }
+
+                                  [Elarion.Abstractions.Pipeline.HandlerDecorator(Elarion.Abstractions.Pipeline.PipelineSlot.Outer)]
+                                  public sealed class TimingDecorator<TRequest, TResponse>(
+                                      IHandler<TRequest, TResponse> inner, System.TimeProvider clock, INote? note = null)
+                                      : IHandler<TRequest, TResponse> {
+                                      public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
+                                          inner.HandleAsync(request, ct);
+                                  }
+
+                                  public sealed record CreateThingCommand(string Name) : ICommand;
+
+                                  public sealed class CreateThingHandler : IHandler<CreateThingCommand, Result<string>> {
+                                      public ValueTask<Result<string>> HandleAsync(CreateThingCommand request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<string>.Success(request.Name));
+                                  }
+                              }
+                              """;
+
+        var (result, _) = Run(source);
+        var generated = GetGenerated(result, "Sample_App_CreateThingHandler.g.cs");
+
+        generated.Should().Contain("sp.GetService<global::Sample.App.INote>()")
+            .And.Contain("sp.GetRequiredService<global::System.TimeProvider>()");
         AssertCompiles(source, generated);
     }
 

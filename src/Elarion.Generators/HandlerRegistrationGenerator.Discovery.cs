@@ -8,9 +8,9 @@ public sealed partial class HandlerRegistrationGenerator {
     /// <summary>
     /// Stage-two resolution: binds each cached candidate against the CURRENT compilation (symbol-table lookups
     /// only, never a tree scan) and parses the full pipeline. The compilation is combined in deliberately — the
-    /// effective [DecoratorList] can come from the handler, its [AppModule], a pipeline-attribute class, or the
-    /// assembly, and [Require*]/[FeatureGate] can sit on base classes in other files, so this state must stay
-    /// fresh. The result is value-equatable, so emission is skipped when no handler model changed.
+    /// application decorators ([HandlerDecorator]) are declared in other files and re-resolved here, and
+    /// [Require*]/[FeatureGate] can sit on base classes in other files, so this state must stay fresh. The result is
+    /// value-equatable, so emission is skipped when no handler model changed.
     /// </summary>
     private static EquatableArray<HandlerInfo> ResolveHandlers(
         EquatableArray<string> candidates,
@@ -18,15 +18,15 @@ public sealed partial class HandlerRegistrationGenerator {
         EquatableArray<string> variantContracts,
         EquatableArray<string> noRetryPolicies,
         EquatableArray<ServiceScopeFact> serviceScopeFacts,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decorators,
+        bool isHost,
         string rootNamespace,
         Compilation compilation,
         CancellationToken ct) {
         if (candidates.IsEmpty)
             return EquatableArray<HandlerInfo>.Empty;
 
-        var (moduleDecoratorLists, moduleAuthDefaults, moduleAuditDefaults, moduleTelemetryDefaults) =
-            BuildModuleMaps(compilation, modules, ct);
-        var assemblyRequireAuthenticated = ResolveAssemblyAuthorizationDefault(compilation);
+        var (moduleAuditDefaults, moduleTelemetryDefaults) = BuildModuleMaps(compilation, modules, ct);
         var assemblyAuditDefault = ResolveAssemblyAuditDefault(compilation);
         var variantContractSet = variantContracts.IsEmpty
             ? null
@@ -60,8 +60,8 @@ public sealed partial class HandlerRegistrationGenerator {
                 continue;
 
             var info = GetHandlerInfo(
-                classDecl, classSymbol, compilation, moduleDecoratorLists, moduleAuthDefaults,
-                assemblyRequireAuthenticated, moduleAuditDefaults, assemblyAuditDefault, modules,
+                classDecl, classSymbol, compilation, decorators, isHost,
+                moduleAuditDefaults, assemblyAuditDefault, modules,
                 variantContractSet, noRetryPolicySet, validationWalk, moduleTelemetryDefaults, scopeFactMap,
                 visibilityWalk, rootNamespace, ct);
             if (info is not null)
@@ -117,9 +117,8 @@ public sealed partial class HandlerRegistrationGenerator {
         ClassDeclarationSyntax classDecl,
         INamedTypeSymbol classSymbol,
         Compilation compilation,
-        IReadOnlyList<(string Namespace, AttributeData DecoratorList)> moduleDecoratorLists,
-        IReadOnlyList<(string Namespace, bool RequireAuthenticated)> moduleAuthDefaults,
-        bool assemblyRequireAuthenticated,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decoratorDeclarations,
+        bool isHost,
         IReadOnlyList<string> moduleAuditDefaults,
         bool assemblyAuditDefault,
         EquatableArray<ModuleScanner.Module> modules,
@@ -144,33 +143,48 @@ public sealed partial class HandlerRegistrationGenerator {
 
         var fmt = SymbolDisplayFormat.FullyQualifiedFormat;
         var requestType = handlerInterface.TypeArguments[0];
-        var responseType = handlerInterface.TypeArguments[1];
+        var handlerFqn = classSymbol.ToDisplayString(fmt);
+        var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
+        // A result with declared errors (ADR-0170) is converted to Result<T> around the handler, so every stage of the
+        // pipeline, every decorator and every transport sees Result<T>; only the innermost handler and the caller in
+        // process see the cases.
+        var errorUnion = ParseErrorUnion(
+            classDecl, classSymbol, handlerInterface.TypeArguments[1], handlerFqn, diagnostics);
+        var responseType = ErrorUnionShape.PipelineResponse(handlerInterface.TypeArguments[1], compilation);
         var requestFqn = requestType.ToDisplayString(fmt);
         var responseFqn = responseType.ToDisplayString(fmt);
-        var handlerFqn = classSymbol.ToDisplayString(fmt);
         var handlerName = classSymbol.Name;
         var ns = classSymbol.ContainingNamespace?.ToDisplayString() ?? "";
 
-        var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
-
-        var decoratorListAttr =
-            ResolveDecoratorListFromPipelineAttributes(classSymbol, compilation, moduleDecoratorLists);
-        var decorators = decoratorListAttr is not null
-            ? ParseDecorators(decoratorListAttr, requestType, responseType, compilation, diagnostics, fmt)
-            : ImmutableArray<DecoratorInfo>.Empty;
+        var decorators = ResolveDecorators(
+            decoratorDeclarations, ns, modules, isHost, requestType, responseType, compilation, fmt);
 
         var isEventConsumer = IsEventConsumerRequest(requestType, compilation);
+        var scopeValue = ParseHandlerScope(classSymbol);
+        // The operation's name and resources (ADR-0141): the name is the implicit permission and the audit action, the
+        // resources the default tags a query is cached under and a command invalidates.
+        var module = ModuleScanner.FindBest(ns, modules.AsImmutableArray);
+        var operationName = OperationDefaults.OperationName(classSymbol, module?.Name);
+        var resources = RpcMethodEmission.ReadResources(classSymbol, requestType, null).Resolve(operationName);
         var cacheable = ParseCacheable(
-            classDecl, classSymbol, requestType, responseType, compilation, fmt, isEventConsumer, diagnostics);
-        var cacheInvalidation = ParseCacheInvalidation(classSymbol, compilation);
+            classDecl, classSymbol, requestType, responseType, compilation, fmt, isEventConsumer, resources,
+            diagnostics);
+        var cacheInvalidation = ParseCacheInvalidation(
+            classSymbol, requestType, responseType, compilation, isEventConsumer, cacheable is not null, scopeValue,
+            resources);
         var resiliencePolicyName = ParseResilient(classDecl, classSymbol, requestType, compilation, diagnostics);
         diagnostics.AddRange(ValidateCacheMetadata(classSymbol, cacheable, cacheInvalidation));
 
-        var (hasAuthorization, requireAuthenticatedByDefault, resourceBindings, memberPermissions) = ParseAuthorization(
-            classDecl, classSymbol, requestType, responseType, compilation, moduleAuthDefaults,
-            assemblyRequireAuthenticated, isEventConsumer, rootNamespace, diagnostics);
+        var (hasAuthorization, operationPermission, resourceBindings, memberPermissions) = ParseAuthorization(
+            classDecl, classSymbol, requestType, responseType, compilation, isEventConsumer, operationName,
+            rootNamespace, diagnostics);
+        // A handler without an authorization decorator that application code reaches from a caller — an event consumer
+        // or an [AllowAnonymous] handler — runs as an application call, so the handlers it calls in process do too.
+        var runsAsApplicationCall = !hasAuthorization &&
+                                    (isEventConsumer || OperationDefaults.IsAnonymous(classSymbol));
 
         var hasFeatureGates = ParseFeatureGates(classDecl, classSymbol, responseType, compilation, diagnostics);
+        var hasOptionalSources = HasOptionalSources(classSymbol, responseType, compilation);
 
         var hasValidation = ParseValidation(
             classDecl, classSymbol, requestType, responseType, compilation, validationWalk, diagnostics);
@@ -193,7 +207,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
         // The inbox (ADR-0022): an integration-event consumer without explicit [Idempotent] gets a synthesized
         // Consumer-scoped policy by default, keyed on the delivered message id. [AllowDuplicates] opts out
-        // (TransactionDecorator.AppliesTo mirrors this, handing the plain transaction back).
+        // (the transaction stage mirrors this, wrapping the opted-out consumer in the plain transaction).
         idempotent ??= ParseInbox(
             classDecl, classSymbol, requestType, responseType, compilation, fmt, diagnostics);
 
@@ -218,9 +232,28 @@ public sealed partial class HandlerRegistrationGenerator {
 
         var audit = ParseAudit(
             classSymbol, requestType, compilation, moduleAuditDefaults, assemblyAuditDefault,
-            isEventConsumer, modules);
+            isEventConsumer, operationName, module?.Name);
 
         var variantContractDeps = GetVariantContractDeps(classSymbol, variantContracts, fmt);
+
+        // The transaction stage (ADR-0146): a command, or an integration-event consumer that opted out of the inbox with
+        // [AllowDuplicates], gets a unit of work of its own unless it declared [NoTransaction] or the idempotency stage
+        // owns it ([Idempotent], the inbox). Queries and domain-event consumers run in the caller's transaction or none.
+        var hasTransaction = idempotent is null
+                             && !HasNoTransaction(classSymbol)
+                             && (RequestImplementsMarker(requestType, compilation, CommandMarkerMetadataName)
+                                 || RequestImplementsMarker(requestType, compilation, IntegrationEventMetadataName));
+        // [Transaction] (ADR-0147): what the command declares about its unit of work, for whichever stage owns it.
+        var transaction = ParseTransaction(
+            classDecl, classSymbol, handlerFqn, hasTransaction, idempotent is not null, HasExclusive(classSymbol),
+            diagnostics);
+        // [Exclusive] (ADR-0156): the advisory locks the exclusive stage takes inside the unit of work.
+        var exclusive = ParseExclusive(
+            classDecl, classSymbol, requestType, handlerFqn, hasTransaction || idempotent is not null, isEventConsumer,
+            diagnostics);
+        // Section 4.9 of the concurrency proposal: a lock taken where no transaction of the handler's own holds it.
+        if (!hasTransaction && idempotent is null && !isEventConsumer)
+            CheckLocksWithoutUnitOfWork(classSymbol, compilation, handlerFqn, diagnostics, ct);
 
         // Event consumers answer the event bus, not a caller, so there is nobody to hide a member from.
         var visibility = isEventConsumer
@@ -236,11 +269,11 @@ public sealed partial class HandlerRegistrationGenerator {
         var uploadLimits = isEventConsumer ? null : ParseUploadLimits(requestType, compilation, diagnostics);
         VerifySortMaps(classDecl, classSymbol, diagnostics);
 
-        var scopeValue = ParseHandlerScope(classSymbol);
         if (scopeValue == 1) {
             VerifySingletonHandler(
                 classDecl, classSymbol, handlerFqn, fmt, serviceScopeFacts,
-                decorators, cacheable, cacheInvalidation, hasAuthorization, hasFeatureGates, hasValidation,
+                decorators, hasTransaction, cacheable, cacheInvalidation, hasAuthorization, operationPermission is not null,
+                hasFeatureGates, hasValidation,
                 idempotent, audit, variantContractDeps, diagnostics, visibility is not null,
                 uploadLimits is { Members.IsEmpty: false });
             VerifySingletonPreview(classDecl, handlerFqn, previewOutcomeFqn, diagnostics);
@@ -257,7 +290,7 @@ public sealed partial class HandlerRegistrationGenerator {
             cacheable,
             cacheInvalidation,
             hasAuthorization,
-            requireAuthenticatedByDefault,
+            operationPermission,
             resourceBindings,
             hasFeatureGates,
             hasValidation,
@@ -274,7 +307,40 @@ public sealed partial class HandlerRegistrationGenerator {
             visibility,
             previewOutcomeFqn,
             uploadLimits,
-            memberPermissions);
+            memberPermissions,
+            runsAsApplicationCall,
+            hasTransaction,
+            !isHost,
+            transaction,
+            exclusive,
+            errorUnion,
+            hasOptionalSources);
+    }
+
+    private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";
+
+    // Whether the optional-source gate attaches (ADR-0171): the handler names a module with [OptionalSource]. Like the
+    // feature gate it answers not-found, so the response must be able to carry a failure; ModuleReadManifestGenerator
+    // reports a handler whose response cannot (ELMOD026), which fails the build, so the gate is never silently skipped.
+    private static bool HasOptionalSources(INamedTypeSymbol classSymbol, ITypeSymbol responseType, Compilation compilation) {
+        var named = classSymbol.GetAttributes().Any(static attribute =>
+            attribute.AttributeClass?.ToDisplayString() == OptionalSourceAttributeMetadataName &&
+            attribute.ConstructorArguments.Length > 0 &&
+            attribute.ConstructorArguments[0].Value is string module &&
+            module.Trim().Length > 0);
+        return named && ResponseSupportsFailure(responseType, compilation);
+    }
+
+    private const string NoTransactionAttributeMetadataName = "Elarion.Abstractions.Pipeline.NoTransactionAttribute";
+
+    /// <summary>Whether the handler or a base class declares <c>[NoTransaction]</c>.</summary>
+    internal static bool HasNoTransaction(INamedTypeSymbol handler) {
+        for (var current = handler; current is not null; current = current.BaseType)
+            foreach (var attribute in current.GetAttributes())
+                if (attribute.AttributeClass?.ToDisplayString() == NoTransactionAttributeMetadataName)
+                    return true;
+
+        return false;
     }
 
     // Decides whether the framework ValidationDecorator attaches to this handler (ADR-0027). Attachment is a
@@ -431,9 +497,11 @@ public sealed partial class HandlerRegistrationGenerator {
         SymbolDisplayFormat fmt,
         IReadOnlyDictionary<string, int> serviceScopeFacts,
         ImmutableArray<DecoratorInfo> decorators,
+        bool hasTransaction,
         CacheableInfo? cacheable,
         CacheInvalidationInfo? cacheInvalidation,
         bool hasAuthorization,
+        bool hasImplicitAuthorization,
         bool hasFeatureGates,
         bool hasValidation,
         IdempotentInfo? idempotent,
@@ -454,10 +522,15 @@ public sealed partial class HandlerRegistrationGenerator {
         }
 
         if (idempotent is not null) ScopedPipelineFeature("[Idempotent] (or the default integration-event inbox)");
+        if (hasTransaction)
+            ScopedPipelineFeature("the transaction of a command (declare [NoTransaction] when it needs none)");
         if (audit is not null) ScopedPipelineFeature("[Auditable] audit recording");
         if (cacheable is not null) ScopedPipelineFeature("[Cacheable] result caching");
         if (cacheInvalidation is not null) ScopedPipelineFeature("[CacheInvalidate] cache invalidation");
-        if (hasAuthorization) ScopedPipelineFeature("an authorization requirement");
+        if (hasImplicitAuthorization)
+            ScopedPipelineFeature(
+                "the operation's implicit permission (declare [AllowAnonymous] when every caller may call it)");
+        else if (hasAuthorization) ScopedPipelineFeature("an authorization requirement");
         if (hasFeatureGates) ScopedPipelineFeature("a [FeatureGate]");
         if (hasValidation) ScopedPipelineFeature("request validation");
         if (hasVisibility) ScopedPipelineFeature("a response member visible by permission ([VisibleWith])");
@@ -469,8 +542,7 @@ public sealed partial class HandlerRegistrationGenerator {
             if (dependency.IsHandlerMetadata)
                 continue;
 
-            // Custom [DecoratorList] decorators must only pull singleton dependencies into a singleton chain;
-            // this is what catches the transaction decorator (IUnitOfWork is per-dispatch).
+            // An application decorator must only pull singleton dependencies into a singleton chain.
             if (serviceScopeFacts.TryGetValue(dependency.Fqn, out var scope) && scope == 1)
                 continue;
 
@@ -546,7 +618,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
     // True when the request implements the named event marker (IDomainEvent/IIntegrationEvent) — i.e. the handler
     // is an event-consumer handler. Used to keep pipeline pieces that assume a command/query off consumers.
-    private static bool RequestImplementsMarker(ITypeSymbol requestType, Compilation compilation,
+    internal static bool RequestImplementsMarker(ITypeSymbol requestType, Compilation compilation,
         string markerMetadataName) {
         var markerSymbol = compilation.GetTypeByMetadataName(markerMetadataName);
         if (markerSymbol is null)
@@ -681,45 +753,42 @@ public sealed partial class HandlerRegistrationGenerator {
                 yield return attribute;
     }
 
-    // Decides whether the authorization decorator attaches to this handler, and whether it enforces an
-    // authenticated principal by default. The decorator is auto-appended (not listed in a [DecoratorList]), so
-    // attachment is a compile-time presence decision the generator makes by inspecting the handler symbol — an
-    // AppliesTo predicate is a runtime gate that always emits the decorator. A default policy
-    // ([ElarionAuthorizationDefaults] at module/assembly scope) attaches to every non-anonymous handler.
-    private static (bool HasAuthorization, bool RequireAuthenticatedByDefault, EquatableArray<ResourceBindingInfo>
+    // Decides whether the authorization decorator attaches to this handler, and which implicit permission it passes
+    // (ADR-0141). The decorator is a framework stage, so attachment is a compile-time
+    // presence decision the generator makes by inspecting the handler symbol. Every handler is authorized: by the
+    // requirements it declares, or — when it declares no caller requirement — by the implicit one, an authenticated
+    // caller holding the permission named like the operation. [AllowAnonymous] opens a handler; an event consumer acts
+    // on behalf of the application and takes no implicit requirement; a response that cannot carry a refusal takes
+    // none either (no transport dispatches it, so only application code reaches it), while a declared requirement on
+    // such a handler is ELAUTH001.
+    private static (bool HasAuthorization, string? OperationPermission, EquatableArray<ResourceBindingInfo>
         ResourceBindings, EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions) ParseAuthorization(
             ClassDeclarationSyntax classDecl,
             INamedTypeSymbol classSymbol,
             ITypeSymbol requestType,
             ITypeSymbol responseType,
             Compilation compilation,
-            IReadOnlyList<(string Namespace, bool RequireAuthenticated)> moduleAuthDefaults,
-            bool assemblyRequireAuthenticated,
             bool isEventConsumer,
+            string operationName,
             string rootNamespace,
             ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
         EquatableArray<ResourceBindingInfo> noBindings = ImmutableArray<ResourceBindingInfo>.Empty;
         EquatableArray<MemberPermissionDiscovery.Requirement> noMemberPermissions =
             ImmutableArray<MemberPermissionDiscovery.Requirement>.Empty;
 
-        var isAllowAnonymous = false;
         var hasExplicit = false;
         var resourceAttributes = new List<AttributeData>();
         // The authorization attributes all declare Inherited = true, so a [Require*]/[AllowAnonymous] on a BASE
         // handler class must be honored — mirroring the runtime HandlerMetadata path, which reads them via
-        // GetCustomAttributes(inherit: true). Walk the base-type chain; the most-derived [AllowAnonymous]
-        // still wins because presence anywhere in the chain opens the handler (CLR inherit:true semantics for a
-        // single, AllowMultiple=false attribute), and the AllowMultiple=true [Require*] accumulate across it.
+        // GetCustomAttributes(inherit: true). The AllowMultiple=true [Require*] accumulate across the chain.
         foreach (var attribute in EnumerateInheritedAttributes(classSymbol))
             switch (attribute.AttributeClass?.ToDisplayString()) {
-                case AllowAnonymousAttributeMetadataName:
-                    isAllowAnonymous = true;
-                    break;
                 case RequireClaimAttributeMetadataName:
                 case RequirePermissionAttributeMetadataName:
                 case RequireRoleAttributeMetadataName:
                 case RequirePolicyAttributeMetadataName:
                 case MemberPermissionDiscovery.AttributeMetadataName:
+                case OperationDefaults.RequireAuthenticatedAttribute:
                     hasExplicit = true;
                     break;
                 case RequireResourceAttributeMetadataName:
@@ -729,33 +798,30 @@ public sealed partial class HandlerRegistrationGenerator {
             }
 
         // AllowAnonymous wins: the handler is public, so no decorator is attached.
-        if (isAllowAnonymous)
-            return (false, false, noBindings, noMemberPermissions);
+        if (OperationDefaults.IsAnonymous(classSymbol))
+            return (false, null, noBindings, noMemberPermissions);
 
-        // An event-consumer handler (request : IDomainEvent/IIntegrationEvent) is dispatched on a delivery scope
-        // with no authenticated user, so the IMPLICIT deny-by-default from [ElarionAuthorizationDefaults] must not
-        // attach — it would fail every consumer. An EXPLICIT [Require*] on a consumer still attaches (a deliberate
-        // app choice), so only the default-driven attachment is suppressed here.
-        var defaultRequireAuthenticated = !isEventConsumer &&
-                                          ResolveAuthorizationDefault(classSymbol, moduleAuthDefaults,
-                                              assemblyRequireAuthenticated);
-        if (!hasExplicit && !defaultRequireAuthenticated)
-            return (false, false, noBindings, noMemberPermissions);
+        var canRefuse = ResponseSupportsFailure(responseType, compilation);
+        var operationPermission = OperationDefaults.TakesImplicitRequirement(classSymbol, requestType, canRefuse)
+            ? operationName
+            : null;
+        if (!hasExplicit && operationPermission is null)
+            return (false, null, noBindings, noMemberPermissions);
 
-        // Denial returns TResponse.Failure(...), which needs IResultFailureFactory<TResponse>. Without it the
+        // Denial returns TResponse.Failure(...), which needs IResultFailureFactory<TResponse>. Without it a declared
         // check could not short-circuit and would be silently skipped — report ELAUTH001 instead of failing open.
-        if (!ResponseSupportsFailure(responseType, compilation)) {
+        if (!canRefuse) {
             diagnostics.Add(DiagnosticInfo.Create(
                 AuthorizationResponseNotFailureCapable,
                 classDecl.Identifier.GetLocation(),
                 classSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                 responseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
-            return (false, false, noBindings, noMemberPermissions);
+            return (false, null, noBindings, noMemberPermissions);
         }
 
         var bindings = BuildResourceBindings(classDecl, classSymbol, requestType, resourceAttributes, diagnostics);
         var memberPermissions = ReadMemberPermissions(classSymbol, requestType, compilation, rootNamespace, diagnostics);
-        return (true, defaultRequireAuthenticated, bindings, memberPermissions);
+        return (true, operationPermission, bindings, memberPermissions);
     }
 
     // ADR-0121: each [RequirePermissionFor] is bound like a [RequireResource] — a compile-checked member path emitted as
@@ -869,36 +935,6 @@ public sealed partial class HandlerRegistrationGenerator {
         return null;
     }
 
-    private static bool ResolveAuthorizationDefault(
-        INamedTypeSymbol classSymbol,
-        IReadOnlyList<(string Namespace, bool RequireAuthenticated)> moduleAuthDefaults,
-        bool assemblyRequireAuthenticated) {
-        return ResolveAuthorizationDefault(
-            classSymbol.ContainingNamespace?.ToDisplayString() ?? "", moduleAuthDefaults, assemblyRequireAuthenticated);
-    }
-
-    internal static bool ResolveAuthorizationDefault(
-        string handlerNamespace,
-        IReadOnlyList<(string Namespace, bool RequireAuthenticated)> moduleAuthDefaults,
-        bool assemblyRequireAuthenticated) {
-        var hasModule = false;
-        var bestValue = false;
-        var bestNamespaceLength = -1;
-
-        // Most-specific-wins: the handler's nearest module overrides the assembly default.
-        foreach (var (moduleNamespace, requireAuthenticated) in moduleAuthDefaults) {
-            if (!IsNamespaceInScope(handlerNamespace, moduleNamespace) ||
-                moduleNamespace.Length <= bestNamespaceLength)
-                continue;
-
-            hasModule = true;
-            bestValue = requireAuthenticated;
-            bestNamespaceLength = moduleNamespace.Length;
-        }
-
-        return hasModule ? bestValue : assemblyRequireAuthenticated;
-    }
-
     // Decides whether the audit decorators attach (ADR-0045). Attachment is a compile-time presence decision
     // like authorization: an explicit [Auditable] (unless Enabled = false), or [ElarionAuditDefaults] at
     // module/assembly scope — under which every ICommand handler is audited (queries and event consumers stay
@@ -913,7 +949,8 @@ public sealed partial class HandlerRegistrationGenerator {
         IReadOnlyList<string> moduleAuditDefaults,
         bool assemblyAuditDefault,
         bool isEventConsumer,
-        EquatableArray<ModuleScanner.Module> modules) {
+        string operationName,
+        string? moduleName) {
         AttributeData? auditable = null;
         // [Auditable] declares Inherited = false, but mirror the other gates' base-chain walk deliberately: a
         // shared audited base handler is a reasonable shape, and the runtime HandlerMetadata read is inherit-aware.
@@ -935,9 +972,9 @@ public sealed partial class HandlerRegistrationGenerator {
                 return null;
         }
 
-        var handlerNamespace = classSymbol.ContainingNamespace?.ToDisplayString() ?? "";
-        var module = ModuleScanner.FindBest(handlerNamespace, modules.AsImmutableArray);
-        return new AuditInfo(ResolveAuditAction(classSymbol, module?.Name), module?.Name);
+        // The action is the operation's name, resolved exactly like the RPC map resolves a wire name, so audit records
+        // and the exported schema agree; the record's default resource is its prefix (ADR-0141).
+        return new AuditInfo(operationName, moduleName);
     }
 
     private static bool ResolveAuditDefault(
@@ -964,50 +1001,14 @@ public sealed partial class HandlerRegistrationGenerator {
             .Any(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, defaultsAttr));
     }
 
-    // The audit record's action name, resolved exactly like the RPC map resolves a wire name (an explicit
-    // [Handler("…")] verbatim, else "{camelCasedModule}.{inferredOperation}") so audit records and the exported
-    // schema agree on names. A handler with no [Handler] attribute still gets the name it WOULD have.
-    private static string ResolveAuditAction(INamedTypeSymbol classSymbol, string? moduleName) {
-        foreach (var attribute in classSymbol.GetAttributes()) {
-            if (attribute.AttributeClass?.ToDisplayString() != RpcMethodEmission.HandlerAttributeMetadataName)
-                continue;
-
-            if (attribute.ConstructorArguments.Length > 0 &&
-                attribute.ConstructorArguments[0].Value is string explicitName &&
-                explicitName.Length > 0)
-                return explicitName;
-
-            break;
-        }
-
-        var operation = RpcMethodEmission.InferOperationName(classSymbol.Name);
-        return moduleName is null ? operation : $"{RpcMethodEmission.CamelCaseModule(moduleName)}.{operation}";
-    }
-
-    internal static bool ResolveAssemblyAuthorizationDefault(Compilation compilation) {
-        var defaultsAttr = compilation.GetTypeByMetadataName(AuthorizationDefaultsAttributeMetadataName);
-        if (defaultsAttr is null)
-            return false;
-
-        var attribute = compilation.Assembly.GetAttributes()
-            .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, defaultsAttr));
-        return attribute is not null && ReadRequireAuthenticated(attribute);
-    }
-
-    private static bool ReadRequireAuthenticated(AttributeData attribute) {
-        foreach (var namedArgument in attribute.NamedArguments)
-            if (namedArgument.Key == "RequireAuthenticated" && namedArgument.Value.Value is bool value)
-                return value;
-
-        // The attribute's RequireAuthenticated property defaults to true when not explicitly set.
-        return true;
-    }
-
-    private static bool ResponseSupportsFailure(ITypeSymbol responseType, Compilation compilation) {
+    internal static bool ResponseSupportsFailure(ITypeSymbol responseType, Compilation compilation) {
         var failureFactory = compilation.GetTypeByMetadataName(ResultFailureFactoryMetadataName);
         if (failureFactory is null)
             return false;
 
+        // A result with declared errors runs its pipeline as Result<T> (ADR-0170), which can fail; callers that read
+        // the handler interface directly (the permission catalog, the manifest) see the union.
+        responseType = ErrorUnionShape.PipelineResponse(responseType, compilation);
         var constructed = failureFactory.Construct(responseType);
         return SatisfiesType(responseType, constructed);
     }

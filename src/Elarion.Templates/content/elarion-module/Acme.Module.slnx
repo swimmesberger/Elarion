@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Acme.Module.Contract/Acme.Module.Contract.csproj" />
+    <Project Path="src/Acme.Module/Acme.Module.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Acme.Module.Tests/Acme.Module.Tests.csproj" />
+  </Folder>
+</Solution>

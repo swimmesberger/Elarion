@@ -14,7 +14,7 @@ MyApp.sln
 │  ├─ MyApp.Domain/            # entities (plain classes) + value objects + enums — no marker, no Elarion ref
 │  ├─ MyApp.Application/       # modules (behavior); Persistence (config + DbContext + migrations); [GenerateDbSets]  ← Elarion, Elarion.EntityFrameworkCore
 │  ├─ MyApp.Infrastructure/    # intent-only mechanism adapters: mail, blob storage, external services
-│  └─ MyApp.Api/               # ASP.NET Core host (UseNpgsql + connection)  ← Elarion, Elarion.JsonRpc, Elarion.AspNetCore
+│  └─ MyApp.Api/               # ASP.NET Core host (UseNpgsql + connection)  ← Elarion, Elarion.AspNetCore
 └─ tests/
 ```
 
@@ -39,7 +39,7 @@ the host compilation too, so `Program`, the modules, and the trigger can share o
   directly. For EF Core that is the **application** project: it holds the persistence layer (the
   `[EntityConfiguration]` configurations, the `[GenerateDbSets]` concrete `DbContext`, and
   migrations — the database is application logic, not an infrastructure detail), so its generator emits the
-  `DbSet`s and `ConfigureEntities` in place. Reference **`Elarion.EntityFrameworkCore`** there. Entities
+  `DbSet`s and `ConfigureElarion` in place. Reference **`Elarion.EntityFrameworkCore`** there. Entities
   themselves stay plain classes with no marker, so a pure domain/entity project needs no reference. (If you
   split the entities/configurations into a *separate* assembly from the `DbContext`, each needs the
   reference, and the context reads the configurations from the other assembly's emitted manifest.) Without
@@ -53,8 +53,7 @@ module. A common per-module layout:
 
 ```text
 MyApp.Application/Modules/Clients/
-├─ ClientsModule.cs            # [AppModule("Clients")] + ConfigureServices / JSON resolver
-├─ ClientsJsonContext.cs       # [JsonSerializable(...)] per request/response type
+├─ ClientsModule.cs            # [AppModule("Clients")] + optional ConfigureServices
 ├─ Handlers/
 │  ├─ GetClient.cs             # [Handler] IHandler<Query, Result<Response>>
 │  └─ CreateClient.cs          # handler; its Command carries the DataAnnotations constraints
@@ -86,21 +85,18 @@ or a missing generated method** — not a silent runtime failure. See
 [Conventions](/docs/reference/conventions) for the full convention tables and diagnostic ids, and
 [Troubleshooting](/docs/reference/troubleshooting) for the common cases.
 
-## Core vs. feature modules
+## Always-on and switchable modules
 
-- **Feature modules** are enabled by default and can be switched off with
-  `Modules:{Name}:Enabled=false` in configuration.
-- **Core modules** declare `Kind = AppModuleKind.Core`, are always enabled, ignore the `Enabled`
-  flag, and initialize before feature modules.
+- A module is **always on** unless the host names it switchable.
+- The host names the modules configuration may switch off, on its own assembly (the one that gets the bootstrapper):
 
-```csharp
-[AppModule("Core", Kind = AppModuleKind.Core)]
-public static partial class CoreModule { /* ... */ }
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: SwitchableModules("Clients", "Invoicing")]
 ```
 
-Do not add `DependsOn = "Core"` just to see core services — core availability is implicit. Use
-`DependsOn` only for explicit ordering between feature modules. See [Modules](/docs/concepts/modules)
-for the full lifecycle.
+`Modules:{Name}:Enabled=false` then switches a named module off. A module that injects another module's contract
+depends on it and initializes after it; nothing declares the dependency, and the host refuses to start when an
+enabled module depends on one that is off. See [Modules](/docs/concepts/modules) for the full lifecycle.
 
 ## Dependency rules
 
@@ -109,7 +105,7 @@ Use this table when deciding where code belongs:
 | Code | Location |
 | --- | --- |
 | Generic handler / result / module / pipeline / RPC primitives | `Elarion` (the framework) |
-| Feature module composition and business handlers | Application project |
+| Module composition and business handlers | Application project |
 | Concrete database / blob / mail / external service implementations | Infrastructure, registered by the host as a platform capability |
 | Middleware, authentication, telemetry exporters, app lifetime | API host |
 | Application-specific domain types | Domain / application projects |
@@ -122,10 +118,11 @@ concrete infrastructure classes, or deployment-specific packages.
 
 1. Create a module namespace, e.g. `MyApp.Application.Modules.Billing`.
 2. Add `[AppModule("Billing")]` to a static partial `BillingModule` class.
-3. Add a source-generated `BillingJsonContext`.
-4. Add services under the namespace and annotate them with `[Service]`.
-5. Add handlers implementing `IHandler<TRequest, Result<TResponse>>`, with DataAnnotations
+3. Add services under the namespace and annotate them with `[Service]`.
+4. Add handlers implementing `IHandler<TRequest, Result<TResponse>>`, with DataAnnotations
    constraints on their request DTOs where the input has a shape to enforce.
-6. Mark handlers for a transport, e.g. `[Handler("billing.someAction")]` or `[HttpEndpoint("billing")]`.
-7. Build. The generators emit the module's `ConfigureDefaultServices`, which the host bootstrapper
-   calls automatically — there is no registration list to maintain.
+5. Mark handlers for a transport, e.g. `[Handler("billing.someAction")]` or `[HttpEndpoint("billing")]`.
+6. Build. The generators emit the module's `ConfigureDefaultServices`, which the host bootstrapper
+   calls automatically, and the JSON metadata of its contract types — there is no registration list to
+   maintain. A contract shape they cannot describe fails the build with `ELRPC016`, whose code fix
+   creates a `BillingJsonContext` for it.

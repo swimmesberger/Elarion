@@ -30,8 +30,8 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
-          # The 11 SDK builds both target frameworks (global.json pins it). Tests run on net11.0 only, so no
-          # .NET 10 runtime is needed here; the net10.0 build is still compiled and packed.
+          # global.json pins the SDK. Runtime packages target net11.0 only (ADR-0136), so the build that is
+          # packed is the build the tests run.
           dotnet-version: 11.0.x
           dotnet-quality: ga
 
@@ -42,16 +42,15 @@ jobs:
         run: dotnet build Elarion.slnx --configuration Release --no-restore
 
       - name: Test
-        # Tests run on net11.0 only: the net10.0 build is compiled (and packed) above, which catches API breaks
-        # between the frameworks, and running the suite twice would double the job for little extra signal.
-        # Run `-f net10.0` locally when a change is framework-specific.
         # --output Detailed streams per-test progress, so a hang shows exactly which tests completed
         # before the silence instead of the job dying with an empty log at the timeout. Deliberately NOT
         # --xunit-info: that flag reproducibly kills the MTP run midway (exit 137, truncated counts).
         run: dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release --no-build --framework net11.0 --output Detailed --report-xunit-trx --report-xunit-trx-filename elarion-results.trx
 
       - name: Pack
-        run: dotnet pack Elarion.slnx --configuration Release --no-build --output artifacts/nuget
+        # -warnaserror: a packaging warning (a NU5xxx, or the Web SDK's warning about packing a sample) fails the job
+        # instead of scrolling past.
+        run: dotnet pack Elarion.slnx --configuration Release --no-build --output artifacts/nuget -warnaserror
 
       - name: Upload NuGet artifacts
         uses: actions/upload-artifact@v7.0.2
@@ -66,10 +65,80 @@ jobs:
           name: dotnet-test-results
           path: tests/**/TestResults/*.trx
 
+  module-template:
+    # The elarion-module template (ADR-0163): the module it creates builds against the packages the .NET job packed and
+    # passes its install test (composed alone with stub ports, a fresh PostgreSQL in a container, started) and its
+    # missing-port test; its UI package type-checks against the repository's contribution kit.
+    name: Module template
+    needs: dotnet
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+          dotnet-quality: ga
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+
+      - name: Download the packed packages
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: nuget-packages
+          path: ${{ runner.temp }}/feed
+
+      - name: Create a module from the template
+        working-directory: ${{ runner.temp }}
+        run: |
+          dotnet new install feed/Elarion.Templates.*.nupkg
+          dotnet new elarion-module --name Contoso.TimeTracking --output module --ui
+          # The Elarion packages come from this build's feed, everything else from nuget.org.
+          cat > module/nuget.config <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="build" value="${{ runner.temp }}/feed" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+            <packageSourceMapping>
+              <packageSource key="build">
+                <package pattern="Elarion" />
+                <package pattern="Elarion.*" />
+              </packageSource>
+              <packageSource key="nuget.org">
+                <package pattern="*" />
+              </packageSource>
+            </packageSourceMapping>
+          </configuration>
+          EOF
+
+      - name: Build and run the install test
+        working-directory: ${{ runner.temp }}/module
+        run: dotnet test --configuration Release --output Detailed
+
+      - name: Type-check the UI package
+        run: |
+          # Packed, not linked: a linked package would bring its own copy of the router's and React's types.
+          (cd src/elarion-contributions && npm ci && npm pack --pack-destination "${{ runner.temp }}")
+          cd "${{ runner.temp }}/module/web"
+          npm install --no-save --no-package-lock typescript@^6.0.3 @tanstack/react-router@^1.170.39 react@^19.3.0 \
+            @types/react@^19.3.0 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz
+          npm run typecheck
+
   aot:
     name: NativeAOT sample
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
 
@@ -94,6 +163,22 @@ jobs:
             exit 1
           fi
 
+      - name: Publish Notebook with NativeAOT
+        # Two modules over a shared kernel marked [assembly: SharedJsonMetadata] (ADR-0180): the formatted text is
+        # described once, by the kernel's generated metadata, and both modules read and write it through it.
+        run: |
+          dotnet publish samples/Notebook/Notebook.Api --configuration Release --runtime linux-x64 \
+            --output artifacts/notebook 2>&1 | tee publish-notebook.log
+          if grep -E "IL[23][0-9]{3}" publish-notebook.log; then
+            echo "::error::The NativeAOT publish reported trimming or AOT warnings."
+            exit 1
+          fi
+
+      - name: Run the Notebook binary
+        # The native binary answers the requests of the sample's tests: the shared JSON metadata works without
+        # reflection, through both modules, over the generated endpoints and the operation wire.
+        run: samples/Notebook/aot-smoke.sh artifacts/notebook/Notebook.Api
+
   npm:
     name: npm (${{ matrix.package }})
     runs-on: ubuntu-latest
@@ -105,10 +190,19 @@ jobs:
       fail-fast: false
       matrix:
         package:
-          - src/elarion-jsonrpc-client-generator
+          - src/elarion-client-generator
           - src/elarion-contributions
           - src/elarion-pwa
           - src/elarion-webpush
+          - src/elarion-ui-headless
+          - src/elarion-ui
+        # A package that links repository packages (`file:` development dependencies) needs them installed first:
+        # `npm ci` runs a linked package's `prepare` (its build), which needs that package's own dependencies.
+        include:
+          - package: src/elarion-ui-headless
+            linked: src/elarion-contributions
+          - package: src/elarion-ui
+            linked: src/elarion-contributions src/elarion-ui-headless
 
     defaults:
       run:
@@ -118,11 +212,21 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: ${{ matrix.package }}/package-lock.json
+
+      - name: Install the linked packages
+        if: matrix.linked
+        working-directory: .
+        env:
+          LINKED: ${{ matrix.linked }}
+        run: |
+          for dir in $LINKED; do
+            (cd "$dir" && npm ci)
+          done
 
       - name: Install
         run: npm ci

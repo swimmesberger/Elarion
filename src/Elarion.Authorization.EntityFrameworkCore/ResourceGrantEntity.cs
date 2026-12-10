@@ -1,8 +1,9 @@
 namespace Elarion.Authorization.EntityFrameworkCore;
 
 /// <summary>
-/// The persisted row backing the resource-grants table: one share of a resource with a principal for an
-/// operation. The <c>Elarion.Abstractions.Authorization.ResourcePrincipal</c> is flattened into the
+/// A row of the resource-grants table as an EF Core model reads it (<c>ApplyElarionResourceGrants</c>): one share of a
+/// resource with a principal for an operation. The resource-grants store (<c>AddElarionPostgreSqlResourceGrants</c>)
+/// writes the table. The <c>Elarion.Abstractions.Authorization.ResourcePrincipal</c> is flattened into the
 /// <see cref="PrincipalKind"/> + <see cref="PrincipalId"/> columns. The composite key is
 /// <c>(ResourceType, ResourceId, PrincipalKind, PrincipalId, Operation)</c>, so a given share is recorded at
 /// most once.

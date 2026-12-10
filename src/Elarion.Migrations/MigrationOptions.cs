@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Migrations;
 
@@ -11,14 +12,15 @@ namespace Elarion.Migrations;
 public sealed record MigrationScriptSource(Assembly Assembly, string? ResourceNamePrefix);
 
 /// <summary>
-/// The database-neutral migration options (ADR-0060, ADR-0081) — step sources (embedded SQL scripts, code
-/// migrations, EF Core migrations), history-table name, out-of-order policy, timeouts, and startup application. Used directly by the neutral <c>AddElarionMigrations</c>
+/// The database-neutral migration options (ADR-0060, ADR-0081, ADR-0143) — step sources (embedded SQL scripts, code
+/// migrations, EF Core migrations), migration streams, history-table name, out-of-order and ahead-of-plan policies, timeouts, and startup application. Used directly by the neutral <c>AddElarionMigrations</c>
 /// registration; a provider may still extend it with engine-specific knobs where a separate options type
 /// is warranted (a PostgreSQL advisory-lock key is a provider-registration argument, not an option here).
 /// </summary>
 public class MigrationOptions {
     private readonly List<MigrationScriptSource> _scriptSources = [];
     private readonly List<IMigrationStepSource> _stepSources = [];
+    private readonly List<MigrationStream> _streams = [];
 
     /// <summary>The assemblies scanned for embedded migration scripts, in registration order.</summary>
     public IReadOnlyList<MigrationScriptSource> ScriptSources => _scriptSources;
@@ -27,9 +29,15 @@ public class MigrationOptions {
     public IReadOnlyList<IMigrationStepSource> StepSources => _stepSources;
 
     /// <summary>
-    /// The history table the runner creates and maintains. A plain identifier, created in the schema the
-    /// connection points at (see the provider's schema handling); defaults to
-    /// <c>elarion_schema_history</c>.
+    /// The migration streams added here (ADR-0143). The DI path adds every <see cref="MigrationStream"/> registered as
+    /// a service, which is how the generated bootstrapper contributes the streams of the modules that own a schema.
+    /// </summary>
+    public IReadOnlyList<MigrationStream> Streams => _streams;
+
+    /// <summary>
+    /// The name of the history table the runner creates and maintains. A plain identifier. The application's stream
+    /// keeps its table in the schema the connection points at (see the provider's schema handling); a module's
+    /// stream keeps a table of this name in its own schema (ADR-0143). Defaults to <c>elarion_schema_history</c>.
     /// </summary>
     public string HistoryTableName { get; set; } = "elarion_schema_history";
 
@@ -38,6 +46,16 @@ public class MigrationOptions {
     /// <see cref="OutOfOrderPolicy.Warn"/>: apply, warn, record in true execution order.
     /// </summary>
     public OutOfOrderPolicy OutOfOrder { get; set; } = OutOfOrderPolicy.Warn;
+
+    /// <summary>
+    /// What to do with a stream whose history records a version above every version its plan knows: a database a newer
+    /// release migrated, which an older release would downgrade. Defaults to <see cref="AheadOfPlanPolicy.Deny"/>.
+    /// The one legitimate case is moving a module out of the application's stream (ADR-0143): its old steps leave the
+    /// application's stream, and when they were newer than every step that stays, the application's stream looks
+    /// ahead. <see cref="AheadOfPlanPolicy.Ignore"/> for that one deployment, or a new step of the application's own,
+    /// covers it.
+    /// </summary>
+    public AheadOfPlanPolicy AheadOfPlan { get; set; } = AheadOfPlanPolicy.Deny;
 
     /// <summary>
     /// The per-command timeout: a transactional script executes as one command, a
@@ -91,6 +109,19 @@ public class MigrationOptions {
     }
 
     /// <summary>
+    /// Adds a migration stream (ADR-0143): the steps inside its scopes run in its own version order and are recorded
+    /// in its own history. A host with a generated bootstrapper does not call this for its modules; the bootstrapper
+    /// registers their streams.
+    /// </summary>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The same options instance for chaining.</returns>
+    public MigrationOptions AddStream(MigrationStream stream) {
+        ArgumentNullException.ThrowIfNull(stream);
+        _streams.Add(stream);
+        return this;
+    }
+
+    /// <summary>
     /// Adds code migrations as steps of the plan without dependency injection (see
     /// <see cref="MigrationServiceCollectionExtensions.AddCodeMigration{T}"/> for the DI path).
     /// </summary>
@@ -99,5 +130,16 @@ public class MigrationOptions {
     public MigrationOptions AddCodeMigrations(params ICodeMigration[] migrations) {
         ArgumentNullException.ThrowIfNull(migrations);
         return AddStepSource(new CodeMigrationStepSource(migrations));
+    }
+
+    /// <summary>
+    /// Adds required data as repeatable steps of the plan without dependency injection (ADR-0154; see
+    /// <see cref="MigrationServiceCollectionExtensions.AddRequiredData{T}"/> for the DI path).
+    /// </summary>
+    /// <param name="data">The required data; each type's name must be unique among the stream's repeatable steps.</param>
+    /// <returns>The same options instance for chaining.</returns>
+    public MigrationOptions AddRequiredData(params IRequiredData[] data) {
+        ArgumentNullException.ThrowIfNull(data);
+        return AddStepSource(new RequiredDataStepSource(data));
     }
 }

@@ -23,7 +23,7 @@ public sealed class ElarionIdentityGeneratorTests {
             [GenerateDbSets]
             [GenerateElarionIdentity<AppUser, AppRole, Guid>]
             public sealed partial class AuthDbContext : DbContext {
-                protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+                protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
             }
         }
         """;
@@ -68,7 +68,7 @@ public sealed class ElarionIdentityGeneratorTests {
                 [GenerateDbSets]
                 [GenerateElarionIdentity<AppUser, AppRole, Guid>]
                 public sealed partial class AuthDbContext : DbContext {
-                    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+                    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
                     partial void OnEntitiesConfigured(ModelBuilder modelBuilder) { /* host's own configuration */ }
                 }
             }

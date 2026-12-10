@@ -8,8 +8,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Generates the assembly's <c>ElarionVariants</c> registry (triggered by <c>[UseElarion]</c> /
-/// <c>[GenerateVariantCatalog]</c>): the compile-time catalog of every
+/// Generates the assembly's <c>ElarionVariants</c> registry: the compile-time catalog of every
 /// <c>[FeatureVariant]</c>/<c>[ConfigurationVariant]</c> switch, aggregated across referenced assemblies from
 /// the Elarion manifest — the variant analog of <c>ElarionPermissions</c>. Per switch it emits an accessor
 /// class (the selector <c>Key</c> plus one <c>const string</c> per value, usable in attributes like
@@ -20,7 +19,6 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class VariantCatalogGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateVariantCatalogAttribute";
     private const string DescriptorFqn = "global::Elarion.Abstractions.Features.VariantDescriptor";
     private const string AxisFqn = "global::Elarion.Abstractions.Features.VariantAxis";
     private const string ListFqn = "global::System.Collections.Generic.IReadOnlyList<" + DescriptorFqn + ">";
@@ -61,7 +59,7 @@ public sealed class VariantCatalogGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Configuration);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var rootNamespace = context.CompilationProvider
             .Select(static (compilation, _) => compilation.AssemblyName ?? string.Empty)
@@ -100,26 +98,20 @@ public sealed class VariantCatalogGenerator : IIncrementalGenerator {
         IReadOnlyList<ModuleScanner.Module> modules,
         string rootNamespace,
         ImmutableArray<ManifestReadResult> manifests) {
-        var manifest = ElarionManifest.Data.Combine(manifests.Select(static r => r.Data));
-
-        // Modules to resolve against: this assembly's plus every referenced assembly's (from the manifest).
-        var moduleScopes = new List<(string Name, string Namespace)>();
-        foreach (var module in modules) moduleScopes.Add((module.Name, module.Namespace));
-
-        foreach (var module in manifest.Modules) moduleScopes.Add((module.ModuleName, module.Namespace));
-
         // Current-compilation entries may reference even an internal contract with typeof (same assembly);
-        // manifest entries only when the contract is public where it was declared.
-        var entries = new List<(ElarionManifest.Variant Variant, bool CanReferenceContract)>();
+        // manifest entries only when the contract is public where it was declared. Each entry's module is resolved
+        // inside the assembly that declares it (ADR-0140): namespaces never match across assemblies.
+        var entries = new List<(ElarionManifest.Variant Variant, bool CanReferenceContract, string? Module)>();
         var seenEntries = new HashSet<ElarionManifest.Variant>();
         foreach (var group in currentGroups)
         foreach (var variant in group)
             if (seenEntries.Add(variant))
-                entries.Add((variant, true));
+                entries.Add((variant, true, ModuleScanner.FindBest(variant.Namespace, modules)?.Name));
 
-        foreach (var variant in manifest.Variants)
+        foreach (var result in manifests)
+        foreach (var variant in result.Data.Variants)
             if (seenEntries.Add(variant))
-                entries.Add((variant, variant.ContractIsPublic));
+                entries.Add((variant, variant.ContractIsPublic, result.Data.OwnerOf(variant.Namespace)));
 
         if (entries.Count == 0) return;
 
@@ -137,9 +129,8 @@ public sealed class VariantCatalogGenerator : IIncrementalGenerator {
                     .Select(static e => e.Variant.Value!)
                     .OrderBy(static v => v, StringComparer.Ordinal)
                     .FirstOrDefault();
-                var declarationNamespace = group
-                    .Select(static e => e.Variant.Namespace)
-                    .OrderBy(static n => n, StringComparer.Ordinal)
+                var declaration = group
+                    .OrderBy(static e => e.Variant.Namespace, StringComparer.Ordinal)
                     .First();
 
                 return new DescriptorModel(
@@ -150,7 +141,7 @@ public sealed class VariantCatalogGenerator : IIncrementalGenerator {
                     values,
                     defaultValue,
                     group.Any(static e => e.Variant.IsDefault),
-                    FindBestModule(declarationNamespace, moduleScopes));
+                    declaration.Module);
             })
             .OrderBy(static d => d.Key, StringComparer.Ordinal)
             .ThenBy(static d => d.ContractFqn, StringComparer.Ordinal)
@@ -335,19 +326,6 @@ public sealed class VariantCatalogGenerator : IIncrementalGenerator {
             .Select(static pair => $"D{pair.Index}");
         sb.Append(string.Join(", ", refs));
         sb.AppendLine(" };");
-    }
-
-    private static string? FindBestModule(string ns, IReadOnlyList<(string Name, string Namespace)> moduleScopes) {
-        (string Name, string Namespace)? best = null;
-        foreach (var module in moduleScopes) {
-            if (!ModuleScanner.IsInScope(ns, module.Namespace) ||
-                (best is not null && module.Namespace.Length <= best.Value.Namespace.Length))
-                continue;
-
-            best = module;
-        }
-
-        return best?.Name;
     }
 
     private static string Pascal(string segment) {

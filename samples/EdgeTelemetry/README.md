@@ -78,7 +78,14 @@ dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api -c Release -o out
 ./out/EdgeTelemetry.Api
 ```
 
+Every call carries the device key: each handler requires a signed-in caller holding the permission named like its
+operation ([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)), and the
+host signs a device in from the `X-Device-Key` header (`Telemetry:DeviceKey` in `appsettings.json`) with the
+`device` role, which one line in `AddElarion` grants every permission: `UseAuthorization(grants => grants.GrantAll("device"))`.
+
 ```bash
+alias curl='curl -H "X-Device-Key: local-development-key"'
+
 curl -X POST localhost:5217/readings -H 'Content-Type: application/json' -d '[
   {"deviceId":"edge-1","metric":"temperature","value":21.5,"recordedAt":"2026-07-14T10:00:00Z"},
   {"deviceId":"edge-1","metric":"temperature","value":23.0,"recordedAt":"2026-07-14T10:30:00Z",
@@ -95,6 +102,18 @@ curl -o edge-1.xlsx "localhost:5217/devices/edge-1/readings.xlsx?metric=temperat
 curl -X POST localhost:5217/readings/import -H 'Content-Type: application/json' \
   -d "{\"workbook\":{\"contentType\":\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\",\"data\":\"$(base64 < edge-1.xlsx | tr -d '\n')\"}}"
 # → {"written":0} for the file just downloaded; a broken row answers 400 with one located problem per cell
+
+# The device registry: rows by key, with a version
+curl -X POST localhost:5217/devices -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","name":"Roof","kind":"Gateway"}'
+curl -X POST localhost:5217/devices/rename -H 'Content-Type: application/json' -d '{"deviceId":"edge-1","name":"Roof north","version":1}'
+# → {"deviceId":"edge-1","name":"Roof north","kind":"Gateway","version":2}; the same request again answers 409 (concurrency.conflict)
+curl localhost:5217/devices/edge-1
+
+# Lists on the SQL session (spec 0031): a numbered page with its total, and a feed paged by cursor
+curl "localhost:5217/devices?page=1&size=20&sort=kind,-name"              # {"items":[…],"total":…,"hasNext":…}
+curl "localhost:5217/devices?kind=Gateway"                                # the filter the "gateways" preset sends
+curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50"  # newest first, with endCursor
+curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<endCursor>"
 ```
 
 ## What to look at
@@ -126,7 +145,7 @@ curl -X POST localhost:5217/readings/import -H 'Content-Type: application/json' 
   without reflection. `ExportReadingsSpreadsheet` returns `SpreadsheetWorkbook.ToStreamedFile` over the
   unbuffered query: the workbook streams to the response while rows come off the reader.
   `ImportReadingsSpreadsheet` reads an uploaded `.xlsx`, `.xlsb` or `.xls` through `SpreadsheetReader`,
-  which checks the record's DataAnnotations on every row (`AddElarionValidation()`), and answers
+  which checks the record's DataAnnotations on every row (the validator `Elarion.Validation` registers), and answers
   `result.ToAppError("workbook")` (one 400 entry per located problem) or inserts the readings.
 - **`Modules/Telemetry/TelemetryContracts.cs`** — the whole data contract. `ReadingRow` is a
   `[SqlRecord]`: the generated `ReadingRowSqlMapper` carries ordinal-cached typed reads, typed
@@ -134,12 +153,29 @@ curl -X POST localhost:5217/readings/import -H 'Content-Type: application/json' 
   `MetricBucket` shows that a `[SqlRecord]` needs no physical table — it binds the `time_bucket`
   projection. The `[SqlJson]` meta column rides the module's `JsonSerializerContext`, which the
   bootstrapper contributes to the canonical options (ADR-0023) — one JSON config for HTTP bodies,
-  ProblemDetails, and the jsonb column.
-- **`Program.cs`** — the slim builder plus `AddElarion(configuration)` (the generated bootstrapper:
-  module-gated handler registrations + JSON contexts), `AddElarionHttpJson()` (canonical JSON onto
-  minimal-API binding, ProblemDetails included), `AddElarionSqlMappers()`, and — after the single
-  `AddElarionPostgreSql(connectionString)` picks the provider — the neutral `AddElarionSqlUnitOfWork()` and
-  `AddElarionMigrations(…)` for schema-before-traffic. Each unary endpoint is one
+  ProblemDetails, and the jsonb column. `DeviceRow` marks its key `[SqlKey]` and its version
+  `[SqlVersion]`, so `RegisterDevice`, `GetDevice` and `RenameDevice` hold no SQL: `db.FindAsync(DeviceRow.ByKey(id))`,
+  `db.InsertAsync(row)`, and `db.FindAsync(key, command.Version)` followed by `db.UpdateAsync(device with { Name = … })`,
+  whose stale-version result the handler returns as it is (`409`, ADR-0137). Its `DeviceKind` enum is stored by
+  its name in a `text` column, the generator's default for an enum
+  ([mapped types](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping), spec 0017).
+  `ListDevices` and `ListReadings` page a statement they write without paging (`db.QueryOffsetPageAsync`,
+  `db.QueryKeysetPageAsync`); their `SqlSortMap` names the generated sortable columns (`DeviceRow.SortBy.Name`), and
+  `TelemetryJsonContext` lists the two generic page envelopes the generator does not describe.
+  `ProvisioningRow` declares nothing: `[SqlRecord("device_provisioning", FromSchema = true)]` takes its properties
+  and its key from the table in the schema snapshot.
+- **`elarion-sql-schema.json`** — the schema snapshot (ADR-0150): every table the plan creates, the outbox's and the
+  idempotency store's streams included, written by `dotnet run -- db snapshot` on a throwaway database. The build
+  checks every `[SqlRecord]` against it (a wrong column or type is a compile error) and generates `ProvisioningRow`
+  from it. After a new script, run `db snapshot` against a TimescaleDB server and commit both files;
+  `dotnet run -- db status` tells a database's state, and `dotnet run -- migration add <Name>` names the next
+  script.
+- **`Program.cs`** — the slim builder, the neutral `AddElarionMigrations(…)` for schema-before-traffic, and the
+  composition entry: `builder.AddElarion(elarion => elarion.UsePostgreSql(…))` names the database once (its SQL
+  session is the unit of work) and registers what the composed module uses (module-gated handler registrations,
+  JSON metadata, the validator, the canonical JSON of minimal-API binding with ProblemDetails, the inbox's
+  store), then `AddElarionSqlMappers()`. `app.UseElarion()` and `app.MapElarion()` add the current user and every
+  generated route. Each unary endpoint is one
   line: bind → typed handler call → `ElarionHttpResults.ToResult` (200 / 400 / 404 ProblemDetails).
   The stream endpoint is the same RDG-visible shape: its typed `MapGet` builds the request and returns
   `ElarionHttpResults.ToStreamResult`; that lazy result owns native SSE framing and invocation lifetime,
@@ -148,7 +184,8 @@ curl -X POST localhost:5217/readings/import -H 'Content-Type: application/json' 
   Docker-gated skip): startup migrates (extension + hypertable included), ingest flows through the
   handler pipeline into the generated mapper, a retransmit writes zero rows, the rollup reads
   back through the projection mapper, and a spreadsheet export reads back while an import with a broken
-  row is refused with the cell named.
+  row is refused with the cell named. Last, the migrated database is compared with the committed schema snapshot
+  (`SchemaDrift.CheckAsync`), the check `db status` runs in CI.
 - **`EdgeTelemetry.AppHost`** — the one-click dev loop: Aspire provisions the TimescaleDB container
   (the same Postgres resource with a different image — the ADR-0056 posture in one line) and injects
   the connection string plus the OTLP endpoint. **Observability is composition too**: when

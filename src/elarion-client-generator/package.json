@@ -1,0 +1,48 @@
+{
+  "name": "@swimmesberger/elarion-client-generator",
+  "version": "0.1.0",
+  "description": "Generate TypeScript RPC contracts, Zod schemas, and a fetch client for Elarion's operation wire (one URL per operation) from an Elarion rpc-schema.json export.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "elarion-client-generator": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/generate.d.ts",
+      "import": "./dist/generate.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/swimmesberger/Elarion.git",
+    "directory": "src/elarion-client-generator"
+  },
+  "bugs": {
+    "url": "https://github.com/swimmesberger/Elarion/issues"
+  },
+  "homepage": "https://github.com/swimmesberger/Elarion#readme",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.8",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.2",
+    "zod": "^4.6.7"
+  }
+}

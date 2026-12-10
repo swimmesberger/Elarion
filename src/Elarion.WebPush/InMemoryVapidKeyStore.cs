@@ -4,7 +4,7 @@ namespace Elarion.WebPush;
 /// The process-local <see cref="IVapidKeyStore"/> default. The key pair is lost on restart, which
 /// invalidates every browser subscription — acceptable only next to the equally volatile
 /// <see cref="InMemoryPushSubscriptionStore"/>, for tests and single-node development. Production uses
-/// <c>Elarion.WebPush.EntityFrameworkCore</c> or configured keys.
+/// <c>Elarion.WebPush.Sql</c> or configured keys.
 /// </summary>
 public sealed class InMemoryVapidKeyStore : IVapidKeyStore {
     private VapidKeys? _keys;

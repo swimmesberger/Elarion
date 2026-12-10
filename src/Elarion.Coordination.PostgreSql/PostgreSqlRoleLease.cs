@@ -1,20 +1,16 @@
-using System.Runtime.CompilerServices;
 using Elarion.Abstractions.Coordination;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Metadata;
-using Microsoft.EntityFrameworkCore.Storage;
+using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.Coordination.PostgreSql;
 
 /// <summary>
-/// PostgreSQL implementation of <see cref="IRoleLease"/> (ADR-0049): one conditional-upsert row per
-/// role — acquisition succeeds when this instance already owns the row or the previous hold has
-/// expired, so exactly one instance holds the role at a time and failover is bounded by
-/// <see cref="RoleLeaseOptions.LeaseDuration"/>. The <see cref="RoleLeaseHeartbeatService{TDbContext}"/>
-/// renews on <see cref="RoleLeaseOptions.RenewInterval"/>.
+/// PostgreSQL implementation of <see cref="IRoleLease"/> (ADR-0049), written once against the SQL session (ADR-0145):
+/// one conditional-upsert <see cref="RoleLeaseRow"/> per role — acquisition succeeds when this instance already owns
+/// the row or the previous hold has expired, so exactly one instance holds the role at a time and failover is bounded
+/// by <see cref="RoleLeaseOptions.LeaseDuration"/>. The <see cref="RoleLeaseHeartbeatService"/> renews on
+/// <see cref="RoleLeaseOptions.RenewInterval"/>.
 /// </summary>
 /// <remarks>
 /// <see cref="IsHeld"/> answers from a locally cached, monotonically-clocked hold-until instant that
@@ -22,20 +18,16 @@ namespace Elarion.Coordination.PostgreSql;
 /// stops acting as the holder <em>before</em> another can legitimately take over, so the only
 /// double-holding window is a clock-skew/GC-pause pathology, which lease consumers must tolerate
 /// (e.g. actors absorb it through snapshot ETags + the transparent conflict retry, ADR-0047). All
-/// comparisons use the passed-in application clock, never the database clock.
+/// comparisons use the passed-in application clock, never the database clock. Each attempt runs on a session of
+/// its own (<see cref="SqlDatabaseExtensions.OpenSessionAsync"/>), one autocommitted statement at a time, outside any
+/// request's unit of work.
 /// </remarks>
-public sealed class PostgreSqlRoleLease<TDbContext>(
+internal sealed class PostgreSqlRoleLease(
     IServiceScopeFactory scopeFactory,
     RoleLeaseOptions options,
     TimeProvider timeProvider,
-    ILogger<PostgreSqlRoleLease<TDbContext>> logger,
-    IInstanceAddressProvider? addressProvider = null) : IRoleLease
-    where TDbContext : DbContext {
-    // Provider- and schema-specific (delimited identifiers, resolved column names), so built once per model.
-    // Weak-keyed on the model: an app that builds many models in one process (for example a test suite
-    // with one model per host) would otherwise keep every model, and its SQL, alive for the process lifetime.
-    private static readonly ConditionalWeakTable<IModel, string> AcquireSqlCache = new();
-
+    ILogger<PostgreSqlRoleLease> logger,
+    IInstanceAddressProvider? addressProvider = null) : IRoleLease {
     private long _heldUntilTimestamp;
     private volatile string? _currentHolder;
     private volatile string? _currentHolderAddress;
@@ -67,16 +59,28 @@ public sealed class PostgreSqlRoleLease<TDbContext>(
         // Consulted per renewal (heartbeat cadence), because server addresses may only become known
         // after the host has started listening.
         var advertisedAddress = options.AdvertisedAddress ?? addressProvider?.GetInstanceAddress();
+        var role = options.RoleName;
+        var owner = options.InstanceId;
+        var expiresOnUtc = now + options.LeaseDuration;
 
+        // The catalog, resolved per attempt: on a store per tenant the lease belongs to no tenant (ADR-0160).
         await using var scope = scopeFactory.CreateAsyncScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<TDbContext>();
-        var sql = AcquireSqlCache.GetOrAdd(dbContext.Model, static (_, context) => BuildAcquireSql(context), dbContext);
-        // A missing address is a plain null parameter (EF has no type mapping for DBNull); the SQL
-        // casts it explicitly because PostgreSQL cannot infer an untyped NULL's type.
-        object?[] parameters =
-            [options.RoleName, options.InstanceId, advertisedAddress, now + options.LeaseDuration, now];
-        var acquired = await dbContext.Database
-            .ExecuteSqlRawAsync(sql, parameters!, cancellationToken)
+        var database = scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
+        await using var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false);
+
+        // Renew when we already own the row, take over when the previous hold expired (now = the application
+        // clock — the database clock is never consulted). One affected row = held. The target row is referenced
+        // through an alias, as ON CONFLICT's DO UPDATE WHERE needs. The address is cast explicitly: it is nullable,
+        // and PostgreSQL cannot infer the type of an untyped NULL parameter.
+        var acquired = await session.ExecuteAsync(
+                $"""
+                 INSERT INTO {RoleLeaseRow.Table} AS lease (role, owner, address, expires_on_utc)
+                 VALUES ({role}, {owner}, CAST({advertisedAddress} AS character varying), {expiresOnUtc})
+                 ON CONFLICT (role) DO UPDATE SET owner = EXCLUDED.owner, address = EXCLUDED.address,
+                     expires_on_utc = EXCLUDED.expires_on_utc
+                 WHERE lease.owner = EXCLUDED.owner OR lease.expires_on_utc <= {now}
+                 """,
+                cancellationToken)
             .ConfigureAwait(false) == 1;
 
         if (acquired) {
@@ -84,29 +88,24 @@ public sealed class PostgreSqlRoleLease<TDbContext>(
             Volatile.Write(
                 ref _heldUntilTimestamp,
                 attemptTimestamp + (long)(holdFor.TotalSeconds * timeProvider.TimestampFrequency));
-            _currentHolder = options.InstanceId;
+            _currentHolder = owner;
             _currentHolderAddress = advertisedAddress;
             if (!wasHeld)
                 logger.LogInformation(
                     "Instance {InstanceId} acquired the role lease '{Role}'.",
-                    options.InstanceId, options.RoleName);
+                    owner, role);
 
             return true;
         }
 
         Volatile.Write(ref _heldUntilTimestamp, 0);
-        var holderRow = await dbContext.Set<RoleLeaseEntity>()
-            .AsNoTracking()
-            .Where(entity => entity.Role == options.RoleName)
-            .Select(entity => new { entity.Owner, entity.Address })
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
-        _currentHolder = holderRow?.Owner;
-        _currentHolderAddress = holderRow?.Address;
+        var holder = await session.FindAsync(RoleLeaseRow.ByKey(role), cancellationToken).ConfigureAwait(false);
+        _currentHolder = holder?.Owner;
+        _currentHolderAddress = holder?.Address;
         if (wasHeld)
             logger.LogWarning(
                 "Instance {InstanceId} lost the role lease '{Role}' to {Holder}.",
-                options.InstanceId, options.RoleName, _currentHolder);
+                owner, role, _currentHolder);
 
         return false;
     }
@@ -118,51 +117,15 @@ public sealed class PostgreSqlRoleLease<TDbContext>(
     internal async ValueTask ReleaseAsync(CancellationToken cancellationToken) {
         Volatile.Write(ref _heldUntilTimestamp, 0);
         var now = timeProvider.GetUtcNow();
+        var role = options.RoleName;
+        var owner = options.InstanceId;
+
         await using var scope = scopeFactory.CreateAsyncScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<TDbContext>();
-        await dbContext.Set<RoleLeaseEntity>()
-            .Where(entity => entity.Role == options.RoleName && entity.Owner == options.InstanceId)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(entity => entity.ExpiresOnUtc, now), cancellationToken)
+        var database = scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
+        await using var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false);
+        await session.ExecuteAsync(
+                $"UPDATE {RoleLeaseRow.Table} SET expires_on_utc = {now} WHERE role = {role} AND owner = {owner}",
+                cancellationToken)
             .ConfigureAwait(false);
-    }
-
-    private static string BuildAcquireSql(DbContext context) {
-        var entityType = context.Model.FindEntityType(typeof(RoleLeaseEntity))
-                         ?? throw new InvalidOperationException(
-                             "The RoleLeaseEntity is not mapped. Call modelBuilder.UseElarionRoleLeases() in OnModelCreating "
-                             + "or annotate the context with [GenerateElarionRoleLeases].");
-        var sqlHelper = context.GetService<ISqlGenerationHelper>();
-
-        var tableName = entityType.GetTableName()
-                        ?? throw new InvalidOperationException("The RoleLeaseEntity is not mapped to a table.");
-        var schema = entityType.GetSchema();
-        var storeObject = StoreObjectIdentifier.Table(tableName, schema);
-
-        string Column(string propertyName) {
-            var property = entityType.FindProperty(propertyName)
-                           ?? throw new InvalidOperationException(
-                               $"The RoleLeaseEntity.{propertyName} property is not mapped.");
-            var columnName = property.GetColumnName(storeObject)
-                             ?? throw new InvalidOperationException(
-                                 $"The RoleLeaseEntity.{propertyName} property has no column.");
-            return sqlHelper.DelimitIdentifier(columnName);
-        }
-
-        var table = sqlHelper.DelimitIdentifier(tableName, schema);
-        var roleCol = Column(nameof(RoleLeaseEntity.Role));
-        var ownerCol = Column(nameof(RoleLeaseEntity.Owner));
-        var addressCol = Column(nameof(RoleLeaseEntity.Address));
-        var expiresCol = Column(nameof(RoleLeaseEntity.ExpiresOnUtc));
-
-        // Renew when we already own the row, take over when the previous hold expired ({4} = the
-        // application clock's now — the database clock is never consulted). One affected row = held.
-        // The target row is referenced through an alias: ON CONFLICT's DO UPDATE WHERE cannot use a
-        // schema-qualified table name. The address is cast explicitly: it is nullable, and PostgreSQL
-        // cannot infer the type of an untyped NULL parameter.
-        return $"INSERT INTO {table} AS lease ({roleCol}, {ownerCol}, {addressCol}, {expiresCol}) " +
-               "VALUES ({0}, {1}, CAST({2} AS character varying), {3}) " +
-               $"ON CONFLICT ({roleCol}) DO UPDATE SET {ownerCol} = EXCLUDED.{ownerCol}, " +
-               $"{addressCol} = EXCLUDED.{addressCol}, {expiresCol} = EXCLUDED.{expiresCol} " +
-               $"WHERE lease.{ownerCol} = EXCLUDED.{ownerCol} OR lease.{expiresCol} <= {{4}}";
     }
 }

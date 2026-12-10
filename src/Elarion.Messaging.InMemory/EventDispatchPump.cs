@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -135,6 +137,12 @@ internal sealed class EventDispatchPump : BackgroundService {
 
         await using var scope = _scopeFactory.CreateAsyncScope();
 
+        // Enter the publisher's tenant, so a consumer reads and writes where the event was published (under a store
+        // per tenant, the tenant's store), as the outbox's delivery does (ADR-0166).
+        using var tenant = envelope.TenantId is { } tenantId
+            ? scope.ServiceProvider.GetService<ITenantContext>()?.Scope(tenantId)
+            : null;
+
         // Seed the delivered message id as the scope's idempotency key so the inbox decorator on handler-form
         // consumers (ADR-0022) claims per (consumer, message). Soft-resolved: without AddElarionIdempotency the
         // seam is absent and consumers simply run un-deduped, exactly as before the inbox existed.
@@ -144,8 +152,10 @@ internal sealed class EventDispatchPump : BackgroundService {
         foreach (var descriptor in subscribers) {
             var startTimestamp = Stopwatch.GetTimestamp();
             try {
-                await descriptor.InvokeAsync!(scope.ServiceProvider, envelope.Event, envelope.Context, ct)
-                    .ConfigureAwait(false);
+                // The consumer runs as its own module's code (ADR-0172); the pump around it runs as the application.
+                using (ModuleCode.EnterIfTracked(scope.ServiceProvider, descriptor.ServiceType))
+                    await descriptor.InvokeAsync!(scope.ServiceProvider, envelope.Event, envelope.Context, ct)
+                        .ConfigureAwait(false);
                 EventTelemetry.RecordConsumer(
                     eventName, descriptor.ServiceType.Name, "ok",
                     Stopwatch.GetElapsedTime(startTimestamp));

@@ -7,6 +7,7 @@ using Elarion.Abstractions.Serialization;
 using Elarion.JsonRpc;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.JsonRpc;
 
@@ -156,7 +157,7 @@ public sealed partial class PresenceRequiredTests {
             .MapDelegate<InitGuardedUpdate, Saved>("init.update", (_, _, _) => Ok())
             .Freeze();
 
-        var methods = JsonNode.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options))!["methods"]!;
+        var methods = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options))!["methods"]!;
 
         Required(methods, "plain.update").Should().Equal("id");
         Required(methods, "type.update").Should().Equal("id", "notes", "lengthMm");

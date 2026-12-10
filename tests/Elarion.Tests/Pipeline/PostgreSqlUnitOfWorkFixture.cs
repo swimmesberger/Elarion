@@ -6,8 +6,10 @@ using Xunit;
 namespace Elarion.Tests.Pipeline;
 
 /// <summary>
-/// Starts a disposable PostgreSQL container for the EF Core unit-of-work integration tests and creates the
-/// schema once. Skips (never fails) when Docker is unavailable, mirroring the idempotency/settings fixtures.
+/// Starts a disposable PostgreSQL container for the unit-of-work integration tests and creates the schema once.
+/// <see cref="CreateSession"/> opens a request scope of a host that registers the database for the SQL session and
+/// <see cref="UnitOfWorkDbContext"/> on it, as an application does (ADR-0142). Skips (never fails) when Docker is
+/// unavailable, mirroring the idempotency/settings fixtures.
 /// </summary>
 public sealed class PostgreSqlUnitOfWorkFixture : IAsyncLifetime {
     private PostgreSqlContainer? _container;
@@ -16,7 +18,9 @@ public sealed class PostgreSqlUnitOfWorkFixture : IAsyncLifetime {
 
     public string SkipReason { get; private set; } = "";
 
-    private string ConnectionString { get; set; } = "";
+    public string ConnectionString { get; private set; } = "";
+
+    private SqlSessionTestHost<UnitOfWorkDbContext>? _host;
 
     public async ValueTask InitializeAsync() {
         PostgreSqlContainer container;
@@ -33,11 +37,18 @@ public sealed class PostgreSqlUnitOfWorkFixture : IAsyncLifetime {
         ConnectionString = container.GetConnectionString();
         await using var context = CreateContext();
         await context.Database.EnsureCreatedAsync();
+        _host = new SqlSessionTestHost<UnitOfWorkDbContext>(ConnectionString);
         IsAvailable = true;
     }
 
     public async ValueTask DisposeAsync() {
+        if (_host is not null) await _host.DisposeAsync();
         await TestContainerLifecycle.Shared.DisposeAsync(_container);
+    }
+
+    /// <summary>A request scope with its SQL session, its unit of work (the same session) and the context on it.</summary>
+    public SessionScope<UnitOfWorkDbContext> CreateSession() {
+        return _host!.CreateScope();
     }
 
     public UnitOfWorkDbContext CreateContext() {
@@ -55,7 +66,15 @@ public sealed class UnitOfWorkDbContext(DbContextOptions<UnitOfWorkDbContext> op
 
     public DbSet<CodedWidgetRow> CodedWidgets => Set<CodedWidgetRow>();
 
+    public DbSet<VersionedWidgetRow> VersionedWidgets => Set<VersionedWidgetRow>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
+        // A row with a concurrency token, for the stale row of spec 0011.
+        modelBuilder.Entity<VersionedWidgetRow>(builder => {
+            builder.ToTable("versioned_widgets");
+            builder.HasKey(row => row.Id);
+            builder.Property(row => row.Version).IsConcurrencyToken();
+        });
         modelBuilder.Entity<WidgetRow>(builder => {
             builder.ToTable("widgets");
             builder.HasKey(row => row.Id);
@@ -90,6 +109,15 @@ public sealed class ScopedWidgetRow {
     public required string Id { get; init; }
 
     public required string Tenant { get; init; }
+}
+
+/// <summary>A row whose <see cref="Version"/> is a concurrency token: a save of a stale copy affects no row.</summary>
+public sealed class VersionedWidgetRow {
+    public required string Id { get; init; }
+
+    public required string Name { get; set; }
+
+    public int Version { get; set; }
 }
 
 /// <summary>A strongly typed id stored as text.</summary>

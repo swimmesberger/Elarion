@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Elarion.Messaging.Outbox;
 
 /// <summary>
-/// Configures the EF Core transactional outbox and its background delivery worker.
+/// Configures the transactional outbox and its background delivery worker.
 /// </summary>
 public sealed class OutboxOptions {
     /// <summary>

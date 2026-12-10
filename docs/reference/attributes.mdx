@@ -17,19 +17,105 @@ behavior behind each attribute see the linked capability or concept page.
 ### `[AppModule]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** groups handlers/services/jobs/consumers under a module boundary and emits the `{ModuleType}ElarionModuleServices.ConfigureDefaultServices` sibling plus host bootstrapping; feature modules are gated by `Modules:{Name}:Enabled`.
+- **Triggers:** groups handlers/services/jobs/consumers under a module boundary and emits the `{ModuleType}ElarionModuleServices.ConfigureDefaultServices` sibling plus host bootstrapping. Dependencies on other modules are derived from injected types and from the [read surfaces](#readsurface) its SQL reads; only modules the host names in `[assembly: SwitchableModules]` are gated by `Modules:{Name}:Enabled`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) | required | Unique module name; used for the feature-flag key `Modules:{Name}:Enabled` and logging. |
-| `Kind` | `AppModuleKind` (init) | `Feature` | `Feature` (optional, can be disabled) or `Core` (always enabled, ignores feature flags). |
-| `DependsOn` | `string?` (init) | `null` | Comma-separated module names this module depends on; the generator orders modules so dependencies initialize first. Modules that depend on each other initialize together (`ELMOD009`), an unknown name is `ELMOD010`. See [Ordering with DependsOn](/docs/concepts/modules#ordering-with-dependson). |
+| `name` | `string` (ctor) | required | Unique module name; used for the switch key `Modules:{Name}:Enabled`, the assembly attributes below, and logging. |
+| `Schema` | `string?` (named) | `null` | The schema that holds the module's data, a plain identifier (`"time_tracking"`). It gives the module a [migration stream](/docs/capabilities/migrations#module-migration-streams) of its own: its own versions and its history in that schema. The generated `AddElarion` registers the stream with `AddElarionMigrationStream`, outside the module's switch, when the host references `Elarion.Migrations`. `null` keeps the module's steps in the application's stream. |
 
-The class may optionally implement convention-based statics: `ConfigureServices(IServiceCollection, IConfiguration)`, `MapEndpoints(IEndpointRouteBuilder)`, `GetJsonTypeInfoResolver()`, and `ConfigureEndpointGroup(IEndpointRouteBuilder)`.
-
-**`AppModuleKind`:** `Feature` (= 0), `Core` (= 1).
+The class may optionally implement convention-based statics: `ConfigureServices(IServiceCollection, IConfiguration)`, `MapEndpoints(IEndpointRouteBuilder)`, and `ConfigureEndpointGroup(IEndpointRouteBuilder)`. It declares no JSON hook: the `JsonSerializerContext` classes under the module's namespace are the module's ([serialization](/docs/capabilities/serialization#a-modules-json-contexts)).
 
 See [Modules](/docs/concepts/modules).
+
+### `[assembly: ModuleContracts]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** assembly
+- **Triggers:** makes the assembly the contract assembly of the named module: every type in it belongs to that module, and other modules may inject its public types (their module then depends on it). The assembly references `Elarion.Abstractions` only; the generators of the consuming assemblies read the attribute from metadata.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `module` | `string` (ctor) | required | The name of the module, as its `[AppModule]` names it. |
+
+### `[assembly: ModulePart]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** assembly
+- **Triggers:** makes the assembly a part of the named module: everything in it belongs to the module whatever its namespace, its generated registrations go into `{RootNamespace}.{Module}ModulePartElarionModuleServices`, and the host calls that registrar inside the module's switch, after the module's own registrations. An assembly belongs to a module in one role only (`ELMOD015`); a part of a module the host does not compose is `ELMOD013`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `module` | `string` (ctor) | required | The name of the module, as its `[AppModule]` names it. |
+
+### `[assembly: SwitchableModules]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** assembly (the host's bootstrapper assembly)
+- **Triggers:** names the modules configuration may switch off with `Modules:{Name}:Enabled`. Every other module is always on, and the host refuses to start when configuration switches it off. A name no composed module carries is `ELMOD014`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `modules` | `params string[]` (ctor) | required | The names of the switchable modules. |
+
+### `[RequiredPort]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** interface
+- **Triggers:** declares an interface the module requires and does not implement: exactly one implementation, supplied by the host or another module. Declare it public in the module's contract assembly, its own assembly or one of its parts. When the service provider of a host is built, a composed module that is on and has a required port with no implementation, or with more than one, refuses the host with one sentence per gap: `Module TimeTracking requires IWorkerDirectory, and no implementation is registered.` A switched-off module requires nothing. Marker only — no parameters. Diagnostics `ELMOD016` (a port that belongs to no module) / `ELMOD017` (a port that is not public).
+
+```csharp
+[RequiredPort]
+public interface IWorkerDirectory {
+    ValueTask<Worker?> FindAsync(string person, CancellationToken ct = default);
+}
+```
+
+### `[ExtensionPoint]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** interface
+- **Triggers:** declares an interface other modules contribute to: any number of implementations, none included, which the declaring module consumes by injecting `IEnumerable<T>`. No contribution is a designed state, not a gap. Declared and checked like `[RequiredPort]` (`ELMOD016`, `ELMOD017`). Marker only — no parameters.
+
+See [Cross-module communication › Required ports and extension points](/docs/concepts/cross-module-communication#required-ports-and-extension-points) and [ADR-0153](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0153-required-ports-and-extension-points.md).
+
+### `[ReadSurface]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** class (the `[AppModule]` class), assembly (the module's contract assembly)
+- **Triggers:** publishes relations of the module's schema, usually views, as its read surface: other modules may read and join them, and every other relation of the schema is private. A module that reads one depends on its owner (a read dependency, derived from its SQL); its stream runs after the owner's. A read of a private relation is `ELMOD020` (or `ELMOD025` in the host), a write of any relation of another module `ELMOD021`, an invalid entry `ELMOD023`. On a PostgreSQL host with `EnforceModuleBoundaries()` the database grants `SELECT` on exactly these relations. May be repeated.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `relations` | `params string[]` (ctor) | required | Each `schema.name`, in the module's own schema (`[AppModule(…, Schema = "billing")]`). |
+
+```csharp
+[AppModule("Billing", Schema = "billing")]
+[ReadSurface("billing.invoices")]
+public static partial class BillingModule;
+
+// or, in Billing's contract assembly
+[assembly: ModuleContracts("Billing")]
+[assembly: ReadSurface("billing.invoices")]
+```
+
+### `[OptionalSource]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** class (a handler)
+- **Triggers:** makes the handler's reads of the named module's read surface optional: the application may not compose that module. The generated pipeline then gets a gate at the feature gate's place that answers the generic not-found without running the handler while the module is not composed; a composed module that configuration switches off counts as composed. A migration script of the module that names a relation of an optional source is `ELMOD022`; an attribute on a type that is no handler, on a handler whose response cannot carry a failure (not a `Result`), or naming the handler's own module is `ELMOD026`. May be repeated, one per module.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `module` | `string` (ctor) | required | The name of the module, as its `[AppModule]` names it. |
+
+### `[ExternalSchema]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** assembly (the host, or a module's assembly)
+- **Triggers:** declares schemas of the application's database that no module owns and that modules may name in their SQL: an extension's (`cron`, `partman`, `timescaledb_information`), or the application's own when it is not `public`. The host's build reports a relation in a schema no module of the application owns (`ELMOD027`); a declared schema is not reported. On a module's assembly it is carried to every host that composes the module. `public` and the system schemas (`pg_catalog`, `information_schema`, `pg_*`) need no declaration. A schema a module owns stays that module's. May be repeated.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `schemas` | `params string[]` (ctor) | required | The schemas, as the SQL names them: unquoted names in lower case, quoted names as written. |
+
+```csharp
+[assembly: ExternalSchema("cron", "partman")]
+```
+
+See [Modules › Reading across modules](/docs/concepts/modules#reading-across-modules) and [ADR-0171](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0171-modules-read-each-other-through-read-surfaces.md).
 
 ### `[Service]`
 
@@ -45,23 +131,6 @@ See [Modules](/docs/concepts/modules).
 **`ServiceScope`:** `Scoped`, `Singleton`, `Transient`.
 
 See [Services](/docs/concepts/services).
-
-### `[GenerateKernelServiceRegistration]`
-
-- **Package:** `Elarion.Abstractions` · **Applies to:** method (a `static partial` extension method the generator implements)
-- **Triggers:** the `ModuleServiceRegistrationGenerator` fills in the method body with every **kernel service** of the declaring assembly — every `[Service]` class whose namespace lies under no `[AppModule]` — registered with its own scope, contracts and hosted-service forwarder, exactly as a module registers its services. A service inside a module is never included. The method is pulled by the host's composition root, once; no bootstrapper invokes it and no configuration gates it. It works with or without `[assembly: UseElarion]`. The method shape is fixed (`ELSG022` otherwise): `static partial IServiceCollection Name(this IServiceCollection services)` on a non-generic static partial class, without a hand-written implementation. No parameters.
-
-```csharp
-public static partial class KernelServices {
-    [GenerateKernelServiceRegistration]
-    public static partial IServiceCollection AddKernelServices(this IServiceCollection services);
-}
-
-// host composition root:
-services.AddKernelServices();
-```
-
-Diagnostics `ELSG021` (a kernel service in an assembly without the method — warning) / `ELSG022` (invalid method shape) / `ELSG023` (a second method in the assembly). See [Services — kernel services](/docs/concepts/services#kernel-services).
 
 ### `[GenerateContractSetRegistration]`
 
@@ -85,14 +154,16 @@ services.AddPacketBindings();
 
 Diagnostics `ELSG014` (contract not an interface/abstract class) / `ELSG015` (empty set) / `ELSG016` (same contract declared twice) / `ELSG017` (generic implementation) / `ELSG018` (implementation also a `[Service]` under the same contract) / `ELSG019` (invalid method shape). See [Services — module services vs. contract sets](/docs/concepts/services#module-services-vs-contract-sets).
 
-### `[DecoratorList]`
+### `[HandlerDecorator]`
 
-- **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class
-- **Triggers:** declares the decorator types for an application-owned pipeline profile attribute so the generator can read the list at compile time. (Pipeline profile attributes themselves, e.g. `DefaultPipelineAttribute`, are application-defined, not framework-shipped.)
+- **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (an open generic decorator of `IHandler<,>` or `IStreamHandler<,>`)
+- **Triggers:** makes the class an application decorator: the generator puts it into the pipeline of every handler in its scope — the module whose namespace or module part declares it, otherwise every handler of the assembly — at the given slot. Generic constraints and a static `AppliesTo` predicate narrow it. `HostWide = true` makes it wrap every handler the host composes, those of referenced assemblies included; only the host's assembly, the one that gets the bootstrapper, may declare one (`ELPIPE007`), and it may not have generic constraints (`ELPIPE006`). A decorator the generator cannot construct is `ELPIPE005`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `decorators` | `params Type[]` (ctor) → `Decorators` | empty | Ordered decorator types (open generics), applied outermost-first: the first type is the outermost decorator. |
+| `slot` | `PipelineSlot` (ctor) → `Slot` | — | Where it runs: `Outer` (outside authorization, sees every call), `Admitted` (after authorization, feature gate and validation, outside the transaction), `Inner` (inside the transaction). |
+| `Order` | `int` | `0` | Order within the slot, lowest outermost; ties break by the type's full name. Host-wide decorators run outside the assembly's own in the same slot. |
+| `HostWide` | `bool` | `false` | Wrap every handler the host composes instead of the declaring scope. |
 
 See [Decorator pipelines](/docs/concepts/decorator-pipelines).
 
@@ -101,19 +172,19 @@ See [Decorator pipelines](/docs/concepts/decorator-pipelines).
 ### `[Handler]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a handler as a named operation on the transport-neutral request/reply bus (the handler must implement `IHandler<TRequest, TResponse>`). The operation name is declared once and shared by every dispatcher transport; `Transports` selects JSON-RPC, MCP, or both. JSON-RPC and MCP are thin adapters over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". REST is a separate opt-in via `[HttpEndpoint]`.
+- **Triggers:** marks a handler as a named operation on the transport-neutral request/reply bus (the handler must implement `IHandler<TRequest, TResponse>`). The operation name is declared once and shared by every dispatcher transport; `Transports` selects the operation wire, MCP, connections, or any combination. Each is a thin adapter over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". REST is a separate opt-in via `[HttpEndpoint]`.
 
-The operation name is **optional**: `[Handler]` alone is valid. When omitted, the name is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` → `clients.createClient`). Supply an explicit name for stable public/wire contracts.
+The operation name is **optional**: `[Handler]` alone is valid. When omitted, the name is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` → `clients.createClient`). Supply an explicit name for stable public/wire contracts: on the operation wire the name is the URL (`POST /rpc/clients.create`). Two modules that declare one name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string?` (ctor) → `Name` | optional | The operation name, e.g. `"clients.create"`. When omitted, inferred by convention as `{module}.{operation}`. |
-| `Transports` | `HandlerTransports` (init, `[Flags]`) | `All` (`JsonRpc \| Mcp \| Connection`) | Which dispatcher transports expose the handler. |
+| `Transports` | `HandlerTransports` (init, `[Flags]`) | `All` (`Rpc \| Mcp \| Connection`) | Which dispatcher transports expose the handler. |
 | `Scope` | `ServiceScope` (init) | `Scoped` | The handler's registration lifetime — the same vocabulary and semantics as `[Service(Scope = …)]`. `Singleton` removes scope participation from dispatch (the low-allocation choice, ADR-0066) and is compile-time verified: every constructor dependency must be provably singleton (`ELSG011`/`ELSG012`) and the pipeline must not attach scope-dependent features (`ELSG013`). |
 
-**`HandlerTransports`:** `JsonRpc` (= 1), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `All` (= `JsonRpc \| Mcp \| Connection`).
+**`HandlerTransports`:** `Rpc` (= 1, the [operation wire](/docs/capabilities/transports/operations); a query is served under `QUERY` as well as `POST`), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `All` (= `Rpc \| Mcp \| Connection`).
 
-See [JSON-RPC](/docs/capabilities/transports/json-rpc) and [MCP](/docs/capabilities/transports/mcp).
+See [Operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp).
 
 ### `[HandlerTelemetry]`
 
@@ -126,10 +197,15 @@ See [JSON-RPC](/docs/capabilities/transports/json-rpc) and [MCP](/docs/capabilit
 
 See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-allocation dispatch profile](/docs/capabilities/connections/low-allocation).
 
+### `[DeclaredError]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class, struct
+- **Triggers:** makes a type a declared error: a case of a handler's result (`Result<T, TError1, …>`) with a stable code and an `ErrorKind`. The generator publishes each case of a handler's result with the operation, the case itself as the typed payload, and converts the case into an `AppError` with that code and kind (and the case as `Data`) before the pipeline sees it. `Message` gives the error's message when the type has no public `string Message` property of its own; without either, the kind's sentence is used. The type may live in a contract assembly without the generator. Diagnostics `ELRPC017`–`ELRPC021`. See [Result & error model](/docs/reference/result-and-errors#declared-errors-the-cases-of-the-result).
+
 ### `[ProducesError]`
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** class, assembly (repeatable)
-- **Triggers:** declares a failure the handler can produce — a stable error code, its `ErrorKind`, and an optional typed payload. The generator publishes the declarations (plus the validation, authorization, feature-gate and idempotency failures the framework adds) with the operation; the schema export lists them under the method's `errors`, and the TypeScript client types `error.code`/`error.data` per method. On a pipeline decorator it declares the failure for every operation the decorator wraps, on an `[AppModule]` class for every operation in the module, and on the assembly for every operation declared in it; the declaration closest to the handler wins. Constructors: `(ErrorKind)`, `(ErrorKind, Type)`, `(string code, ErrorKind)`, `(string code, ErrorKind, Type)`. See [Result & error model](/docs/reference/result-and-errors#produceserror--the-declared-error-contract).
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (repeatable)
+- **Triggers:** declares a failure that is not a case of the handler's result — a stable error code, its `ErrorKind`, and an optional typed payload. On a handler it declares an error the handler forwards by code from a service (the paging sort refusal, a setting write refused), whose payload type does not name the code; on a pipeline decorator it declares the failure for every operation the decorator wraps; the declaration closest to the handler wins. The generator publishes the declarations (plus the cases of the result and the failures the framework adds) with the operation; the schema export lists them under the method's `errors`, and the TypeScript client types `error.code`/`error.data` per method. On an `[AppModule]` class it is an error (`ELRPC022`); a module or an assembly declares nothing. Constructors: `(ErrorKind)`, `(ErrorKind, Type)`, `(string code, ErrorKind)`, `(string code, ErrorKind, Type)`. See [Result & error model](/docs/reference/result-and-errors#produceserror--forwarded-errors-and-decorators).
 
 ### `[ClientTag]`
 
@@ -159,7 +235,7 @@ See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-alloc
 ### `[RequestPreset]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** field
-- **Triggers:** a named request preset: a `static readonly` field of a `[Handler]` class holding a value of its request type — a list's quick filter. The schema export writes it under the method's `presets` (the required members and every member that differs from the request's defaults, in the wire form) and the generated client exposes it as `rpcPresets['{method}'].{name}`, typed as the method's params. The server counts with the same field, so a chip opens exactly what it counted. The handler must be on JSON-RPC; anything else is `ELRPC006`–`ELRPC008`. See [TypeScript client › Limits, presets, sort keys and constants](/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
+- **Triggers:** a named request preset: a `static readonly` field of a `[Handler]` class holding a value of its request type — a list's quick filter. The schema export writes it under the method's `presets` (the required members and every member that differs from the request's defaults, in the wire form) and the generated client exposes it as `rpcPresets['{method}'].{name}`, typed as the method's params. The server counts with the same field, so a chip opens exactly what it counted. The handler must be on the operation wire; anything else is `ELRPC006`–`ELRPC008`. See [TypeScript client › Limits, presets, sort keys and constants](/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
@@ -245,25 +321,18 @@ Read-only properties:
 
 A handler responding with `Result<ElarionFile>` (the in-memory small-file payload — content bytes +
 content type + file name, in `Elarion.Abstractions`) is mapped as a **file download** instead of JSON; the
-same handler may also carry `[Handler]`, where the payload rides the canonical base64 envelope over
-JSON-RPC/MCP (and the generated TypeScript client maps it to a native `File`). Large files use the
+same handler may also carry `[Handler]`, where the payload rides the canonical base64 envelope on
+the operation wire and MCP (and the generated TypeScript client maps it to a native `File`). Large files use the
 staged-blob tier instead (ADR-0039). See
 [Files](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads) and
-[File payloads](/docs/capabilities/transports/json-rpc#file-payloads).
+[File payloads](/docs/capabilities/transports/operations#file-payloads).
 
 See [HTTP endpoints](/docs/capabilities/transports/http-endpoints).
-
-### `[GenerateModuleBootstrapper]`
-
-- **Package:** `Elarion.AspNetCore` · **Applies to:** assembly
-- **Triggers:** marks the host assembly to have the fixed-name `ElarionBootstrapper` static generated by `AppModuleDiscoveryGenerator` (in the host's root namespace; see [ADR-0018](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0018-generated-infrastructure-is-framework-named.md)) — the single transport-wiring path; emits per-module and aggregate `Map`/`Add` methods for HTTP, JSON-RPC, and MCP, all module-scoped and feature-flag gated. Marker only — no parameters.
-
-See [Hosting](/docs/capabilities/hosting).
 
 ### `[ModuleEndpoints]`
 
 - **Package:** `Elarion.AspNetCore` · **Applies to:** class (static)
-- **Triggers:** declares endpoint hooks for a module **from outside its assembly** (typically the host, on behalf of a web-free module assembly). The class declares the same convention hooks a module type may declare — `static MapEndpoints(IEndpointRouteBuilder)` and/or `static ConfigureEndpointGroup(IEndpointRouteBuilder)` — and `AppModuleDiscoveryGenerator` calls them inside the named module's feature gate in `MapElarionEndpoints`, composed with the module's own hooks (module first, contributors in stable type-name order, group hooks chained). Discovered in the host compilation and via referenced assemblies' Elarion manifests. An unknown module name warns `ELMOD004` (hooks skipped); a class with no recognized hook warns `ELMOD005`.
+- **Triggers:** declares endpoint hooks for a module **from outside its assembly** (typically the host, on behalf of a web-free module assembly). The class declares the same convention hooks a module type may declare — `static MapEndpoints(IEndpointRouteBuilder)` and/or `static ConfigureEndpointGroup(IEndpointRouteBuilder)` — and `AppModuleDiscoveryGenerator` calls them inside the named module's feature gate when `app.MapElarion()` maps the routes, composed with the module's own hooks (module first, contributors in stable type-name order, group hooks chained). Discovered in the host compilation and via referenced assemblies' Elarion manifests. An unknown module name warns `ELMOD004` (hooks skipped); a class with no recognized hook warns `ELMOD005`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -320,7 +389,7 @@ See [Consuming events](/docs/capabilities/events/consuming-events) and [Backends
 ### `[Actor]`
 
 - **Package:** `Elarion.Actors` · **Applies to:** class
-- **Triggers:** marks a plain class as an in-memory actor: its public async methods (`Task`/`Task<T>`/`ValueTask`/`ValueTask<T>`) become request/reply methods on a source-generated typed facade (`I{Name}`, class name minus the `Actor` suffix), while methods returning `IAsyncEnumerable<T>` become facade streams with a generated trailing cancellation token. Calls attach through the activation's mailbox; stream enumeration continues off-mailbox. Keyed when the constructor takes an `IActorContext<TKey>` (one activation per key, activated on first message, passivated when idle) or `KeyType` is set; otherwise a process singleton. Registered per module via the generated `Add{Module}Actors`; requires the assembly opt-in `[assembly: GenerateActors]` (or `[UseElarion]`).
+- **Triggers:** marks a plain class as an in-memory actor: its public async methods (`Task`/`Task<T>`/`ValueTask`/`ValueTask<T>`) become request/reply methods on a source-generated typed facade (`I{Name}`, class name minus the `Actor` suffix), while methods returning `IAsyncEnumerable<T>` become facade streams with a generated trailing cancellation token. Calls attach through the activation's mailbox; stream enumeration continues off-mailbox. Keyed when the constructor takes an `IActorContext<TKey>` (one activation per key, activated on first message, passivated when idle) or `KeyType` is set; otherwise a process singleton. Registered per module via the generated `Add{Module}Actors`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -355,7 +424,7 @@ See [Actors](/docs/concepts/actors).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tags` | `params string[]` (ctor) → `Tags` | empty | Logical cache tags for grouping and invalidation. |
+| `tags` | `params string[]` (ctor) → `Tags` | the operation's resources | Logical cache tags for grouping and invalidation; without them the operation's resources (its name's prefix and `[Reads]`), and `ELCACHE002` when it has none. |
 | `DurationSeconds` | `int` (init) | `60` | Entry lifetime in seconds for both distributed and local cache layers. |
 | `Scope` | `HandlerCacheScope` (init) | `CurrentUser` | Whether generated keys/tags are scoped to the current user or shared globally. |
 | `KeyProperties` | `string[]` (init) | `[]` | Request property names included in the generated key; when empty, all public request properties are used. Invalid names are reported at build time. |
@@ -366,17 +435,17 @@ scope ([tenant isolation](/docs/capabilities/caching#tenant-isolation)).
 ### `[CacheInvalidate]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a mutating handler as invalidating cached entries for the given tags. Invalidation runs only after the inner handler returns a successful `Result<T>`; failed validation or business results do not evict cached reads.
+- **Triggers:** marks a mutating handler as invalidating cached entries for the given tags. Invalidation runs only after the inner handler returns a successful `Result<T>`; failed validation or business results do not evict cached reads. A command without the attribute already evicts its resources once a handler cache is registered; declare it to name other tags or a scope.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tags` | `params string[]` (ctor) → `Tags` | empty | Logical cache tags to invalidate after a successful handler result. |
+| `tags` | `params string[]` (ctor) → `Tags` | the operation's resources | Logical cache tags to invalidate after a successful handler result; without them the operation's resources (its name's prefix and `[Writes]`). |
 | `Scope` | `HandlerCacheScope` (init) | `Global` | `Global` evicts the globally shared entries **and** every user's `CurrentUser`-scoped entries for the tags (safe over-invalidation — the mutating caller is usually not the user whose cached read must be evicted); `CurrentUser` clears only the invoking user's entries. |
 
 <Callout type="warn">
   **Runtime:** the cache itself was extracted out of Elarion core ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)). `[Cacheable]`/`[CacheInvalidate]`
-  now **require** the `Elarion.Caching` package — the host wires the `HybridCache`-backed `IHandlerCache` with
-  `services.AddElarionHandlerCaching()`. Without it the attributes are inert.
+  now **require** the `Elarion.Caching` package: referencing it is enough, because `builder.AddElarion(…)` registers the
+  `HybridCache`-backed `IHandlerCache` when a composed handler caches. Without it the host refuses to start.
 </Callout>
 
 See [Caching](/docs/capabilities/caching).
@@ -411,9 +480,9 @@ See [Caching](/docs/capabilities/caching).
 
 <Callout type="warn">
   **Runtime:** the resilience runner was extracted out of Elarion core ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)). `[Resilient]`
-  handlers and scheduler-deferred retries now **require** the `Elarion.Resilience` package — the host wires the
-  Microsoft/Polly-backed `IResiliencePipelineRunner` with `services.AddElarionResilience()`. **Breaking:**
-  `AddElarionScheduler` no longer auto-wires the runner, so deferred scheduler retries opt in through this package too.
+  handlers and scheduler-deferred retries now **require** the `Elarion.Resilience` package: referencing it is enough,
+  because `builder.AddElarion(…)` registers the Microsoft/Polly-backed `IResiliencePipelineRunner` and the generated
+  policies when a composed handler is `[Resilient]`. Without it the host refuses to start.
 </Callout>
 
 See [Resilience](/docs/capabilities/resilience).
@@ -436,15 +505,14 @@ See [Resilience](/docs/capabilities/resilience).
 - **Package:** `Elarion.Abstractions` (Features) · **Applies to:** class (`AllowMultiple`, not inherited)
 - **Triggers:** declares a **backend-evaluated** flag owned by the host's `IBackendFeatureFlagEvaluator` (`Elarion.FeatureFlags.FeatureManagement`/`.OpenFeature`). Same parameters and declaration rules as `[FeatureFlag]`; place it on the module type or any class under the module's namespace. A host that declares backend flags without registering a backend fails at startup.
 
-### `[assembly: GenerateFeatureFlags]`
+### The `ElarionFeatureFlags` registry
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** assembly (included in `[assembly: UseElarion]`)
-- **Triggers:** emits the `ElarionFeatureFlags` registry: typed `FeatureFlagKey` members, a `Names` class of constants and `All` descriptors, aggregated across referenced assemblies.
+- **Generated** in every assembly that references Elarion, without an attribute: typed `FeatureFlagKey` members, a `Names` class of constants and `All` descriptors, aggregated across referenced assemblies.
 
 ### `[FeatureGate]`
 
 - **Package:** `Elarion.Abstractions` (Features) · **Applies to:** class (`AllowMultiple`, inherited)
-- **Triggers:** gates a handler behind one or more feature flags. The handler-registration generator auto-attaches the `FeatureGateDecorator<TRequest, TResponse>` **just inside the authorization gate** so the flag is evaluated *before* the handler runs (before caching and the rest of the pipeline). When the gate is not satisfied the call short-circuits to `AppError.NotFound` (404) — a disabled feature is indistinguishable from a missing one, so the feature name is **never leaked** (MS-MVC-style "hide the roadmap"). Transport-neutral: identical under JSON-RPC, MCP, and HTTP. Stacking multiple `[FeatureGate]` attributes ANDs them. Every name must be a declared flag (`ELFLAG001`); it is evaluated through `IFeatureFlagService` by the flag's single owner.
+- **Triggers:** gates a handler behind one or more feature flags. The handler-registration generator auto-attaches the `FeatureGateDecorator<TRequest, TResponse>` **just inside the authorization gate** so the flag is evaluated *before* the handler runs (before caching and the rest of the pipeline). When the gate is not satisfied the call short-circuits to `AppError.NotFound` (404) — a disabled feature is indistinguishable from a missing one, so the feature name is **never leaked** (MS-MVC-style "hide the roadmap"). Transport-neutral: identical on the operation wire, MCP, and HTTP. Stacking multiple `[FeatureGate]` attributes ANDs them. Every name must be a declared flag (`ELFLAG001`); it is evaluated through `IFeatureFlagService` by the flag's single owner.
 
 The attribute has two constructors:
 
@@ -537,9 +605,10 @@ See [Feature flags](/docs/capabilities/feature-flags).
 
 <Callout type="info">
   The `[Idempotent]` attribute, seams, decorator, and in-memory default store live in `Elarion.Abstractions`/`Elarion`;
-  the durable PostgreSQL key store ships in `Elarion.Idempotency.EntityFrameworkCore`
-  (`AddElarionIdempotencyEntityFrameworkCore<TDbContext>` + `[GenerateElarionIdempotencyKeys]`, below), atop the EF
-  unit of work in `Elarion.EntityFrameworkCore.UnitOfWork`.
+  the durable PostgreSQL key store ships in `Elarion.Idempotency.PostgreSql`
+  (registered by `builder.AddElarion(…)` when the host names PostgreSQL), on the SQL session, with or without EF
+  Core; its table comes from the store's own migration stream. Without a database, `UseInMemory()` registers the
+  in-memory store; nothing registers it as a side effect.
 </Callout>
 
 See [Idempotency](/docs/concepts/idempotency).
@@ -560,15 +629,46 @@ See [Handling duplicates](/docs/capabilities/events/consuming-events#handling-du
 
 See [Persistence & transactions](/docs/concepts/persistence-and-transactions#commands-without-a-transaction).
 
-### `[TransactionIsolation]`
+### `[Transaction]`
 
 - **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (single, not inherited)
-- **Triggers:** makes `TransactionDecorator` open the handler's unit of work at the given `System.Data.IsolationLevel`
-  instead of the provider's default (ADR-0123). The EF Core and SQL-tier units of work honor it; the in-memory one
-  ignores it. A nested unit of work that asks for a level other than the ambient transaction's throws. No effect where
-  `TransactionDecorator` does not attach (queries, `[NoTransaction]`, `[Idempotent]`).
+- **Triggers:** declares the transaction of a handler that owns its unit of work — a command handler, an
+  `[Idempotent]` command, an inboxed integration-event consumer (ADR-0147). Read at build time; the generator passes it
+  to the stage that owns the unit of work.
+  - **isolation level** (optional constructor argument, `System.Data.IsolationLevel`): the level the transaction opens
+    at instead of the provider's default. The SQL session honors it; the in-memory unit of work ignores it. A nested
+    unit of work that asks for a level other than the ambient transaction's throws.
+  - **`LockTimeout`** (`string`): how long a statement waits for a lock before the command answers
+    `concurrency.locked` — `"500ms"`, `"2s"`, `"1min"`, `"0"` for no limit. Default: the host's
+    (`ConfigureElarionTransactions`), five seconds. PostgreSQL applies it; other providers ignore it. Under
+    idempotency, where the claim sets its own, it bounds only the wait of an `[Exclusive]` command and otherwise has no
+    effect (`ELTX003`).
+  - **`Retries`** (`int`): how often a transaction the database aborted (serialization failure, deadlock) runs again.
+    Default: the host's, two (three runs); `0` for none — for a handler that calls another system inside its
+    transaction.
+- On a handler without a unit of work of its own (a query, a domain-event consumer, `[NoTransaction]`) it is
+  `ELTX001`; an unreadable `LockTimeout` is `ELTX002`.
 
-See [Persistence & transactions](/docs/concepts/persistence-and-transactions#isolation-level).
+See [Persistence & transactions](/docs/concepts/persistence-and-transactions#declaring-the-transaction).
+
+### `[Exclusive]`
+
+- **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (multiple, not inherited)
+- **Triggers:** names what excludes a command (ADR-0156): `[Exclusive(scope, keyMembers…)]`. Commands that name the
+  same scope and carry the same key values run one after another. The generator writes a function over the request
+  that returns the keys, and the exclusive stage takes their transaction-scoped advisory locks (`scope:key`, the key
+  scheme of `AdvisoryLockAsync`) as the first statement of the command's unit of work, directly inside the transaction
+  or idempotency stage; on SQLite the write transaction holds them, and the in-memory unit of work keeps a lock per key.
+  - **scope** (`string`): what is serialized; not empty, without `:`, not starting with `elarion.`.
+  - **key members** (`params string[]`): the request's members whose values are the keys, written with `nameof`; none
+    for one constant key. A `string`, `Guid`, integral type or enum, not nullable. Several members are several keys,
+    and every key of a command is taken once, in ordinal order of `scope:key`.
+- The wait ends with the lock timeout (`[Transaction(LockTimeout = …)]` or the host's), answered `concurrency.locked`.
+- `ELTX004` on a handler without a unit of work of its own; `ELTX005` for an unusable scope; `ELTX006` for a member the
+  request does not have; `ELTX007` for a member that cannot be a key; `ELTX008` (warning) for a lone argument that names
+  a member.
+
+See [Coordination](/docs/capabilities/coordination#a-command-that-names-what-excludes-it).
 
 ## Auditing
 
@@ -580,14 +680,14 @@ See [Persistence & transactions](/docs/concepts/persistence-and-transactions#iso
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Enabled` | `bool` (init) | `true` | Set `false` to opt a handler out under `[ElarionAuditDefaults]`. |
-| `Resource` | `string?` (init) | `null` | Fallback resource **type** only (the record's `ResourceType`) — used when the handler does not call `IAuditScope.SetResource`. It never sets the resource *id*; `SetResource(type, id)` supplies both and its type wins, so don't set `Resource` when the handler calls `SetResource`. Use the **same string as the handler's `[RequirePermission(resource, …)]`** (the plural, K8s-RBAC resource name — `clients`, `invoices`) so authorization and audit share one vocabulary. |
+| `Resource` | `string?` (init) | the operation's resource | Fallback resource **type** only (the record's `ResourceType`) — used when the handler does not call `IAuditScope.SetResource`. Without it the type is the operation's resource, the prefix of its name up to the last dot (`invoices.create` → `invoices`). It never sets the resource *id*: `IAuditScope.SetResourceId(id)` adds the id under this type, `SetResource(type, id)` supplies both and its type wins. |
 
 See [Audit trail](/docs/concepts/auditing).
 
 ### `[ElarionAuditDefaults]`
 
 - **Package:** `Elarion.Abstractions` (Auditing) · **Applies to:** assembly or module class (single, not inherited)
-- **Triggers:** opts the scope into audit-by-default: every **command** handler is audited as if it carried `[Auditable]`, unless it opts out with `[Auditable(Enabled = false)]`. Queries and event consumers are never audited by defaults (read auditing is per-handler; a delivery scope has no caller). Mirrors `[ElarionAuthorizationDefaults]`.
+- **Triggers:** opts the scope into audit-by-default: every **command** handler is audited as if it carried `[Auditable]`, unless it opts out with `[Auditable(Enabled = false)]`. Queries and event consumers are never audited by defaults (read auditing is per-handler; a delivery scope has no caller).
 
 See [Audit trail](/docs/concepts/auditing).
 
@@ -614,10 +714,11 @@ Request validation is declared with the standard
 `[Required]` needed). Elarion adds only the two decimal rules DataAnnotations cannot express, `[DecimalRange]` and
 `[MaxDecimalPlaces]` (ADR-0128), both ordinary `ValidationAttribute`s. The handler-registration generator auto-attaches the framework
 `ValidationDecorator` (just inside the feature gate) for any handler whose request type graph carries
-validation attributes, and the same attributes are exported to the JSON-RPC schema, MCP tool schemas,
+validation attributes, and the same attributes are exported to the operation schema, MCP tool schemas,
 the OpenAPI document, and the generated Zod client. Reusable custom constraints subclass a mapped
 attribute (e.g. `[Slug] : RegularExpressionAttribute`). Enforcement requires the opt-in
-`Elarion.Validation` package (`AddElarionValidation()`); diagnostics `ELVAL001`/`ELVAL002`/`ELVAL003`.
+`Elarion.Validation` package, which `builder.AddElarion(…)` registers when it is referenced; diagnostics
+`ELVAL001`/`ELVAL002` (an error)/`ELVAL003`.
 
 See [Validation](/docs/concepts/validation).
 
@@ -666,12 +767,12 @@ No parameters.
 
 ## Authorization
 
-Handler requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical under JSON-RPC, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported.
+Handler requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported.
 
 ### `[RequirePermission]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (`AllowMultiple`, inherited)
-- **Triggers:** requires the principal to hold a permission to perform a verb on a resource — the Kubernetes-RBAC `(resource, verb)` shape, sugar for `[RequireClaim(PermissionClaimType, "{resource}.{verb}")]`. Surfaced into the generated permission catalog (see `[GeneratePermissionCatalog]`).
+- **Triggers:** requires the principal to hold a permission to perform a verb on a resource — the Kubernetes-RBAC `(resource, verb)` shape — in place of the operation's own permission (its name) that a handler which declares no requirement takes. The check asks `IPermissionChecker`: a host grant or a claim of `PermissionClaimType` with the value `{resource}.{verb}`. Surfaced into the generated permission catalog (see [Assembly opt-ins](#assembly-opt-ins)).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -760,7 +861,12 @@ Handler requirements are class attributes the handler-registration generator rea
 ### `[AllowAnonymous]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
-- **Triggers:** marks a handler as public; authorization is skipped entirely and wins over any `Require*` attribute and over an `[ElarionAuthorizationDefaults]` deny-by-default scope. Marker only — no parameters.
+- **Triggers:** marks a handler as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute. Its in-process calls run as application calls. Marker only — no parameters.
+
+### `[RequireAuthenticated]`
+
+- **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
+- **Triggers:** requires an authenticated caller and nothing else, in place of the operation's own permission that a handler which declares no requirement takes (ADR-0141). Marker only — no parameters.
 
 ### `[AuthorizationPolicy]`
 
@@ -770,15 +876,6 @@ Handler requirements are class attributes the handler-registration generator rea
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string` (ctor) → `Name` | required | The policy name `[RequirePolicy]` resolves. |
-
-### `[ElarionAuthorizationDefaults]`
-
-- **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** assembly | class (single, not inherited)
-- **Triggers:** flips the in-scope handlers to **deny-by-default** — every handler requires authentication unless `[AllowAnonymous]`. Resolved most-specific-wins (a `[AppModule]`-class scope overrides the assembly scope), like `[DefaultPipeline]`.
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `RequireAuthenticated` | `bool` (init) | `true` | Whether in-scope handlers require an authenticated principal. |
 
 ### `[RequireResource]`
 
@@ -850,7 +947,7 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 ### `[GenerateDbSets]`
 
 - **Package:** `Elarion.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** applied to a partial DbContext class; generates a `DbSet<T>` property for each `[EntityConfiguration]` entity and `ConfigureEntities(ModelBuilder)` directly onto that class (reflection-free, AOT-friendly direct `ApplyConfiguration<T>` calls).
+- **Triggers:** applied to a partial DbContext class; generates a `DbSet<T>` property for each `[EntityConfiguration]` entity and `ConfigureElarion(ModelBuilder)` directly onto that class (reflection-free, AOT-friendly direct `ApplyConfiguration<T>` calls).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -867,196 +964,12 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 | `Schema` | `string?` (init) | `null` | The schema for all seven Identity tables, or `null` for the provider's default schema. |
 | `TablePrefix` | `string?` (init) | `null` | Optional prefix prepended verbatim to every Identity table name (e.g. `"auth_"` → `auth_users`). Because Identity spans seven tables, the prefix is the table-name override — there is no per-table name parameter. |
 
-### `[GenerateElarionResourceGrants]`
-
-- **Package:** `Elarion.Authorization.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<ResourceGrantEntity>` and applies the grants model configuration — the table backing `[ResourceFilter(Shared = true)]` and the `[RequireResource]` point check. The hand-written equivalent is `modelBuilder.ApplyElarionResourceGrants()`. Requires `[GenerateDbSets]` (else `ELRG001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_resource_grants` / `ElarionResourceGrants` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Resource authorization](/docs/concepts/resource-authorization) and [Identity](/docs/capabilities/identity).
-
 ### `[GenerateElarionTenantScoping]`
 
 - **Package:** `Elarion.EntityFrameworkCore` · **Applies to:** class
 - **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator implements the EF model-configuration seam with a call to `ApplyElarionTenantScoping`, which attaches a named query filter to every entity implementing `ITenantScoped<TTenantId>`. Takes no parameters — which entities are tenant-scoped is a property of the entities, not of the context. Covers the **read** leg only: register `AddElarionTenantScoping()` and `AddElarionTenantScopingEntityFrameworkCore<TDbContext>()` for the tenant value and the insert-time stamp. The hand-written equivalent is `modelBuilder.ApplyElarionTenantScoping(this)` as the last statement of `OnModelCreating`. Requires `[GenerateDbSets]` (else `ELTEN001`).
 
 See [Multi-tenancy](/docs/capabilities/multi-tenancy).
-
-### `[GenerateElarionIdempotencyKeys]`
-
-- **Package:** `Elarion.Idempotency.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<IdempotencyKeyEntity>` and applies the idempotency-keys model configuration through the EF generator's model-config seam — the table backing the durable `[Idempotent]` store. The hand-written equivalent is `modelBuilder.ApplyElarionIdempotencyKeys()`. Mirrors `[GenerateElarionResourceGrants]`. Requires `[GenerateDbSets]` (else `ELIDEMEF001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_idempotency_keys` / `ElarionIdempotencyKeys` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Idempotency](/docs/concepts/idempotency).
-
-### `[GenerateElarionAuditing]`
-
-- **Package:** `Elarion.Auditing.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<AuditLogEntry>` and applies the audit-log model configuration through the EF generator's model-config seam — the append-only table backing the durable `IAuditTrail`. The hand-written equivalent is `modelBuilder.UseElarionAuditing()`. Mirrors `[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELAUD001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_audit_log` / `ElarionAuditLog` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Audit trail](/docs/concepts/auditing).
-
-### `[GenerateElarionOutbox]`
-
-- **Package:** `Elarion.Messaging.Outbox` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits `DbSet<OutboxMessage>` and applies the transactional-outbox model configuration through the EF generator's model-config seam. The hand-written equivalent is `modelBuilder.UseElarionOutbox()`. Requires `[GenerateDbSets]` (else `ELOBX001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_outbox_messages` / `ElarionOutboxMessages` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Event bus backends](/docs/capabilities/events/backends).
-
-### `[GenerateElarionSchedulerClaims]`
-
-- **Package:** `Elarion.Scheduling.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<SchedulerClaimEntity>` and applies the scheduler-claims model configuration through the EF generator's model-config seam — the table that makes each recurring occurrence execute on exactly one node (ADR-0025). The hand-written equivalent is `modelBuilder.UseElarionSchedulerClaims()`. Mirrors `[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELSCH001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_scheduler_claims` / `ElarionSchedulerClaims` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Scheduling](/docs/capabilities/scheduling).
-
-### `[GenerateElarionSettings]`
-
-- **Package:** `Elarion.Settings.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<Setting>` and applies the settings model configuration through the EF generator's model-config seam — the table backing the EF Core `ISettingsStore`. The hand-written equivalent is `modelBuilder.UseElarionSettings()`. Mirrors `[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELSET001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_settings` / `ElarionSettings` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Settings](/docs/concepts/settings).
-
-### `[GenerateElarionBlobStorage]`
-
-- **Package:** `Elarion.Blobs.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<StoredBlob>` and applies the blob model configuration — both the metadata table and the content table (the content row type is `internal`: mapped, but no `DbSet`) — through the EF generator's model-config seam. The hand-written equivalent is `modelBuilder.UseElarionBlobStorage()`. Mirrors `[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELBLB001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The metadata table name, or `null` for the default (`stored_blobs` / `StoredBlobs` depending on `SnakeCase`). |
-| `ContentTableName` | `string?` (init) | `null` | The content table name, or `null` for the default (`blob_contents` / `BlobContents` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Blob storage](/docs/capabilities/blob-storage).
-
-### `[GenerateElarionStagedUploads]`
-
-- **Package:** `Elarion.Blobs.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<StagedUploadRow>` and applies the staged-upload model configuration through the EF generator's model-config seam — the table backing the durable `IStagedUploadStore` that resumable transports (tus) stage into. The hand-written equivalent is `modelBuilder.UseElarionStagedUploads()`. Mirrors `[GenerateElarionBlobStorage]`, which maps the blob tables a completed upload is written to. Requires `[GenerateDbSets]` (else `ELBLB002`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column/index names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`staged_uploads` / `StagedUploads` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Blob uploads](/docs/capabilities/blob-uploads).
-
-### `[GenerateElarionActorSnapshots]`
-
-- **Package:** `Elarion.Actors.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<ActorSnapshotEntity>` and applies the actor snapshot model configuration through the EF generator's model-config seam — the table backing the `IActorSnapshotStore` behind every `IActorState<TState>` (ADR-0047). The hand-written equivalent is `modelBuilder.UseElarionActorSnapshots()`. Mirrors `[GenerateElarionSettings]`/`[GenerateElarionIdempotencyKeys]`. Requires `[GenerateDbSets]` (else `ELASN001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_actor_snapshots` / `ElarionActorSnapshots` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Actor state and placement](/docs/concepts/actors/state-and-placement#durable-state-with-snapshots).
-
-### `[GenerateElarionRoleLeases]`
-
-- **Package:** `Elarion.Coordination.PostgreSql` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<RoleLeaseEntity>` and applies the role-lease model configuration through the EF generator's model-config seam — the leader-election table behind `IRoleLease` (ADR-0049) and therefore behind `[Actor(Placement = ActorPlacementMode.SingleHome)]` (ADR-0048). The hand-written equivalent is `modelBuilder.UseElarionRoleLeases()`. Requires `[GenerateDbSets]` (else `ELROLE001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_role_leases` / `ElarionRoleLeases` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Actors — multiple instances and single-homing](/docs/concepts/actors/state-and-placement#multiple-instances-and-single-homing).
-
-### `[GenerateElarionAppPasswords]`
-
-- **Package:** `Elarion.AppPasswords.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits `DbSet<AppPasswordEntity> ElarionAppPasswords` and applies the app-password model configuration through the EF generator's model-config seam — the table backing the EF `IAppPasswordStore` (ADR-0111). The hand-written equivalent is `modelBuilder.UseElarionAppPasswords()`. Mirrors `[GenerateElarionDeviceIdentity]`. Requires `[GenerateDbSets]` (else `ELAPW001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column names use snake_case. |
-| `TableName` | `string?` (init) | `null` | The table name, or `null` for the default (`elarion_app_passwords` / `ElarionAppPasswords` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [App passwords](/docs/capabilities/app-passwords).
-
-### `[GenerateElarionDavStore]`
-
-- **Package:** `Elarion.WebDav.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `ElarionDavCollections`, `ElarionDavObjects` and `ElarionDavChanges` sets and applies the store's model configuration through the EF generator's model-config seam — the tables behind the EF `IDavCollectionStore` (ADR-0111). The hand-written equivalent is `modelBuilder.UseElarionDavStore()`. Requires `[GenerateDbSets]` (else `ELDAV001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column names use snake_case (`elarion_dav_collections`, …) or PascalCase. |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [CalDAV](/docs/capabilities/caldav#the-published-collection-store).
-
-### `[GenerateElarionDeviceIdentity]`
-
-- **Package:** `Elarion.Devices.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<DeviceKeyEntity>`/`DbSet<DevicePairingCodeEntity>` and applies the device identity model configuration through the EF generator's model-config seam — the tables backing `IDeviceKeyStore` and `IPairingCodeStore` (ADR-0054). The hand-written equivalent is `modelBuilder.UseElarionDeviceIdentity()`. Mirrors `[GenerateElarionActorSnapshots]`/`[GenerateElarionRoleLeases]`. Requires `[GenerateDbSets]` (else `ELDEV001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column names use snake_case. |
-| `KeyTableName` | `string?` (init) | `null` | The device key table name, or `null` for the default (`elarion_device_keys` / `ElarionDeviceKeys` depending on `SnakeCase`). |
-| `PairingCodeTableName` | `string?` (init) | `null` | The pairing code table name, or `null` for the default (`elarion_device_pairing_codes` / `ElarionDevicePairingCodes` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Device identity](/docs/capabilities/devices).
-
-### `[GenerateElarionWebPush]`
-
-- **Package:** `Elarion.WebPush.EntityFrameworkCore` · **Applies to:** class
-- **Triggers:** on a `[GenerateDbSets]` partial DbContext; the bundled generator emits the `DbSet<PushSubscriptionEntity>`/`DbSet<VapidKeyEntity>` and applies the Web Push model configuration through the EF generator's model-config seam — the tables backing `IPushSubscriptionStore` and `IVapidKeyStore` (ADR-0076). The hand-written equivalent is `modelBuilder.UseElarionWebPush()`. Mirrors `[GenerateElarionDeviceIdentity]`. Requires `[GenerateDbSets]` (else `ELWP001`).
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `SnakeCase` | `bool` (init) | `true` | Whether table/column names use snake_case. |
-| `SubscriptionTableName` | `string?` (init) | `null` | The push subscription table name, or `null` for the default (`elarion_push_subscriptions` / `ElarionPushSubscriptions` depending on `SnakeCase`). |
-| `VapidKeyTableName` | `string?` (init) | `null` | The VAPID key table name, or `null` for the default (`elarion_vapid_keys` / `ElarionVapidKeys` depending on `SnakeCase`). |
-| `Schema` | `string?` (init) | `null` | The schema, or `null` for the provider's default schema. |
-
-See [Web Push](/docs/capabilities/web-push).
 
 ### `[Keyset<TEntity>]`
 
@@ -1075,20 +988,28 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 ### `[SqlRecord]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** class, struct (records included)
-- **Triggers:** marks a row type for SQL mapper generation (ADR-0058). The bundled generator emits a sealed `{Type}SqlMapper : ISqlRowMapper<T>` — column ordinals resolved by name once per result set (`Ordinals` struct), synchronous typed `GetFieldValue<T>` row reads, typed `BindParameters` (parameters named like columns), `TableName`/`Columns.*` constants (including `Columns.All` and `Columns.AllParameters`), a static `Instance`, and a per-assembly `AddElarionSqlMappers()` DI registration. Column names default to the snake_case of the property name; the table name defaults to the snake_case of the type name (no pluralization). Positional records construct through the primary constructor; nominal records with `required`/`init` members through an object initializer. Derived (get-only) members are skipped. There is no reflection fallback: an unmapped type or unsupported shape is a compile error (`ELSQL001`–`ELSQL007`).
+- **Triggers:** marks a row type for SQL mapper generation (ADR-0058). The bundled generator emits a sealed `{Type}SqlMapper : ISqlRowMapper<T>` — column ordinals resolved by name once per result set (`Ordinals` struct), synchronous typed `GetFieldValue<T>` row reads, typed `BindParameters` (parameters named like columns), `TableName`/`Columns.*` constants (including `Columns.All` and `Columns.AllParameters`), a static `Instance`, and a per-assembly `AddElarionSqlMappers()` DI registration. Column names default to the snake_case of the property name; the table name defaults to the snake_case of the type name (no pluralization). Positional records construct through the primary constructor; nominal records with `required`/`init` members through an object initializer. Derived (get-only) members are skipped. Enums, converted types, flattened value objects and PostgreSQL's own types map as [Mapped types](/docs/capabilities/sql-mapping#mapped-types) describes. There is no reflection fallback: an unmapped type or unsupported shape is a compile error (`ELSQL001`–`ELSQL007`, `ELSQL016`–`ELSQL020`).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `tableName` | `string?` (ctor) | `null` | The table name, or `null` for the snake_case of the type name. |
+| `FromSchema` | `bool` | `false` | A record from the schema: the generator writes an `init` property for every column of the table in the [schema snapshot](/docs/capabilities/sql-mapping#records-from-the-schema) that the record does not declare, and takes the key, the generated columns and the version from the table. The record must be `partial`. A column it cannot generate is `ELSQL029`; without a snapshot, `ELSQL030` (a warning). |
+| `Omit` | `string[]?` | `null` | Columns a record from the schema leaves out, by column name. |
+
+With a schema snapshot in the project every record whose table is in it is checked against it at build time
+(`ELSQL021`–`ELSQL026`), the archive table of a record with [`[SqlArchive]`](#sqlarchive) against its live
+table (`ELSQL032`–`ELSQL034`), and a [`[SqlForeignKey]`](#sqlforeignkey) column against its parent's key column
+(`ELSQL036`).
 
 ### `[SqlColumn]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** property
-- **Triggers:** overrides the column name of a `[SqlRecord]` property (default: snake_case of the property name). On a non-writable property this is an error (`ELSQL007`).
+- **Triggers:** overrides the column name of a `[SqlRecord]` property (default: snake_case of the property name), or of a member of a flattened value object, and names the PostgreSQL data type the generated statements send the column's parameters as. On a non-writable property this is an error (`ELSQL007`); a `TypeName` without the Npgsql provider is `ELSQL017`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) | required | The column name as it appears in SQL. |
+| `name` | `string?` (ctor) | `null` | The column name as it appears in SQL, or `null` (the parameterless constructor) for the snake_case of the property name. |
+| `TypeName` | `string?` (init) | `null` | The PostgreSQL data type of the column's parameters in the generated statements: `citext`, a PostgreSQL enum type. A hand-written statement casts (`{email}::citext`). |
 
 ### `[SqlIgnore]`
 
@@ -1100,14 +1021,77 @@ See [Entity Framework](/docs/capabilities/entity-framework) and [Pagination](/do
 - **Package:** `Elarion.Sql` · **Applies to:** property
 - **Triggers:** maps a `[SqlRecord]` property as a JSON column, (de)serialized through the canonical JSON accessor's `JsonTypeInfo<T>` (`IElarionJsonSerialization`, ADR-0023) — the property type must be in a registered `JsonSerializerContext`. A mapper with JSON columns takes the accessor as a constructor parameter instead of exposing `Instance`; the generated DI registration wires it. Under `[UseElarionSql(Provider = SqlProvider.Npgsql)]`, parameters bind as `NpgsqlDbType.Jsonb`.
 
+### `[SqlKey]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** marks the key of a `[SqlRecord]` (ADR-0137); several marked properties form one composite key in declaration order. The record gains `ByKey(…)`, the `{Type}SqlKey` struct, `Set.*` assignments and the key statements (`FindAsync`, `FindManyAsync`, `UpdateAsync`, `DeleteAsync`, and `OverwriteAsync`/`UpsertAsync` for a record without a version) as extension methods on `ISqlSession`, and `ByKeys(…)` when the key is one column (ADR-0157). A key property is not nullable, `[SqlJson]`, an array, `[SqlEmbedded]` or `[SqlIgnore]` (`ELSQL013`); an enum or a converted type (a strongly typed id) is a key like any column. See [Rows by key](/docs/capabilities/sql-mapping#rows-by-key) and [Rows by keys](/docs/capabilities/sql-mapping#rows-by-keys).
+
+### `[SqlForeignKey]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** declares that a property of a `[SqlRecord]` holds the key of a parent record (ADR-0157). The record gains a nested `ForeignKeys` class with one `SqlForeignKey<TChild, TParent, TParentKey>` per foreign key, which `db.FindChildrenAsync(foreignKey, parents)` uses to load the children of a set of parents in one statement and to group them by parent, and whose `Group(rows)` groups rows of a hand-written statement. The parent is a `[SqlRecord]` with `[SqlKey]` in the same project; the property has the type and storage of the parent's key property (nullable allowed); a composite parent key is several properties with one `Name`, in the order of the parent's key. Anything else is `ELSQL035`; with a schema snapshot, a column whose type differs from the parent's key column is `ELSQL036`. No navigation property, no lazy loading. See [Children by keys](/docs/capabilities/sql-mapping#children-by-keys).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `parent` | `Type` (ctor) | — | The parent record. |
+| `Name` | `string?` (init) | `null` | The foreign key's name, a member name; `null` for the parent's type name. Several properties with one name form a composite foreign key; two foreign keys to one parent need two names. |
+
+### `[SqlVersion]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** marks the version of a keyed `[SqlRecord]`: update and delete of a row compare it and answer a conflict (`concurrency.conflict`) when the stored row has another one. An `int` or `long` version is incremented by the statements; a version with `[SqlGenerated]` is maintained by the database (on PostgreSQL `[SqlColumn("xmin")] uint`, under `[UseElarionSql(Provider = SqlProvider.Npgsql)]`). At most one per record, only on a record with a key, never on a key property (`ELSQL014`); any other type without `[SqlGenerated]` is `ELSQL015`.
+
+### `[SqlArchive]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** class, struct (a `[SqlRecord]` with a key)
+- **Triggers:** gives a keyed `[SqlRecord]` an archive table, into which a row deleted softly moves (ADR-0155). The record gains `ArchiveAsync(key, stamp)`, `ArchiveAsync(row, stamp)` with a version, `RestoreAsync(key)` and `FindArchivedAsync(key)` as extension methods on `ISqlSession`, `ArchiveWhereAsync<T>`/`RestoreWhereAsync<T>` for a set the caller's predicate names, and the generated record `{Type}Archived` (the row as archived, `ArchivedAt`, `ArchivedBy`) with its mapper. The archive table has the live table's columns plus `archived_at` and `archived_by`; a misplaced attribute is `ELSQL031`, and with a schema snapshot the archive table is checked against its live table (`ELSQL032`–`ELSQL034`). See [Archive tables](/docs/capabilities/sql-mapping#archive-tables).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `archiveTable` | `string?` (ctor) | `null` | The archive table, or `null` for the record's table with `_archive` appended to its last part (`sales.orders` → `sales.orders_archive`). |
+| `RetentionDays` | `int` (init) | `0` | Days an archived row is kept; when set, `{Type}Archived.Retention` and `{Type}Archived.PurgeExpiredAsync(session, now)` are generated for a scheduled job to call. `0` keeps archived rows until deleted by hand. |
+
+### `[SqlGenerated]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** marks a `[SqlRecord]` column whose value the database assigns (identity key, default, computed column, `xmin`). Insert, upsert and update never send it; `InsertAsync` and the key statements read it back with `RETURNING` and return the row as stored. A record whose key is generated has no `UpsertAsync`.
+
+### `[SqlEnum]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** enum, property
+- **Triggers:** stores an enum by its name or its number other than the assembly's `EnumStorage` says (spec 0017). On an enum type it applies everywhere, in generated and hand-written statements, and registers the enum for hand-written statements even when no record maps it. On a property it applies to that column of its record only. On a property that is not an enum, or asking for the name of a `[Flags]` enum, it is `ELSQL018`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `storage` | `SqlEnumStorage` (ctor) | required | `Text` (the declared name) or `Number` (the underlying value). |
+
+### `[SqlConverter]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** assembly, property (repeatable)
+- **Triggers:** names a converter, a type implementing `ISqlConverter<TValue, TProvider>` with static `ToProvider` and `FromProvider` (spec 0017). On the assembly it converts every column of `TValue` in the assembly and every `TValue` in its hand-written statements; on a property, that column only. A property's converter wins over the assembly's, which wins over the type's own implementation. A converter that does not convert the property's type, whose `TProvider` is not a column type, that the assembly declares for a built-in column type, or that is the second for one type is `ELSQL016`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `converterType` | `Type` (ctor) | required | The converter. |
+
+### `[SqlEmbedded]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** property
+- **Triggers:** flattens a value object into one column per mapped property of its type (spec 0017), read back through the type's constructor or initializer. A null value object is stored as null in every column. `Set.{Property}` assigns all of its columns at once. One level; not a key (`ELSQL013`), a version or a generated column, and no key, version, generated, JSON or flattened member (`ELSQL019`); not combined with `[SqlJson]` or `[SqlConverter]` (`ELSQL020`).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Prefix` | `string?` (init) | `null` | The prefix of the member columns, or `null` for the property's column name and `_`. `""` uses the members' own names. |
+
 ### `[UseElarionSql]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** assembly
-- **Triggers:** provider trigger for the SQL mapper generator (precedent: `[UseElarionEntityFrameworkCore]`). `Provider = SqlProvider.Npgsql` emits PostgreSQL-specific parameter typing (`jsonb` for `[SqlJson]` columns); without it, emission stays provider-neutral.
+- **Triggers:** provider trigger for the SQL mapper generator (precedent: `[UseElarionEntityFrameworkCore]`). `Provider = SqlProvider.Npgsql` emits PostgreSQL-specific parameter typing (`jsonb` for `[SqlJson]` columns, `xid` for `uint` columns such as `xmin`, the `TypeName` of `[SqlColumn]`) and allows the column types only PostgreSQL has (arrays, network addresses, ranges); without it, emission stays provider-neutral. The typing applies only to an Npgsql parameter, so the assembly still runs on another provider.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Provider` | `SqlProvider` (init) | `Portable` | The provider to emit provider-specific code for (`Portable` or `Npgsql`). |
+| `EnumStorage` | `SqlEnumStorage` (init) | `Text` | How the assembly's enums are stored unless the enum or the property declares `[SqlEnum]`: by name (`Text`) or by number (`Number`). A `[Flags]` enum is always a number. |
 
 See [SQL mapping](/docs/capabilities/sql-mapping).
 
@@ -1183,7 +1167,7 @@ See [Spreadsheets](/docs/capabilities/spreadsheets).
 ### `[GenerateModuleApi]`
 
 - **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** interface
-- **Triggers:** marks a partial interface to be filled with a typed in-process API over the owning module's handlers — one method per handler, dispatched typed-direct to `IHandler<TRequest, TResponse>` (full decorator pipeline, no serialization). Not a transport and absent from the JSON-RPC/MCP schema; module-internal (must not cross boundaries). The interface must be partial and at namespace scope. Diagnostics `ELAPI001`–`ELAPI004`.
+- **Triggers:** marks a partial interface to be filled with a typed in-process API over the owning module's handlers — one method per handler, dispatched typed-direct to `IHandler<TRequest, TResponse>` (full decorator pipeline, no serialization). Not a transport and absent from the operation schema and MCP; module-internal (must not cross boundaries). The interface must be partial and at namespace scope. Diagnostics `ELAPI001`–`ELAPI004`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1193,51 +1177,21 @@ See [Cross-module communication](/docs/concepts/cross-module-communication).
 
 ## Assembly opt-ins
 
-### `[UseElarion]`
+Generation needs no attribute: it runs in every assembly that references the `Elarion` package, and the application
+executable also gets the bootstrapper. `[assembly: UseElarion]`, the `[Generate…]` triggers it subsumed and
+`[assembly: GenerateModuleBootstrapper]` were removed ([ADR-0152](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0152-one-composition-entry-and-generation-on-reference.md)).
+The build properties `ElarionGeneration` and `ElarionBootstrapper` change the rule; see
+[Configuration › Build properties](/docs/reference/configuration#build-properties).
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** assembly
-- **Triggers:** enables the framework-owned assembly generators at once — handlers, services, scheduled jobs, event consumers, resilience policies, actor facades/registration, authorization-policy registration, client-event topics, the permission catalog, the variant catalog, the feature-flag registry, and the setting-definition catalog. Application-owned policy attributes such as pipeline defaults remain explicit, as do host/provider triggers such as `[GenerateModuleBootstrapper]`, `[GenerateDbSets]`, and `[UseElarionSql]`. Marker only — no parameters.
+What used to need a trigger is generated in every assembly that references Elarion: the per-module handler, service,
+scheduled-job, event-consumer, actor, authorization-policy and client-event registrations, the resilience policies,
+and these registries:
 
-### Individual generation triggers
-
-All are `Elarion.Abstractions`, applied to the assembly, marker-only (no parameters), and subsumed by `[UseElarion]`.
-
-| Attribute | Triggers |
-| --- | --- |
-| `[GenerateModuleHandlers]` | Per-module handler registration methods (and, when the compilation references `Elarion.Validation`, the per-module request-validation resolvers). |
-| `[GenerateModuleServices]` | Per-module service registration methods. |
-| `[GenerateScheduledJobs]` | Source-generated scheduler descriptor registration. |
-| `[GenerateEventConsumers]` | Source-generated event-consumer descriptor registration. |
-| `[GenerateResiliencePolicies]` | Source-generated resilience-policy registration. |
-| `[GenerateActors]` | Actor typed facades and per-module actor registration. |
-| `[GenerateModuleAuthorizationPolicies]` | Per-module registration for `[AuthorizationPolicy]` implementations. |
-| `[GenerateClientEventTopics]` | Per-module client-event topic registration and subscribe-time policy metadata. |
-| `[GeneratePermissionCatalog]` | The typed permission/role catalog harvested from handler requirements. |
-| `[GenerateVariantCatalog]` | The typed feature/configuration variant catalog. |
-| `[GenerateFeatureFlags]` | The typed `ElarionFeatureFlags` registry and per-module flag registration (ADR-0079). |
-| `[GenerateSettingDefinitionCatalog]` | The aggregated catalog of declared settings (`ElarionSettingDefinitions.All`). |
-
-### `[GeneratePermissionCatalog]`
-
-- **Package:** `Elarion.Abstractions` · **Applies to:** assembly
-- **Triggers:** runs the `PermissionCatalogGenerator` to harvest every `[RequirePermission]`/`[RequireRole]`/`[DeclarePermission]` (on a class or record) in the assembly into a runtime `IPermissionCatalog` (a K8s-style resource + verb catalog, with `Verbs`, in `Elarion.Abstractions.Authorization`) — so admin UIs, role editors, and audits read straight from the handler attributes with no second source of truth to drift. Marker only — no parameters. Subsumed by `[UseElarion]`, or apply it standalone. Diagnostics `ELPERM001` (handler with requirements outside any `[AppModule]`) / `ELPERM002` (two permissions colliding on the same typed accessor).
-
-```csharp
-[assembly: GeneratePermissionCatalog]
-```
-
-See [Authorization](/docs/concepts/authorization).
-
-### `[GenerateClientEventTopics]`
-
-- **Package:** `Elarion.Abstractions` · **Applies to:** assembly
-- **Triggers:** runs the `ClientEventRegistrationGenerator` to register a topic per `IClientEvent` contract: grouped under its owning `[AppModule]` by longest-prefix namespace match, the topic named `{module}.{name}` (both camel-cased, a trailing `Event` suffix stripped; `[ClientEvent("…")]` overrides the full name), with the contract's `[RequirePermission]`/`[RequireRole]` attributes becoming subscribe-time requirements and `[AllowAnyResource]` declaring the resource segment a routing key. Emits `Add{Module}ClientEvents(IServiceCollection)` wired into the module's `ConfigureDefaultServices`, so a topic exists just by declaring the contract and disappears with the module's feature gate. Marker only — no parameters. Subsumed by `[UseElarion]`, or apply it standalone. Diagnostics `ELCEV001` (contract outside any `[AppModule]`) / `ELCEV002` (duplicate topic name) / `ELCEV003` (contracts declared but `Elarion.ClientEvents` not referenced).
-
-```csharp
-[assembly: GenerateClientEventTopics]
-```
-
-See [Client events](/docs/capabilities/events/client-events).
+- **The permission catalog.** The `PermissionCatalogGenerator` harvests every `[RequirePermission]`/`[RequireRole]`/`[DeclarePermission]` (on a class or record) in the assembly into a runtime `IPermissionCatalog` (a K8s-style resource + verb catalog, with `Verbs`, in `Elarion.Abstractions.Authorization`), so admin UIs, role editors, and audits read straight from the handler attributes with no second source of truth to drift. Diagnostics `ELPERM001` (handler with requirements outside any `[AppModule]`) / `ELPERM002` (two permissions colliding on the same typed accessor). See [Authorization](/docs/concepts/authorization).
+- **Client-event topics.** The `ClientEventRegistrationGenerator` registers a topic per `IClientEvent` contract: grouped under its owning `[AppModule]` by longest-prefix namespace match, the topic named `{module}.{name}` (both camel-cased, a trailing `Event` suffix stripped; `[ClientEvent("…")]` overrides the full name), with the contract's `[RequirePermission]`/`[RequireRole]` attributes becoming subscribe-time requirements and `[AllowAnyResource]` declaring the resource segment a routing key. Emits `Add{Module}ClientEvents(IServiceCollection)` wired into the module's `ConfigureDefaultServices`, so a topic exists just by declaring the contract and disappears with the module's feature gate. Diagnostics `ELCEV001` (contract outside any `[AppModule]`) / `ELCEV002` (duplicate topic name) / `ELCEV003` (contracts declared but `Elarion.ClientEvents` not referenced). See [Client events](/docs/capabilities/events/client-events).
+- **The variant catalog**, `ElarionVariants` (see below).
+- **The feature-flag registry**, `ElarionFeatureFlags` (see [Feature flags](#feature-flags)).
+- **The setting-definition catalog**, `ElarionSettingDefinitions.All` (see below).
 
 ### `[ClientEvent]`
 
@@ -1276,14 +1230,9 @@ public sealed record QuoteChanged : IClientEvent { /* … */ }
 
 See [Client events](/docs/capabilities/events/client-events).
 
-### `[GenerateVariantCatalog]`
+### The `ElarionVariants` catalog
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** assembly
-- **Triggers:** runs the `VariantCatalogGenerator` to emit the assembly's `ElarionVariants` registry — the compile-time catalog of every `[FeatureVariant]`/`[ConfigurationVariant]` switch, aggregated across referenced assemblies from the Elarion manifest (the variant analog of `ElarionPermissions`). Per switch it emits an accessor class with the selector `Key` and one `const string` per value (usable in `[AllowedValues(...)]`), plus `VariantDescriptor` data surfaced as `All`/`ByKey`/`ByModule`/`Platform` (variants outside every module — the platform-adapter placement — carry `Module = null`). The host seeds runtime consumers explicitly: `services.AddElarionVariantCatalog(ElarionVariants.All)`, optionally with `AddElarionVariantValidation()` for startup + reload validation. Marker only — no parameters. Subsumed by `[UseElarion]`, or apply it standalone. Diagnostic `ELVAR010` (two selectors/values colliding on the same typed accessor).
-
-```csharp
-[assembly: GenerateVariantCatalog]
-```
+- **Generated** in every assembly that references Elarion: the `VariantCatalogGenerator` emits the assembly's `ElarionVariants` registry — the compile-time catalog of every `[FeatureVariant]`/`[ConfigurationVariant]` switch, aggregated across referenced assemblies from the Elarion manifest (the variant analog of `ElarionPermissions`). Per switch it emits an accessor class with the selector `Key` and one `const string` per value (usable in `[AllowedValues(...)]`), plus `VariantDescriptor` data surfaced as `All`/`ByKey`/`ByModule`/`Platform` (variants outside every module — the platform-adapter placement — carry `Module = null`). The host seeds runtime consumers explicitly: `services.AddElarionVariantCatalog(ElarionVariants.All)`, optionally with `AddElarionVariantValidation()` for startup + reload validation. Diagnostic `ELVAR010` (two selectors/values colliding on the same typed accessor).
 
 See [Feature flags](/docs/concepts/feature-flags).
 
@@ -1305,15 +1254,31 @@ See [Feature flags](/docs/concepts/feature-flags).
 
 See [Settings](/docs/concepts/settings).
 
-### `[GenerateSettingDefinitionCatalog]`
+### The `ElarionSettingDefinitions` catalog
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** assembly
-- **Triggers:** emits `ElarionSettingDefinitions.All`, the declared settings of this assembly plus the public `[SettingDefinitions]` containers of referenced assemblies (from the manifest). The host seeds the runtime catalog with `services.AddElarionSettings(o => o.AddDefinitions(ElarionSettingDefinitions.All))`. Marker only. Subsumed by `[UseElarion]`.
+- **Generated** in every assembly that references Elarion: `ElarionSettingDefinitions.All`, the declared settings of this assembly plus the public `[SettingDefinitions]` containers of referenced assemblies (from the manifest). The host seeds the runtime catalog with `services.AddElarionSettings(o => o.AddDefinitions(ElarionSettingDefinitions.All))`.
+
+### `[assembly: SharedJsonMetadata]`
+
+- **Package:** `Elarion.Abstractions` (Serialization) · **Applies to:** assembly
+- **Triggers:** the generator writes `{RootNamespace}.ElarionSharedJsonMetadata`, the JSON metadata of the assembly's shared roots with every type they reach, and announces it with `[assembly: SharedJsonContext]`. In an assembly that holds modules, the roots are the types under no module its modules' contracts reach; in one without modules, every public enum, and every public, non-generic class or record under no module that holds a public property or declares derived types, is not generated, and neither derives from a `System`/`Microsoft` type nor implements a `Microsoft` interface (no `DbContext`, no `IEntityTypeConfiguration<T>`). A module of this assembly or of one that references it leaves those types out of its own generated metadata and contributes the shared class instead ([ADR-0180](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0180-shared-json-metadata-is-described-once.md), [ADR-0187](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0187-shared-json-roots-are-what-the-modules-reach.md)). The assembly must reference the `Elarion` package. No parameters.
+
+See [Serialization › Shared-kernel types](/docs/capabilities/serialization#shared-kernel-types).
+
+### `[assembly: SharedJsonContext]`
+
+- **Package:** `Elarion.Abstractions` (Serialization) · **Applies to:** assembly (multiple)
+- **Triggers:** announces a `JsonSerializerContext` of the assembly whose metadata modules share. A module whose contract types reach a type it covers (one its `[JsonSerializable]` attributes or the attribute lists, declared in the assembly or an array, collection or nullable of such a type) leaves that type out of its generated metadata and contributes the context's `Default` once, and `ELRPC016` counts the type as covered. The generator writes it for `[assembly: SharedJsonMetadata]`; write it by hand for a context of a library that references only `Elarion.Abstractions`. A context that is not public, or has no public static `Default`, is `ELRPC030`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `context` | `Type` (ctor) | required | The context, a public `JsonSerializerContext` with a public static `Default`. |
+| `types` | `params Type[]` (ctor) | none | Types the context covers beyond the ones its `[JsonSerializable]` attributes list. |
 
 ### `[UseElarionEntityFrameworkCore]`
 
 - **Package:** `Elarion.EntityFrameworkCore` · **Applies to:** assembly
-- **Triggers:** declares the target database provider so EF Core generators can emit provider-optimized variants (the EF Core analogue of `[assembly: UseElarion]`). When omitted, generators behave as `Portable` and emit provider-neutral code.
+- **Triggers:** declares the target database provider so EF Core generators can emit provider-optimized variants . When omitted, generators behave as `Portable` and emit provider-neutral code.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |

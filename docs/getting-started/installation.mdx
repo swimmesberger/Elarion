@@ -8,14 +8,17 @@ client generation and frontend contributions. You only install the pieces you us
 
 ## Prerequisites
 
-- **.NET 10 SDK** or later. Every runtime package ships `net10.0` and `net11.0` builds, so a .NET 10
-  application keeps a supported line while a .NET 11 application gets assets built against .NET 11 (in-box
+- **.NET 11 SDK** or later. Every runtime package targets `net11.0` only, so the application targets `net11.0`
+  as well; .NET 10 and .NET 11 end support on the same day. The packages are built against .NET 11 (in-box
   `Microsoft.Extensions` abstractions, .NET 11 package majors, and runtime async instead of compiler-generated state
-  machines, so live stack traces show the real handler and decorator chain). The source generators target `netstandard2.0` so
-  they load in the Roslyn analyzer host of either SDK. The Entity Framework Core packages depend on EF Core 10 for
-  both frameworks until the Npgsql EF Core 11 provider is released.
-- An **ASP.NET Core** host project if you want the JSON-RPC HTTP transport (`Elarion.AspNetCore`).
-- **Node.js 20.11+** only if you use the npm packages (the TypeScript JSON-RPC client generator or
+  machines, so live stack traces show the real handler and decorator chain). The source generators target
+  `netstandard2.0`, which the compiler requires. The Entity Framework Core packages depend on EF Core 10 until the
+  Npgsql EF Core 11 provider is released.
+- An **ASP.NET Core** host project if you want the operation wire or another HTTP transport (`Elarion.AspNetCore`).
+- **PostgreSQL 16** or later, if the application runs on PostgreSQL. `db migrate`, `db snapshot` and the other
+  database commands refuse an older server and name the version they found: the schema snapshot describes the
+  application's statements with `EXPLAIN (GENERIC_PLAN)`, which PostgreSQL 16 introduced.
+- **Node.js 20.11+** only if you use the npm packages (the TypeScript client generator or
   frontend contributions).
 
 ## Packages
@@ -24,21 +27,22 @@ client generation and frontend contributions. You only install the pieces you us
 | --- | --- | --- |
 | `Elarion.Abstractions` | Contract-only assemblies (comes transitively with `Elarion`) | Attributes and contracts: `[AppModule]`, `[Service]`, `[ScheduledJob]`, `IHandler<,>`, `Result<T>`, `AppError`. |
 | `Elarion` | Application / host | Runtime primitives: decorators, the in-memory scheduler, current-user abstraction, and the default authorizer. Depends only on `Microsoft.Extensions.*` abstractions (ADR-0017). **Bundles the Elarion source generator** (handlers, services, modules, RPC/HTTP/MCP maps, validation resolvers, resilience policies, scheduled jobs, event consumers). |
-| `Elarion.Caching` | Application / host | `HybridCache`-backed default `IHandlerCache` for handler result caching — `services.AddElarionHandlerCaching()`. **Required by `[Cacheable]`/`[CacheInvalidate]`** (extracted from core, ADR-0017). |
-| `Elarion.Resilience` | Application / host | Microsoft/Polly-backed default `IResiliencePipelineRunner` — `services.AddElarionResilience()`. **Required by `[Resilient]` handlers and deferred scheduler retries** (extracted from core, ADR-0017). |
-| `Elarion.Validation` | Application (+ `services.AddElarionValidation()` in the host) | `Microsoft.Extensions.Validation`-backed default `IRequestValidator` — **required to enforce the DataAnnotations validation attributes on request DTOs** (otherwise they are schema-documented but unenforced, `ELVAL002`). See [Validation](/docs/concepts/validation). |
+| `Elarion.Caching` | Application / host | `HybridCache`-backed default `IHandlerCache` for handler result caching, registered by the host's `builder.AddElarion(…)` when a handler caches. **Required by `[Cacheable]`/`[CacheInvalidate]`** (extracted from core, ADR-0017). |
+| `Elarion.Resilience` | Application / host | Microsoft/Polly-backed default `IResiliencePipelineRunner`, registered by `builder.AddElarion(…)` with the generated policies when a handler is `[Resilient]`. **Required by `[Resilient]` handlers and deferred scheduler retries** (extracted from core, ADR-0017). |
+| `Elarion.Validation` | Application | `Microsoft.Extensions.Validation`-backed default `IRequestValidator`, registered by `builder.AddElarion(…)` — **required to enforce the DataAnnotations validation attributes on request DTOs** (without it an annotated request is the build error `ELVAL002`). See [Validation](/docs/concepts/validation). |
 | `Elarion.FeatureFlags.OpenFeature` | Application / host | The `IBackendFeatureFlagEvaluator` over OpenFeature for `[BackendFeatureFlag]`s — `services.AddElarionOpenFeature()`. Bring your own OpenFeature provider. |
 | `Elarion.FeatureFlags.FeatureManagement` | Application / host | Batteries-included config-driven flags via the Microsoft.FeatureManagement OpenFeature provider — `services.AddElarionFeatureManagement(configuration)`. |
 | `Elarion.Blobs` | Application | Provider-neutral blob storage contracts and DTOs. |
-| `Elarion.Blobs.PostgreSql` | Infrastructure / host | PostgreSQL-backed blob storage using EF Core model configuration and Npgsql content I/O. |
+| `Elarion.Blobs.PostgreSql` | Infrastructure / host | PostgreSQL-backed blob storage and upload staging on the SQL session, with Npgsql content I/O and migration streams of their own. |
 | `Elarion.Typst` | Infrastructure / host | PDF rendering with Typst — `services.AddElarionTypst()`. Its build targets bundle the pinned, checksum-verified Typst binary into every executable that references it. See [PDF documents](/docs/capabilities/pdf-documents). |
-| `Elarion.JsonRpc` | Host | Transport-neutral JSON-RPC dispatcher, envelopes, telemetry, and schema export. |
+| `Elarion.Schema` | Host (build tooling) | `OperationSchemaExporter`, which writes the schema (`rpc-schema.json`) the TypeScript client is generated from. Comes with `Elarion.AspNetCore.SchemaGeneration` and with MCP. |
+| `Elarion.JsonRpc` | Host | MCP's JSON-RPC format, and `JsonRpcDispatcher`, the wire-less JSON-RPC dispatcher a custom transport may reuse. Comes with `Elarion.AspNetCore.Mcp`. |
 | `Elarion.Grpc` | Custom gRPC host | Host-neutral unary and request-driven server-streaming invocation, configurable principal capture, and stable startup `AppError` → `RpcException` translation. Bring your own host and generated protobuf contracts. |
 | `Elarion.Grpc.AspNetCore` | ASP.NET Core gRPC host | Recommended grpc-dotnet conventions: `AddGrpc().AddElarion()`, automatic `HttpContext.User`/`RequestServices` adoption, and delegate-free `ServerCallContext.InvokeElarionAsync<TRequest,TResponse>(request)`/`InvokeElarionStreamAsync<TRequest,TItem>(request)` dispatch. |
-| `Elarion.AspNetCore` | Host | ASP.NET Core JSON-RPC endpoint mapping, batch execution, and current-user middleware. |
+| `Elarion.AspNetCore` | Host | `app.UseElarion()` and `app.MapElarion()`: the current-user middleware and every Elarion route, the [operation wire](/docs/capabilities/transports/operations) among them. |
 | `Elarion.AspNetCore.SchemaGeneration` | Host (build tooling) | MSBuild target that exports `rpc-schema.json` during `dotnet build`. |
 | `Elarion.EntityFrameworkCore` | Application | Marker attributes for generated `DbSet`s and entity inclusion. **Bundles the EF Core source generator** (`DbSet` properties, entity configuration, keyset pagination). |
-| `@swimmesberger/elarion-jsonrpc-client-generator` | Frontend (npm) | Generates TypeScript method contracts, constraint-aware Zod params/result schemas, and a params-pre-validating fetch client from a schema export. |
+| `@swimmesberger/elarion-client-generator` | Frontend (npm) | Generates TypeScript method contracts, constraint-aware Zod params/result schemas, and a params-pre-validating fetch client from a schema export. |
 | `@swimmesberger/elarion-contributions` | Frontend (npm) | The frontend contribution model: typed extension points, declarative module manifests, and capability-gated resolution; optional bindings under `/react`, `/angular`, and `/tanstack-router`. See [Frontend modules](/docs/concepts/frontend-modules). |
 
 <Callout type="info">
@@ -52,13 +56,11 @@ client generation and frontend contributions. You only install the pieces you us
 </Callout>
 
 <Callout type="warn">
-  **Caching and resilience are now opt-in packages (ADR-0017, breaking).** The `HybridCache`-backed
-  handler cache moved to `Elarion.Caching` and the Polly-backed resilience runner to
-  `Elarion.Resilience` — neither ships in `Elarion` core anymore. If you use `[Cacheable]`/`[CacheInvalidate]`,
-  add `Elarion.Caching` and call `services.AddElarionHandlerCaching()`. If you use `[Resilient]` handlers
-  **or deferred scheduler retries**, add `Elarion.Resilience` and call `services.AddElarionResilience()` —
-  `AddElarionScheduler` no longer auto-wires the resilience runner, so a copy-paste upgrade that drops these
-  references silently loses caching and resilience.
+  **Caching and resilience are opt-in packages (ADR-0017).** The `HybridCache`-backed handler cache lives in
+  `Elarion.Caching` and the Polly-backed resilience runner in `Elarion.Resilience` — neither ships in `Elarion`
+  core. If you use `[Cacheable]`/`[CacheInvalidate]`, reference `Elarion.Caching`; if you use `[Resilient]`
+  handlers **or deferred scheduler retries**, reference `Elarion.Resilience`. The host registers each one because a
+  module uses it, and refuses to start, naming the handler, when a module uses one whose package is missing.
 </Callout>
 
 ## Application project
@@ -72,38 +74,30 @@ runtime package — the source generator ships inside it:
 </ItemGroup>
 ```
 
-Then enable the framework generators once, anywhere in the assembly (commonly in a `Usings.cs` or
-`AssemblyInfo.cs`):
-
-```csharp
-using Elarion.Abstractions;
-
-[assembly: UseElarion]
-```
-
-`[assembly: UseElarion]` turns on the framework-owned application generators, including handlers,
-services, jobs, event consumers, actor facades, policy registration, and typed catalogs. If you want
-only a subset, use the narrower triggers instead — see
+That is all: referencing the package turns on the framework-owned generators, including handlers, services, jobs,
+event consumers, actor facades, policy registration, and typed catalogs. No assembly attribute opts in; an assembly
+that references Elarion for its types only sets `<ElarionGeneration>false</ElarionGeneration>`. See
 [Source generation](/docs/concepts/source-generation).
 
 ## Host project
 
-The ASP.NET Core host references your application and the JSON-RPC packages. It also needs the
-Elarion generator (for the RPC map and module bootstrapper it emits in the host assembly), which
-lives in the `Elarion` package — and since analyzer assets are not transitive, the host references
-`Elarion` **directly** (it already depends on it transitively via `Elarion.AspNetCore`):
+The ASP.NET Core host references your application, the ASP.NET Core integration and the provider of its database. It also
+needs the Elarion generator (for the module bootstrapper and the `builder.AddElarion(…)` entry it emits in the host
+assembly, because the host is an executable), which lives in the `Elarion` package — and since analyzer assets are
+not transitive, the host references `Elarion` **directly** (it already depends on it transitively via
+`Elarion.AspNetCore`):
 
 ```xml
 <ItemGroup>
   <PackageReference Include="Elarion" Version="0.5.2" />
-  <PackageReference Include="Elarion.JsonRpc" Version="0.5.2" />
   <PackageReference Include="Elarion.AspNetCore" Version="0.5.2" />
+  <PackageReference Include="Elarion.Sql.PostgreSql" Version="0.5.2" />
   <ProjectReference Include="..\MyApp.Application\MyApp.Application.csproj" />
 </ItemGroup>
 ```
 
-The [Quickstart](/docs/getting-started/quickstart) wires these together into a working JSON-RPC
-endpoint.
+The [Quickstart](/docs/getting-started/quickstart) wires these together into working operations
+at their own URLs.
 
 ## Optional: build-time schema export
 
@@ -118,19 +112,19 @@ as private build tooling in the host:
 </ItemGroup>
 
 <PropertyGroup>
-  <ElarionJsonRpcGenerateSchema>true</ElarionJsonRpcGenerateSchema>
+  <ElarionGenerateSchema>true</ElarionGenerateSchema>
 </PropertyGroup>
 ```
 
-See [JSON-RPC schema generation](/docs/capabilities/transports/schema-generation) for the full set of properties.
+See [Schema generation](/docs/capabilities/transports/schema-generation) for the full set of properties.
 
 ## Optional: TypeScript client generator
 
 Install the generator in your frontend app and run it against an exported schema:
 
 ```bash
-npm install --save-dev @swimmesberger/elarion-jsonrpc-client-generator
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated
+npm install --save-dev @swimmesberger/elarion-client-generator
+npx elarion-client-generator --schema rpc-schema.json --out src/generated
 ```
 
 The generated client imports `zod`, so install it as a runtime dependency. See

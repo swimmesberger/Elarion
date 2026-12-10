@@ -18,7 +18,7 @@ namespace Elarion.Generators;
 /// <c>Add{Module}ClientEvents(this IServiceCollection)</c> — wired into the module's
 /// <c>ConfigureDefaultServices</c> like the other categories, so a topic exists just by declaring the
 /// contract, and disappears with its module's feature gate.
-/// <para>Trigger: <c>[assembly: UseElarion]</c> or <c>[assembly: GenerateClientEventTopics]</c>.</para>
+/// <para>Runs wherever generation is on (ADR-0152).</para>
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
@@ -37,7 +37,6 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         "Elarion.Abstractions.ClientEvents.SubscriptionObserverAttribute`1";
 
     private const string ClientEventsBuilderMetadataName = "Elarion.ClientEvents.ClientEventsBuilder";
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateClientEventTopicsAttribute";
 
     private static readonly DiagnosticDescriptor EventNotInModule = new(
         "ELCEV001",
@@ -97,7 +96,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Events);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var combined = events.Combine(modules).Combine(trigger).WithTrackingName(TrackingNames.Combined);
 
@@ -215,7 +214,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         foreach (var clientEvent in distinctEvents) {
             ModuleScanner.Module? bestMatch = null;
             foreach (var module in modules)
-                if (ModuleScanner.IsInScope(clientEvent.Namespace, module.Namespace) &&
+                if (ModuleScanner.Contains(module, clientEvent.Namespace) &&
                     (bestMatch is null || module.Namespace.Length > bestMatch.Namespace.Length))
                     bestMatch = module;
 

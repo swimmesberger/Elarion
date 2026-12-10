@@ -8,7 +8,7 @@ namespace Elarion.Tests.Generators;
 
 public sealed class DbContextGeneratorTests {
     [Fact]
-    public void GenerateDbSets_UnscopedContext_GeneratesDbSetsAndConfigureEntitiesOnTheClass() {
+    public void GenerateDbSets_UnscopedContext_GeneratesDbSetsAndConfigureElarionOnTheClass() {
         var source =
             CreateSource(
                 """
@@ -119,7 +119,7 @@ public sealed class DbContextGeneratorTests {
         dbContextSource.Should().Contain("GetValueGeneratedConfigurationSource()");
         dbContextSource.Should().Contain("global::Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.Never");
 
-        // It runs LAST in ConfigureEntities — after the neutral seam — so entities added by hand-written or
+        // It runs LAST in ConfigureElarion — after the neutral seam — so entities added by hand-written or
         // feature-generator model configuration are covered too.
         dbContextSource.IndexOf("OnEntitiesConfigured(modelBuilder);", StringComparison.Ordinal)
             .Should().BeLessThan(dbContextSource.IndexOf("ApplyElarionClientAssignedGuidKeys(modelBuilder);",
@@ -397,10 +397,10 @@ public sealed class DbContextGeneratorTests {
             .Should()
             .Contain(diagnostic => diagnostic.Id == "ELEFC001" && diagnostic.Severity == DiagnosticSeverity.Warning);
 
-        // The context still gets ConfigureEntities + the neutral seam (the host calls ConfigureEntities), but no
+        // The context still gets ConfigureElarion + the neutral seam (the host calls ConfigureElarion), but no
         // DbSet/ApplyConfiguration for the invalid configuration.
         var dbContextSource = GetGeneratedSource(result, "AppDbContext.DbSets.g.cs");
-        dbContextSource.Should().Contain("private void ConfigureEntities(ModelBuilder modelBuilder)");
+        dbContextSource.Should().Contain("private void ConfigureElarion(ModelBuilder modelBuilder)");
         dbContextSource.Should().Contain("partial void OnEntitiesConfigured(ModelBuilder modelBuilder);");
         dbContextSource.Should().NotContain("NotAConfiguration");
         // No discovered entities → no domain assemblies to scope to, so the key pass is elided entirely
@@ -435,7 +435,7 @@ public sealed class DbContextGeneratorTests {
         var dbContextSource = GetGeneratedSource(Generate(source), "AppDbContext.DbSets.g.cs");
 
         dbContextSource.Should().Contain("partial void OnEntitiesConfigured(ModelBuilder modelBuilder);");
-        // The seam is invoked at the end of ConfigureEntities, after the ApplyConfiguration calls.
+        // The seam is invoked at the end of ConfigureElarion, after the ApplyConfiguration calls.
         dbContextSource.IndexOf("ApplyConfiguration", StringComparison.Ordinal)
             .Should().BeLessThan(dbContextSource.IndexOf("OnEntitiesConfigured(modelBuilder);",
                 StringComparison.Ordinal));

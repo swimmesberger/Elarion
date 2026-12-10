@@ -4,7 +4,6 @@ using Elarion;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Serialization;
-using Elarion.AspNetCore.Streams;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -129,12 +128,16 @@ public static class ElarionHttpResults {
     /// filter, so an exception left to the host propagates with its stack intact.
     /// </summary>
     public static bool IsUnexpected(HttpContext context, Exception exception) {
+        return IsUnexpected(context, exception, UnexpectedErrorTransports.Http);
+    }
+
+    internal static bool IsUnexpected(HttpContext context, Exception exception, string transport) {
         ArgumentNullException.ThrowIfNull(context);
         if (exception is OperationCanceledException && context.RequestAborted.IsCancellationRequested) return false;
 
         return !UnexpectedErrorOptions.LeavesToHost(new UnexpectedErrorContext {
             Exception = exception,
-            Transport = UnexpectedErrorTransports.Http,
+            Transport = transport,
             Operation = context.GetEndpoint()?.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName,
             Services = context.RequestServices
         });
@@ -152,11 +155,16 @@ public static class ElarionHttpResults {
     /// <param name="exception">The exception the endpoint caught.</param>
     /// <param name="operation">The endpoint name, passed to the options hooks and the log.</param>
     public static IResult ToUnexpectedProblem(HttpContext context, Exception exception, string operation) {
+        return ToUnexpectedProblem(context, exception, operation, UnexpectedErrorTransports.Http);
+    }
+
+    internal static IResult ToUnexpectedProblem(
+        HttpContext context, Exception exception, string operation, string transport) {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(exception);
 
         var unexpected = UnexpectedErrorOptions.Describe(new UnexpectedErrorContext {
-            Exception = exception, Transport = UnexpectedErrorTransports.Http, Operation = operation,
+            Exception = exception, Transport = transport, Operation = operation,
             Services = context.RequestServices
         });
         context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(UnexpectedErrorLoggerCategory)

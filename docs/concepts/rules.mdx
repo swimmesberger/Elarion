@@ -82,9 +82,11 @@ other rules, call `Expand()` on the query as well. `Expand()` also works on any 
 Keep rules in static fields, as above, and turn on the rule check, so no row can pass silently:
 
 ```csharp
-builder.Services.AddDbContext<AppDbContext>(options => options
-    .UseNpgsql(connectionString)
-    .UseElarionRuleCheck());   // Elarion.EntityFrameworkCore
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((options, connection) => options
+        .UseNpgsql(connection)
+        .UseElarionRuleCheck()));   // Elarion.EntityFrameworkCore
 ```
 
 `UseElarionRuleCheck()` adds an EF Core query interceptor that refuses every query still invoking a rule, with the

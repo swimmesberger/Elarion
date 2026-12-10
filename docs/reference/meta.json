@@ -6,6 +6,7 @@
     "configuration",
     "attributes",
     "diagnostics",
+    "commands",
     "conventions",
     "result-and-errors",
     "troubleshooting"

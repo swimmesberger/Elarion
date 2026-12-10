@@ -11,17 +11,12 @@ using Elarion.Validation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Validation;
 using Xunit;
-#if NET11_0_OR_GREATER
 // Microsoft.Extensions.Validation 11 splits the info contract and no longer exposes the walker base classes;
 // Elarion.Validation carries the walker for net11 (ADR-0027).
 using TypeInfoContract = Microsoft.Extensions.Validation.IValidatableTypeInfo;
 using ParameterInfoContract = Microsoft.Extensions.Validation.IValidatableParameterInfo;
 using ValidatableTypeInfo = Elarion.Validation.Metadata.ValidatableTypeInfo;
 using ValidatablePropertyInfo = Elarion.Validation.Metadata.ValidatablePropertyInfo;
-#else
-using TypeInfoContract = Microsoft.Extensions.Validation.IValidatableInfo;
-using ParameterInfoContract = Microsoft.Extensions.Validation.IValidatableInfo;
-#endif
 
 namespace Elarion.Tests.Validation;
 
@@ -247,7 +242,6 @@ public sealed class MicrosoftRequestValidatorTests {
     }
 
     private sealed class PathInjectingInfo(Dictionary<string, string[]> errors) : TypeInfoContract {
-#if NET11_0_OR_GREATER
         public void Validate(object? value, ValidateContext context) {
             foreach (var (path, messages) in errors)
             foreach (var message in messages)
@@ -264,14 +258,6 @@ public sealed class MicrosoftRequestValidatorTests {
             validatablePropertyInfo = null;
             return false;
         }
-#else
-        public Task ValidateAsync(object? value, ValidateContext context, CancellationToken cancellationToken) {
-            context.ValidationErrors ??= [];
-            foreach (var (path, messages) in errors) context.ValidationErrors[path] = messages;
-
-            return Task.CompletedTask;
-        }
-#endif
     }
 
     /// <summary>

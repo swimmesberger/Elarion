@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Durable audit trail for Elarion on the SQL session (ADR-0045, ADR-0145): the append-only elarion_audit_log table, success records committed with the business transaction whether the handler wrote through the session or an EF Core context enlisted in it, detached failure and denial records, an opt-in retention purge worker, and the table as a migration stream of its own. Targets PostgreSQL. Change capture for [Audited] EF Core entities is in Elarion.Auditing.EntityFrameworkCore.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- The trail is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Its table is a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mapper is generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <!-- The worker runs its work in every store (ADR-0164). -->
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

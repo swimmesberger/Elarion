@@ -5,9 +5,11 @@
 
   <PropertyGroup>
     <IsPackable>false</IsPackable>
-    <!-- Samples are applications, not packages: they run on the newest framework only (a single TargetFramework,
-         so the repo-wide multi-targeting is cleared — the Aspire AppHost SDK also cannot run in a multi-targeting
-         outer build). The framework packages they reference still build for every supported framework. -->
+    <!-- The Web SDK warns when a project it sees as not packable is packed; `dotnet pack Elarion.slnx` packs the solution,
+         samples included, and must stay free of warnings. -->
+    <WarnOnPackingNonPackableProject>false</WarnOnPackingNonPackableProject>
+    <!-- Samples are applications, not packages: a single TargetFramework, so the repo-wide TargetFrameworks is
+         cleared (the Aspire AppHost SDK cannot run in a multi-targeting outer build). -->
     <TargetFrameworks></TargetFrameworks>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>

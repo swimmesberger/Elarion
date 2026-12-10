@@ -1,19 +1,30 @@
 ---
 title: Modules
-description: A module is an application boundary marked with [AppModule]. Its handlers, services, validation metadata, scheduled jobs, and event consumers are discovered and registered automatically, and feature-gated as one unit.
+description: A module is an application boundary marked with [AppModule], in one assembly or spread over a contract assembly, an implementation and parts. Its handlers, services, validation metadata, scheduled jobs, and event consumers are registered automatically, its dependencies are derived from what it injects and what its SQL reads of other modules' read surfaces, and the host decides whether configuration may switch it off.
 ---
 
 A module is an application boundary: a static partial class marked with `[AppModule]`, sitting at the
 root of a namespace that contains the module's handlers, services, scheduled jobs, and
 event consumers. The module decides what it exposes; the host only composes modules.
 
-You do **not** wire a module's own building blocks by hand. Everything a module declares is discovered
-by namespace and registered for you, gated as a single unit by the module's feature flag. A module's
-optional `ConfigureServices` is reserved for the few registrations that source generation can't see —
-options binding, third-party libraries, manual decorators.
+You do **not** wire a module's own building blocks by hand. Everything that belongs to a module is discovered and
+registered for you, as one unit. A module's optional `ConfigureServices` is reserved for the few registrations that
+source generation can't see — options binding, third-party libraries, manual decorators.
+
+## Which module a type belongs to
+
+One rule decides it, in every layout:
+
+- a type belongs to the module whose `[AppModule]` namespace contains it, **inside the assembly that declares the
+  module**;
+- or to the module its assembly names with `[assembly: ModulePart("Name")]` or
+  `[assembly: ModuleContracts("Name")]`, whatever its namespace.
+
+Namespaces never match across assemblies: a handler in the host under a referenced module's namespace belongs to no
+module. One project with namespace modules is this rule with no assembly attribute; a module that grows into
+assemblies of its own keeps the same rule.
 
 ```csharp title="ClientsModule.cs"
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Modules;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,11 +37,14 @@ public static partial class ClientsModule {
     public static void ConfigureServices(IServiceCollection services, IConfiguration configuration) {
         services.Configure<ClientsOptions>(configuration.GetSection("Clients"));
     }
-
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() =>
-        ClientsJsonContext.Default;
 }
 ```
+
+The module needs no JSON code for its contract types: the generators write the metadata of its handlers' requests
+and responses, its events, its actors' state and its `[SqlJson]` properties into `ClientsModuleElarionJsonMetadata`.
+A `JsonSerializerContext` under the module's namespace, for a shape the generator does not describe, is the module's
+too. The generated registration contributes both to the canonical JSON options, so the module class names neither.
+See [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ## Generated default services
 
@@ -58,20 +72,11 @@ extra manifest metadata.
 | `AddModuleApi` | The module's generated [module API](/docs/concepts/cross-module-communication) facades. |
 | `AddActors` | The module's [actors](/docs/concepts/actors). |
 | `AddClientEvents` | The module's [client-event](/docs/capabilities/events/client-events) topics. |
-| `AddJsonTypeInfoResolver` | The module's `GetJsonTypeInfoResolver()` context, contributed through `ConfigureElarionJson` — see [serialization](/docs/capabilities/serialization). |
+| `AddJsonTypeInfoResolver` | The `JsonSerializerContext` classes that belong to the module, then its generated `{ModuleClass}ElarionJsonMetadata`, then each shared JSON context whose types it reaches ([shared-kernel types](/docs/capabilities/serialization#shared-kernel-types)), each by its `.Default` instance, contributed through `ConfigureElarionJson` — see [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types). |
 
 The JSON hook is what makes module composition **self-contained**: registering a module brings its
 `System.Text.Json` metadata along, so a test host that cannot reference the host assembly's generated
 `ElarionBootstrapper` still gets it.
-
-<Callout type="warn">
-  `GetJsonTypeInfoResolver()` must be **pure and return a stable instance** — a generated context's `.Default`
-  singleton, or a `static readonly` field you build once. It is now invoked up to twice per host startup (once
-  by the module's own registration, once by the bootstrapper's aggregate), and duplicate contributions are
-  collapsed by **reference** equality. A body that mints a new resolver per call —
-  `JsonTypeInfoResolver.Combine(A.Default, B.Default)` is the usual one — returns a different instance each
-  time, so both land in the chain. Hoist the combination into a `static readonly` field and return that.
-</Callout>
 
 Each category generator contributes the filler partial that implements its hook (calling the existing
 per-module `Add{Module}…` registration method). A hook for a category the module doesn't use elides to
@@ -90,22 +95,101 @@ skeleton is emitted unconditionally for every module, so the host call always co
   `services.AddXHandlers()` / `AddXServices()` inside the module's `ConfigureServices`. Copying that
   pattern onto current packages **duplicates registrations**, because `ConfigureDefaultServices`
   already calls those methods. On current Elarion a module class is minimal — just `[AppModule]` (plus an
-  optional `GetJsonTypeInfoResolver` and a `ConfigureServices` reserved for non-generated registrations).
+  optional `ConfigureServices` reserved for non-generated registrations).
   For an up-to-date end-to-end reference, see the compiled sample under
   [`samples/`](https://github.com/swimmesberger/Elarion/tree/main/samples).
 </Callout>
 
 ### How the host invokes it
 
-When the host opts into `[GenerateModuleBootstrapper]`, the generated bootstrapper's
-`AddElarion` calls each module's `ConfigureDefaultServices(services)` — gated by the
-module's feature flag — and then, only if the module declares one, its hand-written
-`ConfigureServices(services, configuration)`. The generated defaults always run **before** your custom
-registrations. See [Hosting](/docs/capabilities/hosting) for the host-side wiring.
+The host's `builder.AddElarion(…)` calls, per
+module and in [dependency order](#dependencies-and-order), the module's `ConfigureDefaultServices(services)`, then
+the registrars of its [parts](#a-module-in-several-assemblies), then, only if the module declares one, its
+hand-written `ConfigureServices(services, configuration)`. The generated defaults always run **before** your custom
+registrations. For a [switchable](#switching-a-module-off) module all three sit behind its switch. See
+[Hosting](/docs/capabilities/hosting) for the host-side wiring.
 
-## Feature gating
+## A module in several assemblies
 
-Feature modules are **enabled by default** and disabled with configuration:
+A module that grows, or ships as a package, splits into assemblies:
+
+```csharp
+// Acme.TimeTracking.Contract — references Elarion.Abstractions only
+[assembly: ModuleContracts("TimeTracking")]   // every public type here is the module's contract
+
+// Acme.TimeTracking — the implementation
+[AppModule("TimeTracking")]
+public static partial class TimeTrackingModule;
+
+// Acme.TimeTracking.Csv — a provider
+[assembly: ModulePart("TimeTracking")]        // its services register and are switched with the module
+```
+
+- The **contract assembly** holds the interfaces other modules inject and the request and response types of the
+  module's operations, which the host names when it maps them. No generator runs there; the host's generators read
+  the attribute from its metadata.
+- The **implementation assembly** declares the module and holds its handlers and services; its generated JSON
+  metadata covers the contract types its handlers take and return.
+- A **module part** holds more of the module under a namespace of its own. Its generators register everything in it
+  through a generated `{RootNamespace}.{Module}ModulePartElarionModuleServices`, which the host calls inside the
+  module's switch, after the module's own registrations.
+
+The host adds a reference per assembly and nothing else. An assembly has one of the three roles (`ELMOD015`), and a
+part of a module the host does not compose fails the build (`ELMOD013`). The
+[TimeTracking sample](https://github.com/swimmesberger/Elarion/tree/main/samples/TimeTracking) shows the shape end
+to end.
+
+<Callout type="info">
+  Once a module has a contract assembly, that assembly is its one export: a public type in the implementation
+  assembly or in a part, other than the module class and `[ModuleEndpoints]` classes, is reported (`ELMOD011`).
+  Keep handlers, services and the JSON context `internal`. A module in one assembly keeps the in-assembly rule
+  (`[ModuleContract]` and `ELMOD002`), so its handlers and request types stay public for the host.
+</Callout>
+
+A module's assemblies reference other modules only through their contract assemblies. A reference from the
+implementation or a part of one module to an assembly that declares another module, or to one of its parts, is
+reported (`ELMOD018`): every host that composes the first module would have to compose the second. Only the host, the
+assembly that gets the bootstrapper, references implementations. A contract assembly that references
+`Elarion.Abstractions` and other contracts only, as it should, runs no analyzer, so nothing checks its references.
+
+### A packaged module from the template
+
+`Elarion.Templates` creates a module in this shape, ready to ship as packages
+([ADR-0163](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0163-module-tooling.md)):
+
+```bash
+dotnet new install Elarion.Templates
+dotnet new elarion-module --name Contoso.TimeTracking          # add --ui for a UI package
+```
+
+The module is named after the last segment of the name, here `TimeTracking`, and owns a schema named after it in
+snake case, `time_tracking`:
+
+| Folder | Holds |
+| --- | --- |
+| `src/Contoso.TimeTracking.Contract` | `[assembly: ModuleContracts]`, the request and response types, a `[RequiredPort]` and an `[ExtensionPoint]`, on `Elarion.Abstractions` alone |
+| `src/Contoso.TimeTracking` | `[AppModule("TimeTracking", Schema = "time_tracking")]`, a SQL record, two handlers, and `Migrations/V1__create_items.sql`, the first step of the module's migration stream |
+| `tests/Contoso.TimeTracking.Tests` | the module's reference host and its install test |
+| `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module, and its route factory `routes(parent, path?)` with a first page at `/time-tracking`. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)) |
+
+The test project is the module's **reference host**: it sets `<ElarionBootstrapper>true</ElarionBootstrapper>`,
+composes the module alone with `AddElarion`, and registers a stub of every required port. Its tests are the
+**install test**: the module migrates a fresh PostgreSQL database (Testcontainers, through `Elarion.Testing.PostgreSql`)
+in its own stream, the host starts, and the module's handlers pass their tests; and the **missing-port test**: without
+the stub, the host refuses to start with one sentence that names the module and the port. The tests that need the
+database skip when no container runtime runs. `--elarion-version` picks the version of the Elarion packages; it
+defaults to the version of the template package.
+
+## Switching a module off
+
+A module is **always on** unless the host names it as switchable, on the host's assembly (the one that gets the
+bootstrapper):
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: SwitchableModules("Clients", "Invoicing")]
+```
+
+Configuration then switches a named module off:
 
 ```json title="appsettings.json"
 {
@@ -117,114 +201,351 @@ Feature modules are **enabled by default** and disabled with configuration:
 }
 ```
 
-The generated bootstrapper resolves this through a single `IsModuleEnabled(configuration, name)`
-predicate that reads `Modules:{Name}:Enabled`, defaulting to `true`. Every surface is gated by that one
-predicate, so a disabled feature module disappears completely and consistently:
+Whether an application can run without a module is the application's decision, so it is the host that names the
+switchable modules, not the module's author. A name no composed module carries is a warning (`ELMOD014`).
+
+The generated bootstrapper resolves this through a single `IsModuleEnabled(configuration, name)` predicate: a
+switchable module reads `Modules:{Name}:Enabled`, defaulting to `true`; every other composed module is `true`; a
+name no composed module carries is `false`. Every surface is gated by that one predicate, so a disabled module
+disappears completely and consistently:
 
 - its generated default services (handlers, `[Service]` registrations, validation metadata, scheduled
   jobs, event consumers, module API, actors, client-event topics) are never registered;
 - its hand-written `ConfigureServices` is never called;
 - its `MapEndpoints` routes and its generated `[HttpEndpoint]` routes are never mapped;
-- its `[Handler]` JSON-RPC operations are never registered;
+- its `[Handler]` operations on the operation wire are never registered;
 - its `[Handler]` MCP tools (and their metadata) are never registered;
-- its `GetJsonTypeInfoResolver()` contribution is left out.
+- its JSON contexts are left out of the canonical options;
+- its parts' registrations go with it.
+
+Its migration steps still run and its tables stay: a module switched off today may be switched on tomorrow. A module
+that declares its schema (`[AppModule("TimeTracking", Schema = "time_tracking")]`) brings its migrations as a
+[stream of their own](/docs/capabilities/migrations#module-migration-streams), registered outside its switch; the
+streams run in the order below, before the application's own steps.
 
 This is the canonical statement of the gating contract: a module is enabled or disabled **as one
-unit**, across services, endpoints, and every transport. Handlers whose namespace falls under no module
+unit**, across services, endpoints, and every transport. Handlers that belong to no module
 are reported with a diagnostic and mapped ungated so they are never silently dropped — see
 [Module-aware transport gating](/docs/reference/conventions) for the per-surface diagnostic ids.
 
-## Core modules
+### The start check
 
-A core module is an ordinary module in every way **except two**: it is always enabled (it ignores
-`Modules:{Name}:Enabled`) and it initializes before feature modules. Declare it with
-`Kind = AppModuleKind.Core`:
+Before it registers anything, `AddElarion` checks the composition against configuration and refuses to start,
+naming every problem at once, when:
 
-```csharp title="CoreModule.cs"
-[AppModule("Core", Kind = AppModuleKind.Core)]
-public static partial class CoreModule {
-}
-```
+- configuration switches off a module the host does not name as switchable — the setting would be silently
+  ignored otherwise;
+- an enabled module depends on a module that is switched off — it would fail at its first resolution otherwise.
 
-A host that conceptually has "no modules" still declares one core `[AppModule]`, since
-`[GenerateModuleBootstrapper]` is the single transport-wiring path and core modules map unconditionally.
+Switching off a module together with every module that depends on it starts. A [read dependency](#reading-across-modules)
+does not count here: a module that only reads a switched-off module's read surface stays on and reads the data that
+module kept.
 
-### What belongs in a core module
+## Always-on modules
 
-A core module is for a **foundation capability with behavior that other modules assume is present** — an
-always-on domain service such as audit recording or current-user context enrichment. Its only reason to
-exist is that *can't-be-disabled + initializes-first* guarantee; otherwise it is the same kind of thing as a
-feature module. It is **not** "where shared code lives."
+A module the host does not name is always on: none of its registrations is behind a switch. A foundation
+capability with behavior other modules assume is present — audit recording, current-user context enrichment — is
+such a module. It is not "where shared code lives."
 
 <Callout type="warn">
-  A core module is not a junk drawer for everything cross-cutting. Apply the [active-vs-passive
+  A foundation module is not a junk drawer for everything cross-cutting. Apply the [active-vs-passive
   test](/docs/concepts/solution-structure#active-modules-vs-passive-building-blocks): cross-cutting **data**
   belongs in the shared kernel, a cross-cutting **mechanism** belongs in a port, and only cross-cutting
-  **behavior that must always be present** belongs in a core module — kept as small as possible.
+  **behavior that must always be present** belongs in a module the host keeps on — kept as small as possible.
 </Callout>
 
-### Core module vs. the platform
+### Foundation module vs. the platform
 
-Both a core module and the *platform* (the host/runtime) are "always there," so they are easy to conflate.
+Both a foundation module and the *platform* (the host/runtime) are "always there," so they are easy to conflate.
 The difference is **domain-awareness**:
 
 - The **platform** provides domain-**blind** *mechanisms* — the DI container, the transports, the database
   *connection*, and the adapters behind intent-only ports (SMTP for `IEmailSender`). It never knows your
   domain, and the same platform serves any application. It is the ground your application stands on.
-- A **core module** is domain-**aware** application *behavior* you wrote — your application's load-bearing
-  foundation. A core module *consumes* platform capabilities (audit injects `ICurrentUser`); application
-  always builds on the platform, never the reverse.
+- A **foundation module** is domain-**aware** application *behavior* you wrote — your application's load-bearing
+  foundation. It *consumes* platform capabilities (audit injects `ICurrentUser`); application always builds on the
+  platform, never the reverse.
 
 So a domain-blind mechanism is a *platform capability* (a port); domain-aware always-on behavior is a
-*foundation capability* (a core module) — never call the latter a "platform capability."
+*foundation capability* (a module the host keeps on) — never call the latter a "platform capability."
 
-## Ordering with DependsOn
+## Dependencies and order
 
-`[AppModule]` accepts an optional comma-separated `DependsOn` list of module names. The generated bootstrapper
-calls the modules' `ConfigureServices` and maps their endpoints in one order: a module comes after every module it
-depends on, and among modules that are free to go next, Core modules come first, then the module names in ordinal
-order. Name a module's dependency when it injects that module's [contract](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know)
-(`ELMOD008` asks for it) or relies on that module's registrations.
+A module that needs something the host or another module supplies, rather than a module it can name, declares a
+[required port or an extension point](/docs/concepts/cross-module-communication#required-ports-and-extension-points);
+the host refuses to start when a required port has no implementation.
 
-```csharp
-[AppModule("Billing", DependsOn = "Catalog,Pricing")]
-public static partial class BillingModule {
-}
-```
+A module depends on another module when one of its types — or a type of one of its parts — injects a type of the
+other through a constructor parameter, generic arguments included: a [contract](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know)
+of the same assembly, or any type of the other module's contract assembly. Nothing declares it; the constructor that
+needs the other module is the declaration.
 
-<Callout type="warn">
-  Do not add `DependsOn = "Core"` just to make a feature module see core services — core availability
-  is implicit from the module kind. Use `DependsOn` only for explicit ordering between feature modules
-  or between multiple core modules.
-</Callout>
+A module also depends on another module when its SQL reads that module's [read surface](#reading-across-modules): a
+**read dependency**, derived from the relations its SQL text names. It orders the modules and their
+migration streams like an injected dependency, but it never ties the switches together: a switched-off module keeps
+its tables, so its readers keep reading them.
+
+The generated bootstrapper calls the modules' registrations and maps their endpoints in one order: a module comes
+after every module it depends on, and among modules that are free to go next, by ordinal name. A dependency on a
+module the application does not compose fails the build (`ELMOD012`), naming both modules; a read of a module the
+application does not compose fails it too (`ELMOD024`), and so does a read of a schema no module of the application
+owns (`ELMOD027`), unless the handler marks it as an [optional source](#optional-sources).
 
 ### Modules that depend on each other
 
-Two modules may each need the other, for example when each injects a contract of the other: then each names the
-other in `DependsOn`, and that is the honest declaration, which `ELMOD008` accepts. No dependency can order such a
-cycle, so the bootstrapper places its modules as one unit, after everything any of them depends on and before
-everything that depends on any of them, and orders them among themselves by the same rule (Core first, then by
-name). It reports the cycle as `ELMOD009` (Info), naming the modules and the order it chose.
+Two modules may each need the other, for example when each injects a contract of the other. No dependency can order
+such a cycle, so the bootstrapper places its modules as one unit, after everything any of them depends on and before
+everything that depends on any of them, and orders them among themselves by name. It reports the cycle as `ELMOD009`
+(Info), naming the modules and the order it chose.
 
 - **Allowed** when each module really needs the other. Neither module may rely on the other having initialized
   first: contracts resolve lazily from the container, so injecting each other works, but a `ConfigureServices` that
   reads or replaces the other module's registrations does not have a defined order.
 - **Better broken** when one direction only reacts to what the other did (publish an event instead of calling a
-  contract), or when both use one piece that can move into a third module, or into a Core module, that both name.
+  contract), or when both use one piece that can move into a third module that both inject.
 - To keep cycles out of an application, raise the diagnostic in `.editorconfig`:
   `dotnet_diagnostic.ELMOD009.severity = warning`.
 
-A `DependsOn` name that no module of the application carries orders nothing and is reported as `ELMOD010`.
+## A module's public API
+
+Everything in a module is internal except five things, and each is held by the same three questions: how it may
+change, who authorizes a use of it, and what checks it.
+
+| Part | Declared with | Used by | How it changes | Authorization | Checked by |
+| --- | --- | --- | --- | --- | --- |
+| Operations | `[Handler]` with a transport | clients, over the operation wire, REST or MCP | the module's schema and the client generated from it change with it | the handler's permission, on every call | the schema export and the generated client's types |
+| Module contract | `[ModuleContract]`, or the module's contract assembly | other modules, in process | its callers change with it, in the application's build | none of its own: the calling handler's | the compiler; reaching past it is `ELMOD002` |
+| Integration events | event types of the contract | consumers, after the commit, through the outbox | its consumers change with it; a message still in the outbox was written by the release before | none: a consumer is no caller | the compiler |
+| Extension points and required ports | `[ExtensionPoint]`, `[RequiredPort]` | implementations and contributions of other modules or the host | its implementations change with it, in the application's build | none of its own | the compiler; a missing required port refuses the host |
+| Read surface | `[ReadSurface]` | other modules' SQL, in the same database | no version: the owner's migration changes it and its readers change in the same change | none of its own: the reading handler's permission | `ELMOD020`–`ELMOD027`, the schema snapshot's drift check, and on PostgreSQL a [role per module](/docs/capabilities/migrations#module-roles) |
+
+Inside one application every caller, consumer, implementation and reader is known to the build, so none of the five
+carries a version: a change and the code it breaks land together, and the build says where.
+
+## Reading across modules
+
+A module that declares its schema owns its tables, but every module of an application lives in one database. Some
+modules exist to join what others own: a statistics page, a report, a dashboard. Such a **composing module** reads the
+**read surfaces** of other modules in SQL, in its own transaction, without a contract call per row and without a copy
+of the data
+([ADR-0171](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0171-modules-read-each-other-through-read-surfaces.md)).
+
+### Publishing a read surface
+
+A module publishes the relations of its schema that others may read, usually views over its private tables, on its
+module class or, for a module with a contract assembly, beside `[assembly: ModuleContracts]`, where a reader that
+references only the contract sees it:
+
+```csharp title="TimeTracking.Contract/ContractAssembly.cs"
+[assembly: ModuleContracts("TimeTracking")]
+[assembly: ReadSurface("time_tracking.booked_hours")]
+```
+
+```sql title="TimeTracking/Migrations/V2__publish_booked_hours.sql"
+CREATE VIEW time_tracking.booked_hours AS
+SELECT person, project, sum(hours) AS hours
+FROM time_tracking.time_entries
+GROUP BY person, project;
+```
+
+Every other relation of the schema is private: `time_entries` may change as the module likes as long as the view keeps
+its columns. The surface is held like the rest of the public API:
+
+- **Read-only.** A write goes through the owner's operations or contract. `INSERT INTO`, `UPDATE`, `DELETE FROM`,
+  `MERGE INTO` or `TRUNCATE` against another module's relation is `ELMOD021`, published or not: PostgreSQL's simple
+  views are updatable, and the build catches what the database would allow.
+- **No version suffix.** `time_tracking.booked_hours`, never `booked_hours_v1`. The owner changes the view in a
+  migration, writes `db snapshot`, and the application's build fails at every reader the change breaks, which are
+  fixed in the same change.
+- **No authorization of its own.** The view exposes data to modules, never to callers: the handler that reads it is
+  guarded by its own permission, and a row-level rule stays in that handler.
+
+### Reading it
+
+A reader writes SQL that names the surface, with a schema:
+
+```csharp title="Statistics/StatisticsModule.cs"
+[AppModule("Statistics", Schema = "statistics")]
+public static partial class StatisticsModule;
+
+[Handler("statistics.hoursByProject")]
+public sealed class HoursByProject(ISqlSession db) : IHandler<HoursByProject.Query, Result<HoursByProject.Response>> {
+    public sealed record Query : IQuery;
+    public sealed record Response(IReadOnlyList<ProjectHoursRow> Projects);
+
+    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
+        var rows = await db.QueryAsync<ProjectHoursRow>(
+            $"SELECT project, sum(hours) AS hours FROM time_tracking.booked_hours GROUP BY project ORDER BY project", ct);
+        return new Response(rows);
+    }
+}
+
+[SqlRecord]
+public sealed partial record ProjectHoursRow {
+    public required string Project { get; init; }
+    public required decimal Hours { get; init; }
+}
+```
+
+A typed row over the surface is a `[SqlRecord("time_tracking.booked_hours")]`, or
+`[SqlRecord("time_tracking.booked_hours", FromSchema = true)]` to take its properties from the schema snapshot. The
+[schema snapshot](/docs/capabilities/sql-mapping#reading-another-modules-read-surface) checks every such statement and
+record, so a change of the view breaks the reader's build.
+
+Nothing declares that `Statistics` reads `TimeTracking`. The build finds the relations named after `FROM`, `JOIN`,
+`USING`, `REFERENCES` and in `COPY … TO` (reads) and after `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO`,
+`TRUNCATE`, in `COPY … FROM` and a trigger's `ON` (writes) in the module's string literals, its `[SqlRecord]` tables and
+its `.sql` migration scripts, function bodies included, and derives a **read dependency**: `Statistics` and its migration stream come after `TimeTracking`, the
+composition document lists `"reads": ["TimeTracking"]`, and a host that composes `Statistics` without `TimeTracking`
+does not build (`ELMOD024`). A read of a relation `TimeTracking` keeps private is `ELMOD020` in the reader's build, or
+`ELMOD025` in the host's when the reader saw only the contract.
+
+A reader whose build references nothing of a source cannot know whose schema it names; the host's build can, since it
+knows every module it composes. A read of a schema that no module the host composes or references owns is `ELMOD027`:
+the statement would fail at run time with a missing relation. `public` and the system schemas (`pg_catalog`,
+`information_schema`, `pg_*`) are every database's. A schema no module owns but that the database has, an extension's
+or the application's own when it is not `public`, is declared once, on the host or on the module that relies on it:
+
+```csharp
+[assembly: ExternalSchema("cron")]
+```
+
+**A name without a schema** (`FROM booked_hours`) means what the connection's `search_path` makes it mean, and the
+framework sets that path only from the application's `schema:`, never per module. A project with a PostgreSQL
+[schema snapshot](/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build) (a module points
+`ElarionSqlSchemaSnapshot` at the application's) resolves it as PostgreSQL would
+([ADR-0182](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0182-the-read-scan-resolves-a-name-without-a-schema-as-the-application-would.md)):
+
+1. along the search path a `SET search_path`, `RESET search_path` or `set_config('search_path', …)` earlier in the
+   same text left, else in the application's schema (the snapshot's `defaultSchema`, `public` without one);
+2. where that path holds no relation of the name, in the one schema of the snapshot that does;
+3. where several do, it cannot tell: `ELMOD030` (warning) when one of them is another module's.
+
+A name that resolves to another module's relation is checked like `schema.name`; one in the application's schema, one
+the snapshot does not list, and every name in a project without a snapshot are no module's. The name must read like a
+relation of the statement: a common table expression, a function (`FROM unnest($1)`), a keyword and prose that only
+starts like SQL ("Update payments for the customer") name none. Write the schema anyway: the statement then runs
+whatever the path.
+
+The scan reads text, so **a name the code builds at run time** is not read: a table name interpolated or concatenated
+(`$"SELECT * FROM billing.{table}"`, `"… FROM " + table`), a format placeholder (`{0}`, `%I`), PL/pgSQL's `EXECUTE`. A
+name the text holds only part of, next to a computed value or before a dot that leads nowhere, is never reported as
+that part. Nor does the scan see DDL on another module's relation other than a trigger (`ALTER TABLE`, `CREATE INDEX
+… ON`), or a `.sql` file embedded under a custom `LogicalName`. On PostgreSQL, [module roles](#enforced-by-the-database)
+are the guard for those: a host that calls `EnforceModuleBoundaries()` makes the database refuse such a read of a
+private table with SQLSTATE `42501`. A C# string
+counts as SQL only when it starts like SQL (`SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `FROM`, `JOIN`, `CREATE`
+and the like, after whitespace, comments, parentheses and interpolated values), so prose such as
+`"Loaded from settings.json"` is no read, and neither is a fragment that starts with a column list; a `FROM` inside a
+function call's parentheses (`EXTRACT(year FROM t.at)`) is no read either. Prose that starts like SQL still counts:
+reword it.
+
+### Composing modules and their own views
+
+A composing module may build views of its own over the surfaces of its required sources, in its own stream, which runs
+after theirs:
+
+```sql title="Statistics/Migrations/V1__create_hours_by_person.sql"
+CREATE VIEW statistics.hours_by_person AS
+SELECT person, sum(hours) AS hours, count(*) AS projects
+FROM time_tracking.booked_hours
+GROUP BY person;
+```
+
+For a report too slow to compute on every call, make it a materialized view and refresh it from a
+[scheduled job](/docs/capabilities/scheduling) of the module. That is a recipe, not framework machinery:
+
+```sql title="Statistics/Migrations/V2__monthly_hours.sql"
+CREATE MATERIALIZED VIEW statistics.monthly_hours AS
+SELECT person, project, sum(hours) AS hours FROM time_tracking.booked_hours GROUP BY person, project;
+```
+
+```csharp
+public sealed class MonthlyHoursRefresh(ISqlSession db) {
+    [ScheduledJob("statistics.refreshMonthlyHours", Cron = "0 3 * * *")]
+    public async ValueTask RunAsync(CancellationToken ct) =>
+        await db.ExecuteAsync($"REFRESH MATERIALIZED VIEW statistics.monthly_hours", ct);
+}
+```
+
+### Optional sources
+
+A composing module that should also work in applications without some module reads that module only in handlers
+marked `[OptionalSource]`:
+
+```csharp
+[Handler("statistics.earnings")]
+[OptionalSource("Payroll")]
+public sealed class Earnings(ISqlSession db) : IHandler<Earnings.Query, Result<Earnings.Response>> {
+    // SELECT … FROM time_tracking.booked_hours b JOIN payroll.hourly_rates r ON r.person = b.person …
+}
+```
+
+`Statistics` references nothing of `Payroll`; the name is SQL text. In an application that does not compose `Payroll`
+the build succeeds (no module of that application owns `payroll`, and the handler's `[OptionalSource]` is what makes
+that no `ELMOD027`), nothing is ordered by it, and the handler answers the generic not-found a closed feature answers,
+without running, so the client shows its empty state. The gate sits where the feature gate sits, just inside
+authorization, and decides once, from the build's composition; without one it stays closed. A migration script of the
+composing module never names an optional source (`ELMOD022`): it would fail on a database where that module never
+existed. Views over required sources are fine.
+
+### Switched off is not absent
+
+| The source is | A required read | An optional read |
+| --- | --- | --- |
+| Composed and on | reads | reads |
+| Composed, switched off by configuration | reads the data the module kept; the reader stays on | reads the data the module kept |
+| Not composed | the host does not build (`ELMOD024`, or `ELMOD027` when nothing the host references knows the source) | answers not-found |
+
+A switched-off module's stream still runs and its tables stay, so switching it off never breaks its readers; the start
+check that refuses an enabled module whose dependency is off does not count read dependencies. What happens to the
+data when a module is removed and composed again is in
+[Migrations › When the composition changes](/docs/capabilities/migrations#when-the-composition-changes).
+
+### Enforced by the database
+
+The build sees only the SQL text it can read. On PostgreSQL a host can make the database refuse the rest:
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .EnforceModuleBoundaries());
+```
+
+Every module with a schema then gets a database role that owns its objects and may read only the other modules' read
+surfaces. Every path on which the framework runs a module's code (a handler, stream handler, event consumer, scheduled
+job, actor, connection, code migration step, seed, hosted service, and a call through another module's contract) runs its statements
+under its module's role, and code in no module runs under the application's role, never as the login: it reads the read
+surfaces and the application's schema. A read of a private table fails with SQLSTATE `42501`.
+
+The boundary is there to stop accidental coupling between modules, not to sandbox code that goes around the framework
+on purpose. What goes around it is reported rather than blocked: a connection a module opens past the SQL session
+(`ELMOD028`), a `SECURITY DEFINER` routine in a module's migration script (`ELMOD029`), and, at startup, a login that is
+a superuser or has `BYPASSRLS`. See [Migrations › Module roles](/docs/capabilities/migrations#module-roles).
+
+### In data engineering terms
+
+A module's tables are owned, validated domain data; its read surface is a conformed layer over them; a composing module
+is what a data platform calls its gold layer. The closer comparison is a data mesh's output port rather than a
+medallion pipeline: a view is virtual, always current and read in the same transaction as the reader's own rows, with
+no copy, and module tables are validated domain data, not raw input. It all runs on the application's one database and
+one connection pool.
 
 ## Endpoints in modules
 
 A module's handlers expose themselves over a transport with `[Handler]`
-([JSON-RPC](/docs/capabilities/transports/json-rpc) and [MCP](/docs/capabilities/transports/mcp)) or
+([the operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp)) or
 `[HttpEndpoint]` ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Handler]` covers
 every name-routed transport; choose which ones with `[Handler(Transports = ...)]` (default:
-`HandlerTransports.All` — JSON-RPC, MCP, and [bidirectional connections](/docs/capabilities/connections)). The generated bootstrapper associates each handler with a module by namespace and
-maps its operation/tool only when the module is enabled — the same feature gate that governs the
+`HandlerTransports.All` — the operation wire (`HandlerTransports.Rpc`), MCP, and [bidirectional connections](/docs/capabilities/connections)). The generated bootstrapper associates each handler with the module it [belongs to](#which-module-a-type-belongs-to) and
+maps its operation/tool only when the module is enabled — the same switch that governs the
 module's services.
+
+An operation belongs to the one module that declares it: the bus, the exported schema (`"module"` per operation) and
+the OpenAPI tag record it, and the schema export can write one module's operations alone
+([Schema generation](/docs/capabilities/transports/schema-generation)). Two modules that declare the same operation
+name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries)
+([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
 
 ### Hand-written endpoints
 
@@ -244,7 +565,7 @@ public static partial class ChatModule {
 
 Use real endpoint conventions, filters, typed results, and route handler source generation — Elarion
 does not introduce a reduced endpoint facade. Keep host lifecycle concerns out of modules: a module
-should never call `builder.Build()`, `app.UseAuthentication()`, `app.MapElarionJsonRpc()`, or configure
+should never call `builder.Build()`, `app.UseAuthentication()`, `app.MapElarion()`, or configure
 concrete infrastructure providers. Those belong to the host.
 
 ### Owning the route group
@@ -309,7 +630,6 @@ Every module hook is optional and discovered structurally by signature:
 | `ConfigureServices(IServiceCollection, IConfiguration)` | Register **additional, non-generated** services (options, third-party libraries, manual decorators). Runs after the generated defaults. |
 | `MapEndpoints(IEndpointRouteBuilder)` | Declare module-owned Minimal API endpoints. |
 | `ConfigureEndpointGroup(IEndpointRouteBuilder) → IEndpointRouteBuilder` | Return a route group (prefix, policy, conventions) onto which the module's endpoints are mapped. |
-| `GetJsonTypeInfoResolver() → IJsonTypeInfoResolver` | Contribute the module's source-generated `System.Text.Json` metadata. Must be **pure** and return a **stable instance** (a context's `.Default`, or a `static readonly` field): it is invoked up to twice per startup and duplicates are collapsed by reference, so a per-call `JsonTypeInfoResolver.Combine(…)` lands in the chain twice. |
 
 The two endpoint hooks may also be declared outside the module type on a
 [`[ModuleEndpoints]`](#declaring-the-hooks-outside-the-module-moduleendpoints) contributor class, for
@@ -317,7 +637,7 @@ module assemblies that stay web-free.
 
 ## What stays in the host
 
-Concrete infrastructure is a **platform capability**, not a second module system. Feature flags decide
+Concrete infrastructure is a **platform capability**, not a second module system. Module switches decide
 which module handlers, endpoints, JSON metadata, scheduled jobs, and event consumers are exposed; the
 platform registers capability providers up front, and unused providers stay dormant until a feature
 resolves the corresponding application port.

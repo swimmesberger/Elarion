@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Test support for applications on the Elarion SQL session (ADR-0154): a migrated database per parallel test worker, leased from a pool, with the host started against it; a clean state per test, either a rolled-back transaction around the handlers a test runs in a scope or emptied tables with the required data written again for code that commits; and a statement log that reports the same statement run many times on one session (a query per row). Provider-neutral: SQLite test databases are files in a temporary folder; Elarion.Testing.PostgreSql adds a PostgreSQL server in a container. Independent of the test framework; beside Elarion.Testing, whose ConcurrentCalls it complements.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Testing\Elarion.Testing.csproj"/>
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <!-- TenantStoreTestFixture (ADR-0166): the catalog and the tenant stores of a store per tenant. -->
+    <ProjectReference Include="..\Elarion.Sql.Tenancy\Elarion.Sql.Tenancy.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

@@ -2,11 +2,12 @@
 type: Architecture Decision Record
 title: "ADR-0068: Source-generated binary COPY and staged upsert for the AOT SQL tier"
 description: "Source-generated binary COPY and staged upsert for the AOT SQL tier."
-status: draft
+status: deprecated
+superseded_by: 0174
 ---
 # ADR-0068: Source-generated binary COPY and staged upsert for the AOT SQL tier
 
-- Status: Proposed
+- Status: Superseded by [ADR-0174](0174-binary-copy-on-the-sql-session.md)
 - Date: 2026-07-20
 - Related: [ADR-0058](0058-aot-sql-row-mapping.md) (the "considered future addition" this executes;
   generated mapper mechanics), [ADR-0051](0051-postgresql-bulk-insert.md) (the EF-tier COPY seam whose

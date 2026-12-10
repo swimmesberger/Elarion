@@ -8,9 +8,11 @@ namespace Elarion.Migrations;
 /// </summary>
 public sealed class MigrationFailedStateException : MigrationException {
     /// <summary>Creates the exception for the given failed migration.</summary>
-    public MigrationFailedStateException(string version, string stepName, string message) : base(message) {
+    public MigrationFailedStateException(string version, string stepName, string message, string? stream = null)
+        : base(message) {
         Version = version;
         StepName = stepName;
+        Stream = stream;
     }
 
     /// <summary>The version of the failed migration — the argument for <see cref="IMigrationRunner.ResolveFailedAsync"/>.</summary>
@@ -18,4 +20,10 @@ public sealed class MigrationFailedStateException : MigrationException {
 
     /// <summary>The file name of the failed script.</summary>
     public string StepName { get; }
+
+    /// <summary>
+    /// The stream whose history holds the failed row — the <c>stream</c> argument for
+    /// <see cref="IMigrationRunner.ResolveFailedAsync"/>; <see langword="null"/> for the application's stream.
+    /// </summary>
+    public string? Stream { get; }
 }

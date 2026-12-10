@@ -254,7 +254,7 @@ public sealed class AppPasswordsTests {
         var resolve = () => scope.ServiceProvider.GetRequiredService<IAppPasswords>();
 
         resolve.Should().Throw<InvalidOperationException>()
-            .WithMessage("*AddElarionAppPasswordsEntityFrameworkCore*AddElarionInMemoryAppPasswordStore*");
+            .WithMessage("*AddElarionPostgreSqlAppPasswords*AddElarionInMemoryAppPasswordStore*");
     }
 
     internal static string IndependentHash(string secret) {

@@ -8,62 +8,96 @@ namespace Elarion.Tests.Generators;
 
 public sealed class HandlerRegistrationGeneratorTests {
     [Fact]
-    public void GenerateRegistration_HandlerWithoutPipelineAttribute_UsesAssemblyPipeline() {
+    public void GenerateRegistration_DecoratorsOutsideEveryModule_WrapEveryHandlerOfTheAssembly() {
+        var source = CreateSource(DefaultDecorators, "", "");
+
+        var generated = GenerateHandlerRegistrationSource(source);
+
+        generated.Should().Contain("new global::Sample.Decorators.UnitOfWorkDecorator<");
+        generated.Should().Contain("new global::Sample.Decorators.DbConstraintDecorator<");
+        generated.Should().Contain("new global::Sample.Decorators.RequestCheckDecorator<");
+        generated.Should().Contain("new global::Sample.Decorators.RequestLogDecorator<");
+    }
+
+    [Fact]
+    public void GenerateRegistration_ADecoratorInAModule_WrapsOnlyThatModulesHandlers() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
+            """
+            namespace Sample.Modules.Sales.Pipeline {
+                [Elarion.Abstractions.Pipeline.HandlerDecorator(Elarion.Abstractions.Pipeline.PipelineSlot.Outer)]
+                public sealed class SalesOnlyDecorator<TRequest, TResponse>(Elarion.Abstractions.IHandler<TRequest, TResponse> inner)
+                    : Elarion.Abstractions.IHandler<TRequest, TResponse> {
+                    public System.Threading.Tasks.ValueTask<TResponse> HandleAsync(TRequest request, System.Threading.CancellationToken ct) =>
+                        inner.HandleAsync(request, ct);
+                }
+            }
+
+            namespace Sample.Modules.Billing {
+                [Elarion.Abstractions.Modules.AppModule("Billing")]
+                public static partial class BillingModule;
+
+                [Elarion.Abstractions.Pipeline.HandlerDecorator(Elarion.Abstractions.Pipeline.PipelineSlot.Outer)]
+                public sealed class BillingOnlyDecorator<TRequest, TResponse>(Elarion.Abstractions.IHandler<TRequest, TResponse> inner)
+                    : Elarion.Abstractions.IHandler<TRequest, TResponse> {
+                    public System.Threading.Tasks.ValueTask<TResponse> HandleAsync(TRequest request, System.Threading.CancellationToken ct) =>
+                        inner.HandleAsync(request, ct);
+                }
+            }
+            """,
             "",
             "");
 
         var generated = GenerateHandlerRegistrationSource(source);
 
-        generated.Should().Contain("TransactionDecorator");
-        generated.Should().Contain("DbConstraintDecorator");
-        generated.Should().Contain("ValidationDecorator");
+        // The Sales decorator is in the Sales module's namespace, so it wraps the Sales handler; the Billing one does not.
+        generated.Should().Contain("new global::Sample.Modules.Sales.Pipeline.SalesOnlyDecorator<");
+        generated.Should().NotContain("BillingOnlyDecorator");
     }
 
     [Fact]
-    public void GenerateRegistration_ModulePipelineAttribute_OverridesAssemblyPipeline() {
+    public void GenerateRegistration_Slots_PlaceTheDecoratorsBetweenTheStages_ByOrderWithinASlot() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
-            "[Sample.Pipeline.ReadOnlyPipeline]",
-            "");
+            DefaultDecorators,
+            "",
+            """
+            [Elarion.Abstractions.Resilience.Resilient("invoice-email")]
+            [Elarion.Abstractions.Caching.CacheInvalidate("sample:sales")]
+            """);
 
         var generated = GenerateHandlerRegistrationSource(source);
 
-        generated.Should().NotContain("TransactionDecorator");
-        generated.Should().NotContain("DbConstraintDecorator");
-        generated.Should().Contain("ValidationDecorator");
-    }
-
-    [Fact]
-    public void GenerateRegistration_HandlerPipelineAttribute_OverridesModulePipeline() {
-        var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
-            "[Sample.Pipeline.ReadOnlyPipeline]",
-            "[Sample.Pipeline.DefaultPipeline]");
-
-        var generated = GenerateHandlerRegistrationSource(source);
-
-        generated.Should().Contain("TransactionDecorator");
-        generated.Should().Contain("DbConstraintDecorator");
-        generated.Should().Contain("ValidationDecorator");
+        // Emitted innermost first (ADR-0146): Inner (by order, the higher order innermost), resilience, cache
+        // invalidation, Admitted, Outer, after-commit, observability.
+        string[] innermostFirst = [
+            "new global::Sample.Decorators.DbConstraintDecorator<",
+            "new global::Sample.Decorators.UnitOfWorkDecorator<",
+            "new global::Elarion.Pipeline.ResilienceDecorator<",
+            "new global::Elarion.Pipeline.CacheInvalidationDecorator<",
+            "new global::Sample.Decorators.RequestCheckDecorator<",
+            "new global::Sample.Decorators.RequestLogDecorator<",
+            "new global::Elarion.Pipeline.AfterCommitDecorator<",
+            "new global::Elarion.Pipeline.ObservabilityDecorator<"
+        ];
+        var positions = innermostFirst.Select(text => generated.IndexOf(text, StringComparison.Ordinal)).ToList();
+        positions.Should().NotContain(-1);
+        positions.Should().BeInAscendingOrder();
     }
 
     [Fact]
     public void GenerateRegistration_Default_EmitsObservabilityDecoratorOutermost() {
-        var source = CreateSource("[assembly: Sample.Pipeline.DefaultPipeline]", "", "");
+        var source = CreateSource(DefaultDecorators, "", "");
 
         var generated = GenerateHandlerRegistrationSource(source);
 
         generated.Should().Contain("ObservabilityDecorator");
         // Outermost: emitted last, after every other decorator wraps the handler.
-        generated.IndexOf("TransactionDecorator", StringComparison.Ordinal)
+        generated.IndexOf("UnitOfWorkDecorator", StringComparison.Ordinal)
             .Should().BeLessThan(generated.IndexOf("ObservabilityDecorator", StringComparison.Ordinal));
     }
 
     [Fact]
     public void GenerateRegistration_Default_AttachesAfterCommitOutsideTheTransaction_InsideObservability() {
-        var source = CreateSource("[assembly: Sample.Pipeline.DefaultPipeline]", "", "");
+        var source = CreateSource(DefaultDecorators, "", "");
 
         var generated = GenerateHandlerRegistrationSource(source);
 
@@ -71,16 +105,33 @@ public sealed class HandlerRegistrationGeneratorTests {
         generated.Should().Contain("sp.GetService<global::Elarion.Pipeline.AfterCommitWork>() is { } __afterCommit");
         generated.Should().Contain(
             "PipelineStep(typeof(global::Elarion.Pipeline.AfterCommitDecorator<,>), true)");
-        generated.IndexOf("TransactionDecorator", StringComparison.Ordinal)
+        generated.IndexOf("UnitOfWorkDecorator", StringComparison.Ordinal)
             .Should().BeLessThan(generated.IndexOf("AfterCommitDecorator", StringComparison.Ordinal));
         generated.IndexOf("AfterCommitDecorator", StringComparison.Ordinal)
             .Should().BeLessThan(generated.IndexOf("ObservabilityDecorator", StringComparison.Ordinal));
     }
 
     [Fact]
+    public void GenerateRegistration_Default_RunsTheHandlerAsItsModuleCode_AroundEveryStage_WhenTheHostTracksIt() {
+        var source = CreateSource(DefaultDecorators, "", "");
+
+        var generated = GenerateHandlerRegistrationSource(source);
+
+        // Conditional on the host enforcing module boundaries (ADR-0172), and around the unit of work, so the transaction
+        // a handler begins takes on its module's role; inside observability.
+        generated.Should().Contain(
+            "if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null)");
+        generated.Should().Contain("PipelineStep(typeof(global::Elarion.Pipeline.ModuleCodeDecorator<,>), true)");
+        generated.IndexOf("AfterCommitDecorator<", StringComparison.Ordinal)
+            .Should().BeLessThan(generated.IndexOf("ModuleCodeDecorator<", StringComparison.Ordinal));
+        generated.IndexOf("ModuleCodeDecorator<", StringComparison.Ordinal)
+            .Should().BeLessThan(generated.IndexOf("new global::Elarion.Pipeline.ObservabilityDecorator<", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void GenerateRegistration_HandlerTelemetryNoneOnHandler_SkipsObservabilityDecorator() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
+            DefaultDecorators,
             "",
             "[Elarion.Abstractions.HandlerTelemetry(Elarion.Abstractions.HandlerTelemetryMode.None)]");
 
@@ -88,13 +139,13 @@ public sealed class HandlerRegistrationGeneratorTests {
 
         generated.Should().NotContain("ObservabilityDecorator");
         // The rest of the pipeline is untouched: opting down telemetry never drops functional decorators.
-        generated.Should().Contain("TransactionDecorator");
+        generated.Should().Contain("UnitOfWorkDecorator");
     }
 
     [Fact]
     public void GenerateRegistration_HandlerTelemetryNoneOnModule_SkipsObservabilityForOwnedHandlers() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
+            DefaultDecorators,
             "[Elarion.Abstractions.HandlerTelemetry(Elarion.Abstractions.HandlerTelemetryMode.None)]",
             "");
 
@@ -107,9 +158,8 @@ public sealed class HandlerRegistrationGeneratorTests {
     public void GenerateRegistration_HandlerTelemetryNoneOnAssembly_SkipsObservabilityEverywhere() {
         var source = CreateSource(
             """
-            [assembly: Sample.Pipeline.DefaultPipeline]
             [assembly: Elarion.Abstractions.HandlerTelemetry(Elarion.Abstractions.HandlerTelemetryMode.None)]
-            """,
+            """ + DefaultDecorators,
             "",
             "");
 
@@ -121,7 +171,7 @@ public sealed class HandlerRegistrationGeneratorTests {
     [Fact]
     public void GenerateRegistration_HandlerTelemetryFullOnHandler_OverridesModuleNone() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
+            DefaultDecorators,
             "[Elarion.Abstractions.HandlerTelemetry(Elarion.Abstractions.HandlerTelemetryMode.None)]",
             "[Elarion.Abstractions.HandlerTelemetry(Elarion.Abstractions.HandlerTelemetryMode.Full)]");
 
@@ -138,7 +188,6 @@ public sealed class HandlerRegistrationGeneratorTests {
         using Elarion.Abstractions;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
 
         namespace Sample.App {
             [AppModule("App")]
@@ -170,6 +219,7 @@ public sealed class HandlerRegistrationGeneratorTests {
         var result = RunSingletonSource(
             """
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(TimeProvider clock) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
                         ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse(clock.GetUtcNow().ToString())));
@@ -197,6 +247,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 public sealed class PricingService : IPricingService { }
 
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IPricingService pricing) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
                         ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
@@ -213,6 +264,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 public interface IMysteryService { }
 
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IMysteryService mystery) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
                         ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
@@ -227,6 +279,7 @@ public sealed class HandlerRegistrationGeneratorTests {
         var result = RunSingletonSource(
             """
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 [Elarion.Abstractions.Caching.Cacheable("sample:ping")]
                 public sealed class Ping : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
@@ -247,6 +300,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 public sealed class PricingService : IPricingService { }
 
                 [Handler(Scope = ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IPricingService pricing, TimeProvider clock)
                     : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
@@ -259,12 +313,9 @@ public sealed class HandlerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void GenerateRegistration_UseElarion_EmitsModuleAggregator() {
+    public void GenerateRegistration_OnWhenReferenced_EmitsModuleAggregator() {
         var source = CreateSource(
-            """
-            [assembly: Elarion.Abstractions.UseElarion]
-            [assembly: Sample.Pipeline.DefaultPipeline]
-            """,
+            DefaultDecorators,
             "",
             "");
 
@@ -279,10 +330,9 @@ public sealed class HandlerRegistrationGeneratorTests {
     [Fact]
     public void GenerateRegistration_CacheableHandler_EmitsCacheDecoratorAndPolicy() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
+            DefaultDecorators,
             "",
             """
-            [Sample.Pipeline.ReadOnlyPipeline]
             [Elarion.Abstractions.Caching.Cacheable(
                 "sample:sales",
                 DurationSeconds = 120,
@@ -296,14 +346,15 @@ public sealed class HandlerRegistrationGeneratorTests {
         generated.Should().Contain("TimeSpan.FromSeconds(120)");
         generated.Should().Contain("\"sample:sales\"");
         generated.Should().Contain("HandlerCacheKey.Part(\"CustomerId\", request.CustomerId)");
-        generated.IndexOf("CacheDecorator", StringComparison.Ordinal)
-            .Should().BeLessThan(generated.IndexOf("ValidationDecorator", StringComparison.Ordinal));
+        // The cache is a stage inside the Inner slot (ADR-0146).
+        generated.IndexOf("new global::Elarion.Pipeline.CacheDecorator<", StringComparison.Ordinal)
+            .Should().BeLessThan(generated.IndexOf("UnitOfWorkDecorator", StringComparison.Ordinal));
     }
 
     [Fact]
     public void GenerateRegistration_CacheInvalidatingHandler_EmitsInvalidationDecoratorOutermost() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
+            DefaultDecorators,
             "",
             """
             [Elarion.Abstractions.Caching.CacheInvalidate(
@@ -316,14 +367,14 @@ public sealed class HandlerRegistrationGeneratorTests {
         generated.Should().Contain("CacheInvalidationDecorator");
         generated.Should().Contain("CreateOrderCacheInvalidationPolicy");
         generated.Should().Contain("\"sample:sales\"");
-        generated.IndexOf("TransactionDecorator", StringComparison.Ordinal)
+        generated.IndexOf("UnitOfWorkDecorator", StringComparison.Ordinal)
             .Should().BeLessThan(generated.IndexOf("CacheInvalidationDecorator", StringComparison.Ordinal));
     }
 
     [Fact]
     public void GenerateRegistration_ResilientHandler_EmitsResilienceDecoratorOutsidePipeline() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
+            DefaultDecorators,
             "",
             """[Elarion.Abstractions.Resilience.Resilient("invoice-email")]""");
 
@@ -333,14 +384,14 @@ public sealed class HandlerRegistrationGeneratorTests {
         generated.Should().NotContain("AddElarionResilience");
         generated.Should().Contain("IResiliencePipelineRunner");
         generated.Should().Contain("ResiliencePolicyReference { Name = \"invoice-email\" }");
-        generated.IndexOf("TransactionDecorator", StringComparison.Ordinal)
+        generated.IndexOf("UnitOfWorkDecorator", StringComparison.Ordinal)
             .Should().BeLessThan(generated.IndexOf("ResilienceDecorator", StringComparison.Ordinal));
     }
 
     [Fact]
     public void GenerateRegistration_AnyHandler_EmitsObservabilityDecoratorOutermost() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
+            DefaultDecorators,
             "",
             "");
 
@@ -351,7 +402,7 @@ public sealed class HandlerRegistrationGeneratorTests {
         generated.Should().Contain("global::Elarion.Pipeline.ObservabilityDecorator<");
         generated.Should().Contain("\"CreateOrder\"");
         // It is emitted last so its span parents the pipeline decorators.
-        generated.IndexOf("TransactionDecorator", StringComparison.Ordinal)
+        generated.IndexOf("UnitOfWorkDecorator", StringComparison.Ordinal)
             .Should().BeLessThan(generated.IndexOf("ObservabilityDecorator", StringComparison.Ordinal));
     }
 
@@ -366,8 +417,8 @@ public sealed class HandlerRegistrationGeneratorTests {
 
         // Default-on: the observability decorator wraps the handler even when no other decorator applies.
         generated.Should().Contain("global::Elarion.Pipeline.ObservabilityDecorator<");
-        generated.Should().NotContain("TransactionDecorator");
-        generated.Should().NotContain("ValidationDecorator");
+        generated.Should().NotContain("UnitOfWorkDecorator");
+        generated.Should().NotContain("RequestCheckDecorator");
     }
 
     [Fact]
@@ -398,23 +449,18 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
-            [assembly: Sample.App.CommandPipeline]
 
             namespace Sample.App {
                 [AppModule("App")]
                 public static class AppModule { }
 
+                [HandlerDecorator(PipelineSlot.Outer)]
                 public sealed class CommandOnlyDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                     : IHandler<TRequest, TResponse>
                     where TRequest : ICommand {
                     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                         inner.HandleAsync(request, ct);
                 }
-
-                [DecoratorList(typeof(CommandOnlyDecorator<,>))]
-                [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class)]
-                public sealed class CommandPipelineAttribute : System.Attribute { }
 
                 public sealed record DoThingCommand(int Id) : ICommand;
                 public sealed record DoThingResponse(string Name);
@@ -454,16 +500,15 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
-            [assembly: Sample.App.AuthPipeline]
 
             namespace Sample.App {
                 [AppModule("App")]
                 public static class AppModule { }
 
                 // Reads the handler's attributes through HandlerMetadata, so it sees the concrete handler at
-                // ANY position. Here it is the OUTERMOST decorator — the inner.GetType() approach would fail
-                // open from this position because `inner` is the next decorator, not the handler.
+                // ANY position. Here it is the OUTERMOST decorator (lowest order in its slot) — the inner.GetType()
+                // approach would fail open from this position because `inner` is the next decorator, not the handler.
+                [HandlerDecorator(PipelineSlot.Outer)]
                 public sealed class AuthorizationDecorator<TRequest, TResponse>(
                     IHandler<TRequest, TResponse> inner,
                     HandlerMetadata metadata)
@@ -472,16 +517,12 @@ public sealed class HandlerRegistrationGeneratorTests {
                         inner.HandleAsync(request, ct);
                 }
 
+                [HandlerDecorator(PipelineSlot.Outer, Order = 1)]
                 public sealed class PlainDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                     : IHandler<TRequest, TResponse> {
                     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                         inner.HandleAsync(request, ct);
                 }
-
-                // Authorization is first => outermost; a plain decorator is nested below it.
-                [DecoratorList(typeof(AuthorizationDecorator<,>), typeof(PlainDecorator<,>))]
-                [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                public sealed class AuthPipelineAttribute : Attribute { }
 
                 public sealed record DoThingCommand(int Id) : ICommand;
                 public sealed record DoThingResponse(string Name);
@@ -540,8 +581,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
-            [assembly: Sample.App.FailurePipeline]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -549,16 +588,13 @@ public sealed class HandlerRegistrationGeneratorTests {
 
                 // The self-referential `where TResponse : IResultFailureFactory<TResponse>` constraint scopes the
                 // decorator to Result-returning handlers and lets it build a failure via static TResponse.Failure.
+                [HandlerDecorator(PipelineSlot.Outer)]
                 public sealed class FailureMappingDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                     : IHandler<TRequest, TResponse>
                     where TResponse : IResultFailureFactory<TResponse> {
                     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                         inner.HandleAsync(request, ct);
                 }
-
-                [DecoratorList(typeof(FailureMappingDecorator<,>))]
-                [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                public sealed class FailurePipelineAttribute : Attribute { }
 
                 public sealed record DoThingCommand(int Id) : ICommand;
                 public sealed record DoThingResponse(string Name);
@@ -599,14 +635,13 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
-            [assembly: Sample.App.UnitOfWorkPipeline]
 
             namespace Sample.App {
                 [AppModule("App")]
                 public static class AppModule { }
 
                 // Attaches to commands and integration-event handlers, but not queries — a union no `where` can state.
+                [HandlerDecorator(PipelineSlot.Outer)]
                 public sealed class TxDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                     : IHandler<TRequest, TResponse> {
                     public static bool AppliesTo(HandlerMetadata handler) =>
@@ -615,10 +650,6 @@ public sealed class HandlerRegistrationGeneratorTests {
                     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                         inner.HandleAsync(request, ct);
                 }
-
-                [DecoratorList(typeof(TxDecorator<,>))]
-                [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                public sealed class UnitOfWorkPipelineAttribute : Attribute { }
 
                 public sealed record DoThingCommand(int Id) : ICommand;
                 public sealed record DoThingResponse(string Name);
@@ -670,13 +701,12 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
-            [assembly: Sample.App.BadPipeline]
 
             namespace Sample.App {
                 [AppModule("App")]
                 public static class AppModule { }
 
+                [HandlerDecorator(PipelineSlot.Outer)]
                 public sealed class BadDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                     : IHandler<TRequest, TResponse> {
                     // Not public: the generated registration cannot call it -> ELPIPE001.
@@ -684,10 +714,6 @@ public sealed class HandlerRegistrationGeneratorTests {
                     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                         inner.HandleAsync(request, ct);
                 }
-
-                [DecoratorList(typeof(BadDecorator<,>))]
-                [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                public sealed class BadPipelineAttribute : Attribute { }
 
                 public sealed record DoThingCommand(int Id) : ICommand;
                 public sealed record DoThingResponse(string Name);
@@ -727,23 +753,18 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
-            [assembly: Sample.App.LegacyPipeline]
 
             namespace Sample.App {
                 [AppModule("App")]
                 public static class AppModule { }
 
+                [HandlerDecorator(PipelineSlot.Outer)]
                 public sealed class LegacyDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                     : IHandler<TRequest, TResponse> {
                     public static bool AppliesTo(Type request) => true;
                     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                         inner.HandleAsync(request, ct);
                 }
-
-                [DecoratorList(typeof(LegacyDecorator<,>))]
-                [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                public sealed class LegacyPipelineAttribute : Attribute { }
 
                 public sealed record DoThingCommand(int Id) : ICommand;
                 public sealed record DoThingResponse(string Name);
@@ -843,7 +864,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions;
             using Elarion.Abstractions.Modules;
 
-            [assembly: UseElarion]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -899,7 +919,7 @@ public sealed class HandlerRegistrationGeneratorTests {
     [Fact]
     public void GenerateRegistration_IrrelevantEdit_ReusesPipeline() {
         var source = CreateSource(
-            "[assembly: Sample.Pipeline.DefaultPipeline]",
+            DefaultDecorators,
             "",
             "");
 
@@ -922,8 +942,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions.Modules;
             using Elarion.Abstractions.Pipeline;
 
-            [assembly: UseElarion]
-            [assembly: Sample.App.AuditPipeline]
 
             namespace Sample.App {
                 [AppModule("App")]
@@ -932,6 +950,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 [AttributeUsage(AttributeTargets.Class)]
                 public sealed class AuditableAttribute : Attribute { }
 
+                [HandlerDecorator(PipelineSlot.Outer)]
                 public sealed class AuditDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
                     : IHandler<TRequest, TResponse> {
                     public static bool AppliesTo(HandlerMetadata handler) =>
@@ -939,10 +958,6 @@ public sealed class HandlerRegistrationGeneratorTests {
                     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) =>
                         inner.HandleAsync(request, ct);
                 }
-
-                [DecoratorList(typeof(AuditDecorator<,>))]
-                [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                public sealed class AuditPipelineAttribute : Attribute { }
 
                 public sealed record DoThingCommand(int Id) : ICommand;
                 public sealed record DoThingResponse(string Name);
@@ -997,7 +1012,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions;
             using Elarion.Abstractions.Modules;
 
-            [assembly: UseElarion]
 
             namespace MyApp.Decorators.Pricing {
                 [AppModule("Pricing")]
@@ -1035,7 +1049,6 @@ public sealed class HandlerRegistrationGeneratorTests {
             using Elarion.Abstractions;
             using Elarion.Abstractions.Modules;
 
-            [assembly: UseElarion]
 
             namespace Alpha {
                 [AppModule("Sales")]
@@ -1172,19 +1185,49 @@ public sealed class HandlerRegistrationGeneratorTests {
             .ToArray();
     }
 
+    // Application decorators of the assembly (ADR-0146), outside every module, one or two per slot.
+    private const string DefaultDecorators =
+        """
+        namespace Sample.Decorators {
+            [Elarion.Abstractions.Pipeline.HandlerDecorator(Elarion.Abstractions.Pipeline.PipelineSlot.Inner)]
+            public sealed class UnitOfWorkDecorator<TRequest, TResponse>(Elarion.Abstractions.IHandler<TRequest, TResponse> inner)
+                : Elarion.Abstractions.IHandler<TRequest, TResponse> {
+                public System.Threading.Tasks.ValueTask<TResponse> HandleAsync(TRequest request, System.Threading.CancellationToken ct) =>
+                    inner.HandleAsync(request, ct);
+            }
+
+            [Elarion.Abstractions.Pipeline.HandlerDecorator(Elarion.Abstractions.Pipeline.PipelineSlot.Inner, Order = 1)]
+            public sealed class DbConstraintDecorator<TRequest, TResponse>(Elarion.Abstractions.IHandler<TRequest, TResponse> inner)
+                : Elarion.Abstractions.IHandler<TRequest, TResponse> {
+                public System.Threading.Tasks.ValueTask<TResponse> HandleAsync(TRequest request, System.Threading.CancellationToken ct) =>
+                    inner.HandleAsync(request, ct);
+            }
+
+            [Elarion.Abstractions.Pipeline.HandlerDecorator(Elarion.Abstractions.Pipeline.PipelineSlot.Admitted)]
+            public sealed class RequestCheckDecorator<TRequest, TResponse>(Elarion.Abstractions.IHandler<TRequest, TResponse> inner)
+                : Elarion.Abstractions.IHandler<TRequest, TResponse> {
+                public System.Threading.Tasks.ValueTask<TResponse> HandleAsync(TRequest request, System.Threading.CancellationToken ct) =>
+                    inner.HandleAsync(request, ct);
+            }
+
+            [Elarion.Abstractions.Pipeline.HandlerDecorator(Elarion.Abstractions.Pipeline.PipelineSlot.Outer)]
+            public sealed class RequestLogDecorator<TRequest, TResponse>(Elarion.Abstractions.IHandler<TRequest, TResponse> inner)
+                : Elarion.Abstractions.IHandler<TRequest, TResponse> {
+                public System.Threading.Tasks.ValueTask<TResponse> HandleAsync(TRequest request, System.Threading.CancellationToken ct) =>
+                    inner.HandleAsync(request, ct);
+            }
+        }
+        """;
+
     private static string CreateSource(
-        string assemblyPipelineAttribute,
-        string modulePipelineAttribute,
-        string handlerPipelineAttribute) {
+        string assemblyLevel,
+        string moduleAttributes,
+        string handlerAttributes) {
         return $$"""
-                 {{assemblyPipelineAttribute}}
+                 {{assemblyLevel}}
 
                  namespace Elarion.Abstractions {
-                     [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                     public sealed class UseElarionAttribute : System.Attribute;
 
-                     [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                     public sealed class GenerateModuleHandlersAttribute : System.Attribute;
 
                      public interface IHandler<TRequest, TResponse> {
                          System.Threading.Tasks.ValueTask<TResponse> HandleAsync(
@@ -1233,49 +1276,6 @@ public sealed class HandlerRegistrationGeneratorTests {
                      }
                  }
 
-                 namespace Sample.Decorators {
-                     public sealed class TransactionDecorator<TRequest, TResponse> {
-                         public TransactionDecorator(Elarion.Abstractions.IHandler<TRequest, TResponse> inner) {
-                         }
-                     }
-
-                     public sealed class DbConstraintDecorator<TRequest, TResponse> {
-                         public DbConstraintDecorator(Elarion.Abstractions.IHandler<TRequest, TResponse> inner) {
-                         }
-                     }
-
-                     public sealed class ValidationDecorator<TRequest, TResponse> {
-                         public ValidationDecorator(Elarion.Abstractions.IHandler<TRequest, TResponse> inner) {
-                         }
-                     }
-                 }
-
-                 namespace Elarion.Abstractions.Pipeline {
-                     [System.AttributeUsage(System.AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
-                     public sealed class DecoratorListAttribute(params System.Type[] decorators) : System.Attribute {
-                         public System.Type[] Decorators { get; } = decorators;
-                     }
-                 }
-
-                 namespace Sample.Pipeline {
-                     [Elarion.Abstractions.Pipeline.DecoratorList(
-                         typeof(Sample.Decorators.TransactionDecorator<,>),
-                         typeof(Sample.Decorators.DbConstraintDecorator<,>),
-                         typeof(Sample.Decorators.ValidationDecorator<,>))]
-                     [System.AttributeUsage(
-                         System.AttributeTargets.Assembly | System.AttributeTargets.Class,
-                         Inherited = false,
-                         AllowMultiple = false)]
-                     public sealed class DefaultPipelineAttribute : System.Attribute;
-
-                     [Elarion.Abstractions.Pipeline.DecoratorList(typeof(Sample.Decorators.ValidationDecorator<,>))]
-                     [System.AttributeUsage(
-                         System.AttributeTargets.Assembly | System.AttributeTargets.Class,
-                         Inherited = false,
-                         AllowMultiple = false)]
-                     public sealed class ReadOnlyPipelineAttribute : System.Attribute;
-                 }
-
                  namespace Elarion.Abstractions.Modules {
                      [System.AttributeUsage(System.AttributeTargets.Class)]
                      public sealed class AppModuleAttribute(string name) : System.Attribute {
@@ -1285,12 +1285,12 @@ public sealed class HandlerRegistrationGeneratorTests {
 
                  namespace Sample.Modules.Sales {
                      [Elarion.Abstractions.Modules.AppModule("Sales")]
-                     {{modulePipelineAttribute}}
+                     {{moduleAttributes}}
                      public static partial class SalesModule;
                  }
 
                  namespace Sample.Modules.Sales.Handlers {
-                     {{handlerPipelineAttribute}}
+                     {{handlerAttributes}}
                      public sealed class CreateOrder
                          : Elarion.Abstractions.IHandler<CreateOrder.Command, Elarion.Abstractions.Result<CreateOrder.Response>> {
                          public sealed record Command {

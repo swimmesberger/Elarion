@@ -91,7 +91,7 @@ public sealed class ExportInvoices(AppDbContext db)
     : IHandler<ExportInvoices.Command, Result<ExportInvoices.Response>> { /* ... */ }
 ```
 
-A closed gate short-circuits to `AppError.NotFound` (404), identically under JSON-RPC, MCP, and HTTP — a
+A closed gate short-circuits to `AppError.NotFound` (404), identically on the operation wire, MCP, and HTTP — a
 gated-off operation is indistinguishable from one that doesn't exist. See the concept page for the
 `All`/`Any` requirement forms, `Negate`, and the `ELFEAT001`/`ELFEAT002` diagnostics.
 

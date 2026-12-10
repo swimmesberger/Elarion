@@ -32,7 +32,6 @@ public sealed class CalDavSourceAuthorizationTests {
         using Elarion.Abstractions.Modules;
         using Elarion.CalDav;
 
-        [assembly: UseElarion]
 
         namespace Sample.Shifts {
             [AppModule("Shifts")]

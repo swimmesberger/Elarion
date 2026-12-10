@@ -12,7 +12,6 @@ public sealed class StreamHandlerRegistrationGeneratorCacheTests {
                                   using Elarion.Abstractions;
                                   using Elarion.Abstractions.Modules;
 
-                                  [assembly: GenerateModuleHandlers]
 
                                   namespace Sample.App {
                                       [AppModule("App")]

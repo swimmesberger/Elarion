@@ -10,6 +10,15 @@ statically, as shown on the
 [React & app shells page](/docs/concepts/frontend-modules/react#the-composition-root-discover-manifests-register-routes).
 Each module's pages are their own chunk (`lazyRouteComponent`); a disabled module's chunk never downloads.
 
+## A packaged module's route factory
+
+A module shipped as an npm package cannot import the application's root route. It exports
+`routes(parent, path?)` instead, generic in the parent and the path, and the application registers it with one line,
+`rootRoute.addChildren([..., ...timeTracking(rootRoute)])`, which keeps its ids, full paths and params typed.
+`RouteFactory` from the `/tanstack-router` sub-export names the shape (`routes satisfies RouteFactory`). Inside, the
+module links relative to its own routes, and leaves through the shell contract's `ShellLink`. See
+[Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules#mount-its-pages-the-route-factory).
+
 ## The `redirectUnless` guard
 
 The one piece the framework does own is the guard semantics: the `/tanstack-router` sub-export ships

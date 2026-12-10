@@ -1,18 +1,13 @@
-import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query"
-import {rpc} from "@/lib/rpc"
+import {useQuery} from "@tanstack/react-query"
+import {billing} from "@/lib/rpc"
 
+/**
+ * The clients, for another module's picker. The query key is `[method, params]`, the key the clients table's
+ * list uses too, so both share one cache entry and a created client makes both stale.
+ */
 export function useClients() {
   return useQuery({
-    queryKey: ["clients"],
-    queryFn: ({signal}) => rpc.clients.list({}, {signal}),
-    //         ^ AbortSignal forwarded to fetch — the request is cancelled on cleanup
-  })
-}
-
-export function useCreateClient() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (input: { name: string; email: string }) => rpc.clients.create(input),
-    onSuccess: () => queryClient.invalidateQueries({queryKey: ["clients"]}),
+    queryKey: ["clients.list", {}],
+    queryFn: ({signal}) => billing.call("clients.list", {}, {signal}),
   })
 }

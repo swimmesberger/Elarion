@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>TimeTracking sample — the implementation assembly of the TimeTracking module: the module class, its handlers, the timesheet store and the module's migrations, all internal except the module class.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TimeTracking.Contract\TimeTracking.Contract.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
+  </ItemGroup>
+
+  <!-- Building from source, the generators are referenced as analyzers; from NuGet they ship inside their packages. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <!-- The module's migration scripts, embedded under the module's namespace (TimeTracking.Migrations.*), which is how
+       the module's migration stream finds them (ADR-0143). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations/**/*.sql"/>
+  </ItemGroup>
+
+  <!-- The application's schema snapshot (ADR-0150), which db snapshot writes next to the host: the build checks the
+       module's records and statements against it. Elarion.Sql's targets, which read the property, are imported by
+       samples/Directory.Build.targets. -->
+  <PropertyGroup>
+    <ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../TimeTracking.Api/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
+  </PropertyGroup>
+
+</Project>

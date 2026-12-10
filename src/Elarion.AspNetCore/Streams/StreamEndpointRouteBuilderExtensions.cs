@@ -6,12 +6,13 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Serialization;
 using Elarion.Streams;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Elarion.AspNetCore.Streams;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
 /// Maps an ordered stream (ADR-0052) as a Server-Sent-Events endpoint: each element's canonical JSON is
@@ -25,7 +26,7 @@ public static class StreamEndpointRouteBuilderExtensions {
     // Mirrors ClientEventControlEvents.KeepAlive + the client-events endpoint's interval
     // (Elarion.ClientEvents.AspNetCore/ClientEventEndpointsExtensions) — one keep-alive wire contract
     // across both SSE surfaces. Deliberately duplicated: the packages share no home below ASP.NET
-    // (referencing Elarion.AspNetCore would drag Elarion.JsonRpc into the client-events transport).
+    // (referencing Elarion.AspNetCore would drag the operation wire into the client-events transport).
     // Change one → change the other.
     private const string KeepAliveEventType = "elarion.keepAlive";
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);

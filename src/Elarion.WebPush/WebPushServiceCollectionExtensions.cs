@@ -1,8 +1,10 @@
 using System.Net;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.WebPush;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.WebPush;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers Web Push delivery (ADR-0076).</summary>
 public static class WebPushServiceCollectionExtensions {
@@ -10,7 +12,7 @@ public static class WebPushServiceCollectionExtensions {
     /// Registers <see cref="IWebPushSender"/>, <see cref="WebPushSubscriptionService"/>,
     /// <see cref="IVapidKeyProvider"/>, and the named <see cref="WebPushOptions.HttpClientName"/> client.
     /// Stores default to <see cref="InMemoryPushSubscriptionStore"/>/<see cref="InMemoryVapidKeyStore"/>
-    /// (only where none is registered) — use <c>AddElarionWebPushEntityFrameworkCore&lt;TDbContext&gt;()</c>
+    /// (only where none is registered) — use <c>AddElarionSqlWebPush()</c> (Elarion.WebPush.Sql)
     /// for durable ones. Safe to call repeatedly; later <paramref name="configure"/> delegates compose onto
     /// the same options instance.
     /// </summary>

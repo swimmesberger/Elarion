@@ -32,7 +32,6 @@ public sealed class CardDavSourceAuthorizationTests {
         using Elarion.Abstractions.Modules;
         using Elarion.CardDav;
 
-        [assembly: UseElarion]
 
         namespace Sample.Customers {
             [AppModule("Customers")]

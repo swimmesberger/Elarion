@@ -15,7 +15,7 @@ on just to demo an attribute.
 
 <Cards>
   <Card title="A typed backend">
-    Two feature modules and a core module, handlers exposed over JSON-RPC, declarative request
+    Two switchable modules and an always-on foundation module, handlers exposed as operations, declarative request
     validation, a transactional decorator pipeline, and per-user result caching.
   </Card>
   <Card title="Reliable background work">
@@ -49,7 +49,7 @@ Every Elarion capability shows up exactly where it pulls its weight in a real bi
 | Send-in-the-background + nightly reminders | [Scheduling](/docs/capabilities/scheduling) | [Background work](/docs/tutorial/background-work) |
 | After-commit reactions that must not be lost | [Events](/docs/capabilities/events) (durable outbox) | [Background work](/docs/tutorial/background-work) |
 | A number generator, an email port | [Services](/docs/concepts/services) | [Background work](/docs/tutorial/background-work) |
-| A typed, optional transport | [JSON-RPC](/docs/capabilities/transports/json-rpc) | [Host the API](/docs/tutorial/hosting) |
+| A typed, optional transport | [Operation wire](/docs/capabilities/transports/operations) | [Host the API](/docs/tutorial/hosting) |
 | The same handlers as AI tools | [MCP server](/docs/capabilities/transports/mcp) | [Host the API](/docs/tutorial/hosting) |
 | Traces and metrics, no SDK lock-in | [Telemetry](/docs/capabilities/telemetry) | [Host the API](/docs/tutorial/hosting) |
 | A frontend that calls handlers like functions | [TypeScript client](/docs/capabilities/transports/typescript-client) | [Build the frontend](/docs/tutorial/frontend) |
@@ -68,7 +68,7 @@ billing/
 │  │  ├─ Domain/                # shared-kernel entities + enums (plain classes, under no [AppModule])
 │  │  └─ Persistence/           # the database is app logic: [EntityConfiguration], BillingDbContext, migrations
 │  ├─ Billing.Infrastructure/   # intent-only mechanism adapters: the SMTP email sender
-│  ├─ Billing.Api/              # ASP.NET Core host  ← Elarion.JsonRpc + Elarion.AspNetCore (+ MCP)
+│  ├─ Billing.Api/              # ASP.NET Core host  ← Elarion.AspNetCore (+ MCP)
 │  └─ Billing.AppHost/          # .NET Aspire orchestration  → provisions PostgreSQL, runs the API
 └─ web/                         # Vite + React + TanStack Query frontend
 ```
@@ -85,7 +85,7 @@ shared data layer, not feature-owned) — see [Solution structure](/docs/concept
 
 ## Prerequisites
 
-- **.NET 10 SDK** or later (see [Installation](/docs/getting-started/installation)).
+- **.NET 11 SDK** or later (see [Installation](/docs/getting-started/installation)).
 - **Node.js 20.11+** and **npm** for the frontend and client generator.
 - **Docker** or **Podman** — the .NET Aspire app host provisions PostgreSQL in a container.
 - The EF Core CLI for migrations: `dotnet tool install --global dotnet-ef`.
@@ -149,7 +149,7 @@ cd ../..
 ```
 
 The application's **persistence layer** owns the concrete `BillingDbContext`, the PostgreSQL provider, the
-EF Core integration-event outbox, and the migrations — because the database is application logic, not an
+handlers that publish to the integration-event outbox, and the migrations — because the database is application logic, not an
 infrastructure detail. The generated class-side `DbSet`s and entity configuration are emitted there beside
 the configurations (so no cross-assembly manifest is involved):
 
@@ -159,23 +159,23 @@ dotnet add package Npgsql.EntityFrameworkCore.PostgreSQL
 dotnet add package Microsoft.EntityFrameworkCore.Design
 dotnet add package Elarion.Messaging.Outbox
 dotnet add package Elarion.Auditing.EntityFrameworkCore
+dotnet add package Elarion.Auditing.PostgreSql
 cd ../..
 ```
 
-The **host** project references the JSON-RPC transport, the ASP.NET Core integration, and the MCP
-server. It also references `Elarion` directly so the bundled generator runs in the host (it emits the
-RPC map and module bootstrapper), and registers the scheduler, the opt-in resilience and handler-caching runtimes, and
-EF Core design-time tooling.
+The **host** project references the ASP.NET Core integration, which serves the operations, and the MCP server. It also references `Elarion` directly so the bundled generator runs in the host (it emits the module
+bootstrapper and the `AddElarion` entry), the opt-in resilience and handler-caching runtimes, which the host registers
+because the modules use them, and EF Core design-time tooling.
 
 ```bash
 cd src/Billing.Api
 dotnet add package Elarion
-dotnet add package Elarion.JsonRpc
 dotnet add package Elarion.AspNetCore
 dotnet add package Elarion.AspNetCore.Mcp
 dotnet add package Elarion.Resilience
 dotnet add package Elarion.Caching
 dotnet add package Elarion.EntityFrameworkCore.UnitOfWork
+dotnet add package Elarion.Sql.PostgreSql
 dotnet add package Microsoft.EntityFrameworkCore.Design
 cd ../..
 ```
@@ -184,19 +184,11 @@ cd ../..
 
 <Step>
 
-### Turn on the generators
+### Generation is on
 
-Opt the application assembly into Elarion generation once. We will add the pipeline attribute to this
-file in [Write the features](/docs/tutorial/features).
-
-```csharp title="src/Billing.Application/ElarionAssembly.cs"
-using Elarion.Abstractions;
-
-[assembly: UseElarion]
-```
-
-`[assembly: UseElarion]` enables generation for module handlers, services, scheduled
-jobs, and resilience policies across the assembly.
+There is nothing to opt in: referencing the `Elarion` package turns generation on for module handlers, services,
+scheduled jobs and resilience policies in every assembly, and the host, an executable, also gets the bootstrapper.
+We will add an application decorator in [Write the features](/docs/tutorial/features).
 
 </Step>
 

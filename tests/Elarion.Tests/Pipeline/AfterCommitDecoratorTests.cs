@@ -358,7 +358,7 @@ public sealed class AfterCommitDecoratorTests {
 
     private static IHandler<Command, Result<string>> Pipeline(AfterCommitWork work, IUnitOfWork unitOfWork,
         IHandler<Command, Result<string>> inner) {
-        return Wrap(work, new TransactionDecorator<Command, Result<string>>(inner, unitOfWork, []));
+        return Wrap(work, new TransactionDecorator<Command, Result<string>>(inner, unitOfWork, [], []));
     }
 
     private sealed record Command : ICommand;

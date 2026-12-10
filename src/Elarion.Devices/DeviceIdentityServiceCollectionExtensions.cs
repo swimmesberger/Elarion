@@ -1,7 +1,9 @@
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Devices;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Devices;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the device identity and provisioning services (ADR-0054).</summary>
 public static class DeviceIdentityServiceCollectionExtensions {
@@ -9,7 +11,7 @@ public static class DeviceIdentityServiceCollectionExtensions {
     /// Registers <see cref="IDevicePairingService"/> and <see cref="HmacChallengeVerifier"/>.
     /// Deliberately registers <b>no stores</b>: device keys are durable identity, so a silent
     /// in-memory default would be a footgun — add
-    /// <c>AddElarionDeviceIdentityEntityFrameworkCore&lt;TDbContext&gt;()</c> (production) or
+    /// <c>AddElarionPostgreSqlDeviceIdentity()</c> from <c>Elarion.Devices.PostgreSql</c> (production) or
     /// <see cref="AddElarionInMemoryDeviceIdentityStores"/> (tests/dev) explicitly.
     /// Safe to call repeatedly; later <paramref name="configure"/> delegates compose onto the same
     /// options instance.

@@ -3,60 +3,54 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using EdgeTelemetry.Api.Modules.Telemetry;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Paging;
+using Elarion.Migrations;
 using Elarion.Spreadsheets;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
+using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace EdgeTelemetry.Tests;
 
 /// <summary>
-/// End-to-end over the real host against real PostgreSQL (Docker-gated; skips without a container
-/// runtime): startup applies the embedded migrations, ingest binds through the generated mapper, and
-/// the query endpoints read back through interpolated SQL — the whole EF-free tier in one pass.
-/// The NativeAOT publish itself is verified out-of-band (see the README); under the test host the
-/// same code runs JIT-compiled.
+/// End-to-end over the real host against real PostgreSQL with TimescaleDB, through the test fixture (ADR-0154; skips
+/// without a container runtime): the fixture migrates the database the host runs on, ingest binds through the generated
+/// mapper, and the query endpoints read back through interpolated SQL — the whole EF-free tier. Every test sends HTTP
+/// requests, which commit, so each starts from a reset database. The NativeAOT publish itself is verified out-of-band
+/// (see the README); under the test host the same code runs JIT-compiled.
 /// </summary>
 [Trait("Category", "Integration")]
-public sealed class TelemetryApiTests : IAsyncLifetime {
+public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<TelemetryHost> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private PostgreSqlContainer? _container;
-    private WebApplicationFactory<Program>? _factory;
-    private string _skipReason = "";
+    // Readings are dated relative to today: the hypertable's 90-day retention policy drops older chunks, so a
+    // fixed date stops working once it is 90 days old, and the retention job then races the test.
+    private static readonly DateTimeOffset Yesterday = new(DateTimeOffset.UtcNow.Date.AddDays(-1), TimeSpan.Zero);
 
-    public async ValueTask InitializeAsync() {
-        try {
-            // The recipe image (ADR-0056): TimescaleDB rides the server image everywhere — dev,
-            // Testcontainers, production — and the migration enables it like any other DDL.
-            var container = new PostgreSqlBuilder("timescale/timescaledb:latest-pg17").Build();
-            await container.StartAsync();
-            _container = container;
+    // The client's side of the wire: the module's generated JSON metadata under the web defaults, which serves a client
+    // as well as the host, and the module's one context, for the generic page envelopes the generator does not describe.
+    private static readonly JsonSerializerOptions Wire =
+        new(JsonSerializerDefaults.Web) {
+            TypeInfoResolver = JsonTypeInfoResolver.Combine(
+                TelemetryJsonContext.Default, TelemetryModuleElarionJsonMetadata.Default)
+        };
 
-            var connectionString = container.GetConnectionString() + ";Max Auto Prepare=16";
-            _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-                builder.UseSetting("ConnectionStrings:Telemetry", connectionString));
-        }
-        catch (Exception ex) {
-            _skipReason = $"PostgreSQL Testcontainer unavailable (Docker required): {ex.Message}";
-        }
-    }
+    private static JsonTypeInfo<T> Json<T>() => (JsonTypeInfo<T>)Wire.GetTypeInfo(typeof(T));
 
-    public async ValueTask DisposeAsync() {
-        if (_factory is not null) await _factory.DisposeAsync();
-
-        if (_container is not null) await _container.DisposeAsync();
+    private async Task<HttpClient> StartAsync() {
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        await host.ResetAsync(Ct);
+        return host.CreateDeviceClient();
     }
 
     [Fact]
     public async Task IngestThenQuery_RoundTripsThroughMigratedSchema() {
-        Assert.SkipUnless(_factory is not null, _skipReason);
+        using var client = await StartAsync();
 
         // Handler tracing is always-on (the registration generator applies the ObservabilityDecorator as
         // the outermost decorator for every handler, attributes or not) — a listener on the Elarion and
@@ -69,7 +63,14 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         };
         ActivitySource.AddActivityListener(listener);
 
-        using var client = _factory!.CreateClient();
+        // Every handler requires its operation's permission (ADR-0141): without the device key the caller is anonymous
+        // and refused, with it the device role holds every permission.
+        using var anonymous = host.CreateClient();
+        using var refused = await anonymous.GetAsync("/devices/edge-1/history?metric=temperature&limit=1", Ct);
+        refused.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var wrongKey = new HttpRequestMessage(HttpMethod.Get, "/devices/edge-1/latest?metric=temperature");
+        wrongKey.Headers.Add("X-Device-Key", "not-the-key");
+        (await anonymous.SendAsync(wrongKey, Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         // Stream startup errors stay ordinary HTTP problems: SSE headers are not committed until the handler
         // accepts the request, so an invalid limit cannot turn into a half-open stream.
@@ -80,7 +81,7 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
             "/devices/edge-1/history/stream?metric=temperature", Ct);
         missingLimit.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
-        var recordedAt = new DateTimeOffset(2026, 7, 14, 10, 0, 0, TimeSpan.Zero);
+        var recordedAt = Yesterday.AddHours(10);
         ReadingInput[] batch = [
             new() { DeviceId = "edge-1", Metric = "temperature", Value = 21.5, RecordedAt = recordedAt },
             new() {
@@ -92,22 +93,22 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         ];
 
         var ingest =
-            await client.PostAsJsonAsync("/readings", batch, TelemetryJsonContext.Default.ReadingInputArray, Ct);
+            await client.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct);
         ingest.StatusCode.Should().Be(HttpStatusCode.OK);
-        var result = await ingest.Content.ReadFromJsonAsync(TelemetryJsonContext.Default.IngestResult, Ct);
+        var result = await ingest.Content.ReadFromJsonAsync(Json<IngestResult>(), Ct);
         result!.Written.Should().Be(4);
 
         // A retransmitted batch is idempotent by constraint: every row hits the hypertable's
         // composite key and ON CONFLICT DO NOTHING inserts nothing.
         var retransmit =
-            await client.PostAsJsonAsync("/readings", batch, TelemetryJsonContext.Default.ReadingInputArray, Ct);
+            await client.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct);
         var retransmitResult =
-            await retransmit.Content.ReadFromJsonAsync(TelemetryJsonContext.Default.IngestResult, Ct);
+            await retransmit.Content.ReadFromJsonAsync(Json<IngestResult>(), Ct);
         retransmitResult!.Written.Should().Be(0);
 
         // Latest per device+metric: the mapper materializes the row, jsonb meta included.
         var latest = await client.GetFromJsonAsync(
-            "/devices/edge-1/latest?metric=temperature", TelemetryJsonContext.Default.ReadingRow, Ct);
+            "/devices/edge-1/latest?metric=temperature", Json<ReadingRow>(), Ct);
         latest!.Value.Should().Be(23.0);
         latest.Meta.Should().BeEquivalentTo(new ReadingMeta { Unit = "°C", Source = "sensor-a", Quality = 3 });
 
@@ -116,7 +117,7 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
 
         // History, newest first, limit honored.
         var history = await client.GetFromJsonAsync(
-            "/devices/edge-1/history?metric=temperature&limit=1", TelemetryJsonContext.Default.ListReadingRow, Ct);
+            "/devices/edge-1/history?metric=temperature&limit=1", Json<List<ReadingRow>>(), Ct);
         history.Should().ContainSingle(reading => reading.Value == 23.0);
 
         // The export is finite SSE, not a buffered JSON array: consume it to completion and parse every row
@@ -146,7 +147,7 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
                 continue;
             }
 
-            var reading = JsonSerializer.Deserialize(line["data: ".Length..], TelemetryJsonContext.Default.ReadingRow);
+            var reading = JsonSerializer.Deserialize(line["data: ".Length..], Json<ReadingRow>());
             exported.Add(reading!);
         }
 
@@ -155,7 +156,7 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
 
         // Hourly stats: the projection [SqlRecord] binds the aggregate SELECT.
         var stats = await client.GetFromJsonAsync(
-            "/devices/edge-1/stats?metric=temperature&hours=87600", TelemetryJsonContext.Default.ListMetricBucket, Ct);
+            "/devices/edge-1/stats?metric=temperature&hours=87600", Json<List<MetricBucket>>(), Ct);
         stats.Should().ContainSingle();
         stats![0].Samples.Should().Be(2);
         stats[0].MinValue.Should().Be(21.5);
@@ -170,19 +171,165 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         handlerSpans.Should().Contain("stream ExportReadingHistory");
         handlerSpans.Should().Contain("handle GetMetricStats");
         spans.Should().Contain(s => s.Source == "Npgsql", "the SQL command spans nest under the handler spans");
-
-        await SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow(client);
     }
 
-    // Part of the one test above: the canonical JSON accessor is installed once per process, so the class runs one host.
-    private async Task SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow(HttpClient client) {
+    // The schema the migration plan produced is the one the checked-in snapshot describes (ADR-0150), the same check
+    // 'db status' runs in CI. The generator checked the records against that file at build time.
+    [Fact]
+    public async Task MigratedDatabase_MatchesTheCheckedInSchemaSnapshot() {
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        var snapshot = await SchemaSnapshot.ReadFileAsync(
+            Path.Combine(AppContext.BaseDirectory, "elarion-sql-schema.json"), Ct);
+        snapshot.Tables.Should().Contain(table => table.Name == "device_provisioning");
 
-        var recordedAt = new DateTime(2026, 7, 15, 8, 0, 0, DateTimeKind.Utc);
+        var differences = await SchemaDrift.CheckAsync(host.Services, snapshot, Ct);
+        differences.Should().BeEmpty();
+    }
+
+    // The device registry runs on the generated key statements.
+    [Fact]
+    public async Task DeviceRegistry_RenamesThroughTheKeyStatementsAndRefusesAStaleVersion() {
+        using var client = await StartAsync();
+        var register = await client.PostAsJsonAsync(
+            "/devices", new RegisterDevice.Command("edge-7", "Roof sensor", DeviceKind.Gateway),
+            Json<RegisterDevice.Command>(), Ct);
+        register.StatusCode.Should().Be(HttpStatusCode.OK);
+        var registered = await register.Content.ReadAsStringAsync(Ct);
+        registered.Should().Contain("\"kind\":\"Gateway\"").And.Contain("\"version\":1");
+        await DeviceRegistered_IsDeliveredThroughTheOutbox("edge-7", "Roof sensor");
+
+        var renamed = await client.PostAsJsonAsync(
+            "/devices/rename", new RenameDevice.Command("edge-7", "Roof sensor (north)", 1),
+            Json<RenameDevice.Command>(), Ct);
+        renamed.StatusCode.Should().Be(HttpStatusCode.OK);
+        var device = await renamed.Content.ReadFromJsonAsync(Json<DeviceRow>(), Ct);
+        // The kind went to the database as its name and came back through the generated mapper.
+        device.Should().Be(new DeviceRow {
+            DeviceId = "edge-7", Name = "Roof sensor (north)", Kind = DeviceKind.Gateway, Version = 2
+        });
+        (await client.GetFromJsonAsync("/devices/edge-7", Json<DeviceRow>(), Ct))
+            .Should().Be(device);
+
+        // A rename from a screen that still shows version 1 is refused, not applied over the first one.
+        var stale = await client.PostAsJsonAsync(
+            "/devices/rename", new RenameDevice.Command("edge-7", "Stale", 1),
+            Json<RenameDevice.Command>(), Ct);
+        stale.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await stale.Content.ReadAsStringAsync(Ct)).Should().Contain(ErrorCodes.ConcurrencyConflict);
+
+        (await client.GetAsync("/devices/edge-unknown", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // Eight registrations of one device at once: [Exclusive] runs them one after another, so one registers it and
+        // the others see its row and answer the conflict, instead of failing on the key.
+        var registrations = await Task.WhenAll(Enumerable.Range(0, 8).Select(caller => client.PostAsJsonAsync(
+            "/devices", new RegisterDevice.Command("edge-8", "Gate " + caller), Json<RegisterDevice.Command>(), Ct)));
+        var statuses = registrations.Select(response => response.StatusCode).ToList();
+        foreach (var response in registrations) response.Dispose();
+        statuses.Should().ContainSingle(status => status == HttpStatusCode.OK);
+        statuses.Where(status => status != HttpStatusCode.OK).Should().AllBeEquivalentTo(HttpStatusCode.Conflict);
+    }
+
+    // Part of the test above: the registration published DeviceRegistered to the outbox in its transaction, with no EF
+    // Core in the host; the outbox worker delivers it after commit and the consumer queues the device.
+    private async Task DeviceRegistered_IsDeliveredThroughTheOutbox(string deviceId, string name) {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true) {
+            await using (var scope = host.Services.CreateAsyncScope()) {
+                var db = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+                var queued = await db.ExecuteScalarAsync<string>(
+                    $"SELECT name FROM device_provisioning WHERE device_id = {deviceId}", Ct);
+                if (queued is not null) {
+                    queued.Should().Be(name);
+                    (await db.ExecuteScalarAsync<long>(
+                            $"SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NOT NULL", Ct))
+                        .Should().BeGreaterThanOrEqualTo(1);
+                    return;
+                }
+            }
+
+            DateTime.UtcNow.Should().BeBefore(deadline, "the outbox worker delivers the event within seconds");
+            await Task.Delay(100, Ct);
+        }
+    }
+
+    // Paging on the SQL session (spec 0031): a numbered list of the device registry and a feed of readings, both over a
+    // statement the handler wrote, through the generated HTTP endpoints.
+    [Fact]
+    public async Task DeviceList_PagesSortsAndFiltersOverTheSqlSession() {
+        using var client = await StartAsync();
+        foreach (var (id, name, kind) in new[] {
+                     ("dev-c", "Cellar", DeviceKind.Sensor), ("dev-a", "Attic", DeviceKind.Gateway),
+                     ("dev-e", "Entrance", DeviceKind.Sensor), ("dev-b", "Barn", DeviceKind.Gateway),
+                     ("dev-d", "Deck", DeviceKind.Sensor)
+                 })
+            (await client.PostAsJsonAsync(
+                    "/devices", new RegisterDevice.Command(id, name, kind), Json<RegisterDevice.Command>(), Ct))
+                .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var first = await client.GetFromJsonAsync("/devices?size=2", Json<OffsetPage<DeviceRow>>(), Ct);
+        first!.Items.Select(static d => d.Name).Should().Equal("Attic", "Barn");
+        (first.Total, first.HasNext, first.HasPrevious).Should().Be((5, true, false));
+
+        // Descending by name (a leading + would travel as %2B); the last page holds the one device left.
+        var last = await client.GetFromJsonAsync("/devices?page=3&size=2&sort=-name", Json<OffsetPage<DeviceRow>>(), Ct);
+        last!.Items.Select(static d => d.Name).Should().Equal("Attic");
+        (last.Total, last.HasNext, last.HasPrevious).Should().Be((5, false, true));
+
+        // Two keys: kind, then name descending; the filter counts only what it keeps.
+        var byKind = await client.GetFromJsonAsync(
+            "/devices?sort=kind,-name&size=10", Json<OffsetPage<DeviceRow>>(), Ct);
+        byKind!.Items.Select(static d => d.DeviceId).Should().Equal("dev-b", "dev-a", "dev-e", "dev-d", "dev-c");
+        var gateways = await client.GetFromJsonAsync("/devices?kind=Gateway", Json<OffsetPage<DeviceRow>>(), Ct);
+        gateways!.Items.Select(static d => d.DeviceId).Should().Equal("dev-a", "dev-b");
+        gateways.Total.Should().Be(2);
+
+        // A key the list does not declare is refused, and the text of it never reached a statement.
+        using var refused = await client.GetAsync("/devices?sort=name%3B%20DROP%20TABLE%20devices", Ct);
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain("paging.sort_key_unknown");
+    }
+
+    [Fact]
+    public async Task ReadingFeed_PagesNewestFirstByCursorOverTheSqlSession() {
+        using var client = await StartAsync();
+        var start = Yesterday.AddHours(12);
+        var readings = Enumerable.Range(0, 5)
+            .Select(i => new ReadingInput {
+                DeviceId = "feed-1", Metric = "temperature", Value = i, RecordedAt = start.AddMinutes(i)
+            })
+            .Append(new ReadingInput { DeviceId = "feed-1", Metric = "humidity", Value = 99, RecordedAt = start })
+            .ToArray();
+        (await client.PostAsJsonAsync("/readings", readings, Json<ReadingInput[]>(), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        const string feed = "/devices/feed-1/readings?metric=temperature&size=2";
+        var newest = await client.GetFromJsonAsync(feed, Json<Page<ReadingRow>>(), Ct);
+        newest!.Items.Select(static r => r.Value).Should().Equal(4, 3);
+        (newest.HasNext, newest.HasPrevious).Should().Be((true, false));
+
+        var older = await client.GetFromJsonAsync(
+            $"{feed}&after={Uri.EscapeDataString(newest.EndCursor!)}", Json<Page<ReadingRow>>(), Ct);
+        older!.Items.Select(static r => r.Value).Should().Equal(2, 1);
+        (older.HasNext, older.HasPrevious).Should().Be((true, true));
+
+        var back = await client.GetFromJsonAsync(
+            $"{feed}&before={Uri.EscapeDataString(older.StartCursor!)}", Json<Page<ReadingRow>>(), Ct);
+        back!.Items.Select(static r => r.Value).Should().Equal(4, 3);
+
+        // A cursor a client made up is a 400, not a silent first page.
+        using var forged = await client.GetAsync($"{feed}&after=bm90LWEtY3Vyc29y", Ct);
+        forged.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task SpreadsheetExportThenImport_RoundTripsReadingsAndRejectsABrokenRow() {
+        using var client = await StartAsync();
+        var recordedAt = Yesterday.AddHours(8).UtcDateTime;
         foreach (var (value, minutes) in new[] { (1013.25, 0), (1009.5, 10) }) {
             ReadingInput[] reading = [
                 new() { DeviceId = "sheet-1", Metric = "pressure", Value = value, RecordedAt = recordedAt.AddMinutes(minutes) }
             ];
-            (await client.PostAsJsonAsync("/readings", reading, TelemetryJsonContext.Default.ReadingInputArray, Ct))
+            (await client.PostAsJsonAsync("/readings", reading, Json<ReadingInput[]>(), Ct))
                 .StatusCode.Should().Be(HttpStatusCode.OK);
         }
 
@@ -192,7 +339,7 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         export.Content.Headers.ContentType!.MediaType.Should().Be(SpreadsheetWorkbook.ContentType);
         var workbook = await export.Content.ReadAsByteArrayAsync(Ct);
 
-        using (var scope = _factory!.Services.CreateScope()) {
+        using (var scope = host.Services.CreateScope()) {
             var reader = scope.ServiceProvider.GetRequiredService<SpreadsheetReader>();
             var read = await reader.ReadAsync<ReadingSheetRow>(new MemoryStream(workbook), cancellationToken: Ct);
             read.HasErrors.Should().BeFalse();
@@ -205,9 +352,9 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
             new ReadingSheetRow { DeviceId = "sheet-2", Metric = "pressure", RecordedAt = recordedAt, Value = 1001 }
         ]);
         import.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await import.Content.ReadFromJsonAsync(TelemetryJsonContext.Default.IngestResult, Ct))!.Written.Should().Be(1);
+        (await import.Content.ReadFromJsonAsync(Json<IngestResult>(), Ct))!.Written.Should().Be(1);
         var imported = await client.GetFromJsonAsync(
-            "/devices/sheet-2/latest?metric=pressure", TelemetryJsonContext.Default.ReadingRow, Ct);
+            "/devices/sheet-2/latest?metric=pressure", Json<ReadingRow>(), Ct);
         imported!.RecordedAt.Should().Be(new DateTimeOffset(recordedAt));
         imported.Value.Should().Be(1001);
 
@@ -228,6 +375,6 @@ public sealed class TelemetryApiTests : IAsyncLifetime {
         };
 
         return await client.PostAsJsonAsync(
-            "/readings/import", command, TelemetryJsonContext.Default.ImportReadingsSpreadsheetCommand, Ct);
+            "/readings/import", command, Json<ImportReadingsSpreadsheet.Command>(), Ct);
     }
 }

@@ -31,7 +31,6 @@ public sealed class MemberPermissionGeneratorTests {
         using Elarion.Abstractions.Modules;
         using Microsoft.Extensions.DependencyInjection;
 
-        [assembly: UseElarion]
         """;
 
     private const string Sample = Preamble +
@@ -252,11 +251,9 @@ public sealed class MemberPermissionGeneratorTests {
         using Elarion.Abstractions.Modules;
         using Elarion.AspNetCore;
 
-        [assembly: GenerateModuleBootstrapper]
-        [assembly: GeneratePermissionCatalog]
 
         namespace Host.App {
-            [AppModule("App", Kind = AppModuleKind.Core)]
+            [AppModule("App")]
             public static class AppModule { }
 
             public enum RecordKind {
@@ -277,7 +274,7 @@ public sealed class MemberPermissionGeneratorTests {
         """;
 
     private const string ClientMetadata =
-        "client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { RequiresAuthentication = true, "
+        "client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"App\", RequiresAuthentication = true, "
         + "MemberPermissions = new global::Elarion.Abstractions.Dispatch.ClientMemberPermission[] { "
         + "new global::Elarion.Abstractions.Dispatch.ClientMemberPermission { Member = \"Kind\", "
         + "Permissions = new global::System.Collections.Generic.Dictionary<string, string> { [\"Property\"] = \"properties.read\", [\"Tenant\"] = \"tenants.read\" }, "
@@ -294,13 +291,11 @@ public sealed class MemberPermissionGeneratorTests {
     public void RegistersTheClientMetadataThroughTheManifest_WithTheModulesCatalog() {
         var modules = CompileModuleImage(HostSource
             .Replace("using Elarion.AspNetCore;", "")
-            .Replace("[assembly: GenerateModuleBootstrapper]\n", "")
             .Replace("namespace Host.App", "namespace Sample.Fields"), "Sample.Fields");
 
         var generated = RunBootstrapper(
             """
             using Elarion.AspNetCore;
-            [assembly: GenerateModuleBootstrapper]
             namespace Host.Shell;
             """, "Host.Shell", [modules]);
 
@@ -380,11 +375,12 @@ public sealed class MemberPermissionGeneratorTests {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [
                 new AppModuleDiscoveryGenerator().AsSourceGenerator(),
+                new ModuleServiceRegistrationGenerator().AsSourceGenerator(),
                 new ModuleDefaultServicesGenerator().AsSourceGenerator(),
                 new PermissionCatalogGenerator().AsSourceGenerator()
             ],
             parseOptions: parseOptions,
-            optionsProvider: new RootNamespaceOptions(rootNamespace));
+            optionsProvider: new RootNamespaceOptions(rootNamespace, bootstrapperHost: true));
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics,
             TestContext.Current.CancellationToken);
 

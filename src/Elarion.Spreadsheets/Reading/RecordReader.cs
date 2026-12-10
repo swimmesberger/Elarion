@@ -88,13 +88,13 @@ internal static class RecordReader {
         if (validator is null)
             throw new InvalidOperationException(
                 $"The spreadsheet record '{name}' carries validation attributes, but no IRequestValidator is registered, so its "
-                + "rows would not be validated. Reference Elarion.Validation and call AddElarionValidation().");
+                + "rows would not be validated. Reference Elarion.Validation.");
 
         if (!validator.HasMetadata(typeof(T)))
             throw new InvalidOperationException(
                 $"The spreadsheet record '{name}' carries validation attributes, but the request validator holds no validation "
                 + "metadata for it, so its rows would not be validated. Its module is disabled, or the record lies outside the "
-                + "namespace of every module of an assembly marked [assembly: UseElarion].");
+                + "namespace of every module.");
     }
 
     /// <summary>

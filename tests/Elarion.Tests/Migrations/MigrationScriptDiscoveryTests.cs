@@ -74,16 +74,20 @@ public sealed class MigrationScriptDiscoveryTests {
     }
 
     [Theory]
-    [InlineData("V1__init.sql", "1", "init", false)]
-    [InlineData("V1_2__add_users.sql", "1.2", "add users", false)]
-    [InlineData("V20260713093000__add_devices.sql", "20260713093000", "add devices", false)]
-    [InlineData("R__customer_view.sql", null, "customer view", true)]
-    public void ParsesScriptNames(string scriptName, string? version, string description, bool repeatable) {
-        MigrationScriptDiscovery.TryParseScriptName(scriptName, out var parsed, out var parsedDescription, out _)
+    [InlineData("V1__init.sql", "1", "init", false, false)]
+    [InlineData("V1_2__add_users.sql", "1.2", "add users", false, false)]
+    [InlineData("V20260713093000__add_devices.sql", "20260713093000", "add devices", false, false)]
+    [InlineData("R__customer_view.sql", null, "customer view", true, false)]
+    [InlineData("B20260713093000__baseline.sql", "20260713093000", "baseline", false, true)]
+    public void ParsesScriptNames(string scriptName, string? version, string description, bool repeatable,
+        bool baseline) {
+        MigrationScriptDiscovery
+            .TryParseScriptName(scriptName, out var parsed, out var parsedDescription, out var isBaseline, out _)
             .Should().BeTrue();
         (parsed?.Text).Should().Be(version);
         parsedDescription.Should().Be(description);
         (parsed is null).Should().Be(repeatable);
+        isBaseline.Should().Be(baseline);
     }
 
     [Theory]
@@ -92,10 +96,64 @@ public sealed class MigrationScriptDiscoveryTests {
     [InlineData("V1__.sql")]
     [InlineData("R__.sql")]
     [InlineData("Vx__desc.sql")]
+    [InlineData("B__missing.sql")]
+    [InlineData("B1__.sql")]
     [InlineData("notes.sql")]
     public void RejectsMalformedScriptNames(string scriptName) {
-        MigrationScriptDiscovery.TryParseScriptName(scriptName, out _, out _, out var error).Should().BeFalse();
+        MigrationScriptDiscovery.TryParseScriptName(scriptName, out _, out _, out _, out var error).Should().BeFalse();
         error.Should().Contain(scriptName);
+    }
+
+    [Fact]
+    public void DiscoversABaselineScript_WithoutPgDumpsClientLines_ButChecksummedAsTheFileIs() {
+        var set = Discover("BaselinePruned.");
+
+        set.Errors.Should().BeEmpty();
+        var baseline = set.Versioned.Single(s => s.IsBaseline);
+        baseline.ScriptName.Should().Be("B2__baseline.sql");
+        baseline.Version.Should().Be("2");
+        baseline.UseTransaction.Should().BeTrue();
+        baseline.Sql.Should().NotContain("\\restrict").And.NotContain("\\unrestrict").And.Contain("CREATE TABLE public.mig_orders");
+
+        var file = MigrationChecksum.Normalize(ReadResource("BaselinePruned.B2__baseline.sql"));
+        file.Should().Contain("\\restrict ");
+        baseline.ContentChecksum.Should().Be(MigrationChecksum.Compute(file));
+    }
+
+    [Fact]
+    public void BaselineScriptWithNoTransactionDirective_FailsClosed() {
+        var set = Discover("BaselineNoTx.");
+
+        set.Errors.Should().ContainSingle().Which.Message.Should().Contain("B1__no_transaction.sql")
+            .And.Contain("no-transaction");
+    }
+
+    [Fact]
+    public void BaselineScriptWithAnotherClientCommand_FailsClosedNamingTheLine() {
+        var set = Discover("BaselineClientLine.");
+
+        set.Errors.Should().ContainSingle().Which.Message.Should().Contain("B1__client_line.sql")
+            .And.Contain("line 2").And.Contain("\\connect");
+    }
+
+    [Fact]
+    public void ABaselineScriptMayShareTheVersionOfAStep_ButNotOfAnotherBaselineScript() {
+        Catalog("BaselineAdded.").Errors.Should().BeEmpty();
+
+        Catalog("BaselineDuplicate.").Errors.Should().ContainSingle().Which.Message.Should()
+            .Contain("Duplicate baseline script version 1").And.Contain("B1__first.sql").And.Contain("B1__second.sql");
+    }
+
+    private static MigrationStepCatalog Catalog(string scenario) {
+        return MigrationStepCatalog.Build(
+            [new ScriptStepSource([new MigrationScriptSource(typeof(MigrationScriptDiscoveryTests).Assembly, ScriptPrefix + scenario)])],
+            EmptyServiceProvider.Instance);
+    }
+
+    private static string ReadResource(string name) {
+        using var stream = typeof(MigrationScriptDiscoveryTests).Assembly.GetManifestResourceStream(ScriptPrefix + name)!;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 
     /// <summary>The scripts of one scenario, split the way the plan orders them.</summary>

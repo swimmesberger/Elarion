@@ -7,7 +7,7 @@ Every node of your application runs the **same source-generated job set** — th
 compiled into the binary, and all nodes run the same binary. Without coordination, that means every
 recurring job fires once **per node**: three replicas send the daily report three times.
 
-`Elarion.Scheduling.EntityFrameworkCore` fixes this with one idea:
+`Elarion.Scheduling.PostgreSql` fixes this with one idea:
 
 > **Before a node executes a recurring occurrence, it claims that occurrence in a shared database
 > table. Exactly one node wins the claim and runs the job; every other node skips it and moves on.**
@@ -151,7 +151,7 @@ telemetry, so "why didn't this node run the job?" has a queryable answer instead
 
 **Zero cost until you need it.** The seam's local default claims everything synchronously with no
 I/O; single-node behavior is unchanged down to the byte, and no database table exists until you
-register the EF backend.
+register the PostgreSQL coordinator.
 
 ## Honest limitations
 
@@ -169,25 +169,34 @@ register the EF backend.
 ## Wiring
 
 ```csharp
-// Program.cs — next to AddElarionScheduler (either order):
-builder.Services.AddElarionScheduler(builder.Configuration);
-builder.Services.AddElarionSchedulerEntityFrameworkCore<AppDbContext>();
-
-// The claims table, on the context (or hand-written in OnModelCreating):
-[GenerateDbSets]
-[GenerateElarionSchedulerClaims]                     // or: modelBuilder.UseElarionSchedulerClaims();
-public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
-}
+// Program.cs — the migration plan, the coordinator, and the database for the SQL session; builder.AddElarion(…)
+// registers the scheduler runtime when a module has a scheduled job. An EF Core context on the session is optional.
+builder.Services.AddElarionMigrations();
+builder.Services.AddElarionPostgreSqlSchedulerClaims();
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
-`UseElarionSchedulerClaims` takes the usual `tableName`/`schema`/`snakeCase` overrides. A hosted
-purge worker deletes claim rows past `SchedulerClaimsOptions.ClaimRetention` (default 7 days — keep
+The coordinator is written once against the SQL session
+([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)):
+each claim runs on a session of its own, outside any request's transaction. The `elarion_scheduler_claims` table is
+version 1 of the coordinator's own [migration stream](/docs/capabilities/migrations#module-migration-streams),
+`Elarion.Scheduling`, with its history in `elarion_scheduler_schema_history`; nothing of it is in your `DbContext`.
+
+<Callout type="warn">
+  **Moving from `Elarion.Scheduling.EntityFrameworkCore`.** Replace
+  `AddElarionSchedulerEntityFrameworkCore<TDbContext>()` with `AddElarionPostgreSqlSchedulerClaims()`, remove
+  `[GenerateElarionSchedulerClaims]` or `modelBuilder.UseElarionSchedulerClaims()` from your context, add
+  `AddElarionMigrations()`, and delete the `DropTable` of `elarion_scheduler_claims` from the next EF migration. The
+  stream takes the existing table and its claims over at the next start. A table with another name, schema or
+  PascalCase columns is renamed to the defaults first.
+</Callout>
+
+A hosted purge worker deletes claim rows past `SchedulerClaimsOptions.ClaimRetention` (default 7 days — keep
 it comfortably above your largest fixed-rate/fixed-delay interval, since a purged claim can no longer
 suppress a duplicate inside its window):
 
 ```csharp
-builder.Services.AddElarionSchedulerEntityFrameworkCore<AppDbContext>(options => {
+builder.Services.AddElarionPostgreSqlSchedulerClaims(options => {
     options.ClaimRetention = TimeSpan.FromDays(3);
     options.PurgeInterval = TimeSpan.FromMinutes(30);
 });

@@ -1,4 +1,6 @@
 using AwesomeAssertions;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Idempotency;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +24,6 @@ public sealed class SqlPostgreSqlServiceCollectionExtensionsTests {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(ConnectionString);
-        services.AddElarionSqlUnitOfWork();
 
         using var provider = services.BuildServiceProvider();
 
@@ -36,7 +37,6 @@ public sealed class SqlPostgreSqlServiceCollectionExtensionsTests {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(ConnectionString);
-        services.AddElarionSqlUnitOfWork();
 
         await using var provider = services.BuildServiceProvider();
         // The session is IAsyncDisposable (it owns a connection), so its scope must dispose asynchronously —
@@ -51,11 +51,68 @@ public sealed class SqlPostgreSqlServiceCollectionExtensionsTests {
         var dataSource = NpgsqlDataSource.Create(ConnectionString);
         var services = new ServiceCollection();
         services.AddElarionPostgreSql(dataSource);
-        services.AddElarionSqlSession();
 
         using var provider = services.BuildServiceProvider();
 
         provider.GetRequiredService<NpgsqlDataSource>().Should().BeSameAs(dataSource);
         provider.GetRequiredService<ISqlDatabase>().GetDataSource().Should().BeSameAs(dataSource);
+    }
+
+    [Fact]
+    public async Task AddElarionPostgreSql_InstanceOverload_LeavesTheSourceToTheCallerWhoBuiltIt() {
+        // Nothing listens on port 1, so an open fails at once: with a refused connection while the source lives, and
+        // with ObjectDisposedException once it is disposed. That tells the two apart without a server.
+        var dataSource = NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Database=test;Username=test;Password=test;Timeout=2");
+        var services = new ServiceCollection();
+        services.AddElarionPostgreSql(dataSource);
+
+        await using (var provider = services.BuildServiceProvider()) {
+            provider.GetRequiredService<System.Data.Common.DbDataSource>().Should().BeSameAs(dataSource);
+            provider.GetRequiredService<ISqlDatabase>().GetDataSource().Should().BeSameAs(dataSource);
+            await using var scope = provider.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<ISqlSession>().Should().NotBeNull();
+        }
+
+        // The container is gone and the source is still alive: a source shared by several hosts outlives each of them.
+        var open = async () => await (await dataSource.OpenConnectionAsync(TestContext.Current.CancellationToken)).DisposeAsync();
+        (await open.Should().ThrowAsync<Exception>()).Which.Should().NotBeOfType<ObjectDisposedException>();
+
+        await dataSource.DisposeAsync();
+        await open.Should().ThrowAsync<ObjectDisposedException>("a disposed source refuses a connection, which is what the check above relies on");
+    }
+
+    [Fact]
+    public async Task AddElarionPostgreSql_TheSessionIsTheUnitOfWorkAndTheEnlistment() {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(ConnectionString);
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Should().BeSameAs(session);
+        scope.ServiceProvider.GetRequiredService<ISqlSessionEnlistment>().Should().BeSameAs(session);
+        scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SupportsRollback.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AddElarionPostgreSql_ReplacesTheInMemoryUnitOfWork_InEitherOrder() {
+        var before = new ServiceCollection();
+        before.AddLogging();
+        before.AddElarionIdempotency();
+        before.AddElarionPostgreSql(ConnectionString);
+        var after = new ServiceCollection();
+        after.AddLogging();
+        after.AddElarionPostgreSql(ConnectionString);
+        after.AddElarionIdempotency();
+
+        foreach (var services in new[] { before, after }) {
+            services.Count(d => d.ServiceType == typeof(IUnitOfWork)).Should().Be(1);
+            await using var provider = services.BuildServiceProvider();
+            await using var scope = provider.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                .Should().BeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
+        }
     }
 }

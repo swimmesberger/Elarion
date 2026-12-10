@@ -1,8 +1,8 @@
 namespace Elarion.AppPasswords;
 
 /// <summary>
-/// Where app passwords are kept (ADR-0111). <c>Elarion.AppPasswords.EntityFrameworkCore</c> provides the store on the
-/// application's <c>DbContext</c>, <c>AddElarionInMemoryAppPasswordStore()</c> one for tests. An application whose
+/// Where app passwords are kept (ADR-0111). <c>Elarion.AppPasswords.PostgreSql</c> provides the durable store on the
+/// application's database, with or without EF Core, <c>AddElarionInMemoryAppPasswordStore()</c> one for tests. An application whose
 /// credentials live elsewhere replaces the scheme's credential check instead and needs no store.
 /// </summary>
 public interface IAppPasswordStore {

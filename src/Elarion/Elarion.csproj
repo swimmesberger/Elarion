@@ -14,13 +14,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions"/>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions"/>
-    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions"/>
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions"/>
-  </ItemGroup>
-
-  <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Messaging.InMemory"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
@@ -36,10 +29,20 @@
     <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all"/>
+    <!-- The code fixes of the generator's diagnostics (ELRPC016 adds the missing [JsonSerializable] line, ADR-0149).
+         Built for the package only; the IDE loads them from the analyzers folder beside the generator. -->
+    <ProjectReference Include="..\Elarion.Generators.CodeFixes\Elarion.Generators.CodeFixes.csproj"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <!-- The build file that makes the generation properties visible to the generator (ADR-0152). -->
+  <ItemGroup>
+    <None Include="buildTransitive/Elarion.targets" Pack="true" PackagePath="buildTransitive/"/>
   </ItemGroup>
 
   <Target Name="_BundleElarionGenerator" BeforeTargets="_GetPackageFiles">
-    <MSBuild Projects="..\Elarion.Generators\Elarion.Generators.csproj"
+    <MSBuild Projects="..\Elarion.Generators\Elarion.Generators.csproj;..\Elarion.Generators.CodeFixes\Elarion.Generators.CodeFixes.csproj"
              Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" ItemName="_ElarionGeneratorAnalyzer"/>
     </MSBuild>

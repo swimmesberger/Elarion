@@ -1,7 +1,7 @@
 namespace Elarion.Abstractions;
 
 /// <summary>
-/// Exposes a handler class as a <b>named operation</b> on the name-routed transports (JSON-RPC, MCP, …),
+/// Exposes a handler class as a <b>named operation</b> on the name-routed transports (the operation wire, MCP, connections),
 /// dispatched through the transport-neutral handler dispatcher. The class must also implement
 /// <see cref="IHandler{TRequest, TResponse}"/>.
 /// </summary>
@@ -17,7 +17,7 @@ namespace Elarion.Abstractions;
 /// [Handler]                                                  // inferred name; all name-routed transports (default)
 /// public sealed class CreateClient(...) : IHandler&lt;CreateClient.Command, Result&lt;CreateClient.Response&gt;&gt; { ... }
 ///
-/// [Handler("clients.list", Transports = HandlerTransports.JsonRpc)]  // explicit name, JSON-RPC only
+/// [Handler("clients.list", Transports = HandlerTransports.Rpc)]  // explicit name, operation wire only
 /// public sealed class ListClients(...) : IHandler&lt;ListClients.Query, Result&lt;ListClients.Response&gt;&gt; { ... }
 /// </code>
 /// </example>
@@ -39,7 +39,7 @@ public sealed class HandlerAttribute : Attribute {
 
     /// <summary>
     /// The name-routed transports that expose this handler. Defaults to <see cref="HandlerTransports.All"/>
-    /// (JSON-RPC, MCP, and connections).
+    /// (the operation wire, MCP, and connections).
     /// </summary>
     public HandlerTransports Transports { get; init; } = HandlerTransports.All;
 

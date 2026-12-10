@@ -12,7 +12,7 @@ export function BetPanel() {
     { x: 130, name: 'MCP', sub: 'compatible AI clients' },
     { x: 270, name: 'OpenTelemetry', sub: 'any monitoring' },
     { x: 410, name: 'OpenFeature', sub: 'any flag provider' },
-    { x: 550, name: 'HTTP · JSON-RPC', sub: 'any client' },
+    { x: 550, name: 'HTTP · OpenAPI', sub: 'any client' },
   ];
 
   // Three seals of 192px inside the 640px chassis (x 40..680): 16px margins.
@@ -27,7 +27,7 @@ export function BetPanel() {
       viewBox="0 0 960 410"
       className="h-auto w-full"
       role="img"
-      aria-label={`Your product drawn as a chassis. Every external connection is a standard port — MCP for compatible AI clients, OpenTelemetry for monitoring, OpenFeature for feature-flag providers, and HTTP or JSON-RPC for clients. An exit door stands open in the wall: leave anytime and keep a conventional .NET codebase. Inside, three seals: Apache-2.0, ${adrCount} decision records, more than fifteen hundred tests.`}
+      aria-label={`Your product drawn as a chassis. Every external connection is a standard port — MCP for compatible AI clients, OpenTelemetry for monitoring, OpenFeature for feature-flag providers, and HTTP described by OpenAPI for clients. An exit door stands open in the wall: leave anytime and keep a conventional .NET codebase. Inside, three seals: Apache-2.0, ${adrCount} decision records, more than fifteen hundred tests.`}
       xmlns="http://www.w3.org/2000/svg"
     >
       {/* cables into the standard ports */}

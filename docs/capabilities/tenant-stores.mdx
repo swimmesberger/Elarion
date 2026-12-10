@@ -1,0 +1,305 @@
+---
+title: A store per tenant
+description: On the SQL tier each tenant's data lives in a database or a file of its own, inside one instance — a tenant catalog, provisioning that resumes, the migration plan on every store, a session that has no database without a tenant, the loop across tenants, the framework's background work in every store, and suspend, export and erase.
+---
+
+The recommended way to separate tenants on the [SQL tier](/docs/capabilities/sql-mapping): every tenant's data in a
+store of its own, a **database** on PostgreSQL and a **file** on SQLite, inside one instance of the application. The
+application keeps one schema with no tenant column and writes its handlers as for a single tenant; the framework keeps
+the list of tenants, makes their stores, migrates them, routes each request to its tenant's store and refuses a
+statement that has no tenant.
+
+| Level | What is separate | What the application writes |
+|---|---|---|
+| An instance per tenant | process, configuration and database | a single-tenant application, deployed once per tenant |
+| **A store per tenant** | a database or a file, inside one instance | the same single-tenant application |
+| Rows per tenant | rows in shared tables | a tenant column in every table; the EF tier's [filter](/docs/capabilities/multi-tenancy) |
+
+The first two share the code and the schema: an application written for a store per tenant runs as an instance per
+tenant by setting one option, and back. Moving to or from shared tables is a migration of every table.
+
+<Callout type="info">
+  A store per tenant is on the SQL tier only. The Entity Framework Core tier keeps its
+  [filter by tenant](/docs/capabilities/multi-tenancy).
+</Callout>
+
+## 1. Register it
+
+Name the **tenant catalog**, the database that belongs to no tenant, as the host's database in
+[`AddElarion`](/docs/capabilities/hosting), with the tenant-store form of `UsePostgreSql` or `UseSqlite`:
+
+```csharp
+builder.Services.AddElarionMigrations();   // before AddElarion, as on any host
+
+// PostgreSQL: tenant "acme" lives in the database app_acme on the same server.
+builder.AddElarion(elarion => elarion
+    .UsePostgreSqlTenantStores(builder.Configuration.GetConnectionString("app")));   // Database=app
+
+// SQLite: tenant "acme" lives in data/tenants/acme.db.
+builder.AddElarion(elarion => elarion
+    .UseSqliteTenantStores("Data Source=data/catalog.db", "data/tenants"));
+```
+
+The referenced packages register their stores where [they belong](#3-data-that-belongs-to-no-tenant): a tenant's in its
+store, the others in the catalog. The handler cache's PostgreSQL second level is not registered: its one table would
+hold every tenant's cached results in the catalog, where erasing a tenant leaves them. The cache keeps its in-process
+level; a host that wants a second level registers one itself.
+
+The host refuses to start without the catalog's connection string, without the directory on SQLite, and without the
+migration plan, which makes and migrates every tenant's store. A `null` connection string still builds the host, so
+the [schema export](/docs/capabilities/transports/schema-generation) runs without it.
+
+A host that does not compose with `AddElarion` calls the provider's registration instead of `AddElarionPostgreSql` or
+`AddElarionSqlite`, with the same arguments: `builder.Services.AddElarionPostgreSqlTenantStores(connectionString)`,
+`builder.Services.AddElarionSqliteTenantStores(catalog, directory)`.
+
+Every tenant store gets the same schema: the application's migration steps, the steps of its
+[modules](/docs/capabilities/migrations#module-migration-streams) and the framework stores that belong to a tenant. The catalog
+gets the steps that belong to no tenant.
+
+The tenant of a request comes from the [tenant resolver](/docs/capabilities/multi-tenancy#resolving-the-tenant), a
+claim by default, or from `ITenantContext.Scope(tenantId)`.
+
+## 2. Write handlers for one tenant
+
+A handler takes `ISqlSession` as it always does. Inside a request of tenant `acme` the session is `acme`'s store, and
+the unit of work commits there.
+
+```csharp
+[Handler]
+public sealed class CreateContact(ISqlSession sql) {
+    public async Task<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
+        var contact = new Contact { Id = Guid.CreateVersion7(), Name = command.Name };
+        await sql.InsertAsync(contact, ct);
+        return contact.Id;
+    }
+}
+```
+
+**No tenant, no session.** A statement of a scope that has no tenant, that is a system scope, or whose tenant is not
+active or not current has nowhere to run: it throws `TenantStoreUnavailableException`, whose `Reason` says which
+(`NoTenant`, `SystemScope`, `UnknownTenant`, `NotActive`, `Behind`). There is no fallback database. A scope that
+worked in one tenant and then enters another is refused with `TenantScopeViolationException`: a scope is one
+tenant's.
+
+## 3. Data that belongs to no tenant
+
+What cannot belong to one tenant goes in the catalog: which tenants a login may enter, a usage figure an
+administrative view lists for every tenant, a plan or a billing account. Its tables are a
+[migration stream](/docs/capabilities/migrations#module-migration-streams) of the catalog's set:
+
+```csharp
+public static readonly MigrationStream Billing = new() {
+    Name = "Billing",
+    HistoryTableName = "billing_schema_history",
+    Store = MigrationStore.Catalog,
+    Scopes = [new MigrationStreamScope(typeof(BillingStep).Assembly, "MyApp.Billing.Migrations")]
+};
+```
+
+A service reads and writes it through `ISqlCatalogSession`. The compiler tells the two sessions apart, so a statement
+meant for the catalog cannot be sent to a tenant's store; the generated statements and `QueryAsync` work on both.
+
+```csharp
+public sealed class RecordUsage(ISqlCatalogSession catalog) {
+    public Task AddAsync(string tenantId, int count, CancellationToken ct) =>
+        catalog.ExecuteAsync($"UPDATE usage SET requests = requests + {count} WHERE tenant_id = {tenantId}", ct);
+}
+```
+
+Under a store per tenant the catalog session is not part of the request's unit of work: each statement commits by
+itself. On a host with one database it is the request's own session, in its transaction.
+
+The framework's own stores say where they live:
+
+| In the catalog | In each tenant's store |
+|---|---|
+| scheduler claims, role leases, app passwords, device identity, the Web Push VAPID key pair, actor snapshots, the tenant catalog | outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
+
+Actor snapshots are the catalog's because an actor has no tenant: one activation per key serves the callers of every
+tenant. A tenant's export and erasure leave them; an actor whose state is one tenant's carries the tenant in its key, and
+the application clears that state when it erases the tenant
+([actor state](/docs/concepts/actors/state-and-placement#snapshots-under-a-store-per-tenant)).
+
+## 4. Provision a tenant
+
+`ITenantStores` holds the operations on one tenant's store. `ProvisionAsync` records the tenant, creates its database
+or file, runs the tenant's migration steps with their [required data](/docs/capabilities/migrations#required-data) and
+marks it active. Each part checks whether it is done, so calling it again after a failure resumes it.
+
+```csharp
+[Handler]
+public sealed class CreateWorkspace(ITenantStores stores, ITenantCatalog catalog, ICurrentUser user) {
+    public async Task<Result<string>> HandleAsync(Command command, CancellationToken ct) {
+        var tenant = await stores.ProvisionAsync(command.Slug, command.Name, ct);
+        await catalog.AddLoginAsync(user.UserId, tenant.TenantId, ct);
+        return tenant.TenantId;
+    }
+}
+```
+
+A tenant id is lowercase letters, digits, `-` and `_`, at most 40 characters (`TenantIds.IsValid`), because it names
+the store. On PostgreSQL the login needs the `CREATEDB` privilege.
+
+`ITenantCatalog` reads the catalog: `FindAsync`, `ListAsync(state)`, and which tenants a login may enter
+(`AddLoginAsync`, `RemoveLoginAsync`, `GetTenantsOfLoginAsync`). A tenant is `Provisioning`, `Active`, `Suspended` or
+`Erased`.
+
+## 5. Migrations on every store
+
+The host's migration plan runs the catalog's steps on the catalog first, then the tenant's steps on every active
+tenant's store, four at a time (`TenantStoreOptions.MigrationConcurrency`), and records in the catalog where each
+store stands. A tenant whose run failed is named in the error after the others ran; the plan fails, so a host that
+migrates on start does not start until the store is fixed or the tenant suspended.
+
+A node serves a tenant only when its store is at least where the node's plan needs it, and refuses it as `Behind`
+otherwise. A recorded position is only raised, never lowered, so during a rolling deploy the nodes still on the older
+plan keep serving the stores the newer node migrated. `ITenantStores.MigrateAsync(tenantId)` and `MigrateAllAsync()`
+run the tenant's steps outside the host's start.
+
+`dotnet run -- db snapshot` and `db dump` run the whole plan, both sets of steps, on one throwaway database.
+`db migrate`, `db status`, `db seed` and `db reset` act on the catalog and every active tenant's store, or on the
+databases `--tenant <id>`, `--all-tenants` or `--catalog` names
+([commands on a store per tenant](/docs/reference/commands#on-a-store-per-tenant)):
+
+```bash
+dotnet run -- db status                  # the catalog, then each active tenant, each under a heading
+dotnet run -- db migrate --tenant acme   # acme's store alone, its position recorded in the catalog
+```
+
+## 6. Work across tenants
+
+There is no SQL across stores. A job enters each tenant in turn with `ITenantLoop`: every active tenant gets a scope of
+its own inside it, a few run at a time, and each gets a result, whether its work completed or failed.
+
+```csharp
+public sealed class PurgeExpiredSessions(ITenantLoop tenants, ILogger<PurgeExpiredSessions> logger) {
+    [ScheduledJob("sessions.purgeExpired", Cron = "0 3 * * *")]
+    public async Task RunAsync(CancellationToken ct) {
+        var results = await tenants.ForEachTenantAsync(async (services, token) => {
+            var sql = services.GetRequiredService<ISqlSession>();
+            await sql.ExecuteAsync($"DELETE FROM sessions WHERE expires_at < {DateTimeOffset.UtcNow}", token);
+        }, new TenantLoopOptions { MaxConcurrency = 4 }, ct);
+
+        foreach (var failed in results.Where(r => !r.Succeeded))
+            logger.LogError(failed.Error, "Purging failed for tenant {Tenant}.", failed.TenantId);
+    }
+}
+```
+
+What an administrative view shows about every tenant, write into the catalog as it happens; a view that asks every
+store on every request does not scale past a handful.
+
+### The framework's own background work
+
+The framework's workers do their work in every tenant store by themselves; nothing is to register. Each of them runs
+its work through the **loop across stores** (`IStoreLoop`): once in every tenant store the node serves, four at a time
+(`TenantStoreOptions.BackgroundConcurrency`), with scopes inside the tenant.
+
+| Worker | What it does in each tenant store |
+|---|---|
+| Outbox delivery | claims and delivers the tenant's messages, each in a scope inside the tenant, so a consumer writes to the store the event was published in; once per `PurgeInterval` it purges the delivered ones |
+| Idempotency keys | purges the expired keys |
+| Audit trail | deletes the records past `AuditRetentionOptions.RetainFor` |
+| Blobs and staged uploads | deletes the expired pending blobs and upload sessions |
+| Settings | re-protects the secret settings at start |
+
+A tenant whose work fails is logged with its id (`Outbox delivery cycle failed in the store of tenant globex`), and the
+other tenants go on; the next cycle tries it again. The tenants are the ones the node serves: active, and with a store
+at the node's plan. The node knows them from its copy of the catalog, so a tenant provisioned on another node is reached
+within `CatalogRefreshInterval`.
+
+The outbox's worker visits every tenant once per `PollingInterval` (one second) and drains each. On PostgreSQL that
+keeps one connection per tenant open on each node that runs the worker; see
+[Connections on PostgreSQL](#connections-on-postgresql).
+
+The [in-memory integration bus](/docs/capabilities/events/backends#in-memory-integration-bus) has no worker in the
+stores: it carries the publisher's tenant with the event, and its consumers run in a scope inside that tenant.
+
+The scheduler's claims and the role leases are in the catalog, and their workers are unchanged. Your own
+[scheduled jobs](/docs/capabilities/scheduling) are unchanged too: a job that works in every tenant uses `ITenantLoop`.
+
+On a host with one database, and on an instance per tenant, there is no loop across stores: each worker runs once, as it
+always did.
+
+## 7. Suspend, export, erase
+
+```csharp
+await stores.SuspendAsync("acme", ct);              // kept, no longer served
+await stores.ActivateAsync("acme", ct);             // migrated, served again
+await stores.ExportAsync("acme", destination, ct);  // the whole store
+await stores.EraseAsync("acme", ct);                // dropped; the catalog keeps the id and the dates
+```
+
+- **Export** writes the whole store with the database's own tool: a plain SQL script from `pg_dump` on PostgreSQL
+  (`PostgreSqlTenantStoreOptions.DumpTool` names another binary, for one matching the server's version), a database
+  file from `VACUUM INTO` on SQLite.
+- **Erase** marks the tenant erased first, so no node serves it, then drops the database (`DROP DATABASE … WITH
+  (FORCE)`) or deletes the file, and removes the tenant's location, name and logins from the catalog. A call after a
+  failure completes it. The id is never given out again.
+
+Other nodes learn of a suspension or an erasure within `TenantStoreOptions.CatalogRefreshInterval` (ten seconds); the
+node that made it knows at once.
+
+## An instance per tenant
+
+Set one option, and the same application runs for one tenant on one database:
+
+```csharp
+builder.AddElarion(elarion => elarion.UsePostgreSqlTenantStores(connectionString, options => options.Tenant = "acme"));
+```
+
+The configured database is then the tenant's store and the catalog both, every scope is inside `acme` without a
+resolver, the catalog session is the request's session, and the plan runs both sets of steps on it. Provisioning
+another tenant or erasing this one is refused.
+
+## Settings changes across nodes
+
+The [PostgreSQL change source](/docs/concepts/settings#multi-node-change-notification-postgresql-listennotify) listens on one database,
+so under a store per tenant give it the catalog's connection string:
+
+```csharp
+services.AddElarionPostgreSqlSettingsChanges(catalogConnectionString);
+```
+
+A setting written in a tenant's store is then announced on the catalog once the write's unit of work commits, and every
+node's watches of that scope and key fire; a rolled-back write is never announced. The announcement follows the commit
+instead of being part of it, so a node that stops between the two loses it, as it would lose an in-process one. A write
+on the catalog's own session, which is the request's on a host with one database, keeps its `NOTIFY` inside the
+transaction.
+
+A watch has no tenant: it fires when any tenant writes the scope and key it watches, and the watcher reads the value in
+its own tenant's scope. One listen connection per node covers every tenant.
+
+## Connections on PostgreSQL
+
+A connection pool belongs to one database, so each tenant a node serves has a pool of its own. They are small (four
+connections, `PostgreSqlTenantStoreOptions.MaxPoolSize`), opened on the first request and closed when idle
+(`TenantStoreOptions.PoolIdleTimeout`, five minutes; idle connections after a minute). Ten nodes that each serve fifty
+tenants at once may hold two thousand connections: once a node serves hundreds of tenants at a time, put a pooler
+such as PgBouncer, in transaction mode, between the nodes and the server.
+
+The outbox's worker uses every tenant's pool once a second, so on each node that runs it every tenant keeps a connection
+open: a hundred tenants on three nodes are three hundred connections. To hold fewer, raise
+`OutboxOptions.PollingInterval`, run the worker on a few nodes only (`OutboxOptions.RunDeliveryWorker = false` on the
+others, which still publish), or put the pooler in front.
+
+## Tests
+
+`TenantStoreTestFixture` in `Elarion.Testing.Sql` leases a catalog per parallel test worker and keeps the declared
+tenants' stores beside it, each emptied between tests that commit; see
+[A store per tenant](/docs/capabilities/testing#a-store-per-tenant) on the testing page.
+
+## Out of scope
+
+Every tenant's database is on the catalog's server, and a location is a database name. Spreading tenants over several
+servers is beyond the scale tier of one PostgreSQL server; ADR-0166 says what an application that outgrows it does.
+
+## Related
+
+- [Multi-tenancy](/docs/capabilities/multi-tenancy) — the tenant context and the EF tier's filter
+- [Migrations](/docs/capabilities/migrations) — streams, the catalog's and the tenant's sets of steps
+- [SQL mapping](/docs/capabilities/sql-mapping) — the session and the catalog session
+- [ADR-0160: A store per tenant on the SQL tier](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0160-a-store-per-tenant-on-the-sql-tier.md) — the design, the trade-offs and the alternatives rejected
+- [ADR-0164: The framework's background work runs in every store](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md) — the loop across stores and the outbox's cadence
+- [ADR-0166: The gaps of a store per tenant are closed](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md) — actor snapshots in the catalog, and what else a store per tenant now covers

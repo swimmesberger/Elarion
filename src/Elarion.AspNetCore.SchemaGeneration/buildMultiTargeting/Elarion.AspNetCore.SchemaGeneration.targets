@@ -1,32 +1,32 @@
 <Project>
   <PropertyGroup>
-    <_ElarionJsonRpcSchemaTargetFramework Condition="'$(ElarionJsonRpcSchemaTargetFramework)' != ''">$(ElarionJsonRpcSchemaTargetFramework)</_ElarionJsonRpcSchemaTargetFramework>
-    <_ElarionJsonRpcSchemaTargetFramework Condition="'$(_ElarionJsonRpcSchemaTargetFramework)' == ''">$(TargetFrameworks.Trim(';').Split(';')[0])</_ElarionJsonRpcSchemaTargetFramework>
-    <ElarionJsonRpcGenerateSchemaOnBuild Condition="'$(ElarionJsonRpcGenerateSchemaOnBuild)' == ''">$(ElarionJsonRpcGenerateSchema)</ElarionJsonRpcGenerateSchemaOnBuild>
+    <_ElarionSchemaTargetFramework Condition="'$(ElarionSchemaTargetFramework)' != ''">$(ElarionSchemaTargetFramework)</_ElarionSchemaTargetFramework>
+    <_ElarionSchemaTargetFramework Condition="'$(_ElarionSchemaTargetFramework)' == ''">$(TargetFrameworks.Trim(';').Split(';')[0])</_ElarionSchemaTargetFramework>
+    <ElarionGenerateSchemaOnBuild Condition="'$(ElarionGenerateSchemaOnBuild)' == ''">$(ElarionGenerateSchema)</ElarionGenerateSchemaOnBuild>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(ElarionJsonRpcGenerateSchema)' == 'true'">
-    <ProjectCapability Include="ElarionJsonRpcGenerateSchema"/>
+  <ItemGroup Condition="'$(ElarionGenerateSchema)' == 'true'">
+    <ProjectCapability Include="ElarionGenerateSchema"/>
   </ItemGroup>
 
-  <Target Name="GenerateElarionJsonRpcSchema">
+  <Target Name="GenerateElarionSchema">
     <MSBuild Projects="$(MSBuildProjectFile)"
-             Targets="GenerateElarionJsonRpcSchema"
-             Properties="TargetFramework=$(_ElarionJsonRpcSchemaTargetFramework)"
+             Targets="GenerateElarionSchema"
+             Properties="TargetFramework=$(_ElarionSchemaTargetFramework)"
              RemoveProperties="RuntimeIdentifier"/>
   </Target>
 
-  <Target Name="_GenerateElarionJsonRpcSchema"
+  <Target Name="_GenerateElarionSchema"
           AfterTargets="Build"
-          Condition="'$(ElarionJsonRpcGenerateSchemaOnBuild)' == 'true'"
-          DependsOnTargets="GenerateElarionJsonRpcSchema"/>
+          Condition="'$(ElarionGenerateSchemaOnBuild)' == 'true'"
+          DependsOnTargets="GenerateElarionSchema"/>
 
-  <Target Name="ElarionJsonRpcGetSchemaDocuments" Returns="@(_ElarionJsonRpcSchemaDocuments)">
+  <Target Name="ElarionGetSchemaDocuments" Returns="@(_ElarionSchemaDocuments)">
     <MSBuild Projects="$(MSBuildProjectFile)"
-             Targets="ElarionJsonRpcGetSchemaDocuments"
-             Properties="TargetFramework=$(_ElarionJsonRpcSchemaTargetFramework)"
+             Targets="ElarionGetSchemaDocuments"
+             Properties="TargetFramework=$(_ElarionSchemaTargetFramework)"
              RemoveProperties="RuntimeIdentifier">
-      <Output TaskParameter="TargetOutputs" ItemName="_ElarionJsonRpcSchemaDocuments"/>
+      <Output TaskParameter="TargetOutputs" ItemName="_ElarionSchemaDocuments"/>
     </MSBuild>
   </Target>
 </Project>

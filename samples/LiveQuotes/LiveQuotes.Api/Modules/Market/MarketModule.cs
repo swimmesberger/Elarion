@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Modules;
 using LiveQuotes.Api.Modules.Market.Feed;
 using Microsoft.Extensions.Configuration;
@@ -14,10 +13,6 @@ namespace LiveQuotes.Api.Modules.Market;
 /// </summary>
 [AppModule("Market")]
 public static partial class MarketModule {
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() {
-        return MarketJsonContext.Default;
-    }
-
     /// <summary>Non-generated registrations: the simulated feed and its options.</summary>
     public static void ConfigureServices(IServiceCollection services, IConfiguration configuration) {
         var section = configuration.GetSection("Market");

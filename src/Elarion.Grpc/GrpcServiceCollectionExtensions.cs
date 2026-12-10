@@ -1,10 +1,12 @@
 using System.Security.Claims;
 using Elarion.Abstractions;
+using Elarion.Grpc;
 using Grpc.Core;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Grpc;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registration helpers for the host-neutral gRPC transport adapter.</summary>
 public static class GrpcServiceCollectionExtensions {

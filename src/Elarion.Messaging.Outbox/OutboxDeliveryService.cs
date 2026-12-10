@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Messaging;
-using Elarion.EntityFrameworkCore.LeasedWork;
+using Elarion.Abstractions.MultiTenancy;
+using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -19,50 +20,78 @@ namespace Elarion.Messaging.Outbox;
 /// must still be idempotent across crash windows. A claim lease lets a crashed worker's deliveries be reclaimed,
 /// and the conditional claim makes running multiple instances safe.
 /// </para>
+/// <para>
+/// Under a store per tenant every tenant store has an outbox of its own (ADR-0160). A cycle then visits every tenant
+/// store the node serves through the loop across stores (<see cref="IStoreLoop"/>, ADR-0164), a few at a time, drains
+/// each, and delivers each message in a scope inside its tenant, so that a consumer writes to the store the event was
+/// published in. A tenant whose cycle fails is logged and the others are delivered. On a host with one database there is
+/// no loop, and a cycle runs once, as it always did.
+/// </para>
 /// </remarks>
-public sealed class OutboxDeliveryService(
-    IServiceScopeFactory scopeFactory,
-    OutboxEventDispatcher dispatcher,
-    OutboxOptions options,
-    TimeProvider timeProvider,
-    ILogger<OutboxDeliveryService> logger) : BackgroundService {
+internal sealed class OutboxDeliveryService : BackgroundService {
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly OutboxEventDispatcher _dispatcher;
+    private readonly OutboxOptions _options;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<OutboxDeliveryService> _logger;
+    private readonly IStoreLoop? _stores;
+
+    // Made once: a cycle runs every poll.
+    private readonly Func<IServiceScopeFactory, CancellationToken, Task> _drain;
+    private readonly Func<IServiceScopeFactory, CancellationToken, Task> _purge;
+
+    public OutboxDeliveryService(
+        IServiceScopeFactory scopeFactory,
+        OutboxEventDispatcher dispatcher,
+        OutboxOptions options,
+        TimeProvider timeProvider,
+        ILogger<OutboxDeliveryService> logger,
+        IStoreLoop? stores = null) {
+        _scopeFactory = scopeFactory;
+        _dispatcher = dispatcher;
+        _options = options;
+        _timeProvider = timeProvider;
+        _logger = logger;
+        _stores = stores;
+        _drain = DrainAsync;
+        _purge = PurgeAsync;
+    }
+
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
-        using var timer = new PeriodicTimer(options.PollingInterval, timeProvider);
+        using var timer = new PeriodicTimer(_options.PollingInterval, _timeProvider);
 
         // Retention purging is a maintenance sweep, not per-poll work: without a cadence guard every idle poll
         // (default 1 s) would issue the purge DELETE on every node. Track the last purge and re-run only once
         // per PurgeInterval; a failed purge waits for the next interval rather than hammering every tick.
-        var lastPurge = timeProvider.GetUtcNow();
+        var lastPurge = _timeProvider.GetUtcNow();
 
         while (!stoppingToken.IsCancellationRequested) {
-            int delivered;
             try {
-                delivered = await ProcessBatchAsync(stoppingToken).ConfigureAwait(false);
+                await EveryStore.RunAsync(_stores, _scopeFactory, _drain, _logger, "Outbox delivery cycle", stoppingToken)
+                    .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
                 break;
             }
             catch (Exception ex) {
                 // A failed cycle (e.g. a transient database error) must not stop the worker; the next tick retries.
-                logger.LogError(ex, "Outbox delivery cycle failed.");
-                delivered = 0;
+                _logger.LogError(ex, "Outbox delivery cycle failed.");
             }
 
-            // A full batch likely means more work is waiting, so drain without waiting; otherwise idle until the next tick.
-            if (delivered >= options.BatchSize) continue;
-
-            var now = timeProvider.GetUtcNow();
-            if (now - lastPurge >= options.PurgeInterval) {
+            var now = _timeProvider.GetUtcNow();
+            if (now - lastPurge >= _options.PurgeInterval) {
                 lastPurge = now;
                 try {
-                    await PurgeAsync(stoppingToken).ConfigureAwait(false);
+                    if (_options.RetentionPeriod is not null)
+                        await EveryStore.RunAsync(_stores, _scopeFactory, _purge, _logger, "Outbox retention purge",
+                            stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
                     break;
                 }
                 catch (Exception ex) {
-                    logger.LogError(ex, "Outbox retention purge failed.");
+                    _logger.LogError(ex, "Outbox retention purge failed.");
                 }
             }
 
@@ -70,8 +99,17 @@ public sealed class OutboxDeliveryService(
         }
     }
 
-    private async Task<int> ProcessBatchAsync(CancellationToken ct) {
-        await using var pollScope = scopeFactory.CreateAsyncScope();
+    /// <summary>
+    /// Delivers one store's outbox: a full batch likely means more work is waiting, so it claims again without waiting
+    /// until a batch comes back short.
+    /// </summary>
+    private async Task DrainAsync(IServiceScopeFactory scopes, CancellationToken ct) {
+        while (await ProcessBatchAsync(scopes, ct).ConfigureAwait(false) >= _options.BatchSize)
+            ct.ThrowIfCancellationRequested();
+    }
+
+    private async Task<int> ProcessBatchAsync(IServiceScopeFactory scopes, CancellationToken ct) {
+        await using var pollScope = scopes.CreateAsyncScope();
 
         var store = pollScope.ServiceProvider.GetRequiredService<IOutboxStore>();
         var roleLeases = pollScope.ServiceProvider.GetService<IRoleLeaseRegistry>()?.Leases
@@ -82,11 +120,11 @@ public sealed class OutboxDeliveryService(
             .ToArray() ?? [];
 
         var lockId = Guid.CreateVersion7();
-        var leaseUntil = timeProvider.GetUtcNow() + options.LeaseDuration;
+        var leaseUntil = _timeProvider.GetUtcNow() + _options.LeaseDuration;
         var claimed = await store.ClaimPendingAsync(
             lockId,
             leaseUntil,
-            options.BatchSize,
+            _options.BatchSize,
             heldRoles,
             ct).ConfigureAwait(false);
 
@@ -99,7 +137,7 @@ public sealed class OutboxDeliveryService(
                 if (!await store.ReleaseClaimAsync(group.Id, lockId, ct).ConfigureAwait(false))
                     LogLeaseLost(group);
                 else
-                    logger.LogInformation(
+                    _logger.LogInformation(
                         "Released outbox delivery group {GroupId} for role '{Role}' because this process no longer holds the role.",
                         group.Id,
                         targetRole);
@@ -107,13 +145,16 @@ public sealed class OutboxDeliveryService(
                 continue;
             }
 
-            await DeliverAsync(store, lockId, group, ct).ConfigureAwait(false);
+            await DeliverAsync(scopes, store, lockId, group, ct).ConfigureAwait(false);
         }
 
         return claimed.Count;
     }
 
-    private async Task DeliverAsync(IOutboxStore store, Guid lockId, OutboxMessage message, CancellationToken ct) {
+    // The consumer's scope comes from the store's scope factory: under a store per tenant it is inside the tenant whose
+    // outbox holds the message.
+    private async Task DeliverAsync(IServiceScopeFactory scopes, IOutboxStore store, Guid lockId, OutboxMessage message,
+        CancellationToken ct) {
         // Parent the consume span on the traceparent persisted at publish time, so delivery stays in the
         // publishing operation's trace even on another worker instance or after a restart.
         ActivityContext.TryParse(message.TraceParent, null, true, out var traceParent);
@@ -133,8 +174,12 @@ public sealed class OutboxDeliveryService(
         var startTimestamp = Stopwatch.GetTimestamp();
         try {
             OutboxDispatchOutcome outcome;
-            await using (var consumerScope = scopeFactory.CreateAsyncScope()) {
-                outcome = await dispatcher.DispatchAsync(consumerScope.ServiceProvider, message, ct)
+            await using (var consumerScope = scopes.CreateAsyncScope()) {
+                // The consumers run in the tenant the event was published in (ADR-0190).
+                using var tenant = message.TenantId is { } tenantId
+                    ? consumerScope.ServiceProvider.GetService<ITenantContext>()?.Scope(tenantId)
+                    : null;
+                outcome = await _dispatcher.DispatchAsync(consumerScope.ServiceProvider, message, ct)
                     .ConfigureAwait(false);
             }
 
@@ -153,7 +198,7 @@ public sealed class OutboxDeliveryService(
                 return;
             }
 
-            if (!await store.MarkProcessedAsync(message.Id, lockId, timeProvider.GetUtcNow(), ct).ConfigureAwait(false))
+            if (!await store.MarkProcessedAsync(message.Id, lockId, _timeProvider.GetUtcNow(), ct).ConfigureAwait(false))
                 LogLeaseLost(message);
 
             EventTelemetry.RecordDelivery(
@@ -171,7 +216,7 @@ public sealed class OutboxDeliveryService(
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             EventTelemetry.RecordDelivery(
                 message.EventType, "failed", Stopwatch.GetElapsedTime(startTimestamp));
-            logger.LogError(
+            _logger.LogError(
                 ex,
                 "Delivery group {GroupId} of outbox message {MessageId} for role {TargetRole} ({EventType}, correlation {CorrelationId}) failed on attempt {Attempt}.",
                 message.Id,
@@ -180,11 +225,11 @@ public sealed class OutboxDeliveryService(
                 message.EventType,
                 message.CorrelationId,
                 message.Attempts + 1);
-            var retryVisibleAfter = timeProvider.GetUtcNow()
-                                    + LeasedWorkBackoff.Exponential(
+            var retryVisibleAfter = _timeProvider.GetUtcNow()
+                                    + RetryDelay(
                                         message.Attempts + 1,
-                                        options.BaseRetryDelay,
-                                        options.MaxRetryDelay);
+                                        _options.BaseRetryDelay,
+                                        _options.MaxRetryDelay);
             if (!await store.MarkFailedAsync(message.Id, lockId, Describe(ex), retryVisibleAfter, ct)
                     .ConfigureAwait(false)) LogLeaseLost(message);
         }
@@ -194,20 +239,35 @@ public sealed class OutboxDeliveryService(
         // Zero rows updated means our lease expired and another worker legitimately reclaimed the message while we
         // were dispatching. Finalizing anyway would wipe the new owner's active lease and cause overlapping
         // redelivery, so we skip and let the current owner finalize it.
-        logger.LogWarning(
+        _logger.LogWarning(
             "Outbox delivery group {GroupId} for message {MessageId} ({EventType}) lease was lost before finalizing; another worker reclaimed it. Skipping finalize.",
             message.Id,
             message.MessageId,
             message.EventType);
     }
 
-    private async Task PurgeAsync(CancellationToken ct) {
-        if (options.RetentionPeriod is not { } retention) return;
+    private async Task PurgeAsync(IServiceScopeFactory scopes, CancellationToken ct) {
+        if (_options.RetentionPeriod is not { } retention) return;
 
-        await using var scope = scopeFactory.CreateAsyncScope();
+        await using var scope = scopes.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IOutboxStore>();
-        var purged = await store.PurgeProcessedAsync(timeProvider.GetUtcNow() - retention, ct).ConfigureAwait(false);
-        if (purged > 0) logger.LogInformation("Outbox retention purge deleted {Count} processed message(s).", purged);
+        var purged = await store.PurgeProcessedAsync(_timeProvider.GetUtcNow() - retention, ct).ConfigureAwait(false);
+        if (purged > 0) _logger.LogInformation("Outbox retention purge deleted {Count} processed message(s).", purged);
+    }
+
+    /// <summary>
+    /// Exponential backoff: <c>baseDelay × 2^(attempt-1)</c>, capped at <paramref name="maxDelay"/>, so a failing group
+    /// is not claimed again until it elapses and never blocks the head of the queue.
+    /// </summary>
+    internal static TimeSpan RetryDelay(int attempt, TimeSpan baseDelay, TimeSpan maxDelay) {
+        if (baseDelay <= TimeSpan.Zero) return TimeSpan.Zero;
+
+        // Shift on ticks with a guarded exponent so a large attempt count can never overflow into a negative delay.
+        var exponent = Math.Clamp(attempt - 1, 0, 30);
+        var scaled = baseDelay.Ticks * (1L << exponent);
+        if (scaled <= 0 || scaled > maxDelay.Ticks) return maxDelay;
+
+        return TimeSpan.FromTicks(scaled);
     }
 
     private static string Describe(Exception ex) {

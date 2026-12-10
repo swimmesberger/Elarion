@@ -20,8 +20,8 @@ public static class ElarionSessionServiceCollectionExtensions {
     public const string OperationName = "elarion.session";
 
     /// <summary>
-    /// Registers the session bootstrap handler and the deployment <paramref name="manifest"/> (typically
-    /// <c>configuration.GetClientCapabilityManifest()</c> from the generated bootstrapper). Idempotent; the handler's
+    /// Registers the session bootstrap handler and the deployment <paramref name="manifest"/>. The composition entry
+    /// calls it with the manifest the generated bootstrapper builds (ADR-0152). Idempotent; the handler's
     /// flag/variant and authorization-options dependencies are all optional, so this works whether or not the host
     /// uses feature flags or authorization.
     /// </summary>
@@ -30,11 +30,6 @@ public static class ElarionSessionServiceCollectionExtensions {
     /// <c>IElarionJsonSerialization</c> (ADR-0023), so the session's wire types serialize AOT-safely on every
     /// transport with no host wiring — the same self-registration every other subsystem's <c>Add…</c> performs.
     /// </remarks>
-    /// <example>
-    /// <code>
-    /// builder.Services.AddElarionSession(builder.Configuration.GetClientCapabilityManifest());
-    /// </code>
-    /// </example>
     public static IServiceCollection AddElarionSession(
         this IServiceCollection services, ClientCapabilityManifest manifest) {
         ArgumentNullException.ThrowIfNull(services);
@@ -93,16 +88,9 @@ public static class ElarionSessionServiceCollectionExtensions {
 
     /// <summary>
     /// Maps the session bootstrap onto the named bus under <see cref="OperationName"/> for the given
-    /// <paramref name="transports"/> (JSON-RPC and MCP by default). Chain it into the host's <c>RegisterHandlers</c>
-    /// delegate so it joins the shared dispatcher — see <c>ADR-0031</c>.
+    /// <paramref name="transports"/> (JSON-RPC and MCP by default). The composition entry maps it onto the dispatcher it
+    /// builds (ADR-0031, ADR-0152).
     /// </summary>
-    /// <example>
-    /// <code>
-    /// builder.Services.AddElarionJsonRpc(
-    ///     serializerOptions,
-    ///     (dispatcher, configuration) => ElarionBootstrapper.RegisterHandlers(dispatcher, configuration).MapElarionSession());
-    /// </code>
-    /// </example>
     public static HandlerDispatcher MapElarionSession(
         this HandlerDispatcher dispatcher,
         HandlerTransports transports = HandlerTransports.All) {

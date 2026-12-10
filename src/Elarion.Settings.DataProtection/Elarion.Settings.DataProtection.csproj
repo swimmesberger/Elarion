@@ -10,9 +10,11 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.DataProtection"/>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions"/>
-    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions"/>
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The worker runs its work in every store (ADR-0164). -->
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
   </ItemGroup>
 
 </Project>

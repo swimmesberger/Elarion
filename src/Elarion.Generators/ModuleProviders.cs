@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Shared incremental providers for module discovery and assembly-trigger gating, so each generator
+/// Shared incremental providers for module discovery and generation gating, so each generator
 /// stops re-scanning the whole compilation on every edit.
 /// </summary>
 internal static class ModuleProviders {
@@ -17,6 +17,11 @@ internal static class ModuleProviders {
     /// every module-name-keyed emission (hint names, per-module extension methods) stays compilable; the
     /// duplicate itself is reported once, as ELMOD006, by the manifest generator that always runs alongside.
     /// </summary>
+    /// <remarks>
+    /// In a module part (<c>[assembly: ModulePart("Name")]</c>, ADR-0140) the result is the one module the assembly
+    /// belongs to, scoped to the whole compilation, so every category generator registers the part's content as the
+    /// module's; an <c>[AppModule]</c> declared beside it is reported (ELMOD015) and ignored.
+    /// </remarks>
     public static IncrementalValueProvider<EquatableArray<ModuleScanner.Module>> CollectModules(
         IncrementalGeneratorInitializationContext context) {
         return context.SyntaxProvider
@@ -27,12 +32,46 @@ internal static class ModuleProviders {
             .Where(static module => module is not null)
             .Select(static (module, _) => module!)
             .Collect()
-            .Select(static (modules, _) => ModuleScanner
-                .DeduplicateByName(
-                    modules.OrderBy(static m => m.Name, StringComparer.Ordinal),
-                    static m => m.Name,
-                    static m => m.MetadataName)
-                .ToEquatableArray());
+            .Combine(ModulePart(context))
+            .Select(static (source, _) => {
+                var (modules, part) = source;
+                if (part is not null)
+                    return new[] { part }.ToEquatableArray();
+
+                return ModuleScanner
+                    .DeduplicateByName(
+                        modules.OrderBy(static m => m.Name, StringComparer.Ordinal),
+                        static m => m.Name,
+                        static m => m.MetadataName)
+                    .ToEquatableArray();
+            });
+    }
+
+    /// <summary>
+    /// The module this assembly is a part of (<c>[assembly: ModulePart("Name")]</c>), as the synthetic module every
+    /// generator registers the part's content under, or <see langword="null"/> when the assembly is no part. A cheap,
+    /// compilation-fresh probe of the assembly attributes, projected to an equatable value.
+    /// </summary>
+    public static IncrementalValueProvider<ModuleScanner.Module?> ModulePart(
+        IncrementalGeneratorInitializationContext context) {
+        return context.CompilationProvider
+            .Select(static (compilation, _) =>
+                ModuleMembership.ReadAssemblyModule(compilation.Assembly) is { IsContracts: false } part
+                    ? part.Name
+                    : null)
+            .Combine(RootNamespace(context))
+            .Select(static (pair, _) =>
+                pair.Left is { } name ? ModuleScanner.CreatePart(name, pair.Right) : null);
+    }
+
+    /// <summary>
+    /// The module this assembly names with <c>[assembly: ModulePart]</c> or <c>[assembly: ModuleContracts]</c>, or
+    /// <see langword="null"/>.
+    /// </summary>
+    public static IncrementalValueProvider<ModuleMembership.AssemblyModule?> AssemblyModule(
+        IncrementalGeneratorInitializationContext context) {
+        return context.CompilationProvider
+            .Select(static (compilation, _) => ModuleMembership.ReadAssemblyModule(compilation.Assembly));
     }
 
     /// <summary>
@@ -49,14 +88,25 @@ internal static class ModuleProviders {
     }
 
     /// <summary>
-    /// Whether the assembly opts into the given generator, projected to a <see cref="bool"/> so
-    /// downstream nodes only re-run when the trigger attribute appears or disappears (not on every edit).
+    /// Whether the assembly is the host, the application assembly that gets the bootstrapper (ADR-0152): generation is on
+    /// and it is an executable that is no test project, unless the <c>ElarionBootstrapper</c> build property says
+    /// otherwise. Projected to a <see cref="bool"/>.
     /// </summary>
-    public static IncrementalValueProvider<bool> HasTrigger(
-        IncrementalGeneratorInitializationContext context,
-        string triggerAttributeMetadataName) {
-        return context.CompilationProvider.Select((compilation, _) =>
-            FrameworkFeatureTriggers.HasAssemblyTrigger(compilation, triggerAttributeMetadataName));
+    public static IncrementalValueProvider<bool> IsHost(IncrementalGeneratorInitializationContext context) {
+        return context.CompilationProvider
+            .Select(static (compilation, _) => compilation.Options.OutputKind)
+            .Combine(context.AnalyzerConfigOptionsProvider)
+            .Select(static (pair, _) => ElarionBuildProperties.IsBootstrapperHost(pair.Right.GlobalOptions, pair.Left));
+    }
+
+    /// <summary>
+    /// Whether Elarion generates in this assembly (ADR-0152): wherever the generator runs, unless the
+    /// <c>ElarionGeneration</c> build property is <c>false</c>. Projected to a <see cref="bool"/>, so downstream nodes
+    /// only re-run when the property changes.
+    /// </summary>
+    public static IncrementalValueProvider<bool> GenerationEnabled(IncrementalGeneratorInitializationContext context) {
+        return context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>
+            ElarionBuildProperties.IsGenerationEnabled(options.GlobalOptions));
     }
 
     private static ModuleScanner.Module? CreateModule(GeneratorAttributeSyntaxContext ctx) {

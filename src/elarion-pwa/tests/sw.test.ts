@@ -139,7 +139,7 @@ function fakeWorker(options: Partial<ShellRouterOptions> = {}) {
 describe('what the worker never touches', () => {
   it('leaves every server endpoint to the network, matched by path segment', async () => {
     const worker = fakeWorker()
-    for (const path of ['/rpc', '/rpc/batch', '/mcp', '/events', '/session', '/webpush/subscribe', '/_elarion/blobs/tus/1', '/auth/login', '/api', '/api/v1/x']) {
+    for (const path of ['/rpc', '/rpc/invoices.create', '/mcp', '/events', '/session', '/webpush/subscribe', '/_elarion/blobs/tus/1', '/auth/login', '/api', '/api/v1/x']) {
       expect(await worker.dispatch(path), path).toBeNull()
       expect(await worker.dispatch(path, { mode: 'navigate' }), `${path} (navigation)`).toBeNull()
     }

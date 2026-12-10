@@ -1,8 +1,15 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.Logging;
 
 namespace Billing.Application.Decorators;
 
+/// <summary>
+/// Logs every operation of this assembly. It lives outside every module's namespace, so it wraps the handlers of all
+/// of them; the <see cref="PipelineSlot.Outer"/> slot puts it inside tracing and outside authorization, so a refused
+/// call is logged too.
+/// </summary>
+[HandlerDecorator(PipelineSlot.Outer)]
 public sealed class LoggingDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     ILogger<LoggingDecorator<TRequest, TResponse>> logger
@@ -13,13 +20,11 @@ public sealed class LoggingDecorator<TRequest, TResponse>(
     }
 }
 
-// The transaction/unit-of-work decorator is framework-owned
-// (Elarion.Pipeline.TransactionDecorator, over IUnitOfWork) so features like idempotency compose
-// on the same boundary. The sample references it directly in its [DecoratorList] and registers the EF unit of
-// work with AddElarionUnitOfWork<BillingDbContext>().
+// The transaction is a stage of the pipeline (ADR-0146), not a decorator the application lists: every command gets
+// one when the host registers a unit of work, here the SQL session of AddElarionPostgreSql, which BillingDbContext
+// joins through AddElarionDbContext. A command that needs none says [NoTransaction].
 //
-// Validation is framework-owned too (ADR-0027): wire-shape rules are DataAnnotations on the request DTOs, and
-// the handler generator auto-attaches Elarion.Pipeline.ValidationDecorator (over the
-// IRequestValidator seam) for any handler whose request carries them — it must never appear in a
-// [DecoratorList]. The host enables enforcement with AddElarionValidation(); business rules (cross-field,
+// Validation is a stage too (ADR-0027): wire-shape rules are DataAnnotations on the request DTOs, and the generator
+// attaches Elarion.Pipeline.ValidationDecorator (over the IRequestValidator seam) for any handler whose request
+// carries them. The host enables enforcement with AddElarionValidation(); business rules (cross-field,
 // async/database-backed) live in the handlers themselves.

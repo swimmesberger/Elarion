@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>ASP.NET Core integration for Elarion — JSON-RPC endpoint mapping, identity, batch dispatch, and HTTP transport support.</Description>
+    <Description>ASP.NET Core integration for Elarion — the operation wire (one URL per operation), identity, and the HTTP transport.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -14,7 +14,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
-    <ProjectReference Include="..\Elarion.JsonRpc\Elarion.JsonRpc.csproj"/>
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
   </ItemGroup>
 

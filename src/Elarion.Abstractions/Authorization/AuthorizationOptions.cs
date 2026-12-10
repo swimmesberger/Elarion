@@ -1,9 +1,24 @@
 namespace Elarion.Abstractions.Authorization;
 
 /// <summary>
-/// Options for the authorization building blocks. Registered as a plain singleton — the abstractions
-/// package deliberately has no <c>Microsoft.Extensions.Options</c> dependency.
+/// Options for the authorization building blocks, and the host's permission grants. Registered as a plain singleton —
+/// the abstractions package deliberately has no <c>Microsoft.Extensions.Options</c> dependency.
 /// </summary>
+/// <remarks>
+/// Every operation requires the permission named like it unless it declares otherwise (ADR-0141), so a host says who
+/// holds permissions: <see cref="GrantAll"/> for a role that may do everything, <see cref="Grant"/> with a group of the
+/// generated catalog, <see cref="GrantAllToAuthenticated"/> or <see cref="GrantToAuthenticated"/> for every signed-in
+/// caller, or <see cref="GrantFromClaims"/> when the identity provider issues permission claims. A permission nobody is
+/// granted refuses the call.
+/// </remarks>
+/// <example>
+/// <code>
+/// builder.Services.AddElarionAuthorization(grants => grants
+///     .GrantAll("admin")
+///     .Grant("viewer", ElarionPermissions.Queries)
+///     .Grant("clerk", ElarionPermissions.Invoices.Commands));
+/// </code>
+/// </example>
 public sealed class AuthorizationOptions {
     /// <summary>
     /// The default of <see cref="PermissionClaimType"/> (<c>"permission"</c>) — the claim type the declarative pieces
@@ -32,4 +47,117 @@ public sealed class AuthorizationOptions {
     /// identical to the handler's own answer for a missing resource, or the two become distinguishable.
     /// </summary>
     public string ResourceNotFoundMessage { get; set; } = "The requested resource was not found.";
+
+    private readonly Dictionary<string, HashSet<string>> _roleGrants = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _rolesHoldingEverything = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _authenticatedGrants = new(StringComparer.Ordinal);
+
+    /// <summary>Whether every authenticated caller holds every permission (<see cref="GrantAllToAuthenticated"/>).</summary>
+    public bool AuthenticatedHoldsEverything { get; private set; }
+
+    /// <summary>
+    /// Whether the host stated that its identity provider issues the permissions as claims (<see cref="GrantFromClaims"/>).
+    /// Permission claims are honoured either way; the statement counts as a grant for the start check.
+    /// </summary>
+    public bool GrantsFromClaims { get; private set; }
+
+    /// <summary>
+    /// Whether the host grants any permission at all: to a role, to every authenticated caller, or through claims. A host
+    /// without a grant logs a warning at start, because every operation that requires its permission refuses every
+    /// caller (ADR-0141).
+    /// </summary>
+    public bool HasGrants =>
+        _roleGrants.Count > 0 || _rolesHoldingEverything.Count > 0 || _authenticatedGrants.Count > 0
+        || AuthenticatedHoldsEverything || GrantsFromClaims;
+
+    /// <summary>
+    /// Grants every permission to the callers in <paramref name="role"/>, including permissions no catalog lists: the
+    /// one line an application template carries for its administrators.
+    /// </summary>
+    /// <param name="role">The role, compared ordinally with the caller's roles (<c>ICurrentUser.IsInRole</c>).</param>
+    /// <returns>These options, for chaining.</returns>
+    public AuthorizationOptions GrantAll(string role) {
+        ArgumentException.ThrowIfNullOrEmpty(role);
+        _rolesHoldingEverything.Add(role);
+        return this;
+    }
+
+    /// <summary>
+    /// Grants <paramref name="permissions"/> to the callers in <paramref name="role"/>. Pass a group of the generated
+    /// catalog to keep the grant one line: <c>ElarionPermissions.Queries</c> ("may read everything"),
+    /// <c>ElarionPermissions.Invoices.Commands</c> ("may write invoices"), <c>ElarionPermissions.ByResource["invoices"]</c>.
+    /// </summary>
+    /// <param name="role">The role, compared ordinally with the caller's roles.</param>
+    /// <param name="permissions">The permissions; repeated calls for one role add up.</param>
+    /// <returns>These options, for chaining.</returns>
+    public AuthorizationOptions Grant(string role, params IEnumerable<string> permissions) {
+        ArgumentException.ThrowIfNullOrEmpty(role);
+        ArgumentNullException.ThrowIfNull(permissions);
+        if (!_roleGrants.TryGetValue(role, out var granted))
+            _roleGrants[role] = granted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var permission in permissions)
+            if (!string.IsNullOrEmpty(permission))
+                granted.Add(permission);
+        return this;
+    }
+
+    /// <summary>
+    /// Grants every permission to every authenticated caller: the posture of an application that distinguishes signed-in
+    /// callers from anonymous ones and nothing more. An anonymous caller still holds nothing.
+    /// </summary>
+    /// <returns>These options, for chaining.</returns>
+    public AuthorizationOptions GrantAllToAuthenticated() {
+        AuthenticatedHoldsEverything = true;
+        return this;
+    }
+
+    /// <summary>Grants <paramref name="permissions"/> to every authenticated caller.</summary>
+    /// <param name="permissions">The permissions; repeated calls add up.</param>
+    /// <returns>These options, for chaining.</returns>
+    public AuthorizationOptions GrantToAuthenticated(params IEnumerable<string> permissions) {
+        ArgumentNullException.ThrowIfNull(permissions);
+        foreach (var permission in permissions)
+            if (!string.IsNullOrEmpty(permission))
+                _authenticatedGrants.Add(permission);
+        return this;
+    }
+
+    /// <summary>
+    /// States that the identity provider issues the permissions as claims of <paramref name="claimType"/>, and sets
+    /// <see cref="PermissionClaimType"/> to it. A caller holds a permission its claims name, as without this call; the
+    /// statement is the host's grant, so the start check does not warn.
+    /// </summary>
+    /// <param name="claimType">The claim type that carries permissions. Defaults to <c>"permission"</c>.</param>
+    /// <returns>These options, for chaining.</returns>
+    public AuthorizationOptions GrantFromClaims(string claimType = DefaultPermissionClaimType) {
+        ArgumentException.ThrowIfNullOrEmpty(claimType);
+        PermissionClaimType = claimType;
+        GrantsFromClaims = true;
+        return this;
+    }
+
+    /// <summary>
+    /// Whether the configured grants give <paramref name="permission"/> to an <b>authenticated</b> caller.
+    /// Claims are not consulted here; the permission checker combines both, and answers <see langword="false"/> for an
+    /// anonymous caller before asking.
+    /// </summary>
+    /// <param name="permission">The permission, for example <c>"invoices.create"</c>.</param>
+    /// <param name="isInRole">Whether the caller is in a role, as <c>ICurrentUser.IsInRole</c> answers it.</param>
+    /// <returns><see langword="true"/> when a grant covers the permission.</returns>
+    public bool IsGranted(string permission, Func<string, bool> isInRole) {
+        ArgumentNullException.ThrowIfNull(permission);
+        ArgumentNullException.ThrowIfNull(isInRole);
+        if (AuthenticatedHoldsEverything || _authenticatedGrants.Contains(permission))
+            return true;
+
+        foreach (var role in _rolesHoldingEverything)
+            if (isInRole(role))
+                return true;
+
+        foreach (var (role, granted) in _roleGrants)
+            if (granted.Contains(permission) && isInRole(role))
+                return true;
+
+        return false;
+    }
 }

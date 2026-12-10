@@ -1,13 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>SQLite provider for the Elarion EF-free tier (ADR-0058/ADR-0060), for single-node / edge NativeAOT hosts: the single AddElarionSqlite(connectionString) picks SQLite for every subsystem — it registers a DbDataSource over SqliteConnection (there is none in Microsoft.Data.Sqlite), the IElarionSqlDataSourceProvider the ISqlSession opens from, and the IMigrationDatabaseFactory the neutral AddElarionMigrations resolves. Contains the SQLite migration engine (in-process per-file lock, history table). Mirrors Elarion.Sql.PostgreSql; the neutral Elarion.Sql and Elarion.Migrations stay driver-free.</Description>
+    <Description>SQLite provider for the Elarion SQL session (ADR-0058/ADR-0060/ADR-0142), for single-node and edge hosts, with or without EF Core: the single AddElarionSqlite(connectionString) picks SQLite for every subsystem — it registers a DbDataSource over SqliteConnection (there is none in Microsoft.Data.Sqlite), the ISqlDatabase with the scoped ISqlSession that is the unit of work, the IMigrationDatabaseFactory the neutral AddElarionMigrations resolves, and the classifier that answers a busy database as concurrency.locked. Contains the SQLite migration engine (in-process per-file lock, history table). Mirrors Elarion.Sql.PostgreSql; the neutral Elarion.Sql and Elarion.Migrations stay driver-free.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
     <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <!-- A store per tenant (ADR-0160): this provider's half of it, AddElarion…TenantStores. -->
+    <ProjectReference Include="..\Elarion.Sql.Tenancy\Elarion.Sql.Tenancy.csproj"/>
   </ItemGroup>
 
   <ItemGroup>
@@ -16,8 +18,6 @@
          known-vulnerable e_sqlite3 (NU1903). The 3.x bundle also supplies the native library the driver
          needs, so referencing it explicitly is the recommended pattern. -->
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3"/>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions"/>
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions"/>
   </ItemGroup>
 
   <ItemGroup>

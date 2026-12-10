@@ -15,19 +15,16 @@ dotnet restore Elarion.slnx
 dotnet build Elarion.slnx --configuration Release
 ```
 
-You need the **.NET 11 SDK** (see [`global.json`](global.json) for the exact version) plus the **.NET 10 runtime**
-(the packages target `net10.0` and `net11.0`, and the test suite runs on both) and, for the npm packages,
-**Node.js 20.11+** (the `engines` floor in their `package.json`). Run one framework's tests with
-`-f net10.0`/`-f net11.0`. CI builds both frameworks but runs the tests on `net11.0` only, so run the `net10.0`
-tests locally when a change is framework-specific.
+You need the **.NET 11 SDK** (see [`global.json`](global.json) for the exact version) and, for the npm packages,
+**Node.js 20.11+** (the `engines` floor in their `package.json`). The packages target `net11.0` only
+([ADR-0136](docs/decisions/0136-runtime-packages-target-the-current-dotnet-release-only.md)), so no other runtime
+is needed and the build CI packs is the build its tests ran.
 
-Three failures come from the machine rather than the change:
+Two failures come from the machine rather than the change:
 
 - *A compatible .NET SDK was not found* — another `dotnet` install is first on `PATH`. List the installs with
   `which -a dotnet` (each has its own `--list-sdks`), then point `DOTNET_ROOT` and `PATH` at the one that has the
   SDK `global.json` pins.
-- A test run that ends with a `net10.0` *handshake failure* (exit code 150) after the `net11.0` run passed — the
-  install in use has no .NET 10 runtime. Pass `-f net11.0`, or install the runtime to run both.
 - A website build that fails with *Can't resolve '@vercel/turbopack-next/internal/font/google/font'* — an earlier
   build ran without network access (a sandbox, a dropped connection), could not download the Google fonts, and
   left that failure in the build cache. Delete `website/.next` and build again with network access.
@@ -42,8 +39,8 @@ dotnet build Elarion.slnx --configuration Release
 dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release
 dotnet pack Elarion.slnx --configuration Release --no-build
 
-# npm packages — run in both src/elarion-jsonrpc-client-generator and src/elarion-contributions
-cd src/elarion-jsonrpc-client-generator
+# npm packages — run in both src/elarion-client-generator and src/elarion-contributions
+cd src/elarion-client-generator
 npm ci
 npm run build
 npm test
@@ -85,9 +82,9 @@ database conventions, UI frameworks, and deployment quirks belong in consuming r
 - `Elarion.Abstractions` must not depend on runtime integration packages.
 - `Elarion` may depend on abstractions but should avoid ASP.NET Core, EF Core, and transport
   concerns.
-- `Elarion.JsonRpc` owns JSON-RPC runtime contracts, dispatch, telemetry, and schema export without
-  ASP.NET Core dependencies.
-- `Elarion.AspNetCore` owns HTTP/JSON-RPC integration and ASP.NET Core-specific behavior.
+- `Elarion.Schema` owns the schema export (`rpc-schema.json`), and `Elarion.JsonRpc` the JSON-RPC format MCP speaks
+  (`JsonRpcDispatcher`, its telemetry), both without ASP.NET Core dependencies.
+- `Elarion.AspNetCore` owns the operation wire, the HTTP transport, and ASP.NET Core-specific behavior.
 - EF Core packages own only EF-specific marker APIs and source generation.
 - Source generators emit deterministic, inspectable code and fail with diagnostics for unsupported
   patterns. Do not add runtime reflection scanning where compile-time generation is feasible.
@@ -104,12 +101,12 @@ See [`docs/reference/packages.mdx`](docs/reference/packages.mdx) for the full pa
 
 ## TypeScript client generator
 
-The npm package lives in [`src/elarion-jsonrpc-client-generator`](src/elarion-jsonrpc-client-generator).
+The npm package lives in [`src/elarion-client-generator`](src/elarion-client-generator).
 
 - Keep generated output deterministic.
 - Keep the direct API ergonomic (`rpc.clients.get(params, options)`) and the generic transport
   primitive available for advanced adapters.
-- Preserve tuple-aware batch typing through generated `$request` helpers and `$batch`.
+- Keep one HTTP request per call at the operation's own URL; the client has no batch.
 - Use generated Zod schemas for runtime validation by default, with opt-outs/transform hooks.
 - Generated code must type-check under modern browser projects and NodeNext projects.
 - Do **not** import React, TanStack, Vite, or any downstream framework from generated runtime code.
@@ -121,9 +118,9 @@ Before adding new public API:
 - Keep application-specific generators, handlers, modules, and infrastructure out of the Elarion
   packages.
 - Add or update Roslyn generator tests for source-generation behavior.
-- Add or update schema generation tests when changing the JSON-RPC exporter, build targets, or
+- Add or update schema generation tests when changing the schema exporter, build targets, or
   host-launching code.
-- Extend the generated JSON-RPC client deliberately when repeated frontend adapter patterns emerge.
+- Extend the generated client deliberately when repeated frontend adapter patterns emerge.
 - Update the relevant page under [`docs/`](docs/) — documentation is part of the change, not a
   follow-up.
 
@@ -175,7 +172,7 @@ Requires the `NUGET_USER` repository variable (or secret) — the NuGet.org prof
 
 ### npm trusted publishing
 
-The npm trusted publisher for each npm package (`@swimmesberger/elarion-jsonrpc-client-generator`,
+The npm trusted publisher for each npm package (`@swimmesberger/elarion-client-generator`,
 `@swimmesberger/elarion-contributions`, `@swimmesberger/elarion-webpush`, `@swimmesberger/elarion-pwa`):
 
 | Field | Value |

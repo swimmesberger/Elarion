@@ -30,7 +30,7 @@ public static class ElarionTenantScopingModelBuilderExtensions {
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Call this <b>last</b> in <c>OnModelCreating</c> (the generated <c>ConfigureEntities</c> already does), so
+    /// Call this <b>last</b> in <c>OnModelCreating</c> (the generated <c>ConfigureElarion</c> already does), so
     /// it also covers entities other configuration seams added and children discovered through navigations.
     /// Owned types and derived types in a hierarchy are skipped: Entity Framework Core defines a filter on the
     /// root entity type, and it applies to the whole hierarchy from there.

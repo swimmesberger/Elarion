@@ -1,11 +1,12 @@
 ---
 title: OpenAPI
-description: Bring the [HttpEndpoint] REST transport to schema/contract parity with JSON-RPC — an OpenAPI document, module tags, clean operation ids, ProblemDetails, and the Idempotency-Key contract, from Microsoft.AspNetCore.OpenApi.
+description: An OpenAPI document for the operation wire and the [HttpEndpoint] routes — module tags, operation ids, ProblemDetails, and the Idempotency-Key contract, from Microsoft.AspNetCore.OpenApi.
 ---
 
-The [JSON-RPC transport](/docs/capabilities/transports/json-rpc) ships a build-time schema and a typed
-TypeScript client. `Elarion.AspNetCore.OpenApi` gives the [HTTP transport](/docs/capabilities/transports/http-endpoints)
-the same story with the tools the REST world already expects: a standard **OpenAPI document** you can feed to
+The [operation wire](/docs/capabilities/transports/operations) ships a build-time schema and a typed
+TypeScript client. `Elarion.AspNetCore.OpenApi` describes the operations and the
+[HTTP endpoints](/docs/capabilities/transports/http-endpoints) with the tools the wider HTTP world already expects: a
+standard **OpenAPI document** you can feed to
 Swagger UI, Scalar, Kiota, or `openapi-typescript`. It is a thin, opt-in sibling of `Elarion.AspNetCore` over
 [`Microsoft.AspNetCore.OpenApi`](https://learn.microsoft.com/aspnet/core/fundamentals/openapi/aspnetcore-openapi) —
 Elarion adds only the wiring Microsoft can't ([ADR-0026](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0026-openapi-http-transport.md)).
@@ -19,53 +20,88 @@ Elarion adds only the wiring Microsoft can't ([ADR-0026](https://github.com/swim
 ```
 
 ```csharp
-builder.Services.AddElarion(builder.Configuration);   // contributes the module JSON contexts
-builder.Services.AddElarionOpenApi();                 // wires OpenAPI over the canonical JSON
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseOpenApi());   // optional: names the document (default "v1") and adds your own configuration
 
 var app = builder.Build();
 
-app.MapElarionEndpoints(app.Configuration);           // the generated [HttpEndpoint] routes
-app.MapOpenApi();                                     // GET /openapi/v1.json
+app.UseAuthentication();
+app.UseElarion();
+app.UseAuthorization();
+app.MapElarion();     // the operations, the generated [HttpEndpoint] routes, and GET /openapi/v1.json
 ```
 
-That is the whole runtime setup. `AddElarionOpenApi()` registers `AddOpenApi()` plus the Elarion transformers;
-`MapOpenApi()` (from `Microsoft.AspNetCore.OpenApi`) serves the document.
+That is the whole runtime setup. Referencing the package is enough: `builder.AddElarion(…)` calls
+`AddElarionOpenApi()`, which registers `AddOpenApi()` plus the Elarion transformers, and `app.MapElarion()` serves the
+document through `MapOpenApi()` (from `Microsoft.AspNetCore.OpenApi`), anonymous even when the group requires
+authorization. `UseOpenApi(configure, documentName)` changes the document's name (served at
+`/openapi/{documentName}.json`) and adds configuration after Elarion's transformers.
 
 <Callout type="warn">
-Expose `MapOpenApi()` and any UI (Swagger UI, Scalar) in development only — the document describes your whole
-API surface. Gate it with `if (app.Environment.IsDevelopment())` in production hosts.
+The document is served in every environment once the package is referenced, and it describes your whole API
+surface. A host that must not publish it in production leaves the package out of that build. Add any UI (Swagger UI,
+Scalar) in development only.
 </Callout>
+
+## The operations in the document
+
+Each operation of the [operation wire](/docs/capabilities/transports/operations) is its own path item,
+`/rpc/invoices.create` under the prefix the host mapped
+([ADR-0161](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0161-the-operation-wire.md)):
+
+- the `operationId` is the operation name, dot included (`invoices.create`);
+- the tag is the operation's module;
+- the request body is the request DTO as `application/json`;
+- the answers are `200` with the response DTO, or `204` for an operation without a value, beside the ProblemDetails
+  responses of the error kinds;
+- an `[Idempotent]` operation gets the [idempotency contract](#idempotency-parity).
+
+The document is OpenAPI 3.2 by default. A query is described under `query` (RFC 10008), with the `operationId`, and
+under `post` without one, since an id is unique in a document. A host that sets an earlier version gets the query
+under `post` alone, with its id; its route still answers `QUERY`:
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseOpenApi(o => o.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1));
+```
+
+A host wired by hand passes the same configuration to `AddElarionOpenApi(o => …)`.
+
+A third party gets a client for the operations from any OpenAPI generator, with no `[HttpEndpoint]` written for it.
 
 ## What Elarion adds
 
 Because the generator already annotates every `[HttpEndpoint]` with `.Produces<T>(...)`, the ProblemDetails
 `.ProducesProblem(...)` set, and a name and description, most of the document is correct out of the box. On top
-of that `AddElarionOpenApi()` contributes the parts that make it *Elarion's* contract:
+of that the package contributes the parts that make it *Elarion's* contract:
 
 - **Canonical JSON, reflection-free.** OpenAPI schema generation (and minimal-API request-body binding) read
-  ASP.NET's `Microsoft.AspNetCore.Http.Json` options. `AddElarionOpenApi()` calls
+  ASP.NET's `Microsoft.AspNetCore.Http.Json` options. The composition calls
   [`AddElarionHttpJson()`](/docs/capabilities/transports/http-endpoints#json-serialization-with-reflection-off),
   which mirrors the canonical [`IElarionJsonSerialization`](/docs/capabilities/serialization) configuration onto
   them — the naming knobs and the **source-generated** `TypeInfoResolverChain` — so body schemas resolve through
   the same contexts every other transport uses, with `JsonSerializerIsReflectionEnabledByDefault=false`. A DTO
   missing from every source-gen context throws (surfacing a missing `[JsonSerializable]`) instead of silently
-  reflecting, and the emitted schema matches the JSON-RPC/MCP wire shape for the same type.
+  reflecting, and the emitted schema matches the operation wire's and MCP's shape for the same type.
 - **Validation constraints, for free.** The DataAnnotations attributes on your request DTOs (see
   [Validation](/docs/concepts/validation)) appear in the document natively — Microsoft's schema generation maps
   `[Range]`, `[MinLength]`/`[MaxLength]`/`[Length]`/`[StringLength]`, `[RegularExpression]`, `[Url]`, and
   `[Base64String]` onto the JSON Schema keywords, verified to work reflection-off. Elarion adds small schema
-  transformers for `[EmailAddress]` → `format: "email"` and `[AllowedValues]` → `enum` parity, so the OpenAPI document and the JSON-RPC schema
+  transformers for `[EmailAddress]` → `format: "email"` and `[AllowedValues]` → `enum` parity, so the OpenAPI document and `rpc-schema.json`
   never diverge on the same DTO.
 - **Module tags.** Each operation is tagged with its owning `[AppModule]`, so tools group your API by module —
-  the REST analog of JSON-RPC's module grouping.
-- **Clean operation ids.** The handler's fully-qualified type name (`Billing.Invoicing.GetInvoice`) is
+  as the operation names and `rpc-schema.json` do.
+- **Clean operation ids.** An operation of the wire keeps its operation name as its `operationId`. For an
+  `[HttpEndpoint]`, the handler's fully-qualified type name (`Billing.Invoicing.GetInvoice`) is
   normalized to a readable `operationId` (`GetInvoice`), so generated clients get sensible method names.
   Colliding names keep their original id, so ids stay unique.
 - **The error contract's `code` and `data`.** The ProblemDetails schemas declare the stable `code` every Elarion
   failure carries and its optional `data` payload, so generated clients can [branch on the code](#typed-errors).
 - **Uploaded files.** An [`UploadedFile`](/docs/capabilities/blob-uploads#passing-an-upload-to-a-handler) member is
-  documented as what it is on the wire, a string (the staged upload's id) marked `x-elarion-upload: true` like in the
-  JSON-RPC schema, instead of an opaque schema; a list of them gets its `items`. A member's declared
+  documented as what it is on the wire, a string (the staged upload's id) marked `x-elarion-upload: true` like in
+  `rpc-schema.json`, instead of an opaque schema; a list of them gets its `items`. A member's declared
   [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) are written as
   `x-elarion-max-bytes`, `x-elarion-content-types` and `x-elarion-file-extensions` (on the items of a list), so such a
   member has its own inline
@@ -75,12 +111,12 @@ of that `AddElarionOpenApi()` contributes the parts that make it *Elarion's* con
 ## Idempotency parity
 
 A handler marked [`[Idempotent]`](/docs/concepts/idempotency) is safe to retry: the same `Idempotency-Key`
-returns the original outcome instead of running again. Over HTTP the server already honors the
-`Idempotency-Key` header (`app.UseElarionIdempotencyKey()` feeds it to the pipeline). The OpenAPI package makes
-that contract **discoverable**: for every idempotent operation it adds
+returns the original outcome instead of running again. The server already honors the `Idempotency-Key` header: the
+operation wire reads it itself, and for an `[HttpEndpoint]` `app.UseElarionIdempotencyKey()` feeds it to the pipeline.
+The OpenAPI package makes that contract **discoverable**: for every idempotent operation it adds
 
 - an optional `Idempotency-Key` **header parameter**, and
-- an `x-elarion-idempotent: true` **vendor extension** — the OpenAPI analog of the JSON-RPC schema's
+- an `x-elarion-idempotent: true` **vendor extension** — the OpenAPI analog of `rpc-schema.json`'s
   `idempotent` flag, which lets a generated client auto-attach the key (see [below](#automatic-idempotency-keys)).
 
 Non-idempotent operations carry neither, so the document tells a client exactly which calls are safe to retry.
@@ -92,8 +128,8 @@ Elarion does not ship its own for OpenAPI:
 
 ```xml
 <ItemGroup>
-  <!-- Version tracks your target framework (10.0.x for net10.0, 11.0.x for net11.0) -->
-  <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" Version="10.0.*" />
+  <!-- Version tracks your target framework -->
+  <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" Version="11.0.*" />
 </ItemGroup>
 
 <PropertyGroup>
@@ -102,22 +138,23 @@ Elarion does not ship its own for OpenAPI:
 </PropertyGroup>
 ```
 
-`dotnet build` then emits `{ProjectName}.json` next to the project. Like Elarion's JSON-RPC schema tool, this
-boots the host with an inert server to read runtime metadata.
+`dotnet build` then emits `{ProjectName}.json` next to the project. Like Elarion's
+[schema tool](/docs/capabilities/transports/schema-generation), this boots the host with an inert server to read
+runtime metadata.
 
 <Callout type="warn">
 The build-time launch runs your program up to `app.Run()`. If the host does side-effecting startup work —
-e.g. `db.Database.MigrateAsync()` — guard it (skip when there's no server request pipeline) or export at
-runtime from a running instance via `MapOpenApi()` instead.
+e.g. `db.Database.MigrateAsync()` — move it into a hosted service, guard it, or export at runtime from a running
+instance via `MapOpenApi()` instead.
 </Callout>
 
 The two build-time exporters are intentionally parallel — both launch the host and dump a contract file. They
 differ only in surface:
 
-| Concern | JSON-RPC (`Elarion.AspNetCore.SchemaGeneration`) | OpenAPI (`Microsoft.Extensions.ApiDescription.Server`) |
+| Concern | `rpc-schema.json` (`Elarion.AspNetCore.SchemaGeneration`) | OpenAPI (`Microsoft.Extensions.ApiDescription.Server`) |
 | --- | --- | --- |
-| Enable | `ElarionJsonRpcGenerateSchema=true` | `OpenApiGenerateDocuments=true` |
-| Output directory | `ElarionJsonRpcSchemaOutputDirectory` (default `obj/`) | `OpenApiDocumentsDirectory` (default project dir) |
+| Enable | `ElarionGenerateSchema=true` | `OpenApiGenerateDocuments=true` |
+| Output directory | `ElarionSchemaOutputDirectory` (default `obj/`) | `OpenApiDocumentsDirectory` (default project dir) |
 | File name | `rpc-schema.json` | `{ProjectName}.json` |
 | Mechanism | inert host launch + document cache | inert host launch + document cache |
 
@@ -129,15 +166,15 @@ generator — pick the off-the-shelf tool that fits your stack.
 <Callout type="info">
 **Recommended: [`@hey-api/openapi-ts`](https://heyapi.dev).** It generates a **discoverable SDK grouped by
 module** — you type `sdk.` and IntelliSense walks you to `sdk.clients.getClient(...)`, the same ergonomics as the
-JSON-RPC client. Elarion emits the module as an OpenAPI **tag** and a clean **operationId**, so the grouping lands
+generated operation client. Elarion emits the module as an OpenAPI **tag** and a clean **operationId**, so the grouping lands
 on module → operation with no extra work. It is built on `fetch` (so it runs in the browser and Node, and works
 with OpenTelemetry), takes request interceptors for cross-cutting headers, and has an optional **Zod** plugin —
-mirroring the JSON-RPC client's typed + validated feel.
+mirroring the generated operation client's typed + validated feel.
 </Callout>
 
 | Tool | Emits | Reach for it when |
 | --- | --- | --- |
-| **[`@hey-api/openapi-ts`](https://heyapi.dev)** (recommended) | A discoverable SDK grouped by module (`sdk.clients.getClient(...)`), `fetch`-based, optional Zod | You want the JSON-RPC client's `.`-drill-down over REST, in the browser or Node |
+| **[`@hey-api/openapi-ts`](https://heyapi.dev)** (recommended) | A discoverable SDK grouped by module (`sdk.clients.getClient(...)`), `fetch`-based, optional Zod | You want the operation client's `.`-drill-down over REST, in the browser or Node |
 | [`openapi-typescript`](https://openapi-ts.dev) + [`openapi-fetch`](https://openapi-ts.dev/openapi-fetch/) | Types only + a ~6&nbsp;kB typed `fetch` wrapper (`api.GET("/clients/{id}", …)`) | You want the tiniest runtime and no generated method code — the operation is the path string |
 | [Kiota](https://learn.microsoft.com/openapi/kiota/) | A full SDK in C#, TypeScript, Python, Go, Java, … with a single fluent root (`client.clients.byClientId(id).get()`) | You need a non-TypeScript client, or a first-party Microsoft-supported generator |
 
@@ -162,7 +199,7 @@ npm install @hey-api/client-fetch
 </Step>
 <Step>
 **Configure and generate.** Group operations by their tag so the SDK nests by module. Re-run `gen:http` whenever
-the API changes (wire it into CI next to the JSON-RPC `gen:rpc` step):
+the API changes (wire it into CI next to the operation client's `gen:rpc` step):
 
 ```ts
 // openapi-ts.config.ts
@@ -173,7 +210,7 @@ export default defineConfig({
   output: "./src/generated",
   plugins: [
     "@hey-api/client-fetch",
-    "zod", // optional runtime validation, like the JSON-RPC client's Zod schemas
+    "zod", // optional runtime validation, like the operation client's Zod schemas
     {
       name: "@hey-api/sdk",
       // Nest by the module tag Elarion emits → sdk.<module>.<operation>.
@@ -227,7 +264,7 @@ const created = await sdk.clients.createClient({ body: { name: "Acme", email: "b
 The client is built on `fetch`, so the same generated SDK runs in the **browser** and in **Node** (18+, on the
 global `fetch`; pass a custom `fetch` via `client.setConfig({ fetch })` for other runtimes). Because the SDK is
 generated from the same document your server produces, a renamed field or a changed route is a compile error in
-the client — the end-to-end typing the JSON-RPC client gives you, over REST.
+the client — the end-to-end typing the operation client gives you, over REST.
 
 <Callout type="info">
 Prefer the tiniest possible runtime and don't mind addressing operations by path string? `openapi-typescript`
@@ -239,11 +276,11 @@ Prefer the tiniest possible runtime and don't mind addressing operations by path
 
 Every Elarion failure over HTTP is an RFC 7807 ProblemDetails that carries the error contract's stable `code`
 ([ADR-0080](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0080-errors-are-a-declared-contract-with-a-stable-code.md))
-— the same string a JSON-RPC client branches on (`not_found`, `validation`, `seat.taken`, …) — plus a `data` member
+— the same string the operation client branches on (`not_found`, `validation`, `seat.taken`, …) — plus a `data` member
 when the error carries a typed payload. Validation failures, binding-tier ones included, use `code: "validation"`
 and keep their field messages in the standard `errors` map. An unexpected exception answers `500` with
 `code: "internal"` and a support `reference` ([Unexpected errors](/docs/concepts/results-and-errors#unexpected-errors)).
-`AddElarionOpenApi()` declares `code`, `data` and `reference` on the document's ProblemDetails schemas, so the
+The package declares `code`, `data` and `reference` on the document's ProblemDetails schemas, so the
 generated `error` type has them and a client branches on the code directly instead of parsing `detail`:
 
 ```ts
@@ -264,12 +301,12 @@ render(data); // typed (and, with the Zod plugin, validated) response DTO
 Both members are optional in the schema, because the ProblemDetails component is shared with every route in the
 document, including hand-written ones whose problems an Elarion translator did not produce. The per-operation set
 of declared codes and their payload types is part of `rpc-schema.json` only, so over REST `code` is a `string` and
-`data` is untyped: validate a payload with your own schema at the branch that reads it, or expose the handler over
-JSON-RPC as well to get the [typed error union](/docs/capabilities/transports/typescript-client#error-handling).
+`data` is untyped: validate a payload with your own schema at the branch that reads it, or call the operation through
+the generated operation client to get the [typed error union](/docs/capabilities/transports/typescript-client#error-handling).
 
 ### Automatic idempotency keys
 
-The JSON-RPC client auto-attaches an idempotency key for `[Idempotent]` methods. Reproduce that over HTTP with a
+The generated operation client auto-attaches an idempotency key for `[Idempotent]` methods. Reproduce that with a
 request **interceptor** that keys off the `x-elarion-idempotent` extension. First emit the idempotent operations
 from the document (a ~15-line build step — read each operation, keep the `{method, path-template}` of those whose
 `x-elarion-idempotent` is `true`, turning each template into a `RegExp`), then register the interceptor once:
@@ -295,9 +332,9 @@ client.interceptors.request.use((request) => {
 });
 ```
 
-That gives an idempotent HTTP call the same exactly-once-on-retry behavior as the JSON-RPC client — a key attached
-by default, or pass your own via a per-call header to reuse it across your retries — with the `Idempotency-Key`
-header that is idiomatic for HTTP rather than JSON-RPC's `params._meta`.
+That gives an idempotent call the same exactly-once-on-retry behavior as the generated operation client — a key
+attached by default, or pass your own via a per-call header to reuse it across your retries — with the same
+`Idempotency-Key` header.
 
 ## Trace client requests with OpenTelemetry
 
@@ -350,14 +387,14 @@ client.interceptors.request.use((request) => {
 });
 ```
 
-The **JSON-RPC client** carries a dedicated `RpcInstrumentation` hook instead of relying on `fetch`
+The **generated operation client** carries a dedicated `RpcInstrumentation` hook instead of relying on `fetch`
 instrumentation — see
 [TypeScript client › Tracing with OpenTelemetry](/docs/capabilities/transports/typescript-client#tracing-with-opentelemetry).
 
-## HTTP or JSON-RPC?
+## HTTP endpoints or operations?
 
-Both remain first-class — the choice is [per-handler](/docs/capabilities/transports/http-endpoints#http-or-json-rpc),
-and a handler can expose both. Reach for OpenAPI when you serve third-party or public consumers who expect REST +
-Swagger tooling; reach for the JSON-RPC client when one team owns both ends and wants an operation-shaped,
-end-to-end-typed contract. With this package, neither transport is the "typed" one and the other the "loose" one —
-both carry a machine-readable contract.
+Both remain first-class — the choice is [per-handler](/docs/capabilities/transports/http-endpoints#http-endpoints-or-operations),
+and a handler can expose both. Reach for `[HttpEndpoint]` when you serve third-party or public consumers who expect
+resource-shaped REST routes; reach for the operation wire and its generated client when one team owns both ends and
+wants an operation-shaped, end-to-end-typed contract. The OpenAPI document describes both, so neither is the "typed"
+one and the other the "loose" one — both carry a machine-readable contract.

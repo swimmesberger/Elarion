@@ -99,7 +99,6 @@ internal static class TypstProcess {
     public static async Task<TypstRun> RunAsync(ProcessStartInfo startInfo, CancellationToken cancellationToken) {
         startInfo.RedirectStandardOutput = true;
         startInfo.RedirectStandardError = true;
-#if NET11_0_OR_GREATER
         // .NET 11 hardens child processes for a long-running host:
         // - KillOnParentExit: a crashed or killed host leaves no Typst process behind (a Windows job object, Linux
         //   PR_SET_PDEATHSIG). macOS has no equivalent: there, the timeout and the cancellation are the only bound.
@@ -115,45 +114,6 @@ internal static class TypstProcess {
         var result = await Process.RunAndCaptureTextAsync(startInfo, cancellationToken).ConfigureAwait(false);
         return new TypstRun(
             result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError, result.ExitStatus.Signal?.ToString());
-#else
-        using var process = new Process { StartInfo = startInfo };
-        process.Start();
-
-        // Both pipes are drained while the process runs: reading them only after the exit deadlocks as soon as Typst
-        // writes more diagnostics than a pipe buffer holds. The reads end when the process exits or is killed.
-        var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
-        try {
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        } catch (OperationCanceledException) {
-            KillTree(process);
-            await ObserveAsync(stdout, stderr).ConfigureAwait(false);
-            throw;
-        }
-
-        return new TypstRun(process.ExitCode, await stdout.ConfigureAwait(false), await stderr.ConfigureAwait(false), Signal: null);
-#endif
     }
 
-#if !NET11_0_OR_GREATER
-    /// <summary>Awaits the pipe reads of a killed process so a broken-pipe fault is never left unobserved.</summary>
-    private static async Task ObserveAsync(Task<string> stdout, Task<string> stderr) {
-        try {
-            await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
-        } catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) {
-            // The process was killed; its partial output is of no interest.
-        }
-    }
-
-    /// <summary>Kills a process tree that may already have exited.</summary>
-    private static void KillTree(Process process) {
-        try {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-        } catch (InvalidOperationException) {
-            // It exited between the check and the kill.
-        } catch (Win32Exception) {
-            // It is exiting and can no longer be signalled.
-        }
-    }
-#endif
 }

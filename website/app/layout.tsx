@@ -36,7 +36,7 @@ export const metadata: Metadata = {
     '.NET',
     'application framework',
     'source generators',
-    'JSON-RPC',
+    'RPC over HTTP',
     'MCP',
     'Model Context Protocol',
     'Entity Framework Core',

@@ -21,7 +21,6 @@ public sealed class ClientEventGeneratorTests {
         using Elarion.Abstractions.ClientEvents;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]

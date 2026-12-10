@@ -236,7 +236,6 @@ public sealed class ModuleApiGeneratorTests {
 
     private static string CreateSource(
         string testSource,
-        string assemblyTrigger = "[assembly: Elarion.Abstractions.UseElarion]",
         bool wrapInModule = true) {
         var moduleDeclaration = wrapInModule && !testSource.Contains("AppModule(")
             ? """
@@ -248,8 +247,6 @@ public sealed class ModuleApiGeneratorTests {
             : "";
 
         return $"""
-                {assemblyTrigger}
-
                 {moduleDeclaration}
 
                 {testSource}

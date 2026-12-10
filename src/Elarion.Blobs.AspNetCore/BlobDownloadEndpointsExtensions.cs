@@ -1,10 +1,14 @@
+using Elarion;
 using Elarion.Abstractions.Identity;
-using Microsoft.AspNetCore.Builder;
+using Elarion.Blobs;
+using Elarion.Blobs.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Elarion.Blobs.AspNetCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
 /// Maps the owner-scoped, streaming blob-download endpoint (<c>GET {prefix}/{blobId}</c>) — the read side of

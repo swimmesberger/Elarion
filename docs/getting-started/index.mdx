@@ -11,7 +11,7 @@ three pages in order — each builds on the last.
     Add the runtime packages and source generators to an application project and an ASP.NET Core host.
   </Card>
   <Card title="Quickstart" href="/docs/getting-started/quickstart">
-    Build your first module and handler and call it over a JSON-RPC endpoint — a few minutes, no database server.
+    Build your first module and handler and call it at its own URL — a few minutes, no database server.
   </Card>
   <Card title="Project structure" href="/docs/getting-started/project-structure">
     The solution layout and naming conventions the generators rely on, and the dependency direction
@@ -34,8 +34,8 @@ three pages in order — each builds on the last.
 <Callout type="warn">
   **Don't learn from pre-generator examples.** Older Elarion codebases predate the current generator
   model: they vendor an older copy of Elarion and hand-write the per-module
-  `services.AddXHandlers()` / `AddXServices()` registrations that `[GenerateModuleBootstrapper]` and the
-  generated `ConfigureDefaultServices` now emit for you — copying that pattern onto current packages
+  `services.AddXHandlers()` / `AddXServices()` registrations that the generated bootstrapper and
+  `ConfigureDefaultServices` now emit for you — copying that pattern onto current packages
   duplicates registrations the generator already emits (see [Modules](/docs/concepts/modules)). Use the
   [tutorial](/docs/tutorial) and its compiled billing sample under
   [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) as the current

@@ -3,7 +3,7 @@ title: Writing a custom transport
 description: Invoke Elarion handlers from gRPC, a console, a queue, or another host while preserving scoped identity and the full handler pipeline.
 ---
 
-Elarion's HTTP, JSON-RPC, and MCP surfaces are thin adapters over transport-neutral handler seams. A
+Elarion's HTTP endpoints, operation wire, and MCP surfaces are thin adapters over transport-neutral handler seams. A
 custom adapter has four responsibilities:
 
 1. Authenticate the caller and produce a `ClaimsPrincipal`.
@@ -17,7 +17,11 @@ the scope seeding, cancellation flow, and default `RpcException` mapping while t
 override retains explicit protobuf/application mapping. Other transports can follow this guide directly.
 
 JSON-RPC and MCP are protocols; ASP.NET Core is one possible host. A gRPC server, CLI, queue consumer, or
-custom socket host can invoke the same handlers without referencing `Elarion.AspNetCore`.
+custom socket host can invoke the same handlers without referencing `Elarion.AspNetCore`. A host that wants JSON-RPC
+2.0 over a socket, or over HTTP, maps `JsonRpcDispatcher` (in `Elarion.JsonRpc`) itself: it dispatches one JSON-RPC
+request over the same bus without binding a wire (the idempotency key at `params._meta`); a batch is the host's to
+split. Elarion's own HTTP wire is the
+[operation wire](/docs/capabilities/transports/operations), which does not speak JSON-RPC.
 
 ## Choose typed or name-based dispatch
 
@@ -35,8 +39,8 @@ transport-neutral `HandlerDispatcher` when messages route by operation name.
 | `ICurrentUser`, `IAuthorizer` | `Elarion.Abstractions` | Transport-neutral identity and authorization |
 | `IAppErrorTranslator<TError>` | `Elarion.Abstractions` | Protocol-specific error translation |
 
-`JsonRpcDispatcher` and `McpDispatcher` filter one generated operation registry by
-`HandlerTransports.JsonRpc` and `HandlerTransports.Mcp`. REST `[HttpEndpoint]` is route/verb based and is
+The operation wire (and `JsonRpcDispatcher`) and `McpDispatcher` filter one generated operation registry by
+`HandlerTransports.Rpc` and `HandlerTransports.Mcp`. REST `[HttpEndpoint]` is route/verb based and is
 not part of the named bus.
 
 ## Seed each call scope
@@ -61,12 +65,18 @@ Authentication belongs at the adapter boundary. Once it has validated the caller
 the core claims implementation maps that principal to `ICurrentUser`:
 
 ```csharp
-services.AddElarionClaimsCurrentUser(o => o.UserIdClaimType = "sub");
-services.AddElarionAuthorization();
+builder.AddElarion(elarion => elarion
+    .UseInMemory()
+    .UseCurrentUser(user => user.UserIdClaimType = "sub")
+    .UseAuthorization(grants => grants.GrantAll("admin")));
 ```
 
+`builder.AddElarion(…)` registers the claims-based current user and the authorizer in every host; `UseCurrentUser`
+and `UseAuthorization` only say which claims and which grants.
+
 Putting `ClaimsPrincipal` in `DispatchScopeContext` then gives the handler the same authorization behavior
-as an HTTP request. Without an authenticated principal, `[Require*]` handlers fail as unauthorized.
+as an HTTP request. Without an authenticated principal, every handler that is not `[AllowAnonymous]` fails as
+unauthorized.
 
 ## Invoke the handler
 
@@ -125,7 +135,7 @@ await foreach (var row in stream.WithCancellation(ct)) await WriteItemAsync(row,
 The ASP.NET SSE adapter is `ElarionHttpResults.ToStreamResult<TRequest, TItem>(request)`: return it from a
 direct `MapGet` lambda in the host compilation, where ASP.NET Core owns binding. The lazy result uses
 native `TypedResults.ServerSentEvents` framing and does not start the handler until ASP.NET executes it.
-JSON-RPC and MCP are deliberately single-response;
+The operation wire and MCP are deliberately single-response;
 client and duplex streams belong to a transport-specific protocol or `Elarion.Connections`, not this contract.
 
 ## Answer denials before payload errors
@@ -141,7 +151,7 @@ dispatch as usual; the decorator pipeline enforces authorization on the bound re
 
 Implement `IAppErrorTranslator<TWireError>` or map `ErrorKind` directly. Keep protocol status codes stable:
 
-| `ErrorKind` | JSON-RPC | HTTP | Suggested gRPC | Suggested CLI exit |
+| `ErrorKind` | JSON-RPC (MCP, `JsonRpcDispatcher`) | HTTP (operation wire, `[HttpEndpoint]`) | Suggested gRPC | Suggested CLI exit |
 | --- | --- | --- | --- | --- |
 | `Validation` | `-32602` | 400 | `InvalidArgument` | 2 |
 | `NotFound` | `-32001` | 404 | `NotFound` | 3 |
@@ -161,7 +171,7 @@ host chooses exposure at startup, map imperatively (ADR-0031):
 ```csharp
 dispatcher.Map<MyRequest, MyResponse>(
     "my.operation",
-    HandlerTransports.JsonRpc | HandlerTransports.Mcp);
+    HandlerTransports.Rpc | HandlerTransports.Mcp);
 ```
 
 The named bus has a generic map because its schema and serialization metadata are explicit. REST has no
@@ -172,24 +182,25 @@ ships a concrete `MapElarionX(route)` extension.
 ## Packaging boundary
 
 A non-HTTP adapter references `Elarion` and `Elarion.Abstractions`. Add `Elarion.JsonRpc` only when serving
-its JSON-RPC/MCP protocol adapters, `Elarion.Grpc` for its injected unary/server-streaming gRPC invokers, and `Elarion.AspNetCore` only
+JSON-RPC through `JsonRpcDispatcher`, `Elarion.Grpc` for its injected unary/server-streaming gRPC invokers, and `Elarion.AspNetCore` only
 when hosting in ASP.NET Core. Core must never reference the new adapter.
 
 ## Complete console example
+
+A console tool is an executable, so it gets the bootstrapper and the `builder.AddElarion(…)` entry like a web host:
 
 ```csharp
 using System.Security.Claims;
 using Elarion;
 using Elarion.Abstractions.Dispatch;
-using Elarion.Authorization;
-using Elarion.Identity;
-using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
-var services = new ServiceCollection();
-services.AddElarion(configuration);
-services.AddElarionClaimsCurrentUser();
-services.AddElarionAuthorization();
-await using var provider = services.BuildServiceProvider();
+var builder = Host.CreateApplicationBuilder(args);
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
+    .UseCurrentUser(user => user.UserIdClaimType = "sub"));
+using var host = builder.Build();
+var provider = host.Services;
 
 var principal = new ClaimsPrincipal(new ClaimsIdentity(
     [new Claim("sub", userArg)], authenticationType: "cli"));

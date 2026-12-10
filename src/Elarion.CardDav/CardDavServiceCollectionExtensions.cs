@@ -1,11 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
+using Elarion.CardDav;
 using Elarion.Contacts;
 using Elarion.WebDav;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.CardDav;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers CardDAV (ADR-0113).</summary>
 public static class CardDavServiceCollectionExtensions {
@@ -15,7 +17,7 @@ public static class CardDavServiceCollectionExtensions {
     /// <see cref="CardDavOptions"/> from <paramref name="configuration"/>, conventionally the
     /// <see cref="CardDavOptions.SectionName"/> section, then applies <paramref name="configure"/>. Binding is
     /// source-generated, so it is trimming- and NativeAOT-safe. Safe to call repeatedly. A store comes from
-    /// <c>AddElarionWebDavEntityFrameworkCore&lt;TDbContext&gt;()</c>; address books from
+    /// <c>AddElarionPostgreSqlWebDav()</c>; address books from
     /// <see cref="AddElarionCardDavSource{TQuery}"/>. The host's <c>MapElarionDav()</c> serves them beside any calendars.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -23,7 +25,7 @@ public static class CardDavServiceCollectionExtensions {
     /// <param name="configure">Adjusts the options after binding.</param>
     /// <example>
     /// <code>
-    /// builder.Services.AddElarionWebDavEntityFrameworkCore&lt;AppDbContext&gt;(builder.Configuration.GetSection("WebDav"));
+    /// builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));
     /// builder.Services.AddElarionCardDav(builder.Configuration.GetSection(CardDavOptions.SectionName));
     /// </code>
     /// </example>

@@ -6,6 +6,9 @@ using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Paging;
 using Elarion.Paging;
 using Elarion.Authorization.EntityFrameworkCore;
+using Elarion.Authorization.PostgreSql;
+using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,10 +34,7 @@ public sealed class ResourceGrantSharingIntegrationTests(ResourceGrantSharingFix
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var ct = TestContext.Current.CancellationToken;
 
-        var services = new ServiceCollection();
-        services.AddDbContext<ContactsDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
-        services.AddElarionResourceAuthorization<ContactsDbContext>();
-        await using var provider = services.BuildServiceProvider();
+        await using var provider = fixture.BuildProvider();
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ContactsDbContext>();
         var grantStore = scope.ServiceProvider.GetRequiredService<IResourceGrantStore>();
@@ -75,10 +75,7 @@ public sealed class ResourceGrantSharingIntegrationTests(ResourceGrantSharingFix
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var ct = TestContext.Current.CancellationToken;
 
-        var services = new ServiceCollection();
-        services.AddDbContext<ContactsDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
-        services.AddElarionResourceAuthorization<ContactsDbContext>();
-        await using var provider = services.BuildServiceProvider();
+        await using var provider = fixture.BuildProvider();
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ContactsDbContext>();
         var grantStore = scope.ServiceProvider.GetRequiredService<IResourceGrantStore>();
@@ -107,79 +104,11 @@ public sealed class ResourceGrantSharingIntegrationTests(ResourceGrantSharingFix
     }
 
     [Fact]
-    public async Task PointCheck_GrantResourceAuthorizer_AuthorizesRoleSharedResource() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-
-        var services = new ServiceCollection();
-        services.AddDbContext<ContactsDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
-        services.AddElarionResourceAuthorization<ContactsDbContext>();
-        await using var provider = services.BuildServiceProvider();
-        await using var scope = provider.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ContactsDbContext>();
-        var grantStore = scope.ServiceProvider.GetRequiredService<IResourceGrantStore>();
-        // AddElarionResourceAuthorization registers the grants-backed IResourceAuthorizer.
-        var resourceAuthorizer = scope.ServiceProvider.GetRequiredService<IResourceAuthorizer>();
-
-        var shared = await SeedContactAsync(db, OwnerB, "Point-check shared with Hausmeister", ct);
-        await grantStore.GrantAsync(
-            new ResourceGrant("Contact", shared.ToString(), ResourcePrincipal.Role("Hausmeister"),
-                ResourceOperation.Read), ct);
-
-        var member = new FakeCurrentUser {
-            IsAuthenticated = true, UserId = Guid.NewGuid().ToString(), Roles = ["Hausmeister"]
-        };
-        var outsider = new FakeCurrentUser {
-            IsAuthenticated = true, UserId = Guid.NewGuid().ToString(), Roles = ["Other"]
-        };
-
-        var memberAllowed = await resourceAuthorizer.AuthorizeResourceAsync(
-            new ResourceAuthorizationContext(member, typeof(Contact), "Contact", ResourceOperation.Read, shared), ct);
-        var outsiderAllowed = await resourceAuthorizer.AuthorizeResourceAsync(
-            new ResourceAuthorizationContext(outsider, typeof(Contact), "Contact", ResourceOperation.Read, shared), ct);
-
-        memberAllowed.Should().BeTrue();
-        outsiderAllowed.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task PointCheck_GrantResourceAuthorizer_MatchesANumericIdUnderAnyCulture() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-
-        var services = new ServiceCollection();
-        services.AddDbContext<ContactsDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
-        services.AddElarionResourceAuthorization<ContactsDbContext>();
-        await using var provider = services.BuildServiceProvider();
-        await using var scope = provider.CreateAsyncScope();
-        var member = new FakeCurrentUser { IsAuthenticated = true, UserId = Guid.NewGuid().ToString() };
-        await scope.ServiceProvider.GetRequiredService<IResourceGrantStore>().GrantAsync(
-            new ResourceGrant("Ledger", "-7", ResourcePrincipal.User(member.UserId), ResourceOperation.Read), ct);
-
-        // A culture whose negative sign is not '-': the id must still be compared in its invariant form.
-        var culture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
-        culture.NumberFormat.NegativeSign = "~";
-        var previous = System.Globalization.CultureInfo.CurrentCulture;
-        System.Globalization.CultureInfo.CurrentCulture = culture;
-        try {
-            (await scope.ServiceProvider.GetRequiredService<IResourceAuthorizer>().AuthorizeResourceAsync(
-                    new ResourceAuthorizationContext(member, typeof(Contact), "Ledger", ResourceOperation.Read, -7), ct))
-                .Should().BeTrue();
-        }
-        finally {
-            System.Globalization.CultureInfo.CurrentCulture = previous;
-        }
-    }
-
-    [Fact]
     public async Task NotesOfSharedContacts_AreFilteredInSqlThroughTheirOwnersVisibility() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var ct = TestContext.Current.CancellationToken;
 
-        var services = new ServiceCollection();
-        services.AddDbContext<ContactsDbContext>(options => options.UseNpgsql(fixture.ConnectionString));
-        services.AddElarionResourceAuthorization<ContactsDbContext>();
-        await using var provider = services.BuildServiceProvider();
+        await using var provider = fixture.BuildProvider();
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ContactsDbContext>();
         var grantStore = scope.ServiceProvider.GetRequiredService<IResourceGrantStore>();
@@ -278,7 +207,11 @@ internal sealed class ContactAccess(IResourceGrantSource grants) : IQueryAuthori
     }
 }
 
-/// <summary>Starts a disposable PostgreSQL container and creates the contacts + grants schema once.</summary>
+/// <summary>
+/// Starts a disposable PostgreSQL container and creates the schema once: the contacts tables from the context, the
+/// grants table from the resource-grants store's migration stream (the context's grants mapping is excluded from its
+/// schema). <see cref="BuildProvider"/> is a host with the context enlisted in the SQL session.
+/// </summary>
 public sealed class ResourceGrantSharingFixture : IAsyncLifetime {
     private PostgreSqlContainer? _container;
 
@@ -301,10 +234,29 @@ public sealed class ResourceGrantSharingFixture : IAsyncLifetime {
 
         _container = container;
         ConnectionString = container.GetConnectionString();
-        await using var context = new ContactsDbContext(
-            new DbContextOptionsBuilder<ContactsDbContext>().UseNpgsql(ConnectionString).Options);
-        await context.Database.EnsureCreatedAsync();
+        await using (var context = new ContactsDbContext(
+                         new DbContextOptionsBuilder<ContactsDbContext>().UseNpgsql(ConnectionString).Options)) {
+            await context.Database.EnsureCreatedAsync();
+        }
+
+        await ResourceGrantSchema.CreateAsync(ConnectionString);
+
         IsAvailable = true;
+    }
+
+    /// <summary>
+    /// A host on the fixture's database: <see cref="ContactsDbContext"/> enlisted in the SQL session, its shares read
+    /// through <c>AddElarionResourceGrantFilters</c>, and the store and point check of
+    /// <c>AddElarionPostgreSqlResourceGrants</c>.
+    /// </summary>
+    public ServiceProvider BuildProvider() {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(ConnectionString);
+        services.AddElarionDbContext<ContactsDbContext>((options, connection) => options.UseNpgsql(connection));
+        services.AddElarionResourceGrantFilters<ContactsDbContext>();
+        services.AddElarionPostgreSqlResourceGrants();
+        return services.BuildServiceProvider();
     }
 
     public async ValueTask DisposeAsync() {

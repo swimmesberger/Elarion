@@ -1,50 +1,36 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Metadata;
-using Microsoft.EntityFrameworkCore.Storage;
+using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Actors.PostgreSql;
 
 /// <summary>
-/// PostgreSQL implementation of <see cref="IActorSnapshotStore"/> backed by a
-/// <typeparamref name="TDbContext"/> whose model includes <see cref="ActorSnapshotEntity"/> via
-/// <c>UseElarionActorSnapshots</c>.
+/// PostgreSQL implementation of <see cref="IActorSnapshotStore"/>, written once against the SQL session (ADR-0145): an
+/// <see cref="ActorSnapshotRow"/> per activation identity in <c>elarion_actor_snapshots</c>.
 /// </summary>
 /// <remarks>
-/// A singleton that opens a fresh DI scope per operation: actor turns run outside any handler
-/// scope, and an activation's own scope lives as long as the activation — far too long to pin a
-/// <see cref="DbContext"/>. Every write is change-tracker-free: create is an
-/// <c>INSERT … ON CONFLICT DO NOTHING</c> (zero rows = someone else created the snapshot),
-/// replace/clear are <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> guarded by the version column, so a
-/// stale activation always surfaces as <see cref="ActorSnapshotConcurrencyException"/> instead of a
-/// silent lost write. The ETag is the version rendered as invariant text; create mints a
-/// lineage-unique random starting version (never <c>1</c>) so a clear + re-create can never
-/// resurrect a previously observed version — the seam's lineage-uniqueness requirement. Requires
-/// PostgreSQL (the <c>ON CONFLICT</c> create shape and the <c>jsonb</c> payload column).
+/// A singleton that opens a session of its own per operation on the tenant catalog
+/// (<see cref="SqlCatalogDatabaseExtensions.OpenSessionAsync"/>): actor turns run outside any handler scope, so a
+/// snapshot write is its own commit and never joins a request's unit of work, and an actor has no tenant, so under a
+/// store per tenant its snapshot is the application's and lives in the catalog (ADR-0166). On a host with one database
+/// the catalog is that database. Every write is one statement: create is an <c>INSERT … ON CONFLICT DO NOTHING</c> (zero rows = someone
+/// else created the snapshot), replace and clear are an <c>UPDATE</c> and a <c>DELETE</c> guarded by the version
+/// column, so a stale activation always surfaces as <see cref="ActorSnapshotConcurrencyException"/> instead of a
+/// silent lost write. The ETag is the version rendered as invariant text; create mints a lineage-unique random
+/// starting version (never <c>1</c>) so a clear + re-create can never resurrect a previously observed version — the
+/// seam's lineage-uniqueness requirement. Requires PostgreSQL (the <c>ON CONFLICT</c> create shape and the
+/// <c>jsonb</c> payload column).
 /// </remarks>
-public sealed class PostgreSqlActorSnapshotStore<TDbContext>(
+internal sealed class PostgreSqlActorSnapshotStore(
     IServiceScopeFactory scopeFactory,
-    TimeProvider timeProvider) : IActorSnapshotStore
-    where TDbContext : DbContext {
-    // Provider- and schema-specific (delimited identifiers, resolved column names), so built once per model.
-    // Weak-keyed on the model: an app that builds many models in one process (for example a test suite
-    // with one model per host) would otherwise keep every model, and its SQL, alive for the process lifetime.
-    private static readonly ConditionalWeakTable<IModel, string> InsertSqlCache = new();
-
+    TimeProvider timeProvider) : IActorSnapshotStore {
     /// <inheritdoc />
     public async ValueTask<ActorSnapshot?> ReadAsync(ActorSnapshotKey key,
         CancellationToken cancellationToken = default) {
         await using var scope = scopeFactory.CreateAsyncScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<TDbContext>();
-        var row = await dbContext.Set<ActorSnapshotEntity>()
-            .AsNoTracking()
-            .Where(entity => entity.ActorName == key.ActorName && entity.ActorKey == key.Key)
-            .Select(entity => new { entity.State, entity.Version })
-            .FirstOrDefaultAsync(cancellationToken)
+        await using var session = await OpenSessionAsync(scope, cancellationToken).ConfigureAwait(false);
+        var row = await session.FindAsync(ActorSnapshotRow.ByKey(key.ActorName, key.Key), cancellationToken)
             .ConfigureAwait(false);
         return row is null
             ? null
@@ -58,16 +44,24 @@ public sealed class PostgreSqlActorSnapshotStore<TDbContext>(
         string? expectedETag,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(payload);
-        await using var scope = scopeFactory.CreateAsyncScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<TDbContext>();
+        var actorName = key.ActorName;
+        var actorKey = key.Key;
         var now = timeProvider.GetUtcNow();
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await using var session = await OpenSessionAsync(scope, cancellationToken).ConfigureAwait(false);
 
         if (expectedETag is null) {
-            var sql = InsertSqlCache.GetOrAdd(dbContext.Model, static (_, context) => BuildInsertSql(context),
-                dbContext);
             var version = MintLineageVersion();
-            var inserted = await dbContext.Database
-                .ExecuteSqlRawAsync(sql, [key.ActorName, key.Key, payload, now, version], cancellationToken)
+            // The payload is cast explicitly: an untyped text parameter has no implicit conversion to the jsonb
+            // column. ON CONFLICT DO NOTHING keeps a lost create race from raising a unique violation; zero rows is
+            // the concurrency signal.
+            var inserted = await session.ExecuteAsync(
+                    $"""
+                     INSERT INTO {ActorSnapshotRow.Table} (actor_name, actor_key, state, updated_on_utc, version)
+                     VALUES ({actorName}, {actorKey}, CAST({payload} AS jsonb), {now}, {version})
+                     ON CONFLICT (actor_name, actor_key) DO NOTHING
+                     """,
+                    cancellationToken)
                 .ConfigureAwait(false);
             if (inserted == 0) throw new ActorSnapshotConcurrencyException(key, null);
 
@@ -76,14 +70,12 @@ public sealed class PostgreSqlActorSnapshotStore<TDbContext>(
 
         var expectedVersion = ParseVersion(expectedETag);
         var newVersion = expectedVersion + 1;
-        var updated = await dbContext.Set<ActorSnapshotEntity>()
-            .Where(entity => entity.ActorName == key.ActorName
-                             && entity.ActorKey == key.Key
-                             && entity.Version == expectedVersion)
-            .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(entity => entity.State, payload)
-                    .SetProperty(entity => entity.UpdatedOnUtc, now)
-                    .SetProperty(entity => entity.Version, newVersion),
+        var updated = await session.ExecuteAsync(
+                $"""
+                 UPDATE {ActorSnapshotRow.Table}
+                 SET state = CAST({payload} AS jsonb), updated_on_utc = {now}, version = {newVersion}
+                 WHERE actor_name = {actorName} AND actor_key = {actorKey} AND version = {expectedVersion}
+                 """,
                 cancellationToken)
             .ConfigureAwait(false);
         if (updated == 0) throw new ActorSnapshotConcurrencyException(key, expectedETag);
@@ -96,15 +88,24 @@ public sealed class PostgreSqlActorSnapshotStore<TDbContext>(
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(expectedETag);
         var expectedVersion = ParseVersion(expectedETag);
+        var actorName = key.ActorName;
+        var actorKey = key.Key;
         await using var scope = scopeFactory.CreateAsyncScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<TDbContext>();
-        var deleted = await dbContext.Set<ActorSnapshotEntity>()
-            .Where(entity => entity.ActorName == key.ActorName
-                             && entity.ActorKey == key.Key
-                             && entity.Version == expectedVersion)
-            .ExecuteDeleteAsync(cancellationToken)
+        await using var session = await OpenSessionAsync(scope, cancellationToken).ConfigureAwait(false);
+        var deleted = await session.ExecuteAsync(
+                $"""
+                 DELETE FROM {ActorSnapshotRow.Table}
+                 WHERE actor_name = {actorName} AND actor_key = {actorKey} AND version = {expectedVersion}
+                 """,
+                cancellationToken)
             .ConfigureAwait(false);
         if (deleted == 0) throw new ActorSnapshotConcurrencyException(key, expectedETag);
+    }
+
+    // The catalog is resolved per operation: a host that routes its one database per scope registers it scoped. Never
+    // the scope's ISqlDatabase, which under a store per tenant has no database without a tenant.
+    private static ValueTask<ISqlOwnedSession> OpenSessionAsync(AsyncServiceScope scope, CancellationToken ct) {
+        return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>().OpenSessionAsync(ct);
     }
 
     // Create mints a lineage-unique starting version instead of 1: version values must never repeat
@@ -126,41 +127,5 @@ public sealed class PostgreSqlActorSnapshotStore<TDbContext>(
 
     private static long ParseVersion(string etag) {
         return long.Parse(etag, CultureInfo.InvariantCulture);
-    }
-
-    private static string BuildInsertSql(DbContext context) {
-        var entityType = context.Model.FindEntityType(typeof(ActorSnapshotEntity))
-                         ?? throw new InvalidOperationException(
-                             "The ActorSnapshotEntity is not mapped. Call modelBuilder.UseElarionActorSnapshots() in OnModelCreating "
-                             + "or annotate the context with [GenerateElarionActorSnapshots].");
-        var sqlHelper = context.GetService<ISqlGenerationHelper>();
-
-        var tableName = entityType.GetTableName()
-                        ?? throw new InvalidOperationException("The ActorSnapshotEntity is not mapped to a table.");
-        var schema = entityType.GetSchema();
-        var storeObject = StoreObjectIdentifier.Table(tableName, schema);
-
-        string Column(string propertyName) {
-            var property = entityType.FindProperty(propertyName)
-                           ?? throw new InvalidOperationException(
-                               $"The ActorSnapshotEntity.{propertyName} property is not mapped.");
-            var columnName = property.GetColumnName(storeObject)
-                             ?? throw new InvalidOperationException(
-                                 $"The ActorSnapshotEntity.{propertyName} property has no column.");
-            return sqlHelper.DelimitIdentifier(columnName);
-        }
-
-        var table = sqlHelper.DelimitIdentifier(tableName, schema);
-        var nameCol = Column(nameof(ActorSnapshotEntity.ActorName));
-        var keyCol = Column(nameof(ActorSnapshotEntity.ActorKey));
-
-        // The payload parameter is cast explicitly: an untyped text parameter has no implicit
-        // conversion to the jsonb column. ON CONFLICT DO NOTHING keeps a lost create race from
-        // raising a unique violation; zero rows is the concurrency signal.
-        return $"INSERT INTO {table} (" +
-               $"{nameCol}, {keyCol}, {Column(nameof(ActorSnapshotEntity.State))}, " +
-               $"{Column(nameof(ActorSnapshotEntity.UpdatedOnUtc))}, {Column(nameof(ActorSnapshotEntity.Version))}) " +
-               "VALUES ({0}, {1}, CAST({2} AS jsonb), {3}, {4}) " +
-               $"ON CONFLICT ({nameCol}, {keyCol}) DO NOTHING";
     }
 }

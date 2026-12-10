@@ -5,7 +5,7 @@ namespace Elarion.Generators;
 /// <summary>
 /// Resolves a handler's transport request/response shape from its
 /// <c>IHandler&lt;TRequest, TResponse&gt;</c> interface: the request type (arg 0) and the success type
-/// unwrapped from <c>Result&lt;T&gt;</c> (arg 1). This replaces the older convention of scanning for nested
+/// unwrapped from <c>Result&lt;T&gt;</c> or from a result with declared errors, <c>Result&lt;T, TError1, …&gt;</c> (arg 1). This replaces the older convention of scanning for nested
 /// <c>Command</c>/<c>Query</c>/<c>Response</c> members, so request/response types may be declared anywhere
 /// (nested or top-level) — nesting and naming carry no semantic weight.
 /// </summary>
@@ -41,8 +41,9 @@ internal static class HandlerShape {
             return false;
         }
 
+        // A result with declared errors (ADR-0170) has the success type as its first argument, as Result<T> has.
         if (handlerInterface.TypeArguments[1] is not INamedTypeSymbol { IsGenericType: true } response ||
-            response.OriginalDefinition.ToDisplayString() != ResultDisplay) {
+            (response.OriginalDefinition.ToDisplayString() != ResultDisplay && !ErrorUnionShape.IsErrorUnion(response))) {
             failure = Failure.NonResultResponse;
             return false;
         }

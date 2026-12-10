@@ -1,10 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Abstractions.Hosting;
+using Elarion.Migrations;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace Elarion.Migrations;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Shared registration for migration providers (ADR-0060).</summary>
 public static class MigrationServiceCollectionExtensions {
@@ -13,10 +16,17 @@ public static class MigrationServiceCollectionExtensions {
     /// provider registered (for example through <c>AddElarionPostgreSql</c>): the host configures the provider
     /// once and calls this with the step sources and neutral options. The plan merges the embedded scripts of
     /// <see cref="MigrationOptions.AddScripts"/>, every registered <see cref="ICodeMigration"/> (see
-    /// <see cref="AddCodeMigration{T}"/> and <c>[GenerateContractSetRegistration(typeof(ICodeMigration))]</c>),
+    /// <see cref="AddCodeMigration{T}"/> and <c>[GenerateContractSetRegistration(typeof(ICodeMigration))]</c>), every
+    /// registered <see cref="IRequiredData"/> (see <see cref="AddRequiredData{T}"/>),
     /// every <see cref="IMigrationStepSource"/> added through the options or registered as a service (EF Core
-    /// migrations), into one version-ordered sequence. Applies pending migrations before the host reports ready
-    /// unless <see cref="MigrationOptions.ApplyOnStartup"/> is disabled.
+    /// migrations), into one version-ordered sequence per migration stream: the streams added through the options or
+    /// registered as a service (<see cref="AddElarionMigrationStream"/>; the generated bootstrapper registers one per
+    /// module that declares its schema) and the application's (ADR-0143). Applies pending migrations before the host
+    /// reports ready unless <see cref="MigrationOptions.ApplyOnStartup"/> is disabled. On a host that keeps a store per
+    /// tenant (an <see cref="ITenantStoreMigrator"/> is registered) the configured database is the catalog: the runner
+    /// runs the catalog's steps there and then the tenant's on every tenant store (ADR-0160). Also registers the
+    /// <see cref="MigrationRunnerFactory"/>, and the database commands (<c>db migrate</c>, <c>db status</c>, …) on the
+    /// application's command line, which the host runs with <c>builder.RunElarionCommandAsync(args)</c> (ADR-0150).
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">
@@ -39,19 +49,39 @@ public static class MigrationServiceCollectionExtensions {
         var options = new MigrationOptions();
         configure?.Invoke(options);
 
+        services.TryAddSingleton(provider => new MigrationRunnerFactory(options, provider));
+        // The database commands (ADR-0150) on the application's command line (builder.RunElarionCommandAsync).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IElarionCommand>(MigrationCommands.Instance));
         return services.AddElarionMigrationRunner(options, provider => {
             var logger = provider.GetService<ILogger<MigrationRunner>>();
-            var codeMigrations = provider.GetServices<ICodeMigration>().ToList();
-            var sources = provider.GetServices<IMigrationStepSource>().ToList();
-            if (codeMigrations.Count > 0) sources.Add(new CodeMigrationStepSource(codeMigrations));
+            var factory = provider.GetRequiredService<MigrationRunnerFactory>();
+            var database = provider.GetRequiredService<IMigrationDatabaseFactory>().Create(options, logger);
 
-            return new MigrationRunner(
-                provider.GetRequiredService<IMigrationDatabaseFactory>().Create(options, logger),
-                options,
-                logger,
-                provider,
-                sources);
+            // A store per tenant (ADR-0160): the configured database is the catalog, and the tenant's steps run on every
+            // tenant store after the catalog's.
+            if (provider.GetService<ITenantStoreMigrator>() is { } tenants)
+                return new CatalogFirstMigrationRunner(
+                    (MigrationRunner)factory.Create(database, MigrationStore.Catalog), tenants,
+                    () => factory.Create(database).DescribePlan());
+
+            return factory.Create(database);
         });
+    }
+
+    /// <summary>
+    /// Registers a migration stream (ADR-0143) that every runner the host builds through
+    /// <see cref="AddElarionMigrations"/> includes. The generated bootstrapper calls this in <c>AddElarion</c> for each
+    /// module that declares its schema (<c>[AppModule(…, Schema = …)]</c>), whether or not configuration switches the
+    /// module off: a switched-off module's steps still run and its tables stay.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionMigrationStream(this IServiceCollection services, MigrationStream stream) {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(stream);
+        services.AddSingleton(stream);
+        return services;
     }
 
     /// <summary>
@@ -67,6 +97,39 @@ public static class MigrationServiceCollectionExtensions {
         where T : class, ICodeMigration {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ICodeMigration, T>());
+        return services;
+    }
+
+    /// <summary>
+    /// Registers <typeparamref name="T"/> as required data (ADR-0154): a repeatable step of the migration plan that
+    /// runs after the versioned steps and again whenever its <see cref="IRequiredData.Revision"/> changes. A singleton
+    /// <see cref="IRequiredData"/>; the compile-time alternative for a whole assembly is a
+    /// <c>[GenerateContractSetRegistration(typeof(IRequiredData))]</c> method. Safe to call twice.
+    /// </summary>
+    /// <typeparam name="T">The required data; stateless, with a parameterless or DI-constructible constructor.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddRequiredData<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(
+        this IServiceCollection services)
+        where T : class, IRequiredData {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IRequiredData, T>());
+        return services;
+    }
+
+    /// <summary>
+    /// Registers <typeparamref name="T"/> as seed data (ADR-0154): development and demo rows that <c>db seed</c> loads
+    /// and the migration plan never runs. A singleton <see cref="ISeedData"/>; seeds run in registration order. Safe to
+    /// call twice.
+    /// </summary>
+    /// <typeparam name="T">The seed; stateless, with a parameterless or DI-constructible constructor.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddSeedData<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(
+        this IServiceCollection services)
+        where T : class, ISeedData {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISeedData, T>());
         return services;
     }
 

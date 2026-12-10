@@ -50,6 +50,23 @@ public struct SqlInterpolatedStringHandler {
     }
 
     /// <summary>
+    /// Splices a sort order (ADR-0159): renders <c>ORDER BY a ASC, b DESC</c>, or nothing for <see langword="null"/>.
+    /// Its columns are column tokens, so the text is the record's own mapping, never a request's.
+    /// </summary>
+    public void AppendFormatted(SqlOrderBy? orderBy) {
+        orderBy?.ToSql().AddAsSegmentTo(_segments);
+    }
+
+    /// <summary>
+    /// Splices a column token as the column's name (<c>{Order.SqlColumns.CreatedAt}</c> renders <c>created_at</c>),
+    /// where a <see cref="string"/> would bind as a parameter.
+    /// </summary>
+    public void AppendFormatted<TRecord>(SqlColumn<TRecord> column) {
+        ArgumentNullException.ThrowIfNull(column);
+        _segments.Add(SqlSegment.OfLiteral(column.Text));
+    }
+
+    /// <summary>
     /// Binds the wrapped collection as one array-valued parameter (<c>= ANY({SqlArray.Of(ids)})</c>) instead of
     /// expanding it to an <c>IN</c> list.
     /// </summary>
@@ -59,7 +76,8 @@ public struct SqlInterpolatedStringHandler {
 
     /// <summary>
     /// Binds a value as a parameter; collections expand to a parameter list for <c>IN</c>. Wrap a collection in
-    /// <see cref="SqlArray.Of{T}(T[])"/> to bind it as one array value instead.
+    /// <see cref="SqlArray.Of{T}(T[])"/> to bind it as one array value instead. A value whose type has a converter or
+    /// is an enum binds as its column stores it, and a <see cref="DateTimeOffset"/> as its UTC instant (spec 0017).
     /// </summary>
     public void AppendFormatted<T>(T value) {
         switch (value) {
@@ -68,6 +86,12 @@ public struct SqlInterpolatedStringHandler {
                 break;
             case SqlWhere where:
                 where.ToSql().AddAsSegmentTo(_segments);
+                break;
+            case SqlOrderBy orderBy:
+                orderBy.ToSql().AddAsSegmentTo(_segments);
+                break;
+            case ISqlColumnText column:
+                _segments.Add(SqlSegment.OfLiteral(column.Text));
                 break;
             // Reached when the static type hides the wrapper (object, a generic T); the typed overload above
             // handles the direct case.
@@ -79,7 +103,8 @@ public struct SqlInterpolatedStringHandler {
                 _segments.Add(SqlSegment.OfExpansion(items));
                 break;
             default:
-                _segments.Add(SqlSegment.OfValue(value));
+                // A typed id, an enum or an instant binds as its column stores it (spec 0017).
+                _segments.Add(SqlSegment.OfValue(SqlValueConversions.ToProvider(value)));
                 break;
         }
     }

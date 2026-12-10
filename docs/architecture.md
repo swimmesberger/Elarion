@@ -9,7 +9,7 @@ status: draft
 
 Elarion is a .NET application framework delivered as NuGet and npm packages. An application writes handlers
 inside modules; source generators emit the wiring at build time; opt-in packages project the same handlers
-onto HTTP, JSON-RPC, MCP and gRPC and add persistence, events, actors, connections and blobs. It targets
+onto the operation wire, HTTP endpoints, MCP and gRPC and add persistence, events, actors, connections and blobs. It targets
 small-to-mid applications: one to ten nodes on the one PostgreSQL the application already runs.
 
 This page is compiled. The rules an agent must follow while changing the framework are normative in
@@ -81,7 +81,8 @@ gets fixed.
   [ADR-0081](decisions/0081-one-migration-plan.md)).
 - Canonical JSON is one framework-owned configuration, so framework subsystems never collide with the host's
   JSON options ([ADR-0023](decisions/0023-canonical-json-serialization.md)).
-- Runtime packages build for `net10.0` and `net11.0`; the `net11.0` build compiles with runtime async
+- Runtime packages build for `net11.0` only
+  ([ADR-0136](decisions/0136-runtime-packages-target-the-current-dotnet-release-only.md)) and compile with runtime async
   ([ADR-0092](decisions/0092-runtime-async-on-net11.md)).
 
 ## Sources

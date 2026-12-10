@@ -11,8 +11,6 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName =
-        "Elarion.Abstractions.GenerateScheduledJobsAttribute";
 
     private const string ScheduledJobAttributeMetadataName =
         "Elarion.Abstractions.Scheduling.ScheduledJobAttribute";
@@ -144,7 +142,7 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Jobs);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
         var assemblyName = context.CompilationProvider.Select(static (compilation, _) => compilation.AssemblyName);
 
         var combined = results.Combine(modules).Combine(trigger).Combine(assemblyName)

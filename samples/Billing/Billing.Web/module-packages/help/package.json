@@ -1,0 +1,30 @@
+{
+  "name": "@billing-sample/help",
+  "private": true,
+  "version": "0.0.0",
+  "description": "A packaged UI module of the Billing sample: help pages, found by the Elarion Vite plugin from its marker and mounted by its route factory.",
+  "type": "module",
+  "elarion": {
+    "module": "Help"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@swimmesberger/elarion-contributions": ">=0.1.0",
+    "@swimmesberger/elarion-ui": ">=0.1.0",
+    "@swimmesberger/elarion-ui-headless": ">=0.1.0",
+    "@tanstack/react-router": ">=1",
+    "lucide-react": ">=1",
+    "react": ">=19"
+  }
+}

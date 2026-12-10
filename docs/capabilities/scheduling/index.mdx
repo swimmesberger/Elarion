@@ -17,29 +17,22 @@ through an async DI scope, receives a cancellation token, is tracked during shut
 The source-generation surface is implementation-neutral. `[ScheduledJob]`,
 `IScheduledJob<TPayload>`, and the scheduler contracts live in `Elarion.Abstractions`; application
 assemblies reference `Elarion` (which bundles the generator), and the generated descriptors never
-choose the default in-memory scheduler. A host then chooses a runtime by registering
-`AddElarionScheduler(...)` or a custom `IJobScheduler` / `IJobSchedulerInspector` that consumes the
-generated descriptors.
+choose the default in-memory scheduler. The runtime is a separate registration that consumes the generated
+descriptors: the in-memory one, `AddElarionScheduler(...)`, which the host's `builder.AddElarion(…)` registers when a
+composed module has a scheduled job.
 
 ## Enabling and registering
 
-Enable scheduled job generation in the assembly that contains jobs:
-
-```csharp
-using Elarion.Abstractions;
-
-[assembly: UseElarion]
-```
+Scheduled job generation needs no opt-in: it runs in every assembly that references Elarion.
 
 Jobs are registered per [module](/docs/concepts/modules): the generator emits an
 `Add{Module}ScheduledJobs` method for each `[AppModule]` and calls it from that module's generated
-`ConfigureDefaultServices`, so the bootstrapper's `AddElarion` registers the descriptors of every
-enabled module. A job whose namespace falls under no module is reported (`ELSG010`, warning) because
-it would never be registered. The host adds only the chosen scheduler runtime:
+`ConfigureDefaultServices`, so the host's `builder.AddElarion(…)` registers the descriptors of every
+enabled module, and with them the in-memory runtime. A job whose namespace falls under no module is reported
+(`ELSG010`, warning) because it would never be registered.
 
 ```csharp
-builder.Services.AddElarion(builder.Configuration);            // module descriptors, gated per module
-builder.Services.AddElarionScheduler(builder.Configuration);   // the in-memory runtime
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // descriptors per module, and the runtime
 ```
 
 <Callout type="info">
@@ -48,7 +41,7 @@ builder.Services.AddElarionScheduler(builder.Configuration);   // the in-memory 
   so a different scheduler runtime can reuse the same generated descriptors.
 </Callout>
 
-`AddElarionScheduler(IConfiguration)` reads the `Scheduler` section:
+The runtime reads the `Scheduler` section:
 
 ```json
 {
@@ -118,20 +111,19 @@ fails is logged and counted, and the others still commit.
 ## Running on more than one node
 
 Every node runs the same source-generated job set, so without coordination each recurring job fires
-once **per node**. `Elarion.Scheduling.EntityFrameworkCore` closes that with per-occurrence claim
-rows over PostgreSQL (ADR-0025): right before executing a recurring occurrence, a
+once **per node**. `Elarion.Scheduling.PostgreSql` closes that with per-occurrence claim
+rows over PostgreSQL (ADR-0025), on the SQL session, with or without EF Core: right before executing a recurring occurrence, a
 node claims it in the `elarion_scheduler_claims` table, and exactly one node wins — the others record
 the occurrence as skipped (`claimed-elsewhere`) and continue. See
 [Multi-node coordination](/docs/capabilities/scheduling/multi-node) for the architecture, diagrams,
 and practical trade-offs.
 
 ```csharp
-// In Program.cs, next to AddElarionScheduler (either order):
-builder.Services.AddElarionScheduler(builder.Configuration);
-builder.Services.AddElarionSchedulerEntityFrameworkCore<AppDbContext>();
+// In Program.cs, beside builder.AddElarion(…) (either order):
+builder.Services.AddElarionPostgreSqlSchedulerClaims();
 
-// In OnModelCreating (or [GenerateElarionSchedulerClaims] on a [GenerateDbSets] context):
-modelBuilder.UseElarionSchedulerClaims();
+// The claims table is a step of its own migration stream, applied by the host's migration plan:
+builder.Services.AddElarionMigrations();
 ```
 
 How the claim dedupes depends on the schedule kind: **cron** occurrences are wall-clock deterministic

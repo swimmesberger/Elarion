@@ -15,7 +15,6 @@ public sealed class HandlerRegistrationGeneratorCacheTests {
         using Elarion.Abstractions;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
 
         namespace Sample.App {
             [AppModule("App")]
@@ -70,7 +69,7 @@ public sealed class HandlerRegistrationGeneratorCacheTests {
     public void DiscoveryStaysCached_WhenAnUnrelatedFileChanges() {
         // The strict form: candidate discovery is per-node, so editing another file must not re-bind the
         // handler's file at all (reason Cached, not merely Unchanged). The "Handlers" resolution stage is
-        // deliberately excluded — it combines the compilation to keep cross-file [DecoratorList]/[Require*]
+        // deliberately excluded — it combines the compilation to keep cross-file [HandlerDecorator]/[Require*]
         // state fresh, re-running (cheaply, over known handlers only) with an equal, emission-cached output.
         GeneratorCacheAssert.ReusesDiscoveryAfterUnrelatedFileEdit(
             new HandlerRegistrationGenerator(),

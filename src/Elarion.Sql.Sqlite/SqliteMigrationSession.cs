@@ -11,21 +11,13 @@ namespace Elarion.Sql.Sqlite;
 /// </summary>
 internal sealed class SqliteMigrationSession(
     SqliteConnection connection,
-    SqliteSchemaHistory history,
     int commandTimeoutSeconds,
     SemaphoreSlim? gate) : IMigrationSession {
     public DbConnection Connection => connection;
 
-    public Task EnsureHistoryTableAsync(CancellationToken cancellationToken) {
-        return history.EnsureTableAsync(cancellationToken);
-    }
-
-    public Task<bool> HistoryTableExistsAsync(CancellationToken cancellationToken) {
-        return history.TableExistsAsync(cancellationToken);
-    }
-
-    public Task<IReadOnlyList<AppliedMigrationRow>> LoadHistoryAsync(CancellationToken cancellationToken) {
-        return history.LoadAsync(cancellationToken);
+    /// <summary>SQLite has no schemas: a stream's schema becomes the start of its history table's name (ADR-0143).</summary>
+    public IMigrationHistory GetHistory(MigrationHistoryLocation location) {
+        return new SqliteSchemaHistory(connection, SqliteSchemaHistory.TableNameOf(location), commandTimeoutSeconds);
     }
 
     public async Task ExecuteSqlAsync(string sql, DbTransaction? transaction, CancellationToken cancellationToken) {
@@ -39,17 +31,44 @@ internal sealed class SqliteMigrationSession(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public Task InsertHistoryRowAsync(MigrationHistoryRecord historyRow, DbTransaction? transaction,
+    /// <summary>
+    /// The table <paramref name="tableName"/> itself, without a schema, and every table <c>{schema}_{tableName}</c>,
+    /// with that schema: SQLite keeps a stream's history in a table whose name starts with the stream's schema.
+    /// </summary>
+    public async Task<IReadOnlyList<MigrationHistoryLocation>> FindHistoriesAsync(string tableName,
         CancellationToken cancellationToken) {
-        return history.InsertAsync(historyRow, transaction, cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
+        command.CommandTimeout = commandTimeoutSeconds;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var found = new List<MigrationHistoryLocation>();
+        var suffix = "_" + tableName;
+        while (await reader.ReadAsync(cancellationToken)) {
+            var name = reader.GetString(0);
+            if (string.Equals(name, tableName, StringComparison.OrdinalIgnoreCase))
+                found.Add(new MigrationHistoryLocation { TableName = tableName });
+            else if (name.Length > suffix.Length && name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                found.Add(new MigrationHistoryLocation { Schema = name[..^suffix.Length], TableName = tableName });
+        }
+
+        return found;
     }
 
-    public Task DeleteHistoryRowAsync(int installedRank, CancellationToken cancellationToken) {
-        return history.DeleteAsync(installedRank, cancellationToken);
-    }
+    /// <summary>
+    /// Drops the history table of an orphaned stream, and nothing else: SQLite has no schema that holds the stream's
+    /// tables, and a table's name does not say for certain which stream created it, so those tables stay.
+    /// </summary>
+    public async Task<bool> DropStreamAsync(MigrationHistoryLocation history, CancellationToken cancellationToken) {
+        if (history.Schema is null)
+            throw new MigrationException(
+                $"The history {history} is the application's stream's; it is never dropped as a stream.");
 
-    public Task MarkHistoryRowAppliedAsync(int installedRank, string? checksum, CancellationToken cancellationToken) {
-        return history.MarkAppliedAsync(installedRank, checksum, cancellationToken);
+        var table = SqliteSchemaHistory.TableNameOf(history).Replace("\"", "\"\"", StringComparison.Ordinal);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"DROP TABLE IF EXISTS \"{table}\"";
+        command.CommandTimeout = commandTimeoutSeconds;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        return false;
     }
 
     public async ValueTask DisposeAsync() {

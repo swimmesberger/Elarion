@@ -60,27 +60,23 @@ pub/sub: call the target handler directly instead of publishing an event (see
 <Callout type="warn">
   **A domain-event handler runs nested in the command's pipeline.** The domain plane dispatches inline in
   the publisher's scope, so a handler consumer's decorator pipeline runs *inside* the command that
-  published the event — same scope, same `DbContext`, same transaction. Give domain-event handlers a
-  **read-only / minimal pipeline**: a nested **transaction** or **resilience** decorator is wrong, since
-  opening a nested transaction or retrying writes against the already-dirty `DbContext` would corrupt the
-  command's unit of work. Tracing, validation, and cache-invalidation nest safely. Integration-event
-  handlers are the opposite — they run on a **fresh scope after commit**, so the full pipeline (including
-  a transaction decorator) is exactly right.
+  published the event — same scope, same `DbContext`, same transaction. A nested **transaction** or
+  **resilience** step is wrong there, since opening a nested transaction or retrying writes against the
+  already-dirty `DbContext` would corrupt the command's unit of work; an application decorator of yours that
+  writes or retries should skip domain events with an
+  [`AppliesTo` predicate](/docs/concepts/decorator-pipelines#conditional-attachment-with-appliesto). Tracing,
+  validation, and cache-invalidation nest safely. Integration-event handlers are the opposite — they run on a
+  **fresh scope after commit**, so the full pipeline is exactly right.
 </Callout>
 
-The clean way to get this right is a
-[transaction decorator with an `AppliesTo` predicate](/docs/concepts/decorator-pipelines#conditional-attachment-with-appliesto)
-that matches commands and integration-event handlers but **not** domain-event handlers — the generator
-then never attaches it to a domain-event handler, and the integration handler keeps it because its request
-is an `IIntegrationEvent`. One decorator, attached precisely at compile time, covers commands, queries,
-domain events, and integration events with no per-handler pipeline tags. Avoid a separate pipeline
-attribute per handler kind for this. It would work, because pipeline attributes are most-specific-wins,
-but it repeats what the request type already says and must be remembered on every new handler (see
-[decorator pipelines](/docs/concepts/decorator-pipelines#defining-named-pipelines)).
+The framework gets the transaction right on its own: the pipeline's
+[transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) never wraps a domain-event
+handler, wraps an `[AllowDuplicates]` integration consumer, and leaves an inboxed integration consumer to the
+inbox, which owns its unit of work. Nothing is declared per handler.
 
 ```csharp
-// Domain-event handler: shares the publisher's DbContext and transaction, so it must NOT
-// open a nested transaction. With an AppliesTo predicate it needs no pipeline annotation at all.
+// Domain-event handler: shares the publisher's DbContext and transaction. The transaction stage
+// does not wrap it, so it needs no annotation at all.
 [ConsumeEvent]
 public sealed class RecalculateTotals(AppDbContext db) : IHandler<InvoiceLineAdded> {
     public async ValueTask<Result> HandleAsync(InvoiceLineAdded e, CancellationToken ct) {
@@ -167,10 +163,11 @@ exactly that write, done for you.
 
 Two things to know about the default:
 
-- **Durability follows the idempotency store.** The delivery tiers register the in-memory store
-  automatically (process-local dedup); pair the outbox with
-  [`AddElarionIdempotencyEntityFrameworkCore`](/docs/concepts/idempotency) so inbox claims survive
-  restarts — the outbox is durable, so its inbox should be too.
+- **Durability follows the idempotency store.** The in-memory bus registers the in-memory store (process-local
+  dedup); the outbox registers none, so pair it with
+  [`Elarion.Idempotency.PostgreSql`](/docs/concepts/idempotency), which `builder.AddElarion(…)` registers when the
+  host names PostgreSQL, so inbox claims survive restarts — the outbox is durable, so its inbox should be too. A host
+  with inbox consumers and no store refuses to start.
 - **Retention outlives retries.** Inbox rows expire like idempotency keys after 24 h — comfortably above
   the outbox's maximum retry window (≈43 minutes at the defaults). The margin matters: a still-retrying
   message must never re-run because its claim was purged.
@@ -335,9 +332,9 @@ hand-registered descriptor is also **always active** — module feature-gating h
 
 <Cards>
   <Card title="Event backends" href="/docs/capabilities/events/backends">
-    Where integration consumers run from: the in-memory pump or the durable EF Core outbox.
+    Where integration consumers run from: the in-memory pump or the durable transactional outbox.
   </Card>
   <Card title="Decorator pipelines" href="/docs/concepts/decorator-pipelines">
-    How `AppliesTo` attaches the transaction decorator to the right consumers and not the wrong ones.
+    Which consumers the transaction stage wraps, and how `AppliesTo` keeps your own decorators off the wrong ones.
   </Card>
 </Cards>

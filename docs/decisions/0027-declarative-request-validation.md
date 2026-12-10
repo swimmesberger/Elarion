@@ -6,7 +6,8 @@ status: stable
 ---
 # ADR-0027: Declarative request validation
 
-- Status: Accepted
+- Status: Accepted (the resolver shape for Microsoft.Extensions.Validation 10 is removed by
+  [ADR-0136](0136-runtime-packages-target-the-current-dotnet-release-only.md))
 - Date: 2026-07-02
 - Related: [ADR-0017](0017-dependency-light-core.md) (opt-in sibling packages carry heavy runtime dependencies),
   [ADR-0023](0023-canonical-json-serialization.md) (the canonical JSON options and naming policy the error paths

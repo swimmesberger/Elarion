@@ -36,10 +36,54 @@ public sealed class ElarionManifestGeneratorTests {
         diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .Should().BeEmpty();
         generated.Should().Contain("Elarion.Manifest.Schema")
-            .And.Contain("Elarion.Manifest.Module.v1")
+            .And.Contain("Elarion.Manifest.Module.v3")
             .And.Contain("Elarion.Manifest.HttpEndpoint.v2")
             .And.Contain("Elarion.Manifest.RpcMethod.v2")
             .And.Contain("AssemblyMetadataAttribute");
+    }
+
+    [Fact]
+    public void Manifest_PublishesTheOperationsOwnPermission_WithItsKind() {
+        // ADR-0141: the implicit permission of a handler that declares none reaches consuming assemblies' catalogs,
+        // marked q(uery) or c(ommand) so their Queries/Commands groups include it; an anonymous handler publishes none.
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Authorization;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Manifest;
+
+            [AppModule("Invoicing")]
+            public static class InvoicingModule { }
+
+            public sealed record ListInvoicesQuery : IQuery;
+            public sealed record CreateInvoiceCommand : ICommand;
+            public sealed record PingQuery : IQuery;
+
+            public sealed class ListInvoices : IHandler<ListInvoicesQuery, Result<int>> {
+                public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) => default;
+            }
+
+            [Handler("invoices.create")]
+            public sealed class CreateInvoice : IHandler<CreateInvoiceCommand, Result<int>> {
+                public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
+            }
+
+            [AllowAnonymous]
+            public sealed class Ping : IHandler<PingQuery, Result<int>> {
+                public ValueTask<Result<int>> HandleAsync(PingQuery request, CancellationToken ct) => default;
+            }
+            """;
+
+        var generated = RunGenerator(source, out _);
+
+        generated.Should().Contain("\"Elarion.Manifest.Permission.v1\", \"15:Sample.Manifest8:invoices6:create1:c\"");
+        generated.Should()
+            .Contain("\"Elarion.Manifest.Permission.v1\", \"15:Sample.Manifest9:invoicing12:listInvoices1:q\"");
+        generated.Should().NotContain(":ping");
     }
 
     [Fact]
@@ -52,7 +96,7 @@ public sealed class ElarionManifestGeneratorTests {
 
             namespace Sample.Manifest;
 
-            [Handler("manifest.get", Transports = HandlerTransports.JsonRpc)]
+            [Handler("manifest.get", Transports = HandlerTransports.Rpc)]
             [McpHandler(ToolName = "manifest_get")]
             public sealed class GetManifest : IHandler<GetManifest.Query, Result<GetManifest.Response>> {
                 public sealed record Query;
@@ -229,6 +273,79 @@ public sealed class ElarionManifestGeneratorTests {
 
         diagnostics.Should().Contain(diagnostic =>
             diagnostic.Id == "ELHTTP006" && diagnostic.Severity == DiagnosticSeverity.Warning);
+    }
+
+    // ELHTTP008: a route token whose value no request member receives. A body-bound endpoint binds no route value; a
+    // member-wise one binds a token only into a member that binds from the route under its name.
+    [Theory]
+    [InlineData("[HttpEndpoint(\"pages/{slug}\")]", "public sealed record Request(string Slug, string Title) : ICommand;", "slug")]
+    [InlineData("[HttpEndpoint(HttpVerb.Put, \"pages/{id:int}\")]", "public sealed record Request(int Id, string Title);", "id")]
+    [InlineData("[HttpEndpoint(HttpVerb.Patch, \"files/{*path}\")]", "public sealed record Request(string Path);", "path")]
+    [InlineData("[HttpEndpoint(HttpVerb.Post, \"pages/{slug?}\")]", "public sealed record Request(string? Slug);", "slug")]
+    [InlineData("[HttpEndpoint(HttpVerb.Post, \"pages/{slug=home}\")]", "public sealed record Request(string Slug);", "slug")]
+    [InlineData("[HttpEndpoint(\"pages/{slug}\")]", "public sealed record Request(string Title) : IQuery;", "slug")]
+    [InlineData("[HttpEndpoint(HttpVerb.Delete, \"pages/{id:guid}\")]", "public sealed record Request(Guid PageId);", "id")]
+    [InlineData("[HttpEndpoint(\"pages/{slug}\")]", "public sealed record Request : IQuery { [FromQuery] public required string Slug { get; init; } }", "slug")]
+    [InlineData("[HttpEndpoint(HttpVerb.Put, \"pages/{id}\")]", "public sealed record Request { [FromRoute] public required Guid PageId { get; init; } [FromBody] public required Body Body { get; init; } }", "id")]
+    public void Manifest_HttpEndpoint_RouteParameterTheRequestDoesNotReceive_Warns(
+        string attribute, string request, string token) {
+        RunGenerator(RouteSource(attribute, request), out var diagnostics);
+
+        diagnostics.Where(diagnostic => diagnostic.Id == "ELHTTP008").Should().ContainSingle()
+            .Which.Should().Match<Diagnostic>(diagnostic =>
+                diagnostic.Severity == DiagnosticSeverity.Warning
+                && diagnostic.GetMessage(null).Contains($"route parameter '{token}'")
+                && diagnostic.Location != Location.None);
+    }
+
+    [Theory]
+    [InlineData("[HttpEndpoint(\"pages/{slug}\")]", "public sealed record Request(string Slug) : IQuery;")]
+    [InlineData("[HttpEndpoint(\"pages/{id:int}\")]", "public sealed record Request : IQuery { public required int Id { get; init; } }")]
+    [InlineData("[HttpEndpoint(\"files/{*path}\")]", "public sealed record Request(string Path) : IQuery;")]
+    [InlineData("[HttpEndpoint(\"pages/{slug?}\")]", "public sealed record Request(string? Slug) : IQuery;")]
+    [InlineData("[HttpEndpoint(HttpVerb.Delete, \"pages/{ID:guid}\")]", "public sealed record Request(Guid Id);")]
+    [InlineData("[HttpEndpoint(\"pages/{key}\")]", "public sealed record Request : IQuery { [FromRoute(Name = \"key\")] public required string Slug { get; init; } }")]
+    [InlineData("[HttpEndpoint(HttpVerb.Put, \"pages/{id}\")]", "public sealed record Request { [FromRoute] public required Guid Id { get; init; } [FromBody] public required Body Body { get; init; } }")]
+    [InlineData("[HttpEndpoint(\"pages\")]", "public sealed record Request(string Slug, string Title) : ICommand;")]
+    [InlineData("[HttpEndpoint(\"pages/{{draft}}\")]", "public sealed record Request(string Title) : ICommand;")]
+    public void Manifest_HttpEndpoint_RouteParameterTheRequestReceives_DoesNotWarn(string attribute, string request) {
+        RunGenerator(RouteSource(attribute, request), out var diagnostics);
+
+        diagnostics.Should().NotContain(diagnostic => diagnostic.Id == "ELHTTP008");
+    }
+
+    [Fact]
+    public void Manifest_HttpEndpoint_RouteParameterOfABodyBoundEndpoint_NamesTheFixes() {
+        RunGenerator(RouteSource("[HttpEndpoint(\"pages/{slug}\")]",
+            "public sealed record Request(string Slug, string Title) : ICommand;"), out var diagnostics);
+
+        diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "ELHTTP008")
+            .Which.GetMessage(null).Should().Contain("Sample.Manifest.Endpoint").And.Contain("'pages/{slug}'")
+            .And.Contain("a POST endpoint binds its request from the JSON body only").And.Contain("drop the token")
+            .And.Contain("GET or DELETE").And.Contain("[FromRoute]").And.Contain("[FromBody]");
+    }
+
+    private static string RouteSource(string attribute, string request) {
+        return $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Microsoft.AspNetCore.Mvc;
+
+            namespace Sample.Manifest;
+
+            public sealed record Body(string Title);
+
+            {{attribute}}
+            public sealed class Endpoint : IHandler<Endpoint.Request, Result<Endpoint.Response>> {
+                {{request}}
+                public sealed record Response(string Name);
+
+                public ValueTask<Result<Response>> HandleAsync(Request request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<Response>>(new Response("x"));
+            }
+            """;
     }
 
     [Fact]
@@ -471,12 +588,7 @@ public sealed class ElarionManifestGeneratorTests {
 
         const string consumerSource =
             """
-            [assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
 
-            namespace Elarion.AspNetCore {
-                [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                public sealed class GenerateModuleBootstrapperAttribute : System.Attribute { }
-            }
             """;
         var consumer = CSharpCompilation.Create(
             "ManifestConsumer",
@@ -486,7 +598,8 @@ public sealed class ElarionManifestGeneratorTests {
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new AppModuleDiscoveryGenerator().AsSourceGenerator()],
-            parseOptions: parseOptions);
+            parseOptions: parseOptions,
+            optionsProvider: RootNamespaceOptions.Host);
         driver = driver.RunGenerators(consumer, ct);
 
         var diagnostics = driver.GetRunResult().Diagnostics;

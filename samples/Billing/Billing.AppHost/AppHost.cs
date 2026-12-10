@@ -14,11 +14,12 @@ var api = builder.AddProject<Projects.Billing_Api>("api")
     .WithReference(billingDb)
     .WaitFor(billingDb);
 
-// The Vite + React frontend. Aspire runs `npm run dev` and injects the API URL as VITE_API_URL so the
-// generated JSON-RPC client points at the right endpoint. Run `npm install` in Billing.Web/ once beforehand.
+// The Vite + React frontend. Aspire runs `npm run dev` and injects the API's https URL as VITE_API_URL, so the
+// generated client calls the operations over HTTP/2 (trust the development certificate once with
+// `dotnet dev-certs https --trust`). Run `npm install` in Billing.Web/ once beforehand.
 builder.AddViteApp("web", "../Billing.Web")
     .WithReference(api)
-    .WithEnvironment("VITE_API_URL", api.GetEndpoint("http"))
+    .WithEnvironment("VITE_API_URL", api.GetEndpoint("https"))
     .WaitFor(api);
 
 builder.Build().Run();

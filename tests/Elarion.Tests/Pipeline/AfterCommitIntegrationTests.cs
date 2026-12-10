@@ -2,7 +2,6 @@ using System.Data;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
-using Elarion.EntityFrameworkCore.UnitOfWork;
 using Elarion.Pipeline;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -22,11 +21,12 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     public async Task TheWorkRuns_WhenTheWritesAreVisibleToAnotherConnection_AndTheTrackerIsFlushed() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = Guid.CreateVersion7().ToString("N");
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         var work = new AfterCommitWork();
         int? committedRows = null;
         EntityState? trackedState = null;
-        var handler = Pipeline(context, work, new InsertWidget(context, work, (row, ct) => {
+        var handler = Pipeline(session.UnitOfWork, work, new InsertWidget(context, work, (row, ct) => {
             trackedState = context.Entry(row).State;
             return CountAsync(id, ct).ContinueWith(count => committedRows = count.Result, ct);
         }));
@@ -42,10 +42,11 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     public async Task FailedResult_CommitsNothing_AndRunsNoWork() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = Guid.CreateVersion7().ToString("N");
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         var work = new AfterCommitWork();
         var ran = false;
-        var handler = Pipeline(context, work, new InsertWidget(context, work, (_, _) => {
+        var handler = Pipeline(session.UnitOfWork, work, new InsertWidget(context, work, (_, _) => {
             ran = true;
             return Task.CompletedTask;
         }) { Fail = true });
@@ -66,12 +67,13 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var id = Guid.CreateVersion7().ToString("N");
         var followUpId = Guid.CreateVersion7().ToString("N");
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
         var work = new AfterCommitWork();
         var followUp = new InsertFollowUp(context) { Fail = followUpFails };
-        var followUpPipeline = Pipeline(context, work, followUp);
+        var followUpPipeline = Pipeline(session.UnitOfWork, work, followUp);
         Result<string>? followUpResult = null;
-        var handler = Pipeline(context, work, new InsertWidget(context, work, async (_, ct) =>
+        var handler = Pipeline(session.UnitOfWork, work, new InsertWidget(context, work, async (_, ct) =>
             followUpResult = await followUpPipeline.HandleAsync(new Insert(followUpId), ct)));
 
         var result = await handler.HandleAsync(new Insert(id), Ct);
@@ -84,36 +86,61 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
     }
 
     [Fact]
-    public async Task TransactionIsolation_OpensTheUnitOfWorkAtTheDeclaredLevel() {
+    public async Task ADeclaredIsolationLevel_OpensTheUnitOfWorkAtThatLevel() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
-        var decorator = new TransactionDecorator<ReadIsolation, Result<string>>(
-            new ReadIsolationHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [],
-            new HandlerMetadata(typeof(SerializableHandler), typeof(ReadIsolation), typeof(Result<string>)));
 
-        var result = await decorator.HandleAsync(new ReadIsolation(), Ct);
+        var result = await ReadSettingAsync(
+            "transaction_isolation", new TransactionDeclaration(IsolationLevel: IsolationLevel.Serializable), null);
 
-        result.Value.Should().Be("serializable");
+        result.Should().Be("serializable");
     }
 
     [Fact]
-    public async Task WithoutTransactionIsolation_TheProviderDefaultApplies() {
+    public async Task WithoutADeclaration_TheProviderLevelAndTheDefaultLockTimeoutApply() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
+
+        (await ReadSettingAsync("transaction_isolation", default, null)).Should().Be("read committed");
+        (await ReadSettingAsync("lock_timeout", default, null)).Should().Be("5s");
+    }
+
+    [Theory]
+    [InlineData(200, "200ms")]
+    [InlineData(0, "0")]
+    public async Task ADeclaredLockTimeout_WinsOverTheHosts(int milliseconds, string expected) {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+
+        var result = await ReadSettingAsync(
+            "lock_timeout", new TransactionDeclaration(LockTimeout: TimeSpan.FromMilliseconds(milliseconds)),
+            new TransactionOptions { LockTimeout = TimeSpan.FromSeconds(30) });
+
+        result.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task AHostWithoutALockTimeout_LeavesTheDatabasesSetting() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+
+        var result = await ReadSettingAsync("lock_timeout", default, new TransactionOptions { LockTimeout = null });
+
+        result.Should().Be("0");
+    }
+
+    private async Task<string> ReadSettingAsync(
+        string setting, TransactionDeclaration declaration, TransactionOptions? options) {
+        await using var session = fixture.CreateSession();
         var decorator = new TransactionDecorator<ReadIsolation, Result<string>>(
-            new ReadIsolationHandler(context), new EfUnitOfWork<UnitOfWorkDbContext>(context), [],
-            new HandlerMetadata(typeof(ReadIsolationHandler), typeof(ReadIsolation), typeof(Result<string>)));
+            new ReadSettingHandler(session.Context, setting), session.UnitOfWork, [], [],
+            declaration: declaration, options: options);
 
-        var result = await decorator.HandleAsync(new ReadIsolation(), Ct);
-
-        result.Value.Should().Be("read committed");
+        return (await decorator.HandleAsync(new ReadIsolation(), Ct)).Value;
     }
 
     [Fact]
     public async Task NestedScope_AskingForAnotherLevel_Throws_InsteadOfRunningWeaker() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
-        var unitOfWork = new EfUnitOfWork<UnitOfWorkDbContext>(context);
+        await using var session = fixture.CreateSession();
+        var context = session.Context;
+        var unitOfWork = session.UnitOfWork;
         await using var outer = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
 
         var act = async () => await unitOfWork.BeginAsync(
@@ -127,10 +154,10 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
         return await other.Widgets.CountAsync(row => row.Id == id, ct);
     }
 
-    private static IHandler<Insert, Result<string>> Pipeline(UnitOfWorkDbContext context, AfterCommitWork work,
+    private static IHandler<Insert, Result<string>> Pipeline(IUnitOfWork unitOfWork, AfterCommitWork work,
         IHandler<Insert, Result<string>> inner) {
         return new AfterCommitDecorator<Insert, Result<string>>(
-            new TransactionDecorator<Insert, Result<string>>(inner, new EfUnitOfWork<UnitOfWorkDbContext>(context), []),
+            new TransactionDecorator<Insert, Result<string>>(inner, unitOfWork, [], []),
             work,
             new HandlerMetadata(typeof(InsertWidget), typeof(Insert), typeof(Result<string>)));
     }
@@ -166,14 +193,12 @@ public sealed class AfterCommitIntegrationTests(PostgreSqlUnitOfWorkFixture fixt
 
     private sealed record ReadIsolation : ICommand;
 
-    private sealed class ReadIsolationHandler(UnitOfWorkDbContext context) : IHandler<ReadIsolation, Result<string>> {
+    private sealed class ReadSettingHandler(UnitOfWorkDbContext context, string setting)
+        : IHandler<ReadIsolation, Result<string>> {
         public async ValueTask<Result<string>> HandleAsync(ReadIsolation request, CancellationToken ct) {
             return await context.Database
-                .SqlQueryRaw<string>("SELECT current_setting('transaction_isolation') AS \"Value\"")
+                .SqlQueryRaw<string>("SELECT current_setting({0}) AS \"Value\"", setting)
                 .SingleAsync(ct);
         }
     }
-
-    [TransactionIsolation(IsolationLevel.Serializable)]
-    private sealed class SerializableHandler;
 }

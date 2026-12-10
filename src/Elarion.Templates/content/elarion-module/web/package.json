@@ -1,0 +1,34 @@
+{
+  "name": "@suite-scope/template-module",
+  "version": "0.1.0",
+  "description": "The UI module of TemplateModule: its manifest on the Elarion contribution kit and its route factory.",
+  "type": "module",
+  "elarion": {
+    "module": "TemplateModule"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@swimmesberger/elarion-contributions": "^0.0.0-elarion",
+    "@tanstack/react-router": ">=1",
+    "react": ">=19"
+  },
+  "devDependencies": {
+    "@swimmesberger/elarion-contributions": "^0.0.0-elarion",
+    "@tanstack/react-router": "^1.170.39",
+    "@types/react": "^19.3.0",
+    "react": "^19.3.0",
+    "typescript": "^6.0.3"
+  }
+}

@@ -1,8 +1,10 @@
+using Elarion.AspNetCore.OpenApi;
 using Elarion.AspNetCore.OpenApi.Transformers;
 using Microsoft.AspNetCore.OpenApi;
-using Microsoft.Extensions.DependencyInjection;
 
-namespace Elarion.AspNetCore.OpenApi;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers OpenAPI document generation for Elarion <c>[HttpEndpoint]</c> handlers on top of

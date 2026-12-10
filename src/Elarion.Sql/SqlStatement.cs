@@ -126,6 +126,7 @@ public sealed class SqlStatement {
     public DbCommand CreateCommand(DbConnection connection) {
         var command = connection.CreateCommand();
         ApplyTo(command);
+        SqlCommandListeners.Notify(command);
         return command;
     }
 
@@ -225,7 +226,7 @@ public sealed class SqlStatement {
         foreach (var item in items) {
             builder.Append(first ? "(" : ", ");
             first = false;
-            AppendParameter(builder, values, item);
+            AppendParameter(builder, values, SqlValueConversions.ToProviderBoxed(item));
         }
 
         if (first)

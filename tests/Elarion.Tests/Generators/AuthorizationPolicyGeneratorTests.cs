@@ -16,7 +16,6 @@ public sealed class AuthorizationPolicyGeneratorTests {
         using Elarion.Abstractions.Authorization;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]

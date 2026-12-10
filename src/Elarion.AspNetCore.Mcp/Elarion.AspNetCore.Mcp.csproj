@@ -7,6 +7,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.JsonRpc\Elarion.JsonRpc.csproj"/>
+    <!-- MapElarion maps the MCP endpoint through the host package's endpoint contributor (ADR-0152). -->
+    <ProjectReference Include="..\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
   </ItemGroup>
 
   <ItemGroup>

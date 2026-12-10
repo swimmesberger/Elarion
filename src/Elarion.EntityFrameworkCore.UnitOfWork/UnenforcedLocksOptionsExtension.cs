@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Coordination;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,15 +10,15 @@ public static class UnenforcedLocksDbContextOptionsExtensions {
     /// <summary>
     /// Makes <see cref="DbContextLockExtensions.LockRowAsync{TEntity}(DbContext, object, RowLockMode, CancellationToken)"/>,
     /// <see cref="DbContextLockExtensions.AdvisoryLockAsync"/> and <see cref="DbContextLockExtensions.TryAdvisoryLockAsync"/>
-    /// lock nothing on this context, for <b>tests on a provider without PostgreSQL's locks</b> (EF InMemory, SQLite) that
-    /// do not exercise locking. The provider and transaction checks are skipped. Everything else still runs: keys and
-    /// scopes are validated, and <c>LockRowAsync</c> still answers whether a visible row has the key, so a handler's
-    /// not-found path behaves as in production.
+    /// lock nothing on this context, for <b>tests that do not exercise locking</b>: on a provider without locks, or on
+    /// SQLite outside a transaction. The provider and transaction checks are skipped. Everything else still runs: keys
+    /// and scopes are validated, and <c>LockRowAsync</c> still answers whether a visible row has the key, so a
+    /// handler's not-found path behaves as in production.
     /// </summary>
     /// <remarks>
     /// It is an explicit opt-in on the test context's own options, never a fallback: a context without it still fails
-    /// closed on another provider. A PostgreSQL context that carries it throws at its first lock, so a production
-    /// context cannot be left unenforced by a shared options helper. Locking itself is tested on PostgreSQL.
+    /// closed. A PostgreSQL context that carries it throws at its first lock, so a production context cannot be left
+    /// unenforced by a shared options helper. Locking itself is tested on PostgreSQL and SQLite (ADR-0151).
     /// </remarks>
     /// <example>
     /// <code>

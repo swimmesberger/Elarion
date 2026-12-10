@@ -11,7 +11,7 @@
     {
       "name": "billing-web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "samples/Billing/web", "run", "dev"],
+      "runtimeArgs": ["--prefix", "samples/Billing/Billing.Web", "run", "dev"],
       "port": 5173
     },
     {

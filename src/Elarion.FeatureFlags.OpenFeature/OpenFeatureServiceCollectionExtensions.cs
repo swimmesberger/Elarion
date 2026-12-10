@@ -1,8 +1,10 @@
 using Elarion.Abstractions.Features;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.FeatureFlags.OpenFeature;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.FeatureFlags.OpenFeature;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registration helpers for the OpenFeature-backed Elarion feature-flag provider.

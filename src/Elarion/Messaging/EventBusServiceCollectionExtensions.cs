@@ -1,8 +1,10 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Elarion.Abstractions.Messaging;
+using Elarion.Messaging;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Messaging;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the in-memory domain event (Plane A) bus runtime.

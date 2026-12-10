@@ -48,6 +48,26 @@ public static class ErrorCodes {
     public const string IdempotencyKeyReused = "idempotency.key_reused";
 
     /// <summary>
+    /// The record a command changes was changed by someone else since it was read; nothing was committed, and the
+    /// caller reloads and decides again (<see cref="ErrorKind.Conflict"/>). The answer to a stale row
+    /// (<see cref="Pipeline.ConcurrencyFailureKind.StaleRow"/>), and to a key statement of the SQL tier whose version no
+    /// longer matches.
+    /// </summary>
+    public const string ConcurrencyConflict = "concurrency.conflict";
+
+    /// <summary>
+    /// The command lost to concurrent activity — a serialization failure or a deadlock; nothing was committed, and the
+    /// caller sends the same request again (<see cref="ErrorKind.Conflict"/>).
+    /// </summary>
+    public const string ConcurrencyContended = "concurrency.contended";
+
+    /// <summary>
+    /// A lock the command needed was not available in time; nothing was committed, and the caller sends the same request
+    /// again a moment later (<see cref="ErrorKind.Conflict"/>).
+    /// </summary>
+    public const string ConcurrencyLocked = "concurrency.locked";
+
+    /// <summary>
     /// A previewable command's outcome no longer matches the preview the caller confirmed; nothing was committed and
     /// the error's data is the new outcome (<see cref="ErrorKind.Conflict"/>).
     /// </summary>
@@ -83,6 +103,24 @@ public static class ErrorCodes {
     /// the payload is an <see cref="UploadFileExtensionData"/> (<see cref="ErrorKind.Validation"/>).
     /// </summary>
     public const string UploadFileExtension = "upload.file_extension";
+
+    /// <summary>
+    /// The operation wire has no operation of that name, or the operation is on another transport only (HTTP 404,
+    /// <see cref="ErrorKind.NotFound"/>). The request never reached a handler.
+    /// </summary>
+    public const string OperationNotFound = "operation.not_found";
+
+    /// <summary>
+    /// A command was called under the <c>QUERY</c> method, which only a query accepts (HTTP 405). The request never
+    /// reached a handler.
+    /// </summary>
+    public const string MethodNotAllowed = "request.method_not_allowed";
+
+    /// <summary>
+    /// A call on the operation wire was not sent as JSON (<c>Content-Type: application/json</c>; HTTP 415). The
+    /// request never reached a handler.
+    /// </summary>
+    public const string UnsupportedMediaType = "request.unsupported_media_type";
 
     /// <summary>Returns the default code of <paramref name="kind"/>.</summary>
     public static string ForKind(ErrorKind kind) {

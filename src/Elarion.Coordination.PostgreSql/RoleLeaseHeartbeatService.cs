@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -7,16 +6,15 @@ namespace Elarion.Coordination.PostgreSql;
 /// <summary>
 /// Renews (or keeps attempting to acquire) one role lease on
 /// <see cref="RoleLeaseOptions.RenewInterval"/>. A failed renewal round is logged and retried on the
-/// next tick — <see cref="PostgreSqlRoleLease{TDbContext}.IsHeld"/> decays on its own through the
+/// next tick — <see cref="PostgreSqlRoleLease.IsHeld"/> decays on its own through the
 /// safety margin, so a database outage degrades to "nobody holds the role" (fail-closed), never to
 /// two holders. On shutdown the lease is released so failover is immediate.
 /// </summary>
-internal sealed class RoleLeaseHeartbeatService<TDbContext>(
-    PostgreSqlRoleLease<TDbContext> lease,
+internal sealed class RoleLeaseHeartbeatService(
+    PostgreSqlRoleLease lease,
     RoleLeaseOptions options,
     TimeProvider timeProvider,
-    ILogger<RoleLeaseHeartbeatService<TDbContext>> logger) : BackgroundService
-    where TDbContext : DbContext {
+    ILogger<RoleLeaseHeartbeatService> logger) : BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         using var timer = new PeriodicTimer(options.RenewInterval, timeProvider);
         while (!stoppingToken.IsCancellationRequested) {

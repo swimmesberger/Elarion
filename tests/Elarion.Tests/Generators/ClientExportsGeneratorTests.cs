@@ -21,7 +21,6 @@ public sealed class ClientExportsGeneratorTests {
         using Elarion.Abstractions;
         using Elarion.Abstractions.Modules;
 
-        [assembly: UseElarion]
         """;
 
     private const string ConstantsFile = "Sample_App_AppModuleElarionModuleServices.ClientConstants.g.cs";

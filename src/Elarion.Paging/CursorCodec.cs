@@ -44,6 +44,11 @@ public sealed class CursorWriter {
         _buffer.AddRange(tagBytes);
     }
 
+    /// <summary>Appends a Boolean as one byte.</summary>
+    public void WriteBoolean(bool value) {
+        _buffer.Add(value ? (byte)1 : (byte)0);
+    }
+
     /// <summary>Appends a 32-bit signed integer (also used for narrower integral types).</summary>
     public void WriteInt32(int value) {
         Span<byte> bytes = stackalloc byte[sizeof(int)];
@@ -182,6 +187,15 @@ public struct CursorReader {
         if (tag != expectedTag) return false;
 
         reader = new CursorReader(data);
+        return true;
+    }
+
+    /// <summary>Reads a Boolean written as one byte; any byte other than 0 or 1 is malformed.</summary>
+    public bool TryReadBoolean(out bool value) {
+        value = false;
+        if (!TryTake(1, out var span) || span[0] > 1) return false;
+
+        value = span[0] == 1;
         return true;
     }
 

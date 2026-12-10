@@ -5,8 +5,8 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 
 /// <summary>
 /// Batch ingest: <c>InsertManyAsync</c> reuses one prepared command per row, so the handler just projects
-/// inputs to rows. Because this command handler injects <see cref="ISqlSession"/> and the host registered
-/// <c>AddElarionSqlUnitOfWork()</c>, the framework transaction decorator wraps the whole batch in one
+/// inputs to rows. Because this command handler injects <see cref="ISqlSession"/>, which is the unit of work the
+/// host's <c>AddElarionPostgreSql</c> registered, the framework transaction decorator wraps the whole batch in one
 /// transaction on the session's connection. <c>ON CONFLICT DO NOTHING</c> makes retransmits idempotent by
 /// constraint — device gateways resend batches they are not sure were received, and a replayed row hits
 /// the hypertable's composite key; the response reports how many rows were actually new.

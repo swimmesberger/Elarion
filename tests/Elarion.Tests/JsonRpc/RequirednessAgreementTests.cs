@@ -7,6 +7,7 @@ using Elarion.Abstractions.Serialization;
 using Elarion.JsonRpc;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Elarion.Schema;
 
 namespace Elarion.Tests.JsonRpc;
 
@@ -97,7 +98,7 @@ public sealed partial class RequirednessAgreementTests {
                 ValueTask.FromResult<Result<SearchResponse>>(new SearchResponse(r.Query, r.Note, r.Limit, r.Page)))
             .Freeze();
 
-        var schema = JsonNode.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options))!.AsObject();
+        var schema = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options))!.AsObject();
         var required = schema["methods"]!["search"]!["params"]!["required"]!.AsArray()
             .Select(n => n!.GetValue<string>()).ToArray();
         required.Should().Equal("query");
@@ -148,7 +149,7 @@ public sealed partial class RequirednessAgreementTests {
                 ValueTask.FromResult<Result<MeterResponse>>(new MeterResponse(r.Label, r.Medium, r.Kind)))
             .Freeze();
 
-        var method = JsonNode.Parse(JsonRpcSchemaExporter.Generate(dispatcher, options))!["methods"]!["meters.create"]!;
+        var method = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options))!["methods"]!["meters.create"]!;
         if (stringEnums)
             method["params"]!["properties"]!["medium"]!["enum"]!.AsArray().Should().Contain(n => n == null);
         Names(method["params"]!["required"]).Should().Equal("label", "kind");

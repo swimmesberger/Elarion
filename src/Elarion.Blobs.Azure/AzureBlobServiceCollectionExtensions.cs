@@ -1,8 +1,12 @@
 using Azure.Storage.Blobs;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion;
+using Elarion.Blobs;
+using Elarion.Blobs.Azure;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Blobs.Azure;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the Azure Blob Storage implementations of the blob seams.

@@ -1,12 +1,16 @@
 using System.Text;
+using Elarion;
 using Elarion.Abstractions.Identity;
-using Microsoft.AspNetCore.Builder;
+using Elarion.Blobs;
+using Elarion.Blobs.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Elarion.Blobs.AspNetCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
 /// Maps the direct blob-upload endpoints: a pre-upload transport that produces pending blobs the client

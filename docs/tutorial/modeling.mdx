@@ -4,7 +4,8 @@ description: Define the billing entities, the BillingDbContext data-access conte
 ---
 
 Billing has two entities — `Client` and `Invoice` — and three modules. **Clients** and **Invoicing**
-are feature modules; **Core** is an always-on foundation module that owns shared services. In this step
+are modules the host will let configuration switch off; **Core** is an always-on foundation module that owns shared
+services. In this step
 you define the data model and the module boundaries; the handlers come in
 [Write the features](/docs/tutorial/features).
 
@@ -86,7 +87,7 @@ wherever it lives. The `[EntityConfiguration]` attribute on each `IEntityTypeCon
 an entity's participation — it drives both the generated `DbSet<T>` and the `Configure(...)` application,
 so a configured entity is a discovered entity (a plain `IEntityTypeConfiguration<T>` with no attribute is
 ignored). Because configuration is part of the shared data layer, it lives in a `Persistence` layer — a sibling of
-`Modules`, under no `[AppModule]` — not inside a feature module; see
+`Modules`, under no `[AppModule]` — not inside a module; see
 [solution structure](/docs/concepts/solution-structure). It references only the shared-kernel entity, so
 it never crosses a module boundary (ELMOD002 only inspects constructor/field/property surface, never the
 `Configure` body). The generator emits direct `ApplyConfiguration<T>` calls — no
@@ -140,11 +141,10 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
 The concrete `BillingDbContext` lives in the application's persistence layer — the database is application
 logic, not an infrastructure detail — beside the configurations and migrations. Annotate it with
 `[GenerateDbSets]`: the generator emits the matching `DbSet` properties into this partial class and a
-`ConfigureEntities` call that applies every discovered configuration.
+`ConfigureElarion` call that applies every discovered configuration.
 
 ```csharp title="src/Billing.Application/Persistence/BillingDbContext.cs"
 using Elarion.EntityFrameworkCore;
-using Elarion.Messaging.Outbox;
 using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Persistence;
@@ -154,15 +154,14 @@ public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> 
     : DbContext(options) {
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
-        ConfigureEntities(modelBuilder);   // generated
-        modelBuilder.UseElarionOutbox();   // integration-event outbox table (Elarion.Messaging.Outbox)
+        ConfigureElarion(modelBuilder);   // generated
     }
 }
 ```
 
 <Callout type="info">
   `[GenerateDbSets]` goes on the concrete context, the single declaration point for the model. The
-  generated `DbSet`s and `ConfigureEntities` are emitted onto this class, so handlers query it directly.
+  generated `DbSet`s and `ConfigureElarion` are emitted onto this class, so handlers query it directly.
 </Callout>
 
 </Step>
@@ -173,60 +172,55 @@ public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> 
 
 A module is a static partial class marked with `[AppModule]` at the root of a namespace. Everything
 under that namespace belongs to the module, and the generators register its handlers, services, and
-validation metadata for you — the host bootstrapper calls a generated `ConfigureDefaultServices`, gated by the
-module's feature flag, so there are no `Add{Module}…()` calls to write. A module declares only its JSON
+validation metadata for you — the host bootstrapper calls a generated `ConfigureDefaultServices`, behind the
+module's switch when the host makes it switchable, so there are no `Add{Module}…()` calls to write. A module declares only its JSON
 resolver and any extra, non-generated wiring in `ConfigureServices`. See
 [Conventions](/docs/reference/conventions).
 
-**Core** is a foundation module — `Kind = AppModuleKind.Core` keeps it always enabled and initialized
-before feature modules. It owns always-on *domain* capabilities other modules build on — such as the
-account-standing (credit) policy you add next, which Core publishes as a `[ModuleContract]` so `Invoicing`
-can consult it before raising an invoice.
+**Core** is a foundation module: the host will not name it switchable, so it is always on. It owns always-on
+*domain* capabilities other modules build on — such as the account-standing (credit) policy you add next, which
+Core publishes as a `[ModuleContract]` so `Invoicing` can consult it before raising an invoice. Because Invoicing
+injects that contract, Invoicing depends on Core and initializes after it; nothing declares the dependency.
 
 ```csharp title="src/Billing.Application/Modules/Core/CoreModule.cs"
 using Elarion.Abstractions.Modules;
 
 namespace Billing.Application.Modules.Core;
 
-[AppModule("Core", Kind = AppModuleKind.Core)]
+[AppModule("Core")]
 public static partial class CoreModule {
 }
 ```
 
-**Clients** and **Invoicing** are feature modules — enabled by default, switchable with configuration.
-Each publishes its handlers, services, validation metadata, and JSON metadata.
+**Clients** and **Invoicing** are the modules the host will name switchable — on by default, switched off with
+configuration. Each publishes its handlers, services, validation metadata, and JSON metadata.
 
 ```csharp title="src/Billing.Application/Modules/Clients/ClientsModule.cs"
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Modules;
 
 namespace Billing.Application.Modules.Clients;
 
 [AppModule("Clients")]
-public static partial class ClientsModule {
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() => ClientsJsonContext.Default;
-}
+public static partial class ClientsModule;
 ```
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/InvoicingModule.cs"
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Modules;
 
 namespace Billing.Application.Modules.Invoicing;
 
 [AppModule("Invoicing")]
-public static partial class InvoicingModule {
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() => InvoicingJsonContext.Default;
-}
+public static partial class InvoicingModule;
 ```
 
-The `ClientsJsonContext` and `InvoicingJsonContext` referenced above are created in the next step, as
-you add handlers — each module contributes its own [source-generated JSON metadata](/docs/capabilities/serialization).
+Neither module needs JSON code: as you add handlers in the next step, the generators write the
+[JSON metadata](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types) of their requests
+and responses, and each module contributes its own.
 
 <Callout type="info">
-  Because Invoicing is a feature module, an operator can switch it off entirely with
+  Because the host names Invoicing switchable, an operator can switch it off entirely with
   `"Modules": { "Invoicing": { "Enabled": false } }` — handlers, endpoints, JSON metadata, **and**
-  scheduled jobs disappear together. Core ignores that flag by design.
+  scheduled jobs disappear together. Setting it for Core makes the host refuse to start, by design.
 </Callout>
 
 </Step>
@@ -242,21 +236,21 @@ The host needs to register `BillingDbContext` before EF tooling can find it. Add
 `Program.cs` for now (the [Host the API](/docs/tutorial/hosting) step fleshes the rest out):
 
 ```csharp title="src/Billing.Api/Program.cs"
-using Billing.Application;
 using Billing.Application.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
-builder.Services.AddDbContext<BillingDbContext>(o =>
-    o.UseNpgsql(builder.Configuration.GetConnectionString("billing")));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
+    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection)));
 
 var app = builder.Build();
 app.Run();
 ```
 
 Handlers inject `BillingDbContext` directly. The transaction boundary does not need the context at all: it
-goes through the `IUnitOfWork` seam, which [Host the API](/docs/tutorial/hosting) registers over this context.
+goes through the `IUnitOfWork` seam, the SQL session that `UsePostgreSql` registers and the context enlists in.
 
 ```bash
 dotnet ef migrations add Initial \

@@ -7,9 +7,10 @@ using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
 using Elarion.EntityFrameworkCore.UnitOfWork;
-using Elarion.Idempotency.EntityFrameworkCore;
 using Elarion.Pipeline;
+using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Idempotency;
+using Elarion.Tests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -17,7 +18,8 @@ using Xunit;
 namespace Elarion.Tests.Pipeline;
 
 /// <summary>
-/// Previewable commands against real PostgreSQL through the EF Core unit of work (<c>AddElarionUnitOfWork</c>), composed
+/// Previewable commands against real PostgreSQL through the SQL session with an EF Core context on it
+/// (<c>AddElarionPostgreSql</c>, <c>AddElarionDbContext</c>), composed
 /// the way the generated pipeline composes them: the preview decorator outside the application's transaction
 /// decorator. A preview leaves no rows, an unchanged decision commits, and a decision that changed since the preview
 /// refuses to commit.
@@ -34,8 +36,9 @@ public sealed class PreviewDecoratorIntegrationTests(PostgreSqlUnitOfWorkFixture
     private async Task<Result<PreviewImportOutcome>> ImportAsync(
         PreviewImportCommand command, bool withTransactionDecorator = true) {
         var services = new ServiceCollection();
-        services.AddScoped(_ => fixture.CreateContext());
-        services.AddElarionUnitOfWork<UnitOfWorkDbContext>();
+        services.AddLogging();
+        services.AddElarionPostgreSql(fixture.ConnectionString);
+        services.AddElarionDbContext<UnitOfWorkDbContext>((options, connection) => options.UseNpgsql(connection));
         services.ConfigureElarionJson(options => options.TypeInfoResolvers.Add(PreviewTestJsonContext.Default));
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
@@ -45,7 +48,7 @@ public sealed class PreviewDecoratorIntegrationTests(PostgreSqlUnitOfWorkFixture
             new ImportWidgets(sp.GetRequiredService<UnitOfWorkDbContext>());
         if (withTransactionDecorator)
             handler = new TransactionDecorator<PreviewImportCommand, Result<PreviewImportOutcome>>(
-                handler, sp.GetRequiredService<IUnitOfWork>(), []);
+                handler, sp.GetRequiredService<IUnitOfWork>(), [], []);
         handler = new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
             handler, sp.GetService<IUnitOfWork>(), sp.GetRequiredService<IElarionJsonSerialization>());
         return await handler.HandleAsync(command, Ct);
@@ -57,11 +60,11 @@ public sealed class PreviewDecoratorIntegrationTests(PostgreSqlUnitOfWorkFixture
     }
 
     [Fact]
-    public async Task EfUnitOfWork_ClaimsRollback() {
+    public async Task TheSqlSession_ClaimsRollback() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var context = fixture.CreateContext();
+        await using var session = fixture.CreateSession();
 
-        ((IUnitOfWork)new EfUnitOfWork<UnitOfWorkDbContext>(context)).SupportsRollback.Should().BeTrue();
+        session.UnitOfWork.SupportsRollback.Should().BeTrue();
     }
 
     [Fact]
@@ -176,14 +179,18 @@ public sealed class PreviewIdempotencyIntegrationTests(PostgreSqlIdempotencyStor
     : IClassFixture<PostgreSqlIdempotencyStoreFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private Task<Result<PreviewImportOutcome>> ImportAsync(PreviewImportCommand command, string key) {
-        var context = fixture.CreateContext();
-        var unitOfWork = new EfUnitOfWork<IdempotencyIntegrationDbContext>(context);
+    // The EF Core host: the handler adds its row to the context enlisted in the session and leaves the flush to the
+    // unit of work, which is the case the savepoint must get right.
+    private static Task<Result<PreviewImportOutcome>> ImportAsync(
+        StoreTestHost host, PreviewImportCommand command, string key) {
+        var scope = host.CreateScope();
+        var unitOfWork = scope.UnitOfWork;
         var json = PreviewTestJson.Create();
         var decorator = new IdempotencyDecorator<PreviewImportCommand, Result<PreviewImportOutcome>>(
-            new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(new WriteDemoRow(context), unitOfWork, json),
+            new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
+                new WriteDemoRow(scope.Get<StoreHostDbContext>()), unitOfWork, json),
             unitOfWork,
-            new EfCoreIdempotencyStore<IdempotencyIntegrationDbContext>(context, TimeProvider.System),
+            scope.Get<IIdempotencyStore>(),
             new FixedKeyAccessor(key),
             new OutcomePolicy(),
             new AuthenticatedUser(),
@@ -193,32 +200,30 @@ public sealed class PreviewIdempotencyIntegrationTests(PostgreSqlIdempotencyStor
 
     [Fact]
     public async Task Preview_RollsBackItsRows_WhileTheKeyCommits_AndTheCommitIsItsOwnCall() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var host = await fixture.GetHostAsync(StoreHost.EntityFrameworkCore);
         var statement = $"s-{Guid.NewGuid():N}";
         var (previewKey, commitKey) = ($"k-{Guid.NewGuid():N}", $"k-{Guid.NewGuid():N}");
 
-        var preview = await ImportAsync(new PreviewImportCommand(statement, true), previewKey);
+        var preview = await ImportAsync(host, new PreviewImportCommand(statement, true), previewKey);
 
         preview.IsSuccess.Should().BeTrue();
-        await using (var verify = fixture.CreateContext()) {
-            (await verify.DemoRows.CountAsync(row => row.IdempotencyKey == statement, Ct)).Should().Be(0);
-            (await verify.IdempotencyKeys.CountAsync(row => row.Key == previewKey, Ct)).Should().Be(1);
-        }
+        (await host.CountBusinessRowsAsync(statement)).Should().Be(0);
+        (await host.ScalarAsync<long>("SELECT count(*) FROM elarion_idempotency_keys WHERE key = $1", previewKey))
+            .Should().Be(1);
 
         var commit = await ImportAsync(
-            new PreviewImportCommand(statement, PreviewFingerprint: preview.Value.PreviewFingerprint), commitKey);
+            host, new PreviewImportCommand(statement, PreviewFingerprint: preview.Value.PreviewFingerprint), commitKey);
 
         commit.IsSuccess.Should().BeTrue();
-        await using (var verify = fixture.CreateContext())
-            (await verify.DemoRows.CountAsync(row => row.IdempotencyKey == statement, Ct)).Should().Be(1);
+        (await host.CountBusinessRowsAsync(statement)).Should().Be(1);
     }
 
     // Adds one row without saving: the preview decorator's nested scope flushes it, so the idempotency decorator's
     // final SaveChanges finds nothing left to write after the preview rolled back.
-    private sealed class WriteDemoRow(IdempotencyIntegrationDbContext db)
+    private sealed class WriteDemoRow(StoreHostDbContext db)
         : IHandler<PreviewImportCommand, Result<PreviewImportOutcome>> {
         public ValueTask<Result<PreviewImportOutcome>> HandleAsync(PreviewImportCommand request, CancellationToken ct) {
-            db.DemoRows.Add(new DemoRow { Id = $"{request.Statement}-row", IdempotencyKey = request.Statement });
+            db.DemoRows.Add(new StoreDemoRow { Id = $"{request.Statement}-row", Tag = request.Statement });
             return ValueTask.FromResult<Result<PreviewImportOutcome>>(new PreviewImportOutcome([request.Statement], []));
         }
     }

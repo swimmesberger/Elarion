@@ -107,10 +107,14 @@ public sealed class StreamPipelineTests {
             (await enumerator.MoveNextAsync()).Should().BeTrue();
         }
 
+        // The listeners are process-global: every assertion names this test's handler, so a test running in parallel
+        // cannot add to or satisfy it.
         meters.Measurements.Should().Contain(measurement =>
                 measurement.InstrumentName == "handler.execution.count" &&
+                measurement.HasTag("elarion.handler", "stream-test") &&
                 measurement.HasTag("elarion.handler.outcome", "ok"))
             .And.Contain(measurement => measurement.InstrumentName == "handler.execution.count" &&
+                                        measurement.HasTag("elarion.handler", "stream-test") &&
                                         measurement.HasTag("elarion.handler.outcome", "abandoned"));
         activities.Activities.Should().NotContain(activity =>
             Equals(activity.GetTag("elarion.handler.outcome"), "exception") &&
@@ -137,6 +141,7 @@ public sealed class StreamPipelineTests {
 
         meters.Measurements.Should().Contain(measurement =>
             measurement.InstrumentName == "handler.execution.count" &&
+            measurement.HasTag("elarion.handler", "failing-stream") &&
             measurement.HasTag("elarion.handler.outcome", "exception"));
         activities.Activities.Where(activity => activity.DisplayName == "stream failing-stream")
             .Should().OnlyContain(activity => activity.Duration > TimeSpan.Zero);
@@ -168,6 +173,8 @@ public sealed class StreamPipelineTests {
         }
 
         meters.Measurements.Count(m => m.InstrumentName == "handler.execution.count" &&
+                                       (m.HasTag("elarion.handler", "terminal-inner") ||
+                                        m.HasTag("elarion.handler", "terminal-scope")) &&
                                        m.HasTag("elarion.handler.outcome", "exception")).Should().Be(3);
         activities.Activities.Where(a => a.DisplayName is "stream terminal-inner" or "stream terminal-scope")
             .Should().OnlyContain(a => Equals(a.GetTag("elarion.handler.outcome"), "exception"));
@@ -335,14 +342,15 @@ public sealed class StreamPipelineTests {
         using var activity = new Activity("stream").Start();
         var steps = new List<string>();
         var authorizer = new ClaimsAuthorizer(
-            new StubCurrentUser(), [], new AllowAllResourceAuthorizer(), new AuthorizationOptions(),
+            new StubCurrentUser(), [], new AllowAllResourceAuthorizer(),
+            new AuthorizationOptions().GrantAllToAuthenticated(),
             NullLogger<ClaimsAuthorizer>.Instance,
             [new DenyingGlobalRule(AppError.NotFound("Not found."))]);
         var decorator = new StreamAuthorizationDecorator<Request, int>(
             new ProbeHandler(steps),
             new StreamHandlerMetadata(typeof(ProbeHandler), typeof(Request), typeof(int)),
             authorizer,
-            requireAuthenticatedByDefault: true);
+            operationPermission: "probes.stream");
 
         var result = await decorator.HandleAsync(new Request(), TestContext.Current.CancellationToken);
 
@@ -418,17 +426,26 @@ public sealed class StreamPipelineTests {
         using var meters = new MeterCollector(HandlerTelemetry.MeterName);
         using var activity = new Activity("stream").Start();
         var decorator = new StreamAuthorizationDecorator<Request, int>(new ProbeHandler([]),
-            new StreamHandlerMetadata(typeof(ProbeHandler), typeof(Request), typeof(int)),
-            new RecordingAuthorizer(AppError.Unauthorized("no")));
+            new StreamHandlerMetadata(typeof(DeniedStreamHandler), typeof(Request), typeof(int)),
+            new RecordingAuthorizer(AppError.Unauthorized("no")),
+            "probes.denied-stream");
 
         var result = await decorator.HandleAsync(new Request(), TestContext.Current.CancellationToken);
 
         result.IsSuccess.Should().BeFalse();
         activity.GetTagItem("elarion.authorization.outcome").Should().Be("unauthorized");
         meters.Measurements.Should().Contain(m => m.InstrumentName == "handler.authorization.denied.count" &&
+                                                  m.HasTag("elarion.handler", nameof(DeniedStreamHandler)) &&
                                                   m.HasTag("elarion.authorization.outcome", "unauthorized"));
-        meters.Measurements.Should().NotContain(m => m.InstrumentName == "handler.execution.count");
+        // Only this handler's measurements: the meter listener is process-global, and a test running in parallel
+        // records executions of its own handlers into it.
+        meters.Measurements.Should().NotContain(m => m.InstrumentName == "handler.execution.count" &&
+                                                     (m.HasTag("elarion.handler", nameof(DeniedStreamHandler)) ||
+                                                      m.HasTag("elarion.handler", "probes.denied-stream")));
     }
+
+    /// <summary>The handler type the denial test's metadata names: a name no other test's handler has.</summary>
+    private sealed class DeniedStreamHandler;
 
     private sealed record ResourceRequest(Owner Owner);
 

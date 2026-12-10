@@ -1,7 +1,6 @@
-using Elarion.Abstractions.Idempotency;
-using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
+using Microsoft.Extensions.Logging;
 
 namespace Elarion.Pipeline;
 
@@ -10,55 +9,60 @@ namespace Elarion.Pipeline;
 /// makes commit atomically on a successful <see cref="IResultLike"/> result and roll back otherwise.
 /// </summary>
 /// <remarks>
-/// Framework-owned and reusable (other features compose the same unit-of-work boundary). It attaches only to
-/// commands and integration-event handlers — the operations that own a new unit of work — via the
-/// compile-time <see cref="AppliesTo"/> predicate, and it deliberately skips <c>[Idempotent]</c> handlers,
-/// which own the transaction themselves (so a handler is never wrapped in two nested transactions), and commands
-/// marked <see cref="NoTransactionAttribute"/>.
+/// The transaction stage of the handler pipeline (ADR-0146). The generator attaches it, when the host registers a unit
+/// of work, to every command and every <c>[AllowDuplicates]</c> integration-event consumer, except those whose pipeline
+/// already owns the unit of work (<c>[Idempotent]</c> commands and inboxed consumers, so a handler is never wrapped in
+/// two nested transactions) and those marked <see cref="NoTransactionAttribute"/>. It sits inside the preview,
+/// idempotency and resilience stages and outside the <c>Inner</c> slot.
 /// <para>
-/// An exception from the handler or from the commit — a deferred constraint is checked only at <c>COMMIT</c> — is
-/// offered to the registered <see cref="IUnitOfWorkFailureTranslator"/>s, with this handler's <see cref="HandlerMetadata"/>
-/// so a translator can answer for some handlers only; the first error one returns becomes the
-/// command's failed result after the rollback, so a constraint the caller can act on answers like any other failure
-/// instead of an unexpected error.
+/// The transaction is opened as the command's <see cref="TransactionAttribute"/> declares, the generator passing the
+/// declaration as a constant, and otherwise with the host's <see cref="TransactionOptions"/>: the provider's isolation
+/// level and the host's lock timeout (ADR-0147).
 /// </para>
 /// <para>
-/// A handler marked <see cref="TransactionIsolationAttribute"/> gets its unit of work at that isolation level; the
-/// generator passes the handler's <see cref="HandlerMetadata"/> so the attribute is read once per pipeline, not per
-/// call (ADR-0123).
+/// When the database aborted the transaction (a serialization failure or a deadlock), nothing of it was committed, and
+/// this scope owned the transaction, the handler runs again from its first read, up to the declared number of runs,
+/// after a short random delay; the after-commit work and the tracked changes of the failed run are discarded first
+/// (ADR-0147). A scope that joined an open transaction leaves such a failure to the owner of that transaction, which
+/// runs the whole of it again.
+/// </para>
+/// <para>
+/// Any other exception from the handler or from the commit — a deferred constraint is checked only at <c>COMMIT</c> —
+/// and an aborted transaction with no run left are classified by the <see cref="IConcurrencyFailureClassifier"/>s and
+/// offered to the registered <see cref="IUnitOfWorkFailureTranslator"/>s, with this handler's
+/// <see cref="HandlerMetadata"/> so a translator can answer for some handlers only; the first error one returns becomes
+/// the command's failed result after the rollback. When none answers, a concurrency failure becomes the framework's
+/// conflict (<see cref="ErrorCodes.ConcurrencyConflict"/>, <see cref="ErrorCodes.ConcurrencyContended"/> or
+/// <see cref="ErrorCodes.ConcurrencyLocked"/>, ADR-0138), logged as a warning; any other exception, the exception of an
+/// integration-event consumer, and that of a handler whose response is not a result propagate.
 /// </para>
 /// </remarks>
 public sealed class TransactionDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     IUnitOfWork unitOfWork,
     IEnumerable<IUnitOfWorkFailureTranslator> failureTranslators,
-    HandlerMetadata? handler = null
+    IEnumerable<IConcurrencyFailureClassifier> concurrencyFailureClassifiers,
+    HandlerMetadata? handler = null,
+    ILoggerFactory? loggerFactory = null,
+    TransactionDeclaration declaration = default,
+    TransactionOptions? options = null
 ) : IHandler<TRequest, TResponse> {
-    private readonly UnitOfWorkOptions _options = TransactionOptionsCache.For(handler);
+    private readonly TransactionOptions _options = options ?? TransactionOptions.Default;
 
-    // The container resolves IEnumerable<T> as an array, so the common case copies nothing; the translators are asked
-    // only on the exception path.
+    private readonly UnitOfWorkOptions _unitOfWorkOptions = new() {
+        IsolationLevel = declaration.IsolationLevel,
+        LockTimeout = declaration.LockTimeout ?? (options ?? TransactionOptions.Default).LockTimeout
+    };
+
+    private readonly int _runs = UnitOfWorkRuns.Runs(declaration, options ?? TransactionOptions.Default);
+
+    // The container resolves IEnumerable<T> as an array, so the common case copies nothing; translators and
+    // classifiers are asked only on the exception path.
     private readonly IUnitOfWorkFailureTranslator[] _failureTranslators =
         failureTranslators as IUnitOfWorkFailureTranslator[] ?? [.. failureTranslators];
 
-    /// <summary>
-    /// Attaches to commands and integration-event handlers, except those whose pipeline already owns the unit of
-    /// work: <see cref="IdempotentAttribute"/> commands, and integration-event consumers under the default-on
-    /// inbox (ADR-0022) — only an <c>[AllowDuplicates]</c> opt-out gets the plain transaction back — and commands
-    /// that opted out with <see cref="NoTransactionAttribute"/>.
-    /// </summary>
-    public static bool AppliesTo(HandlerMetadata handler) {
-        if (handler.GetAttribute<IdempotentAttribute>() is not null || handler.GetAttribute<NoTransactionAttribute>() is not null)
-            return false;
-
-        // Mirrors the generator's inbox attachment: an integration-event consumer is inboxed by default, and the
-        // inbox decorator owns the transaction (claim + business writes commit atomically). Wrapping it again
-        // here would nest two units of work.
-        if (handler.RequestType.IsAssignableTo(typeof(IIntegrationEvent)))
-            return handler.GetAttribute<AllowDuplicatesAttribute>() is not null;
-
-        return handler.RequestType.IsAssignableTo(typeof(ICommand));
-    }
+    private readonly IConcurrencyFailureClassifier[] _classifiers =
+        concurrencyFailureClassifiers as IConcurrencyFailureClassifier[] ?? [.. concurrencyFailureClassifiers];
 
     /// <inheritdoc />
     /// <remarks>
@@ -68,59 +72,42 @@ public sealed class TransactionDecorator<TRequest, TResponse>(
     /// The request token still cancels the handler itself; only the finalizing commit is uncancellable.
     /// </remarks>
     public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
-        await using var scope = await unitOfWork.BeginAsync(_options, ct).ConfigureAwait(false);
-        TResponse response;
-        try {
-            response = await inner.HandleAsync(request, ct).ConfigureAwait(false);
+        for (var run = 1;; run++) {
+            var afterCommitMark = AfterCommitWork.Mark();
+            var ownsTransaction = false;
+            ConcurrencyFailureKind aborted;
+            UnitOfWorkFailureAnswer<TResponse> answer;
+            try {
+                // The begin is inside: SQLite reports a busy database when EF Core begins its write transaction.
+                await using var scope = await unitOfWork.BeginAsync(_unitOfWorkOptions, ct).ConfigureAwait(false);
+                ownsTransaction = scope.OwnsTransaction;
+                var response = await inner.HandleAsync(request, ct).ConfigureAwait(false);
 
-            if (ResultInspection.IsSuccess(response))
-                await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-            else
-                await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (_failureTranslators.Length > 0 && TryTranslate(ex, out var failure)) {
-            // Disposing the scope rolls back what the commit or the handler left open (a nested scope only to its
-            // savepoint), so the failure is returned with the unit of work already discarded.
-            return failure;
-        }
+                if (ResultInspection.IsSuccess(response))
+                    await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                else
+                    await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
 
-        return response;
+                return response;
+            }
+            // The filters run before the scope is disposed, while the failed transaction may still hold its locks, so
+            // they do no I/O (the classifiers and translators are synchronous). Disposing the scope then rolls back what
+            // the commit or the handler left open (a nested scope only to its savepoint), and only then is the answer
+            // logged or the run repeated.
+            catch (Exception ex) when (UnitOfWorkRuns.RunAgain(
+                                           ex, ownsTransaction, run, _runs, _classifiers, ct, out aborted)) { }
+            catch (Exception ex) when (UnitOfWorkFailureAnswers.TryAnswer(
+                                           ex, Handler, _failureTranslators, _classifiers, ownsTransaction, out answer)) {
+                UnitOfWorkFailureAnswers.Report(answer, loggerFactory);
+                return answer.Failure;
+            }
+
+            await UnitOfWorkRuns.PrepareAsync(unitOfWork, Handler, aborted, run, afterCommitMark, _options, ct)
+                .ConfigureAwait(false);
+        }
     }
 
-    private bool TryTranslate(Exception exception, out TResponse failure) {
-        if (exception is OperationCanceledException) {
-            failure = default!;
-            return false;
-        }
-
-        // The generated pipeline always passes the metadata; a hand-composed decorator without it falls back to the
-        // inner handler's type, which is the handler itself only when this decorator is innermost.
-        var context = new UnitOfWorkFailureContext {
-            Exception = exception,
-            Handler = handler ?? new HandlerMetadata(inner.GetType(), typeof(TRequest), typeof(TResponse))
-        };
-        foreach (var translator in _failureTranslators)
-            if (translator.Translate(context) is { } error)
-                return ResultInspection.TryCreateFailure(error, out failure!);
-
-        failure = default!;
-        return false;
-    }
-}
-
-/// <summary>
-/// The unit-of-work options a handler declares, read once per handler type: a pipeline is built per scope, and the
-/// attribute lookup is reflection.
-/// </summary>
-internal static class TransactionOptionsCache {
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, UnitOfWorkOptions> Cache = new();
-
-    public static UnitOfWorkOptions For(HandlerMetadata? handler) {
-        return handler is null
-            ? UnitOfWorkOptions.Default
-            : Cache.GetOrAdd(handler.HandlerType, static (_, metadata) =>
-                metadata.GetAttribute<TransactionIsolationAttribute>() is { } isolation
-                    ? new UnitOfWorkOptions { IsolationLevel = isolation.Level }
-                    : UnitOfWorkOptions.Default, handler);
-    }
+    // The generated pipeline always passes the metadata; a hand-composed decorator without it falls back to the inner
+    // handler's type, which is the handler itself only when this decorator is innermost. Built on the failure path only.
+    private HandlerMetadata Handler => handler ?? new HandlerMetadata(inner.GetType(), typeof(TRequest), typeof(TResponse));
 }

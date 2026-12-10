@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using AwesomeAssertions;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.MultiTenancy;
@@ -19,14 +20,56 @@ public sealed class TenantContextTests {
         resolver.Calls.Should().Be(1);
     }
 
+    // A read before the principal is seeded (middleware ahead of UseElarion in the request scope) must not leave the
+    // rest of the request without a tenant.
     [Fact]
-    public void TenantId_CachesAnAbsentTenantToo() {
+    public void TenantId_DoesNotCacheAnAbsentTenant() {
         var resolver = new CountingResolver(null);
         var context = new TenantContext(resolver);
 
-        _ = context.TenantId;
         context.TenantId.Should().BeNull();
+        resolver.TenantId = "tenant-a";
+
+        context.TenantId.Should().Be("tenant-a");
+        resolver.Calls.Should().Be(2);
+    }
+
+    [Fact]
+    public void TenantId_OnceFound_StaysForTheScope_WhenTheSamePrincipalIsSeededAgain() {
+        var resolver = new CountingResolver("tenant-a");
+        var context = new TenantContext(resolver);
+        var principal = new ClaimsPrincipal();
+        context.PrincipalSeeded(principal);
+
+        _ = context.TenantId;
+        resolver.TenantId = "tenant-b";
+        context.PrincipalSeeded(principal);
+
+        context.TenantId.Should().Be("tenant-a");
         resolver.Calls.Should().Be(1);
+    }
+
+    [Fact]
+    public void TenantId_IsResolvedAgain_ForADifferentPrincipal() {
+        var resolver = new CountingResolver("tenant-a");
+        var context = new TenantContext(resolver);
+        context.PrincipalSeeded(new ClaimsPrincipal());
+        _ = context.TenantId;
+
+        resolver.TenantId = "tenant-b";
+        context.PrincipalSeeded(new ClaimsPrincipal());
+
+        context.TenantId.Should().Be("tenant-b");
+    }
+
+    [Fact]
+    public void ADifferentPrincipal_LeavesAnExplicitScopeAlone() {
+        var context = new TenantContext(new CountingResolver("resolved"));
+
+        using (context.Scope("explicit")) {
+            context.PrincipalSeeded(new ClaimsPrincipal());
+            context.TenantId.Should().Be("explicit");
+        }
     }
 
     [Fact]
@@ -138,9 +181,11 @@ public sealed class TenantContextTests {
     private sealed class CountingResolver(string? tenantId) : ITenantResolver {
         public int Calls { get; private set; }
 
+        public string? TenantId { get; set; } = tenantId;
+
         public string? Resolve() {
             Calls++;
-            return tenantId;
+            return TenantId;
         }
     }
 }

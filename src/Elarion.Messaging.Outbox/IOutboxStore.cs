@@ -1,24 +1,25 @@
 namespace Elarion.Messaging.Outbox;
 
 /// <summary>
-/// Storage seam for the outbox, scoped to the ambient unit of work.
+/// Storage seam for the outbox, on the scope's SQL session (ADR-0145).
 /// </summary>
 /// <remarks>
 /// <para>
-/// <see cref="Append"/> runs on the request scope's <see cref="Microsoft.EntityFrameworkCore.DbContext"/> so the
-/// outbox row is saved and committed atomically with the business data — the publisher's unit of work owns
-/// <c>SaveChanges</c>. The claim and finalize operations run on the delivery worker's own scope.
+/// <see cref="AppendAsync"/> runs on the request scope's <c>ISqlSession</c>, the unit of work (ADR-0142), so the
+/// outbox row commits and rolls back with the business data, whether the handler wrote that data through the session
+/// or through an EF Core context enlisted in it. The claim and finalize operations run on the delivery worker's own
+/// scope, outside any transaction, one short statement each.
 /// </para>
 /// <para>
-/// Isolating EF Core behind this seam keeps the bus, dispatcher, and delivery loop database-agnostic and unit-testable.
+/// The seam keeps the bus, dispatcher, and delivery loop unit-testable without a database.
 /// </para>
 /// </remarks>
-public interface IOutboxStore {
+internal interface IOutboxStore {
     /// <summary>
-    /// Tracks <paramref name="message"/> for insertion as part of the caller's unit of work. Does not call
-    /// <c>SaveChanges</c>; the row is persisted when the unit of work commits, and discarded if it rolls back.
+    /// Inserts <paramref name="message"/> on the scope's session, in its open transaction when there is one: the row is
+    /// committed with the unit of work and discarded if it rolls back. Without a transaction the row is written at once.
     /// </summary>
-    void Append(OutboxMessage message);
+    ValueTask AppendAsync(OutboxMessage message, CancellationToken ct);
 
     /// <summary>
     /// Atomically claims up to <paramref name="batchSize"/> eligible pending target groups.

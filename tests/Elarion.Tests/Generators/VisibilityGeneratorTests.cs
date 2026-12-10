@@ -30,7 +30,6 @@ public sealed class VisibilityGeneratorTests {
         using Elarion.Abstractions.Paging;
         using Microsoft.Extensions.DependencyInjection;
 
-        [assembly: UseElarion]
         """;
 
     private const string PreviewSample = Preamble +
@@ -339,7 +338,11 @@ public sealed class VisibilityGeneratorTests {
             + "                    sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>(),\n"
             + "                    sp.GetRequiredService<global::Elarion.Abstractions.Serialization.IElarionJsonSerialization>(),\n"
             + "                    sp.GetService<global::Elarion.Abstractions.Authorization.IPermissionChecker>(),\n"
-            + "                    __Hide0);");
+            + "                    __Hide0,\n"
+            + "                    failureTranslators: sp.GetServices<global::Elarion.Abstractions.Pipeline.IUnitOfWorkFailureTranslator>(),\n"
+            + "                    concurrencyFailureClassifiers: sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),\n"
+            + "                    handler: __handlerMetadata,\n"
+            + "                    loggerFactory: sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
         Compile(source);
     }
 
@@ -373,6 +376,7 @@ public sealed class VisibilityGeneratorTests {
 
                                                  public sealed record ShowContact : IQuery;
 
+                                                 [RequireAuthenticated]
                                                  public sealed class ShowContactHandler : IHandler<ShowContact, Result<Contact>> {
                                                      public ValueTask<Result<Contact>> HandleAsync(ShowContact request, CancellationToken ct) =>
                                                          ValueTask.FromResult(Result<Contact>.Success(new Contact(

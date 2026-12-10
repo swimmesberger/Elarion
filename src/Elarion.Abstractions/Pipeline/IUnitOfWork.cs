@@ -20,7 +20,7 @@ public readonly record struct UnitOfWorkOptions {
     /// </summary>
     public System.Data.IsolationLevel? IsolationLevel { get; init; }
 
-    /// <summary>The default options (no lock timeout).</summary>
+    /// <summary>The default options (no lock timeout, the provider's isolation level).</summary>
     public static UnitOfWorkOptions Default => default;
 }
 
@@ -30,9 +30,9 @@ public readonly record struct UnitOfWorkOptions {
 /// decorator) can wrap a handler in one atomic commit/rollback, without depending on EF Core directly.
 /// </summary>
 /// <remarks>
-/// The heavy EF Core implementation lives in the opt-in <c>Elarion.EntityFrameworkCore.UnitOfWork</c> package
-/// (mirroring the caching/resilience seam-plus-sibling split); core ships a no-op in-memory implementation for
-/// dev/test.
+/// The implementation is the scoped SQL session of <c>Elarion.Sql</c>, on both host tiers (ADR-0142): it owns the
+/// connection and the transaction, and an EF Core context registered with <c>AddElarionDbContext</c> enlists in it.
+/// Core ships a no-op in-memory implementation for dev/test.
 /// </remarks>
 public interface IUnitOfWork {
     /// <summary>
@@ -42,12 +42,49 @@ public interface IUnitOfWork {
     /// </summary>
     /// <remarks>
     /// Fail-closed: the default is <see langword="false"/>, so an implementation claims the capability explicitly. The
-    /// EF Core and SQL-tier units of work return <see langword="true"/>; the in-memory (no-op) default does not.
+    /// SQL session returns <see langword="true"/>; the in-memory (no-op) default does not.
     /// </remarks>
     bool SupportsRollback => false;
 
     /// <summary>Opens a new unit-of-work scope.</summary>
     ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct);
+
+    /// <summary>
+    /// Discards what the scope's data-access handles still hold from a unit of work that rolled back, so that it can run
+    /// again from its first read (ADR-0147): the SQL session asks its participants, and an EF Core context forgets the
+    /// entities it tracked. Called by the owner of a command's unit of work between the rollback of an aborted
+    /// transaction and the next run; the default holds nothing.
+    /// </summary>
+    ValueTask ResetAsync(CancellationToken ct) => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Takes the transaction-scoped advisory locks on <paramref name="keys"/>, in the order given, in the open unit of
+    /// work, and holds them until its transaction ends (ADR-0156). The exclusive stage of a command calls it as the
+    /// first statement of the command's unit of work; a handler locks through its session instead
+    /// (<c>sql.AdvisoryLockAsync</c>).
+    /// </summary>
+    /// <param name="keys">
+    /// The texts of the keys, as <c>AdvisoryLockKey.Text</c> builds them (<c>scope:key</c>); the caller orders them and
+    /// removes duplicates, so two units of work that share keys take them in the same order.
+    /// </param>
+    /// <param name="lockTimeout">
+    /// How long to wait for these locks only, after which the wait fails as <c>concurrency.locked</c>;
+    /// <see cref="TimeSpan.Zero"/> waits without a limit. <see langword="null"/> waits as long as the transaction's own
+    /// lock timeout allows. The transaction's own setting is unchanged afterwards.
+    /// </param>
+    /// <param name="ct">Cancels the wait.</param>
+    /// <remarks>
+    /// Fail-closed: the default throws <see cref="NotSupportedException"/>, so a unit of work that cannot exclude never
+    /// lets an exclusive command run unexcluded. The SQL session takes <c>pg_advisory_xact_lock</c> on PostgreSQL and
+    /// nothing more on SQLite, whose write transaction already holds the database; it refuses outside a transaction. The
+    /// in-memory unit of work keeps a lock per key for as long as its outermost scope is open.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">No unit of work is open.</exception>
+    /// <exception cref="NotSupportedException">The unit of work cannot take such locks.</exception>
+    ValueTask AdvisoryLockAsync(IReadOnlyList<string> keys, TimeSpan? lockTimeout, CancellationToken ct) =>
+        throw new NotSupportedException(
+            $"The unit of work '{GetType().FullName}' cannot take advisory locks, so it cannot run an [Exclusive] " +
+            "command. Register a database for the SQL session (AddElarionPostgreSql, AddElarionSqlite).");
 }
 
 /// <summary>
@@ -55,9 +92,17 @@ public interface IUnitOfWork {
 /// </summary>
 public interface IUnitOfWorkScope : IAsyncDisposable {
     /// <summary>
-    /// Commits all work done in the scope. A backend that owns a change tracker (the EF Core implementation)
-    /// first flushes pending changes so a handler that forgot to save still persists its writes atomically with
-    /// the transaction — a no-op when the handler already saved.
+    /// Whether this scope began the transaction, rather than joining an open one with a savepoint. Only the owner of a
+    /// transaction may run it again after the database aborted it (ADR-0147): a joined scope's reads belong to the outer
+    /// transaction, so the owner repeats the whole of it. Fail-closed: the default is <see langword="false"/>, so a unit
+    /// of work that does not say so is never run again. The SQL session's root scope returns <see langword="true"/>.
+    /// </summary>
+    bool OwnsTransaction => false;
+
+    /// <summary>
+    /// Commits all work done in the scope. The SQL session first saves the tracked changes of every enlisted EF Core
+    /// context, so a handler that forgot to save still persists its writes atomically with the transaction (a no-op
+    /// when the handler already saved).
     /// </summary>
     ValueTask CommitAsync(CancellationToken ct);
 

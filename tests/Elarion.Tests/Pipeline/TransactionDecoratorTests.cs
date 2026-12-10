@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Pipeline;
 using Xunit;
 using Elarion.Pipeline;
@@ -14,7 +13,7 @@ public sealed class TransactionDecoratorTests {
     public async Task SuccessfulResult_Commits() {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
-            new StubHandler(Result<string>.Success("ok")), uow, []);
+            new StubHandler(Result<string>.Success("ok")), uow, [], []);
 
         var result = await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -27,7 +26,7 @@ public sealed class TransactionDecoratorTests {
     public async Task FailedResult_RollsBack() {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
-            new StubHandler(Result<string>.Failure(AppError.BusinessRule("no"))), uow, []);
+            new StubHandler(Result<string>.Failure(AppError.BusinessRule("no"))), uow, [], []);
 
         await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -40,7 +39,7 @@ public sealed class TransactionDecoratorTests {
         var uow = new RecordingUnitOfWork();
         using var cts = new CancellationTokenSource();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
-            new CancelAfterSuccessHandler(cts, Result<string>.Success("ok")), uow, []);
+            new CancelAfterSuccessHandler(cts, Result<string>.Success("ok")), uow, [], []);
 
         // A cancellation arriving after the handler succeeds must not roll back a completed command — the commit
         // runs uncancellably (M8). The recording scope throws if a cancelled token reaches commit.
@@ -52,42 +51,12 @@ public sealed class TransactionDecoratorTests {
     }
 
     [Fact]
-    public void AppliesTo_Command_True_ButNotWhenIdempotent() {
-        AppliesTo(typeof(PlainCommandHandler)).Should().BeTrue();
-        // [Idempotent] owns the unit of work — a second transaction would nest.
-        AppliesTo(typeof(IdempotentCommandHandler)).Should().BeFalse();
-    }
-
-    [Fact]
-    public void AppliesTo_IntegrationConsumer_False_ByDefault_TheInboxOwnsTheTransaction() {
-        // ADR-0022: the default-on inbox decorator claims the message id and runs the consumer inside its own
-        // unit of work, so the plain transaction decorator must stay off — mirroring the [Idempotent] exclusion.
-        AppliesTo(typeof(PlainIntegrationConsumer)).Should().BeFalse();
-    }
-
-    [Fact]
-    public void AppliesTo_IntegrationConsumer_True_WhenDuplicatesAreAllowed() {
-        // [AllowDuplicates] hands the plain transaction back — the consumer has declared redelivery harmless.
-        AppliesTo(typeof(OptedOutIntegrationConsumer)).Should().BeTrue();
-    }
-
-    [Fact]
-    public void AppliesTo_DomainConsumer_False() {
-        AppliesTo(typeof(DomainConsumer)).Should().BeFalse();
-    }
-
-    [Fact]
-    public void AppliesTo_Command_False_WhenItOptsOutWithNoTransaction() {
-        AppliesTo(typeof(NoTransactionCommandHandler)).Should().BeFalse();
-    }
-
-    [Fact]
     public async Task CommitFailure_TheFirstTranslatorThatAnswers_BecomesTheFailedResult() {
         var uow = new RecordingUnitOfWork { CommitFailure = new InvalidOperationException("23P01") };
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new StubHandler(Result<string>.Success("ok")), uow,
             [new Translator(_ => null), new Translator(_ => AppError.Conflict("overlap", "periods.overlap")),
-                new Translator(_ => AppError.Internal("never asked"))]);
+                new Translator(_ => AppError.Internal("never asked"))], []);
 
         var result = await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -101,7 +70,7 @@ public sealed class TransactionDecoratorTests {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new ThrowingHandler(new InvalidOperationException("unique")), uow,
-            [new Translator(_ => AppError.Conflict("taken"))]);
+            [new Translator(_ => AppError.Conflict("taken"))], []);
 
         var result = await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -114,7 +83,7 @@ public sealed class TransactionDecoratorTests {
     public async Task CommitFailure_NoTranslatorAnswers_Propagates() {
         var uow = new RecordingUnitOfWork { CommitFailure = new InvalidOperationException("boom") };
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
-            new StubHandler(Result<string>.Success("ok")), uow, [new Translator(_ => null)]);
+            new StubHandler(Result<string>.Success("ok")), uow, [new Translator(_ => null)], []);
 
         var act = async () => await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -125,7 +94,7 @@ public sealed class TransactionDecoratorTests {
     public async Task Failure_ForAResponseThatIsNotAResult_Propagates() {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<PlainCommand, string>(
-            new PlainHandler(), uow, [new Translator(_ => AppError.Conflict("taken"))]);
+            new PlainHandler(), uow, [new Translator(_ => AppError.Conflict("taken"))], []);
 
         var act = async () => await decorator.HandleAsync(new PlainCommand(), Ct);
 
@@ -137,7 +106,7 @@ public sealed class TransactionDecoratorTests {
         var uow = new RecordingUnitOfWork();
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new ThrowingHandler(new OperationCanceledException()), uow,
-            [new Translator(_ => AppError.Conflict("taken"))]);
+            [new Translator(_ => AppError.Conflict("taken"))], []);
 
         var act = async () => await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -153,7 +122,7 @@ public sealed class TransactionDecoratorTests {
             new ThrowingHandler(new InvalidOperationException("serialization failure")), uow,
             [new Translator(c => c.Handler.GetAttribute<SettlementCommandAttribute>() is not null
                 ? AppError.Conflict("changed concurrently")
-                : null)],
+                : null)], [],
             new HandlerMetadata(handlerType, typeof(TestCommand), typeof(Result<string>)));
 
         var act = async () => await decorator.HandleAsync(new TestCommand(), Ct);
@@ -171,7 +140,7 @@ public sealed class TransactionDecoratorTests {
         UnitOfWorkFailureContext? seen = null;
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new StubHandler(Result<string>.Success("ok")), uow,
-            [new Translator(c => { seen = c; return AppError.Conflict("taken"); })], metadata);
+            [new Translator(c => { seen = c; return AppError.Conflict("taken"); })], [], metadata);
 
         await decorator.HandleAsync(new TestCommand(), Ct);
 
@@ -185,7 +154,7 @@ public sealed class TransactionDecoratorTests {
         UnitOfWorkFailureContext? seen = null;
         var decorator = new TransactionDecorator<TestCommand, Result<string>>(
             new ThrowingHandler(new InvalidOperationException("unique")), uow,
-            [new Translator(c => { seen = c; return null; })]);
+            [new Translator(c => { seen = c; return null; })], []);
 
         await FluentActions.Awaiting(async () => await decorator.HandleAsync(new TestCommand(), Ct))
             .Should().ThrowAsync<InvalidOperationException>();
@@ -217,57 +186,6 @@ public sealed class TransactionDecoratorTests {
 
     private sealed class ThrowingHandler(Exception exception) : IHandler<TestCommand, Result<string>> {
         public ValueTask<Result<string>> HandleAsync(TestCommand request, CancellationToken ct) => throw exception;
-    }
-
-    [NoTransaction]
-    private sealed class NoTransactionCommandHandler : IHandler<TestCommand, Result<string>> {
-        public ValueTask<Result<string>> HandleAsync(TestCommand request, CancellationToken ct) {
-            return ValueTask.FromResult(Result<string>.Success("ok"));
-        }
-    }
-
-    private static bool AppliesTo(Type handlerType) {
-        var handlerInterface = handlerType.GetInterfaces()
-            .First(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IHandler<,>));
-        var args = handlerInterface.GetGenericArguments();
-        return TransactionDecorator<TestCommand, Result<string>>.AppliesTo(
-            new HandlerMetadata(handlerType, args[0], args[1]));
-    }
-
-    private sealed record TestIntegrationEvent : IIntegrationEvent;
-
-    private sealed record TestDomainEvent : IDomainEvent;
-
-    private sealed class PlainCommandHandler : IHandler<TestCommand, Result<string>> {
-        public ValueTask<Result<string>> HandleAsync(TestCommand request, CancellationToken ct) {
-            return ValueTask.FromResult(Result<string>.Success("ok"));
-        }
-    }
-
-    [Elarion.Abstractions.Idempotency.Idempotent]
-    private sealed class IdempotentCommandHandler : IHandler<TestCommand, Result<string>> {
-        public ValueTask<Result<string>> HandleAsync(TestCommand request, CancellationToken ct) {
-            return ValueTask.FromResult(Result<string>.Success("ok"));
-        }
-    }
-
-    private sealed class PlainIntegrationConsumer : IHandler<TestIntegrationEvent> {
-        public ValueTask<Result> HandleAsync(TestIntegrationEvent request, CancellationToken ct) {
-            return ValueTask.FromResult(Result.Success());
-        }
-    }
-
-    [AllowDuplicates]
-    private sealed class OptedOutIntegrationConsumer : IHandler<TestIntegrationEvent> {
-        public ValueTask<Result> HandleAsync(TestIntegrationEvent request, CancellationToken ct) {
-            return ValueTask.FromResult(Result.Success());
-        }
-    }
-
-    private sealed class DomainConsumer : IHandler<TestDomainEvent> {
-        public ValueTask<Result> HandleAsync(TestDomainEvent request, CancellationToken ct) {
-            return ValueTask.FromResult(Result.Success());
-        }
     }
 
     private sealed record TestCommand : ICommand;

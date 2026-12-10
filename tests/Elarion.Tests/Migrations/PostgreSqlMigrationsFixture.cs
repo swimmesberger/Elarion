@@ -18,6 +18,9 @@ public sealed class PostgreSqlMigrationsFixture : IAsyncLifetime {
 
     public string SkipReason { get; private set; } = "";
 
+    /// <summary>The container's id, for running the server's own client tools in it (<c>docker exec</c>).</summary>
+    public string ContainerId => _container!.Id;
+
     public async ValueTask InitializeAsync() {
         try {
             var container = await TestContainerLifecycle.Shared.StartAsync(() =>
@@ -39,7 +42,11 @@ public sealed class PostgreSqlMigrationsFixture : IAsyncLifetime {
         var name = $"mig_test_{Interlocked.Increment(ref _databaseCounter)}";
         await using var connection = new NpgsqlConnection(_container!.GetConnectionString());
         await connection.OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand($"CREATE DATABASE {name}", connection);
+        await using var command = new NpgsqlCommand($"CREATE DATABASE {name}", connection) {
+            // CREATE DATABASE copies the template and waits on a checkpoint, which outlasts the default 30 s on an
+            // engine busy with the rest of the suite.
+            CommandTimeout = 120
+        };
         await command.ExecuteNonQueryAsync(cancellationToken);
 
         return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = name }.ConnectionString;

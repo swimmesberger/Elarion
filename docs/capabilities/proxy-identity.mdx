@@ -22,30 +22,32 @@ The optional **`Elarion.AspNetCore.ProxyIdentity`** package is that adapter:
 - exposes an `ExternalIdentity` record (issuer, subject, e-mail with a trust decision, name, groups, roles) and an
   optional session-snapshot section.
 
-Authentication stays a host concern: handlers still declare `[RequirePermission]`/`[RequireRole]` and read
-`ICurrentUser`; only the host wiring changes ([authorization](/docs/concepts/authorization)).
+Authentication stays a host concern: handlers still require their operation's permission (or declare
+`[RequireRole]`, …) and read `ICurrentUser`; only the host wiring changes ([authorization](/docs/concepts/authorization)).
 
 ## Wiring
 
 ```csharp
-using Elarion.AspNetCore.Identity;        // UseElarionCurrentUser
-using Elarion.AspNetCore.ProxyIdentity;   // AddElarionProxyIdentity
-
+// Before AddElarion: the claim mapping is first-wins, and the composition adds a default one.
 builder.Services.AddElarionProxyIdentity(builder.Configuration, builder.Environment);  // section "ProxyIdentity"
-builder.Services.AddElarionAuthorization();
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseAuthorization(grants => grants.GrantAll("admin")));
 
 var app = builder.Build();
 app.UseElarionCrossOriginProtection();   // the proxy's session cookie is an ambient credential (see below)
 app.UseAuthentication();
-app.UseElarionCurrentUser();   // after authentication, before endpoints
+app.UseElarion();   // after authentication, before endpoints
 app.UseAuthorization();
+app.MapElarion();
 ```
 
 `AddElarionProxyIdentity` binds the `ProxyIdentity` section, applies the optional `configure` callback, validates the
 result and throws an `InvalidOperationException` naming the offending setting when it cannot run. It registers the
 proxy scheme (`ProxyIdentityDefaults.AuthenticationScheme`) as the default and returns the `AuthenticationBuilder`, so
 further named schemes can be added. It also registers `ICurrentUser` mapped to the configured subject, e-mail and role
-claims — registration is first-wins, so call it before any other `AddElarionCurrentUser`; an application that
+claims — registration is first-wins, so call it before `builder.AddElarion(…)`, whose default mapping would otherwise
+come first; an application that
 signs in a principal of its own builds it under these names ([replacing the principal](#replacing-the-principal)).
 
 At startup it logs once what the instance accepts (issuer, key source, header, cookie, e-mail trust) and warns when
@@ -195,7 +197,7 @@ little else:
 | oauth2-proxy | `401` with `Accept: application/json` | Redirect to the provider: a CORS failure |
 
 A browser's `EventSource` sends neither header, so a live-update stream fails without a reason. Elarion's browser
-side handles both: `createSessionRenewal()` from `@swimmesberger/elarion-pwa` marks the JSON-RPC calls, probes a
+side handles both: `createSessionRenewal()` from `@swimmesberger/elarion-pwa` marks the operation calls, probes a
 failing event stream, and answers an expired session with one reload that lets the proxy renew it — see
 [Renewing an expired proxy session](/docs/capabilities/pwa#renewing-an-expired-proxy-session).
 
@@ -418,13 +420,13 @@ It grants nothing by itself; account linking and group-to-permission mapping sta
 ## Replacing the principal
 
 Some applications replace the proxy's principal after authentication, in a middleware between `UseAuthentication` and
-`UseElarionCurrentUser`: they link the person to a local account and sign in that account's principal (built with
+`UseElarion`: they link the person to a local account and sign in that account's principal (built with
 ASP.NET Core Identity's `IUserClaimsPrincipalFactory<TUser>`), or build a principal by hand, for example one carrying
 permissions mapped from identity-provider groups. `ICurrentUser` reads whatever principal is in place through **one**
 claim mapping, `ClaimsCurrentUserOptions`, so the replacement must carry its claims under that mapping's names.
 
-The mapping in effect is the **first one registered**. `AddElarionCurrentUser` adds it with `TryAdd`, and so do the
-packages that call it — `AddElarionProxyIdentity` (the proxy's names: `sub`, `email`, `roles` by default) and
+The mapping in effect is the **first one registered**. `UseCurrentUser` adds it with `TryAdd`, and so do the
+composition's default and the packages that call it — `AddElarionProxyIdentity` (the proxy's names: `sub`, `email`, `roles` by default) and
 `AddElarionIdentity` (Identity's `ClaimTypes.NameIdentifier`/`Email`/`Role`). A later registration is ignored without
 an error. So with the proxy identity registered first, a principal built under Identity's default claim types has no
 user id `ICurrentUser` can find.
@@ -471,8 +473,7 @@ To render an account menu without a second round trip, add the `proxyIdentity` s
 [client-capability snapshot](/docs/concepts/client-capabilities):
 
 ```csharp
-builder.Services.AddElarionSession(builder.Configuration.GetClientCapabilityManifest());
-builder.Services.AddElarionProxyIdentitySessionSection();
+builder.Services.AddElarionProxyIdentitySessionSection();   // the snapshot itself comes with builder.AddElarion(…)
 ```
 
 It carries `email`, `name`, `logoutUrl`, `isDevelopmentIdentity` and `isFixedIdentity` for whoever the proxy signed in,
@@ -487,7 +488,7 @@ anonymous because no local account matches, and also while nobody is, with the u
 [signed out](#seeing-the-signed-out-state-in-development) (`-`). The section is omitted when the proxy signed nobody in and the stand-in
 is not configured; like every section, it is a read-only UX projection.
 
-The snapshot endpoint is anonymous-friendly (`MapElarionSession()` adds no authorization), which is what lets a
-switcher reach a person without an account. A host that puts `.RequireAuthorization()` on it hides the section from
-exactly that person; the names are also available outside the snapshot from `IOptions<ProxyIdentityOptions>`
+The snapshot endpoint is anonymous: `app.MapElarion()` maps it with `AllowAnonymous()`, even when the host puts
+`.RequireAuthorization()` on the group, which is what lets a switcher reach a person without an account. A host that
+requires authorization on it nonetheless hides the section from exactly that person; the names are also available outside the snapshot from `IOptions<ProxyIdentityOptions>`
 (`Development.UserCookie`, `RolesCookie` and `GroupsCookie`, meaningful while `Enabled` is false).

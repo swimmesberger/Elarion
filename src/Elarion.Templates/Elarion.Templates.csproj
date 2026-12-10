@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The dotnet new templates (ADR-0163): `dotnet new install Elarion.Templates`, then `dotnet new elarion-module -n
+       Contoso.Inventory`. A template package carries content only, no assembly and no dependency. -->
+  <PropertyGroup>
+    <Description>dotnet new templates for Elarion: elarion-module creates a packaged module that passes the install test, a contract assembly, the implementation with its own schema and migration stream, a test project that composes the module alone with stub ports and migrates a fresh PostgreSQL, and optionally a minimal UI package.</Description>
+    <PackageType>Template</PackageType>
+    <PackageTags>elarion;dotnet-new;templates;modules</PackageTags>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeContentInPack>true</IncludeContentInPack>
+    <ContentTargetFolders>content</ContentTargetFolders>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <IncludeSymbols>false</IncludeSymbols>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- template.json is packed by _ElarionTemplateVersion below, with the version the template references. -->
+    <Content Include="content/**" Exclude="content/**/bin/**;content/**/obj/**;content/**/node_modules/**;content/**/.template.config/template.json"
+             PackagePath="content/%(RecursiveDir)%(Filename)%(Extension)"/>
+  </ItemGroup>
+
+  <!-- The module the template creates references the Elarion packages of the version the template is packed with:
+       the template's ElarionVersion parameter defaults to it. The source keeps a placeholder, so the template in the
+       repository instantiates without a pack. -->
+  <Target Name="_ElarionTemplateVersion" BeforeTargets="_GetPackageFiles">
+    <PropertyGroup>
+      <_ElarionTemplateSource>$(MSBuildProjectDirectory)/content/elarion-module/.template.config/template.json</_ElarionTemplateSource>
+      <_ElarionTemplatePacked>$(IntermediateOutputPath)elarion-module.template.json</_ElarionTemplatePacked>
+      <_ElarionTemplateText>$([System.IO.File]::ReadAllText('$(_ElarionTemplateSource)').Replace('"defaultValue": "0.0.0-elarion"', '"defaultValue": "$(PackageVersion)"'))</_ElarionTemplateText>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_ElarionTemplatePacked)" Lines="$([MSBuild]::Escape($(_ElarionTemplateText)))" Overwrite="true" WriteOnlyWhenDifferent="true"/>
+    <ItemGroup>
+      <None Include="$(_ElarionTemplatePacked)" Pack="true" PackagePath="content/elarion-module/.template.config/template.json"/>
+    </ItemGroup>
+  </Target>
+
+</Project>

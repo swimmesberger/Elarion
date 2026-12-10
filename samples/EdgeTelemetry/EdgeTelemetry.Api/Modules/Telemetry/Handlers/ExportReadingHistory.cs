@@ -1,5 +1,4 @@
 using Elarion.Abstractions;
-using Elarion.Abstractions.Authorization;
 using Elarion.Sql;
 
 namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
@@ -9,7 +8,6 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// database reader until the SSE response consumes them — the session's connection stays open for the whole
 /// enumeration and is released when the request scope ends.
 /// </summary>
-[AllowAnonymous]
 public sealed class ExportReadingHistory(ISqlSession db)
     : IStreamHandler<ExportReadingHistory.Query, ReadingRow> {
     public sealed record Query(string DeviceId, string Metric, int Limit) : IQuery;

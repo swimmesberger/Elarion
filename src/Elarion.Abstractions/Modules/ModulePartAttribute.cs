@@ -1,0 +1,31 @@
+namespace Elarion.Abstractions.Modules;
+
+/// <summary>
+/// Declares that every type of this assembly belongs to the named module: <c>[assembly: ModulePart("TimeTracking")]</c>
+/// on a provider assembly beside the module's own assembly. The part's handlers, services, scheduled jobs, event
+/// consumers and the rest are registered and switched with the module, and the modules its types inject are the
+/// module's dependencies.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A part assembly declares no <see cref="AppModuleAttribute"/> of its own (<c>ELMOD015</c>) and references
+/// <c>Elarion</c>, so the generators emit its registrations and publish it in its Elarion manifest; the host
+/// bootstrapper calls them inside the module's switch, after the module's own. A host that composes a part without the
+/// module it names does not build (<c>ELMOD013</c>).
+/// </para>
+/// <para>
+/// Its public types are not exports: another module reaches the module through its contract assembly
+/// (<see cref="ModuleContractsAttribute"/>), so a public type here is reported (<c>ELMOD011</c>).
+/// </para>
+/// </remarks>
+/// <example>
+/// <code>
+/// // Acme.TimeTracking.Excel, a provider of the TimeTracking module
+/// [assembly: ModulePart("TimeTracking")]
+/// </code>
+/// </example>
+[AttributeUsage(AttributeTargets.Assembly)]
+public sealed class ModulePartAttribute(string module) : Attribute {
+    /// <summary>The name of the module, as its <see cref="AppModuleAttribute"/> declares it.</summary>
+    public string Module { get; } = module;
+}

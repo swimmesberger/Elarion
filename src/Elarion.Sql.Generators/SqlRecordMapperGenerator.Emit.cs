@@ -57,10 +57,10 @@ public sealed partial class SqlRecordMapperGenerator {
 
                 builder.AppendLine($$"""
 
-                                         private global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<{{column.JsonTypeFqn}}>? _jsonTypeInfo{{column.PropertyName}};
+                                         private global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<{{column.ValueTypeFqn}}>? _jsonTypeInfo{{column.Name}};
 
-                                         private global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<{{column.JsonTypeFqn}}> JsonTypeInfo{{column.PropertyName}} =>
-                                             _jsonTypeInfo{{column.PropertyName}} ??= Json.GetTypeInfo<{{column.JsonTypeFqn}}>();
+                                         private global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<{{column.ValueTypeFqn}}> JsonTypeInfo{{column.Name}} =>
+                                             _jsonTypeInfo{{column.Name}} ??= Json.GetTypeInfo<{{column.ValueTypeFqn}}>();
                                      """);
             }
         }
@@ -74,40 +74,38 @@ public sealed partial class SqlRecordMapperGenerator {
 
         // Column-name constants: hand-written SQL composes without stringly duplication.
         builder.AppendLine();
-        builder.AppendLine("    /// <summary>The mapped column names, for composing hand-written SQL.</summary>");
+        builder.AppendLine("    /// <summary>The mapped column names as SQL names them (quoted where needed), for composing hand-written SQL.</summary>");
         builder.AppendLine("    public static class Columns {");
         foreach (var column in columns)
             builder.AppendLine(
-                $"        public const string {column.PropertyName} = {SourceLiterals.String(column.ColumnName)};");
+                $"        public const string {column.Name} = {SourceLiterals.String(column.SqlName)};");
 
         builder.AppendLine();
         builder.AppendLine("        /// <summary>All mapped columns, comma-separated, in declaration order.</summary>");
         builder.AppendLine(
-            $"        public const string All = {SourceLiterals.String(string.Join(", ", columns.Select(static c => c.ColumnName)))};");
+            $"        public const string All = {SourceLiterals.String(string.Join(", ", columns.Select(static c => c.SqlName)))};");
         builder.AppendLine();
         builder.AppendLine(
             "        /// <summary>One named placeholder per column, matching <c>BindParameters</c>.</summary>");
         builder.AppendLine(
-            $"        public const string AllParameters = {SourceLiterals.String(string.Join(", ", columns.Select(static c => "@" + c.ColumnName)))};");
+            $"        public const string AllParameters = {SourceLiterals.String(string.Join(", ", columns.Select(static c => "@" + c.Parameter)))};");
         builder.AppendLine();
         builder.AppendLine(
             "        /// <summary>The mechanical <c>UPDATE … SET</c> list: every column assigned its placeholder.</summary>");
         builder.AppendLine(
-            $"        public const string AllAssignments = {SourceLiterals.String(string.Join(", ", columns.Select(static c => c.ColumnName + " = @" + c.ColumnName)))};");
+            $"        public const string AllAssignments = {SourceLiterals.String(string.Join(", ", columns.Select(static c => c.SqlName + " = @" + c.Parameter)))};");
         builder.AppendLine("    }");
 
         // Statement constants: only the statements with ZERO query logic — a full-row INSERT and the
         // SELECT-list prefix. Everything with a predicate or clause stays hand-written SQL (ADR-0058);
         // being consts, suffixes compose at compile time ("… ON CONFLICT DO NOTHING", "… WHERE …").
-        var insert =
-            $"INSERT INTO {model.TableName} ({string.Join(", ", columns.Select(static c => c.ColumnName))}) "
-            + $"VALUES ({string.Join(", ", columns.Select(static c => "@" + c.ColumnName))})";
+        var insert = InsertSql(model);
         var select =
-            $"SELECT {string.Join(", ", columns.Select(static c => c.ColumnName))} FROM {model.TableName}";
+            $"SELECT {string.Join(", ", columns.Select(static c => c.SqlName))} FROM {model.TableName}";
         builder.AppendLine($$"""
 
                                  /// <summary>
-                                 /// The full-row INSERT, parameters matching <c>BindParameters</c> — append conflict/returning
+                                 /// The full-row INSERT of every column that is not [SqlGenerated], parameters matching <c>BindInsertParameters</c> — append conflict/returning
                                  /// clauses as needed (<c>Insert + " ON CONFLICT DO NOTHING"</c>).
                                  /// </summary>
                                  public const string Insert = {{SourceLiterals.String(insert)}};
@@ -119,17 +117,33 @@ public sealed partial class SqlRecordMapperGenerator {
                                  public const string Select = {{SourceLiterals.String(select)}};
                              """);
 
+        if (columns.Any(static column => column.IsGenerated) || model.Tenant is not null)
+            builder.AppendLine($$"""
+
+                                     /// <summary>
+                                     /// <see cref="Insert"/> reading every column back, so the values the database assigned to the
+                                     /// [SqlGenerated] columns come back with the row.
+                                     /// </summary>
+                                     public const string InsertReturning = {{SourceLiterals.String(insert + " RETURNING " + AllColumns(model))}};
+                                 """);
+
+        if (model.HasKey) EmitKeyConstants(builder, model);
+
+        EmitTenantMapperMembers(builder, model, select);
+
+        EmitUniqueConstants(builder, model);
+
         // Ordinals: the once-per-result-set name lookup; every row read after it is positional and typed.
         builder.AppendLine();
         builder.AppendLine("    /// <summary>Column ordinals resolved once per result set.</summary>");
         builder.AppendLine("    public readonly struct Ordinals {");
-        foreach (var column in columns) builder.AppendLine($"        public readonly int {column.PropertyName};");
+        foreach (var column in columns) builder.AppendLine($"        public readonly int {column.Name};");
 
         builder.AppendLine();
         builder.AppendLine("        public Ordinals(global::System.Data.Common.DbDataReader reader) {");
         foreach (var column in columns)
             builder.AppendLine(
-                $"            {column.PropertyName} = reader.GetOrdinal(Columns.{column.PropertyName});");
+                $"            {column.Name} = reader.GetOrdinal({(column.SqlName == column.ColumnName ? "Columns." + column.Name : SourceLiterals.String(column.ColumnName))});");
 
         builder.AppendLine("        }");
         builder.AppendLine("    }");
@@ -183,11 +197,29 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// <inheritdoc />
                                  public void BindParameters(global::System.Data.Common.DbCommand command, {{type}} row) {
                              """);
-        EmitBindBody(builder, model, provider);
-        builder.AppendLine("""
-                               }
-                           }
-                           """);
+        EmitBindBody(builder, model.Columns, provider, "row");
+        builder.AppendLine($$"""
+                                 }
+
+                                 /// <summary>Binds every column that is not [SqlGenerated]: the parameters of <see cref="Insert"/>.</summary>
+                                 public void BindInsertParameters(global::System.Data.Common.DbCommand command, {{type}} row) {
+                             """);
+        EmitBindBody(builder, [.. model.Columns.Where(static column => !column.IsGenerated)], provider, "row");
+        builder.AppendLine("    }");
+
+        if (model.HasKey) EmitKeyBinders(builder, model, provider);
+
+        if (model.HasKey) EmitManyMembers(builder, model, provider);
+
+        if (model.ArchiveTable is not null) EmitArchiveMapperMembers(builder, model, provider);
+
+        EmitCopyMembers(builder, model, provider);
+
+        EmitInsertManyMembers(builder, model, provider);
+
+        builder.AppendLine("}");
+
+        if (model.HasKey) EmitKeyType(builder, model);
 
         context.AddSource($"{model.HintName}.SqlMapper.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
     }
@@ -195,7 +227,7 @@ public sealed partial class SqlRecordMapperGenerator {
     // The self-mapping partial (ADR-0058): makes the row type implement ISqlRecord<T> so the query
     // extensions resolve its mapper from the type argument, and exposes Table/Select fragments so
     // hand-written SQL composes without :raw. The row type must be partial (ELSQL010).
-    private static void EmitSelfMapping(SourceProductionContext context, SqlRecordModel model) {
+    private static void EmitSelfMapping(SourceProductionContext context, SqlRecordModel model, SqlProviderKind provider) {
         var builder = new StringBuilder();
         builder.AppendLine("// <auto-generated/>");
         builder.AppendLine("#nullable enable");
@@ -210,13 +242,21 @@ public sealed partial class SqlRecordMapperGenerator {
             ? "global::" + model.MapperName
             : "global::" + model.Namespace + "." + model.MapperName;
 
+        // A tenant-scoped insert reads its row back, with the tenant it was stamped with (ADR-0190).
+        var hasGenerated = model.Columns.Any(static column => column.IsGenerated) || model.Tenant is not null;
         builder.AppendLine($$"""
-                             partial {{model.TypeKeyword}} {{model.TypeName}} : global::Elarion.Sql.ISqlRecord<{{model.TypeName}}> {
+                             partial {{model.TypeKeyword}} {{model.TypeName}} : {{RecordInterface(model)}}{{(model.ArchiveTable is null ? "" : $", global::Elarion.Sql.ISqlArchivableRecord<{model.TypeName}>")}} {
                                  /// <summary>The row's generated mapper (a cached singleton).</summary>
                                  public static global::Elarion.Sql.ISqlRowMapper<{{model.TypeName}}> SqlMapper => {{mapperRef}}.Instance;
 
                                  /// <summary>The full-row INSERT command text (backs the insert helpers).</summary>
                                  public static string InsertCommandText => {{mapperRef}}.Insert;
+
+                                 static string? global::Elarion.Sql.ISqlRecord<{{model.TypeName}}>.InsertReturningCommandText => {{(hasGenerated ? mapperRef + ".InsertReturning" : "null")}};
+
+                                 static void global::Elarion.Sql.ISqlRecord<{{model.TypeName}}>.BindInsertParameters(global::System.Data.Common.DbCommand command, {{model.TypeName}} row) =>
+                                     {{mapperRef}}.Instance.BindInsertParameters(command, row);
+                             {{(provider == SqlProviderKind.Npgsql && model.Columns.Any(static column => !column.IsGenerated) ? $"\n    static global::Elarion.Sql.SqlCopyIn<{model.TypeName}>? global::Elarion.Sql.ISqlRecord<{model.TypeName}>.CopyIn => {mapperRef}.Copy;\n" : "")}}{{(HasInsertArrays(model, provider) ? $"\n    static global::Elarion.Sql.SqlManyRows<{model.TypeName}>? global::Elarion.Sql.ISqlRecord<{model.TypeName}>.InsertMany => {mapperRef}.InsertMany;\n" : "")}}{{TenantMember(model, mapperRef)}}
 
                                  /// <summary>The table name as a trusted SQL fragment, for composing hand-written SQL.</summary>
                                  public static global::Elarion.Sql.SqlStatement Table { get; } =
@@ -225,8 +265,46 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// <summary>The <c>SELECT</c>-list prefix over all mapped columns, as a trusted SQL fragment.</summary>
                                  public static global::Elarion.Sql.SqlStatement Select { get; } =
                                      global::Elarion.Sql.SqlStatement.Verbatim({{SourceLiterals.String(model.SelectSql)}});
-                             }
+
+                                 /// <summary>
+                                 /// The mapped columns as column tokens: the columns a <c>SqlOrderBy</c> sorts by, and the name of a column
+                                 /// spliced into a statement (<c>{SqlColumns.Name}</c>).
+                                 /// </summary>
+                                 public static class SqlColumns {
                              """);
+        var firstToken = true;
+        foreach (var column in model.Columns) {
+            if (!firstToken) builder.AppendLine();
+            firstToken = false;
+            builder.AppendLine($$"""
+                                         /// <summary>The column <c>{{XmlText(column.ColumnName)}}</c>.</summary>
+                                         public static global::Elarion.Sql.SqlColumn<{{model.TypeName}}> {{column.Name}} { get; } =
+                                             new({{SourceLiterals.String(model.TableName)}}, {{SourceLiterals.String(column.SqlName)}});
+                                 """);
+        }
+
+        builder.AppendLine("    }");
+
+        EmitSortColumns(builder, model);
+
+        EmitTenantRows(builder, model, mapperRef);
+
+        if (model.HasKey) EmitKeyedRecordMembers(builder, model, mapperRef, provider);
+
+        if (model.ArchiveTable is not null)
+            builder.AppendLine($$"""
+
+                                     static global::Elarion.Sql.SqlArchiveTexts global::Elarion.Sql.ISqlArchivableRecord<{{model.TypeName}}>.ArchiveTexts =>
+                                         {{mapperRef}}.Archive;
+                                 """);
+
+        builder.AppendLine("}");
+
+        if (model.HasKey) EmitKeyStatements(builder, model, mapperRef);
+
+        EmitUniqueStatements(builder, model, mapperRef);
+
+        if (model.HasKey) EmitManyStatements(builder, model, mapperRef);
 
         context.AddSource($"{model.HintName}.SqlRecord.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
     }
@@ -234,8 +312,9 @@ public sealed partial class SqlRecordMapperGenerator {
     private static void EmitReadBody(StringBuilder builder, SqlRecordModel model) {
         var columns = model.Columns;
         var viaCtor = columns.Any(static column => column.CtorPosition >= 0);
+        var hasGroups = columns.Any(static column => column.MemberName is not null);
 
-        if (!viaCtor) {
+        if (!viaCtor && !hasGroups) {
             builder.AppendLine($"        return new {model.TypeFqn} {{");
             foreach (var column in columns)
                 builder.AppendLine($"            {column.PropertyName} = {ReadExpression(column)},");
@@ -245,85 +324,238 @@ public sealed partial class SqlRecordMapperGenerator {
         }
 
         // Constructor path: read every column into a local first (declaration order — one deterministic
-        // read order for both construction styles), then construct.
+        // read order for both construction styles), then construct the flattened value objects, then the row.
         foreach (var column in columns)
-            builder.AppendLine($"        var __{column.PropertyName} = {ReadExpression(column)};");
+            builder.AppendLine(
+                $"        var __{column.Name} = {ReadExpression(column, column.IsNullable || column is { MemberName: not null, GroupIsNullable: true })};");
 
-        var arguments = columns
-            .Where(static column => column.CtorPosition >= 0)
-            .OrderBy(static column => column.CtorPosition)
-            .Select(static column => "__" + column.PropertyName);
-        builder.Append($"        return new {model.TypeFqn}({string.Join(", ", arguments)})");
+        var members = new List<(string Name, int CtorPosition, string Value)>();
+        foreach (var group in Groups(columns)) {
+            var first = group[0];
+            if (first.MemberName is null) {
+                members.Add((first.PropertyName, first.CtorPosition, "__" + first.Name));
+                continue;
+            }
 
-        var initialized = columns.Where(static column => column.CtorPosition < 0).ToList();
-        if (initialized.Count == 0) {
-            builder.AppendLine(";");
-            return;
+            var construct = Construct(first.GroupTypeFqn!, [
+                .. group.Select(column => (column.MemberName!, column.MemberCtorPosition, MemberArgument(column)))
+            ]);
+            if (first.GroupIsNullable) {
+                var allNull = string.Join(" && ",
+                    group.Select(static column => $"reader.IsDBNull(ordinals.{column.Name})"));
+                var nullValue = first.GroupIsValueType ? $"default({first.GroupTypeFqn}?)" : "null";
+                builder.AppendLine($"        var __{first.PropertyName} = {allNull} ? {nullValue} : {construct};");
+            }
+            else {
+                builder.AppendLine($"        var __{first.PropertyName} = {construct};");
+            }
+
+            members.Add((first.PropertyName, first.CtorPosition, "__" + first.PropertyName));
         }
 
-        builder.AppendLine(" {");
-        foreach (var column in initialized)
-            builder.AppendLine($"            {column.PropertyName} = __{column.PropertyName},");
+        builder.Append("        return ").Append(Construct(model.TypeFqn, members)).AppendLine(";");
 
-        builder.AppendLine("        };");
+        string MemberArgument(ColumnModel column) {
+            // A member of a nullable value object was read as nullable. When some of its columns hold a value, a
+            // column its type declares non-null must hold one too.
+            if (!column.GroupIsNullable || column.IsNullable) return "__" + column.Name;
+
+            var message = SourceLiterals.String(
+                "Column '" + column.ColumnName + "' of a " + model.TableName + " row is NULL, but other columns of '"
+                + column.PropertyName + "' are not.");
+            return $"__{column.Name} ?? throw new global::System.InvalidOperationException({message})";
+        }
+    }
+
+    /// <summary>The columns grouped by property: one column per property, several for a flattened value object.</summary>
+    private static List<List<ColumnModel>> Groups(IEnumerable<ColumnModel> columns) {
+        var groups = new List<List<ColumnModel>>();
+        foreach (var column in columns)
+            if (column.MemberName is not null && groups.Count > 0
+                                              && groups[groups.Count - 1][0] is { MemberName: not null } last
+                                              && last.PropertyName == column.PropertyName)
+                groups[groups.Count - 1].Add(column);
+            else
+                groups.Add([column]);
+
+        return groups;
+    }
+
+    /// <summary><c>new T(a, b) { C = c }</c>: constructor arguments by position, the rest by initializer.</summary>
+    private static string Construct(string typeFqn, List<(string Name, int CtorPosition, string Value)> members) {
+        var arguments = members
+            .Where(static member => member.CtorPosition >= 0)
+            .OrderBy(static member => member.CtorPosition)
+            .Select(static member => member.Value)
+            .ToList();
+        var initialized = members.Where(static member => member.CtorPosition < 0).ToList();
+        var text = new StringBuilder("new ").Append(typeFqn);
+        if (arguments.Count > 0 || initialized.Count == 0)
+            text.Append('(').Append(string.Join(", ", arguments)).Append(')');
+
+        if (initialized.Count > 0)
+            text.Append(" { ")
+                .Append(string.Join(", ", initialized.Select(static member => member.Name + " = " + member.Value)))
+                .Append(" }");
+
+        return text.ToString();
     }
 
     private static string ReadExpression(ColumnModel column) {
-        var ordinal = $"ordinals.{column.PropertyName}";
-        var value = column.Kind switch {
-            ColumnKind.Enum =>
-                $"({column.EnumTypeFqn})reader.GetFieldValue<{column.ReadTypeFqn}>({ordinal})",
-            ColumnKind.Json =>
-                $"global::System.Text.Json.JsonSerializer.Deserialize(reader.GetFieldValue<string>({ordinal}), JsonTypeInfo{column.PropertyName})",
-            _ => $"reader.GetFieldValue<{column.ReadTypeFqn}>({ordinal})"
-        };
+        return ReadExpression(column, column.IsNullable);
+    }
 
-        if (column.Kind == ColumnKind.Json && !column.IsNullable)
+    private static string ReadExpression(ColumnModel column, bool nullable) {
+        var ordinal = $"ordinals.{column.Name}";
+        var value = FromProvider(column, $"reader.GetFieldValue<{column.ReadTypeFqn}>({ordinal})");
+
+        if (column.Kind == ColumnKind.Json && !nullable)
             // Deserialize is annotated T?; a non-nullable JSON column trusts the stored document.
             value += "!";
 
-        if (!column.IsNullable) return value;
+        if (!nullable) return value;
 
-        var nullValue = column.IsValueType
-            ? $"default({(column.Kind == ColumnKind.Enum ? column.EnumTypeFqn : ValueTypeFqn(column))}?)"
-            : "null";
+        var nullValue = column.IsValueType ? $"default({column.ValueTypeFqn}?)" : "null";
         return $"reader.IsDBNull({ordinal}) ? {nullValue} : {value}";
-
-        static string ValueTypeFqn(ColumnModel column) {
-            return column.Kind == ColumnKind.Json ? column.JsonTypeFqn! : column.ReadTypeFqn;
-        }
     }
 
-    private static void EmitBindBody(StringBuilder builder, SqlRecordModel model, SqlProviderKind provider) {
+    /// <summary>The value of a column for the non-null provider value <paramref name="value"/> (spec 0017).</summary>
+    private static string FromProvider(ColumnModel column, string value) {
+        return column.Kind switch {
+            ColumnKind.Enum => $"({column.ValueTypeFqn}){value}",
+            ColumnKind.EnumText => $"{column.EnumFromText}({value})",
+            ColumnKind.Converted => $"{column.ConverterFqn}.FromProvider({value})",
+            ColumnKind.Json =>
+                $"global::System.Text.Json.JsonSerializer.Deserialize({value}, JsonTypeInfo{column.Name})",
+            ColumnKind.Array => ArrayFromProvider(column, value),
+            _ => value
+        };
+    }
+
+    /// <summary>What the provider binds for the non-null value <paramref name="value"/> of a column (spec 0017).</summary>
+    private static string ToProvider(ColumnModel column, string value) {
+        return column.Kind switch {
+            ColumnKind.Enum => $"({column.ReadTypeFqn}){value}",
+            ColumnKind.EnumText => $"{column.EnumToText}({value})",
+            ColumnKind.Converted => $"{column.ConverterFqn}.ToProvider({value})",
+            ColumnKind.Json =>
+                $"global::System.Text.Json.JsonSerializer.Serialize({value}, JsonTypeInfo{column.Name})",
+            ColumnKind.Array => ArrayToProvider(column, value),
+            // An instant binds as UTC: timestamptz accepts no other offset, and SQLite orders the text it stores.
+            _ when column.ReadTypeFqn == "global::System.DateTimeOffset" => $"{value}.ToUniversalTime()",
+            _ => value
+        };
+    }
+
+    private static string ElementFromProvider(ColumnModel column, string element) {
+        return column.ElementKind switch {
+            ColumnKind.Enum => $"({column.ElementValueFqn}){element}",
+            ColumnKind.EnumText => $"{column.EnumFromText}({element})",
+            ColumnKind.Converted => $"{column.ConverterFqn}.FromProvider({element})",
+            _ => element
+        };
+    }
+
+    private static string ElementToProvider(ColumnModel column, string element) {
+        return column.ElementKind switch {
+            ColumnKind.Enum => $"({column.ElementReadFqn}){element}",
+            ColumnKind.EnumText => $"{column.EnumToText}({element})",
+            ColumnKind.Converted => $"{column.ConverterFqn}.ToProvider({element})",
+            _ when column.ElementReadFqn == "global::System.DateTimeOffset" => $"{element}.ToUniversalTime()",
+            _ => element
+        };
+    }
+
+    private static string ArrayFromProvider(ColumnModel column, string value) {
+        var convert = ElementFromProvider(column, "element");
+        // Without a conversion the provider reads the collection's own shape (an array, or a List<T>).
+        if (convert == "element") return value;
+
+        var converted = $"global::System.Array.ConvertAll({value}, static element => {convert})";
+        return column.Shape == CollectionShape.List
+            ? $"new global::System.Collections.Generic.List<{column.ElementValueFqn}>({converted})"
+            : converted;
+    }
+
+    private static string ArrayToProvider(ColumnModel column, string value) {
+        var convert = ElementToProvider(column, "element");
+        if (convert == "element")
+            return column.Shape == CollectionShape.ReadOnlyList
+                ? $"global::System.Linq.Enumerable.ToArray({value})"
+                : value;
+
+        return column.Shape switch {
+            CollectionShape.Array => $"global::System.Array.ConvertAll({value}, static element => {convert})",
+            CollectionShape.List => $"{value}.ConvertAll(static element => {convert})",
+            _ =>
+                $"global::System.Linq.Enumerable.ToArray(global::System.Linq.Enumerable.Select({value}, static element => {convert}))"
+        };
+    }
+
+    private static void EmitBindBody(
+        StringBuilder builder, IReadOnlyList<ColumnModel> columns, SqlProviderKind provider, string source,
+        string columnsClass = "Columns") {
+        if (columns.Count == 0) return;
+
         builder.AppendLine("        global::System.Data.Common.DbParameter parameter;");
-        foreach (var column in model.Columns) {
+        for (var i = 0; i < columns.Count; i++) {
+            var column = columns[i];
             builder.AppendLine();
             builder.AppendLine("        parameter = command.CreateParameter();");
-            builder.AppendLine($"        parameter.ParameterName = Columns.{column.PropertyName};");
-            if (column.Kind == ColumnKind.Json && provider == SqlProviderKind.Npgsql)
-                builder.AppendLine(
-                    "        ((global::Npgsql.NpgsqlParameter)parameter).NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Jsonb;");
+            // The column's constant is its parameter's name too, unless the name is quoted (ADR-0185).
+            builder.AppendLine(column.SqlName == column.Parameter
+                ? $"        parameter.ParameterName = {columnsClass}.{column.Name};"
+                : $"        parameter.ParameterName = {SourceLiterals.String(column.Parameter)};");
+            if (NpgsqlParameterType(column, provider, "npgsql" + i) is { } assignment)
+                builder.AppendLine($"        if (parameter is global::Npgsql.NpgsqlParameter npgsql{i}) {assignment}");
 
-            builder.AppendLine($"        parameter.Value = {BindExpression(column)};");
+            builder.AppendLine($"        parameter.Value = {BindValue(column, source)};");
             builder.AppendLine("        command.Parameters.Add(parameter);");
         }
     }
 
-    private static string BindExpression(ColumnModel column) {
-        var value = "row." + column.PropertyName;
-        return column.Kind switch {
-            ColumnKind.Json when column.IsNullable && column.IsValueType =>
-                $"{value} is null ? (object)global::System.DBNull.Value : global::System.Text.Json.JsonSerializer.Serialize({value}.Value, JsonTypeInfo{column.PropertyName})",
-            ColumnKind.Json when column.IsNullable =>
-                $"{value} is null ? (object)global::System.DBNull.Value : global::System.Text.Json.JsonSerializer.Serialize({value}, JsonTypeInfo{column.PropertyName})",
-            ColumnKind.Json =>
-                $"global::System.Text.Json.JsonSerializer.Serialize({value}, JsonTypeInfo{column.PropertyName})",
-            ColumnKind.Enum when column.IsNullable =>
-                $"{value} is null ? (object)global::System.DBNull.Value : ({column.ReadTypeFqn}){value}.Value",
-            ColumnKind.Enum => $"({column.ReadTypeFqn}){value}",
-            _ when column.IsNullable => $"(object?){value} ?? global::System.DBNull.Value",
-            _ => value
-        };
+    /// <summary>
+    /// The statement that sets the Npgsql type a parameter needs beyond its CLR type: <c>jsonb</c> for a JSON column,
+    /// <c>xid</c> for a <see cref="uint"/>, which Npgsql does not bind without a type and which maps <c>xmin</c>
+    /// (ADR-0137), and the data type name of <c>[SqlColumn(TypeName)]</c> (spec 0017). Applied only when the command
+    /// is Npgsql's, so an assembly under the PostgreSQL provider still runs on SQLite.
+    /// </summary>
+    private static string? NpgsqlParameterType(ColumnModel column, SqlProviderKind provider, string parameter) {
+        if (provider != SqlProviderKind.Npgsql) return null;
+
+        if (column.DataTypeName is { } dataTypeName)
+            return $"{parameter}.DataTypeName = {SourceLiterals.String(dataTypeName)};";
+
+        return column.NpgsqlDbType is { } npgsqlDbType
+            ? $"{parameter}.NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.{npgsqlDbType};"
+            : null;
+    }
+
+    /// <summary>The value a column of <paramref name="source"/> binds: its property, or a value object's member.</summary>
+    private static string BindValue(ColumnModel column, string source) {
+        return column.MemberName is null
+            ? BindExpression(column, $"{source}.{column.PropertyName}")
+            : BindMember(column, $"{source}.{column.PropertyName}");
+    }
+
+    /// <summary>The value a column of a flattened value object binds, for the value object <paramref name="group"/>.</summary>
+    private static string BindMember(ColumnModel column, string group) {
+        if (!column.GroupIsNullable) return BindExpression(column, $"{group}.{column.MemberName}");
+
+        var member = column.GroupIsValueType
+            ? $"{group}.Value.{column.MemberName}"
+            : $"{group}!.{column.MemberName}";
+        return $"{group} is null ? (object)global::System.DBNull.Value : {BindExpression(column, member)}";
+    }
+
+    private static string BindExpression(ColumnModel column, string value) {
+        if (!column.IsNullable) return ToProvider(column, value);
+
+        if (column.Kind == ColumnKind.Scalar && ToProvider(column, "value") == "value")
+            return $"(object?){value} ?? global::System.DBNull.Value";
+
+        var nonNull = column.IsValueType ? value + ".Value" : value;
+        return $"{value} is null ? (object)global::System.DBNull.Value : {ToProvider(column, nonNull)}";
     }
 
     private static void EmitRegistration(
@@ -333,7 +565,11 @@ public sealed partial class SqlRecordMapperGenerator {
             .Select(static model => model!)
             .OrderBy(static model => model.TypeFqn, StringComparer.Ordinal)
             .ToList();
-        if (mappers.Count == 0) return;
+        // An assembly whose records are all internal (a framework store, ADR-0145) gets no registration: no other
+        // assembly can inject a mapper of a type it cannot name, the assembly itself reaches each mapper through
+        // the record's static SqlMapper, and a public AddElarionSqlMappers in every such package would make the
+        // host's own call ambiguous.
+        if (mappers.Count == 0 || !mappers.Any(static model => model.Accessibility == "public")) return;
 
         var sanitized = Sanitize(assemblyName);
         var builder = new StringBuilder();
@@ -358,6 +594,11 @@ public sealed partial class SqlRecordMapperGenerator {
                 : $"static _ => {mapperFqn}.Instance";
             builder.AppendLine(
                 $"        global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<global::Elarion.Sql.ISqlRowMapper<{mapper.TypeFqn}>>(services, {factory});");
+            if (mapper is { EmitSelfMapping: true, ArchiveTable: not null }) {
+                var archived = ArchivedNames(mapper);
+                builder.AppendLine(
+                    $"        global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton<global::Elarion.Sql.ISqlRowMapper<{archived.TypeFqn}>>(services, static _ => {archived.MapperFqn}.Instance);");
+            }
         }
 
         // JSON-column mappers self-map through the ambient canonical accessor (their static Instance),
@@ -373,6 +614,90 @@ public sealed partial class SqlRecordMapperGenerator {
                            """);
 
         context.AddSource("ElarionSqlMapperRegistration.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
+    }
+
+    /// <summary>
+    /// The assembly's values class (spec 0017): the text of every enum it stores as text, and a module initializer
+    /// that registers how each enum and converted type it maps binds in an interpolated statement.
+    /// </summary>
+    private static void EmitValues(
+        SourceProductionContext context, ImmutableArray<SqlRecordModel?> models, AssemblyConvertersModel assembly,
+        ImmutableArray<DeclaredEnumModel?> enums, string assemblyName) {
+        var valid = models.Where(static model => model is { Emit: true }).Select(static model => model!).ToList();
+        var rules = new SortedDictionary<string, TypeRuleModel>(StringComparer.Ordinal);
+        foreach (var rule in assembly.Rules) rules[rule.TypeFqn] = rule;
+
+        foreach (var declared in enums)
+            if (declared!.Rule is { } rule && !rules.ContainsKey(rule.TypeFqn))
+                rules.Add(rule.TypeFqn, rule);
+
+        foreach (var rule in valid.SelectMany(static model => model.TypeRules))
+            if (!rules.ContainsKey(rule.TypeFqn))
+                rules.Add(rule.TypeFqn, rule);
+
+        var textEnums = new SortedDictionary<string, TextEnumModel>(StringComparer.Ordinal);
+        foreach (var declared in enums)
+            if (declared!.Text is { } text && !textEnums.ContainsKey(text.TypeFqn))
+                textEnums.Add(text.TypeFqn, text);
+
+        foreach (var textEnum in valid.SelectMany(static model => model.TextEnums))
+            if (!textEnums.ContainsKey(textEnum.TypeFqn))
+                textEnums.Add(textEnum.TypeFqn, textEnum);
+
+        if (rules.Count == 0 && textEnums.Count == 0) return;
+
+        var builder = new StringBuilder();
+        builder.AppendLine($$"""
+                             // <auto-generated/>
+                             #nullable enable
+                             #pragma warning disable CS1591 // Generated code is not documented; a consuming project that enables GenerateDocumentationFile must not be warned about it.
+
+                             namespace Elarion.Sql.Generated;
+
+                             /// <summary>
+                             /// How this assembly's enums and converted types are stored (spec 0017): the text of its enums, and the
+                             /// conversions an interpolated statement applies, registered when the assembly is loaded.
+                             /// </summary>
+                             internal static class {{Sanitize(assemblyName)}}SqlValues {
+                                 [global::System.Runtime.CompilerServices.ModuleInitializer]
+                                 internal static void Register() {
+                             """);
+        foreach (var rule in rules.Values) {
+            var convert = rule.Kind switch {
+                ColumnKind.Converted => $"{rule.ConverterFqn}.ToProvider(value)",
+                ColumnKind.EnumText => "ToText(value)",
+                _ => $"({rule.ProviderFqn})value"
+            };
+            builder.AppendLine(
+                $"        global::Elarion.Sql.SqlValueConversions.Register<{rule.TypeFqn}>(static value => {convert}, static values => global::System.Array.ConvertAll(values, static value => {convert}));");
+        }
+
+        builder.AppendLine("    }");
+
+        foreach (var textEnum in textEnums.Values) {
+            var display = textEnum.TypeFqn.Substring("global::".Length);
+            builder.AppendLine();
+            builder.AppendLine($"    /// <summary>The name <see cref=\"{textEnum.TypeFqn}\"/> stores for <paramref name=\"value\"/>.</summary>");
+            builder.AppendLine($"    internal static string ToText({textEnum.TypeFqn} value) => value switch {{");
+            foreach (var name in textEnum.WrittenNames)
+                builder.AppendLine($"        {textEnum.TypeFqn}.{name} => {SourceLiterals.String(name)},");
+
+            builder.AppendLine(
+                $"        _ => throw new global::System.ArgumentOutOfRangeException(nameof(value), value, {SourceLiterals.String("The value has no name in '" + display + "', so it cannot be stored as text.")})");
+            builder.AppendLine("    };");
+            builder.AppendLine();
+            builder.AppendLine($"    /// <summary>The value of <see cref=\"{textEnum.TypeFqn}\"/> stored as <paramref name=\"text\"/>.</summary>");
+            builder.AppendLine($"    internal static {textEnum.TypeFqn} {textEnum.FromTextMethod}(string text) => text switch {{");
+            foreach (var name in textEnum.Names)
+                builder.AppendLine($"        {SourceLiterals.String(name)} => {textEnum.TypeFqn}.{name},");
+
+            builder.AppendLine(
+                $"        _ => throw new global::System.InvalidOperationException(\"The column value '\" + text + {SourceLiterals.String("' is not a name of '" + display + "'.")})");
+            builder.AppendLine("    };");
+        }
+
+        builder.AppendLine("}");
+        context.AddSource("ElarionSqlValues.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
     }
 
     private static string Sanitize(string assemblyName) {

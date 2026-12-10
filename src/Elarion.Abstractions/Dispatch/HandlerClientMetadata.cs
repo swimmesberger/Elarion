@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Dispatch;
 /// What a client may know about an operation before calling it: the requirements it can evaluate against its own
 /// session snapshot, and the operation's <see cref="ClientTagAttribute"/> hints. The generated handler registration
 /// computes it at compile time and attaches it to the <see cref="HandlerRoute"/>; the RPC schema export writes it
-/// per method (<c>requires</c>, <c>tags</c>).
+/// per method (<c>module</c>, <c>requires</c>, <c>tags</c>).
 /// </summary>
 /// <remarks>
 /// It is a UX projection of the handler's declarations, never enforcement: the authorization decorator decides every
@@ -16,16 +16,26 @@ namespace Elarion.Abstractions.Dispatch;
 public sealed record HandlerClientMetadata {
     private static readonly IReadOnlyDictionary<string, string> NoTags = new Dictionary<string, string>();
 
+    /// <summary>
+    /// The module the operation belongs to (its <c>[AppModule]</c> name), or <see langword="null"/> for an operation
+    /// under no module. The schema writes it per method, and an export filtered to one module keeps that module's
+    /// operations; the operation name on the wire does not change with it (ADR-0162).
+    /// </summary>
+    public string? Module { get; init; }
+
     /// <summary>The handler is <c>[AllowAnonymous]</c>: any caller may call it, and no other requirement applies.</summary>
     public bool AllowAnonymous { get; init; }
 
     /// <summary>
-    /// The caller must be authenticated — because the handler declares a requirement or an
-    /// <c>[ElarionAuthorizationDefaults]</c> in its scope requires it.
+    /// The caller must be authenticated: true for every operation that is not <c>[AllowAnonymous]</c>, since an
+    /// operation without a declaration requires its own permission (ADR-0141).
     /// </summary>
     public bool RequiresAuthentication { get; init; }
 
-    /// <summary>The permissions the handler requires, all of them (<c>[RequirePermission]</c>), in ordinal order.</summary>
+    /// <summary>
+    /// The permissions the handler requires, all of them (<c>[RequirePermission]</c>, or the operation's own name when it
+    /// declares no requirement), in ordinal order.
+    /// </summary>
     public IReadOnlyList<string> Permissions { get; init; } = [];
 
     /// <summary>The roles the handler requires, all of them (<c>[RequireRole]</c>), in ordinal order.</summary>

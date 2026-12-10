@@ -30,26 +30,85 @@ The value a handler returns, a success or an `AppError`. Unauthenticated, forbid
 conflict outcomes are results, not exceptions.
 _Avoid_: response wrapper, envelope, exception (for an expected outcome)
 
+**Declared error**:
+An error a handler owns, named in its result: a type marked `[DeclaredError(code, kind)]` and one of the cases of
+`Result<T, TError1, …>`, beside the value and `AppError`. The operation's error contract publishes it with the type as
+its payload; the pipeline sees it as an `AppError` carrying it (ADR-0170). An error the handler forwards by code, or a
+decorator adds, is declared with `[ProducesError]` instead.
+_Avoid_: error case (for the type), typed error, domain exception, produced error
+
 **Handler pipeline**:
-The ordered decorators a generated factory wraps around a handler: the framework's own (authorization,
-feature gate, validation and others) at fixed positions around the application's `[DecoratorList]`. It is
-transport-neutral and lives in core.
+The ordered decorators a generated factory wraps around a handler: the framework's pipeline stages at fixed
+positions, with the application decorators in their pipeline slots between them. It is transport-neutral and lives
+in core.
 _Avoid_: middleware, filter chain, behaviors
+
+**Pipeline stage**:
+A fixed position of the handler pipeline that the framework fills when the handler needs it: observability,
+authorization, feature gate, validation, idempotency, preview, the transaction stage and others. An application
+neither lists nor orders the stages.
+_Avoid_: built-in decorator, default pipeline
+
+**Transaction stage**:
+The pipeline stage that wraps a command, or an `[AllowDuplicates]` integration-event consumer, in one unit of work.
+It stays off for `[NoTransaction]`, and where an outer stage (idempotency, the inbox) already owns the unit of work.
+_Avoid_: transaction decorator (for the stage; `TransactionDecorator` is the class that implements it)
+
+**Exclusive stage**:
+The pipeline stage that takes the advisory locks of an exclusive command, directly inside the stage that owns the
+command's unit of work (the transaction or the idempotency stage), before the handler runs (ADR-0156).
+_Avoid_: lock decorator, mutex stage
+
+**Pipeline slot**:
+A named place between the pipeline stages where application decorators run: `Outer`, `Admitted` or `Inner`
+(`PipelineSlot`).
+_Avoid_: pipeline position, hook
+
+**Application decorator**:
+A decorator class marked `[HandlerDecorator(slot)]`. It wraps every handler in its scope (its module, otherwise its
+assembly) at its slot, narrowed by its generic constraints and its `AppliesTo` predicate.
+_Avoid_: decorator list, named pipeline, middleware
+
+**Host-wide decorator**:
+An application decorator of the host assembly with `HostWide = true`. It wraps every handler the host composes,
+those of referenced assemblies included, through the host's pipeline contributor.
+_Avoid_: global decorator, global filter
+
+**Pipeline contributor**:
+The `IHandlerPipelineContributor` the bootstrapper generates for the host's host-wide decorators. A handler built
+outside the host's assembly asks it, once per handler, which decorators to add at each slot.
+_Avoid_: pipeline provider, decorator registry
 
 **Module**:
 An application boundary: an `[AppModule]` class at the root of a namespace that owns the handlers, services,
-jobs, consumers, actors and client-event topics declared under it. Everything in it is module-internal.
+jobs, consumers, actors and client-event topics under it in its assembly, together with its module parts and its
+module contract assembly. Everything in it is module-internal except its contracts.
 _Avoid_: bounded context, area, slice, plugin (as a name for the code unit)
 
-**Core module**:
-A module that is always enabled and initializes before feature modules; it holds a foundation capability
-other modules assume is present.
-_Avoid_: base module, system module, kernel module
+**Module part**:
+An assembly marked `[assembly: ModulePart("Name")]`: more of a module, in an assembly that does not declare it,
+whatever its namespace. Its registrations go with the module and behind the module's switch.
+_Avoid_: module extension, plugin, satellite assembly
 
-**Feature module**:
-A module that configuration can switch off; when it is off it disappears from registration, validation and
-every transport together.
-_Avoid_: optional module, plugin module
+**Module contract assembly**:
+An assembly marked `[assembly: ModuleContracts("Name")]` that references only `Elarion.Abstractions`: every type in
+it belongs to the module and is its export across assemblies, which other modules may inject.
+_Avoid_: contract package (which names its NuGet package), API assembly, abstractions assembly
+
+**Module dependency**:
+That one module needs another, derived from the types its types (and its parts' types) inject through constructors;
+it orders the modules, ties their switches together and is never declared. A read dependency is the other kind.
+_Avoid_: DependsOn, module reference
+
+**Switchable module**:
+A module the host names in `[assembly: SwitchableModules]`, which configuration can switch off with
+`Modules:{Name}:Enabled`; when it is off it disappears from registration, validation and every transport together.
+_Avoid_: feature module, optional module, plugin module
+
+**Foundation module**:
+A module the host keeps always on, holding a foundation capability other modules assume is present. Every module
+the host does not name switchable is always on.
+_Avoid_: core module, base module, system module, kernel module
 
 **Module contract**:
 The published `[ModuleContract]` interface through which one module calls another synchronously; the
@@ -61,23 +120,76 @@ The generated, typed, in-process facade over one module's handlers. It is neithe
 publish a module's internals.
 _Avoid_: client, SDK, module contract (a different thing)
 
+**Required port**:
+A public interface marked `[RequiredPort]` through which a module states that it needs exactly one implementation,
+supplied by the host or another module. The host refuses to start while a composed module that is switched on has a
+required port with none or with several, and names the module and the port (ADR-0153).
+_Avoid_: dependency (which names a module dependency), host service, required service, driven port (outside a
+translation)
+
+**Extension point**:
+A typed place that a module or the shell owns and other modules contribute to, any number, none included. On the
+backend a public interface marked `[ExtensionPoint]` that the owner consumes as `IEnumerable<T>` (ADR-0153); on the
+frontend a token from `defineExtensionPoint`. The owner fixes the payload, the order and what several mean; a
+contributor depends on the owner, and no contribution is a designed state.
+_Avoid_: slot (which names a pipeline slot), seam (a framework-level replaceable contract), hook, plugin, plug-in point
+
+**Read surface**:
+The relations of a module's schema, usually views, that other modules may read and join in the application's one
+database, published with `[ReadSurface("schema.name", …)]` on the module class or its contract assembly; every other
+relation of the schema is private. The read half of the module's public API: read-only, without a version suffix,
+without authorization of its own (ADR-0171).
+_Avoid_: public view, shared table, export view, versioned view, data contract
+
+**Read dependency**:
+That one module reads another module's read surface, derived at build time from the relations its SQL text and its
+`[SqlRecord]` tables name, a name without a schema resolved against the schema snapshot (ADR-0182). It orders the modules and their migration streams but never ties their switches
+together, since a switched-off module keeps its tables; a read dependency on a module the host does not compose is a
+build error unless it is an optional source (ADR-0171).
+_Avoid_: ReadsFrom, data dependency, SQL dependency, module dependency (which comes from what a module injects)
+
+**Optional source**:
+A module whose read surface a handler reads under `[OptionalSource("Name")]`: the application may not compose it, and
+then the handler answers the generic not-found without running. A module that is composed but switched off still counts
+as composed (ADR-0171).
+_Avoid_: optional dependency, optional module, soft dependency
+
+**External schema**:
+A schema of the application's database that no module owns and that modules may name in their SQL, an extension's
+(`cron`) or the application's own when it is not `public`, declared with `[assembly: ExternalSchema("cron")]` on the
+host or on the module that relies on it. A relation in a schema that no module owns and that is not declared, `public`
+or a system schema is a build error of the host (`ELMOD027`, ADR-0171).
+_Avoid_: shared schema, extension schema (for the declaration), unowned schema
+
+**Composing module**:
+A module that reads and joins other modules' read surfaces to answer what none of them owns alone, a report or a
+statistics page, with views of its own over its required sources at most.
+_Avoid_: reporting module, aggregate module, gold layer, read model (for the module)
+
 **Shared kernel**:
 The types declared under no module, entities above all, which every module may reference freely.
 _Avoid_: common, shared library, core (which names the `Elarion` package)
 
 **Kernel service**:
-A `[Service]` class declared under no module. The host registers every kernel service of an assembly through one
-`[GenerateKernelServiceRegistration]` method; no module switch gates it.
+A `[Service]` class declared under no module. The composition entry registers the kernel services of the host and of
+every referenced Elarion assembly, through each assembly's generated service registration; no module switch gates
+them (ADR-0152).
 _Avoid_: shared service, global service, module-less service
 
 **Platform capability**:
 A domain-blind mechanism the host offers to all modules through a port declared outside every module.
-Domain-aware behavior that is always on is a core module instead.
-_Avoid_: foundation capability (which is a core module), infrastructure service, cross-cutting service
+Domain-aware behavior that is always on is a foundation module instead.
+_Avoid_: foundation capability (which is a foundation module), infrastructure service, cross-cutting service
 
 **Host**:
 The executable that composes modules and packages, authenticates the caller and binds transports to a wire.
 _Avoid_: app (ambiguous), server, startup project
+
+**Composition entry**:
+The one generated `builder.AddElarion(elarion => …)` call through which a host composes Elarion: its modules, the
+defaults of the packages it references, and the checks that refuse a host that lacks what a composed module uses. On
+the application, `app.UseElarion()` and `app.MapElarion()` complete it (ADR-0152).
+_Avoid_: bootstrapper (the generated code underneath), startup, registration call
 
 **Consuming application**:
 An application built on Elarion. The framework never names one and never optimizes for one.
@@ -109,6 +221,12 @@ _Avoid_: driver, backend (except in "feature-flag backend"), adapter (which name
 A package next to core that an application adds only when it uses it; core never depends on it.
 _Avoid_: plugin, extension package, add-on
 
+**Package default**:
+The registration a package publishes for the composition entry to call (`IElarionPackageDefaults`): what a host
+gets because it references the package, where it matters only when a composed module uses the capability or the host
+names a database (ADR-0152).
+_Avoid_: auto-registration, convention (which names a generator convention), package module
+
 **Protocol package**:
 A package that defines a wire format and its dispatcher without binding a wire (`Elarion.JsonRpc`,
 `Elarion.Grpc`).
@@ -120,9 +238,15 @@ depend on a protocol package, never the reverse.
 _Avoid_: integration package, web package
 
 **Transport**:
-A projection of handlers onto a wire: HTTP, JSON-RPC, MCP or gRPC. Transports are parallel and optional, and
-none of them carries business behavior.
+A projection of handlers onto a wire: the operation wire, an `[HttpEndpoint]` route, MCP or gRPC. Transports are
+parallel and optional, and none of them carries business behavior.
 _Avoid_: API, protocol (which names the format alone), channel
+
+**Operation wire**:
+The transport that serves each operation of a host at its own URL, `POST {prefix}/{operation}` with the request as a
+JSON body and `QUERY` beside it for a query, answering with an HTTP status and problem details (ADR-0161). Mapped by
+`MapElarionOperations`, at `/rpc` by default; `HandlerTransports.Rpc` names it.
+_Avoid_: JSON-RPC endpoint (removed; JSON-RPC is MCP's format), RPC endpoint, `/rpc` (which is only its default prefix)
 
 **Host tier**:
 One of the two persistence stacks a host chooses between: the EF tier, or the EF-free NativeAOT SQL tier. The
@@ -142,8 +266,9 @@ emits deterministic, AOT-safe code and compile-time diagnostics.
 _Avoid_: codegen, scaffolder, template
 
 **Bootstrapper**:
-The registration and transport-mapping code a `[GenerateModuleBootstrapper]` host gets generated; the one
-canonical path by which modules reach the container and the transports.
+The registration and transport-mapping code a host gets generated, an executable that is no test project unless
+`ElarionBootstrapper` says otherwise; the one canonical path by which modules reach the container and the transports,
+called through the composition entry.
 _Avoid_: startup code, registration helper, composition root (for the generated part)
 
 **Manifest**:
@@ -152,8 +277,35 @@ assembly declares, without scanning its symbols.
 _Avoid_: registry, catalog (which names a runtime list), index
 
 **Schema**:
-`rpc-schema.json`, exported from the handlers; the single input of the generated TypeScript client.
-_Avoid_: OpenAPI document (a different artefact), contract file, IDL
+`rpc-schema.json`, exported from the handlers by `OperationSchemaExporter` (`Elarion.Schema`); the single input of the
+generated TypeScript client, which `@swimmesberger/elarion-client-generator` writes. It names the operation wire's
+prefix and each operation's module, and can be exported for one module, whose client it then is (ADR-0162, ADR-0169).
+_Avoid_: OpenAPI document (a different artefact), contract file, IDL, JSON-RPC schema
+
+**Module JSON context**:
+A `JsonSerializerContext` that belongs to a module by the membership rule (under its namespace, or in one of its
+parts), written by hand for a contract shape the generated JSON metadata does not describe. The module's generated
+registration contributes it to the canonical JSON options; nothing names it by hand.
+_Avoid_: module resolver, JSON hook, `GetJsonTypeInfoResolver`
+
+**Generated JSON metadata**:
+`{ModuleClass}ElarionJsonMetadata`, the `JsonTypeInfo` metadata Elarion's generator writes for the types the
+framework serializes for a module (handler contracts, events, actor state, `[SqlJson]` properties) and every type
+they reach. Contributed after the module's JSON contexts.
+_Avoid_: generated context (System.Text.Json's generator writes contexts), module serializer, reflection metadata
+
+**Shared JSON context**:
+A `JsonSerializerContext` an assembly announces with `[assembly: SharedJsonContext]`, whose types every module leaves
+out of its generated JSON metadata and contributes the context for instead, once. Either the shared JSON metadata or a
+hand-written context of a shared library (ADR-0180).
+_Avoid_: shared resolver, common context, kernel context
+
+**Shared JSON metadata**:
+`ElarionSharedJsonMetadata`, the shared JSON context Elarion's generator writes in an assembly marked
+`[assembly: SharedJsonMetadata]`, for its shared roots and every type they reach, so a type many modules reach is
+described once. The roots are the types under no module that the assembly's own modules reach, or, in an assembly
+without modules, its public types under no module that can be contracts (ADR-0180, ADR-0187).
+_Avoid_: shared generated metadata, assembly metadata (the manifest's word)
 
 ### Authorization, gating and validation
 
@@ -162,16 +314,36 @@ A declarative authorization condition on a handler (`[Require*]`), enforced in t
 the transport and whatever the provider.
 _Avoid_: policy (an ASP.NET host concept), guard, permission check
 
+**Operation permission**:
+The permission a handler that declares no requirement takes: an authenticated caller must hold the permission named
+like its operation (`invoices.create`). A declared requirement replaces it, `[AllowAnonymous]` removes it, and an
+event consumer does not take it.
+_Avoid_: default permission, implicit role, derived verb (`invoices.write`)
+
+**Permission grant**:
+The host's statement of who holds permissions, given to `UseAuthorization` (`GrantAll("admin")`,
+`Grant(role, …)`, `GrantAllToAuthenticated()`, `GrantFromClaims()`). The default permission checker combines the
+grants with the caller's permission claims.
+_Avoid_: role mapping, permission seed (seeding writes claims to a store)
+
+**Application call**:
+Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): a handler the authorization
+check admitted, an event consumer, a scheduled job. A handler it calls in process is checked against what it declares
+only, never against its operation permission.
+_Avoid_: system call, internal call, trusted call
+
 **Resource (invalidation)**:
 What an operation reads (a query, `[Reads]`) or writes (a command, `[Writes]`), as a plain lower-case string; by default
 the operation name's prefix up to the last dot. A successful command invalidates, in the generated client, every query
-that reads a resource it writes. Not a cache tag, which names server-side cache entries.
+that reads a resource it writes, and on the server the cache entries tagged with it. It is the default cache tag of a
+`[Cacheable]` query and the default resource type of an audit record; an explicit cache tag may still name something
+else.
 _Avoid_: invalidation tag, query tag, cache key (for this)
 
 **Permission checker**:
-The one synchronous decision whether the current caller holds a permission (`IPermissionChecker`). The
-`[RequirePermission]` gate, handler code, members visible by permission and the client snapshot all ask it, so a host
-changes what a caller holds in one place.
+The one synchronous decision whether the current caller holds a permission (`IPermissionChecker`). The permission
+gate, handler code, members visible by permission and the client snapshot all ask it, so a host changes what a caller
+holds in one place; the default answers from the permission grants and the caller's permission claims.
 _Avoid_: `HasClaim` on the permission claim type, permission service
 
 **Member-scoped permission**:
@@ -263,12 +435,12 @@ lightweight side effect that does not need it. A consumer never returns a reply.
 _Avoid_: subscriber, listener, event handler (which reads as a handler)
 
 **Outbox**:
-The store in which integration events are written with the caller's unit of work, from which they are
+The framework store in which integration events are written with the caller's unit of work, from which they are
 delivered durably after commit.
-_Avoid_: message queue, event log
+_Avoid_: message queue, event log, EF Core outbox (it is not part of a `DbContext`)
 
 **Inbox**:
-The durable idempotency store that dedupes handler-form integration consumers.
+The durable idempotency store, a framework store, as it dedupes handler-form integration consumers.
 _Avoid_: dedupe table, processed-messages table
 
 **Client event**:
@@ -295,8 +467,8 @@ fixed set of role-lease partitions).
 _Avoid_: single-homed flag, clustering, distribution mode
 
 **Role lease**:
-A PostgreSQL lease that makes exactly one instance hold a long-lived application role. It is not a
-distributed-lock API.
+A PostgreSQL lease that makes exactly one instance hold a long-lived application role: a row of
+`elarion_role_leases`, renewed on the SQL session with or without EF Core. It is not a distributed-lock API.
 _Avoid_: leader lock, distributed lock, mutex
 
 **Connection**:
@@ -314,6 +486,103 @@ _Avoid_: serializer, parser, framer (which is the adapter's job)
 
 ### Persistence and files
 
+**SQL session**:
+The scoped `ISqlSession` of a request scope: it owns the scope's one connection and its transaction, on both host
+tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the database registers it. Statements on it
+join its transaction; an EF Core context enlists in it (ADR-0142).
+_Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
+
+**Store per tenant**:
+The level of tenancy the SQL tier makes easy: each tenant's data in a store of its own, a database on PostgreSQL or a
+file on SQLite, inside one instance, with one schema and no tenant column (ADR-0160). The same application runs as an
+**instance per tenant** (one tenant configured, the configured database its store) by configuration only; **rows per
+tenant** keeps them in shared tables.
+_Avoid_: database per tenant (for the level, which is a file on SQLite), silo, shard, tenant database
+
+**Rows per tenant**:
+The level of tenancy that keeps every tenant's rows in shared tables, told apart by a tenant column: on the EF tier by
+its query filter and `SaveChanges` stamp (ADR-0075), on the SQL tier by **tenant-scoped records** (ADR-0190).
+_Avoid_: shared schema, discriminator column, pooled tenancy
+
+**Tenant-scoped record**:
+A `[SqlRecord]` marked `[SqlTenantScoped]`: its table holds the rows of every tenant by its **tenant column**, every
+statement the generator writes for it runs in the scope's tenant (the **tenant predicate**, the stamped insert), and a
+statement of it without a tenant throws (ADR-0190).
+_Avoid_: multi-tenant record, tenant entity, tenant-aware table
+
+**Tenant column**:
+The column of a tenant-scoped record that names a row's tenant, `tenant_id` unless `[SqlTenantScoped(Column = …)]`
+names another; never assigned by an update (ADR-0190).
+_Avoid_: discriminator, owner column, workspace column (for the concept)
+
+**Tenant predicate**:
+` AND tenant_id = @elarion_tenant`, the end of every generated statement by key, by keys, of many rows and of children of
+a tenant-scoped record, bound to the scope's tenant and dropped in the system scope; `session.TenantId<T>()` binds the
+same tenant in a hand-written statement (ADR-0190).
+_Avoid_: tenant filter (the EF tier's query filter), scope clause
+
+**Tenant rows**:
+Every row of the current tenant of a tenant-scoped record, `Record.TenantRows`: read with
+`FindManyAsync(Record.TenantRows)`, deleted with `DeleteManyAsync(Record.TenantRows)`, and paged through
+`Record.TenantRows.Select(session)`, each statement ending with `WHERE tenant_id = @elarion_tenant`. The system scope has
+no current tenant and is refused (ADR-0191).
+_Avoid_: all rows, find all, list all, the tenant's table
+
+**Tenant row policy**:
+The PostgreSQL row-level security policy `elarion_tenant_rows` that `EnforceTenantRows()` has `db migrate` keep on the
+table of every tenant-scoped record, forced, reading the connection's `elarion.tenant` setting, which the SQL session
+sets: the second guard, for the statements the generator did not write (ADR-0190).
+_Avoid_: RLS filter, tenant policy (unqualified), row security recipe
+
+**Tenant store**:
+One tenant's store under a store per tenant: the database or file the scope's SQL session opens inside that tenant,
+holding the tenant's set of migration steps and the framework stores that commit with its data (ADR-0160).
+_Avoid_: tenant database, tenant schema, shard
+
+**Tenant catalog**:
+The store that belongs to no tenant, the configured database: which tenants exist, their state (provisioning, active,
+suspended, erased), where each tenant store is and where it stands in the plan, which tenants a login may enter, and
+the framework stores and application tables that belong to no tenant. `ITenantCatalog` reads it (ADR-0160).
+_Avoid_: master database, control database, tenant registry, landlord
+
+**Catalog session**:
+The scoped `ISqlCatalogSession`, the session on the tenant catalog: a type of its own beside the SQL session, so a
+statement for one cannot be sent to the other. On a host with one database it is the SQL session itself; under a store
+per tenant it is a session of its own whose statements commit one by one (ADR-0160).
+_Avoid_: admin session, master session, global session
+
+**Provisioning**:
+Making a tenant's store as one operation that resumes: record the tenant as provisioning, create the database or the
+file, run the tenant's steps of the plan with its required data, record the position, mark the tenant active
+(`ITenantStores.ProvisionAsync`, ADR-0160).
+_Avoid_: onboarding (the application's whole flow), tenant creation, setup
+
+**Loop across tenants**:
+`ITenantLoop.ForEachTenantAsync`: work run once in every active tenant, each in a scope inside it, a few at a time,
+with one result per tenant; how a job works across tenant stores, since there is no SQL across them (ADR-0160).
+_Avoid_: tenant iterator, fan-out, cross-tenant query
+
+**Loop across stores**:
+`IStoreLoop.ForEachStoreAsync`: how a framework background worker (the outbox's delivery, a purge, a sweep) reaches the
+store its data lives in. A host with one database has none, and the worker runs once; under a store per tenant the work
+runs in every tenant store the node serves, a few at a time, given a scope factory whose scopes are inside the tenant,
+with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead.
+_Avoid_: store iterator, tenant fan-out, per-tenant worker
+
+**Framework store**:
+A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the audit
+trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
+WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
+its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
+_Avoid_: EF store, framework table, built-in repository
+
+**Enlist**:
+To take part in the SQL session's transaction as an `ISqlSessionParticipant`: join each transaction the session
+begins, write what it buffered before every commit (or when a store asks the session to flush), and learn of the end
+and of every savepoint. An EF Core context
+registered with `UseDbContext` enlists (ADR-0142).
+_Avoid_: attach, register (a context with the session), subscribe
+
 **After-commit work**:
 Best-effort, in-process work a handler enqueues on `IAfterCommit`; it runs once the outermost handler of the scope
 succeeded, so after every unit of work inside it committed, and never on a failure, a preview or an idempotent replay.
@@ -324,6 +593,187 @@ _Avoid_: post-commit hook, on-committed callback, transactional listener
 To make a leased work row that recurs due sooner on request (`BringForwardAsync`): at the earliest time a minimum
 spacing after its last attempt allows, never later than it was due, and never while it backs off.
 _Avoid_: reschedule, trigger now, wake, kick, poke
+
+**Key statement**:
+A statement the SQL tier generates for a SQL record whose only predicate is the record's key, with its version
+when it has one: find, update, delete, overwrite, upsert and the partial update. They run on the SQL session as
+typed extension methods, one set per record with a `[SqlKey]`. Every other statement is hand-written SQL
+(ADR-0137).
+_Avoid_: CRUD method, repository method, generated query
+
+**Mapped constraint**:
+A unique constraint or unique index of a SQL record's table that `[SqlUnique]` maps to a declared error: the writes
+that send the whole row answer its violation as that error's case, built from the row, instead of throwing (ADR-0173).
+_Avoid_: unique error mapping, constraint handler, duplicate-key exception
+
+**Insert-or-get**:
+The key statement that inserts a row unless one with its key exists and answers the row as stored with whether it
+was inserted: `InsertOrGetAsync`, `ON CONFLICT (key) DO NOTHING` and then the find by key (ADR-0173). Unlike an
+upsert, it never changes the existing row.
+_Avoid_: get-or-create, find-or-insert, insert-ignore
+
+**Copy-in**:
+The write of many rows of a SQL record as one PostgreSQL binary `COPY … FROM STDIN` statement, `CopyInAsync(rows)` on
+the SQL session, through a writer the generator emits under the Npgsql provider; on another database it is `InsertManyAsync`
+(ADR-0174). It has no conflict handling: one violation fails the whole copy.
+_Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
+
+**Stale rows**:
+The rows of a versioned write of many rows that another writer changed or deleted since they were read:
+`UpdateManyAsync(rows)` then writes none and answers `concurrency.conflict` whose data, `StaleRowsData`, names their
+positions as `Changed` and `Missing` (ADR-0175).
+_Avoid_: conflicting rows, failed rows, partial update
+
+**Archive table**:
+The table a row of a SQL record moves into when it is deleted softly, declared with `[SqlArchive]`: the live table's
+columns, plus `archived_at` and `archived_by`, and no primary, unique or foreign key. The live table holds live rows
+only, so no query of it needs a predicate. `ArchiveAsync` moves a row in, `RestoreAsync` moves it back, and
+`{Type}Archived` reads it (ADR-0155). Not the EF tier's archived state, which is a nullable timestamp on the row.
+_Avoid_: soft-delete table, history table, deleted flag, tombstone
+
+**Archive stamp**:
+The time and the caller of an archiving, written into `archived_at` and `archived_by` of every row a move archives:
+`SqlArchiveStamp`, given by the caller of the move, or taken from `TimeProvider` and the current user with
+`SqlArchiveStamp.Of`.
+_Avoid_: deletion timestamp, audit stamp, tombstone
+
+**Rows by keys**:
+The rows of a SQL record whose key is one of a set of keys, loaded in one statement in ascending key order with
+`FindManyAsync`; with a row lock mode, the same rows held in that order. A missing key is left out, no key sends no
+statement (ADR-0157).
+_Avoid_: batch find, bulk get, find all by ids, multi-get
+
+**Foreign key** (SQL tier):
+The column, or columns, of a child SQL record that hold the key of a parent record, declared with
+`[SqlForeignKey(typeof(Parent))]` and generated as `{Child}.ForeignKeys.{Name}`. It must store the parent key's
+type, and it loads and groups the children by keys; it is not a navigation, and the database's `REFERENCES`
+constraint is the migration's (ADR-0157).
+_Avoid_: relation, navigation, association, reference property
+
+**Children by keys**:
+The children of a set of parent rows, loaded in one statement by the parents' keys through a foreign key
+(`FindChildrenAsync`) and returned grouped by parent (`SqlChildren`, `Of(parent)`). The default of Rails
+`includes` and Django `prefetch_related`; never loaded lazily (ADR-0157).
+_Avoid_: eager loading, include, preload, lazy loading, join fetch
+**Sort map**:
+The fixed list of sort keys a list handler allows, each bound to what it orders by, with one default key and a cap
+on how many keys a sort may combine: `SortMap<T>` (typed selectors, EF tier) or `SqlSortMap<T>` (sortable columns,
+SQL tier), both a `SortKeySet` that parses and validates the request's sort the same way. The schema exports the keys
+of a handler's one static sort map (ADR-0100, ADR-0158).
+_Avoid_: sort whitelist, order map, sort config
+
+**Sortable column**:
+A column of a SQL record that can order a page and carry a keyset cursor, written by the generator as
+`Record.SortBy.Column` (`SqlSortColumn<Record>`): not nullable, not JSON or an array, of a type the cursor codec
+carries. A `SqlSortMap` is built from these only, so a sort key reaches a statement only as a column name the generator
+wrote (ADR-0158). Unlike a column token, it also reads the column's value from a row, which a keyset cursor carries.
+_Avoid_: sort column string, order-by fragment
+
+**Row version**:
+The column of a SQL record, marked `[SqlVersion]`, that makes a lost update visible: a number the key statements
+increment, or a value the database maintains (`xmin` on PostgreSQL). Update and delete of a row compare it and
+answer a conflict with the code `concurrency.conflict` when the stored row has another one (ADR-0137).
+_Avoid_: concurrency token, rowversion, timestamp, ETag (the HTTP header that may carry it)
+
+**Overwrite**:
+The whole-row update by key of a SQL record without a row version (`OverwriteAsync`). It writes every column with
+the values the handler holds, so whatever was written since the row was read is lost; the name says so. A record
+with a row version is updated instead (ADR-0137).
+_Avoid_: save, force update, update (for a record without a version)
+
+**Assignment**:
+One column and the value a partial update writes to it, made by the record's generated `Set` class
+(`Order.Set.Status(value)`). It carries a value, never an SQL expression (ADR-0137).
+_Avoid_: setter, patch, column update, set clause
+
+**SQL converter**:
+A pair of static methods, `ISqlConverter<TValue, TProvider>`, that the generated code of the SQL tier calls to store
+a type the application owns (a strongly typed id, a value object of one value) as a column type and to read it back.
+Declared on a property, once for an assembly, or by the type itself; a hand-written statement binds the same
+conversion (ADR-0144).
+_Avoid_: value converter, type handler (EF Core's and Dapper's registered services)
+
+**Flattened value object**:
+A value object of several values that a SQL record stores in one column per member, marked `[SqlEmbedded]`
+(`Money` as `total_amount` and `total_currency`). Null in every column is a null value object; one level only
+(ADR-0144).
+_Avoid_: owned type, complex type, embedded entity, component
+
+**Concurrency failure**:
+An exception that ends a unit of work because another transaction ran at the same time. There are four kinds: a
+stale row, a serialization failure, a deadlock, and a lock that was not available in time. The framework
+classifies it and answers it as a conflict (ADR-0138).
+_Avoid_: transient error, retryable error, race error
+
+**Concurrency failure classifier**:
+An `IConcurrencyFailureClassifier`: it names the kind of a concurrency failure from an exception, or nothing. The
+framework reads the SQLSTATE of PostgreSQL itself; a provider whose failures carry no SQLSTATE (EF Core's stale row,
+a busy SQLite database, another database) registers one (ADR-0138).
+_Avoid_: exception mapper, error detector, failure translator (a translator answers; a classifier only names)
+
+**Repeated run**:
+A second or later run of a command's handler and commit after the database aborted its transaction with a
+serialization failure or a deadlock. Only the owner of the transaction repeats it, from a clean start, up to the
+declared or the host's number of runs (ADR-0147).
+_Avoid_: retry (for this; `[Resilient]` retries exceptions outside the transaction), replay (an idempotent replay
+returns a stored outcome)
+
+**Lock timeout**:
+How long a statement of a command's transaction waits for a lock before the command answers `concurrency.locked`:
+five seconds by default, set by the host and by `[Transaction(LockTimeout = …)]` (ADR-0147).
+_Avoid_: statement timeout (that bounds a statement's whole run), command timeout
+
+**Row lock**:
+A lock on one row, held until the current transaction ends, with a `RowLockMode` that is always written: on the
+SQL session a mode of the find by key, on an EF Core context `LockRowAsync`. On SQLite it is the transaction's write
+lock (ADR-0087, ADR-0151).
+_Avoid_: pessimistic lock, select for update, row latch
+
+**Advisory lock**:
+A transaction-scoped lock on a `(scope, key)` pair rather than a row, for what no row holds yet; one key scheme
+(`AdvisoryLockKey`) for the framework and applications, on the session and on an EF Core context alike. On SQLite it
+is the transaction's write lock (ADR-0087, ADR-0151).
+_Avoid_: named lock, mutex, distributed lock (it ends with the transaction and spans one database)
+
+**Exclusive command**:
+A command whose handler declares `[Exclusive(scope, keyMembers…)]`: commands that name the same scope and carry the
+same key values run one after another, each holding the advisory locks on `scope:key` for its transaction; commands
+on other keys do not wait (ADR-0156).
+_Avoid_: serialized command, locked command, singleton command, critical section
+
+**Concurrent test call**:
+`ConcurrentCalls` in `Elarion.Testing`: sends a command, or runs any call, many times at once, each copy in its own
+scope and released together, and returns every result in order, so a test states what concurrent writers get in
+one assertion (ADR-0151).
+_Avoid_: load test, stress test, parallel test helper
+
+**Test fixture**:
+`ElarionTestFixture` in `Elarion.Testing.Sql`: an application's host started against a test database it leased and
+migrated, shared by the tests of a class, with a clean state per test — a test scope, or a reset for a test whose
+code commits (ADR-0154).
+_Avoid_: test host (the application's host inside it), test harness, database fixture, test server (which supplies
+the databases)
+
+**Test database**:
+A database a test fixture leases from a test server (`PostgreSqlTestServer`, `SqliteTestServer`) for as long as it
+lives: one per parallel test worker, kept in a pool per application, migrated once and reset when it is leased
+again (ADR-0154). Not the throwaway database of `db snapshot`.
+_Avoid_: scratch database, throwaway database, template database, per-test database
+
+**Test scope**:
+A scope of the host under test whose SQL session began a transaction that is rolled back when the scope is disposed;
+the handlers a test sends in it run their own units of work as savepoints inside it (ADR-0154).
+_Avoid_: transactional test, rollback scope, test transaction
+
+**Test reset**:
+Emptying every table of a test database but the plan's histories and the kept tables, and running the plan's
+repeatable steps again, so that the required data is back: the clean state of a test whose code commits (ADR-0154).
+_Avoid_: truncate, database cleaner, refresh database, db reset (the command that drops the database)
+
+**Statement log**:
+The test fixture's count of the statements the SQL tier sent to its database, per connection; a statement text run
+many times on one connection is a query per row (ADR-0154).
+_Avoid_: query counter, N+1 detector, SQL log
 
 **Staged upload**:
 A blob written in parts through the protocol-neutral staged-upload seam and temporary (pending) until the
@@ -464,9 +914,149 @@ model snapshot (ADR-0134).
 _Avoid_: metadata file, migration snapshot (the model snapshot is the one file for the newest model)
 
 **Migration plan**:
-The one ordered sequence in which SQL scripts, C# code steps and EF migrations run, with one version
-sequence, one history and one lock; roll-forward only.
+The one ordered sequence in which SQL scripts, C# code steps and EF migrations run, under one lock; roll-forward
+only. It is made of migration streams, each with one version sequence and one history.
 _Avoid_: migration set, changelog, schema history (which is one part of it)
+
+**Migration stream**:
+The steps of the migration plan that share a version sequence and a history. A module that declares its schema
+(`[AppModule("TimeTracking", Schema = "time_tracking")]`) has one, with its history in that schema; every step
+that belongs to no stream is in the application's stream, which runs last. A framework store registers one for its
+tables, with a history table of its own name. Streams run in module dependency order on the application's one
+connection (ADR-0143).
+_Avoid_: module migrations (for the stream itself), migration set, sub-plan, schema history (which is one part of it)
+
+**Step set**:
+Which store a migration stream's steps run on under a store per tenant: the catalog's or the tenant's
+(`MigrationStream.Store`, the tenant's by default and for the application's stream). A host with one database runs
+both sets there; under a store per tenant the plan runs the catalog's set on the tenant catalog and then the tenant's
+set on every tenant store, and records each tenant's **position**, the highest version applied per stream (ADR-0160).
+_Avoid_: migration target, tenant migrations (for the set), shard migrations
+
+**Module role**:
+The PostgreSQL role, `{prefix}_{schema}`, that a host enforcing module boundaries (`EnforceModuleBoundaries()`) gives
+each module with a schema: it owns the module's objects and may read only the other modules' read surfaces. The
+application's role, `{prefix}$app`, owns the application's stream and the framework's stores, and is the role of code
+in no module; `db migrate` creates and grants them all (ADR-0172).
+_Avoid_: module user, module login, schema owner (the login owns the schema)
+
+**Module boundary**:
+The line between one module's data and another's that a module may cross only through a read surface or a module
+contract: checked at build time in the SQL text the build can read (ADR-0171) and, on PostgreSQL with
+`EnforceModuleBoundaries()`, by the module roles (ADR-0172). It stops accidental coupling, not code that goes around the
+framework on purpose; such edges are warnings (`ELMOD028`, `ELMOD029`, the startup check of the login), not refusals
+(ADR-0181).
+_Avoid_: module sandbox, module isolation, tenant boundary (a different line)
+
+**Module code**:
+The handler, stream handler, event consumer, scheduled job, actor, connection handler, migration step, hosted service
+or contract implementation that runs now (`ModuleCode.Current`), whose module's role the SQL session takes on for its
+statements while the host enforces module boundaries; with none, the session takes on the application's role (ADR-0172,
+ADR-0181).
+_Avoid_: current module, module context, ambient module
+
+**Baseline script**:
+A script of the migration plan, `B{version}__{description}.sql`, that holds the schema as it is after the step of
+its version. It runs only on a database whose history is empty, and the steps at or below its version are then
+skipped; a database with history never runs it (ADR-0139). Not `BaselineAsync`, which marks an existing
+schema as being at a version and creates nothing.
+_Avoid_: squashed migration, schema file, initial migration
+
+**Create script**:
+The script `migration add <name> --from-dbcontext <context>` writes from an EF Core context's model: the statements
+`EnsureCreated` runs on an empty database, as the first versioned script of a stream (or, with `--kind B`, as a
+baseline script that stands for the stream's steps). It is how an application whose schema `EnsureCreated` made starts
+a migration stream; a database whose tables exist already is marked with `db baseline <version>` instead of running
+it (ADR-0188).
+_Avoid_: initial migration, schema export, EnsureCreated script
+
+**Baselining**:
+Marking a database whose schema exists as being at a version of a stream, `db baseline <version>` or `BaselineAsync`:
+the steps at or below it are recorded as applied and never run there. Allowed only while the stream's history is
+empty; it creates nothing (ADR-0057, ADR-0188). Not a baseline script, which creates the schema on a new database.
+_Avoid_: baseline on migrate, marking applied, stamping
+
+**Schema snapshot**:
+The committed file `elarion-sql-schema.json` that describes the schema the migration plan produces: tables and views
+with their columns and keys, enum types, and the steps it was written from. `db snapshot` writes it by running the
+whole plan on a throwaway database; the SQL generator reads it. It is **stale** when the project holds a migration
+script it does not record (ADR-0150).
+_Avoid_: schema dump (that is the baseline script `db dump` writes), model snapshot (EF Core's), metamodel, schema file
+
+**Drift check**:
+The comparison of SQL records, or of a live database, with the schema snapshot: at build time every record's
+columns, types, nullability, key and enum names (`ELSQL021`–`ELSQL026`), at run time the database's tables in
+`db status` and `SchemaDrift.CheckAsync`. A stale snapshot switches the build's drift check off. A record with an archive table also has its archive table
+compared with its live table (`ELSQL032`–`ELSQL034`). `db status` also compares every registered EF Core context's
+model with the snapshot, for the tables both describe (`EntityFrameworkSchemaDrift.Compare` in a test; ADR-0192).
+_Avoid_: schema validation, schema verification, migration validation (which checks the plan's checksums)
+
+**Record from the schema**:
+A SQL record declared with `FromSchema = true` whose properties the generator writes from its table in the schema
+snapshot, together with its key, generated columns and version; a property the record declares itself is not
+written and is checked instead.
+_Avoid_: generated entity, scaffolded record, schema-first model, reverse-engineered record
+
+**Row record from a statement**:
+A SQL record declared with `FromStatement = nameof(Member)`, whose member builds one fixed-text statement, and whose
+properties the generator writes from that statement's description in the schema snapshot; it maps no table and has no
+key, and a property it declares itself is not written and is checked instead (ADR-0176).
+_Avoid_: projection type, query result class, view model, DTO
+
+**Fixed-text statement**:
+A SQL statement whose text the build knows: an interpolated string passed directly to a query or execute method of
+the SQL tier whose holes are values, collections, array parameters, a record's `Table`, `Select` and column tokens, or
+constant fragments. Only a fixed-text statement is described; one with a `SqlWhere`, a `SqlOrderBy` or a fragment held
+in a variable is composed at run time (ADR-0159).
+_Avoid_: static query, constant query, prepared statement (which is a database's run-time concept)
+
+**Described statement**:
+A fixed-text statement as `db snapshot` recorded it in the schema snapshot, on PostgreSQL: its parameter types and
+its result columns, or the error the database answered. The build checks the statement and the record it reads
+against it (`ELSQL037`–`ELSQL041`, ADR-0159). A paging call's statement is described as the derived-table read the
+call runs, its page read checked against the record the page reads (ADR-0168).
+_Avoid_: prepared query, checked query, typed query, query metadata
+
+**Null order**:
+Where a term of a `SqlOrderBy` puts the column's NULLs: `SqlNullOrder.First` (`NULLS FIRST`), `Last` (`NULLS LAST`),
+or `Default`, the database's placement (PostgreSQL last when ascending, SQLite first). An explicit null order sorts
+alike on both; a keyset sort key is never nullable, so it has none (ADR-0168).
+_Avoid_: null sorting, nulls position, null handling
+
+**Column token**:
+A `SqlColumn<TRecord>` the generator writes for each mapped column of a SQL record (`Order.SqlColumns.CreatedAt`):
+it splices into a statement as the column's name, never as a parameter, and is the only thing a `SqlOrderBy` takes
+(ADR-0159).
+_Avoid_: column constant (that is the mapper's `const string`), column name string, column reference, field
+
+**Database commands**:
+The commands `Elarion.Migrations` adds to the application command line: `db migrate`, `db status`, `db snapshot`,
+`db dump`, `db reset`, `db seed` and `migration add`. They live in the application, not in a tool outside it
+(ADR-0150).
+_Avoid_: CLI tool, dotnet tool, migration tool, design-time tool
+
+**Application command line**:
+The commands an application answers with `dotnet run --` (or its published executable) once its host calls
+`builder.RunElarionCommandAsync(args)` before it builds: `composition` from Elarion core, the database commands from
+`Elarion.Migrations`, and any `IElarionCommand` a package registers. Other arguments start the application (ADR-0163).
+_Avoid_: CLI, dotnet tool, command-line tool, console commands
+
+**Required data**:
+The rows an application cannot run without — a first administrator, roles, reference data — written by a repeatable
+step of the migration plan: a repeatable script, or an `IRequiredData` class that runs again when its `Revision`
+changes. It runs under the plan's lock, never as a hook at start, and a test reset writes it again (ADR-0154).
+_Avoid_: seed data (that is development data), reference seed, startup seed, data migration (a versioned step)
+
+**Seed data**:
+Development and demo data, an `ISeedData` that `db seed` and `db reset --seed` load and a test loads with the
+fixture's `SeedAsync`. No step of the migration plan; it never runs at start (ADR-0154).
+_Avoid_: required data, fixtures (Rails' word for test data), sample data, demo seed
+
+**Throwaway database**:
+The database `db snapshot` and `db dump` create beside the configured one, migrate with the whole plan, describe and
+drop, so that a developer's own database never leaks into the schema snapshot or a baseline script. The provider's
+API calls it the scratch database (`IMigrationDatabaseTools.CreateScratchDatabaseAsync`).
+_Avoid_: shadow database, temporary schema, test database
 
 **Rule**:
 A domain derivation or condition written once as an expression (`Rule<TInput, TResult>`): invoked inside a
@@ -493,17 +1083,23 @@ An entry a frontend module adds to a typed extension point (a sidebar item, an a
 interface; it is neither a route system nor a security model.
 _Avoid_: plugin, widget, slot content
 
-**Extension point**:
-A typed place that a module or the shell owns and other modules contribute to: on the frontend a token from
-`defineExtensionPoint`, on the backend a module contract the owner consumes as a set. The owner renders, the
-contributor supplies, and no contribution is a designed state.
-_Avoid_: slot, seam (a framework-level replaceable contract), hook, plug-in point
-
 **Bound component**:
-A styled component of Elarion's UI package whose behaviour follows from a framework contract: the data table over
-a list method, the command form, the decision and preview dialogs. Elarion owns its behaviour and structure; the
-application owns its look through design tokens. Proposed in ADR-0112.
+A styled component of `@swimmesberger/elarion-ui` whose behaviour follows from a framework contract: the data
+table over a list, the command form, the confirmation, decision and preview dialogs, the error state. It renders
+headless state it is handed. Elarion owns its behaviour and structure; the application owns its look through
+design tokens (ADR-0112).
 _Avoid_: smart component, widget, framework component
+
+**Headless state**:
+The state of a list, a command or a form over one method of a generated client, held by
+`@swimmesberger/elarion-ui-headless` without markup: what is sent, what came back, what is valid, what the caller
+may do. A hook returns it as a handle that a bound component, or a component of the application's own, renders.
+_Avoid_: view model, store, controller
+
+**Design token**:
+One of shadcn/ui's semantic CSS variables (`--primary`, `--muted`, `--radius`, …) that Elarion's components read.
+Elarion owns the names and neutral defaults; the application sets the values.
+_Avoid_: theme variable, brand colour, CSS var
 
 ### Packaged modules
 
@@ -518,22 +1114,61 @@ One repository that holds packaged modules with the foundation they share (a sha
 of its modules use) and releases all of them as one version.
 _Avoid_: toolbox, catalog (which names a runtime list), marketplace, module library
 
-**Required port**:
-An interface in a packaged module's contract package that the host must implement exactly once; a host without
-it refuses to start and names the module and the port.
-_Avoid_: dependency, host service, driven port (outside a translation)
-
 **Shell contract**:
 What every application's shell gives user interface modules and Elarion's components: the shell's extension
-points and the services they may use (navigation, capabilities, notifications, labels, the client transport).
-It lives in Elarion's headless UI package and fixes what a module counts on, not how the shell looks. Proposed in
-ADR-0112.
+points (`shellNavigation`, …) and the services they may use (navigation, capabilities, notifications,
+confirmation, labels, the client transport, an error boundary). It lives in `@swimmesberger/elarion-ui-headless`,
+the application implements it once with `ShellProvider`, and it fixes what a module counts on, not how the shell
+looks (ADR-0112).
 _Avoid_: shell library, app context, host API
 
+**Packaged UI module**:
+The UI package of a packaged module: an npm package whose entry exports the module's manifest and its route factory,
+with React, the router and Elarion's packages as peers. An application composes it by adding it as a dependency; the
+`elarionUiModules()` Vite plugin finds it by its UI module marker (ADR-0165).
+_Avoid_: remote module, micro-frontend, plugin bundle, frontend package (which says nothing about the marker)
+
+**UI module marker**:
+The field `"elarion": { "module": "<name>" }` in a packaged UI module's `package.json`, naming its module, by which
+the application's Vite plugin tells it apart from every other dependency (ADR-0165).
+_Avoid_: module flag, keyword, plugin manifest, manifest (which is the module's contribution data)
+
+**Route factory**:
+The `routes(parent, path?)` a packaged UI module exports instead of importing the application's root route: generic in
+the parent and the path, it hangs the module's routes where the application chooses and keeps their types, so the
+application registers them with one typed line (ADR-0165).
+_Avoid_: route plugin, route registration function, mount function, sub-router
+
 **Install test**:
-The check that a packaged module, composed alone into the module suite's reference host with stub required
-ports, migrates a fresh database, starts and passes its own tests.
+The check that a packaged module, composed alone into a reference host with a stub of every required port, migrates a
+fresh PostgreSQL database in its own stream, starts and passes its own tests. The module template creates one with
+every module (ADR-0163).
 _Avoid_: move test, smoke test, integration test (which is broader)
+
+**Missing-port test**:
+The install test's counterpart: the same reference host with one required port taken away refuses to start, with one
+sentence that names the module and the port.
+_Avoid_: negative install test, port check (which is the start check itself)
+
+**Reference host**:
+A host that composes packaged modules with a stub of every required port, for their tests: the module suite's
+composes any set of its modules, and a module's own test project, with `ElarionBootstrapper` set, composes that module
+alone.
+_Avoid_: test host (any host a test starts), sample host, fake host
+
+**Module template**:
+The `dotnet new elarion-module` template of `Elarion.Templates`: a packaged module in the shape the framework checks,
+its contract assembly, its implementation with a schema and migration stream of its own, and a test project that is its
+reference host with the install test and the missing-port test, and optionally its UI package (ADR-0163).
+_Avoid_: scaffold, starter, boilerplate, project template (which names the kind, not this one)
+
+**Composition document**:
+The file `elarion-composition.json` an application writes with `dotnet run -- composition`: what its host composes, for
+the tool that deploys it. The modules in order with their assemblies and versions, dependencies, switch, schema,
+required ports and their implementations, extension points and their contributions, permissions and flags, and the
+host's scheduled jobs. An output of the build, never committed (ADR-0163).
+_Avoid_: manifest (which is the Elarion manifest an assembly carries), deployment descriptor, composition file,
+lock file
 
 **Request preset**:
 A named value of a handler's request type (`[RequestPreset]` on a static readonly field of the handler), exported

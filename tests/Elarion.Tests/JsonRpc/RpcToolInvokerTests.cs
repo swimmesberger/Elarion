@@ -209,10 +209,19 @@ public sealed class RpcToolInvokerTests {
         result.ErrorCode.Should().Be(-32601);
     }
 
+    // A host that listens to "Elarion.*" hears JSON-RPC and MCP too (ADR-0152): the source and the meter carry the prefix.
+    [Fact]
+    public void TheSourceAndTheMeter_CarryTheElarionPrefix() {
+        JsonRpcTelemetry.ActivitySourceName.Should().Be("Elarion.JsonRpc");
+        JsonRpcTelemetry.MeterName.Should().Be("Elarion.JsonRpc");
+        JsonRpcTelemetry.Source.Name.Should().StartWith("Elarion.");
+    }
+
     [Fact]
     public async Task InvokeAsync_Success_EmitsMcpSpanAndMetrics() {
         using var activities = new ActivityCollector(JsonRpcTelemetry.ActivitySourceName);
         using var meters = new MeterCollector(JsonRpcTelemetry.MeterName);
+        using var root = new Activity("test").Start();
         var (dispatcher, services) = Build();
 
         await RpcToolInvoker.InvokeAsync(
@@ -220,7 +229,7 @@ public sealed class RpcToolInvokerTests {
             ct: TestContext.Current.CancellationToken);
 
         var activity = activities.Activities.Should()
-            .ContainSingle(a => a.OperationName == "mcp echo").Subject;
+            .ContainSingle(a => a.OperationName == "mcp echo" && a.TraceId == root.TraceId).Subject;
         activity.GetTag("rpc.system.name").Should().Be("mcp");
         activity.GetTag("rpc.method").Should().Be("echo");
         activity.GetTag("rpc.response.status_code").Should().Be("OK");
@@ -235,6 +244,7 @@ public sealed class RpcToolInvokerTests {
     [Fact]
     public async Task InvokeAsync_HandlerError_EmitsErroredSpanWithCode() {
         using var activities = new ActivityCollector(JsonRpcTelemetry.ActivitySourceName);
+        using var root = new Activity("test").Start();
         var (dispatcher, services) = Build();
 
         await RpcToolInvoker.InvokeAsync(
@@ -242,7 +252,8 @@ public sealed class RpcToolInvokerTests {
             ct: TestContext.Current.CancellationToken);
 
         var activity = activities.Activities.Should()
-            .ContainSingle(a => a.OperationName == "mcp echo" && a.Status == ActivityStatusCode.Error).Subject;
+            .ContainSingle(a => a.OperationName == "mcp echo" && a.TraceId == root.TraceId &&
+                                a.Status == ActivityStatusCode.Error).Subject;
         activity.GetTag("rpc.response.status_code").Should().Be("-32001");
     }
 
@@ -250,6 +261,7 @@ public sealed class RpcToolInvokerTests {
     public async Task InvokeAsync_UnknownMethod_EmitsBoundedSentinelTelemetry() {
         using var activities = new ActivityCollector(JsonRpcTelemetry.ActivitySourceName);
         using var meters = new MeterCollector(JsonRpcTelemetry.MeterName);
+        using var root = new Activity("test").Start();
         var (dispatcher, services) = Build();
 
         await RpcToolInvoker.InvokeAsync(
@@ -257,7 +269,7 @@ public sealed class RpcToolInvokerTests {
             ct: TestContext.Current.CancellationToken);
 
         var activity = activities.Activities.Should()
-            .ContainSingle(a => a.OperationName == "mcp _unregistered").Subject;
+            .ContainSingle(a => a.OperationName == "mcp _unregistered" && a.TraceId == root.TraceId).Subject;
         activity.GetTag("rpc.response.status_code").Should().Be("-32601");
         activity.Status.Should().Be(ActivityStatusCode.Error);
 

@@ -12,7 +12,7 @@ namespace Elarion.Tests.Analyzers;
 
 public sealed class ClientTagAnalyzerTests {
     // The cases the generated TypeScript client's parseTimeoutTag is tested with (generate.test.ts), linked from
-    // src/elarion-jsonrpc-client-generator/tests: the build refuses exactly the values that client ignores.
+    // src/elarion-client-generator/tests: the build refuses exactly the values that client ignores.
     private static readonly TimeoutTagCases Cases = LoadCases();
 
     [Fact]

@@ -8,9 +8,10 @@ internal sealed record CommandLineOptions(
     string? FrameworkName,
     string EnvironmentName,
     string[] ApplicationArguments,
-    bool ShowHelp) {
+    bool ShowHelp,
+    string? Module = null) {
     public const string HelpText = """
-                                   Elarion JSON-RPC schema generation tool.
+                                   Elarion operation schema generation tool.
 
                                    Required:
                                      --assembly <path>       Path to the application assembly to load.
@@ -21,6 +22,7 @@ internal sealed record CommandLineOptions(
                                      --project <name>        Project name for diagnostics.
                                      --framework <name>      Target framework moniker for diagnostics.
                                      --environment <name>    DOTNET_ENVIRONMENT/ASPNETCORE_ENVIRONMENT value. Defaults to Development.
+                                     --module <name>         Export one module: its operations and vocabulary.
                                      --help                  Show help.
 
                                    Any arguments after -- are passed to the application entry point.
@@ -33,6 +35,7 @@ internal sealed record CommandLineOptions(
         string? projectName = null;
         string? frameworkName = null;
         var environmentName = "Development";
+        string? module = null;
         var applicationArguments = Array.Empty<string>();
 
         for (var i = 0; i < args.Length; i++) {
@@ -73,6 +76,9 @@ internal sealed record CommandLineOptions(
                 case "--environment":
                     environmentName = value;
                     break;
+                case "--module":
+                    module = value;
+                    break;
                 default:
                     throw new CommandLineException($"Unknown option '{arg}'.");
             }
@@ -92,7 +98,8 @@ internal sealed record CommandLineOptions(
             frameworkName,
             environmentName,
             applicationArguments,
-            false);
+            false,
+            module);
     }
 
     private static string ReadValue(string[] args, ref int index, string option) {

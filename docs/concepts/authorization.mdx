@@ -3,9 +3,10 @@ title: Authorization
 description: Declarative, transport-neutral handler authorization — claims, roles, permissions, and named policies — independent of the authentication provider.
 ---
 
-Authorization in Elarion is **declarative and transport-neutral**. You annotate a handler with what it
-requires; a generated decorator enforces it before the handler runs, under every transport (JSON-RPC,
-MCP, HTTP) identically. It depends only on the claims of the current user — never on the authentication
+Authorization in Elarion is **declarative, transport-neutral and on by default**. A handler that declares nothing
+requires an authenticated caller who holds the permission named like its operation; you annotate a handler only when
+it differs. A generated decorator enforces it before the handler runs, under every transport (the operation wire, MCP, HTTP)
+identically. It depends only on the claims of the current user — never on the authentication
 provider or an `HttpContext` — so ASP.NET Core Identity, Entra ID, or any OIDC/JWT setup all work with
 the same attributes.
 
@@ -24,17 +25,55 @@ authentication middleware  →  ICurrentUser snapshot  →  handler pipeline
                                                           └─ AuthorizationDecorator → IAuthorizer → handler
 ```
 
-`UseElarionCurrentUser()` snapshots the authenticated principal's claims into the scoped
+`app.UseElarion()` snapshots the authenticated principal's claims into the scoped
 [`ICurrentUser`](/docs/concepts/handlers); the generated authorization decorator reads the handler's
 requirements and asks an `IAuthorizer` to evaluate them against that snapshot.
 
+## The default: the operation's own permission
+
+Every handler requires an authenticated caller who holds **the permission named like its operation**:
+
+```csharp
+[Handler("invoices.create")]            // requires the permission "invoices.create"
+public sealed class CreateInvoice(AppDbContext db)
+    : IHandler<CreateInvoice.Command, Result<CreateInvoice.Response>> { /* ... */ }
+```
+
+The name is the explicit `[Handler("…")]` name, or, for a bare `[Handler]`, the inferred one with the camel-cased
+module in front (`invoicing.createInvoice`), the same name the RPC method has. The check **fails closed**: a caller
+without the permission gets `Forbidden`, an anonymous caller `Unauthorized`, and a permission nobody was granted
+refuses every caller. So a handler you forgot to annotate is closed, not open.
+
+The host says in one line who holds permissions ([granting permissions](#granting-permissions)):
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseAuthorization(grants => grants.GrantAll("admin")));
+```
+
+A handler does not take the implicit requirement when
+
+- it **declares who may call it** with one of the attributes below: what it declares replaces the default.
+  `[RequireAuthenticated]` is "any signed-in caller". `[RequireResource]` says *which record*, not *who*, so the
+  operation's permission still applies next to it;
+- it is **`[AllowAnonymous]`**: public, no authorization at all;
+- it **consumes an event**: it acts on behalf of the application ([below](#on-whose-behalf-the-application-acts));
+- its response is **not a `Result`**: no transport dispatches such a handler, so only application code reaches it,
+  and it has no way to answer a refusal.
+
+A singleton handler that takes the requirement is a build error (`ELSG013`), because the check reads the scoped
+current user: make it `[AllowAnonymous]` or give it a scoped lifetime. Because `Require*` and `[AllowAnonymous]` are
+`Inherited = true`, a requirement declared on a **base** handler class applies to a derived handler, and an
+`[AllowAnonymous]` on the derived handler wins over an inherited base requirement.
+
 ## Declaring requirements
 
-Annotate the handler class:
+Annotate the handler class when the default does not fit:
 
 ```csharp
 [Handler("tenants.create")]
-[RequirePermission("tenants", Verbs.Write)]
+[RequireRole("Admin")]
 public sealed class CreateTenant(AppDbContext db)
     : IHandler<CreateTenant.Command, Result<CreateTenant.Response>> { /* ... */ }
 ```
@@ -42,11 +81,12 @@ public sealed class CreateTenant(AppDbContext db)
 | Attribute | Requires |
 |---|---|
 | `[RequireClaim(type, values…)]` | A claim of `type`. With values, at least one must match (**OR**); with none, the claim must merely be present. The general form. |
-| `[RequirePermission("x", Verbs.Read)]` | Sugar for `[RequireClaim(PermissionClaimType, "x.read")]` — the composed `{resource}.{verb}` claim over the configured permission claim type (default `"permission"`). The common case. |
+| `[RequirePermission("x", Verbs.Read)]` | The composed `{resource}.{verb}` permission (`x.read`) in place of the operation's own, held through a [grant](#granting-permissions) or a claim of the configured permission claim type (default `"permission"`). For a permission several operations share. |
 | `[RequirePermissionFor(nameof(Query.Kind), Verbs.Read)]` | The `{resource}.{verb}` permission of the resource a request member's enum value names, or one of `AnyOf` — see [permissions that depend on a request member](#permissions-that-depend-on-a-request-member). |
 | `[RequireRole("Admin")]` | Role membership (`ICurrentUser.IsInRole`). |
 | `[RequirePolicy("AtLeast21")]` | A named [`IAuthorizationPolicy`](#named-policies) — custom logic over the user and the request. |
-| `[AllowAnonymous]` | Nothing — the handler is public (see [secure-by-default](#secure-by-default)). |
+| `[RequireAuthenticated]` | Any authenticated caller, no permission. |
+| `[AllowAnonymous]` | Nothing — the handler is public. |
 
 ### Combining requirements
 
@@ -62,8 +102,9 @@ public sealed class CreateTenant(AppDbContext db)
 A denied request short-circuits the pipeline with an `AppError` — the handler never runs, and neither
 does caching, validation, or a transaction:
 
-- An **unauthenticated** caller → `AppError.Unauthorized` → HTTP **401** / JSON-RPC `-32005`.
-- An **authenticated but not permitted** caller → `AppError.Forbidden` → HTTP **403** / JSON-RPC `-32003`.
+- An **unauthenticated** caller → `AppError.Unauthorized` → HTTP **401** (the operation wire and `[HttpEndpoint]`) /
+  JSON-RPC `-32005` (MCP).
+- An **authenticated but not permitted** caller → `AppError.Forbidden` → HTTP **403** / JSON-RPC `-32003` (MCP).
 
 This mirrors ASP.NET's 401-vs-403 split, mapped centrally — see [Results & errors](/docs/concepts/results-and-errors).
 
@@ -76,54 +117,76 @@ to a format containing `{0}` (e.g. `"Missing required permission: {0}"`).
 ### 401/403 before 400
 
 A caller who may not call an operation never learns its parameter requirements. When a transport that binds a wire
-payload itself (JSON-RPC, MCP tool calls, the generated HTTP endpoints) **fails to bind** the request, it first asks
-the handler's *admission gate* (`IHandlerGate`, registered by the generator for every handler with an authorization
-decorator) and answers with the authentication/authorization error — `-32005`/`401` for an unauthenticated caller,
-`-32003`/`403` for one missing a declared permission, role or claim — instead of `-32602`/`400`. An admitted caller
-still gets the payload error.
+payload itself (the operation wire, MCP tool calls, the generated HTTP endpoints) **fails to bind** the request, it
+first asks the handler's *admission gate* (`IHandlerGate`, registered by the generator for every handler with an
+authorization decorator) and answers with the authentication/authorization error — `401` (MCP: `-32005`) for an
+unauthenticated caller, `403` (MCP: `-32003`) for one missing a declared permission, role or claim — instead of `400`
+(MCP: `-32602`). An admitted caller still gets the payload error.
 
-The gate covers only what does not depend on the payload: the authentication gate and the declared
-`[RequirePermission]`, `[RequireRole]` and `[RequireClaim]`. Named policies, global rules and `[RequireResource]`
+The gate covers only what does not depend on the payload: the authentication gate, the operation's own permission
+and the declared `[RequirePermission]`, `[RequireRole]` and `[RequireClaim]`. Named policies, global rules and `[RequireResource]`
 receive the request and are evaluated by the decorator after binding, exactly as before. The gate is not an early
 exit in front of the pipeline: when the payload binds, the full pipeline runs, so denials stay audited and traced.
 gRPC and the stream endpoints take an application-mapped, already typed request, so there is no framework binding
 step to order.
 
-## Opt-in by default
+## Granting permissions
 
-By default the authorization decorator is attached **only to handlers that carry a `Require*` or
-`[RequirePolicy]` attribute** — apps that don't use authorization pay nothing. Attachment is decided at
-compile time by the generator inspecting the handler, so an unguarded handler is genuinely unwrapped.
-
-### Secure-by-default
-
-To flip to deny-by-default, declare `[ElarionAuthorizationDefaults]` at assembly or `[AppModule]` scope
-(resolved most-specific-wins, like [`[DefaultPipeline]`](/docs/concepts/decorator-pipelines)):
+`UseAuthorization` in `builder.AddElarion(…)` takes the host's grants. One line covers most applications:
 
 ```csharp
-[assembly: ElarionAuthorizationDefaults] // RequireAuthenticated = true
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .GrantAll("admin")                                       // every permission, catalogued or not
+    .Grant("viewer", ElarionPermissions.Queries)             // every query
+    .Grant("clerk", ElarionPermissions.Invoices.Commands))); // every command on invoices
 ```
 
-Now **every** in-scope handler requires an authenticated principal unless it carries `[AllowAnonymous]`.
-A handler with explicit `Require*` attributes keeps those; an unannotated one just requires authentication.
+| Grant | Gives |
+|---|---|
+| `GrantAll(role)` | every permission to the callers in a role |
+| `Grant(role, permissions)` | the listed permissions to a role; repeated calls add up |
+| `GrantAllToAuthenticated()` | every permission to every signed-in caller: the posture of an application that tells signed-in callers from anonymous ones and nothing more |
+| `GrantToAuthenticated(permissions)` | the listed permissions to every signed-in caller |
+| `GrantFromClaims(claimType)` | nothing new: it states that the identity provider issues the permissions as claims of `claimType` (default `"permission"`) |
 
-<Callout type="info">
-  Deny-by-default does **not** implicitly attach to **event-consumer handlers** (a handler whose request
-  implements `IDomainEvent`/`IIntegrationEvent`). Consumers are dispatched on a delivery scope with no
-  authenticated user, so an implicit authenticated-by-default gate would fail every consumer. An
-  **explicit** `Require*` on a consumer is a deliberate app choice and still attaches; only the implicit
-  default is skipped.
-</Callout>
+A caller holds a permission when it is authenticated and a grant gives it **or** it carries a permission claim with
+that value; an anonymous caller holds nothing, whatever the grants. The [catalog](#permission-catalog)'s groups keep a
+grant one line: `ElarionPermissions.Queries` and `.Commands`, and the same two on each resource
+(`ElarionPermissions.Invoices.Commands`).
 
-Because `Require*`/`[AllowAnonymous]` are `Inherited = true`, a requirement declared on a **base** handler
-class also attaches the decorator to a derived handler (mirroring the runtime `HandlerMetadata`
-`GetCustomAttributes(inherit: true)` path), and an `[AllowAnonymous]` on the derived handler wins over an
-inherited base requirement.
+A host that grants nothing and registers no [permission checker](#one-place-for-administrators-hold-everything) of
+its own refuses every call it does not serve anonymously, unless its callers carry the claims. It logs a warning at
+start that names the line to add; `GrantFromClaims()` says the claims are intended and silences it. An application
+whose [catalog](#permission-catalog) holds no permission, because every operation is `[AllowAnonymous]` or names a role,
+a claim, a policy or `[RequireAuthenticated]` instead, has nothing to grant and gets no warning.
+
+## On whose behalf the application acts
+
+The default guards the call that **enters** the application. Once a caller is admitted, the handler runs as an
+**application call**: a handler it calls in process (through `IHandlerSender`, a module contract or an injected
+handler) is checked only against what that handler **declares**. The application, not the caller, decided to make
+the nested call, so the caller does not also need the nested operation's permission.
+
+Some code serves no caller at all and runs as an application call from the start:
+
+- **Event consumers** (a handler whose request implements `IDomainEvent` or `IIntegrationEvent`). A domain event was
+  raised by a command whose caller was admitted; an integration event was published by a system the application
+  trusts to publish it. A consumer takes no implicit requirement. A requirement it declares still applies, and on a
+  delivery scope there is no caller to satisfy it.
+- **Scheduled jobs**, **actor event relays** and **`[AllowAnonymous]` handlers**.
+
+Start one yourself only at an entry point of your own that serves no caller, such as a hosted service that sends
+commands, never around code that serves a caller:
+
+```csharp
+using var call = ApplicationCall.Begin();
+await sender.SendAsync(new PurgeExpired.Command(), ct);
+```
 
 ## The authorizer seam
 
 `IAuthorizer` is the single decision point. The default `ClaimsAuthorizer` (registered by
-`AddElarionAuthorization()`) evaluates every requirement against `ICurrentUser` and the registered
+`builder.AddElarion(…)`, with or without `UseAuthorization`) evaluates every requirement against `ICurrentUser` and the registered
 policies — no `HttpContext`, no ASP.NET dependency:
 
 ```csharp
@@ -162,7 +225,6 @@ reports `ELPOL001` if `[AuthorizationPolicy]` is on a type that isn't an `IAutho
 policy isn't under any module. For policies you'd rather wire by hand (or inline), register manually:
 
 ```csharp
-services.AddElarionAuthorization();
 services.AddElarionAuthorizationPolicy<AtLeast21Policy>();            // reads the [AuthorizationPolicy] name
 services.AddElarionAuthorizationPolicy("AtLeast21", (ctx, ct) => ...); // inline delegate
 ```
@@ -216,18 +278,11 @@ public sealed class ViewAsRule(IViewAsSession session) : IGlobalAuthorizationRul
 Named policies receive the same `HandlerType`.
 
 <Callout type="warn">
-A rule only runs **where the authorization decorator is attached**, and the generator attaches it at compile time
-only for handlers carrying a `Require*` attribute or in scope of `[ElarionAuthorizationDefaults]`. For broad
-coverage, pair the rule with the assembly-level default:
-
-```csharp
-[assembly: ElarionAuthorizationDefaults] // RequireAuthenticated = true
-```
-
-That reaches every handler **except event-consumer handlers**, which the deny-by-default section above exempts
-from *implicit* attachment (they run on a delivery scope with no authenticated user). A consumer carrying an
-**explicit** `Require*` still gets the decorator — and is then rejected as unauthenticated on that scope, before
-any rule is consulted.
+A rule runs for every call that **enters** the application through a handler that is authorized: every handler
+except `[AllowAnonymous]` ones, event consumers and handlers whose response is not a `Result`. It does not run again
+for an in-process call of a handler that declares nothing ([application calls](#on-whose-behalf-the-application-acts)):
+the call that entered already passed the rules. A consumer carrying an **explicit** `Require*` is rejected as
+unauthenticated on its delivery scope, before any rule is consulted.
 
 Rules always run **behind the authentication gate**: a handler that declares any requirement rejects an
 unauthenticated caller with `Unauthorized` before rules are reached, so a rule never has to defend against a
@@ -245,13 +300,13 @@ so a rule that denies a request also denies the corresponding subscribe.
 A global rule decides *before* the declared requirements are checked and never runs for an `[AllowAnonymous]`
 handler. A condition that has to come **after** them (a refusal that must not hide the permission denial the caller
 would otherwise get), cover **anonymous** operations as well, or **observe the outcome** (an audit record of what was
-done, including a failure or a throw) is an application decorator in your `[DecoratorList]`. That position already
-has all three properties — there is no separate seam for it:
+done, including a failure or a throw) is an [application decorator](/docs/concepts/decorator-pipelines) in the
+`Admitted` slot. That position already has all three properties — there is no separate seam for it:
 
-- it runs **after** authorization, the feature gate and validation (the [decorator order](/docs/concepts/decorator-pipelines#order-matters)),
+- it runs **after** authorization, the feature gate and validation (the [slots](/docs/concepts/decorator-pipelines#the-stages-and-the-slots)),
   so a caller who may not call the handler gets the declared denial, never your refusal;
-- it runs for **every** handler in the pipeline's scope, `[AllowAnonymous]` ones included;
-- it wraps the call, so it sees the result and any exception, and, listed outside your transaction decorator, it
+- it runs for **every** handler in its scope, `[AllowAnonymous]` ones included;
+- it wraps the call, so it sees the result and any exception, and, sitting outside the transaction stage, it
   sees whether the transaction committed.
 
 Read the handler's markers from the `HandlerMetadata` constructor parameter, never from `inner.GetType()`:
@@ -285,10 +340,10 @@ must come after the declared requirements, include anonymous handlers or see the
 
 ### Replacing or decorating the authorizer
 
-Every registration in `AddElarionAuthorization()` uses `TryAdd`, and the concrete `ClaimsAuthorizer` is registered
-as its own service with the `IAuthorizer` registration resolving it. That pins two seams:
+Every authorization registration of `builder.AddElarion(…)` uses `TryAdd`, and the concrete `ClaimsAuthorizer` is
+registered as its own service with the `IAuthorizer` registration resolving it. That pins two seams:
 
-- **Replace** — register your own `IAuthorizer` **before** calling `AddElarionAuthorization()`; the framework then
+- **Replace** — register your own `IAuthorizer` **before** calling `builder.AddElarion(…)`; the framework then
   adds nothing for that service.
 - **Decorate** — do the same, and inject the concrete `ClaimsAuthorizer` as your inner authorizer. Both resolve to
   the same scoped instance, so there is no second authorizer and no `RemoveAll` gymnastics:
@@ -308,7 +363,7 @@ public sealed class AuditingAuthorizer(ClaimsAuthorizer inner, IAuditSink sink) 
 }
 
 builder.Services.AddScoped<IAuthorizer, AuditingAuthorizer>();   // registered first — TryAdd defers to it
-builder.Services.AddElarionAuthorization();                      // still registers ClaimsAuthorizer itself
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // still registers ClaimsAuthorizer itself
 ```
 
 Reach for a global rule when the condition is a *decision*; reach for decoration when you need to observe or
@@ -336,13 +391,15 @@ wiring, in `Elarion.AspNetCore.Identity`) in `Program.cs`:
 [GenerateDbSets]
 [GenerateElarionIdentity<ApplicationUser, ApplicationRole, Guid>(SnakeCase = true)]
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 
 // Program.cs
 builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, AppDbContext>();
-builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString));
-// cookie policy, AddAuthorization policies, UseAuthentication/UseElarionCurrentUser stay host-owned
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
+// cookie policy, AddAuthorization policies, UseAuthentication/UseElarion stay host-owned
 ```
 
 The generator emits the Identity `DbSet`s (`db.Users`, `db.Roles`, …) and the snake_case model, so the
@@ -354,15 +411,17 @@ Swap the authentication provider; the authorization is unchanged — and no Iden
 
 ```csharp
 builder.Services.AddAuthentication().AddMicrosoftIdentityWebApi(builder.Configuration); // or .AddJwtBearer
-builder.Services.AddElarionCurrentUser(o => {
-    o.UserIdClaimType = "oid";    // Entra object id
-    o.RoleClaimType   = "roles";  // Entra app roles
-});
-builder.Services.AddElarionAuthorization();
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseCurrentUser(o => {
+        o.UserIdClaimType = "oid";    // Entra object id
+        o.RoleClaimType   = "roles";  // Entra app roles
+    })
+    .UseAuthorization(grants => grants.GrantAll("Admin")));
 ```
 
 The very same `[RequireRole("Admin")]` / `[RequirePolicy("AtLeast21")]` handlers are now enforced against
-Entra's token claims — and would behave identically over JSON-RPC or MCP. That independence is the point:
+Entra's token claims — and would behave identically on the operation wire or over MCP. That independence is the point:
 authentication is a host concern, authorization is a handler concern, and they meet only at `ICurrentUser`.
 
 An app behind an authenticating reverse proxy (Cloudflare Access, Google IAP, oauth2-proxy) swaps in
@@ -371,14 +430,16 @@ token and maps `ICurrentUser`, and the handlers stay unchanged.
 
 ## Permission catalog
 
-A handler declares the permission it needs as a **(resource, verb)** pair — the Kubernetes-RBAC shape —
-`[RequirePermission("properties", Verbs.Read)]`, enforced as the composed claim `properties.read`. No central
-registry to edit. But the **set of all permissions** is still needed: to **seed** permission claims onto roles,
-and to drive role→permission policy. Hand-maintaining that `All`/`ReadOnly` list is the one file that grows per
-feature — the "edit-for-every-module" smell the generators otherwise eliminate.
+A handler's permission is its operation's name by default (`invoices.create`), or one it declares as a
+**(resource, verb)** pair — the Kubernetes-RBAC shape — `[RequirePermission("properties", Verbs.Read)]`, enforced
+as the composed `properties.read`. Either way it is `{resource}.{verb}`: an operation's name is its resource and its
+verb. No central registry to edit. But the **set of all permissions** is still needed: to **grant** them to roles,
+to seed permission claims, and to drive role→permission policy. Hand-maintaining that `All`/`ReadOnly` list is the
+one file that grows per feature — the "edit-for-every-module" smell the generators otherwise eliminate.
 
-The generator removes it. It discovers every `[RequirePermission(resource, verb)]`/`[RequireRole]` and emits two
-surfaces, both keyed on the two Kubernetes axes — **resource** and **verb**.
+The generator removes it. It discovers every operation's own permission, every
+`[RequirePermission(resource, verb)]` and every `[RequireRole]`, and emits two surfaces, keyed on the two Kubernetes
+axes — **resource** and **verb** — and on the kind of the operation, **query** or **command**.
 
 ### `ElarionPermissions` — compile-time
 
@@ -390,14 +451,19 @@ from static role policy, which then reads like Kubernetes role rules:
 // Roles.cs — no All/ReadOnly list to maintain
 [Admin]         = ElarionPermissions.All,
 [PropertyAdmin] = ElarionPermissions.ByResource["properties"],  // every verb on properties
-[Viewer]        = ElarionPermissions.ByVerb["read"],            // read-only across everything
+[Viewer]        = ElarionPermissions.Queries,                   // every query across everything
+[Clerk]         = ElarionPermissions.Properties.Commands,       // every command on properties
 ```
 
 - `All` / `Roles` — the deduplicated, ordinally sorted universe.
+- `Queries` / `Commands` — the permissions of the operations that are queries (`IQuery`) or commands, and the same
+  two on each resource's class. A permission no operation is named after (one declared with `[RequirePermission]`
+  on a handler of another name) belongs to the kind of the handler that requires it.
 - `ByResource["properties"]` — Kubernetes "all verbs on a resource".
 - `ByVerb["read"]` — Kubernetes "this verb across all resources".
 - `ByModule["Properties"]` — the per-`[AppModule]` view.
-- typed accessors — `ElarionPermissions.Properties.Read` (resource → nested class, verb → const member).
+- typed accessors — `ElarionPermissions.Properties.Read` (resource → nested class, verb → const member), and
+  `ElarionPermissions.Invoices.Create` for the operation `invoices.create`.
 
 The verb vocabulary is **open** (Kubernetes allows custom verbs too): use the `Verbs` constants
 (`Read`/`Write`/`List`/`Create`/`Update`/`Delete`/`Manage`) or any string. The enforced claim is composed as
@@ -416,13 +482,12 @@ public sealed class IdentitySeeder(IPermissionCatalog catalog, RoleManager<AppRo
 }
 ```
 
-It exposes the same `Permissions`/`Roles`/`ByResource`/`ByVerb`, plus a per-module `Modules` breakdown, populated
+It exposes the same `Permissions`/`Roles`/`Queries`/`Commands`/`ByResource`/`ByVerb`, plus a per-module `Modules` breakdown, populated
 the same way services and event consumers are — each module contributes through its generated `ConfigureDefaultServices`,
 **gated by module enablement**, so a disabled module's permissions never appear and a referenced module library's
-are included automatically. `AddElarionAuthorization` registers it.
+are included automatically. `builder.AddElarion(…)` registers it.
 
-Generation is on under `[assembly: UseElarion]` (or the narrower `[assembly: GeneratePermissionCatalog]`); a
-guarded handler under no module is reported (`ELPERM001`). The attributes are read off any `class` or `record`
+It is generated in every assembly that references Elarion; a handler that declares a requirement under no module is reported (`ELPERM001`). The attributes are read off any `class` or `record`
 (for example a client-event contract), not only handlers.
 
 ### Permissions no handler requires
@@ -518,31 +583,38 @@ public sealed class PreviewImport(IPermissionChecker permissions, AppDbContext d
 ```
 
 Pass the generated `ElarionPermissions` accessors, not string literals: a renamed permission then fails the build
-instead of denying silently. `AddElarionAuthorization()` registers the default, `ClaimsPermissionChecker`: an
-authenticated caller holds a permission when it carries a claim of the configured `PermissionClaimType` with that
-value, exactly what the gate checks; an unauthenticated caller holds nothing. Do not read the claim yourself
+instead of denying silently. `builder.AddElarion(…)` registers the default, `ClaimsPermissionChecker`: an
+authenticated caller holds a permission when a [grant](#granting-permissions) gives it or it carries a claim of the
+configured `PermissionClaimType` with that value, exactly what the gate checks; an unauthenticated caller holds
+nothing. Do not read the claim yourself
 (`ICurrentUser.HasClaim("permission", …)`): that repeats the claim type and bypasses a host's replacement checker.
 
 ### One place for "administrators hold everything"
 
-`ClaimsAuthorizer` evaluates every `[RequirePermission]` through `IPermissionChecker`, and so do
-[`[VisibleWith]`](#members-only-some-callers-see) members and the [client snapshot](/docs/concepts/client-capabilities).
-A host whose administrators hold every permission says so once, in a checker registered before
-`AddElarionAuthorization()` (which uses `TryAdd`), instead of adding `IsInRole("admin")` next to each check:
+`ClaimsAuthorizer` evaluates every permission, the operation's own and every `[RequirePermission]`, through
+`IPermissionChecker`, and so do [`[VisibleWith]`](#members-only-some-callers-see) members and the
+[client snapshot](/docs/concepts/client-capabilities). A host whose administrators hold every permission says so
+once, with `GrantAll("admin")`, instead of adding `IsInRole("admin")` next to each check.
+
+A decision the grants cannot express (a permission held during a support session, a licence that switches a module
+off) goes into a checker registered before `builder.AddElarion(…)` (which uses `TryAdd`). Take the default as
+the inner check, so the grants and claims still count; a host with its own checker gets no start warning:
 
 ```csharp
-public sealed class AdminHoldsEverything(ClaimsPermissionChecker claims, ICurrentUser user) : IPermissionChecker {
-    public bool Holds(string permission) => user.IsInRole("admin") || claims.Holds(permission);
+public sealed class SupportSessionChecker(ClaimsPermissionChecker inner, ISupportSession session) : IPermissionChecker {
+    public bool Holds(string permission) => inner.Holds(permission) || session.Grants(permission);
 }
 
-builder.Services.AddScoped<IPermissionChecker, AdminHoldsEverything>();
-builder.Services.AddElarionAuthorization();   // still registers ClaimsPermissionChecker for the inner check
+builder.Services.AddScoped<IPermissionChecker, SupportSessionChecker>();
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseAuthorization(grants => grants.GrantAll("admin")));   // still registers ClaimsPermissionChecker
 ```
 
 The session snapshot lists the permission claims plus every catalog permission the checker grants, so the
 client's `permissions` stay what the gate answers. Generated SQL filters (`[ResourceFilter]`'s `BypassPermission`,
 `QueryAuthorizers.WhenPermission`) read the claims themselves; grant those permissions as claims (seed them onto the
-role) when a replacement checker should cover them too.
+role) when a grant or a replacement checker should cover them too.
 
 ## Members only some callers see
 

@@ -1,16 +1,24 @@
 namespace Elarion.Abstractions.Caching;
 
 /// <summary>
-/// Marks a mutating handler as invalidating cached entries associated with the specified logical tags.
+/// Names the cache tags a mutating handler invalidates, when they differ from its resources.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Every command invalidates the cache of its resources without this attribute (ADR-0141): the prefix of its operation
+/// name up to the last dot plus what <c>[Writes]</c> declares, with the <see cref="HandlerCacheScope.Global"/> scope,
+/// whenever the host registers a handler cache. The attribute replaces that default: its tags, or the resources again
+/// when it names none (to change <see cref="Scope"/> only).
+/// </para>
+/// <para>
 /// Invalidation runs only after the inner handler returns a successful <c>Result&lt;T&gt;</c>.
 /// Failed validation or business results do not evict cached reads.
+/// </para>
 /// </remarks>
-/// <param name="tags">Logical cache tags to invalidate after a successful handler result.</param>
+/// <param name="tags">Logical cache tags to invalidate after a successful handler result; empty for the resources.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
 public sealed class CacheInvalidateAttribute(params string[] tags) : Attribute {
-    /// <summary>Logical cache tags to invalidate after a successful handler result.</summary>
+    /// <summary>Logical cache tags to invalidate after a successful handler result; empty for the resources.</summary>
     public string[] Tags { get; } = tags;
 
     /// <summary>

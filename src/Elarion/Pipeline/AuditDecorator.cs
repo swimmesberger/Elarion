@@ -20,6 +20,8 @@ namespace Elarion.Pipeline;
 /// decorator, e.g. cache invalidation) sees the promoted flag and never fabricates a spurious failure record.
 /// </summary>
 /// <remarks>
+/// The record's resource defaults to the operation's resource, the prefix of <c>action</c> up to its last dot
+/// (ADR-0141); <c>[Auditable(Resource = …)]</c> and <see cref="IAuditScope.SetResource"/> name another.
 /// A failed result whose <see cref="ErrorKind"/> is <see cref="ErrorKind.Unauthorized"/> or
 /// <see cref="ErrorKind.Forbidden"/> is recorded as <see cref="AuditOutcome.Denied"/>; every other failure
 /// (and any unexpected exception, which is rethrown) as <see cref="AuditOutcome.Failed"/>. Cooperative
@@ -43,7 +45,8 @@ public sealed class AuditDecorator<TRequest, TResponse>(
     public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
         var auditable = metadata.GetAttribute<AuditableAttribute>();
         var userId = currentUser is { IsAuthenticated: true } user ? user.UserId : null;
-        scope.Begin(action, module, userId, auditable?.Resource);
+        // The record names the operation's resource unless [Auditable(Resource = …)] names another (ADR-0141).
+        scope.Begin(action, module, userId, auditable?.Resource ?? OperationResource(action));
         try {
             TResponse response;
             try {
@@ -77,6 +80,13 @@ public sealed class AuditDecorator<TRequest, TResponse>(
     /// exception from the trail is logged at Error and swallowed. The invocation already has a decided outcome
     /// (a thrown exception or a failed result) and that outcome must reach the caller unchanged.
     /// </summary>
+    // The prefix of the operation's name up to its last dot, the resource the name declares (ADR-0124); a name
+    // without a dot has none.
+    private static string? OperationResource(string operation) {
+        var dot = operation.LastIndexOf('.');
+        return dot > 0 ? operation[..dot] : null;
+    }
+
     private async ValueTask RecordDetachedSafelyAsync(AuditOutcome outcome, string? errorKind) {
         try {
             await trail.RecordDetachedAsync(scope.BuildRecord(outcome, errorKind), CancellationToken.None)

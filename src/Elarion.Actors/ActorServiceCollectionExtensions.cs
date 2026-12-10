@@ -1,11 +1,14 @@
+using Elarion;
+using Elarion.Actors;
 using Elarion.Actors.Runtime;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Elarion.Actors;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the in-memory actor runtime. Generated per-module <c>Add{Module}Actors</c> extensions
@@ -45,7 +48,7 @@ public static class ActorServiceCollectionExtensions {
     /// <c>[Actor(Placement = ActorPlacementMode.SingleHome)]</c> actors then only run on the instance
     /// holding that role.
     /// Provider packages call this from their sugar (e.g.
-    /// <c>AddElarionPostgreSqlActorHome&lt;TDbContext&gt;()</c>); call it directly to home actors on
+    /// <c>AddElarionPostgreSqlActorHome()</c>); call it directly to home actors on
     /// a lease registered some other way.
     /// </summary>
     public static IServiceCollection AddElarionActorHome(this IServiceCollection services, string role = "actors") {
@@ -53,7 +56,7 @@ public static class ActorServiceCollectionExtensions {
         services.RemoveAll<IActorHomeLease>();
         services.AddSingleton<IActorHomeLease>(serviceProvider =>
             new RoleLeaseActorHome(serviceProvider
-                .GetRequiredKeyedService<Abstractions.Coordination.IRoleLease>(role)));
+                .GetRequiredKeyedService<Elarion.Abstractions.Coordination.IRoleLease>(role)));
         return services;
     }
 }

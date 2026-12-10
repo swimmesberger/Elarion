@@ -3,8 +3,34 @@
 // framework owns is the `when` clause, and a route guard must evaluate it with exactly the slot-filter
 // semantics (AND, fail-closed) — this sub-export exists so that never drifts. The guard takes the same
 // `when` object a sidebar item declares, so "this page and its nav entry gate identically" is one literal.
-import {redirect} from "@tanstack/react-router"
+// Besides the guard it names the route factory convention of packaged UI modules (ADR-0165), a type only.
+import {redirect, type AnyRoute} from "@tanstack/react-router"
 import {evaluateWhen, type CapabilityReader, type Vocabulary, type WhenClause} from "./index.js"
+
+/**
+ * The route factory a packaged UI module exports as `routes` (ADR-0165): it hangs the module's routes under the parent
+ * the application chooses, at `path` or the module's own default path, and returns them for the parent's
+ * `addChildren`. The application registers it with one line, `rootRoute.addChildren([...timeTracking(rootRoute)])`.
+ *
+ * Write the factory generic in the parent and the path, as below, so the routes it returns carry the application's
+ * types: a factory that takes `AnyRoute` or a plain `string` still runs, but its paths degrade the application's
+ * typed links. Inside, the module links relative to its own routes (`to=".."`, `to="./$entryId"`), since it does not
+ * know where it hangs; a link into another module goes through the shell contract's navigation, untyped.
+ *
+ * @example
+ * ```ts
+ * export function routes<TParent extends AnyRoute, const TPath extends string = "time-tracking">(
+ *   parent: TParent,
+ *   path: TPath = "time-tracking" as TPath
+ * ) {
+ *   const module = createRoute({getParentRoute: () => parent, path})
+ *   const week = createRoute({getParentRoute: () => module, path: "/", component: lazyRouteComponent(…)})
+ *   return [module.addChildren([week])] as const
+ * }
+ * routes satisfies RouteFactory
+ * ```
+ */
+export type RouteFactory = <TParent extends AnyRoute>(parent: TParent, path?: string) => ReadonlyArray<AnyRoute>
 
 /** The router-context shape the guard reads — the app's router context carries the capability snapshot. */
 export interface GuardContext {

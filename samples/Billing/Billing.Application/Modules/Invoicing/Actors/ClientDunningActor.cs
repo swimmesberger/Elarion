@@ -77,7 +77,7 @@ public sealed class ClientDunningActor(
 
 /// <summary>
 /// The per-client dunning state: returned by <see cref="ClientDunningActor"/>'s facade, persisted as the
-/// actor's snapshot payload (registered in <c>InvoicingJsonContext</c> like any wire DTO) — and therefore
+/// actor's snapshot payload (its JSON metadata generated like any wire DTO's) — and therefore
 /// <b>the query contract</b>. Interpretation (the threshold, the derived flags) and the pure transition live
 /// on the record, not in actor methods, so a query reading the snapshot via <c>IActorStateReader</c> on any
 /// instance shares exactly the logic the actor runs on its home (ADR-0047 design rules).

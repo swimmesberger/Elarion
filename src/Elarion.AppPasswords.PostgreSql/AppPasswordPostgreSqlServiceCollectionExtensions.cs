@@ -1,0 +1,43 @@
+using Elarion;
+using Elarion.AppPasswords;
+using Elarion.AppPasswords.PostgreSql;
+using Elarion.AppPasswords.PostgreSql.Migrations;
+using Elarion.Migrations;
+using Elarion.Sql.Stores;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
+
+/// <summary>Wires the durable app-password store on the SQL session (ADR-0111, ADR-0145).</summary>
+public static class AppPasswordPostgreSqlServiceCollectionExtensions {
+    /// <summary>
+    /// Registers app passwords (<c>AddElarionAppPasswords</c>) with the durable store and its migration stream
+    /// <c>Elarion.AppPasswords</c>, which creates <c>elarion_app_passwords</c>.
+    /// </summary>
+    /// <remarks>
+    /// The host registers its PostgreSQL database for the SQL session (<c>AddElarionPostgreSql</c>), with or without EF
+    /// Core contexts on it, and runs the migration plan (<c>AddElarionMigrations</c>). The store works on a session of
+    /// its own per call, outside the request's unit of work.
+    /// </remarks>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">The section holding the <see cref="AppPasswordOptions"/> keys, or <see langword="null"/>.</param>
+    /// <param name="configure">Adjusts the options after binding.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionPostgreSqlAppPasswords(
+        this IServiceCollection services,
+        IConfiguration? configuration = null,
+        Action<AppPasswordOptions>? configure = null) {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddElarionAppPasswords(configuration, configure);
+        services.RemoveAll<IAppPasswordStore>();
+        services.AddSingleton<IAppPasswordStore, PostgreSqlAppPasswordStore>();
+
+        StoreDatabase.AddStream(services, AppPasswordMigrations.Stream);
+        services.AddCodeMigration<AppPasswordsTableMigration>();
+        return services;
+    }
+}

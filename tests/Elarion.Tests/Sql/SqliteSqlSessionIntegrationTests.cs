@@ -10,8 +10,8 @@ using Xunit;
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>
-/// The EF-free SQL access tier over real SQLite (in-process, no Docker): the same <see cref="ISqlSession"/> +
-/// <c>SqlUnitOfWork</c> a PostgreSQL host uses, proving the access tier is genuinely provider-portable — a
+/// The EF-free SQL access tier over real SQLite (in-process, no Docker): the same SQL session (the
+/// <see cref="ISqlSession"/> and the unit of work) a PostgreSQL host uses, proving the access tier is genuinely provider-portable — a
 /// <c>[SqlRecord]</c> round-trips through the generated mapper on <c>Microsoft.Data.Sqlite</c>, and the unit of
 /// work commits/rolls back on the session's connection. This is what makes <c>Elarion.Sql.Sqlite</c> a full
 /// provider, not just a migration package.
@@ -56,7 +56,7 @@ public sealed class SqliteSqlSessionIntegrationTests : IDisposable {
         var id = Guid.NewGuid();
 
         await using (var session = NewSession()) {
-            var uow = new SqlUnitOfWork(session);
+            IUnitOfWork uow = session;
             await using var scope = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await session.InsertAsync(new SqlWidget { Id = id, Name = "committed" }, Ct);
             await scope.CommitAsync(Ct);
@@ -70,7 +70,7 @@ public sealed class SqliteSqlSessionIntegrationTests : IDisposable {
         var id = Guid.NewGuid();
 
         await using (var session = NewSession()) {
-            var uow = new SqlUnitOfWork(session);
+            IUnitOfWork uow = session;
             await using var scope = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await session.InsertAsync(new SqlWidget { Id = id, Name = "rolled-back" }, Ct);
             await scope.RollbackAsync(Ct);
@@ -84,7 +84,7 @@ public sealed class SqliteSqlSessionIntegrationTests : IDisposable {
         var id = Guid.NewGuid();
 
         await using var session = NewSession();
-        var uow = new SqlUnitOfWork(session);
+        IUnitOfWork uow = session;
         await using var scope = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
         await session.InsertAsync(new SqlWidget { Id = id, Name = "in-flight" }, Ct);
 
@@ -125,7 +125,6 @@ public sealed class SqliteSqlSessionIntegrationTests : IDisposable {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionSqlite(ConnectionString);
-        services.AddElarionSqlUnitOfWork();
 
         await using var provider = services.BuildServiceProvider();
         provider.GetService<IMigrationDatabaseFactory>().Should().NotBeNull();

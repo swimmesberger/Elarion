@@ -1,8 +1,12 @@
+using Elarion;
+using Elarion.Settings;
+using Elarion.Settings.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 
-namespace Elarion.Settings.Configuration;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.Hosting;
 
 /// <summary>Wires settings-backed <c>IConfiguration</c> onto a host builder.</summary>
 public static class SettingsConfigurationBuilderExtensions {
@@ -11,7 +15,7 @@ public static class SettingsConfigurationBuilderExtensions {
     /// <i>projection</i> (secrets are never projected), so
     /// <c>IConfiguration</c>/<c>IOptionsMonitor&lt;T&gt;</c> consumers (and the scheduler's <c>${...}</c>
     /// variable substitution) observe runtime changes. Ensures the settings foundation is registered (the
-    /// in-process backend by default); call <c>AddElarionSettingsEntityFrameworkCore</c> as well to use the
+    /// in-process backend by default); call <c>AddElarionSqlSettings</c> (Elarion.Settings.Sql) as well to use the
     /// database backend. Only the <see cref="SettingsScope.Global"/> scope is surfaced — per-user settings are
     /// not app-wide configuration; read those through <see cref="ISettingsManager"/>. Register this provider
     /// <b>after</b> the application's other configuration sources so the projected effective values are not masked

@@ -11,11 +11,11 @@ real PostgreSQL database.
 
 | Project | Role |
 | --- | --- |
-| `Billing.Application` | The shared-kernel `Billing.Application.Domain` namespace (the `Client`/`Invoice` entities + enums, under no `[AppModule]`); the shared `Billing.Application.Persistence` layer — the database is application logic, so it holds each entity's `[EntityConfiguration]`, the concrete `BillingDbContext` (with the EF Core outbox and the framework audit-log table), whose schema is created from the model at startup with `EnsureCreated` — a sample simplification, so there are no migration files (a production app keeps EF migrations; the [tutorial](../../docs/tutorial) shows that setup); the `Core`, `Clients`, and `Invoicing` modules with their handlers, services, jobs, events, and resilience policy — including the Core module's `IAccountStanding` `[ModuleContract]` (a cross-module credit policy `Invoicing` consults before raising an invoice) and the framework **audit trail** (`[Auditable]` handlers + `Elarion.Auditing.EntityFrameworkCore`); the decorator pipeline; and the `[GenerateDbSets]`-annotated `BillingDbContext` (handlers inject it directly — no context interface). |
+| `Billing.Application` | The shared-kernel `Billing.Application.Domain` namespace (the `Client`/`Invoice` entities + enums, under no `[AppModule]`); the shared `Billing.Application.Persistence` layer — the database is application logic, so it holds each entity's `[EntityConfiguration]`, the concrete `BillingDbContext` (the framework stores — outbox, audit trail, actor snapshots — write on the SQL session and their tables come from the migration plan), whose schema is the first script of the application's migration stream, `Billing.Api/Migrations/V…__create_schema.sql`, written from the model with `dotnet run -- migration add create_schema --from-dbcontext BillingDbContext` (later changes are scripts of their own; an application that keeps EF Core migrations runs them as steps instead, as the [tutorial](../../docs/tutorial) shows); the `Core`, `Clients`, and `Invoicing` modules with their handlers, services, jobs, events, and resilience policy — including the Core module's `IAccountStanding` `[ModuleContract]` (a cross-module credit policy `Invoicing` consults before raising an invoice) and the framework **audit trail** (`[Auditable]` handlers, `Elarion.Auditing.PostgreSql`, and change capture for `[Audited]` entities from `Elarion.Auditing.EntityFrameworkCore`); the application's logging decorator; and the `[GenerateDbSets]`-annotated `BillingDbContext` (handlers inject it directly — no context interface). |
 | `Billing.Infrastructure` | Intent-only mechanism adapters only: the SMTP email sender behind the module's port. The database is **not** here — it is application logic and lives in `Billing.Application.Persistence`. |
-| `Billing.Api` | The ASP.NET Core host: `[GenerateModuleBootstrapper]`, JSON-RPC + MCP transports, the scheduler/resilience/cache runtimes, current-user, and OpenTelemetry. |
+| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and the EF Core context and registers what the modules use (the operation wire + MCP, the scheduler/resilience/cache runtimes, the outbox, the audit trail), `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
 | `Billing.AppHost` | The .NET Aspire app host: provisions PostgreSQL, runs the API and the web frontend, and wires them together. |
-| `Billing.Web` | A Vite + React 19 + Tailwind v4 + shadcn/ui + TanStack Query/Router frontend that calls the API through the **generated** JSON-RPC client (`rpc-schema.json` → `src/generated/`), structured as **frontend modules** with the ADR-0032 contribution model (see below). |
+| `Billing.Web` | A Vite + React 19 + Tailwind v4 + shadcn/ui + TanStack Query/Router frontend that calls the API through the **generated** client (`rpc-schema.json` → `src/generated/`), structured as **frontend modules** with the ADR-0032 contribution model (see below). |
 
 Entities live in a shared-kernel **namespace** and the whole persistence layer (configuration and the
 `BillingDbContext`) in a shared `Persistence` namespace (both under no `[AppModule]`), not
@@ -34,20 +34,25 @@ for when each would graduate to its own assembly.
 - **Cross-module contracts** — `Invoicing` consults Core's `IAccountStanding` `[ModuleContract]` (a credit
   policy) before raising an invoice, rather than reaching into Core or duplicating the rule (ADR-0002).
 - **Framework audit trail** — `[Auditable]` on `CreateClient`/`CreateInvoice` + `[Audited]` on the entities
-  (`Elarion.Auditing.EntityFrameworkCore`) records a compliance entry per invocation, committed atomically,
+  (`Elarion.Auditing.PostgreSql` on the SQL session, change capture from `Elarion.Auditing.EntityFrameworkCore`)
+  records a compliance entry per invocation, committed atomically,
   denials included, with automatic field capture — no hand-rolled logging. See the
   [audit-trail concept doc](../../docs/concepts/auditing.mdx).
 - **Vertical-slice modules** — `Core` (always-on foundation, publishes the credit policy), `Clients`, and `Invoicing`,
   each auto-registered and feature-gated; no hand-written `Add{Module}…()` calls.
-- **The full cross-cutting machinery** — a one-line decorator pipeline (logging → transaction, attached
-  by compile-time predicate) with declarative request validation auto-attached from the DataAnnotations
+- **The full cross-cutting machinery** — a logging decorator in the pipeline's `Outer` slot and the framework's
+  transaction stage around every command (ADR-0146), with declarative request validation auto-attached from the DataAnnotations
   on request DTOs (ADR-0027 — the same constraints flow into `rpc-schema.json`, OpenAPI, and the Zod
   client), per-user caching with tag invalidation, a durable integration-event outbox, deferred-retry
   background jobs with a resilience policy, and a nightly cron.
+- **Defaults from the operation's name** (ADR-0141) — `invoices.create` requires the permission
+  `invoices.create`, invalidates the cache of `invoices` and names `invoices` in its audit record without an
+  attribute saying so; a query's `[Cacheable]` caches under its resource. The host grants every permission
+  to the `admin` role in one line inside `AddElarion`, `UseAuthorization(grants => grants.GrantAll("admin"))`.
 - **Every transport from one definition** — `[Handler]` handlers map onto one shared `HandlerDispatcher`,
-  with JSON-RPC **and** MCP as thin adapters over it (each surface chosen via the handler's `Transports` flag).
-- **Real persistence** — PostgreSQL via EF Core (snake_case tables), schema created on startup with `EnsureCreated`, all provisioned by Aspire.
-- **The full chain** — a C# handler becomes a JSON-RPC method, an exported `rpc-schema.json`, a generated
+  with the operation wire **and** MCP as thin adapters over it (each surface chosen via the handler's `Transports` flag).
+- **Real persistence** — PostgreSQL via EF Core (snake_case tables), all provisioned by Aspire. The schema is a migration script written from the EF Core model (`migration add --from-dbcontext`, the way off `EnsureCreated`), applied with the framework stores' streams by the migration plan before the host reports ready; `dotnet run -- db status` and the other database commands run against the configured database.
+- **The full chain** — a C# handler becomes an operation at its own URL, an exported `rpc-schema.json`, a generated
   TypeScript client, and a typed React call, all driven by the same contract.
 - **Frontend modules with the contribution model (ADR-0032)** — the review-isolation property extended to
   the web app; see the next section.
@@ -98,7 +103,14 @@ when starting a new app — is the vocabulary binding, the points, the shell, an
   contributed dialog) is its own chunk; the Invoicing route's `beforeLoad` uses the package's
   `redirectUnless` guard with the same `when` clause shape as its sidebar item, so a deep link into a
   hidden module bounces home. Hiding is UX only — every handler still enforces its
-  `[RequirePermission]`/`[FeatureGate]` server-side.
+  permission (its operation's name, ADR-0141) and `[FeatureGate]` server-side.
+- **A packaged UI module beside the app's own** ([ADR-0165](../../docs/decisions/0165-ui-module-discovery-and-route-factories.md)):
+  `Billing.Web/module-packages/help` is the package `@billing-sample/help`, a `file:` dependency built like a published
+  one (`npm run build:modules`, ESM with types). Its `package.json` carries the marker `"elarion": { "module":
+  "Help" }`; the Vite plugin `elarionUiModules()` (`@swimmesberger/elarion-contributions/vite`) finds it among the
+  dependencies, serves its manifest through `virtual:elarion-ui-modules`, and adds it to Tailwind's sources.
+  `app.tsx` registers its pages with one typed line, `...help(rootRoute)`, the module's route factory; inside, the
+  module links relative to its own routes and leaves through `ShellLink`.
 
 The kernel's unit tests live with the package: `npm --prefix src/elarion-contributions test`.
 
@@ -106,28 +118,33 @@ The kernel's unit tests live with the package: `npm --prefix src/elarion-contrib
 
 Requires a container runtime (Docker or Podman) for PostgreSQL and Node.js for the frontend. Install the
 web dependencies once, then run the Aspire app host — it provisions the database, creates the schema,
-starts the API and the Vite dev server (injecting the API URL as `VITE_API_URL`), and opens the Aspire
+starts the API and the Vite dev server (injecting the API's https URL as `VITE_API_URL`), and opens the Aspire
 dashboard with traces and metrics:
 
 ```bash
+dotnet dev-certs https --trust                   # once per machine: the API serves https://localhost
 npm ci --prefix src/elarion-contributions        # builds the contribution package the web app links
 npm install --prefix samples/Billing/Billing.Web
 dotnet run --project samples/Billing/Billing.AppHost
 ```
 
+The API's launch profile serves `https://localhost:7100`, where Kestrel speaks HTTP/2, and `http://localhost:5000`.
 The dashboard lists the **api** and **web** resources with their URLs. In Development the host stamps a
 `dev-user` principal so the endpoints are callable without an external identity provider. Open the web
-URL to use the UI, or call a method directly over JSON-RPC (substitute the API URL the dashboard shows):
+URL to use the UI, or call an operation directly at its own URL (substitute the API URL the dashboard shows):
 
 ```bash
-curl -s http://localhost:5000/rpc \
+curl -s https://localhost:7100/rpc/clients.create \
   -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"clients.create",
-       "params":{"name":"Acme Inc.","email":"billing@acme.test"}}'
+  -d '{"name":"Acme Inc.","email":"billing@acme.test"}'
+
+# A query is served under QUERY as well as POST
+curl -s -X QUERY https://localhost:7100/rpc/clients.list \
+  -H 'content-type: application/json' -d '{}'
 ```
 
-A success returns `{ "id": "…", "number": "C-000001" }`; a duplicate email returns the JSON-RPC error
-mapped from `AppError.Conflict`. The MCP server is live at `/mcp`, exposing `clients.create`,
+A success returns `200` with `{ "id": "…", "number": "C-000001" }`; a duplicate email returns `409` with a problem
+details body whose `code` is the conflict's code. The MCP server is live at `/mcp`, exposing `clients.create`,
 `invoices.create`, and the rest as tools.
 
 ## Regenerating the contract
@@ -139,7 +156,7 @@ when a handler's request/response shape changes:
 # 1. Re-export the schema from the built host
 dotnet build samples/Billing/Billing.Api
 dotnet run --project src/Elarion.AspNetCore.SchemaGeneration.Tool -- \
-  --assembly samples/Billing/Billing.Api/bin/Debug/net10.0/Billing.Api.dll \
+  --assembly samples/Billing/Billing.Api/bin/Debug/net11.0/Billing.Api.dll \
   --output samples/Billing/rpc-schema.json
 
 # 2. Regenerate the typed client

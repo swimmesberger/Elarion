@@ -17,7 +17,7 @@ public sealed class InMemoryIdempotencyStoreTests {
         var time = new FakeTimeProvider();
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(time);
-        services.AddElarionIdempotency();
+        services.AddElarionInMemoryStores();
         var provider = services.BuildServiceProvider();
         return (provider.GetRequiredService<IIdempotencyStore>(), time);
     }
@@ -29,7 +29,7 @@ public sealed class InMemoryIdempotencyStoreTests {
         var log = new CapturingLoggerProvider();
         var services = new ServiceCollection();
         services.AddLogging(b => b.AddProvider(log));
-        services.AddElarionIdempotency();
+        services.AddElarionInMemoryStores();
         await using var provider = services.BuildServiceProvider();
         var store = provider.GetRequiredService<IIdempotencyStore>();
 
@@ -44,12 +44,19 @@ public sealed class InMemoryIdempotencyStoreTests {
         var log = new CapturingLoggerProvider();
         var services = new ServiceCollection();
         services.AddLogging(b => b.AddProvider(log));
-        services.AddElarionIdempotency();
-        await using var provider = services.BuildServiceProvider();
-        var uow = provider.GetRequiredService<IUnitOfWork>();
+        services.AddElarionInMemoryStores();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
 
-        await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
-        await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        // Each request is a scope with a unit of work of its own; the host warns once, not once per request.
+        for (var request = 0; request < 2; request++) {
+            await using var scope = provider.CreateAsyncScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await using (await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            }
+
+            await using (await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            }
+        }
 
         log.Warnings.Should().ContainSingle().Which.Should().Contain("no-op");
     }

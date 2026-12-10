@@ -1,33 +1,60 @@
 ---
 title: Persistence & transactions
-description: How Elarion's EF Core stores and the event buses participate in the caller's database transaction — what commits and rolls back together, and what is delivered after commit.
+description: How the scoped SQL session is the unit of work on both host tiers, how EF Core contexts, the framework stores and the event buses participate in its transaction — what commits and rolls back together, and what is delivered after commit.
 ---
 
-Elarion's data stores are designed to **compose with your unit of work**. A handler can
-open a transaction on its `DbContext`, call one or more framework stores, and have their
-writes commit — or roll back — atomically with its own business data. Nothing opens a
+Elarion's data stores are designed to **compose with your unit of work**. A request scope has one: the scoped
+**SQL session**, which owns the scope's connection and its transaction on both host tiers. An EF Core context is
+created on the session's connection and enlists in its transaction, so a handler that writes through a context, a
+handler that writes through the session and the framework stores commit — or roll back — together. Nothing opens a
 side connection that escapes your transaction.
 
 <Callout type="info">
-  Every EF Core store acts on the **`DbContext` you inject**, so it rides that context's
-  current transaction. You do not pass a transaction around; you share the `DbContext`.
-  See [ADR-0015](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0015-ef-core-transaction-participation.md).
+  Every EF Core store acts on the **`DbContext` you inject**, so it rides that context's current transaction, which is
+  the session's. You do not pass a transaction around; you share the scope. See
+  [ADR-0015](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0015-ef-core-transaction-participation.md)
+  and [ADR-0142](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0142-the-sql-session-is-the-unit-of-work.md).
 </Callout>
+
+## Registering the session
+
+Name the database once in the composition entry, and every context on it:
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))   // or UseSqlite
+    .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection))
+    .UseDbContext<ReportingDbContext>((options, connection) => options.UseNpgsql(connection)));
+```
+
+`UsePostgreSql` (`Elarion.Sql.PostgreSql`) and `UseSqlite` (`Elarion.Sql.Sqlite`) register the session, through
+`AddElarionPostgreSql`, `AddElarionSqlite` or `AddElarionSqlDatabase` (`Elarion.Sql`). It is resolved as `ISqlSession`
+(for SQL-tier statements), as `IUnitOfWork` (for the framework decorators) and as `ISqlSessionEnlistment` (for what
+joins it). Nothing registers an in-memory unit of work in its place: a host without a database names `UseInMemory()`,
+or it does not start. `UseDbContext<TContext>` (`Elarion.EntityFrameworkCore.UnitOfWork`, through
+`AddElarionDbContext<TContext>`) registers a scoped context on it, and needs the database named before it: the delegate chooses the EF Core provider over the session's connection, and every
+instance joins the transaction the session has open, also when it is resolved after the transaction began. Several
+context types share the one connection and the one transaction. Register a context type only this way, not also with
+`AddDbContext` (the call refuses), and not pooled; resolving the context without a registered session fails with the
+registrations to make.
+
+An EF-free host registers only the database; nothing else changes for it.
 
 ## The contract
 
-Wrap framework writes in your own transaction and they are part of it:
+Wrap framework writes in your own unit of work and they are part of it:
 
 ```csharp
-[Handler("billing.archive")]
+[Handler("billing.archive"), NoTransaction]
 public sealed class ArchiveInvoice(
     BillingDbContext db,
+    IUnitOfWork unitOfWork,
     ISettingsManager settings,
     IBlobStore blobs)
     : IHandler<ArchiveInvoice.Command, Result<Unit>> {
 
     public async ValueTask<Result<Unit>> HandleAsync(Command command, CancellationToken ct) {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct);
 
         db.Invoices.Remove(await db.Invoices.FindAsync([command.Id], ct));
         await db.SaveChangesAsync(ct);
@@ -42,11 +69,16 @@ public sealed class ArchiveInvoice(
 }
 ```
 
+Begin it on `IUnitOfWork`, not on `db.Database.BeginTransactionAsync`: a transaction the context begins itself is one
+the session does not know, so a statement on the session and every other context stay outside it.
+
 ## Let the framework own the boundary
 
-Opening the transaction by hand is optional. `TransactionDecorator` wraps a handler in a single
-unit-of-work transaction that commits on a successful `Result` and rolls back otherwise — so the
-handler body writes as if the boundary were free:
+Opening the transaction by hand is optional. The handler pipeline's
+[transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) (`TransactionDecorator`) wraps a command
+handler in a single unit-of-work transaction that commits on a successful `Result` and rolls back otherwise — so the
+handler body writes as if the boundary were free. Nothing is declared: the stage is part of every pipeline, like
+authorization and validation.
 
 ```csharp
 [Handler("billing.archive")]
@@ -56,7 +88,7 @@ public sealed class ArchiveInvoice(
     IBlobStore blobs)
     : IHandler<ArchiveInvoice.Command, Result<Unit>> {
 
-    // No BeginTransactionAsync / CommitAsync — the decorator owns the boundary.
+    // No BeginTransactionAsync / CommitAsync — the transaction stage owns the boundary.
     public async ValueTask<Result<Unit>> HandleAsync(Command command, CancellationToken ct) {
         db.Invoices.Remove(await db.Invoices.FindAsync([command.Id], ct));
         await db.SaveChangesAsync(ct);
@@ -67,23 +99,27 @@ public sealed class ArchiveInvoice(
 }
 ```
 
-The decorator attaches only where a new unit of work belongs — its compile-time
-`AppliesTo` predicate matches **commands and integration-event handlers** and skips queries,
-domain-event handlers (they run inline inside the publisher's transaction), commands marked
-`[NoTransaction]` (see below), `[Idempotent]` handlers, and integration-event consumers under the default-on inbox (both own the boundary
-themselves, so a handler is never wrapped in two nested transactions — only an `[AllowDuplicates]`
-consumer gets the plain transaction).
+The generator attaches the stage only where a new unit of work belongs — to **commands and `[AllowDuplicates]`
+integration-event consumers** — and skips queries, domain-event handlers (they run inline inside the publisher's
+transaction), commands marked `[NoTransaction]` (see below), `[Idempotent]` commands, and integration-event consumers
+under the default-on inbox (both own the boundary themselves, so a handler is never wrapped in two nested
+transactions). It attaches only when an `IUnitOfWork` is registered, which the database registration does; a host
+without one runs its commands without a transaction step.
 
 Under the hood it composes the EF-free `IUnitOfWork`/`IUnitOfWorkScope` seam
-(`Elarion.Abstractions.Pipeline`). `EfUnitOfWork<TDbContext>` implements it over
-`DbContext.Database.BeginTransactionAsync`, with savepoint support and — on PostgreSQL — a
-`SET LOCAL lock_timeout` derived from `UnitOfWorkOptions.LockTimeout` (a blocked statement
-fast-fails instead of waiting; other providers ignore it). Two behaviors make the boundary
+(`Elarion.Abstractions.Pipeline`). The SQL session implements it on its connection, with savepoint support and — on
+PostgreSQL — a `SET LOCAL lock_timeout` derived from `UnitOfWorkOptions.LockTimeout` (a blocked statement fast-fails
+instead of waiting; other providers ignore it). The transaction stage sets it to five seconds unless the host or the
+command says otherwise ([declaring the transaction](#declaring-the-transaction)). Three behaviors make the boundary
 forgiving:
 
-- **Commit flushes the change tracker** — the scope calls `SaveChangesAsync` before
-  committing, so a handler that mutated the `DbContext` but forgot to save still persists its
-  writes atomically with the transaction (a no-op when it already saved).
+- **Commit flushes the change tracker** — before committing, the session calls `SaveChangesAsync` on every enlisted
+  context, so a handler that mutated a `DbContext` but forgot to save still persists its writes atomically with the
+  transaction (a no-op when it already saved).
+- **The contexts observe the transaction** — each commit, rollback and savepoint of the session reaches every
+  enlisted context's transaction interceptors as if the context had performed it, so the in-memory integration
+  events and an application's own transaction interceptors work as on a context's own transaction. The `…ing` events
+  (`TransactionCommitting`) come after the session's operation, so an interceptor cannot veto it.
 - **A nested transactional handler joins with a savepoint** — when a transactional command
   invokes another transactional command through `IHandlerSender` on the same scope, the inner
   `BeginAsync` sees the ambient transaction and creates a savepoint instead of opening a second
@@ -91,18 +127,107 @@ forgiving:
   savepoint, the inner rollback discards only the inner writes, and the outer scope still owns
   the real commit.
 
-Wire it with `AddElarionUnitOfWork<TDbContext>()`, which replaces the default in-memory unit of
-work:
-
-```csharp
-services.AddElarionUnitOfWork<AppDbContext>();
-```
+The [registration above](#registering-the-session) is all the wiring; the session replaces the default in-memory
+unit of work.
 
 [Idempotency](/docs/concepts/idempotency) composes this same `IUnitOfWork` boundary — the
 `[Idempotent]` handler claims its key inside the transaction it owns, which is why
-`TransactionDecorator` steps aside for it. A [previewable command](/docs/concepts/previewable-commands) uses it to
+the transaction stage steps aside for it. A [previewable command](/docs/concepts/previewable-commands) uses it to
 run the command and roll it back; it relies on the rollback, so it checks `IUnitOfWork.SupportsRollback` (true for
-the EF Core and SQL-tier units of work, false for the in-memory default) and refuses to preview without it.
+the SQL session, false for the in-memory default) and refuses to preview without it.
+
+### Concurrency failures
+
+A command that loses to a concurrent one ends its unit of work with an exception: the row it updates was changed
+since it was read, the database cancelled its transaction to keep two transactions serializable or to break a
+deadlock, or a lock it needs is held for longer than it may wait. The framework answers each of these with a
+conflict, so the caller gets a code it can act on instead of the unexpected-error answer, and no handler and no
+translator has to catch it:
+
+| Concurrency failure | Code | Message | What the caller does |
+|---|---|---|---|
+| Stale row: `DbUpdateConcurrencyException` (a concurrency token, or a row that is gone) | `concurrency.conflict` | "The record was changed by someone else. Reload it and try again." | Reload, then decide |
+| Serialization failure (SQLSTATE `40001`) or deadlock (`40P01`) | `concurrency.contended` | "The request could not be completed because of concurrent activity. Try again." | Send it again |
+| Lock not available (`55P03`, a `lock_timeout` or `NOWAIT`; a busy SQLite database) | `concurrency.locked` | "The record is in use. Try again in a moment." | Send it again a little later |
+
+All three are `ErrorKind.Conflict` (HTTP 409 on the operation wire and `[HttpEndpoint]` routes, JSON-RPC `-32002` in MCP) with the fixed message above, and the command
+committed nothing. A serialization failure or a deadlock is answered only after the framework
+[ran the command again](#an-aborted-transaction-runs-again) and every run lost; a stale row and an unavailable lock
+are answered at once. `[Resilient]` retries exceptions, and these are results. The
+[TypeScript client](/docs/capabilities/transports/typescript-client)'s `isRetryable` treats `concurrency.contended`
+and `concurrency.locked` as retryable and `concurrency.conflict` as final.
+
+### An aborted transaction runs again
+
+A serialization failure and a deadlock both mean that the database rolled the transaction back so that another could
+finish: nothing of it was committed. The owner of the command's unit of work (the transaction stage, or the
+idempotency stage of an `[Idempotent]` command or an inboxed consumer) then runs the handler and the commit again,
+from its first read, when all of these hold:
+
+- **The classifiers call it a serialization failure or a deadlock.** A stale row is the caller's to resolve, an
+  unavailable lock already waited its timeout, and a lost connection has an unknown outcome; none of them runs again.
+- **The scope owns the transaction.** A handler dispatched by another command on the same scope joins that command's
+  transaction; its reads belong to the outer transaction, so the outer owner runs the whole of it again, the inner
+  handler included. The inner owner neither repeats nor answers the failure.
+- **A run is left.** Three runs in all by default; `[Transaction(Retries = n)]` per command, `0` for none.
+- **The caller has not cancelled.**
+
+Before the next run the framework discards what the failed run left behind: its [after-commit work](#work-after-the-commit),
+the entities the enlisted EF Core contexts tracked, and the audit changes it collected. It waits a short random delay
+(up to 20 ms, doubling with each run), so two commands that aborted each other do not meet again. Only after the last
+run is an application's translator asked and the answer `concurrency.contended` given. Each repetition counts on
+`elarion.handler.transaction_retries`.
+
+What a repetition repeats is everything the handler did inside its transaction, and only that is safe:
+
+- **Database writes, the outbox and idempotency keys** are in the transaction, so they rolled back with it. An
+  integration event written by the failed run was never committed; the run that commits writes it again, and it is
+  published once. A key the failed run claimed is gone, so the next run claims it again and stores its own outcome.
+- **A call to another system** made inside the transaction — an HTTP request, a mail — is made again. Move it to
+  [after-commit work](#work-after-the-commit) or an integration event, which run once the command committed, or
+  declare `[Transaction(Retries = 0)]`.
+
+A [preview](/docs/concepts/previewable-commands) or a checked commit is not run again; the caller previews again.
+
+Every owner of a command's unit of work gives the answer: `TransactionDecorator`, the
+[`[Idempotent]`](/docs/concepts/idempotency) decorator, and the [preview](/docs/concepts/previewable-commands)
+decorator for a preview or a checked commit. They classify an exception from the begin, from the handler and
+from the commit. The database's code wins over the exception's type: EF Core may wrap a deadlock in a
+`DbUpdateConcurrencyException`, and that is still a deadlock. A failure counts once on
+`elarion.handler.concurrency_failures` and is logged as a warning after the rollback. The codes are part of every
+such command's [declared errors](/docs/reference/result-and-errors#the-declared-error-contract), so the generated clients know
+them. A query, a handler whose response is not a `Result`, and an integration-event consumer keep the exception: a
+consumer's message is delivered again.
+
+What classifies a failure depends on the provider, and the registration that brings the provider brings its
+classifier:
+
+- **PostgreSQL**, on EF Core or on the SQL tier: the SQLSTATE of the `DbException` anywhere in the exception's chain,
+  read by core. Nothing to register.
+- **EF Core**: a context registered with `UseDbContext<TContext>()` classifies `DbUpdateConcurrencyException` as a stale row.
+- **SQLite**, on EF Core or on the SQL tier: `AddElarionSqlite` classifies a busy or locked database.
+  Microsoft.Data.Sqlite waits up to its command timeout (`Default Timeout`, thirty seconds; EF Core's
+  `CommandTimeout` for a context's commands) before it reports one.
+- **Another database**: register an `IConcurrencyFailureClassifier` that maps its codes to a
+  `ConcurrencyFailureKind`. It is asked after the built-in SQLSTATE classifier, in registration order, and the first
+  kind wins.
+
+```csharp
+public sealed class SqlServerConcurrencyFailureClassifier : IConcurrencyFailureClassifier {
+    public ConcurrencyFailureKind? Classify(Exception exception) =>
+        exception.GetBaseException() is SqlException { Number: var number } ? number switch {
+            1205 => ConcurrencyFailureKind.Deadlock,
+            1222 => ConcurrencyFailureKind.LockNotAvailable,
+            _ => null
+        } : null;
+}
+
+builder.Services.AddSingleton<IConcurrencyFailureClassifier, SqlServerConcurrencyFailureClassifier>();
+```
+
+A classifier only names the kind; it does no I/O and is never handed a cancellation. To answer a kind differently —
+the domain's own code, a translated message — write a [translator](#constraint-violations-as-results): translators are
+asked first, and `UnitOfWorkFailureContext.ConcurrencyFailure` tells them the kind.
 
 ### Constraint violations as results
 
@@ -126,17 +251,21 @@ public sealed class ConstraintTranslator : IUnitOfWorkFailureTranslator {
 builder.Services.AddSingleton<IUnitOfWorkFailureTranslator, ConstraintTranslator>();
 ```
 
-`TransactionDecorator` offers every exception that ends its unit of work to the translators, in registration order:
-one from the handler (a `SaveChanges` that hit a unique index, wrapped in a `DbUpdateException`) and one from the
-commit itself. The commit matters for a `DEFERRABLE INITIALLY DEFERRED` constraint — an exclusion constraint over
+`TransactionDecorator` and the `[Idempotent]` decorator offer every exception that ends their unit of work to the
+translators, in registration order: one from the handler (a `SaveChanges` that hit a unique index, wrapped in a
+`DbUpdateException`) and one from the commit itself. The commit matters for a `DEFERRABLE INITIALLY DEFERRED` constraint — an exclusion constraint over
 rows that one `SaveChanges` writes in an order EF Core does not promise — which PostgreSQL checks only at `COMMIT`,
 outside every `SaveChangesInterceptor`. The first error a translator returns becomes the command's failed `Result`,
-and the unit of work rolls back; a cancellation is never translated, and an exception no translator answers
-propagates unchanged. Put no exception text in the message: it names tables, columns and values. Declare the codes on
-the handlers that can return them with `[ProducesError]`.
+and the unit of work rolls back; a cancellation is never translated. An exception no translator answers gets the
+[default answer](#concurrency-failures) when it is a concurrency failure, and propagates unchanged otherwise. Put no
+exception text in the message: it names tables, columns and values. Declare the codes on
+the handlers that can return them with `[ProducesError]`: a translator's error reaches the handler's caller like a
+forwarded error, not as a case of its result.
 
-The context also carries `Handler`, the `HandlerMetadata` of the handler whose unit of work failed. A translator meant
-for one module's handlers checks it and returns `null` for every other handler, which keeps the default answer:
+The context also carries `Handler`, the `HandlerMetadata` of the handler whose unit of work failed, and
+`ConcurrencyFailure`, the kind of a [concurrency failure](#concurrency-failures) (null for any other exception). A
+translator meant for one module's handlers checks the handler and returns `null` for every other handler, which keeps
+the default answer:
 
 ```csharp
 [AttributeUsage(AttributeTargets.Class)]
@@ -146,27 +275,22 @@ public sealed class SettlementConflictTranslator : IUnitOfWorkFailureTranslator 
     public AppError? Translate(UnitOfWorkFailureContext context) {
         if (context.Handler.GetAttribute<SettlementCommandAttribute>() is null) return null;
 
-        return context.Exception switch {
-            DbUpdateConcurrencyException => Changed(),
-            { InnerException: PostgresException { SqlState: PostgresErrorCodes.SerializationFailure
-                or PostgresErrorCodes.DeadlockDetected } } => Changed(),
-            _ => null
-        };
-
-        static AppError Changed() => AppError.Conflict("The settlement changed concurrently; reload and try again.");
+        return context.ConcurrencyFailure == ConcurrencyFailureKind.StaleRow
+            ? AppError.Conflict("The settlement was closed by someone else; reload it.", "settlements.changed")
+            : null;   // everything else keeps the framework's answer
     }
 }
 ```
 
 `Handler` is the outermost handler of the unit of work: a nested handler joins it, and its exception surfaces there.
-A translator sees only what reaches `TransactionDecorator`. A decorator further in, or the handler itself, that
+A translator sees only what reaches the transaction stage. A decorator further in (in the `Inner` slot), or the handler itself, that
 catches an exception and returns a failure owns that exception, and no translator is asked.
 
 ### Commands without a transaction
 
 A command whose work is mostly outside the database — sending a test mail, calling a slow external service — would
 hold a pooled connection and an open transaction for the whole call. Mark it `[NoTransaction]` and
-`TransactionDecorator` stays off:
+the transaction stage stays off:
 
 ```csharp
 [Handler("settings.smtp.test"), NoTransaction]
@@ -265,7 +389,9 @@ decorator attaches to every scoped handler once it is registered. Singleton hand
 
 A [scheduled job](/docs/capabilities/scheduling) has no pipeline transaction, and a job that walks a list of rows
 usually wants each row to stand alone: one that fails must not undo or stop the others. `RunEachInTransactionAsync`
-(`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop:
+(`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop. On a context registered with `UseDbContext`, each
+item's transaction is a unit of work on the session, so the item's statements on the session and on every other
+context commit with it:
 
 ```csharp
 [ScheduledJob("tasks.dueNotices", FixedRate = "1h")]
@@ -298,36 +424,85 @@ public async ValueTask RunAsync(CancellationToken ct) {
 - Each item runs through the context's execution strategy, so a provider configured to retry transient failures
   retries the item's whole transaction.
 
-### Isolation level
+### Declaring the transaction
 
-`TransactionDecorator` opens the provider's default isolation level (`READ COMMITTED` on PostgreSQL). A command that
-must read one coherent snapshot declares its level:
+Every command runs at the provider's default isolation level (`READ COMMITTED` on PostgreSQL), waits at most five
+seconds for a lock, and runs up to three times when the database aborts it. `[Transaction]` says what is different for
+one command:
 
 ```csharp
-[Handler("settlements.close"), TransactionIsolation(IsolationLevel.Serializable)]
+[Handler("settlements.close")]
+[Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]
 public sealed class CloseSettlement(AppDbContext db) : IHandler<CloseSettlement.Command, Result<Unit>> { … }
 ```
 
-The EF Core and SQL-tier units of work open the transaction at that level; the in-memory unit of work ignores it. A
-nested handler joins the outer transaction with a savepoint and cannot change its level, so a nested unit of work that
+| Part | Default | Meaning |
+|---|---|---|
+| isolation level (constructor) | the provider's | The level the transaction opens at. The SQL session honours it; the in-memory unit of work ignores it. |
+| `LockTimeout` | the host's, 5 s | How long a statement waits for a lock before the command answers `concurrency.locked`: `"500ms"`, `"2s"`, `"1min"`, or `"0"` for no limit. PostgreSQL applies it (`SET LOCAL lock_timeout`); other providers ignore it. |
+| `Retries` | the host's, 2 | How often an [aborted transaction runs again](#an-aborted-transaction-runs-again); `0` answers at once. |
+
+The host sets the defaults once:
+
+```csharp
+builder.Services.ConfigureElarionTransactions(options => {
+    options.LockTimeout = TimeSpan.FromSeconds(10);   // null leaves the database's own setting
+    options.Retries = 4;                               // five runs in all
+});
+```
+
+The lock timeout ends a wait; it does not cure what makes commands wait. Five seconds is longer than any wait a command
+should have behind another at this scale, and shorter than the 30 to 60 seconds after which a proxy or an HTTP client
+gives up, so the caller gets `concurrency.locked`, a code it can act on, instead of a gateway timeout.
+
+The attribute also applies to the unit of work of an `[Idempotent]` command and of an inboxed integration-event
+consumer, which the idempotency stage owns: the level and the runs apply, but not the lock timeout. The claim of the
+key sets a short one of its own and then returns the transaction to the database's setting (`ELTX003` warns about a
+`LockTimeout` there, unless the command is [exclusive](#commands-that-exclude-each-other), whose wait it bounds). On a handler without a unit of work of its own — a query, a domain-event
+consumer, a `[NoTransaction]` command — it is the build error `ELTX001`; an unreadable `LockTimeout` is `ELTX002`.
+
+A nested handler joins the outer transaction with a savepoint and cannot change its level, so a nested unit of work that
 asks for a different level throws instead of running weaker than declared — declare the level on the outermost handler.
-Answer the serialization failure (SQLSTATE `40001`) with an `IUnitOfWorkFailureTranslator` (see
-[constraint violations as results](#constraint-violations-as-results)), or retry the whole unit of work with
-[`[Resilient]`](/docs/capabilities/resilience), which sits outside the transaction decorator.
+
+### Commands that exclude each other
+
+A command that reads to keep a rule (the next invoice number from a count, no two bookings of one slot) or checks
+before it inserts is wrong when two run at once, at `READ COMMITTED` and at `REPEATABLE READ` alike. `[Exclusive]`
+names what excludes it, and commands that name the same scope and carry the same key values run one after another:
+
+```csharp
+[Handler("settlements.close")]
+[Transaction(LockTimeout = "2s")]
+[Exclusive("settlement", nameof(Command.SettlementId))]
+public sealed class CloseSettlement(ISqlSession sql) : IHandler<CloseSettlement.Command, Result<Unit>> { … }
+```
+
+The pipeline takes the transaction-scoped advisory lock on `settlement:<id>` as the first statement of the command's
+transaction, before the handler reads anything, and the lock ends with the transaction. A second command for the same
+settlement waits at most the lock timeout and then answers `concurrency.locked`; commands for other settlements do not
+wait. On SQLite every command already runs alone, and nothing more runs. The keys, the diagnostics and the details are
+on the [Coordination](/docs/capabilities/coordination#a-command-that-names-what-excludes-it) page.
+
+The exclusion fits `READ COMMITTED`: once the lock is taken, the handler's first read sees what the previous command
+committed. At a higher level the transaction's snapshot can be older than the end of the wait, a write then fails as a
+serialization failure, and the [repeated run](#an-aborted-transaction-runs-again) takes the lock again and reads
+afresh.
 
 ## What enlists, and how
 
 | Store / bus | Technique | Participates in your transaction |
 |---|---|---|
-| **Framework command boundary** (`TransactionDecorator` over `IUnitOfWork`) | `EfUnitOfWork<TDbContext>` opens the transaction; commits on success, rolls back otherwise | Yes — it *is* your transaction (commands & integration events) |
-| **Settings** (`EfCoreSettingsStore`) | `ExecuteUpdate`/`ExecuteDelete` + raw `INSERT` on the injected context | Yes |
-| **Resource grants** (`EfCoreResourceGrantStore`) | change tracker + `ExecuteDelete` | Yes |
-| **Outbox capture** (`EfCoreOutboxStore.Append`) | change tracker, committed with your data | Yes |
-| **Blob store** (`PostgreSqlBlobStore`) | metadata via change tracker; `bytea` content via raw Npgsql **explicitly enlisted** in `Database.CurrentTransaction` | Yes — metadata + content together |
+| **Framework command boundary** (the transaction stage over `IUnitOfWork`) | the SQL session opens the transaction, every context joins it; commits on success, rolls back otherwise | Yes — it *is* your transaction (commands & integration events) |
+| **Settings** (`Elarion.Settings.Sql`) | `INSERT … ON CONFLICT` / `UPDATE` / `DELETE` on the session; change notification after commit | Yes |
+| **Audit trail** (`Elarion.Auditing.PostgreSql`) | an `INSERT` on the session after the session's participants flushed; failure records on a session of their own | Yes — the success record commits with the command |
+| **Resource grants** (`Elarion.Authorization.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` and `DELETE` on the session | Yes — the share commits with the command |
+| **Outbox capture** (`IIntegrationEventBus.PublishAsync`) | an `INSERT` on the session at publish time | Yes |
+| **Idempotency and the inbox** (`Elarion.Idempotency.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |
+| **Blob store** (`Elarion.Blobs.PostgreSql`) | metadata via SQL on the session; `bytea` content streamed via raw Npgsql on the session's connection and transaction | Yes — metadata + content together |
 | **Domain events** (`IDomainEventBus`) | dispatched inline in your scope | Yes — runs inside your transaction |
 | **Integration events** (in-memory) | buffered, flushed by EF interceptors **after commit**, discarded on rollback | Commit-gated (see below) |
 | **Outbox delivery** (`OutboxDeliveryService`) | runs on its own scope **after** commit | No — by design, post-commit |
-| **Row and advisory locks** (`LockRowAsync`, `AdvisoryLockAsync`) | `FOR UPDATE`/`pg_advisory_xact_lock` on the injected context; refused outside a transaction | Yes — held until your transaction ends ([Coordination](/docs/capabilities/coordination#row-and-advisory-locks)) |
+| **Row and advisory locks** (a find by key with a `RowLockMode`, `LockRowAsync`, `AdvisoryLockAsync`) | on PostgreSQL a row-lock clause or `pg_advisory_xact_lock` on the session or the injected context; on SQLite the write transaction itself; refused outside a transaction | Yes — held until your transaction ends ([Coordination](/docs/capabilities/coordination#row-and-advisory-locks)) |
 
 The blob store opens its *own* transaction only when you have not started one, so a
 standalone `SaveAsync` is still atomic. Deleting a blob removes its content row in the
@@ -346,12 +521,14 @@ Two things intentionally run **after** your transaction commits rather than insi
 
 <Callout type="info">
   The **in-memory** integration tier is commit-gated by EF Core interceptors that
-  `AddElarionInMemoryEventBus<TContext>()` attaches to your context automatically — so a plain
-  `AddDbContext<TContext>()` is all you write:
+  `AddElarionInMemoryEventBus<TContext>()` attaches to your context automatically — so registering the context on the
+  session is all you write. The interceptors observe the session's commit through the context:
 
   ```csharp
-  services.AddElarionInMemoryEventBus<AppDbContext>();
-  services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString));
+  builder.Services.AddElarionInMemoryEventBus<AppDbContext>();
+  builder.AddElarion(elarion => elarion
+      .UsePostgreSql(connectionString)
+      .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
   ```
 
   The durable [outbox](/docs/capabilities/events/backends) tier commit-gates
@@ -380,50 +557,25 @@ green InMemory test is false confidence. It does **not**:
   `ON CONFLICT`, or unique-index violations;
 - apply your migrations or database constraints.
 
-Use a Docker-gated fixture that **skips** (never fails) when Docker is absent, so the suite still runs on a
-machine without it:
+The test fixture of `Elarion.Testing.Sql` does this for an application: a migrated database of its own on a
+PostgreSQL container (`Elarion.Testing.PostgreSql`) or a SQLite file, the host started against it, a rolled-back
+transaction around each test's handlers, and a skip, never a failure, when no container runtime runs. See
+[Testing](/docs/capabilities/testing):
 
 ```csharp
-public sealed class PostgresFixture : IAsyncLifetime {
-    private PostgreSqlContainer? _container;
-    public bool IsAvailable { get; private set; }
-    public string SkipReason { get; private set; } = "";
-    public string ConnectionString { get; private set; } = "";
-
-    public async ValueTask InitializeAsync() {
-        try {
-            var container = new PostgreSqlBuilder("postgres:17-alpine").Build();
-            await container.StartAsync();               // validates the Docker endpoint
-            _container = container;
-            ConnectionString = container.GetConnectionString();
-            await using var db = CreateContext();
-            await db.Database.EnsureCreatedAsync();      // or MigrateAsync() to exercise migrations
-            IsAvailable = true;
-        }
-        catch (Exception ex) {
-            SkipReason = $"Docker required: {ex.Message}";   // skip, don't fail
-        }
-    }
-
-    public AppDbContext CreateContext() =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(ConnectionString).Options);
-
-    public async ValueTask DisposeAsync() {
-        if (_container is not null) await _container.DisposeAsync();
-    }
-}
-```
-
-```csharp
-public sealed class InvoiceTests(PostgresFixture fixture) : IClassFixture<PostgresFixture> {
+public sealed class InvoiceTests(AppHost host) : IClassFixture<AppHost> {
     [Fact]
     public async Task ReplacingLineItems_Persists() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var db = fixture.CreateContext();   // each test owns its own context
-        // … exercise the handler against real Postgres, then assert on a fresh context …
-    }
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        await using var scope = await host.BeginScopeAsync(Users.Admin);
+        var replaced = await scope.SendAsync(new ReplaceLineItems.Command(invoiceId, lines));
+        replaced.IsSuccess.Should().BeTrue();
+    }   // rolled back
 }
 ```
+
+An EF Core context registered on the session (`AddElarionDbContext<T>`) writes in the scope's transaction and is
+rolled back with it.
 
 <Callout type="info">
   A test that only inspects the **model** (mappings, keys, indexes) needs no container: build the context
@@ -435,6 +587,36 @@ The one legitimate use of InMemory is a **demo that must run without Docker** �
 [quickstart](/docs/getting-started/quickstart) uses it so you can try Elarion in five minutes. Anything that
 asserts database *behavior* uses a real database; the framework's own persistence tests are all
 Testcontainers-backed.
+
+### Concurrent commands
+
+A test that sends one command at a time passes whatever the handler does when two run together. `ConcurrentCalls`
+(the `Elarion.Testing` package, referenced by the test project) sends a command many times at once and returns every
+result, so "exactly one succeeds, the others conflict" is one assertion:
+
+```csharp
+using Elarion.Testing;
+
+// Eight people save the same order from the version their screen showed: one wins, seven are told to reload.
+var results = await ConcurrentCalls.SendAsync(host.Services, new EditOrder.Command(orderId, Version: 3, "New name"), count: 8);
+
+results.Should().ContainSingle(result => result.IsSuccess);
+results.Where(result => !result.IsSuccess)
+    .Should().AllSatisfy(result => result.Error.Code.Should().Be(ErrorCodes.ConcurrencyConflict));
+```
+
+- **Every copy is its own request.** Each runs in its own seeded dispatch scope (pass a `DispatchScopeContext` for
+  the caller's identity) through the handler's full pipeline, its transaction included. A factory overload,
+  `SendAsync<TRequest, TResponse>(services, index => request, count)`, gives each copy a request of its own.
+- **The copies are released together.** Each first prepares its scope and handler, then waits until every copy has
+  prepared, so none finishes before the last one starts. That makes the overlap as likely as a test can; it cannot
+  force an interleaving, so assert what holds for every one.
+- **The results come back in the order of the copies.** A copy that throws fails the call with its exception, after
+  every copy has ended.
+- **Run it against a database.** `SendAsync` refuses a host whose unit of work does not roll back (the in-memory one),
+  which serializes nothing and cannot prove such a test.
+- `ConcurrentCalls.RunAsync(services, count, (scope, index, ct) => …)` runs any call the same way, with a scope per
+  copy; `RunAsync(count, (index, ct) => …)` runs one without a provider.
 
 ### One database per test, and Npgsql's pool registry
 
@@ -469,10 +651,11 @@ await using (var admin = await UnpooledNpgsqlSession.OpenAsync(adminConnectionSt
 }
 ```
 
-The rest of the test's traffic goes through the data source the host registers (`AddElarionPostgreSql`,
-`AddNpgsqlDataSource`, `UseNpgsql`), and the host disposes it with its service provider. If idle pooled
-connections keep a test database from being dropped, clear **that** data source — `dataSource.Clear()` on the
-instance the host resolved — not a pool looked up by connection string. Opening an unpooled session costs a full
+The rest of the test's traffic goes through the data source the host registers. `AddElarionPostgreSql(connectionString)`
+builds it, and the host disposes it with its service provider. `AddElarionPostgreSql(dataSource)` takes one the caller
+built, and the caller owns it: the container never disposes it, so one source can serve several hosts, and the caller
+disposes it after the last. If idle pooled connections keep a test database from being dropped, clear **that** data
+source — `dataSource.Clear()` on the instance the host resolved — not a pool looked up by connection string. Opening an unpooled session costs a full
 connection handshake each time, so it is the wrong tool for the application's normal queries.
 
 The migration runner's connection-string constructor (`new PostgreSqlMigrationRunner(connectionString, …)`)

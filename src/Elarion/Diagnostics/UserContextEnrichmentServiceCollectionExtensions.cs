@@ -1,13 +1,16 @@
 using System.Diagnostics.CodeAnalysis;
+using Elarion;
 using Elarion.Abstractions.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Diagnostics;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Diagnostics;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Host wiring for handler context enrichment
-/// (<see cref="Pipeline.ObservabilityDecorator{TRequest,TResponse}"/>): configuring the built-in
+/// (<see cref="Elarion.Pipeline.ObservabilityDecorator{TRequest,TResponse}"/>): configuring the built-in
 /// <see cref="UserContextEnricher"/> and contributing custom <see cref="IHandlerContextEnricher"/>s.
 /// </summary>
 public static class UserContextEnrichmentServiceCollectionExtensions {
@@ -38,7 +41,7 @@ public static class UserContextEnrichmentServiceCollectionExtensions {
     /// <summary>
     /// Registers a custom <see cref="IHandlerContextEnricher"/> that contributes trace tags and log-scope items on
     /// every handler execution, alongside the built-in user-context enricher. Registered as scoped so it may inject
-    /// scoped services (e.g. <see cref="Abstractions.Identity.ICurrentUser"/>); composes with other enrichers.
+    /// scoped services (e.g. <see cref="Elarion.Abstractions.Identity.ICurrentUser"/>); composes with other enrichers.
     /// </summary>
     /// <typeparam name="TEnricher">The enricher implementation.</typeparam>
     /// <param name="services">The service collection.</param>

@@ -11,7 +11,7 @@ loads its assets from the cache, and moves to a new deploy without throwing away
   to the foreground and reloads into a new one **on the next navigation that changed the path**, never on the
   foreground return itself, never while a dialog is open or a field is focused, at most once a minute.
 - **Session renewal** — `createSessionRenewal()` for an app behind an authenticating proxy (Cloudflare Access, IAP,
-  oauth2-proxy): its `fetch` (for the JSON-RPC client) marks calls so the proxy answers an expired session with `401`
+  oauth2-proxy): its `fetch` (for the generated RPC client) marks calls so the proxy answers an expired session with `401`
   instead of a login redirect, its `eventSource` (for the client-events client) probes a failing stream, and an
   expired session reloads the page once so the proxy renews it — at most once a minute, then `onSignedOut`.
 - **Registration** — `registerServiceWorker('/sw.js')` with `updateViaCache: 'none'`; resolves `null` instead of
@@ -37,7 +37,7 @@ router.subscribe('onResolved', (event) => updates.navigationResolved({ pathChang
 
 // Behind an authenticating proxy:
 const session = createSessionRenewal({ onSignedOut: () => showSignedOut() })
-export const rpc = createRpcApi({ url: '/rpc', fetch: session.fetch })
+export const rpc = createRpcApi({ fetch: session.fetch })
 export const events = createElarionEvents({ url: '/events', eventSource: session.eventSource })
 ```
 

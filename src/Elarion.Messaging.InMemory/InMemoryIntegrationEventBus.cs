@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Messaging;
 
 namespace Elarion.Messaging.InMemory;
@@ -8,7 +9,13 @@ namespace Elarion.Messaging.InMemory;
 /// In-process <see cref="IIntegrationEventBus"/>: records integration events into the scope's
 /// buffer for after-commit delivery rather than delivering them inline.
 /// </summary>
-internal sealed class InMemoryIntegrationEventBus(EventDispatchScope scope) : IIntegrationEventBus {
+/// <remarks>
+/// The publisher's tenant, when its scope has one, travels with the event, and the consumers run in a scope inside that
+/// tenant (ADR-0166). A system scope is not carried: a consumer of an event published across every tenant runs without
+/// one, as a consumer of an event published without a tenant does.
+/// </remarks>
+internal sealed class InMemoryIntegrationEventBus(EventDispatchScope scope, ITenantContext? tenant = null)
+    : IIntegrationEventBus {
     public ValueTask PublishAsync<TEvent>(TEvent @event, CancellationToken ct = default)
         where TEvent : IIntegrationEvent {
         ArgumentNullException.ThrowIfNull(@event);
@@ -19,9 +26,14 @@ internal sealed class InMemoryIntegrationEventBus(EventDispatchScope scope) : II
         // the consumer-visible contract (IEventContext.MessageId, the inbox key) identical to the outbox tier.
         var context =
             new EventContext<TEvent>(@event, Guid.CreateVersion7(), EventPlane.Integration, Guid.CreateVersion7());
-        // Capture the publisher's trace context now — delivery happens after commit on a pump thread
-        // where Activity.Current is long gone.
-        scope.Add(new EventEnvelope(@event, typeof(TEvent), context, Activity.Current?.Context ?? default));
+        // Capture the publisher's trace context and tenant now — delivery happens after commit on a pump thread
+        // where Activity.Current is long gone and the publisher's scope may be disposed.
+        scope.Add(new EventEnvelope(
+            @event, typeof(TEvent), context, Activity.Current?.Context ?? default, PublisherTenant()));
         return ValueTask.CompletedTask;
+    }
+
+    private string? PublisherTenant() {
+        return tenant is { IsSystemScope: false, TenantId: { } tenantId } ? tenantId : null;
     }
 }

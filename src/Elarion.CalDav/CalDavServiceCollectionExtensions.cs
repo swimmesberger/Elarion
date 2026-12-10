@@ -1,13 +1,15 @@
 using System.Globalization;
 using Elarion.Abstractions;
+using Elarion.CalDav;
 using Elarion.Calendars;
 using Elarion.WebDav;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
-namespace Elarion.CalDav;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers CalDAV (ADR-0111).</summary>
 public static class CalDavServiceCollectionExtensions {
@@ -17,7 +19,7 @@ public static class CalDavServiceCollectionExtensions {
     /// <see cref="CalDavOptions"/> from <paramref name="configuration"/>, conventionally the
     /// <see cref="CalDavOptions.SectionName"/> section, then applies <paramref name="configure"/>. Binding is
     /// source-generated, so it is trimming- and NativeAOT-safe. Safe to call repeatedly. A store comes from
-    /// <c>AddElarionWebDavEntityFrameworkCore&lt;TDbContext&gt;()</c>; calendars from <see cref="AddElarionCalDavSource{TQuery}"/>.
+    /// <c>AddElarionPostgreSqlWebDav()</c>; calendars from <see cref="AddElarionCalDavSource{TQuery}"/>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">The section holding the <see cref="CalDavOptions"/> keys, or <see langword="null"/>.</param>
@@ -25,7 +27,7 @@ public static class CalDavServiceCollectionExtensions {
     /// <remarks><c>CalendarExpand:FloatingTimeZone</c> is not read: floating times are placed in each calendar's zone.</remarks>
     /// <example>
     /// <code>
-    /// builder.Services.AddElarionWebDavEntityFrameworkCore&lt;AppDbContext&gt;(builder.Configuration.GetSection("WebDav"));
+    /// builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));
     /// builder.Services.AddElarionCalDav(builder.Configuration.GetSection(CalDavOptions.SectionName));
     /// </code>
     /// </example>

@@ -3,20 +3,20 @@ title: HTTP endpoints
 description: Mark a handler with [HttpEndpoint] and Elarion generates the minimal-API MapGet/MapPost mapping — unwrapping the Query/Command and mapping AppError to RFC 7807 status codes.
 ---
 
-HTTP/REST is a first-class, optional transport in Elarion — the sibling of [JSON-RPC](/docs/capabilities/transports/json-rpc).
+HTTP/REST is a first-class, optional transport in Elarion — the sibling of the [operation wire](/docs/capabilities/transports/operations).
 Mark a handler with `[HttpEndpoint]` and the module bootstrapper generator emits the matching minimal-API
 registration: it unwraps the nested `Query`/`Command` into route/query/body parameters and translates
 the handler's [`Result<T>`](/docs/concepts/results-and-errors) into a response — `200`/`204` (or
 [`201 Created`](#creation-responses-201--location)) on success, or an RFC 7807 ProblemDetails with the
 right status code on failure.
 
-Like JSON-RPC, the mapping lives in `Elarion.AspNetCore` (plus the `[HttpEndpoint]` attribute in
+Like the operation wire, the mapping lives in `Elarion.AspNetCore` (plus the `[HttpEndpoint]` attribute in
 `Elarion.Abstractions`), so applications that don't need it pay nothing, and handlers stay
 transport-neutral — the same handler can carry both `[HttpEndpoint]` and `[Handler]`.
 
-REST is a separate exposure model from JSON-RPC and MCP. Those two are adapters over one
-named request/reply bus (`HandlerDispatcher`), keyed by operation name; `[HttpEndpoint]` is route- and
-verb-based, so it stays its own opt-in rather than a flag on `[Handler]`. A handler can carry both
+REST is a separate exposure model from the operation wire and MCP. Those two are adapters over one
+named request/reply bus (`HandlerDispatcher`), keyed by operation name, and serve every operation at a URL or tool
+derived from its name; `[HttpEndpoint]` is route- and verb-based, so it stays its own opt-in rather than a flag on `[Handler]`. A handler can carry both
 without conflict.
 
 ## Marking a handler
@@ -86,9 +86,9 @@ public sealed class CreateClient(BillingDbContext db)
 }
 ```
 
-The envelope never appears on the HTTP wire. On the name-routed JSON surfaces (a handler that also carries
-`[Handler]`) there is no status code to express, so there it serializes as a plain object carrying `value`
-and `location` — prefer a plain response type for operations designed for JSON-RPC/MCP.
+The envelope never appears in an `[HttpEndpoint]` answer. On the name-routed surfaces (a handler that also carries
+`[Handler]`) a success is a plain value (`200` on the operation wire), so there it serializes as a plain object carrying `value`
+and `location` — prefer a plain response type for operations designed for the operation wire or MCP.
 
 ## Request-driven SSE responses
 
@@ -105,8 +105,8 @@ endpoints.MapGet("reports/{reportId}/export", static (Guid reportId) =>
     }));
 ```
 
-The request stream still uses canonical source-generated JSON after `AddElarionHttpJson()`, but it is not an
-OpenAPI/JSON-RPC/MCP operation. Read [request-driven server streaming](/docs/capabilities/transports/server-streaming)
+The request stream still uses canonical source-generated JSON, but it is not an
+operation on the operation wire or MCP, nor an `[HttpEndpoint]` in OpenAPI. Read [request-driven server streaming](/docs/capabilities/transports/server-streaming)
 for the choice between this cold per-request shape, client events, and actor-owned ordered streams, plus its
 scope and failure semantics.
 
@@ -114,29 +114,31 @@ scope and failure semantics.
 
 `[HttpEndpoint]` handlers are mapped through the generated module bootstrapper, so they are
 **feature-flag-gated** like everything else a module owns ([modules are the single hosting path](/docs/capabilities/hosting)).
-`MapElarionEndpoints` calls each enabled module's `MapEndpoints` hook and its generated `Map{Module}Http`
+`app.MapElarion()` calls each enabled module's `MapEndpoints` hook and its generated `Map{Module}Http`
 method; a module disabled with `Modules:{Name}:Enabled = false` drops its routes:
 
 ```csharp
-[assembly: Elarion.AspNetCore.GenerateModuleBootstrapper]
-
 // Program.cs
-builder.Services.AddElarionHttpJson();   // canonical JSON + RFC 7807 responses (see below)
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // also aligns the HTTP JSON (see below)
 var app = builder.Build();
 
-app.MapElarionEndpoints(app.Configuration);   // module routes, gated per module
+app.UseAuthentication();
+app.UseElarion();
+app.UseAuthorization();
+app.MapElarion();   // module routes, gated per module, and the other Elarion routes
 ```
 
-`MapElarionEndpoints` maps everything inside one prefix-less route group and returns it, so a host attaches a
+`MapElarion` maps everything inside one prefix-less route group and returns it, so a host attaches a
 convention to every Elarion endpoint at once:
 
 ```csharp
 // Deny by default: every route this maps requires a signed-in user unless its handler is [AllowAnonymous].
-app.MapElarionEndpoints(app.Configuration).RequireAuthorization();
+app.MapElarion().RequireAuthorization();
 ```
 
-The group holds module `MapEndpoints` hooks and generated `[HttpEndpoint]` routes. `MapElarionJsonRpc` and
-`MapElarionMcp` map their own endpoints; give them the same convention where the host wants it.
+The group holds module `MapEndpoints` hooks and generated `[HttpEndpoint]` routes, and also the operations under `/rpc`, `/mcp` and the
+OpenAPI document when the host serves them, and `/session`; the session and the OpenAPI document stay anonymous.
+See [Hosting](/docs/capabilities/hosting#the-request-pipeline).
 
 The generated registration is a concrete, per-handler `RequestDelegate` whose binding code the generator
 emits at compile time (ADR-0071): no open generics, no reflection, and no dependency on ASP.NET Core's
@@ -149,7 +151,7 @@ method that keeps ApiExplorer describing the endpoint's parameters and request b
 correctly in OpenAPI.
 
 Add the opt-in [`Elarion.AspNetCore.OpenApi`](/docs/capabilities/transports/openapi) package to turn that
-into a served OpenAPI document (and a generated client) — the REST analog of the JSON-RPC schema and
+into a served OpenAPI document (and a generated client) — the REST analog of `rpc-schema.json` and the
 TypeScript client.
 
 ### JSON serialization with reflection off
@@ -158,16 +160,12 @@ The `[HttpEndpoint]` transport serializes **both directions** — request-body b
 and the success value (`ElarionHttpResults` uses `TypedResults.Ok`) — through ASP.NET's global
 `Microsoft.AspNetCore.Http.Json` options, which Elarion otherwise leaves at their defaults. With
 `JsonSerializerIsReflectionEnabledByDefault=false` (the AOT-friendly default) those options have no resolver for
-your DTOs, so (de)serialization fails. Call `AddElarionHttpJson()` once to fix it:
-
-```csharp
-builder.Services.AddElarion(builder.Configuration);   // contributes the module JSON contexts
-builder.Services.AddElarionHttpJson();                // aligns ASP.NET's HTTP JSON options with the canonical config
-```
+your DTOs, so (de)serialization fails. `AddElarionHttpJson()` fixes it, and `builder.AddElarion(…)` calls it in every
+host that references `Elarion.AspNetCore`, after contributing the modules' JSON metadata.
 
 It mirrors the canonical naming knobs and source-generated resolver chain onto the HTTP JSON options, so requests,
 responses (and your host's own minimal-API endpoints) resolve through the same contexts every transport uses — and
-REST output matches the JSON-RPC/MCP transports for the same DTO. It is a deliberate, **global** alignment of the
+REST output matches the operation wire and MCP for the same DTO. It is a deliberate, **global** alignment of the
 app's minimal-API JSON, is idempotent, and runs in registration order — a host that needs different behavior calls
 `ConfigureHttpJsonOptions(…)` **after** it and wins (applying to both directions consistently).
 
@@ -177,14 +175,10 @@ It also calls ASP.NET's `AddProblemDetails()` for you: the RFC 7807 **error** le
 reflection off while the success legs work. A host that wants `CustomizeProblemDetails` just calls
 `AddProblemDetails(configure)` itself; the two registrations compose in either order.
 
-<Callout type="info">
-`AddElarionOpenApi()` already calls `AddElarionHttpJson()`, so a host that adds
-[OpenAPI](/docs/capabilities/transports/openapi) does not need a separate call.
-</Callout>
 
 ### Per-module authorization and route conventions
 
-`MapElarionEndpoints` maps every enabled module's routes into the same route group, leaving authentication
+`MapElarion` maps every enabled module's routes into the same route group, leaving authentication
 and authorization to the host's middleware, global policies, and the conventions it adds to the returned group.
 There are no per-module URL prefixes by
 default — each `[HttpEndpoint("...")]` carries its own complete route template, so modules share a flat
@@ -193,7 +187,7 @@ URL space and any module can declare a route under any path (the generator only 
 
 When a module needs its own authorization policy or route conventions, that is a **module concern**: the
 module declares an optional `ConfigureEndpointGroup` hook that returns the builder its generated routes
-(and its `MapEndpoints` hook) are mapped onto. The host keeps calling `MapElarionEndpoints` once; the module
+(and its `MapEndpoints` hook) are mapped onto. The host keeps calling `MapElarion` once; the module
 owns its group:
 
 ```csharp
@@ -266,7 +260,13 @@ The generator classifies every bindable request member at compile time and emits
 - `GET`/`DELETE` bind the request from **route tokens and the query string**: a constructor parameter or
   settable/init property whose name matches a route token (case-insensitively) binds from the route;
   everything else binds from the query string.
-- `POST`/`PUT`/`PATCH` bind the request from the **JSON body**.
+- `POST`/`PUT`/`PATCH` bind the request from the **JSON body**, and from nothing else: a route token such as
+  `{slug}` in `[HttpEndpoint("pages/{slug}")]` on a command reaches no member.
+
+A route token that no member receives would drop the value a client sends in the path, so the build warns
+[`ELHTTP008`](/docs/reference/diagnostics#elhttp--http-endpoint-generation): drop the token, map the handler as `GET` or
+`DELETE` with a member named like it, or bind it with `[FromRoute]` beside a `[FromBody]` payload
+([below](#customizing-binding)).
 
 Requiredness follows the DTO: a `required` member or a non-nullable member without a default must be
 present on the wire; a nullable member is optional (absent → `null`); a constructor parameter default or a
@@ -277,10 +277,10 @@ keys — arrays of those. Anything else is a compile-time `ELHTTP005` diagnostic
 
 A request that fails to bind never reaches the handler: malformed or missing values produce the same RFC
 7807 `ValidationProblem` shape as handler-tier validation — status `400` with a field-keyed `errors` map —
-and a body with the wrong content type is rejected with `415`. The request DTO stays the host's
-responsibility to keep in a `JsonSerializerContext` (the same requirement as JSON-RPC, since
-reflection-based JSON is off by default); body binding reads the minimal-API `Http.Json` options, so
-`AddElarionHttpJson()` puts it on the canonical source-generated contexts.
+and a body with the wrong content type is rejected with `415`. The request DTO needs source-generated
+JSON metadata, as on the operation wire, since reflection-based JSON is off by default: the module's generated
+metadata covers it, or a module context for a shape the generator does not describe. Body binding reads
+the minimal-API `Http.Json` options, which `builder.AddElarion(…)` puts on the canonical resolver chain.
 
 ### Customizing binding
 
@@ -325,7 +325,7 @@ A **small** file (an `.xlsx` export, a generated PDF, an avatar — as a rule of
 plain handler data: `ElarionFile` in `Elarion.Abstractions` carries the content bytes, the content type,
 and an optional file name. Declaring it says "this handler receives/returns a file" once, and every
 transport does its best with it — HTTP serves a file response, the JSON surfaces carry a
-[base64 envelope](/docs/capabilities/transports/json-rpc#file-payloads), and the generated TypeScript
+[base64 envelope](/docs/capabilities/transports/operations#file-payloads), and the generated TypeScript
 client speaks native `File`. Authorization, feature gating, and module scoping apply exactly like every
 other handler; failures still map to RFC 7807:
 
@@ -465,14 +465,14 @@ What happens around the bytes:
   `Dispose` that `await using` falls back to. The body a writer receives holds such writes (up to 1 MiB at a time) and
   sends them with the next asynchronous write, so the code above needs no `AllowSynchronousIO`. Write the bulk of the
   content asynchronously; a writer that writes everything synchronously fails at that limit. On .NET 11 the entry
-  stream disposes asynchronously and `ZipArchive` writes nothing synchronously; the holding is what keeps the same
-  code working on .NET 10.
+  stream disposes asynchronously and `ZipArchive` writes nothing synchronously, so this archive never reaches the
+  holding; it remains for a writer that does write synchronously.
 - **Inline disposition.** Show in place only content types the browser renders safely (PDF, raster images). A
   user-supplied `text/html` or `image/svg+xml` served inline from your origin runs as part of it; `nosniff` does not
   change that.
 - **Only HTTP carries it.** The JSON surfaces and the replaying decorators need a payload that serializes: a
   `[Handler]` responding with `ElarionStreamedFile` is error `ELRPC005`, an `[Idempotent]` or `[Cacheable]` one
-  `ELHTTP007`. A file a JSON-RPC client must receive stays an `ElarionFile` or a pending blob.
+  `ELHTTP007`. A file the generated operation client must receive stays an `ElarionFile` or a pending blob.
 
 ### Large files: the staged-blob tier
 
@@ -498,7 +498,8 @@ for the streamed tier of HTTP-only endpoints.
 
 Handlers stay transport-agnostic and return [`Result<T>`](/docs/concepts/results-and-errors); the
 generated endpoint translates a failed `AppError` to an RFC 7807 ProblemDetails response. The status
-code comes from `AppError.Kind`, mirroring how JSON-RPC maps the same kinds to its error codes:
+code comes from `AppError.Kind` through `HttpAppErrorMapper`, the same mapping the
+[operation wire](/docs/capabilities/transports/operations#answers-and-error-codes) uses:
 
 | `ErrorKind` | HTTP status |
 | --- | --- |
@@ -507,11 +508,12 @@ code comes from `AppError.Kind`, mirroring how JSON-RPC maps the same kinds to i
 | `Forbidden` | `403` |
 | `NotFound` | `404` |
 | `Conflict` | `409` |
+| `DecisionRequired` | `409` (the code `decision_required` tells it from a conflict) |
 | `BusinessRule` | `422` |
 | `Internal` | `500` |
 
 Every ProblemDetails carries the error's stable `code` (and a `data` member for a typed payload), so a client
-branches on the same string as over JSON-RPC — see [OpenAPI › Typed errors](/docs/capabilities/transports/openapi#typed-errors).
+branches on the same string as on the operation wire — see [OpenAPI › Typed errors](/docs/capabilities/transports/openapi#typed-errors).
 
 Binding-tier failures use the same contract before the handler runs: an unparseable route/query/header/form
 value or a missing required member is a `400` `ValidationProblem` (`code: "validation"`) keyed by the wire name,
@@ -519,14 +521,14 @@ and a request body with a non-JSON content type is a bare `415`.
 
 An exception that escapes the handler pipeline — from the handler or from any decorator — is caught by the
 generated endpoint itself and answered as a `500` ProblemDetails with `code: "internal"`, the configured message
-as `detail`, and a support `reference`, the same answer JSON-RPC and MCP give (see
+as `detail`, and a support `reference`, the same answer the operation wire and MCP give (see
 [Unexpected errors](/docs/concepts/results-and-errors#unexpected-errors)). It is logged with that reference and
 does not reach the host's exception-handling middleware; a request the client aborted is not answered.
 
-## HTTP or JSON-RPC?
+## HTTP endpoints or operations?
 
 Both transports map the same handlers, so the choice is per-handler, not per-app. Reach for
-`[HttpEndpoint]` when you want resourceful URLs, HTTP caching/CDN semantics, file uploads, or
-third-party/public consumers; reach for [`[Handler]`](/docs/capabilities/transports/json-rpc) when one team owns both ends and
+`[HttpEndpoint]` when you want resourceful URLs, HTTP caching/CDN semantics, raw file uploads, or
+third-party/public consumers who expect REST; reach for [`[Handler]`](/docs/capabilities/transports/operations) when one team owns both ends and
 wants an operation-shaped, end-to-end-typed contract with a generated TypeScript client. A handler can
 expose both.

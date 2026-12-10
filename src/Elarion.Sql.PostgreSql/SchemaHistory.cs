@@ -5,23 +5,35 @@ using Npgsql;
 namespace Elarion.Sql.PostgreSql;
 
 /// <summary>
-/// PostgreSQL operations on the <c>elarion_schema_history</c> table over the session's dedicated
+/// PostgreSQL operations on one stream's <c>elarion_schema_history</c> table over the session's dedicated
 /// connection. The table is created by the runner itself under the advisory lock; rows for transactional
 /// steps are inserted inside the step's own transaction (the no-repair invariant of ADR-0057, ADR-0081). A
 /// table written by the script-only runner is upgraded in place on the first exclusive run and read through
 /// column aliases until then.
-/// Every statement names the table schema-qualified when the connection's search path selects one, so
-/// history writes stay anchored even if a script leaves the session's search path pointing elsewhere.
+/// Every statement names the table schema-qualified when the stream names a schema (ADR-0143) or the connection's
+/// search path selects one, so history writes stay anchored even if a script leaves the session's search path
+/// pointing elsewhere.
 /// </summary>
+/// <param name="connection">The session's connection.</param>
+/// <param name="schema">The schema of the table, or <see langword="null"/> for the connection's default.</param>
+/// <param name="ownsSchema">
+/// Whether the stream names the schema itself, so the table creates it when missing; the schema of the connection's
+/// search path is created when the session opens.
+/// </param>
+/// <param name="tableName">The table name.</param>
+/// <param name="commandTimeoutSeconds">The command timeout.</param>
 internal sealed class SchemaHistory(
     NpgsqlConnection connection,
     string? schema,
+    bool ownsSchema,
     string tableName,
-    int commandTimeoutSeconds) {
+    int commandTimeoutSeconds) : IMigrationHistory {
     private readonly string _quotedTable =
         schema is null ? '"' + tableName + '"' : $"\"{schema}\".\"{tableName}\"";
 
     public async Task EnsureTableAsync(CancellationToken cancellationToken) {
+        if (ownsSchema && schema is not null) await EnsureSchemaAsync(schema, cancellationToken);
+
         var sql = $"""
                    CREATE TABLE IF NOT EXISTS {_quotedTable} (
                        installed_rank integer NOT NULL PRIMARY KEY,
@@ -56,6 +68,24 @@ internal sealed class SchemaHistory(
         await upgradeCommand.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Creates a stream's schema when it does not exist. The existence check comes first: <c>CREATE SCHEMA IF NOT
+    /// EXISTS</c> needs the right to create schemas even when the schema exists, which a role that only migrates a
+    /// schema an operator made for it does not have. The caller holds the advisory lock, so no other runner races it.
+    /// </summary>
+    private async Task EnsureSchemaAsync(string name, CancellationToken cancellationToken) {
+        await using (var exists = new NpgsqlCommand("SELECT to_regnamespace($1) IS NOT NULL", connection) {
+                         CommandTimeout = commandTimeoutSeconds,
+                         Parameters = { new NpgsqlParameter<string> { TypedValue = '"' + name + '"' } }
+                     }) {
+            if ((bool)(await exists.ExecuteScalarAsync(cancellationToken))!) return;
+        }
+
+        await using var create = new NpgsqlCommand($"CREATE SCHEMA IF NOT EXISTS \"{name}\"", connection)
+            { CommandTimeout = commandTimeoutSeconds };
+        await create.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     private async Task<bool> IsLegacyLayoutAsync(CancellationToken cancellationToken) {
         await using var command = new NpgsqlCommand(
             "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'script_name' AND NOT attisdropped)",
@@ -66,7 +96,7 @@ internal sealed class SchemaHistory(
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
-    public async Task<bool> TableExistsAsync(CancellationToken cancellationToken) {
+    public async Task<bool> ExistsAsync(CancellationToken cancellationToken) {
         await using var command = new NpgsqlCommand("SELECT to_regclass($1) IS NOT NULL", connection) {
             CommandTimeout = commandTimeoutSeconds,
             Parameters = { new NpgsqlParameter<string> { TypedValue = _quotedTable } }

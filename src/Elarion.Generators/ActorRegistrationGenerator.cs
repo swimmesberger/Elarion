@@ -13,7 +13,6 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateActorsAttribute";
     private const string ActorAttributeMetadataName = "Elarion.Actors.ActorAttribute";
     private const string ReentrantAttributeDisplayName = "Elarion.Actors.ReentrantAttribute";
     private const string ConsumeEventAttributeDisplayName = "Elarion.Abstractions.Messaging.ConsumeEventAttribute";
@@ -219,7 +218,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Actors);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var trigger = ModuleProviders.GenerationEnabled(context);
 
         var combined = results.Combine(modules).Combine(trigger).WithTrackingName(TrackingNames.Combined);
 
@@ -899,7 +898,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             $"    public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection {methodName}(this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
         sb.AppendLine("    {");
         sb.AppendLine(
-            "        global::Elarion.Actors.ActorServiceCollectionExtensions.AddElarionActorSystem(services);");
+            "        global::Microsoft.Extensions.DependencyInjection.ActorServiceCollectionExtensions.AddElarionActorSystem(services);");
         foreach (var actor in actors) AppendActorRegistration(sb, actor);
 
         // Actor event relays (ADR-0046) register alongside their actor's module, so they share its feature gate:
@@ -973,7 +972,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             null,
             null,
             false,
-            false,
+            null,
             EquatableArray<HandlerRegistrationGenerator.ResourceBindingInfo>.Empty,
             false,
             false,
@@ -985,7 +984,9 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             // Relays keep the observability decorator: they run on the event plane, never a hot dispatch path.
             EmitObservability: true,
             ScopeValue: 0,
-            EquatableArray<DiagnosticInfo>.Empty);
+            EquatableArray<DiagnosticInfo>.Empty,
+            // A relay is an event consumer: it acts on behalf of the application (ADR-0141).
+            RunsAsApplicationCall: true);
     }
 
     // Wires a relay into the module's Add{Module}Actors: register its decorated pipeline, then the integration
@@ -1054,7 +1055,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
 
         sb.AppendLine();
         sb.AppendLine(
-            $"        global::Elarion.Actors.ActorServiceCollectionExtensions.AddElarionActor(services, new global::Elarion.Actors.ActorRegistration<{actor.ActorTypeFqn}, {keyFqn}, {facadeFqn}>");
+            $"        global::Microsoft.Extensions.DependencyInjection.ActorServiceCollectionExtensions.AddElarionActor(services, new global::Elarion.Actors.ActorRegistration<{actor.ActorTypeFqn}, {keyFqn}, {facadeFqn}>");
         sb.AppendLine("        {");
         sb.AppendLine($"            Name = \"{actor.ActorName}\",");
         sb.AppendLine("            Options = new global::Elarion.Actors.ActorOptions");

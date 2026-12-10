@@ -5,66 +5,32 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Elarion.Generators;
 
 public sealed partial class HandlerRegistrationGenerator {
-    internal static AttributeData? ResolveDecoratorListFromPipelineAttributes(
-        INamedTypeSymbol classSymbol,
-        Compilation compilation,
-        IReadOnlyList<(string Namespace, AttributeData DecoratorList)> moduleDecoratorLists) {
-        var decoratorListMeta = compilation.GetTypeByMetadataName(DecoratorListAttributeMetadataName);
-        if (decoratorListMeta is null)
-            return null;
-
-        return FindDecoratorListFromPipelineAttributes(classSymbol.GetAttributes(), decoratorListMeta)
-               ?? FindModuleDecoratorList(classSymbol, moduleDecoratorLists)
-               ?? FindDecoratorListFromPipelineAttributes(compilation.Assembly.GetAttributes(), decoratorListMeta);
-    }
-
     /// <summary>
-    /// Builds the module [DecoratorList] and [ElarionAuthorizationDefaults] maps once per resolution pass, by
-    /// re-resolving each discovered [AppModule] type from the CURRENT compilation (a symbol-table lookup per
-    /// module — never a tree scan) and reading its attributes fresh. Reading fresh matters: the [DecoratorList]
-    /// meta-attribute usually sits on a pipeline-attribute CLASS in another file, so a cached read against the
-    /// module's own tree would go stale when that class changes.
+    /// Builds the module [ElarionAuditDefaults] and [HandlerTelemetry] maps once per resolution pass, by re-resolving
+    /// each discovered [AppModule] type from the CURRENT compilation (a symbol-table lookup per module — never a tree
+    /// scan) and reading its attributes fresh.
     /// </summary>
-    internal static (List<(string Namespace, AttributeData DecoratorList)> DecoratorLists,
-        List<(string Namespace, bool RequireAuthenticated)> AuthDefaults,
-        List<string> AuditDefaultNamespaces,
+    internal static (List<string> AuditDefaultNamespaces,
         List<(string Namespace, int TelemetryMode)> TelemetryDefaults) BuildModuleMaps(
             Compilation compilation,
             EquatableArray<ModuleScanner.Module> modules,
             CancellationToken ct) {
-        var decoratorLists = new List<(string, AttributeData)>();
-        var authDefaults = new List<(string, bool)>();
         var auditDefaults = new List<string>();
         var telemetryDefaults = new List<(string, int)>();
-        var decoratorListMeta = compilation.GetTypeByMetadataName(DecoratorListAttributeMetadataName);
-        var defaultsAttr = compilation.GetTypeByMetadataName(AuthorizationDefaultsAttributeMetadataName);
         var auditDefaultsAttr = compilation.GetTypeByMetadataName(AuditDefaultsAttributeMetadataName);
         var telemetryAttr = compilation.GetTypeByMetadataName(HandlerTelemetryAttributeMetadataName);
-        if (decoratorListMeta is null && defaultsAttr is null && auditDefaultsAttr is null && telemetryAttr is null)
-            return (decoratorLists, authDefaults, auditDefaults, telemetryDefaults);
+        if (auditDefaultsAttr is null && telemetryAttr is null)
+            return (auditDefaults, telemetryDefaults);
 
         // Deterministic order: modules sorted by namespace then name, matching ELMOD001's documented
         // "alphabetically first" ownership tie-break for modules sharing a namespace.
         foreach (var module in modules.OrderBy(static m => m.Namespace, StringComparer.Ordinal)
                      .ThenBy(static m => m.Name, StringComparer.Ordinal)) {
             ct.ThrowIfCancellationRequested();
-            if (compilation.Assembly.GetTypeByMetadataName(module.MetadataName) is not { } moduleSymbol)
+            if (ModuleScanner.ResolveType(compilation, module) is not { } moduleSymbol)
                 continue;
 
             var attributes = moduleSymbol.GetAttributes();
-            if (decoratorListMeta is not null) {
-                var decoratorList = FindDecoratorListFromPipelineAttributes(attributes, decoratorListMeta);
-                if (decoratorList is not null)
-                    decoratorLists.Add((module.Namespace, decoratorList));
-            }
-
-            if (defaultsAttr is not null) {
-                var defaults = attributes
-                    .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, defaultsAttr));
-                if (defaults is not null)
-                    authDefaults.Add((module.Namespace, ReadRequireAuthenticated(defaults)));
-            }
-
             if (auditDefaultsAttr is not null &&
                 attributes.Any(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, auditDefaultsAttr)))
                 auditDefaults.Add(module.Namespace);
@@ -74,7 +40,7 @@ public sealed partial class HandlerRegistrationGenerator {
                 telemetryDefaults.Add((module.Namespace, moduleMode));
         }
 
-        return (decoratorLists, authDefaults, auditDefaults, telemetryDefaults);
+        return (auditDefaults, telemetryDefaults);
     }
 
     /// <summary>Reads the [HandlerTelemetry] mode from an attribute list; null when undeclared.</summary>
@@ -124,40 +90,6 @@ public sealed partial class HandlerRegistrationGenerator {
         return ReadTelemetryMode(compilation.Assembly.GetAttributes(), telemetryAttr) ?? 0;
     }
 
-    private static AttributeData? FindModuleDecoratorList(
-        INamedTypeSymbol classSymbol,
-        IReadOnlyList<(string Namespace, AttributeData DecoratorList)> moduleDecoratorLists) {
-        var handlerNamespace = classSymbol.ContainingNamespace?.ToDisplayString() ?? "";
-        AttributeData? bestDecoratorList = null;
-        var bestNamespaceLength = -1;
-
-        foreach (var (moduleNamespace, decoratorList) in moduleDecoratorLists) {
-            if (!IsNamespaceInScope(handlerNamespace, moduleNamespace) ||
-                moduleNamespace.Length <= bestNamespaceLength)
-                continue;
-
-            bestDecoratorList = decoratorList;
-            bestNamespaceLength = moduleNamespace.Length;
-        }
-
-        return bestDecoratorList;
-    }
-
-    private static AttributeData? FindDecoratorListFromPipelineAttributes(
-        ImmutableArray<AttributeData> attributes,
-        INamedTypeSymbol decoratorListMeta) {
-        foreach (var attr in attributes) {
-            if (attr.AttributeClass is null)
-                continue;
-
-            foreach (var metaAttr in attr.AttributeClass.GetAttributes())
-                if (SymbolEqualityComparer.Default.Equals(metaAttr.AttributeClass, decoratorListMeta))
-                    return metaAttr;
-        }
-
-        return null;
-    }
-
     internal static readonly DiagnosticDescriptor NonPublicAppliesToPredicate = new(
         "ELPIPE001",
         "Decorator AppliesTo predicate must be public",
@@ -177,68 +109,57 @@ public sealed partial class HandlerRegistrationGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    private static ImmutableArray<DecoratorInfo> ParseDecorators(
-        AttributeData decoratorListAttr,
+    /// <summary>
+    /// The application decorators that wrap one handler (ADR-0146), outermost first within each slot: every
+    /// <c>[HandlerDecorator]</c> in the handler's scope whose generic constraints its request and response satisfy. A
+    /// decorator with an <c>AppliesTo</c> predicate attaches through the cached predicate; one whose predicate is
+    /// malformed is left out here and reported once, on the decorator (ELPIPE001/ELPIPE002).
+    /// </summary>
+    private static ImmutableArray<DecoratorInfo> ResolveDecorators(
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> declarations,
+        string handlerNamespace,
+        EquatableArray<ModuleScanner.Module> modules,
+        bool isHost,
         ITypeSymbol requestType,
         ITypeSymbol responseType,
         Compilation compilation,
-        ImmutableArray<DiagnosticInfo>.Builder diagnostics,
         SymbolDisplayFormat fmt) {
         var builder = ImmutableArray.CreateBuilder<DecoratorInfo>();
-
-        if (decoratorListAttr.ConstructorArguments.Length == 0)
+        if (declarations.IsEmpty)
             return builder.ToImmutable();
 
-        var args = decoratorListAttr.ConstructorArguments[0];
-        if (args.Kind != TypedConstantKind.Array)
-            return builder.ToImmutable();
-
-        foreach (var typeArg in args.Values) {
-            if (typeArg.Value is not INamedTypeSymbol openDecoratorType)
+        foreach (var declaration in HandlerDecoratorDiscovery.Candidates(
+                     declarations, HandlerDecoratorDiscovery.DecoratorKind.Handler, handlerNamespace,
+                     modules.AsImmutableArray, isHost)) {
+            if (HandlerDecoratorDiscovery.Resolve(compilation, declaration) is not { } definition)
                 continue;
 
-            var definition = openDecoratorType.OriginalDefinition;
-
-            // Compile-time decorator filtering: skip a decorator whose generic constraints the handler's
-            // request/response don't satisfy (e.g. `where TRequest : ICommand` on a query handler). This lets a
-            // module-wide [DecoratorList] carry kind-specific decorators that only wrap the matching handlers.
+            // Compile-time narrowing: a decorator whose constraints the handler's request and response do not satisfy
+            // (e.g. `where TRequest : ICommand` on a query handler) is not part of its pipeline at all.
             if (!SatisfiesConstraints(definition, requestType, responseType))
                 continue;
 
-            // A decorator may narrow attachment with a `public static bool AppliesTo(HandlerMetadata handler)`
-            // predicate, called once at pipeline-build time (see ADR-0003). It expresses unions/negations a
-            // `where` cannot, may use any logic (including reflection over the handler's attributes), and is the
-            // same capability the framework's built-in decorators use.
-            var predicate = DecoratorPredicate.Detect(definition, compilation, out var predicateLocation);
-            if (predicate == DecoratorPredicate.Result.NotPublic) {
-                diagnostics.Add(DiagnosticInfo.Create(
-                    NonPublicAppliesToPredicate, predicateLocation, definition.Name, "HandlerMetadata"));
+            var predicate = DecoratorPredicate.Detect(definition, compilation, out _);
+            if (predicate is DecoratorPredicate.Result.NotPublic or DecoratorPredicate.Result.UnsupportedSignature)
                 continue;
-            }
-
-            if (predicate == DecoratorPredicate.Result.UnsupportedSignature) {
-                diagnostics.Add(DiagnosticInfo.Create(
-                    UnsupportedAppliesToSignature, predicateLocation, definition.Name, "HandlerMetadata"));
-                continue;
-            }
 
             var closedType = definition.Construct(requestType, responseType);
             var decoratorFqn = closedType.ToDisplayString(fmt);
-            // The open generic definition for `typeof(Foo<,>)` — pipeline decorators are always arity-2
-            // (IHandler<TRequest, TResponse>), so strip the closed type arguments and re-add the unbound `<,>`.
+            // The open generic definition for `typeof(Foo<,>)`: a decorator always has two type parameters.
             var openGenericFqn = decoratorFqn.Substring(0, decoratorFqn.IndexOf('<')) + "<,>";
 
             builder.Add(new DecoratorInfo(
                 decoratorFqn,
                 openGenericFqn,
                 GetDecoratorExtraDependencies(closedType, fmt),
-                predicate == DecoratorPredicate.Result.Conditional));
+                predicate == DecoratorPredicate.Result.Conditional,
+                declaration.Slot));
         }
 
         return builder.ToImmutable();
     }
 
-    private static ImmutableArray<DecoratorDependency> GetDecoratorExtraDependencies(
+    internal static ImmutableArray<DecoratorDependency> GetDecoratorExtraDependencies(
         INamedTypeSymbol closedType,
         SymbolDisplayFormat fmt) {
         var extraDeps = ImmutableArray.CreateBuilder<DecoratorDependency>();
@@ -256,7 +177,13 @@ public sealed partial class HandlerRegistrationGenerator {
             // An optional `HandlerMetadata? handler = null` (a decorator that is also constructed by hand) counts too.
             var isHandlerMetadata = param.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString()
                                     == HandlerMetadataTypeName;
-            extraDeps.Add(new DecoratorDependency(param.Type.ToDisplayString(fmt), isHandlerMetadata));
+            // An optional reference-type service (`ILoggerFactory? loggerFactory = null`) is resolved with GetService:
+            // the decorator declared that it works without it.
+            var isOptional = param is { HasExplicitDefaultValue: true, ExplicitDefaultValue: null }
+                             && param.Type.IsReferenceType;
+            extraDeps.Add(new DecoratorDependency(
+                param.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(fmt),
+                isHandlerMetadata, isOptional));
         }
 
         return extraDeps.ToImmutable();

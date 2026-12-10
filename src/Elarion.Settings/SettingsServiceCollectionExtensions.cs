@@ -1,10 +1,12 @@
 using Elarion.Abstractions.Serialization;
+using Elarion.Settings;
 using Elarion.Settings.InProcess;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
-namespace Elarion.Settings;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the Elarion settings subsystem.</summary>
 public static class SettingsServiceCollectionExtensions {

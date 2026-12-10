@@ -82,8 +82,8 @@ application is downstream of every packaged module it composes.
   out. Anything smaller is a folder inside a module, or a component.
 - It owns, under one name: its contract, its handlers, its domain model, its schema and migrations, its jobs
   and consumers, its permissions, flags and settings, its user interface with its labels, and its tests.
-- It holds one or more `[AppModule]`s, all feature modules, each gated by `Modules:{Name}:Enabled` as today. It
-  never declares a core module: which modules are always on is the application's decision.
+- It holds one or more `[AppModule]`s. Which of them configuration may switch off is the application's decision:
+  the host names them in `[assembly: SwitchableModules]` ([ADR-0140](decisions/0140-the-module-model.md)).
 - It knows no application. It names nothing but the framework, the suite's foundation and the contracts of its
   upstream modules.
 - It owns its data (section 5).
@@ -160,12 +160,34 @@ application cannot reference that application's entities, and the module's table
   the module (`time_tracking`).
 - Its migrations are its own: their own version sequence and history, kept in the module's schema. The host's
   migration plan runs the migrations of every composed module at start, under the plan's one lock. Upgrading
-  the module is raising its package version; its migrations come with it.
+  the module is raising its package version; its migrations come with it. Built as the module's migration stream
+  ([ADR-0143](decisions/0143-module-migration-streams.md)): `[AppModule("TimeTracking", Schema = "time_tracking")]`
+  gives the module its stream, the streams run in module dependency order before the application's own steps, and
+  a switched-off module's steps still run.
 - It works on the application's connection, so a handler that calls a module contract writes both modules'
   rows in one transaction ([ADR-0015](decisions/0015-ef-core-transaction-participation.md)). The schema is
   therefore part of the module's model, not of the connection's search path.
-- References across the boundary are by ID: no foreign key, no navigation, no join. A module that needs
-  another's data asks that module's contract; a page that shows both composes two parts (section 8).
+- References across the boundary are by ID: no foreign key, no navigation. A module that needs a record of
+  another asks that module's contract; a page that shows both composes two parts (section 8).
+- **Reading across modules** goes through a **read surface**
+  ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md), built): the module publishes the
+  relations of its schema others may read and join, usually views, with `[ReadSurface]` in its contract assembly,
+  and every other relation stays private. The surface is the read half of its contract: read-only (`ELMOD021`), no
+  version suffix (the owner changes the view and the application's build fails at every reader, `ELSQL021`–`ELSQL023`,
+  `ELSQL037`–`ELSQL039`), no authorization of its own. A module that reads it has a read dependency on its owner,
+  derived from the SQL it names: its stream runs after the owner's, the composition document lists it, and a host
+  without the owner does not build (`ELMOD024`). A packaged module checks its reads against the snapshot of an
+  application that composes it (`ElarionSqlSchemaSnapshot`). A **composing module**, a report over several modules,
+  reads several surfaces in one statement and may define views of its own over its required sources.
+- **Optional sources** let a composing module work in applications that lack a module: its handlers that read that
+  module carry `[OptionalSource("Name")]` and answer not-found while the module is not composed; its migrations never
+  name it (`ELMOD022`).
+- **On PostgreSQL the database can hold the boundary**
+  ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md), built):
+  `EnforceModuleBoundaries()` gives each module a role that owns its schema's objects and may read only the other
+  modules' surfaces; `db migrate` provisions them, every path that runs a module's code runs under its module's role,
+  and code in no module under the application's. The module
+  template's reference host turns it on, so a packaged module's install test runs inside its boundary.
 - A module that points at records of kinds it does not know (time booked on a project, a ticket, a building)
   stores the kind and the ID. Inside one context that pair is the last resort; between contexts it is the only
   option ([polymorphic references](concepts/polymorphic-references.mdx)). The owner's delete reaches the module
@@ -174,7 +196,9 @@ application cannot reference that application's entities, and the module's table
   any other module, so one package works in a single-tenant and a multi-tenant host. It never models tenants or
   users of its own.
 - **Presence changes visibility, never data.** Disabling a module hides it and keeps its data. Removing its
-  packages leaves its schema untouched; dropping the schema is a deliberate step of an operator.
+  packages leaves its schema untouched, reported as an orphaned stream; dropping the schema is a deliberate step of
+  an operator (`db drop-stream`), and a module composed again resumes from its history. A database migrated by a newer
+  release is refused (ADR-0171 lists the composition changes).
 
 ## 6. How modules meet
 
@@ -187,7 +211,7 @@ A packaged module meets its surroundings in four ways, each declared in its cont
 | Extension point | others add to it | a contract the module consumes as a set | a token from `defineExtensionPoint` | a designed empty state |
 | Required port | the host gives it | an interface with exactly one implementation | a service of the shell contract (section 8.5) | the host refuses to start and names the module and the port |
 
-The contract of time tracking, with the two attributes this concept proposes:
+The contract of time tracking, with the two attributes of [ADR-0153](decisions/0153-required-ports-and-extension-points.md):
 
 ```csharp
 namespace Acme.TimeTracking;
@@ -243,7 +267,7 @@ Dependencies between modules come in two kinds:
 
 | Dependency | Onto | How | When the other is absent |
 |---|---|---|---|
-| Required | an upstream packaged module | a package reference to its contract, and its name in `DependsOn` | the host's build fails and names both modules (proposed) |
+| Required | an upstream packaged module | a package reference to its contract; injecting a contract type is the dependency ([ADR-0140](decisions/0140-the-module-model.md)) | the host's build fails and names both modules (`ELMOD012`) |
 | Optional | anything downstream: the application, a leaf | only through an extension point or a required port the module owns | the function is not offered, or the host refuses to start for a required port |
 
 ## 7. Composing the backend
@@ -254,14 +278,16 @@ The application's host adds the package:
 <PackageReference Include="Acme.TimeTracking" />
 ```
 
-- **Discovery works today.** A `[GenerateModuleBootstrapper]` host reads the `[AppModule]`s of referenced
+- **Discovery works today.** A host (an executable that gets the bootstrapper,
+  [ADR-0152](decisions/0152-one-composition-entry-and-generation-on-reference.md)) reads the `[AppModule]`s of referenced
   assemblies from their Elarion manifest, so the module's handlers, services, jobs, consumers, permissions, flags
-  and settings are registered, mapped on every transport and gated as one unit, with no line per module. Its
-  `GetJsonTypeInfoResolver()` brings its JSON metadata.
+  and settings are registered, mapped on every transport and gated as one unit, with no line per module. The
+  JSON contexts under its namespace come with its registration
+  ([ADR-0149](decisions/0149-json-metadata-is-found-and-checked-per-module.md)).
 - **Required ports.** The application implements each one in one of its modules; that implementation translates
   the application's model into the module's. At start the host checks the required ports of every composed
   module and refuses to start with one sentence per gap:
-  `Module TimeTracking requires IWorkerDirectory, and no implementation is registered.`
+  `Module TimeTracking requires IWorkerDirectory, and no implementation is registered.` Built: [ADR-0153](decisions/0153-required-ports-and-extension-points.md).
 - **Operation names.** A packaged module's JSON-RPC methods and HTTP routes start with its module name
   (`timeTracking.entries.list`; `/time-tracking/…` through `ConfigureEndpointGroup`), so modules written apart
   cannot collide. The composition test holds it (section 10).
@@ -290,7 +316,7 @@ The application's host adds the package:
   that module's UI entry; when it computes with that data, it calls an operation of its own module, which asks
   the other module's contract on the server. A page makes one request for itself and one per module that
   contributes a part to it.
-- So the package ships its own client, generated by `elarion-jsonrpc-client-generator` from a schema of the
+- So the package ships its own client, generated by `elarion-client-generator` from a schema of the
   module's operations, which the suite's reference host exports. The client carries the module's vocabulary: its
   module name, permissions, flags, constants and presets.
 - The client takes its transport (base URL, credentials, headers, trace propagation) from the shell contract, so
@@ -313,28 +339,40 @@ export const manifest = defineModule({
   when: { module: Modules.TimeTracking },
   contributes: [
     contribute(shellNavigation, [{
-      id: "time-tracking.my-week", label: "nav.myWeek", icon: Clock, to: "my-week", order: 40,
+      id: "time-tracking.my-week", label: "nav.myWeek", icon: Clock, to: "/time", order: 40,
       when: { permission: Permissions.timeEntries.read },
     }]),
   ],
 })
 
-// The application chooses where the module's pages hang and under which path.
-export const routes = (parent: AnyRoute, path = "time") => [timeTrackingRoute(parent, path)]
+// The application chooses where the module's pages hang and under which path. Generic in both, so the routes keep
+// the application's types (ADR-0165).
+export function routes<TParent extends AnyRoute, const TPath extends string = "time">(parent: TParent, path: TPath = "time" as TPath) {
+  const module = createRoute({ getParentRoute: () => parent, path })
+  return [module.addChildren([myWeekRoute(module)])] as const
+}
 ```
+
+Built ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md)): the manifest joins the application's
+registry, typed with the default vocabulary every module's vocabulary is assignable to. The navigation item's target
+is the module's default path: a manifest is static data and cannot follow the path the application passes.
 
 ### 8.3 Discovery and routes in the application
 
 - **Discovery.** The application's web project finds packaged UI modules from its dependencies, the way the host
-  finds packaged backend modules from its references. Proposed: a Vite plugin in Elarion's npm packages reads the
-  application's `package.json`, takes every dependency whose own `package.json` marks it as an Elarion UI module,
-  and generates a virtual module of static imports, beside the application's own glob over `./modules/*`. The
-  same plugin adds those packages to Tailwind's sources (`@source`), so the stylesheet holds every class a
-  packaged module writes.
+  finds packaged backend modules from its references. Built
+  ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md),
+  [spec 0036](../specs/0036-ui-module-discovery.md)): `elarionUiModules()`, the Vite plugin of
+  `@swimmesberger/elarion-contributions/vite`, reads the application's `package.json`, takes every dependency whose
+  own `package.json` carries `"elarion": { "module": "<name>" }`, and serves `virtual:elarion-ui-modules`, static
+  imports of their manifests and route factories, beside the application's own glob over `./modules/*`. The same
+  plugin adds those packages to Tailwind's sources (`@source`) in the stylesheet that imports Tailwind, so the
+  stylesheet holds every class a packaged module writes.
 - **Routes.** Today a module imports the application's root route. A packaged module cannot, so it exports a
   route factory that takes the parent route, and the application registers it with one typed line, which keeps
   TanStack Router's inference (ADR-0032, addendum). Inside, the module links relative to its own path; links to
-  other modules' pages go through the shell contract's navigation.
+  other modules' pages go through the shell contract's navigation. Built: `routes(parent, path?)`, generic in the
+  parent and the path, typed by `RouteFactory` of the `/tanstack-router` entry.
 
 ### 8.4 Same UX, not the same UI: Elarion's UI components
 
@@ -422,10 +460,14 @@ suite/
 ```
 
 **Deployment.** An application stays one host and one database. The tool that deploys the applications needs to
-know what each is composed of. Proposed: the bootstrapper writes a **composition document** at build
-(`elarion-composition.json`: modules and versions, schemas, configuration sections, required ports and their
-implementations, permissions, scheduled jobs). The deployment tool reads it to create schemas and database
-roles, to check configuration before a rollout, and to show which application runs which version of a module.
+know what each is composed of. Built ([ADR-0163](decisions/0163-module-tooling.md)): the application writes a
+**composition document** with `dotnet run -- composition`, or `./MyApp composition` once published
+(`elarion-composition.json`: modules with their assemblies and versions, dependencies, switches, schemas, required
+ports and their implementations, extension points and their contributions, operations on the wire, permissions, flags,
+scheduled jobs). The bootstrapper describes what the build knows and the command reads the host's registrations,
+without a database; the document is an output of the build, not committed. The deployment tool reads it to create
+schemas and database roles, to check configuration before a rollout, and to show which application runs which version
+of a module. Settings are not in its first format.
 
 ## 10. What holds it
 
@@ -437,10 +479,13 @@ Rules nobody checks drift. Each check names no module, so a new module is covere
 | Missing-port test | the same with one required port taken away fails at start, with one sentence that names the module and the port | the suite's CI, per module |
 | Composition test | all modules together: no two share an operation name, a route, a schema, a permission, a label namespace or an extension point ID | the suite's CI |
 | Removal test | the reference host with every module but one leaf still builds and starts | the suite's CI, per leaf |
-| Boundaries | a module's assembly references no other module's implementation; `ELMOD002` inside an assembly | the compiler, a proposed analyzer |
+| Boundaries | a module's assembly references no other module's implementation (`ELMOD018`); `ELMOD002` inside an assembly | the compiler |
 | Imports | a UI module imports only its peers and its own files | npm `exports`, lint |
 | Tokens | a UI module uses semantic colour classes only, never the palette | lint |
 | Labels | every declared permission, error code and setting has a label | a suite test |
+
+The module template ([ADR-0163](decisions/0163-module-tooling.md)) creates each module with its install test and its
+missing-port test: its test project is the module's own reference host, which composes the module alone.
 
 The install test replaces the field system's move test (copy a module's folder into a clone and build), which
 there remains a thought experiment about boundaries. Here the move is real, made by a package reference, so the
@@ -450,7 +495,8 @@ test runs on every change.
 
 Each is revisable, and each becomes an ADR when its step in section 13 begins.
 
-1. **A packaged module owns its data:** its schema, its migrations, references by ID. Rejected: the
+1. **A packaged module owns its data:** its schema, its migrations (a migration stream of its own,
+   [ADR-0143](decisions/0143-module-migration-streams.md)), references by ID. Rejected: the
    application's shared data layer (a package cannot know an application's entities); a generic `jsonb` store per
    module (ADR-0008's option 2: untyped, no constraints).
 2. **Versioned packages from one suite with one version.** Rejected: copying a module's source into each
@@ -479,21 +525,26 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 |---|---|
 | Modules discovered in referenced assemblies through the Elarion manifest | shipped |
 | A module enabled or disabled as one unit, across services and transports | shipped |
-| `[ModuleContract]`; `ELMOD002` inside an assembly; `internal` across assemblies | shipped |
+| `[ModuleContract]`; `ELMOD002` inside an assembly; a contract assembly (`[assembly: ModuleContracts]`) across assemblies, `ELMOD011` for a public type beside it | shipped ([ADR-0140](decisions/0140-the-module-model.md)) |
+| A module in several assemblies: a contract assembly, the implementation, parts (`[assembly: ModulePart]`) | shipped ([ADR-0140](decisions/0140-the-module-model.md)) |
 | A module owning entities by placing them in its namespace; a scoped `DbContext` per module | shipped |
-| A schema per module with its own migration history, on the application's connection | not built: a schema is the connection's search path today, so a second schema means a second connection with its own history and no shared transaction |
-| Required ports checked at start | not built |
-| Extension points on the backend, declared and checked | partial: a module can consume `IEnumerable<T>` of a contract, and contract-set registration ([ADR-0070](decisions/0070-contract-set-registration.md)) composes a set for host assemblies; nothing declares or checks a point |
-| A build error for a `DependsOn` module the host does not compose | to be checked |
+| A schema per module with its own migration history, on the application's connection | shipped: a module that declares its schema has a migration stream ([ADR-0143](decisions/0143-module-migration-streams.md)) |
+| Required ports checked at start | shipped: `[RequiredPort]`, checked when the host builds its service provider ([ADR-0153](decisions/0153-required-ports-and-extension-points.md), [spec 0026](../specs/0026-required-ports-and-extension-points.md)) |
+| Extension points on the backend, declared and checked | shipped: `[ExtensionPoint]`, consumed as `IEnumerable<T>`, declared in the manifest; an empty set is no gap ([ADR-0153](decisions/0153-required-ports-and-extension-points.md)) |
+| A build error for a required module the host does not compose | shipped: dependencies are derived from injected types, `ELMOD012` ([ADR-0140](decisions/0140-the-module-model.md)) |
 | Permissions, flags, settings, constants and presets declared per module | shipped |
 | Contribution kit, typed vocabulary, `when` clauses, static capabilities | shipped (ADR-0032) |
-| A schema and a client of one module's operations | partial: one schema per host; a host that composes one module comes close, but the export has no module filter |
-| Packaged UI modules discovered from dependencies, with their Tailwind sources | not built |
-| A route factory convention | not built |
-| Headless state and hooks for framework contracts | partial: the generated client has `canCall`, `rpcMethodInfo`, Zod schemas and decision helpers; there are no hooks (ADR-0112, proposed) |
-| Styled components, `theme.css`, the shell contract | not built (ADR-0112, proposed); the Billing sample carries hand-copied shadcn/ui components |
-| Composition document | not built |
-| A template that creates a packaged module | not built |
+| A schema and a client of one module's operations | shipped: the export takes `--module`, and the client generated from that schema is the module's; two modules with one operation name are `ELMOD019` ([ADR-0162](decisions/0162-an-operation-belongs-to-one-module.md), [spec 0034](../specs/0034-operation-wire.md)) |
+| Packaged UI modules discovered from dependencies, with their Tailwind sources | shipped: `elarionUiModules()` in `@swimmesberger/elarion-contributions/vite`, the marker `"elarion": { "module": … }`, `virtual:elarion-ui-modules` ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md), [spec 0036](../specs/0036-ui-module-discovery.md)) |
+| A route factory convention | shipped: `routes(parent, path?)` generic in both, `RouteFactory` in `/tanstack-router`; the template's UI package and the Billing sample's help module use it ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md)) |
+| Headless state and hooks for framework contracts | shipped: `@swimmesberger/elarion-ui-headless` ([ADR-0112](decisions/0112-elarion-ships-ui-components.md), [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md), [spec 0021](../specs/0021-ui-packages.md)) |
+| Styled components, `theme.css`, the shell contract | shipped: `@swimmesberger/elarion-ui`, and the shell contract in the headless package's `/react`; the Billing sample runs on them |
+| Composition document | shipped: `dotnet run -- composition` writes `elarion-composition.json` ([ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md)) |
+| A template that creates a packaged module | shipped: `Elarion.Templates`, `dotnet new elarion-module`, with the install test and the missing-port test ([ADR-0163](decisions/0163-module-tooling.md)) |
+| A build warning for a reference to another module's implementation | shipped: `ELMOD018` ([ADR-0163](decisions/0163-module-tooling.md)) |
+| Reading across modules: read surfaces, derived read dependencies, optional sources, the drift check over another module's surface | shipped: `[ReadSurface]`, `[OptionalSource]`, `[ExternalSchema]`, `ELMOD020`–`ELMOD027`, `ELSQL043`–`ELSQL045` ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md), [spec 0039](../specs/0039-module-read-surfaces.md)) |
+| Module boundaries held by the database | shipped on PostgreSQL, opt-in: `EnforceModuleBoundaries()`, a role per module ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)) |
+| Composition changes between deployments | shipped: orphaned streams reported, `db drop-stream`, a downgrade refused ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md)) |
 | Shared kernel, reference host and shell | the suite's; not built |
 
 ## 13. The steps ahead, in order
@@ -506,22 +557,33 @@ short stack.
    schema, references by ID, contracts for what others use, its UI calling only its own operations. This needs
    nothing from Elarion but step 3.
 3. **Elarion: a migration stream per module:** the schema in the module's model, the history in the module's
-   schema, on the application's connection, ordered within the one migration plan.
+   schema, on the application's connection, ordered within the one migration plan. Built:
+   [ADR-0143](decisions/0143-module-migration-streams.md), [spec 0016](../specs/0016-module-migrations.md), and the
+   TimeTracking sample's module migrates in its own stream.
 4. **Elarion: `[RequiredPort]` and `[ExtensionPoint]`** in Abstractions, the start check that names the module
-   and the port, and a host build error for a `DependsOn` module that is not composed.
+   and the port. (The host build error for a required module that is not composed shipped with
+   [ADR-0140](decisions/0140-the-module-model.md).) Built: [ADR-0153](decisions/0153-required-ports-and-extension-points.md), [spec 0026](../specs/0026-required-ports-and-extension-points.md).
 5. **Elarion: a schema export filtered to one module**, the client generator's output per module (operations and
-   vocabulary), and operation names prefixed by module, with a diagnostic when two modules collide.
+   vocabulary), and operation names prefixed by module, with a diagnostic when two modules collide. Built:
+   [ADR-0162](decisions/0162-an-operation-belongs-to-one-module.md), [spec 0034](../specs/0034-operation-wire.md).
+   The inferred names already carry the module's prefix and explicit names are kept, since a name is now a URL;
+   the collision is the error `ELMOD019`.
 6. **Elarion npm: the UI packages** ([ADR-0112](decisions/0112-elarion-ships-ui-components.md)), sample-first:
    the headless list and command state with its hooks and the shell contract, then `theme.css` and the
    primitives, then the data table, then the command form and the dialogs. Every application benefits from this
-   step, packaged modules or not.
+   step, packaged modules or not. Built: [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md),
+   [spec 0021](../specs/0021-ui-packages.md), and the Billing sample's web app runs on both packages.
 7. **Elarion npm: the Vite plugin** (packaged UI modules and their Tailwind sources) and the route factory
-   convention.
+   convention. Built: [ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md),
+   [spec 0036](../specs/0036-ui-module-discovery.md); the template's UI package carries the marker and a route
+   factory, and the Billing sample's web app composes a packaged help module.
 8. **Suite: the repository**, the shared kernel, the reference host and shell, and the install test in CI.
 9. **Move the module into the suite.** Its first application consumes the packages; the second adopts them.
    Every edit outside the module's folder that either application needs is a finding.
 10. **Elarion: the composition document**, a template that creates a module passing the install test, and the
-    analyzer that forbids a reference to another module's implementation.
+    analyzer that forbids a reference to another module's implementation. Built:
+    [ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md); the TimeTracking
+    sample writes its composition document.
 11. **The next modules**, each on second demand.
 
 Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 needs steps 3 to 8.
@@ -529,9 +591,17 @@ Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 n
 ## 14. Open questions
 
 - Whether a module's UI entry is enough for pages that show several modules' data, or some page needs one query
-  across modules. Recommended: the UI entry; a page that needs a join belongs to one module.
+  across modules. Answered by [ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md) and
+  [ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md): a page that joins several
+  modules' data belongs to a composing module, which reads their read surfaces in SQL; on PostgreSQL the database
+  enforces that it reads nothing else.
 - How far TanStack Router's route types reach across a package boundary, and whether typed links into another
-  module's pages are wanted. Recommended: links between modules through the shell contract, untyped.
+  module's pages are wanted. Answered for the application by ADR-0165: a route factory generic in the parent and the
+  path carries the module's ids, paths and params into the application's tree. Between modules, links stay untyped,
+  through the shell contract, as recommended.
+- Whether a module's navigation items should follow a path the application passes to its route factory. Today they
+  name the module's default path (ADR-0165); following the path needs either navigation targets relative to the
+  module, resolved by the shell, or a manifest that is no longer plain data.
 - Whether an application overrides labels in its shell at run time or by merging bundles at build time.
 - How the suite models people: a required port per module (`IWorkerDirectory`), or an upstream contacts module
   most modules depend on. Recommended: required ports until two modules need the same people, then the upstream

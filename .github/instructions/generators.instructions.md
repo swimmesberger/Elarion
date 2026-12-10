@@ -37,3 +37,6 @@ When adding or changing a generator:
   existing Elarion/EF manifests; never scan referenced symbol trees.
 - Add new analyzer diagnostics to `AnalyzerReleases.Unshipped.md` (RS2008) and preserve stable diagnostic
   behavior. Prefer a clear compile-time error over a delayed, silent runtime fallback.
+- A code fix needs the Workspaces API, which a generator assembly must not reference (RS1038): put it in
+  `src/Elarion.Generators.CodeFixes`, which the `Elarion` package bundles beside the generators, and pass what it
+  needs in the diagnostic's properties instead of recomputing it.

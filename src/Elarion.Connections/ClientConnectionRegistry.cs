@@ -3,6 +3,7 @@ using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Modules;
 using Elarion.Connections.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,7 +19,8 @@ namespace Elarion.Connections;
 internal sealed class ClientConnectionRegistry(
     IEnumerable<IClientConnectionObserver> observers,
     ElarionConnectionsOptions options,
-    ILogger<ClientConnectionRegistry>? logger = null) : IClientConnectionRegistry {
+    ILogger<ClientConnectionRegistry>? logger = null,
+    ModuleCodeTracking? moduleCode = null) : IClientConnectionRegistry {
     private readonly IClientConnectionObserver[] _observers = [.. observers];
 
     private readonly ILogger<ClientConnectionRegistry> _logger =
@@ -158,7 +160,7 @@ internal sealed class ClientConnectionRegistry(
         CancellationToken ct) {
         foreach (var observer in _observers)
             try {
-                await observer.OnConnectedAsync(connection, ct);
+                using (AsObserver(observer)) await observer.OnConnectedAsync(connection, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 throw;
@@ -174,7 +176,7 @@ internal sealed class ClientConnectionRegistry(
         CancellationToken ct) {
         foreach (var observer in _observers)
             try {
-                await observer.OnDisconnectedAsync(connection, ct);
+                using (AsObserver(observer)) await observer.OnDisconnectedAsync(connection, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 throw;
@@ -193,7 +195,7 @@ internal sealed class ClientConnectionRegistry(
         CancellationToken ct) {
         foreach (var observer in _observers)
             try {
-                await observer.OnIdentityPromotedAsync(previous, current, ct);
+                using (AsObserver(observer)) await observer.OnIdentityPromotedAsync(previous, current, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 throw;
@@ -203,6 +205,12 @@ internal sealed class ClientConnectionRegistry(
                     "Client-connection observer {Observer} failed on identity promotion of {ConnectionId}.",
                     observer.GetType().Name, connectionId);
             }
+    }
+
+    // An observer runs as the code of its own module (ADR-0172), not as the connection's handler that registers the
+    // connection, when the host tracks module code.
+    private ModuleCode.Scope AsObserver(IClientConnectionObserver observer) {
+        return moduleCode is null ? default : ModuleCode.Enter(observer.GetType());
     }
 
     private ClientConnection NormalizeInitial(ClientConnection connection) {

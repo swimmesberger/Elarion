@@ -1,17 +1,13 @@
+using Elarion.Tests.Infrastructure;
+
 namespace Elarion.Tests.Settings;
 
 /// <summary>
-/// Provider-neutral surface the shared EF Core settings-store test bases run against. One fixture per
-/// database provider supplies contexts bound to a ready settings schema, or a skip reason when the backing
-/// database cannot start (for example Docker missing for the PostgreSQL container).
+/// The database the provider-neutral settings-store suites run against (ADR-0145: the store keeps its table on
+/// PostgreSQL and SQLite). One fixture per database hands out a host per <see cref="StoreHost"/> whose settings table
+/// was created by the store's migration stream.
 /// </summary>
 public interface ISettingsStoreFixture {
-    /// <summary>Gets a value indicating whether the database started and the settings schema is ready.</summary>
-    bool IsAvailable { get; }
-
-    /// <summary>Gets the reason the tests are skipped when <see cref="IsAvailable"/> is false.</summary>
-    string SkipReason { get; }
-
-    /// <summary>Creates a fresh context bound to the database, so each test owns its own connection.</summary>
-    SettingsIntegrationDbContext CreateContext();
+    /// <summary>The shared host of <paramref name="kind"/>; skips the test when the database cannot start.</summary>
+    Task<StoreHostView> HostAsync(StoreHost kind);
 }

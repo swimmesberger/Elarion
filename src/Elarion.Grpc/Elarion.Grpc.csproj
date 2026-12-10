@@ -13,7 +13,6 @@
 
   <ItemGroup>
     <PackageReference Include="Grpc.Core.Api"/>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions"/>
   </ItemGroup>
 
 </Project>

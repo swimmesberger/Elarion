@@ -12,6 +12,11 @@ internal static class SqlProviderDetection {
         return providerObject.GetType().FullName?.StartsWith("Npgsql.", StringComparison.Ordinal) == true;
     }
 
+    /// <summary>Whether <paramref name="providerObject"/> (a connection or command) belongs to Microsoft.Data.Sqlite.</summary>
+    internal static bool IsSqlite(object providerObject) {
+        return providerObject.GetType().FullName?.StartsWith("Microsoft.Data.Sqlite.", StringComparison.Ordinal) == true;
+    }
+
     /// <summary>
     /// Fails before a <see cref="SqlArray"/> parameter reaches a provider that cannot bind it. The check is an
     /// allow-list (PostgreSQL only) so an unknown provider fails here with an actionable message instead of

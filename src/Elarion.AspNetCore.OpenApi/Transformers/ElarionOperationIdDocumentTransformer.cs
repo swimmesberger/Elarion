@@ -1,17 +1,27 @@
 using Microsoft.AspNetCore.OpenApi;
+using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 
 namespace Elarion.AspNetCore.OpenApi.Transformers;
 
 /// <summary>
-/// Normalizes operation ids so generated clients get readable method names. The generator sets each endpoint's
-/// name to the handler's fully-qualified type name (e.g. <c>Billing.Invoicing.GetInvoice</c>), which OpenAPI uses
-/// verbatim as the <c>operationId</c>. This transformer strips the namespace and a trailing <c>Handler</c>/
-/// <c>Endpoint</c> suffix (→ <c>GetInvoice</c>). It runs as a document transformer so it can de-collide: if two
-/// operations would normalize to the same id, both keep their original (unique) id — correctness over prettiness.
+/// Settles the operation ids of the document. An operation of the operation wire (ADR-0161) keeps its operation name,
+/// dot included, as its <c>operationId</c>: the name is its URL and its identity on every transport. A query of the
+/// wire is described twice in OpenAPI 3.2, under <c>query</c> and <c>post</c>; the <c>query</c> operation carries the id
+/// and the <c>post</c> alternative none, as ids are unique in a document. A document of an earlier version describes
+/// the query under <c>post</c> alone, with its id.
 /// </summary>
-internal sealed class ElarionOperationIdDocumentTransformer : IOpenApiDocumentTransformer {
+/// <remarks>
+/// Every other endpoint is named by the generator after the handler's fully-qualified type name (e.g.
+/// <c>Billing.Invoicing.GetInvoice</c>), which OpenAPI uses verbatim as the <c>operationId</c>. For those this
+/// transformer strips the namespace and a trailing <c>Handler</c>/<c>Endpoint</c> suffix (→ <c>GetInvoice</c>). It
+/// runs as a document transformer so it can de-collide: if two operations would normalize to the same id, both keep
+/// their original (unique) id — correctness over prettiness.
+/// </remarks>
+internal sealed class ElarionOperationIdDocumentTransformer(IOptionsMonitor<OpenApiOptions> options)
+    : IOpenApiDocumentTransformer {
     private static readonly string[] StrippedSuffixes = ["Handler", "Endpoint"];
+    private static readonly HttpMethod Query = new("QUERY");
 
     public Task TransformAsync(
         OpenApiDocument document,
@@ -19,10 +29,31 @@ internal sealed class ElarionOperationIdDocumentTransformer : IOpenApiDocumentTr
         CancellationToken cancellationToken) {
         if (document.Paths is null) return Task.CompletedTask;
 
+        var wire = context.DescriptionGroups
+            .SelectMany(static group => group.Items)
+            .Select(static description => description.ActionDescriptor.EndpointMetadata
+                .OfType<ElarionOperationEndpointMetadata>().FirstOrDefault()?.Operation)
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+
+        // A version before 3.2 has no query operation: the query is described under post alone, with its id.
+        var describesQuery = options.Get(context.DocumentName).OpenApiVersion
+            is not (OpenApiSpecVersion.OpenApi2_0 or OpenApiSpecVersion.OpenApi3_0 or OpenApiSpecVersion.OpenApi3_1);
+        foreach (var pathItem in document.Paths.Values) {
+            if (pathItem.Operations is not { } byMethod
+                || !byMethod.TryGetValue(Query, out var query) || query.OperationId is not { } id || !wire.Contains(id))
+                continue;
+
+            if (!describesQuery)
+                byMethod.Remove(Query);
+            else if (byMethod.TryGetValue(HttpMethod.Post, out var post) && post.OperationId == id)
+                post.OperationId = null;
+        }
+
         var operations = document.Paths.Values
             .Where(pathItem => pathItem.Operations is not null)
             .SelectMany(pathItem => pathItem.Operations!.Values)
-            .Where(operation => !string.IsNullOrEmpty(operation.OperationId))
+            .Where(operation => !string.IsNullOrEmpty(operation.OperationId) && !wire.Contains(operation.OperationId))
             .ToList();
 
         var candidates =

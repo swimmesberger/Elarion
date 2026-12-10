@@ -11,24 +11,48 @@ namespace Elarion.Tests.Generators;
 
 public sealed class StreamHandlerRegistrationGeneratorTests {
     [Fact]
-    public void MixedDecoratorList_FiltersUnaryDecorators_PreservesStreamOrder_AndSuppliesMetadata() {
-        var generated = Generated(Source("[HandlerPipeline]"), "Sample_Handlers_ReadHandler.stream.g.cs");
+    public void StreamDecorators_WrapStreamsInTheirSlots_UnaryDecoratorsNever_AndGetTheMetadata() {
+        var generated = Generated(Source(""), "Sample_Handlers_ReadHandler.stream.g.cs");
 
-        generated.Should().Contain("OuterStreamDecorator<").And.Contain("InnerStreamDecorator<");
         generated.Should().NotContain("UnaryDecorator<");
         generated.Should().Contain("AppliesTo(__metadata)");
-        generated.LastIndexOf("InnerStreamDecorator", StringComparison.Ordinal)
-            .Should().BeLessThan(generated.LastIndexOf("OuterStreamDecorator", StringComparison.Ordinal));
+        // Emitted innermost first (ADR-0146): a stream's Inner and Admitted slots are next to the handler, its Outer
+        // slot outside authorization and inside observability.
+        string[] innermostFirst = [
+            "new global::Sample.Handlers.InnerStreamDecorator<",
+            "new global::Sample.Handlers.AdmittedStreamDecorator<",
+            "new global::Elarion.Pipeline.StreamValidationDecorator<",
+            "new global::Elarion.Pipeline.StreamAuthorizationDecorator<",
+            "new global::Sample.Handlers.OuterStreamDecorator<",
+            "new global::Elarion.Pipeline.StreamObservabilityDecorator<"
+        ];
+        var positions = innermostFirst.Select(text => generated.IndexOf(text, StringComparison.Ordinal)).ToList();
+        positions.Should().NotContain(-1);
+        positions.Should().BeInAscendingOrder();
     }
 
     [Fact]
-    public void HandlerModuleAndAssemblyPrecedence_AndModuleAggregation_AreGenerated() {
-        var source = Source("[HandlerPipeline]");
+    public void AStream_RunsAsItsModuleCode_JustInsideObservability_WhenTheHostTracksIt() {
+        var generated = Generated(Source(""), "Sample_Handlers_ReadHandler.stream.g.cs");
+
+        generated.Should().Contain(
+            "if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null) {");
+        generated.Should().Contain("steps?.Add(new(typeof(global::Elarion.Pipeline.StreamModuleCodeDecorator<,>), true));");
+        var moduleCode = generated.IndexOf("new global::Elarion.Pipeline.StreamModuleCodeDecorator<", StringComparison.Ordinal);
+        moduleCode.Should().BeGreaterThan(
+            generated.IndexOf("new global::Sample.Handlers.OuterStreamDecorator<", StringComparison.Ordinal));
+        moduleCode.Should().BeLessThan(
+            generated.IndexOf("new global::Elarion.Pipeline.StreamObservabilityDecorator<", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AStreamDecoratorOfAnotherModule_DoesNotWrap_AndModuleAggregationIsGenerated() {
+        var source = Source("");
         var result = Run(source);
         var handler = Get(result, "Sample_Handlers_ReadHandler.stream.g.cs");
         var aggregate = Get(result, "Sample_Sales.StreamHandlerExtensions.g.cs");
 
-        handler.Should().Contain("OuterStreamDecorator<").And.NotContain("AssemblyStreamDecorator<");
+        handler.Should().Contain("OuterStreamDecorator<").And.NotContain("OtherModuleStreamDecorator<");
         aggregate.Should().Contain("AddSalesStreamHandlers").And
             .Contain("ReadHandlerStreamRegistration.AddReadHandlerStream");
         result.GeneratedTrees.Select(t => Path.GetFileName(t.FilePath)).Should()
@@ -141,7 +165,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                               using Elarion.Abstractions;
                               using Elarion.Abstractions.Authorization;
                               using Elarion.Abstractions.Modules;
-                              [assembly: GenerateModuleHandlers]
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   public sealed class Resource;
@@ -184,7 +207,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                               using Elarion.Abstractions;
                               using Elarion.Abstractions.Authorization;
                               using Elarion.Abstractions.Modules;
-                              [assembly: GenerateModuleHandlers]
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   public sealed class Resource;
@@ -220,12 +242,20 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void InvalidStreamAppliesToDeclarations_ReportUnaryPipelineDiagnostics() {
-        var result = Run(InvalidPredicateSource);
+    public void InvalidStreamAppliesToDeclarations_ReportUnaryPipelineDiagnostics_OncePerDecorator() {
+        // The decorators' own diagnostics are reported once per decorator, by the handler registration generator.
+        var compilation = CSharpCompilation.Create(
+            "StreamPredicateDiagnostics",
+            [CSharpSyntaxTree.ParseText(InvalidPredicateSource, new CSharpParseOptions(LanguageVersion.Preview),
+                cancellationToken: TestContext.Current.CancellationToken)],
+            References(), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var result = CSharpGeneratorDriver.Create(new HandlerRegistrationGenerator(), new StreamHandlerRegistrationGenerator())
+            .RunGenerators(compilation, TestContext.Current.CancellationToken).GetRunResult();
 
-        result.Diagnostics.Should().Contain(diagnostic =>
+        result.Diagnostics.Should().ContainSingle(diagnostic =>
                 diagnostic.Id == "ELPIPE001" && diagnostic.Severity == DiagnosticSeverity.Error)
-            .And.Contain(diagnostic => diagnostic.Id == "ELPIPE002" && diagnostic.Severity == DiagnosticSeverity.Error);
+            .And.ContainSingle(diagnostic => diagnostic.Id == "ELPIPE002" && diagnostic.Severity == DiagnosticSeverity.Error);
+        Get(result, "Sample_Handlers_Handler.stream.g.cs").Should().NotContain("PrivateDecorator").And.NotContain("WrongDecorator");
         result.Diagnostics.Where(diagnostic => diagnostic.Id is "ELPIPE001" or "ELPIPE002")
             .Should().OnlyContain(diagnostic =>
                 diagnostic.GetMessage().Contains("StreamHandlerMetadata", StringComparison.Ordinal));
@@ -241,8 +271,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                               using Elarion.Abstractions.Authorization;
                               using Elarion.Abstractions.Features;
                               using Elarion.Abstractions.Modules;
-                              [assembly: GenerateModuleHandlers]
-                              [assembly: ElarionAuthorizationDefaults]
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   [RequirePermission("reports", "read")] public abstract class SecuredBase { }
@@ -263,11 +291,35 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
     }
 
     [Fact]
+    public void AStreamThatDeclaresNoRequirement_RequiresItsOperationsPermission() {
+        // ADR-0141, aligned with the unary path: the permission named like the operation, "{module}.{operation}".
+        const string source = """
+                              using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;
+                              using Elarion.Abstractions; using Elarion.Abstractions.Authorization; using Elarion.Abstractions.Modules;
+                              namespace Sample.App {
+                                  [AppModule("Reports")] public static class ReportsModule { }
+                                  public sealed record Request;
+                                  public sealed class ExportRowsHandler : IStreamHandler<Request, string> {
+                                      public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
+                                  [RequireAuthenticated]
+                                  public sealed class ExportOwnRowsHandler : IStreamHandler<Request, string> {
+                                      public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
+                              }
+                              """;
+
+        var result = Run(source);
+
+        Get(result, "Sample_App_ExportRowsHandler.stream.g.cs")
+            .Should().Contain("IAuthorizer>(), \"reports.exportRows\", new");
+        Get(result, "Sample_App_ExportOwnRowsHandler.stream.g.cs")
+            .Should().Contain("IAuthorizer>(), null, new");
+    }
+
+    [Fact]
     public void MixedFeatureGate_ReportsBlankNameButRetainsEffectiveGate_WhileAllBlankRemainsInert() {
         const string source = """
                               using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;
                               using Elarion.Abstractions; using Elarion.Abstractions.Features; using Elarion.Abstractions.Modules;
-                              [assembly: GenerateModuleHandlers]
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   public sealed record Request;
@@ -402,7 +454,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
         return tpa.Concat([
             SharedMetadataReferences.FromFile(typeof(IStreamHandler<,>).Assembly.Location),
             SharedMetadataReferences.FromFile(typeof(StreamHandlerInvoker).Assembly.Location),
-            SharedMetadataReferences.FromFile(typeof(Elarion.Validation.ElarionValidationServiceCollectionExtensions)
+            SharedMetadataReferences.FromFile(typeof(Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions)
                 .Assembly.Location)
         ]).ToArray();
     }
@@ -418,21 +470,21 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                  using Elarion.Abstractions.Modules;
                  using Elarion.Abstractions.Pipeline;
 
-                 [assembly: GenerateModuleHandlers]
-                 [assembly: AssemblyPipeline]
-
-                 [DecoratorList(typeof(Sample.Handlers.AssemblyStreamDecorator<,>))]
-                 [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                 public sealed class AssemblyPipelineAttribute : Attribute;
-
-                 [DecoratorList(typeof(Sample.Handlers.OuterStreamDecorator<,>), typeof(Sample.Handlers.UnaryDecorator<,>), typeof(Sample.Handlers.InnerStreamDecorator<,>))]
-                 [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                 public sealed class HandlerPipelineAttribute : Attribute;
 
                  namespace Sample {
                      [AppModule("Sales")]
-                     [AssemblyPipeline]
                      public static class SalesModule { }
+                 }
+
+                 namespace Sample.Other {
+                     [AppModule("Other")]
+                     public static class OtherModule { }
+
+                     [HandlerDecorator(PipelineSlot.Outer)]
+                     public sealed class OtherModuleStreamDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner)
+                         : IStreamHandler<TRequest, TItem> {
+                         public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct);
+                     }
                  }
 
                  namespace Sample.Handlers {
@@ -449,19 +501,23 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                          private static async IAsyncEnumerable<string> Values() { yield return "x"; await Task.Yield(); }
                      }
 
+                     [HandlerDecorator(PipelineSlot.Outer)]
                      public sealed class OuterStreamDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner, IExtra extra)
                          : IStreamHandler<TRequest, TItem> {
                          public static bool AppliesTo(StreamHandlerMetadata metadata) => metadata.ItemType == typeof(string);
                          public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct);
                      }
+                     [HandlerDecorator(PipelineSlot.Inner)]
                      public sealed class InnerStreamDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner)
                          : IStreamHandler<TRequest, TItem> {
                          public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct);
                      }
-                     public sealed class AssemblyStreamDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner)
+                     [HandlerDecorator(PipelineSlot.Admitted)]
+                     public sealed class AdmittedStreamDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner)
                          : IStreamHandler<TRequest, TItem> {
                          public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct);
                      }
+                     [HandlerDecorator(PipelineSlot.Outer)]
                      public sealed class UnaryDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner) : IHandler<TRequest, TResponse> {
                          public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct);
                      }
@@ -478,22 +534,10 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                             using Elarion.Abstractions.Modules;
                                             using Elarion.Abstractions.Pipeline;
 
-                                            [assembly: GenerateModuleHandlers]
-                                            [assembly: Sample.ConstraintPipeline]
 
                                             namespace Sample {
                                                 [AppModule("Constraints")]
                                                 public static class ConstraintsModule { }
-
-                                                [DecoratorList(
-                                                    typeof(Sample.Handlers.EquatableSelfDecorator<,>),
-                                                    typeof(Sample.Handlers.NewDecorator<,>),
-                                                    typeof(Sample.Handlers.UnmanagedDecorator<,>),
-                                                    typeof(Sample.Handlers.ReferenceDecorator<,>),
-                                                    typeof(Sample.Handlers.ValueDecorator<,>),
-                                                    typeof(Sample.Handlers.CrossParameterDecorator<,>))]
-                                                [AttributeUsage(AttributeTargets.Assembly)]
-                                                public sealed class ConstraintPipelineAttribute : Attribute { }
                                             }
 
                                             namespace Sample.Handlers {
@@ -519,12 +563,12 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                                 public sealed class ValueHandler : IStreamHandler<int, string> { public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(int request, CancellationToken ct) => ValueTask.FromResult(Result<IAsyncEnumerable<string>>.Success(StreamValues.Values())); }
                                                 public sealed class CrossParameterHandler : IStreamHandler<CrossRequest, string> { public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(CrossRequest request, CancellationToken ct) => ValueTask.FromResult(Result<IAsyncEnumerable<string>>.Success(StreamValues.Values())); }
 
-                                                public sealed class EquatableSelfDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : IEquatable<TRequest> { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
-                                                public sealed class NewDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : new() { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
-                                                public sealed class UnmanagedDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : unmanaged { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
-                                                public sealed class ReferenceDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : class { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
-                                                public sealed class ValueDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : struct { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
-                                                public sealed class CrossParameterDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : IEquatable<TItem> { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
+                                                [HandlerDecorator(PipelineSlot.Inner)] public sealed class EquatableSelfDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : IEquatable<TRequest> { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
+                                                [HandlerDecorator(PipelineSlot.Inner)] public sealed class NewDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : new() { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
+                                                [HandlerDecorator(PipelineSlot.Inner)] public sealed class UnmanagedDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : unmanaged { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
+                                                [HandlerDecorator(PipelineSlot.Inner)] public sealed class ReferenceDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : class { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
+                                                [HandlerDecorator(PipelineSlot.Inner)] public sealed class ValueDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : struct { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
+                                                [HandlerDecorator(PipelineSlot.Inner)] public sealed class CrossParameterDecorator<TRequest, TItem>(IStreamHandler<TRequest, TItem> inner) : IStreamHandler<TRequest, TItem> where TRequest : IEquatable<TItem> { public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
 
                                                 public static class StreamValues { public static async IAsyncEnumerable<string> Values() { yield return "x"; await Task.Yield(); } }
                                             }
@@ -538,8 +582,6 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                            using Elarion.Abstractions.Authorization;
                                            using Elarion.Abstractions.Modules;
 
-                                           [assembly: GenerateModuleHandlers]
-                                           [assembly: ElarionAuthorizationDefaults(RequireAuthenticated = false)]
 
                                            namespace Sample.App {
                                                [AppModule("App")]
@@ -547,6 +589,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
 
                                                public sealed record UnaryRequest(int Id);
                                                public sealed record StreamRequest(int Id);
+                                               [AllowAnonymous]
                                                public sealed class DualHandler : IHandler<UnaryRequest, Result<string>>, IStreamHandler<StreamRequest, string> {
                                                    public static int Instances;
                                                    public DualHandler() => Instances++;
@@ -566,12 +609,8 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                                       using Elarion.Abstractions.Authorization;
                                                       using Elarion.Abstractions.Modules;
                                                       using Elarion.Abstractions.Pipeline;
-                                                      [assembly: GenerateModuleHandlers]
-                                                      [assembly: Sample.Pipeline]
                                                       namespace Sample {
                                                           [AppModule("App")] public static class AppModule { }
-                                                          [DecoratorList(typeof(Handlers.ConditionalStreamDecorator<,>))]
-                                                          [AttributeUsage(AttributeTargets.Assembly)] public sealed class PipelineAttribute : Attribute { }
                                                       }
                                                       namespace Sample.Handlers {
                                                           public sealed class Resource;
@@ -585,7 +624,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                                           public sealed class InvalidResourceHandler : IStreamHandler<OwnerBase, string> { public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(OwnerBase request, CancellationToken ct) => ValueTask.FromResult(Result<IAsyncEnumerable<string>>.Success(Values())); private static async IAsyncEnumerable<string> Values() { yield return "x"; await Task.Yield(); } }
                                                           [RequireResource(typeof(Resource), Id = "Owner.Id")]
                                                           public sealed class PrivateGetterResourceHandler : IStreamHandler<PrivateOwnerRequest, string> { public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(PrivateOwnerRequest request, CancellationToken ct) => ValueTask.FromResult(Result<IAsyncEnumerable<string>>.Success(Values())); private static async IAsyncEnumerable<string> Values() { yield return "x"; await Task.Yield(); } }
-                                                          public sealed class ConditionalStreamDecorator<TRequest, TItem>(IStreamHandler<TRequest,TItem> inner) : IStreamHandler<TRequest,TItem> { public static bool AppliesTo(StreamHandlerMetadata metadata) => true; public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
+                                                          [HandlerDecorator(PipelineSlot.Outer)] public sealed class ConditionalStreamDecorator<TRequest, TItem>(IStreamHandler<TRequest,TItem> inner) : IStreamHandler<TRequest,TItem> { public static bool AppliesTo(StreamHandlerMetadata metadata) => true; public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct); }
                                                       }
                                                       """;
 
@@ -597,14 +636,12 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                                                   using Elarion.Abstractions;
                                                   using Elarion.Abstractions.Modules;
                                                   using Elarion.Abstractions.Pipeline;
-                                                  [assembly: GenerateModuleHandlers]
-                                                  [assembly: Sample.Pipeline]
-                                                  namespace Sample { [AppModule("App")] public static class AppModule { } [DecoratorList(typeof(Handlers.PrivateDecorator<,>), typeof(Handlers.WrongDecorator<,>))] [AttributeUsage(AttributeTargets.Assembly)] public sealed class PipelineAttribute : Attribute { } }
+                                                  namespace Sample { [AppModule("App")] public static class AppModule { } }
                                                   namespace Sample.Handlers {
                                                       public sealed class Request;
                                                       public sealed class Handler : IStreamHandler<Request,string> { public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request request, CancellationToken ct) => ValueTask.FromResult(Result<IAsyncEnumerable<string>>.Success(Values())); private static async IAsyncEnumerable<string> Values() { yield return "x"; await Task.Yield(); } }
-                                                      public sealed class PrivateDecorator<TRequest,TItem>(IStreamHandler<TRequest,TItem> inner) : IStreamHandler<TRequest,TItem> { private static bool AppliesTo(StreamHandlerMetadata metadata) => true; public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request,ct); }
-                                                      public sealed class WrongDecorator<TRequest,TItem>(IStreamHandler<TRequest,TItem> inner) : IStreamHandler<TRequest,TItem> { public static bool AppliesTo(HandlerMetadata metadata) => true; public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request,ct); }
+                                                      [HandlerDecorator(PipelineSlot.Outer)] public sealed class PrivateDecorator<TRequest,TItem>(IStreamHandler<TRequest,TItem> inner) : IStreamHandler<TRequest,TItem> { private static bool AppliesTo(StreamHandlerMetadata metadata) => true; public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request,ct); }
+                                                      [HandlerDecorator(PipelineSlot.Outer)] public sealed class WrongDecorator<TRequest,TItem>(IStreamHandler<TRequest,TItem> inner) : IStreamHandler<TRequest,TItem> { public static bool AppliesTo(HandlerMetadata metadata) => true; public ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request,ct); }
                                                   }
                                                   """;
 }

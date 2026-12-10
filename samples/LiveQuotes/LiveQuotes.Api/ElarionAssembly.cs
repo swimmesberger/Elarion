@@ -1,7 +1,6 @@
-using Elarion.Abstractions;
-using Elarion.AspNetCore;
+using Elarion.Abstractions.Modules;
 
-// Opt the assembly into Elarion generation (handlers, actors, client-event topics) and emit the host's
-// module bootstrapper (AddElarion, MapElarionEndpoints, …), each module gated by Modules:{Name}:Enabled.
-[assembly: UseElarion]
-[assembly: GenerateModuleBootstrapper]
+// Generation is on, and the host gets its bootstrapper, because it is an application that references Elarion
+// (ADR-0152). Market is the one module a node may run without: Modules:Market:Enabled=false switches it off on web
+// nodes.
+[assembly: SwitchableModules("Market")]

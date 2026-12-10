@@ -18,7 +18,6 @@ public sealed class AppModuleDiscoveryGeneratorCacheTests {
         using Elarion.AspNetCore;
         using Microsoft.AspNetCore.Routing;
 
-        [assembly: GenerateModuleBootstrapper]
 
         namespace Sample.App {
             [AppModule("App")]
@@ -65,6 +64,7 @@ public sealed class AppModuleDiscoveryGeneratorCacheTests {
             "BootstrapperRpcErrorScopes",
             "BootstrapperResourceFilters",
             "BootstrapperSiblings",
+            "BootstrapperModuleReads",
             "Bootstrapper");
     }
 

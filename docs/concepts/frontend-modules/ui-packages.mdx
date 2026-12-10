@@ -1,0 +1,285 @@
+---
+title: UI packages
+description: The headless state of lists, commands and forms bound to the generated client, the shell contract modules run in, and styled React components on Radix and Tailwind CSS v4 with shadcn/ui's token names.
+---
+
+Every list page pages and sorts on the server, offers presets, gates its row actions and reloads after a change;
+every form validates against the request schema, puts a server error on its field and marks what is required.
+Elarion's schema already describes all of it, so two npm packages bind it once
+([ADR-0112](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0112-elarion-ships-ui-components.md),
+[ADR-0148](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0148-ui-state-lives-in-the-headless-package.md)):
+
+| Package | What it holds |
+| --- | --- |
+| `@swimmesberger/elarion-ui-headless` | The state of lists, commands and forms, without markup. `/react`: the hooks on TanStack Query and the **shell contract**. `/tanstack-router`: the shell's navigation over a TanStack router. |
+| `@swimmesberger/elarion-ui` | Primitives with shadcn/ui's APIs on Radix, the **bound components** (data table, command form, confirmation, decision and preview dialogs, error states), and `theme.css`. |
+
+Elarion owns the behaviour and the structure; the application owns the look. The application sets the token
+values, lays out its shell, and keeps its brand and its own components for its own pages.
+
+```bash
+npm install @swimmesberger/elarion-ui @swimmesberger/elarion-ui-headless @swimmesberger/elarion-contributions \
+  @tanstack/react-query lucide-react
+```
+
+React 19, TanStack Query 5, lucide-react and the Elarion packages are peer dependencies: the application has one
+copy of each. `@tanstack/react-router` is needed only for `/tanstack-router`. The packages export their entries and
+nothing else; a deep import into `dist` does not resolve.
+
+## Theme
+
+Import the tokens once, after Tailwind. `theme.css` defines shadcn/ui's semantic variables (`--background`,
+`--primary`, `--muted`, `--destructive`, `--border`, `--ring`, `--radius`, `--chart-*`, `--sidebar-*`, each with
+its `-foreground` pair) with neutral light and dark values, maps them to Tailwind utilities, and points Tailwind at
+the package's components so their classes are generated.
+
+```css title="src/index.css"
+@import "tailwindcss";
+@import "@swimmesberger/elarion-ui/theme.css";
+
+/* The application's look: its own values, outside a layer, so they win over the package's. */
+:root {
+  --primary: oklch(0.55 0.18 250);
+  --radius: 0.375rem;
+  --spacing: 0.225rem; /* a denser application: every spacing utility derives from it */
+}
+.dark {
+  --primary: oklch(0.7 0.15 250);
+}
+```
+
+An application already themed for shadcn/ui keeps its stylesheet: the names are the same. Dark mode is the
+`.dark` class on an ancestor, as in shadcn/ui.
+
+## Bind the generated client
+
+The packages never import generated code. The application hands over its generated client once; a packaged module
+binds its own client the same way.
+
+```ts title="src/lib/rpc.ts"
+import { createRpcClient, queriesInvalidatedBy, rpcMethodInfo } from "@/generated/rpc-client"
+import { rpcLimits, rpcParamsSchemas } from "@/generated/rpc-schemas"
+import type { RpcMethods } from "@/generated/rpc-types"
+import { defineElarionClient } from "@swimmesberger/elarion-ui-headless"
+
+export const api = defineElarionClient<RpcMethods>({
+  call: createRpcClient().call,         // the url defaults to the prefix the schema was exported with
+  methodInfo: rpcMethodInfo,            // what each method requires: action gating
+  paramsSchemas: rpcParamsSchemas,      // request schemas: client validation, required marks
+  invalidatedBy: queriesInvalidatedBy,  // which lists a successful command makes stale
+  limits: rpcLimits,                    // a list's page size bounds
+  // and, when the schema has them: sortKeys: rpcSortKeys, maxSortLevels: rpcMaxSortLevels,
+  // presets: rpcPresets, decisionQuestion
+})
+```
+
+Every member but `call` is optional, because the generator emits a block only when the schema has an entry for it.
+
+## The shell contract
+
+A module's pages need the same few things from every application: a way to navigate, the caller's capabilities,
+notifications, a confirmation, labels and formatting, the transport and an error boundary. The application's shell
+implements them once; modules and the bound components ask for them with `useShell()`.
+
+```tsx title="src/platform/ShellRoot.tsx"
+import { useMemo } from "react"
+import { toast } from "sonner"
+import { createLabels } from "@swimmesberger/elarion-ui-headless"
+import { createShell, ShellProvider } from "@swimmesberger/elarion-ui-headless/react"
+import { createRouterNavigation } from "@swimmesberger/elarion-ui-headless/tanstack-router"
+import { useConfirmDialog } from "@swimmesberger/elarion-ui"
+
+export function ShellRoot({ router, caps, children }) {
+  const { confirm, dialog } = useConfirmDialog()
+  const shell = useMemo(() => createShell({
+    navigation: createRouterNavigation(router),
+    capabilities: caps,                                   // the session snapshot
+    notify: ({ kind, title, description }) => toast[kind](title, { description }),
+    confirm,
+    labels: createLabels({ locale: "de-AT", timeZone: "Europe/Vienna", messages }),
+    transport: { rpcUrl: "/rpc" },
+  }), [router, caps, confirm])
+  return <ShellProvider value={shell}>{children}{dialog}</ShellProvider>
+}
+```
+
+`createShell` needs the capabilities and the transport. The rest has defaults for a first page: plain anchors and
+`location` for navigation, the console for notifications, `window.confirm`, English labels, and an error boundary
+that shows the error state.
+
+| Service | What it is |
+| --- | --- |
+| `navigation` | `Link` (a component with `to` and `replace`) and `navigate(to)`. Targets are plain paths. |
+| `capabilities` | The [capability reader](/docs/concepts/client-capabilities); `canCall` decides an action from it. |
+| `notify` | A notification: `success`, `error`, `info` or `warning`, a title and a description. |
+| `confirm` | A question; resolves `true` when the person confirms. |
+| `labels` | `t(key, params)`, the locale, the time zone, `formatNumber`, `formatDate`, `formatDateTime`, `formatMoney`. |
+| `transport` | The RPC URL, the events URL, headers and `fetch`, for a module's own generated client. |
+| `events` | Optional client events; a list queries again on the topics it names. |
+| `ErrorBoundary` | The boundary a module wraps its page in. |
+
+### The shell's extension points
+
+The shell's own places are extension points with payloads Elarion owns, so a packaged module can contribute to
+every application's shell. The application's shell renders them as it likes.
+
+| Point | Payload |
+| --- | --- |
+| `shellNavigation` | `label` (a label key), `icon`, `to`, `section`, `phoneTab` (rank among a phone's tabs) |
+| `shellNavigationSections` | `label` |
+| `shellSettingsSections` | `label`, `description`, `icon`, `component` |
+| `shellDashboardWidgets` | `label`, `size` (`small`, `medium`, `large`), `component` |
+| `shellSearchProviders` | `label`, `search(text, signal)` returning hits with `id`, `title`, `description`, `to`, `icon` |
+| `shellQuickActions` | `label`, `icon`, `to` or `run`, `shortcut` |
+
+```ts title="modules/invoicing/module.tsx"
+import { shellNavigation } from "@swimmesberger/elarion-ui-headless/react"
+
+contribute(shellNavigation, [{
+  id: "invoices", label: "invoicing.nav.invoices", icon: ReceiptText, to: "/invoices", order: 20, phoneTab: 2,
+  when: { permission: Permissions.invoices.list },
+}])
+```
+
+`phoneTabs(items, max)` picks a phone's tabs from the visible items by rank. An icon is any component that takes
+`className` and `aria-hidden`. Points that a module declares for its own places keep payloads their owner defines
+(see [Frontend modules](/docs/concepts/frontend-modules)).
+
+## Lists
+
+`useList(client, method, options)` holds a list over one method and queries it with TanStack Query under the key
+`[method, params]`, the key of the generated `invalidationKeys`. `<DataTable>` renders it.
+
+```tsx
+const columns = defineColumns<Invoice>((c) => [
+  c.text("number", { label: "Number", className: "font-mono" }),
+  c.money("totalCents", { label: "Total", currency: (row) => row.currency, minorUnits: true }),
+  c.date("dueDate", { label: "Due", sortKey: "due" }),
+  c.custom("status", { label: "Status", cell: (row) => <Badge>{row.status}</Badge> }),
+])
+
+function InvoicesTable() {
+  const list = useList(api, "invoices.list", { requeryOn: ["invoices.changed"] })
+  return (
+    <DataTable
+      list={list}
+      columns={columns}
+      rowLink={(row) => `/invoices/${row.id}`}
+      rowActions={[{ id: "void", label: "Void", method: "invoices.void", destructive: true,
+                     confirm: { title: "Void the invoice?", destructive: true }, onSelect: voidInvoice }]}
+      selectable
+      label="Invoices"
+    />
+  )
+}
+```
+
+- **Paging.** `paging: "offset"` (the default) sends `page` and `size` and reads the `OffsetPage` envelope;
+  `"keyset"` sends `after`/`before` and reads the cursors of `Page`; `"none"` takes the whole result as one page,
+  with `rows: (result) => result.invoices` when the rows are not in `items`. A page size stays within the
+  method's `size` limits.
+- **Sorting.** A column is sortable when its sort key (its id by default) is one of the method's sort keys. A
+  header click goes from the key's declared direction to the other and back to the method's default; shift adds
+  a level, up to the method's maximum. The header carries `aria-sort`.
+- **Presets.** The method's presets show as chips; a chip's text is the label `<method>.preset.<name>`, else the
+  name.
+- **Row actions.** An action with a `method` is hidden when the caller may not call it. `confirm` asks through the
+  shell first; `to` navigates through it. `actionsAs="buttons"` shows them inline, the default is a menu.
+- **States.** Skeleton rows while the first page loads, the empty state, the error state with a retry where one
+  can help. A changed page, sort or filter clears the selection.
+
+`<PresetChips>` and `<Pager>` render parts of the same handle on their own, and the handle's state (`list.page`,
+`list.selection`, `list.toggleSort`, `list.setFilter`) is there for controls of the page's own.
+
+## Commands and forms
+
+`useCommand(client, method, options)` holds one call: pending, a decision the server asks, a preview, the error.
+After a success it makes the lists stale that `queriesInvalidatedBy` names and notifies through the shell; a
+failure other than a validation error is notified too. `useCommandForm(command, { initialValues })` holds the form,
+and `<CommandForm>` renders it.
+
+```tsx
+function CreateClient({ onCreated }) {
+  const command = useCommand(api, "clients.create", { successMessage: "Client created", onSuccess: onCreated })
+  const form = useCommandForm(command, { initialValues: { name: "", email: "" } })
+  if (!command.allowed.allowed) return null
+  return (
+    <CommandForm form={form} submitLabel="Create">
+      <TextField name="name" label="Name" />
+      <TextField name="email" label="Email" type="email" />
+    </CommandForm>
+  )
+}
+```
+
+- A field is marked required when its member is not nullable in the request schema.
+- The form validates against the request schema before it sends; a field shows its error once it was left or the
+  form was submitted, and nothing is sent while one is invalid.
+- A server validation error puts each message on the field its member path names; messages for the whole request
+  appear above the buttons. Typing in a field clears its server message.
+- `TextField`, `TextareaField`, `NumberField` and `SelectField` cover the common controls; `FormField` renders any
+  other control with the field's label, message and ARIA wiring.
+
+### Decisions and previews
+
+```tsx
+const command = useCommand(api, "invoices.import", { preview: true })
+
+<Button onClick={() => command.submit({ file })}>Import</Button>
+<DecisionDialog command={command} />
+<PreviewDialog command={command} title="Import">
+  {(outcome) => <p>{outcome.lines} lines will be imported.</p>}
+</PreviewDialog>
+```
+
+When the server answers that a decision is required, `<DecisionDialog>` asks it with the declared options and sends
+the call again with the answer; a per-item decision asks for each item. With `preview: true`, `submit` previews and
+`<PreviewDialog>` shows the outcome; Apply commits with the preview's fingerprint. When the outcome changed in the
+meantime, the dialog shows the new outcome and says so.
+
+`useConfirmDialog()` returns a `confirm` for the shell and the dialog that asks it.
+
+## Errors
+
+`<ErrorState error={…} onRetry={…}>` shows an error by its kind (the error's `kind`, else its HTTP status): validation, not
+found, conflict, forbidden, signed out, business rule, decision required, internal (with its support reference),
+unavailable, timeout, no connection. A business rule's own message is shown as it is; retry is offered only where
+trying again can help. `classifyError(error)` gives the same view to a page that renders errors itself.
+
+## Labels
+
+Every text a component shows is a label under `elarion.` (`elarion.action.submit`, `elarion.pager.page-of`,
+`elarion.error.forbidden.title`, …) with English defaults. `createLabels({ locale, timeZone, messages })` adds the
+application's locale and texts, and overrides any default. A label key with no text shows as it is, so a column
+or field label may be the text itself. Money and dates are formatted with the shell's locale and time zone; a
+calendar date (`2026-12-31`) is never shifted by the time zone.
+
+## Vite
+
+The hooks must share the application's one React, one QueryClient context and one contributions package. With
+published packages this holds. When the packages are linked into the repository (a `file:` dependency), dedupe
+them, as for [the contributions package](/docs/concepts/frontend-modules/react):
+
+```ts title="vite.config.ts"
+resolve: {
+  dedupe: ["react", "react-dom", "@tanstack/react-query", "@tanstack/react-router",
+           "@swimmesberger/elarion-contributions", "@swimmesberger/elarion-ui-headless", "lucide-react"],
+},
+optimizeDeps: {
+  include: ["@swimmesberger/elarion-ui", "@swimmesberger/elarion-ui-headless",
+            "@swimmesberger/elarion-ui-headless/react", "@swimmesberger/elarion-ui-headless/tanstack-router"],
+},
+```
+
+## What enters the styled package
+
+A component enters `@swimmesberger/elarion-ui` when a bound component uses it or when it binds a framework
+contract. A date range picker without a contract behind it, a rich-text editor or a chart stays with the
+application. An application that needs a look the tokens and `className` cannot reach renders the headless state
+with components of its own.
+
+## Reference usage
+
+The [Billing sample's web app](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing/Billing.Web) runs
+on both packages: its shell implements the contract in `platform/ShellRoot.tsx`, its tables are `DataTable`s over
+unpaged lists, its dialogs are `CommandForm`s, and a cross-module row action opens a form of another module.

@@ -1,8 +1,9 @@
 using AwesomeAssertions;
 using Elarion.Settings;
-using Elarion.Settings.EntityFrameworkCore;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Settings.PostgreSql;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Settings.Sql;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using Npgsql;
@@ -13,7 +14,9 @@ namespace Elarion.Tests.Settings;
 /// <summary>
 /// Cross-instance change-notification tests for the PostgreSQL <c>LISTEN/NOTIFY</c> settings change source:
 /// two independent source+listener pairs over one database — the multi-node topology — where a write observed
-/// by one node must fire the other node's watch tokens. Skips when Docker is unavailable.
+/// by one node must fire the other node's watch tokens. The store writes through the SQL session of an EF Core host and
+/// of an EF-free host, so <c>pg_notify</c> rides the unit of work's transaction in both. Skips when Docker is
+/// unavailable.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSettingsStoreFixture fixture)
@@ -29,16 +32,18 @@ public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSet
         return $"app:{Guid.NewGuid():N}";
     }
 
-    [Fact]
-    public async Task WriteOnOneNode_FiresWatcherOnOtherNode() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var nodeA = await ChangeNode.StartAsync(fixture.ConnectionString, Ct);
-        await using var nodeB = await ChangeNode.StartAsync(fixture.ConnectionString, Ct);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task WriteOnOneNode_FiresWatcherOnOtherNode(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var nodeA = await ChangeNode.StartAsync(host.ConnectionString, Ct);
+        await using var nodeB = await ChangeNode.StartAsync(host.ConnectionString, Ct);
         var key = UniqueKey();
-        var fired = WaitForFire(nodeB.Source.Watch(SettingsScope.Global));
+        var fired = WaitForFire(nodeB.Source.Watch(SettingsScope.Global, key));
 
-        await using var context = fixture.CreateContext();
-        var store = CreateStore(context, nodeA.Options);
+        await using var scope = host.CreateScope();
+        var store = CreateStore(scope, nodeA.Options);
         await store.SetAsync(SettingsScope.Global, key, "v1", null, cancellationToken: Ct);
 
         await fired.WaitAsync(FireTimeout, Ct);
@@ -46,9 +51,9 @@ public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSet
 
     [Fact]
     public async Task PublishOnOneNode_FiresMatchingPrefixWatchersEverywhere() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var nodeA = await ChangeNode.StartAsync(fixture.ConnectionString, Ct);
-        await using var nodeB = await ChangeNode.StartAsync(fixture.ConnectionString, Ct);
+        var connectionString = await ConnectionStringAsync();
+        await using var nodeA = await ChangeNode.StartAsync(connectionString, Ct);
+        await using var nodeB = await ChangeNode.StartAsync(connectionString, Ct);
 
         var matching = WaitForFire(nodeB.Source.Watch(SettingsScope.Global, "app:theme"));
         var otherPrefix = WaitForFire(nodeB.Source.Watch(SettingsScope.Global, "jobs"));
@@ -66,16 +71,18 @@ public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSet
         otherScope.IsCompleted.Should().BeFalse();
     }
 
-    [Fact]
-    public async Task TransactionalWrite_NotifiesOnlyOnCommit() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var node = await ChangeNode.StartAsync(fixture.ConnectionString, Ct);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task TransactionalWrite_NotifiesOnlyOnCommit(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var node = await ChangeNode.StartAsync(host.ConnectionString, Ct);
         var key = UniqueKey();
-        var fired = WaitForFire(node.Source.Watch(SettingsScope.Global));
+        var fired = WaitForFire(node.Source.Watch(SettingsScope.Global, key));
 
-        await using var context = fixture.CreateContext();
-        var store = CreateStore(context, node.Options);
-        await using (var transaction = await context.Database.BeginTransactionAsync(Ct)) {
+        await using var scope = host.CreateScope();
+        var store = CreateStore(scope, node.Options);
+        await using (var transaction = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
             await store.SetAsync(SettingsScope.Global, key, "v1", null, cancellationToken: Ct);
 
             // NOTIFY rides the caller's transaction: nothing is delivered before commit.
@@ -88,16 +95,18 @@ public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSet
         await fired.WaitAsync(FireTimeout, Ct);
     }
 
-    [Fact]
-    public async Task RolledBackWrite_NeverNotifies() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var node = await ChangeNode.StartAsync(fixture.ConnectionString, Ct);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task RolledBackWrite_NeverNotifies(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var node = await ChangeNode.StartAsync(host.ConnectionString, Ct);
         var key = UniqueKey();
-        var fired = WaitForFire(node.Source.Watch(SettingsScope.Global));
+        var fired = WaitForFire(node.Source.Watch(SettingsScope.Global, key));
 
-        await using (var context = fixture.CreateContext()) {
-            var store = CreateStore(context, node.Options);
-            await using var transaction = await context.Database.BeginTransactionAsync(Ct);
+        await using (var scope = host.CreateScope()) {
+            var store = CreateStore(scope, node.Options);
+            await using var transaction = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
             await store.SetAsync(SettingsScope.Global, key, "v1", null, cancellationToken: Ct);
             await transaction.RollbackAsync(Ct);
         }
@@ -106,15 +115,42 @@ public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSet
         fired.IsCompleted.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task WriteRolledBackToASavepoint_NeverNotifies(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var node = await ChangeNode.StartAsync(host.ConnectionString, Ct);
+        var keptKey = UniqueKey();
+        var undoneKey = UniqueKey();
+        var kept = WaitForFire(node.Source.Watch(SettingsScope.Global, keptKey));
+        var undone = WaitForFire(node.Source.Watch(SettingsScope.Global, undoneKey));
+
+        await using (var scope = host.CreateScope()) {
+            var store = CreateStore(scope, node.Options);
+            await using var transaction = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+            await store.SetAsync(SettingsScope.Global, keptKey, "v1", null, cancellationToken: Ct);
+            await transaction.CreateSavepointAsync("sp1", Ct);
+            await store.SetAsync(SettingsScope.Global, undoneKey, "v1", null, cancellationToken: Ct);
+            await transaction.RollbackToSavepointAsync("sp1", Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        // The NOTIFY issued after the savepoint was rolled back with it; the one before commits with the transaction.
+        await kept.WaitAsync(FireTimeout, Ct);
+        await Task.Delay(QuietWindow, Ct);
+        undone.IsCompleted.Should().BeFalse();
+    }
+
     [Fact]
     public async Task FirstListenEstablishment_FiresPreexistingWatchers() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var connectionString = await ConnectionStringAsync();
         // Watch BEFORE the listener starts: notifications sent in that window are lost (the first connect
         // attempt can back off), so the first establishment itself must make watchers re-read — not only
         // reconnects.
         var options = new PostgreSqlSettingsChangeOptions();
         await using var source = new PostgreSqlSettingsChangeSource(
-            NpgsqlDataSource.Create(fixture.ConnectionString),
+            NpgsqlDataSource.Create(connectionString),
             true,
             options,
             NullLogger<PostgreSqlSettingsChangeSource>.Instance);
@@ -135,11 +171,11 @@ public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSet
 
     [Fact]
     public async Task TerminatedListenConnection_ReconnectsFiresAllWatchers_AndStaysLive() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        await using var node = await ChangeNode.StartAsync(fixture.ConnectionString, Ct);
+        var connectionString = await ConnectionStringAsync();
+        await using var node = await ChangeNode.StartAsync(connectionString, Ct);
         var fired = WaitForFire(node.Source.Watch(SettingsScope.Global));
 
-        await TerminateListenBackendsAsync(fixture.ConnectionString, Ct);
+        await TerminateListenBackendsAsync(connectionString, Ct);
 
         // The re-established LISTEN makes every watcher re-read (changes may have been missed) …
         await fired.WaitAsync(FireTimeout, Ct);
@@ -150,22 +186,40 @@ public sealed class PostgreSqlSettingsChangeSourceIntegrationTests(PostgreSqlSet
         await refired.WaitAsync(FireTimeout, Ct);
     }
 
-    /// <summary>Kills the LISTEN backend(s) server-side, simulating a dropped listen connection.</summary>
+    /// <summary>
+    /// Kills this test's settings LISTEN backend(s) server-side, simulating a dropped listen connection. Only the
+    /// backends of this database that listen on the settings channel: the container is shared with the other store
+    /// fixtures, and killing their connections fails their setup with 57P01.
+    /// </summary>
     private static async Task TerminateListenBackendsAsync(string connectionString, CancellationToken ct) {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity " +
-            "WHERE pid <> pg_backend_pid() AND query ILIKE 'LISTEN%'";
-        await command.ExecuteNonQueryAsync(ct);
+            "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM pg_stat_activity " +
+            "WHERE pid <> pg_backend_pid() AND datname = current_database() AND query ILIKE 'LISTEN %' " +
+            "AND query ILIKE '%' || @channel || '%'";
+        command.Parameters.AddWithValue("channel", new PostgreSqlSettingsChangeOptions().ChannelName);
+        var terminated = (long)(await command.ExecuteScalarAsync(ct))!;
+        terminated.Should().BePositive("the test must drop the listener it is about to watch reconnect");
     }
 
-    private static EfCoreSettingsStore<SettingsIntegrationDbContext> CreateStore(
-        SettingsIntegrationDbContext context,
-        PostgreSqlSettingsChangeOptions options) {
-        return new EfCoreSettingsStore<SettingsIntegrationDbContext>(context,
-            new PostgreSqlTransactionalSettingsChangeNotifier(options), TimeProvider.System);
+    /// <summary>The database of the EF-free host: these tests need the settings table, not a store host.</summary>
+    private async Task<string> ConnectionStringAsync() {
+        return (await fixture.GetHostAsync(StoreHost.Sql)).ConnectionString;
+    }
+
+    /// <summary>The store on <paramref name="scope"/>'s session, announcing through the node's channel.</summary>
+    private static ISettingsStore CreateStore(StoreScope scope, PostgreSqlSettingsChangeOptions options) {
+        // One database: the catalog session is the write's session, so the notification rides its transaction and the
+        // after-commit path is never taken.
+        var afterCommit = new SessionSettingsChangeNotifier(
+            new SettingsChangeDispatch(new Elarion.Settings.InProcess.InProcessSettingsChangeSource(),
+                NullLogger<SettingsChangeDispatch>.Instance),
+            scope.Get<Elarion.Sql.ISqlSessionEnlistment>());
+        return new SqlSettingsStore(scope.Session,
+            new PostgreSqlTransactionalSettingsChangeNotifier(options, afterCommit, scope.Get<Elarion.Sql.ISqlCatalogSession>()),
+            TimeProvider.System);
     }
 
     private static Task WaitForFire(IChangeToken token) {

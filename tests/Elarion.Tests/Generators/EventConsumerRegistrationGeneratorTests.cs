@@ -252,11 +252,11 @@ public sealed class EventConsumerRegistrationGeneratorTests {
         var generated = AllGenerated(result);
 
         generated.Should().Contain(
-            "service.OnTick((global::Sample.Events.Tick)@event, (global::Elarion.Abstractions.Messaging.IEventContext<global::Sample.Events.Tick>)context)");
+            "service.OnTick((global::Sample.Events.Tick)@event, global::Elarion.Abstractions.Messaging.EventContextExtensions.AsTyped<global::Sample.Events.Tick>(context))");
     }
 
     [Fact]
-    public void GenerateEventConsumers_UseElarion_EmitsDescriptor() {
+    public void GenerateEventConsumers_OnWhenReferenced_EmitsDescriptor() {
         var source = CreateSource(
             """
             namespace Sample.Events {
@@ -269,8 +269,7 @@ public sealed class EventConsumerRegistrationGeneratorTests {
                         System.Threading.Tasks.ValueTask.CompletedTask;
                 }
             }
-            """,
-            "[assembly: Elarion.Abstractions.UseElarion]");
+            """);
 
         var result = Generate(source);
         var generated = AllGenerated(result);
@@ -631,7 +630,6 @@ public sealed class EventConsumerRegistrationGeneratorTests {
 
     private static string CreateSource(
         string testSource,
-        string assemblyTrigger = "[assembly: Elarion.Abstractions.GenerateEventConsumers]",
         bool wrapInModule = true) {
         // Consumers register only per module, so wrap the `Sample.Events` test namespace in a module by default.
         // Skip when the test already declares a module; tests asserting no-module behavior pass false.
@@ -645,8 +643,6 @@ public sealed class EventConsumerRegistrationGeneratorTests {
             : "";
 
         return $"""
-                {assemblyTrigger}
-
                 {moduleDeclaration}
 
                 {testSource}

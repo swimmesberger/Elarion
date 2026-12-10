@@ -26,7 +26,11 @@ namespace Elarion.Benchmarks.Handlers;
 /// <item><c>Decorated</c> — a cached decorated chain: the per-call cost of the always-on observability decorator.</item>
 /// <item><c>ScopeAndBareHandler</c> — a fresh scope + resolve the bare concrete handler + call: the DI
 /// scope + scoped-instance cost a minimal API pays for <em>any</em> handler, decorators or not.</item>
-/// <item><c>ResolveScopedAndCall</c> — a fresh DI scope, resolve <c>IHandler&lt;,&gt;</c> (builds a fresh chain), call: the realistic per-request cost.</item>
+/// <item><c>ResolveScopedAndCall</c> — a fresh DI scope, resolve <c>IHandler&lt;,&gt;</c> (builds a fresh chain), call: the realistic per-request cost.
+/// The chain is built as the generator builds it for a handler outside the host's assembly, so it includes the ask for
+/// the host's pipeline contributor (ADR-0146), which finds none.</item>
+/// <item><c>ResolveScopedWithHostWideDecorator</c> — the same in a host whose contributor attaches one pass-through
+/// host-wide decorator in the <c>Outer</c> slot: the per-request cost of a host-wide decorator.</item>
 /// <item><c>ViaHandlerSender</c> — the same through the typed <see cref="IHandlerSender"/> mediator.</item>
 /// <item><c>SuspendingDirectCall</c> / <c>SuspendingDecorated</c> — a handler that really suspends (a plain
 /// <c>async</c> method awaiting <c>Task.Yield()</c>, standing in for the database call of a typical handler), bare and
@@ -53,6 +57,7 @@ public class HandlerPipelineBenchmarks {
     [Params(false, true)] public bool TracingListener { get; set; }
 
     private ServiceProvider _provider = null!;
+    private ServiceProvider _hostProvider = null!;
     private IServiceScope _scope = null!;
     private EchoHandler _direct = null!;
     private IHandler<EchoRequest, Result<int>> _decorated = null!;
@@ -77,26 +82,8 @@ public class HandlerPipelineBenchmarks {
             ActivitySource.AddActivityListener(_listener);
         }
 
-        var services = new ServiceCollection();
-
-        // Exactly the shape the handler registration generator emits for a bare [Handler]: the concrete
-        // handler scoped, and IHandler<TReq, TResp> a scoped factory that builds the decorator chain per
-        // resolution — one always-on observability decorator (merged tracing + context enrichment), outermost.
-        services.AddScoped<EchoHandler>();
-        services.AddScoped<IHandler<EchoRequest, Result<int>>>(static sp => {
-            IHandler<EchoRequest, Result<int>> handler = sp.GetRequiredService<EchoHandler>();
-            var metadata = new HandlerMetadata(typeof(EchoHandler), typeof(EchoRequest), typeof(Result<int>));
-            handler = new ObservabilityDecorator<EchoRequest, Result<int>>(
-                handler,
-                "bench.echo",
-                metadata,
-                sp.GetServices<IHandlerContextEnricher>(),
-                sp.GetService<ILoggerFactory>());
-            return handler;
-        });
-        services.AddElarionHandlerSender();
-
-        _provider = services.BuildServiceProvider();
+        _provider = BuildProvider(contributor: null);
+        _hostProvider = BuildProvider(PassThroughContributor.Instance);
         _direct = new EchoHandler();
         // A long-lived scope holds the cached decorated chain for the per-call-cost arm.
         _scope = _provider.CreateScope();
@@ -121,10 +108,42 @@ public class HandlerPipelineBenchmarks {
             _provider.GetService<ILoggerFactory>());
     }
 
+    // Exactly the shape the handler registration generator emits for a bare [Handler] outside the host's assembly: the
+    // concrete handler scoped, and IHandler<TReq, TResp> a scoped factory that builds the decorator chain per
+    // resolution — the host contributor's slots, then one always-on observability decorator (merged tracing + context
+    // enrichment), outermost.
+    private static ServiceProvider BuildProvider(IHandlerPipelineContributor? contributor) {
+        var services = new ServiceCollection();
+        services.AddScoped<EchoHandler>();
+        services.AddScoped<IHandler<EchoRequest, Result<int>>>(static sp => {
+            IHandler<EchoRequest, Result<int>> handler = sp.GetRequiredService<EchoHandler>();
+            var metadata = new HandlerMetadata(typeof(EchoHandler), typeof(EchoRequest), typeof(Result<int>));
+            var host = HandlerPipelineContributions.Resolve(sp, metadata, ref _hostContribution);
+            if (host is not null) handler = host.Decorate(PipelineSlot.Inner, handler, sp, null);
+            if (host is not null) handler = host.Decorate(PipelineSlot.Admitted, handler, sp, null);
+            if (host is not null) handler = host.Decorate(PipelineSlot.Outer, handler, sp, null);
+            handler = new ObservabilityDecorator<EchoRequest, Result<int>>(
+                handler,
+                "bench.echo",
+                metadata,
+                sp.GetServices<IHandlerContextEnricher>(),
+                sp.GetService<ILoggerFactory>());
+            return handler;
+        });
+        services.AddElarionHandlerSender();
+        if (contributor is not null)
+            services.AddSingleton(contributor);
+
+        return services.BuildServiceProvider();
+    }
+
+    private static HandlerPipelineContributionCache<EchoRequest, Result<int>>? _hostContribution;
+
     [GlobalCleanup]
     public void Cleanup() {
         _scope.Dispose();
         _provider.Dispose();
+        _hostProvider.Dispose();
         _listener?.Dispose();
     }
 
@@ -171,6 +190,14 @@ public class HandlerPipelineBenchmarks {
     }
 
     [Benchmark]
+    public async ValueTask<int> ResolveScopedWithHostWideDecorator() {
+        using var scope = _hostProvider.CreateScope();
+        var handler = scope.ServiceProvider.GetRequiredService<IHandler<EchoRequest, Result<int>>>();
+        var result = await handler.HandleAsync(_request, Ct);
+        return result.Value;
+    }
+
+    [Benchmark]
     public async ValueTask<int> ViaHandlerSender() {
         using var scope = _provider.CreateScope();
         var sender = scope.ServiceProvider.GetRequiredService<IHandlerSender>();
@@ -210,5 +237,30 @@ public class HandlerPipelineBenchmarks {
             await Task.Yield();
             return request.Value + 1;
         }
+    }
+
+    // What the bootstrapper generates for a host with one host-wide decorator in the Outer slot and no AppliesTo.
+    private sealed class PassThroughContributor : IHandlerPipelineContributor {
+        public static readonly PassThroughContributor Instance = new();
+
+        public IHandlerPipelineContribution<TRequest, TResponse> Contribute<TRequest, TResponse>(HandlerMetadata handler) =>
+            new Contribution<TRequest, TResponse>();
+
+        private sealed class Contribution<TRequest, TResponse> : IHandlerPipelineContribution<TRequest, TResponse> {
+            public IHandler<TRequest, TResponse> Decorate(
+                PipelineSlot slot, IHandler<TRequest, TResponse> handler, IServiceProvider services,
+                ICollection<PipelineStep>? steps) {
+                if (slot != PipelineSlot.Outer)
+                    return handler;
+
+                steps?.Add(new PipelineStep(typeof(PassThroughDecorator<,>), true));
+                return new PassThroughDecorator<TRequest, TResponse>(handler);
+            }
+        }
+    }
+
+    public sealed class PassThroughDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
+        : IHandler<TRequest, TResponse> {
+        public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct);
     }
 }

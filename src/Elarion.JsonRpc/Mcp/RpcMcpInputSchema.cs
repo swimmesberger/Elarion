@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization.Metadata;
+using Elarion.Schema;
 
 namespace Elarion.JsonRpc.Mcp;
 
@@ -24,13 +25,13 @@ public static class RpcMcpInputSchema {
     /// regardless of the configured <see cref="JsonSerializerOptions.PropertyNamingPolicy"/> — no JSON-name
     /// guessing at compile time. The returned element owns its memory independently of the transient schema node.
     /// </remarks>
-    [RequiresUnreferencedCode(JsonRpcSchemaExporter.SchemaReflectionMessage)]
-    [RequiresDynamicCode(JsonRpcSchemaExporter.SchemaReflectionMessage)]
+    [RequiresUnreferencedCode(OperationSchemaExporter.SchemaReflectionMessage)]
+    [RequiresDynamicCode(OperationSchemaExporter.SchemaReflectionMessage)]
     public static JsonElement Build(
         Type requestType,
         JsonSerializerOptions jsonOptions,
         IReadOnlyList<RpcMcpParameterDescriptor> parameterDescriptions) {
-        var options = JsonRpcSchemaExporter.CreateSchemaOptions(jsonOptions);
+        var options = OperationSchemaExporter.CreateSchemaOptions(jsonOptions);
 
         Func<JsonSchemaExporterContext, JsonNode, JsonNode>? injectDescriptions = null;
         if (parameterDescriptions.Count > 0) {
@@ -45,10 +46,10 @@ public static class RpcMcpInputSchema {
         // keywords (ADR-0027), so a tool's declared shape matches what the server enforces; descriptor
         // descriptions compose on top when present.
         Func<JsonSchemaExporterContext, JsonNode, JsonNode> transform = injectDescriptions is null
-            ? JsonRpcSchemaExporter.InjectReflectedConstraints
-            : (ctx, schema) => injectDescriptions(ctx, JsonRpcSchemaExporter.InjectReflectedConstraints(ctx, schema));
+            ? OperationSchemaExporter.InjectReflectedConstraints
+            : (ctx, schema) => injectDescriptions(ctx, OperationSchemaExporter.InjectReflectedConstraints(ctx, schema));
 
-        var schemaNode = JsonRpcSchemaExporter.BuildSchemaNode(requestType, options, SchemaDirection.Request, transform);
+        var schemaNode = OperationSchemaExporter.BuildSchemaNode(requestType, options, SchemaDirection.Request, transform);
 
         // Parse + clone so the returned element owns its memory independently of the transient JsonNode.
         using var document = JsonDocument.Parse(schemaNode.ToJsonString());

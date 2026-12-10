@@ -1,4 +1,3 @@
-#if NET11_0_OR_GREATER
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
@@ -230,4 +229,3 @@ public sealed class ValidationWalkerTests {
         }
     }
 }
-#endif

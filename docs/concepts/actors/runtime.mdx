@@ -79,14 +79,10 @@ turn an actor cycle into a permanent hang.
 
 ## Wiring and boundaries
 
-Reference `Elarion.Actors` and the generator-bearing `Elarion` package, then opt the assembly in:
+Reference `Elarion.Actors` and the generator-bearing `Elarion` package; actor generation needs no opt-in.
 
-```csharp
-[assembly: GenerateActors] // or [assembly: UseElarion]
-```
-
-With `[GenerateModuleBootstrapper]`, actors register through generated `Add{Module}Actors` hooks inside
-their module feature gate. Otherwise call that method yourself. Actors outside a module warn with
+Actors register through generated `Add{Module}Actors` hooks inside their module's switch, which the host's
+`builder.AddElarion(…)` calls. Actors outside a module warn with
 `ELACT003` and are not registered.
 
 Actors are module-internal implementation machinery. They have no handler decorator pipeline, so the

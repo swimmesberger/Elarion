@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
+using Elarion.Abstractions.Modules;
 using Elarion.Connections;
 using Elarion.Connections.AspNetCore;
 using Elarion.Connections.AspNetCore.Simulation;
@@ -188,6 +189,21 @@ public sealed class ConnectionSocketEndpointTests {
         await SendTextAsync(constrained, new string('x', 256), ct);
         (await ReceiveTextAsync(constrained, ct)).Should().BeNull();
         constrained.CloseStatus.Should().Be(WebSocketCloseStatus.MessageTooBig);
+    }
+
+    [Fact]
+    public async Task UnderModuleCodeTracking_TheConnectionRunsAsItsHandlersModule() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await WebSocketTestHost.StartAsync<ModuleCodeHandler>("/ws", ct,
+            services => services.AddSingleton(ModuleCodeTracking.Instance));
+        using var socket = await host.ConnectAsync(ct);
+        await CompleteHandshakeAsync(socket, "dev-module", ct);
+
+        await SendTextAsync(socket, "which", ct);
+
+        (await ReceiveTextAsync(socket, ct)).Should().Be(typeof(ModuleCodeHandler).FullName);
+        var handler = host.Services.GetRequiredService<ModuleCodeHandler>();
+        handler.Seen.Should().Equal(typeof(ModuleCodeHandler), typeof(ModuleCodeHandler));
     }
 
     private static async Task CompleteHandshakeAsync(ClientWebSocket socket, string deviceId, CancellationToken ct) {
@@ -383,6 +399,46 @@ public sealed class ConnectionSocketEndpointTests {
                 Transport = "websocket-" + tier,
                 MaxMessageBytes = tier == "constrained" ? 64 : null
             }));
+        }
+    }
+
+    /// <summary>Records the module code its session's handshake and its codec run as (ADR-0172).</summary>
+    private sealed class ModuleCodeHandler : WebSocketConnectionHandler {
+        public List<Type?> Seen { get; } = [];
+
+        public override ValueTask<WebSocketConnectionSession?> CreateSessionAsync(
+            Microsoft.AspNetCore.Http.HttpContext context, CancellationToken ct) {
+            return ValueTask.FromResult<WebSocketConnectionSession?>(new ModuleCodeSession(this));
+        }
+    }
+
+    private sealed class ModuleCodeSession(ModuleCodeHandler handler) : WebSocketConnectionSession {
+        public override async ValueTask<ClientConnectionTicket?> AuthenticateAsync(
+            WebSocketHandshakeContext handshake, CancellationToken ct) {
+            handler.Seen.Add(ModuleCode.Current);
+            await handshake.SendTextAsync("challenge", ct);
+            var reply = await handshake.ReceiveTextAsync(ct);
+            await handshake.SendTextAsync("welcome", ct);
+            return new ClientConnectionTicket {
+                Principal = new ClaimsPrincipal(new ClaimsIdentity("device")),
+                PrincipalId = reply!["device:".Length..]
+            };
+        }
+
+        public override IClientConnectionProtocol CreateProtocol(WebSocketClientConnection connection) {
+            return new ModuleCodeProtocol(handler, connection);
+        }
+    }
+
+    private sealed class ModuleCodeProtocol(ModuleCodeHandler handler, WebSocketClientConnection connection)
+        : IClientConnectionProtocol {
+        public ValueTask OnOpenedAsync(ClientConnection opened, CancellationToken ct) {
+            handler.Seen.Add(ModuleCode.Current);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask OnTextAsync(string message, CancellationToken ct) {
+            return connection.SendTextAsync(ModuleCode.Current?.FullName ?? "none", ct);
         }
     }
 

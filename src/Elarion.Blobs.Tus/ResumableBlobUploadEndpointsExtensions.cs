@@ -1,13 +1,17 @@
 using System.Globalization;
 using System.Text;
+using Elarion;
 using Elarion.Abstractions.Identity;
-using Microsoft.AspNetCore.Builder;
+using Elarion.Blobs;
+using Elarion.Blobs.Tus;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Elarion.Blobs.Tus;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
 /// Maps the tus 1.0 resumable-upload endpoints (Core + Creation + Expiration + Termination) — a pure

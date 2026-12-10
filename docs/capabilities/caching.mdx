@@ -4,9 +4,16 @@ description: Declarative handler result caching with [Cacheable] and tag-based i
 ---
 
 Elarion can cache handler results declaratively. Mark a read handler with `[Cacheable]` and the
-generator wraps it in a cache decorator; mark a write handler with `[CacheInvalidate]` and it clears
-the matching entries. Caching is opt-in per handler and integrates with the same
-[decorator pipeline](/docs/concepts/decorator-pipelines) as everything else.
+generator wraps it in a cache decorator, stored under the operation's resource; a command clears the
+entries of the resources it writes when it succeeds, with no attribute. Caching is opt-in per query and
+integrates with the same [decorator pipeline](/docs/concepts/decorator-pipelines) as everything else.
+
+An operation's **resource** is the prefix of its name up to the last dot: `clients.get` reads `clients`,
+`clients.update` writes `clients`. `[Reads]` on a query and `[Writes]` on a command add resources
+([ADR-0124](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0124-commands-invalidate-the-queries-that-read-what-they-write.md)).
+The resources are the default cache tags, so a query and the commands that change what it reads agree
+without naming a tag
+([ADR-0141](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)).
 
 <Callout type="info">
   Only **successful** `Result<T>` responses are cached. Validation and domain failures are returned
@@ -20,11 +27,11 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Microsoft.EntityFrameworkCore;
 
-[Cacheable("clients", DurationSeconds = 120)]
+[Cacheable(DurationSeconds = 120)]   // cached under "clients", the operation's resource
 [Handler("clients.get")]
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
-    public sealed record Query(Guid Id);
+    public sealed record Query(Guid Id) : IQuery;
     public sealed record Response(Guid Id, string Name);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
@@ -48,7 +55,7 @@ looks it up, and only runs the handler on a miss.
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `tags` (constructor) | none | Logical cache tags for grouping and invalidation. |
+| `tags` (constructor) | the operation's resources | Logical cache tags for grouping and invalidation. With none and no resource (a name without a dot and no `[Reads]`) the build fails with [`ELCACHE002`](/docs/reference/diagnostics). |
 | `DurationSeconds` | `60` | Entry lifetime, applied to both the distributed and local cache layers. |
 | `Scope` | `CurrentUser` | Whether keys and tags are isolated per user or shared globally. |
 | `KeyProperties` | all public request properties | Which request properties contribute to the key. An unknown name is reported at build time ([`ELCACHE007`](/docs/reference/diagnostics)). |
@@ -86,15 +93,21 @@ means every user *of the tenant in scope*.
 
 ## Invalidating with tags
 
-A command handler clears cached entries by tag with `[CacheInvalidate]`. Invalidation is tag-based,
-so the writer does not need to know the concrete keys produced by read handlers:
+A command clears the cached entries of its resources after it succeeds, with no attribute: `clients.update`
+evicts the tag `clients` (and every resource its `[Writes]` names), in the `Global` scope described below.
+The invalidation is attached only when the host has a handler cache (`Elarion.Caching` referenced), so an
+application without one pays nothing. A query, a `[Cacheable]` handler, a singleton and an event consumer get
+none, and a command whose writes must not evict anything declares `[Writes(IncludeNameResource = false)]`.
+
+Invalidation is tag-based, so the writer does not need to know the concrete keys produced by read handlers.
+Declare `[CacheInvalidate]` to name other tags or another scope; without tags it names the same resources:
 
 ```csharp
-[CacheInvalidate("clients")]
+[CacheInvalidate("clients", "reports")]
 [Handler("clients.update")]
 public sealed class UpdateClient(AppDbContext db)
     : IHandler<UpdateClient.Command, Result<UpdateClient.Response>> {
-    public sealed record Command(Guid Id, string Name);
+    public sealed record Command(Guid Id, string Name) : ICommand;
     public sealed record Response(Guid Id);
 
     public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
@@ -105,13 +118,14 @@ public sealed class UpdateClient(AppDbContext db)
 
         client.Name = command.Name;
         await db.SaveChangesAsync(ct);
-        // The decorator invalidates the "clients" tag on success.
+        // The decorator invalidates the "clients" and "reports" tags on success.
         return new Response(client.Id);
     }
 }
 ```
 
-`[CacheInvalidate]` takes the same `tags` and `Scope` as `[Cacheable]`. The scopes compose precisely:
+`[CacheInvalidate]` takes the same `tags` and `Scope` as `[Cacheable]`. A declared one requires the handler
+cache like `[Cacheable]` does. The scopes compose precisely:
 
 - A **`Global`** invalidation (the default) evicts the globally shared entries **and** every user's
   `CurrentUser`-scoped entries for the listed tags. User-scoped entries are deliberately also stamped
@@ -170,15 +184,16 @@ so their invalidations reach every tenant.
 
 ## Registering the cache runtime
 
-The attributes and generated policies are runtime-neutral. The host chooses the implementation. The
-default is backed by [`HybridCache`](https://learn.microsoft.com/aspnet/core/performance/caching/hybrid):
+The attributes and generated policies are runtime-neutral. The host chooses the implementation by the package it
+references. The default is backed by [`HybridCache`](https://learn.microsoft.com/aspnet/core/performance/caching/hybrid):
 
 ```csharp
 // dotnet add package Elarion.Caching
-builder.Services.AddElarionHandlerCaching();
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // registers the handler cache
 ```
 
-`Elarion.Caching` is an opt-in sibling package — referencing it is what pulls
+With the package referenced, `builder.AddElarion(…)` calls `AddElarionHandlerCaching()` when a composed module has a
+`[Cacheable]` handler; without it, such a module refuses the host at start. `Elarion.Caching` is an opt-in sibling package — referencing it is what pulls
 `Microsoft.Extensions.Caching.Hybrid`, so the core stays dependency-light
 ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)).
 This registers `HybridCache` and the default `IHandlerCache` (`HybridHandlerCache`). There are three
@@ -189,7 +204,7 @@ ways to change the backing store, from least to most invasive:
   most applications is a PostgreSQL `UNLOGGED` table; Redis, SQL Server, and others work too.
 - **Swap the `HybridCache` implementation itself.** `HybridCache` is the abstraction, and
   `HybridHandlerCache` simply resolves whatever `HybridCache` is in the container. Register your own
-  `HybridCache` *before* `AddElarionHandlerCaching()` — its `AddHybridCache()` call uses
+  `HybridCache` *before* `builder.AddElarion(…)` — the cache's `AddHybridCache()` call uses
   `TryAddSingleton`, so it adds the default only when one is not already registered, and your
   implementation wins.
 - **Replace `IHandlerCache` entirely** when you want to bypass `HybridCache` and own the whole caching
@@ -205,29 +220,25 @@ registered, caching is L1-only — fine for a single instance, but each instance
 restart starts cold.
 
 For most applications the recommended L2 is **a PostgreSQL `UNLOGGED` table** — reuse the database you
-already run instead of standing up a separate Redis tier. `Elarion.Caching.PostgreSql` wires it in one
-call:
+already run instead of standing up a separate Redis tier. Referencing `Elarion.Caching.PostgreSql` is enough:
 
 ```csharp
 // dotnet add package Elarion.Caching.PostgreSql
-using Elarion.Caching.PostgreSql;
-
-builder.Services.AddElarionPostgreSqlHandlerCaching(
-    builder.Configuration.GetConnectionString("CacheDb")!);
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
-That registers the official `Microsoft.Extensions.Caching.Postgres` distributed cache as the L2 — an
-auto-created `UNLOGGED` table named `elarion_cache` in the `public` schema — and calls
-`AddElarionHandlerCaching()` for you, so `HybridCache` picks the table up automatically. The optional
-`configure` delegate overrides any default (it runs last, so it always wins):
+When a composed module caches a handler's results and the host names PostgreSQL with a connection string,
+`builder.AddElarion(…)` calls `AddElarionPostgreSqlHandlerCaching(connectionString)`. That registers the official
+`Microsoft.Extensions.Caching.Postgres` distributed cache as the L2 on the host's database — an auto-created
+`UNLOGGED` table named `elarion_cache` in the `public` schema — and the handler cache, so `HybridCache` picks the
+table up automatically. To change the table, configure the cache's options after `builder.AddElarion(…)`, so your
+values are applied last:
 
 ```csharp
-builder.Services.AddElarionPostgreSqlHandlerCaching(
-    builder.Configuration.GetConnectionString("CacheDb")!,
-    options => {
-        options.SchemaName = "cache";
-        options.TableName = "handler_cache";
-    });
+builder.Services.Configure<PostgresCacheOptions>(options => {
+    options.SchemaName = "cache";
+    options.TableName = "handler_cache";
+});
 ```
 
 <Callout type="info">
@@ -243,8 +254,8 @@ handles cross-instance coherence and warm restarts — a load Postgres serves co
 dedicated tier such as Redis when the cache itself must be a very high-throughput, independently scaled,
 or multi-region store, where routing all cache traffic through your primary Postgres (and the
 "not on replicas" limitation of `UNLOGGED`) would make the database the bottleneck. Any `IDistributedCache`
-works as the L2: register Redis (`AddStackExchangeRedisCache`), SQL Server, or another provider before
-`AddElarionHandlerCaching()` and `HybridCache` uses it just the same.
+works as the L2: register Redis (`AddStackExchangeRedisCache`), SQL Server, or another provider beside
+`builder.AddElarion(…)`, without `Elarion.Caching.PostgreSql`, and `HybridCache` uses it just the same.
 
 ## How it composes
 

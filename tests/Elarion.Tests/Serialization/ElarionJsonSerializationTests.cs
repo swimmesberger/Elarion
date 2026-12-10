@@ -102,8 +102,8 @@ public sealed class ElarionJsonSerializationTests {
 
     [Fact]
     public void Resolvers_ContributedTwice_ComposeIntoTheChainOnce() {
-        // A module contributes its own context through its generated ConfigureDefaultServices, and the host
-        // bootstrapper contributes every enabled module's context again through GetAllJsonTypeInfoResolvers.
+        // A module contributes its own contexts through its generated ConfigureDefaultServices, and a host or a test
+        // host may contribute one of them again.
         // The same instance must land in the chain once, so first-match order is what one contribution would give.
         var services = new ServiceCollection();
         services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(SampleJsonContext.Default));

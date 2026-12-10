@@ -5,9 +5,7 @@ namespace Elarion.Generators;
 
 public sealed partial class HandlerRegistrationGenerator {
     private const string HandlerInterfaceMetadataName = "Elarion.Abstractions.IHandler`2";
-    private const string DecoratorListAttributeMetadataName = "Elarion.Abstractions.Pipeline.DecoratorListAttribute";
     private const string AppModuleAttributeMetadataName = "Elarion.Abstractions.Modules.AppModuleAttribute";
-    private const string TriggerAttributeMetadataName = "Elarion.Abstractions.GenerateModuleHandlersAttribute";
     private const string CacheableAttributeMetadataName = "Elarion.Abstractions.Caching.CacheableAttribute";
     private const string CacheInvalidateAttributeMetadataName = "Elarion.Abstractions.Caching.CacheInvalidateAttribute";
     private const string ResilientAttributeMetadataName = "Elarion.Abstractions.Resilience.ResilientAttribute";
@@ -32,9 +30,6 @@ public sealed partial class HandlerRegistrationGenerator {
     private const string AllowAnonymousAttributeMetadataName =
         "Elarion.Abstractions.Authorization.AllowAnonymousAttribute";
 
-    private const string AuthorizationDefaultsAttributeMetadataName =
-        "Elarion.Abstractions.Authorization.ElarionAuthorizationDefaultsAttribute";
-
     private const string FeatureGateAttributeMetadataName = "Elarion.Abstractions.Features.FeatureGateAttribute";
     private const string FeatureVariantAttributeMetadataName = "Elarion.Abstractions.Features.FeatureVariantAttribute";
     private const string IdempotentAttributeMetadataName = "Elarion.Abstractions.Idempotency.IdempotentAttribute";
@@ -44,7 +39,7 @@ public sealed partial class HandlerRegistrationGenerator {
         "Elarion.Abstractions.Auditing.ElarionAuditDefaultsAttribute";
 
     private const string AuditTrailMetadataName = "Elarion.Abstractions.Auditing.IAuditTrail";
-    private const string CommandMarkerMetadataName = "Elarion.Abstractions.ICommand";
+    internal const string CommandMarkerMetadataName = "Elarion.Abstractions.ICommand";
 
     private const string AllowDuplicatesAttributeMetadataName =
         "Elarion.Abstractions.Messaging.AllowDuplicatesAttribute";
@@ -53,7 +48,7 @@ public sealed partial class HandlerRegistrationGenerator {
         "Elarion.Abstractions.HandlerTelemetryAttribute";
 
     private const string ElarionValidationExtensionsMetadataName =
-        "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
+        "Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions";
 
     private const string ResultFailureFactoryMetadataName = "Elarion.Abstractions.IResultFailureFactory`1";
     private const string DomainEventMetadataName = "Elarion.Abstractions.Messaging.IDomainEvent";
@@ -70,7 +65,9 @@ public sealed partial class HandlerRegistrationGenerator {
         CacheableInfo? Cacheable,
         CacheInvalidationInfo? CacheInvalidation,
         bool HasAuthorization,
-        bool RequireAuthenticatedByDefault,
+        // The operation's name when the handler takes the implicit requirement (ADR-0141) — an authenticated caller
+        // holding the permission named like the operation — passed to the authorization decorator; null otherwise.
+        string? OperationPermission,
         EquatableArray<ResourceBindingInfo> ResourceBindings,
         bool HasFeatureGates,
         bool HasValidation,
@@ -99,7 +96,29 @@ public sealed partial class HandlerRegistrationGenerator {
         UploadLimitsInfo? UploadLimits = null,
         // The member-scoped permissions ([RequirePermissionFor], ADR-0121), emitted as bindings the authorization
         // decorator resolves per call; their AnyOf expressions already name this compilation's catalog.
-        EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions = default
+        EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions = default,
+        // The handler admits every caller it is reached by without an authorization decorator — an event consumer or
+        // an [AllowAnonymous] handler — so it marks its call as an application call (ADR-0141): the handlers it calls
+        // in process skip their implicit requirement, as they do inside an authorized operation.
+        bool RunsAsApplicationCall = false,
+        // The command's unit of work is the transaction stage's (ADR-0146): a command, or an integration-event consumer
+        // that opted out of the inbox, unless [NoTransaction] or the idempotency stage owns it.
+        bool HasTransaction = false,
+        // The handler is in an assembly without the generated bootstrapper, so its pipeline asks the host's pipeline
+        // contributor for the host-wide decorators at each slot (ADR-0146). In the host's assembly they attach directly.
+        bool AsksHostContributor = false,
+        // What the handler declares about its unit of work with [Transaction] (ADR-0147), passed to the stage that owns
+        // it (the transaction stage or the idempotency stage); null keeps the host's defaults.
+        TransactionDeclarationInfo? Transaction = null,
+        // The keys of the advisory locks the command names with [Exclusive] (ADR-0156), taken by the exclusive stage
+        // inside the stage that owns its unit of work; null when it names none.
+        ExclusiveInfo? Exclusive = null,
+        // The handler's result with declared errors (ADR-0170), converted to and from Result<T> around the pipeline; null
+        // for a handler that returns Result<T>.
+        ErrorUnionInfo? ErrorUnion = null,
+        // The handler reads a module the application may not compose ([OptionalSource], ADR-0171): the optional-source
+        // gate turns it off while one of them is not composed. The decorator reads the names off the handler type.
+        bool HasOptionalSources = false
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.
@@ -157,15 +176,20 @@ public sealed partial class HandlerRegistrationGenerator {
         string DecoratorFqn,
         string OpenGenericFqn,
         EquatableArray<DecoratorDependency> ExtraDependencies,
-        bool HasAppliesTo
+        bool HasAppliesTo,
+        // The PipelineSlot the decorator declared (ADR-0146).
+        int Slot = HandlerDecoratorDiscovery.SlotOuter
     );
 
     // A constructor dependency of a pipeline decorator (besides the inner handler). A regular service is
     // resolved from DI; HandlerMetadata is supplied by the generator with the concrete handler type, so
-    // attribute-driven decorators see the true handler regardless of their position in the chain.
+    // attribute-driven decorators see the true handler regardless of their position in the chain. An optional
+    // reference-type parameter (`ILoggerFactory? loggerFactory = null`) is resolved softly, so a container without
+    // the service still builds the pipeline.
     internal sealed record DecoratorDependency(
         string Fqn,
-        bool IsHandlerMetadata
+        bool IsHandlerMetadata,
+        bool IsOptional = false
     );
 
     internal sealed record CacheableInfo(
@@ -178,7 +202,10 @@ public sealed partial class HandlerRegistrationGenerator {
 
     internal sealed record CacheInvalidationInfo(
         EquatableArray<string> Tags,
-        int ScopeValue
+        int ScopeValue,
+        // The command's default invalidation of its resources (ADR-0141), attached only when a handler cache is
+        // registered; false for a declared [CacheInvalidate], which requires one.
+        bool Implicit = false
     );
 
     internal sealed record CacheKeyPropertyInfo(string Name);
@@ -194,7 +221,8 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor EmptyCacheTagsDescriptor = new(
         "ELCACHE002",
         "Handler cache tags are required",
-        "Handler '{0}' must define at least one non-empty cache tag",
+        "Handler '{0}' must define at least one non-empty cache tag: name them, or give the operation a resource "
+        + "(a name with a dot, or [Reads])",
         "Elarion.Abstractions.Caching",
         DiagnosticSeverity.Error,
         true);

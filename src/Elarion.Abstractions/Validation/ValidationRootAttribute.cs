@@ -22,8 +22,7 @@ namespace Elarion.Abstractions.Validation;
 /// A marked type that carries validation attributes and lies outside every module's namespace is a build error
 /// (<c>ELVAL004</c>); one in a compilation that does not reference <c>Elarion.Validation</c> raises the build
 /// warning <c>ELVAL002</c>. A marked type without validation attributes gets no metadata, and a generic type is not
-/// a root. Like the handler registrations, the generator runs only in an assembly marked
-/// <c>[assembly: UseElarion]</c> or <c>[assembly: GenerateModuleHandlers]</c>.
+/// a root. Like the handler registrations, the generator runs wherever generation is on.
 /// </para>
 /// </remarks>
 /// <example>

@@ -8,20 +8,15 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// Generates the DI registration and independent decorator pipeline for request-driven stream handlers.
-/// Stream handlers deliberately share pipeline selection rules with unary handlers, while shape-filtering a
-/// mixed <c>DecoratorList</c> so unary-only decorators never affect a stream.
+/// Stream handlers share the scope and slot rules of unary handlers (ADR-0146): a <c>[HandlerDecorator]</c> class that
+/// implements <c>IStreamHandler</c> wraps the streams in its scope, and one that implements <c>IHandler</c> never does.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
     private const string StreamInterface = "Elarion.Abstractions.IStreamHandler<TRequest, TItem>";
     private const string StreamInterfaceMetadata = "Elarion.Abstractions.IStreamHandler`2";
-    private const string DecoratorListMetadata = "Elarion.Abstractions.Pipeline.DecoratorListAttribute";
     private const string StreamMetadata = "Elarion.Abstractions.Pipeline.StreamHandlerMetadata";
-    private const string Trigger = "Elarion.Abstractions.GenerateModuleHandlersAttribute";
-    private const string ValidationExtensions = "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
-
-    private const string AuthorizationDefaults =
-        "Elarion.Abstractions.Authorization.ElarionAuthorizationDefaultsAttribute";
+    private const string ValidationExtensions = "Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions";
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -36,10 +31,12 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                 .ToEquatableArray())
             .WithTrackingName("StreamHandlerCandidates");
         var modules = ModuleProviders.CollectModules(context);
-        var models = candidates.Combine(modules).Combine(context.CompilationProvider)
+        var models = candidates.Combine(modules).Combine(HandlerDecoratorDiscovery.Collect(context))
+            .Combine(context.CompilationProvider)
             .Combine(ModuleProviders.RootNamespace(context))
             .Select(static (source, ct) =>
-                Resolve(source.Left.Left.Left, source.Left.Left.Right, source.Left.Right, source.Right, ct))
+                Resolve(source.Left.Left.Left.Left, source.Left.Left.Left.Right, source.Left.Left.Right,
+                    source.Left.Right, source.Right, ct))
             .WithTrackingName("StreamHandlers");
 
         context.RegisterSourceOutput(models, static (spc, handlers) => {
@@ -51,7 +48,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             }
         });
 
-        var aggregation = models.Combine(modules).Combine(ModuleProviders.HasTrigger(context, Trigger))
+        var aggregation = models.Combine(modules).Combine(ModuleProviders.GenerationEnabled(context))
             .WithTrackingName("StreamHandlerModuleAggregation");
         context.RegisterSourceOutput(aggregation, static (spc, source) => {
             var ((handlers, allModules), enabled) = source;
@@ -71,10 +68,9 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
     }
 
     private static EquatableArray<StreamInfo> Resolve(EquatableArray<string> names,
-        EquatableArray<ModuleScanner.Module> modules, Compilation compilation, string rootNamespace,
-        CancellationToken ct) {
+        EquatableArray<ModuleScanner.Module> modules, EquatableArray<HandlerDecoratorDiscovery.Declaration> declarations,
+        Compilation compilation, string rootNamespace, CancellationToken ct) {
         var format = SymbolDisplayFormat.FullyQualifiedFormat;
-        var maps = BuildModuleDecoratorLists(compilation, modules, ct);
         var validationWalk = compilation.GetTypeByMetadataName(ValidationExtensions) is null
             ? null
             : new ValidatableTypeWalker.Context(compilation.Assembly);
@@ -98,7 +94,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                     .Select(static binding => new ResourceBinding(binding.ResourceTypeFqn, binding.Operation,
                         binding.IdPath, binding.ResourceTypeName, binding.DenyAsNotFound))
                     .ToImmutableArray().ToEquatableArray();
-            var hasAuthorization = ParseAuthorization(type, compilation, modules, out var requireAuthenticatedByDefault);
+            var hasAuthorization = ParseAuthorization(type, request, modules, out var operationPermission);
             var memberPermissions = hasAuthorization
                 ? HandlerRegistrationGenerator.ReadMemberPermissions(type, request, compilation, rootNamespace,
                     diagnostics)
@@ -106,9 +102,9 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             result.Add(new StreamInfo(
                 type.ToDisplayString(format), type.Name, type.ContainingNamespace.ToDisplayString(),
                 request.ToDisplayString(format), item.ToDisplayString(format),
-                ParseDecorators(type, request, item, compilation, maps, format, diagnostics),
+                ParseDecorators(type, request, item, compilation, modules, declarations, format),
                 hasAuthorization,
-                requireAuthenticatedByDefault,
+                operationPermission,
                 resources,
                 memberPermissions,
                 ParseFeatureGates(type, diagnostics),
@@ -138,50 +134,27 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         return resources;
     }
 
-    private static bool ResolveAuthDefault(INamedTypeSymbol type, Compilation compilation,
-        EquatableArray<ModuleScanner.Module> modules) {
-        if (HasAttribute(type, "Elarion.Abstractions.Authorization.AllowAnonymousAttribute")) return false;
-        var attribute = compilation.GetTypeByMetadataName(AuthorizationDefaults);
-        if (attribute is null) return false;
-        AttributeData? selected = null;
-        var best = -1;
-        foreach (var module in modules) {
-            if (!ModuleScanner.IsInScope(type.ContainingNamespace.ToDisplayString(), module.Namespace) ||
-                module.Namespace.Length <= best) continue;
-            if (compilation.Assembly.GetTypeByMetadataName(module.MetadataName) is { } symbol) {
-                var found = symbol.GetAttributes()
-                    .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, attribute));
-                if (found is not null) {
-                    selected = found;
-                    best = module.Namespace.Length;
-                }
-            }
-        }
-
-        selected ??= compilation.Assembly.GetAttributes()
-            .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, attribute));
-        return selected?.NamedArguments.FirstOrDefault(p => p.Key == "RequireAuthenticated").Value.Value as bool? ??
-               true;
-    }
-
-    // Keep the attachment decision aligned with the unary ParseAuthorization path. In particular,
-    // AllowAnonymous is inherited and wins over both inherited explicit requirements and module/assembly defaults;
-    // emitting the decorator in that case would needlessly require IAuthorizer from DI for a public stream.
-    private static bool ParseAuthorization(INamedTypeSymbol type, Compilation compilation,
-        EquatableArray<ModuleScanner.Module> modules, out bool requireAuthenticatedByDefault) {
-        var allowAnonymous = HasAttribute(type, "Elarion.Abstractions.Authorization.AllowAnonymousAttribute");
-        requireAuthenticatedByDefault = !allowAnonymous && ResolveAuthDefault(type, compilation, modules);
-        if (allowAnonymous)
+    // Keep the attachment decision aligned with the unary ParseAuthorization path (ADR-0141): AllowAnonymous is
+    // inherited and wins; a stream that declares no caller requirement takes the implicit one, the permission named
+    // like its operation. A stream always responds with a Result, so it can always refuse a call.
+    private static bool ParseAuthorization(INamedTypeSymbol type, ITypeSymbol request,
+        EquatableArray<ModuleScanner.Module> modules, out string? operationPermission) {
+        operationPermission = null;
+        if (OperationDefaults.IsAnonymous(type))
             return false;
 
-        return HasAttribute(type,
-                   "Elarion.Abstractions.Authorization.RequirePermissionAttribute",
-                   "Elarion.Abstractions.Authorization.RequireRoleAttribute",
-                   "Elarion.Abstractions.Authorization.RequireClaimAttribute",
-                   "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
-                   "Elarion.Abstractions.Authorization.RequireResourceAttribute",
-                   MemberPermissionDiscovery.AttributeMetadataName) ||
-               requireAuthenticatedByDefault;
+        if (OperationDefaults.TakesImplicitRequirement(type, request, canRefuse: true))
+            operationPermission = OperationDefaults.OperationName(
+                type, ModuleScanner.FindBest(type.ContainingNamespace.ToDisplayString(), modules.AsImmutableArray)?.Name);
+
+        return operationPermission is not null || HasAttribute(type,
+            "Elarion.Abstractions.Authorization.RequirePermissionAttribute",
+            "Elarion.Abstractions.Authorization.RequireRoleAttribute",
+            "Elarion.Abstractions.Authorization.RequireClaimAttribute",
+            "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
+            "Elarion.Abstractions.Authorization.RequireResourceAttribute",
+            OperationDefaults.RequireAuthenticatedAttribute,
+            MemberPermissionDiscovery.AttributeMetadataName);
     }
 
     // The leveled [HandlerTelemetry] resolution (ADR-0066), aligned with the unary generator: the stream
@@ -198,9 +171,9 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         int? selected = null;
         var best = -1;
         foreach (var module in modules) {
-            if (!ModuleScanner.IsInScope(type.ContainingNamespace.ToDisplayString(), module.Namespace) ||
+            if (!ModuleScanner.Contains(module, type.ContainingNamespace.ToDisplayString()) ||
                 module.Namespace.Length <= best) continue;
-            if (compilation.Assembly.GetTypeByMetadataName(module.MetadataName) is { } symbol &&
+            if (ModuleScanner.ResolveType(compilation, module) is { } symbol &&
                 ReadTelemetryMode(symbol.GetAttributes(), attribute) is { } moduleMode) {
                 selected = moduleMode;
                 best = module.Namespace.Length;
@@ -246,59 +219,18 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         return type.AllInterfaces.FirstOrDefault(i => i.OriginalDefinition.ToDisplayString() == StreamInterface);
     }
 
-    private static List<(string Namespace, AttributeData Attribute)> BuildModuleDecoratorLists(Compilation compilation,
-        EquatableArray<ModuleScanner.Module> modules, CancellationToken ct) {
-        var decoratorList = compilation.GetTypeByMetadataName(DecoratorListMetadata);
-        var result = new List<(string, AttributeData)>();
-        if (decoratorList is null) return result;
-        foreach (var module in modules) {
-            ct.ThrowIfCancellationRequested();
-            if (compilation.Assembly.GetTypeByMetadataName(module.MetadataName) is not { } type) continue;
-            var attr = FindPipelineDecoratorList(type.GetAttributes(), decoratorList);
-            if (attr is not null) result.Add((module.Namespace, attr));
-        }
-
-        return result;
-    }
-
-    private static AttributeData? ResolveDecoratorList(INamedTypeSymbol type, Compilation compilation,
-        List<(string Namespace, AttributeData Attribute)> modules) {
-        var decoratorList = compilation.GetTypeByMetadataName(DecoratorListMetadata);
-        if (decoratorList is null) return null;
-        var own = FindPipelineDecoratorList(type.GetAttributes(), decoratorList);
-        if (own is not null) return own;
-        var ns = type.ContainingNamespace.ToDisplayString();
-        AttributeData? module = null;
-        var length = -1;
-        foreach (var candidate in modules)
-            if (ModuleScanner.IsInScope(ns, candidate.Namespace) && candidate.Namespace.Length > length) {
-                module = candidate.Attribute;
-                length = candidate.Namespace.Length;
-            }
-
-        return module ?? FindPipelineDecoratorList(compilation.Assembly.GetAttributes(), decoratorList);
-    }
-
-    private static AttributeData? FindPipelineDecoratorList(ImmutableArray<AttributeData> attributes,
-        INamedTypeSymbol decoratorList) {
-        foreach (var attribute in attributes)
-            if (attribute.AttributeClass is not null)
-                foreach (var meta in attribute.AttributeClass.GetAttributes())
-                    if (SymbolEqualityComparer.Default.Equals(meta.AttributeClass, decoratorList))
-                        return meta;
-        return null;
-    }
-
+    // The [HandlerDecorator] stream decorators in the handler's scope, outermost first within each slot, narrowed by
+    // their generic constraints (ADR-0146). Shape and AppliesTo diagnostics are reported once per decorator by the
+    // handler registration generator, so a decorator it rejects is skipped here without a second report.
     private static EquatableArray<Decorator> ParseDecorators(INamedTypeSymbol handler, ITypeSymbol request,
-        ITypeSymbol item, Compilation compilation, List<(string Namespace, AttributeData Attribute)> modules,
-        SymbolDisplayFormat format, ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
-        var list = ResolveDecoratorList(handler, compilation, modules);
+        ITypeSymbol item, Compilation compilation, EquatableArray<ModuleScanner.Module> modules,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> declarations, SymbolDisplayFormat format) {
         var result = ImmutableArray.CreateBuilder<Decorator>();
-        if (list?.ConstructorArguments.FirstOrDefault().Values is not { } values)
-            return result.ToImmutable().ToEquatableArray();
-        foreach (var value in values) {
-            if (value.Value is not INamedTypeSymbol open || open.TypeParameters.Length != 2) continue;
-            var definition = open.OriginalDefinition;
+        var candidates = HandlerDecoratorDiscovery.Candidates(
+            declarations, HandlerDecoratorDiscovery.DecoratorKind.Stream, handler.ContainingNamespace.ToDisplayString(),
+            modules.AsImmutableArray, isHost: false);
+        foreach (var declaration in candidates) {
+            if (HandlerDecoratorDiscovery.Resolve(compilation, declaration) is not { } definition) continue;
             if (!SatisfiesConstraints(definition, request, item, compilation)) continue;
             INamedTypeSymbol closed;
             try {
@@ -312,8 +244,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                 .Where(c => c.DeclaredAccessibility == Accessibility.Public && c.Parameters.Length > 0 &&
                             IsStream(c.Parameters[0].Type))
                 .OrderByDescending(c => c.Parameters.Length).FirstOrDefault();
-            if (ctor is null ||
-                !closed.AllInterfaces.Any(i => i.OriginalDefinition.ToDisplayString() == StreamInterface)) continue;
+            if (ctor is null) continue;
             var dependencies = ImmutableArray.CreateBuilder<Dependency>();
             for (var i = 1; i < ctor.Parameters.Length; i++) {
                 var dependency = ctor.Parameters[i].Type.ToDisplayString(format);
@@ -321,21 +252,13 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                     new Dependency(dependency, ctor.Parameters[i].Type.ToDisplayString() == StreamMetadata));
             }
 
-            var predicate = DecoratorPredicate.Detect(definition, compilation, StreamMetadata, out var location);
-            if (predicate == DecoratorPredicate.Result.NotPublic) {
-                diagnostics.Add(DiagnosticInfo.Create(HandlerRegistrationGenerator.NonPublicAppliesToPredicate,
-                    location, definition.Name, "StreamHandlerMetadata"));
+            var predicate = DecoratorPredicate.Detect(definition, compilation, StreamMetadata, out _);
+            if (predicate is DecoratorPredicate.Result.NotPublic or DecoratorPredicate.Result.UnsupportedSignature)
                 continue;
-            }
-
-            if (predicate == DecoratorPredicate.Result.UnsupportedSignature) {
-                diagnostics.Add(DiagnosticInfo.Create(HandlerRegistrationGenerator.UnsupportedAppliesToSignature,
-                    location, definition.Name, "StreamHandlerMetadata"));
-                continue;
-            }
 
             result.Add(new Decorator(closed.ToDisplayString(format), OpenName(closed.ToDisplayString(format)),
-                dependencies.ToImmutable().ToEquatableArray(), predicate == DecoratorPredicate.Result.Conditional));
+                dependencies.ToImmutable().ToEquatableArray(), predicate == DecoratorPredicate.Result.Conditional,
+                declaration.Slot));
         }
 
         return result.ToImmutable().ToEquatableArray();
@@ -444,17 +367,10 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         sb.AppendLine($"        {iface} handler = sp.GetRequiredService<{handler.HandlerFqn}>();");
         sb.AppendLine(
             "        var steps = __pipeline is null ? new global::System.Collections.Generic.List<global::Elarion.Abstractions.Pipeline.PipelineStep>() : null;");
-        for (var i = handler.Decorators.Count - 1; i >= 0; i--) {
-            var d = handler.Decorators[i];
-            if (d.Conditional) sb.AppendLine($"        if (__applies{i}) {{");
-            sb.Append($"        handler = new {d.Fqn}(handler");
-            foreach (var dep in d.Dependencies)
-                sb.Append(dep.IsMetadata ? ", __metadata" : $", sp.GetRequiredService<{dep.Fqn}>()");
-            sb.AppendLine(");");
-            sb.AppendLine(
-                $"        steps?.Add(new global::Elarion.Abstractions.Pipeline.PipelineStep(typeof({d.OpenFqn}), {d.Conditional.ToString().ToLowerInvariant()}));");
-            if (d.Conditional) sb.AppendLine("        }");
-        }
+        // A stream has no unit of work, so its Inner and Admitted slots are both next to the handler, Inner innermost;
+        // its Outer slot is outside authorization, inside observability (ADR-0146).
+        AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotInner);
+        AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotAdmitted);
 
         if (handler.HasValidation) {
             sb.AppendLine(
@@ -472,7 +388,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
 
         if (handler.HasAuthorization) {
             sb.AppendLine(
-                $"        handler = new global::Elarion.Pipeline.StreamAuthorizationDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata, sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>(), {handler.RequireAuthenticatedByDefault.ToString().ToLowerInvariant()}, new global::Elarion.Abstractions.Authorization.ResourceRequirementBinding<{handler.RequestFqn}>[] {{");
+                $"        handler = new global::Elarion.Pipeline.StreamAuthorizationDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata, sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>(), {(handler.OperationPermission is { } permission ? HandlerRegistrationGenerator.FormatStringLiteral(permission) : "null")}, new global::Elarion.Abstractions.Authorization.ResourceRequirementBinding<{handler.RequestFqn}>[] {{");
             foreach (var resource in handler.Resources)
                 sb.AppendLine(
                     $"            new(typeof({resource.ResourceTypeFqn}), new global::Elarion.Abstractions.Authorization.ResourceOperation({HandlerRegistrationGenerator.FormatStringLiteral(resource.Operation)}), static request => request.{resource.IdPath}, {(resource.ResourceTypeName is null ? "null" : HandlerRegistrationGenerator.FormatStringLiteral(resource.ResourceTypeName))}{(resource.DenyAsNotFound ? $", {HandlerRegistrationGenerator.ResourceDenialNotFoundFqn}" : string.Empty)}),");
@@ -491,6 +407,19 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                 "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamAuthorizationDecorator<,>), false));");
         }
 
+        AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotOuter);
+
+        // The module code (ADR-0172): startup and every step of the sequence run as the handler's module, so the SQL
+        // session takes on the module's database role, when the host enforces module boundaries; inside observability,
+        // as on a unary handler.
+        sb.AppendLine(
+            "        if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null) {");
+        sb.AppendLine(
+            $"            handler = new global::Elarion.Pipeline.StreamModuleCodeDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata);");
+        sb.AppendLine(
+            "            steps?.Add(new(typeof(global::Elarion.Pipeline.StreamModuleCodeDecorator<,>), true));");
+        sb.AppendLine("        }");
+
         if (handler.EmitObservability) {
             sb.AppendLine(
                 $"        handler = new global::Elarion.Pipeline.StreamObservabilityDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, \"{handler.Name}\", __metadata, sp.GetServices<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>(), sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
@@ -501,6 +430,22 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         sb.AppendLine("        if (steps is not null) { steps.Reverse(); __pipeline = steps; } return handler; }");
         sb.AppendLine("}");
         return sb.ToString();
+    }
+
+    // One slot's decorators, innermost first: the decorators are ordered outermost first.
+    private static void AppendSlot(StringBuilder sb, StreamInfo handler, int slot) {
+        for (var i = handler.Decorators.Count - 1; i >= 0; i--) {
+            var d = handler.Decorators[i];
+            if (d.Slot != slot) continue;
+            if (d.Conditional) sb.AppendLine($"        if (__applies{i}) {{");
+            sb.Append($"        handler = new {d.Fqn}(handler");
+            foreach (var dep in d.Dependencies)
+                sb.Append(dep.IsMetadata ? ", __metadata" : $", sp.GetRequiredService<{dep.Fqn}>()");
+            sb.AppendLine(");");
+            sb.AppendLine(
+                $"        steps?.Add(new global::Elarion.Abstractions.Pipeline.PipelineStep(typeof({d.OpenFqn}), {d.Conditional.ToString().ToLowerInvariant()}));");
+            if (d.Conditional) sb.AppendLine("        }");
+        }
     }
 
     private static void AppendConcreteRegistration(StringBuilder sb, string handlerFqn) {
@@ -553,7 +498,8 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         string ItemFqn,
         EquatableArray<Decorator> Decorators,
         bool HasAuthorization,
-        bool RequireAuthenticatedByDefault,
+        // The operation's name when the stream takes the implicit requirement (ADR-0141); null otherwise.
+        string? OperationPermission,
         EquatableArray<ResourceBinding> Resources,
         EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions,
         bool HasFeature,
@@ -567,7 +513,8 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         string Fqn,
         string OpenFqn,
         EquatableArray<Dependency> Dependencies,
-        bool Conditional);
+        bool Conditional,
+        int Slot);
 
     private sealed record Dependency(string Fqn, bool IsMetadata);
 

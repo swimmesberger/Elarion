@@ -1,0 +1,117 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Simon Wimmesberger",
+  "classifications": [ "Elarion", "Module", "Library", "Test" ],
+  "identity": "Elarion.Templates.Module",
+  "groupIdentity": "Elarion.Templates.Module",
+  "name": "Elarion packaged module",
+  "shortName": "elarion-module",
+  "description": "A packaged Elarion module that passes the install test: a contract assembly, the implementation with its own schema and migration stream, and a test project that composes the module alone with stub ports, migrates a fresh PostgreSQL and starts it; optionally a minimal UI package.",
+  "tags": {
+    "language": "C#",
+    "type": "solution"
+  },
+  "sourceName": "Acme.Module",
+  "preferNameDirectory": true,
+  "symbols": {
+    "ModuleName": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "lastSegment",
+      "replaces": "TemplateModule",
+      "fileRename": "TemplateModule",
+      "description": "The module's name, the last segment of the project name: Contoso.TimeTracking is the module TimeTracking."
+    },
+    "ModuleCamelName": {
+      "type": "derived",
+      "valueSource": "ModuleName",
+      "valueTransform": "firstLowerCase",
+      "replaces": "templateModule"
+    },
+    "ModuleSchema": {
+      "type": "derived",
+      "valueSource": "ModuleName",
+      "valueTransform": "snakeCase",
+      "replaces": "template_module"
+    },
+    "ModuleKebabName": {
+      "type": "derived",
+      "valueSource": "ModuleName",
+      "valueTransform": "kebabCase",
+      "replaces": "template-module"
+    },
+    "NpmScope": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "npmScope",
+      "replaces": "suite-scope"
+    },
+    "ElarionVersion": {
+      "type": "parameter",
+      "datatype": "string",
+      "defaultValue": "0.0.0-elarion",
+      "replaces": "0.0.0-elarion",
+      "description": "The version of the Elarion packages the module references; defaults to the version this template was packed with."
+    },
+    "Ui": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "Adds web/, a minimal UI package of the module: the marker that makes it discoverable, its manifest on the contribution kit and its route factory."
+    }
+  },
+  "forms": {
+    "lastSegment": {
+      "identifier": "replace",
+      "pattern": "^.*[.]",
+      "replacement": ""
+    },
+    "firstLowerCase": {
+      "identifier": "firstLowerCase"
+    },
+    "snakeWords": {
+      "identifier": "replace",
+      "pattern": "([a-z0-9])([A-Z])",
+      "replacement": "$1_$2"
+    },
+    "kebabWords": {
+      "identifier": "replace",
+      "pattern": "([a-z0-9])([A-Z])",
+      "replacement": "$1-$2"
+    },
+    "lowerCase": {
+      "identifier": "lowerCase"
+    },
+    "snakeCase": {
+      "identifier": "chain",
+      "steps": [ "snakeWords", "lowerCase" ]
+    },
+    "kebabCase": {
+      "identifier": "chain",
+      "steps": [ "kebabWords", "lowerCase" ]
+    },
+    "firstSegment": {
+      "identifier": "replace",
+      "pattern": "[.].*$",
+      "replacement": ""
+    },
+    "npmScope": {
+      "identifier": "chain",
+      "steps": [ "firstSegment", "kebabWords", "lowerCase" ]
+    }
+  },
+  "sources": [
+    {
+      "modifiers": [
+        {
+          "condition": "(!Ui)",
+          "exclude": [ "web/**" ]
+        }
+      ]
+    }
+  ],
+  "primaryOutputs": [
+    { "path": "Acme.Module.slnx" }
+  ],
+  "postActions": []
+}

@@ -2,11 +2,17 @@
 type: Architecture Decision Record
 title: "ADR-0135: The host registers the kernel services with one generated method"
 description: "A [Service] under no module is a kernel service; the host declares one [GenerateKernelServiceRegistration] partial method per assembly and the generator registers every kernel service in it, never gated; ELSG021 warns about a kernel service that nothing registers."
-status: stable
+status: deprecated
+superseded_by: 0152
 ---
 # ADR-0135: The host registers the kernel services with one generated method
 
-- Status: Accepted (implemented 2026-12-05)
+> **Superseded by [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md).** The composition
+> entry registers the kernel services of every referenced assembly through its generated
+> `ElarionAssemblyServices.Register`; `[GenerateKernelServiceRegistration]` and `ELSG021` to `ELSG023` are
+> removed. The record below is kept as written.
+
+- Status: Superseded by [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md)
 - Date: 2026-12-05
 - Related: [ADR-0070](0070-contract-set-registration.md) (contract sets, whose partial-method anchor this reuses),
   [ADR-0006](0006-incremental-source-generator-conventions.md)

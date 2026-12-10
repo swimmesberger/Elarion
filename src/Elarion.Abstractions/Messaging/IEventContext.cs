@@ -22,7 +22,7 @@ public interface IEventContext {
 
     /// <summary>
     /// The durable identity of the delivered message, stable across redeliveries of the same message —
-    /// for the EF Core outbox, the outbox row's id. <see langword="null"/> on the domain plane, which
+    /// for the transactional outbox, the outbox row's id. <see langword="null"/> on the domain plane, which
     /// dispatches inline in the publisher's transaction and has no message.
     /// </summary>
     /// <remarks>

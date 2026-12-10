@@ -5,51 +5,74 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Elarion.Generators;
 
 /// <summary>
-/// ELRPC016: a <c>[Handler]</c>'s request or response type that no <c>JsonSerializerContext</c> of its assembly
-/// lists or reaches. Under the AOT-strict default (ADR-0023) such a type has no JSON metadata, so the call fails
-/// when it is first made, or when the schema is exported; this reports it where the handler is written.
+/// ELRPC016: a contract type of a module that has no JSON metadata: Elarion's generator does not describe it, and no
+/// JSON context of the module lists or reaches it. Under the AOT-strict default (ADR-0023) it fails when it is first
+/// serialized, or when the schema is exported; this refuses the build where it is declared (ADR-0149).
 /// </summary>
 /// <remarks>
 /// <para>
-/// A <see cref="DiagnosticAnalyzer"/>, not a generator: a source generator cannot add the missing
-/// <c>[JsonSerializable]</c>, because System.Text.Json's own generator does not see generated attributes. The
-/// context stays hand-written; this only says what it lacks.
+/// The roots are those of <see cref="JsonMetadataPlanner"/>: the request and response of a handler on a transport (a
+/// <c>[Handler]</c> without <c>Transports = 0</c>), the request and item of a stream handler, an integration or client
+/// event, an actor's state and a <c>[SqlJson]</c> property, of a module of this assembly (by namespace, or the whole
+/// assembly for a <c>[assembly: ModulePart]</c>). A root is checked when it, or a type argument or array element of
+/// it, is declared in this assembly or in the module's <c>[assembly: ModuleContracts]</c> assembly; a framework or
+/// shared-kernel type belongs to another context.
 /// </para>
 /// <para>
-/// It is a suggestion (<see cref="DiagnosticSeverity.Info"/>) by default, because the assembly that declares a handler
-/// cannot see which transports its host maps: a host that serves a handler over HTTP only, binding its request from
-/// the route and the query string, rightly lists neither. An application whose handlers are called over JSON-RPC
-/// raises it (<c>dotnet_diagnostic.ELRPC016.severity = warning</c>).
-/// </para>
-/// <para>
-/// It errs on the side of silence. It reports nothing in an assembly without a context (a host on the reflection
-/// fallback, or contexts kept elsewhere), checks only types this assembly declares (a framework or shared-kernel
-/// type belongs to another context), and counts as covered every type a listed type reaches the way the
-/// System.Text.Json generator does: through public properties and fields, type arguments, array elements, base
-/// types and <c>[JsonDerivedType]</c>.
+/// A root is covered when the generator describes it (it then writes its metadata into the module's registration), or
+/// when a context the module registration discovers (<see cref="JsonContextDiscovery"/>) lists it or reaches it the
+/// way the System.Text.Json generator does: through public properties and fields, type arguments, array elements,
+/// base types and <c>[JsonDerivedType]</c>. The message says why the generator does not describe it; the code fix in
+/// <c>Elarion.Generators.CodeFixes</c> adds the line to the module's context (or creates it).
 /// </para>
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
-    private const string HandlerAttributeMetadataName = "Elarion.Abstractions.HandlerAttribute";
-    private const string HandlerInterfaceMetadataName = "Elarion.Abstractions.IHandler`2";
-    private const string ResultMetadataName = "Elarion.Abstractions.Result`1";
-    private const string JsonContextMetadataName = "System.Text.Json.Serialization.JsonSerializerContext";
+    /// <summary>The diagnostic's id.</summary>
+    public const string DiagnosticId = "ELRPC016";
 
-    private const string JsonSerializableMetadataName =
-        "System.Text.Json.Serialization.JsonSerializableAttribute";
+    /// <summary>Property: the metadata name of the type to list (<c>Compilation.GetTypeByMetadataName</c>), or
+    /// absent when the type is an array or a constructed generic, whose display string is in
+    /// <see cref="ContractTypeDisplayProperty"/>.</summary>
+    public const string ContractTypeProperty = "ContractType";
+
+    /// <summary>Property: the type to list, as C# with fully qualified names.</summary>
+    public const string ContractTypeDisplayProperty = "ContractTypeDisplay";
+
+    /// <summary>Property: the type to list, as the message names it (<c>CreateInvoice.Command</c>).</summary>
+    public const string ContractTypeShortProperty = "ContractTypeShort";
+
+    /// <summary>Property: the property name System.Text.Json gives the type's metadata, set for a nested type, whose
+    /// simple name (<c>Command</c>, <c>Response</c>) other handlers share.</summary>
+    public const string TypeInfoPropertyNameProperty = "TypeInfoPropertyName";
+
+    /// <summary>Property: the metadata name of the module's context to add the line to, absent when it has none.</summary>
+    public const string ContextProperty = "Context";
+
+    /// <summary>Property: the module's name.</summary>
+    public const string ModuleNameProperty = "ModuleName";
+
+    /// <summary>Property: the namespace a new context is declared in (the module's namespace, or for a module part
+    /// the handler's).</summary>
+    public const string NamespaceProperty = "Namespace";
+
+    /// <summary>Property: the metadata name of the module class, whose folder a new context is created in; absent in
+    /// a module part.</summary>
+    public const string ModuleTypeProperty = "ModuleType";
+
+    private const string HandlerAttributeMetadataName = "Elarion.Abstractions.HandlerAttribute";
 
     private const string JsonDerivedTypeMetadataName =
         "System.Text.Json.Serialization.JsonDerivedTypeAttribute";
 
     private static readonly DiagnosticDescriptor TypeNotInJsonContext = new(
-        "ELRPC016",
-        "Handler request or response type is in no JSON context",
-        "Handler '{0}' has the {1} type '{2}', which no JsonSerializerContext of this assembly lists or reaches, so "
-        + "it has no JSON metadata and a call over JSON-RPC, MCP or a connection fails at run time; add "
+        DiagnosticId,
+        "Contract type has no JSON metadata",
+        "'{0}' has the {1} type '{2}', which Elarion's generator does not describe ({4}) and no JSON context of module "
+        + "'{3}' lists or reaches, so it has no JSON metadata and fails at run time; add "
         + "[JsonSerializable(typeof({2}))] to the module's context",
-        "Elarion.JsonRpc",
-        DiagnosticSeverity.Info,
+        "Elarion.Operations",
+        DiagnosticSeverity.Error,
         true);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedDiagnosticsArray =
@@ -64,169 +87,278 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
             var compilation = start.Compilation;
-            var handlerAttribute = compilation.GetTypeByMetadataName(HandlerAttributeMetadataName);
-            var handlerInterface = compilation.GetTypeByMetadataName(HandlerInterfaceMetadataName);
-            var jsonContext = compilation.GetTypeByMetadataName(JsonContextMetadataName);
-            var jsonSerializable = compilation.GetTypeByMetadataName(JsonSerializableMetadataName);
-            if (handlerAttribute is null || handlerInterface is null || jsonContext is null || jsonSerializable is null)
+            var jsonContext = compilation.GetTypeByMetadataName(JsonContextDiscovery.JsonSerializerContext);
+            var jsonSerializable = compilation.GetTypeByMetadataName(JsonContextDiscovery.JsonSerializableAttribute);
+            if (jsonContext is null || jsonSerializable is null
+                || compilation.GetTypeByMetadataName(HandlerAttributeMetadataName) is null)
                 return;
 
             var known = new KnownTypes(
-                handlerAttribute,
-                handlerInterface,
-                compilation.GetTypeByMetadataName(ResultMetadataName),
-                jsonContext,
                 jsonSerializable,
                 compilation.GetTypeByMetadataName(JsonDerivedTypeMetadataName));
 
-            // Computed once, by the first handler analyzed: every type the assembly's contexts list or reach, or
-            // null when the assembly has no context.
-            var covered = new Lazy<HashSet<ITypeSymbol>?>(
-                () => CollectCoveredTypes(compilation, known), LazyThreadSafetyMode.ExecutionAndPublication);
+            // Computed once, by the first type analyzed: the modules of the assembly, their contexts, every type those
+            // contexts list or reach, and what Elarion's generator says about every root of every module. The planner
+            // is not thread-safe, so nothing calls it after this.
+            var scope = new Lazy<Scope>(
+                () => Scope.Collect(compilation, known), LazyThreadSafetyMode.ExecutionAndPublication);
 
             start.RegisterSymbolAction(
-                symbolContext => AnalyzeHandler(symbolContext, known, covered), SymbolKind.NamedType);
+                symbolContext => AnalyzeType(symbolContext, scope), SymbolKind.NamedType);
         });
     }
 
-    private sealed record KnownTypes(
-        INamedTypeSymbol HandlerAttribute,
-        INamedTypeSymbol HandlerInterface,
-        INamedTypeSymbol? Result,
-        INamedTypeSymbol JsonContext,
-        INamedTypeSymbol JsonSerializable,
-        INamedTypeSymbol? JsonDerivedType);
+    private sealed record KnownTypes(INamedTypeSymbol JsonSerializable, INamedTypeSymbol? JsonDerivedType);
 
-    private static void AnalyzeHandler(
-        SymbolAnalysisContext context, KnownTypes known, Lazy<HashSet<ITypeSymbol>?> covered) {
-        var type = (INamedTypeSymbol)context.Symbol;
-        if (type.TypeKind != TypeKind.Class || type.IsAbstract || !IsOnATransport(type, known))
-            return;
+    /// <summary>A module of this assembly, with the class that declares it (none for a module part).</summary>
+    private sealed record OwnModule(ModuleScanner.Module Module, INamedTypeSymbol? Type);
 
-        foreach (var contract in type.AllInterfaces) {
-            if (!SymbolEqualityComparer.Default.Equals(contract.OriginalDefinition, known.HandlerInterface))
-                continue;
+    private sealed class Scope(
+        IReadOnlyList<OwnModule> modules,
+        IReadOnlyDictionary<string, INamedTypeSymbol> firstContextByModule,
+        HashSet<ITypeSymbol> covered) {
+        public IReadOnlyList<OwnModule> Modules { get; } = modules;
 
-            var response = contract.TypeArguments[1];
-            if (response is INamedTypeSymbol { TypeArguments.Length: 1 } result
-                && SymbolEqualityComparer.Default.Equals(result.OriginalDefinition, known.Result))
-                response = result.TypeArguments[0];
+        public IReadOnlyDictionary<string, INamedTypeSymbol> FirstContextByModule { get; } = firstContextByModule;
 
-            Check(context, type, contract.TypeArguments[0], "request", covered);
-            Check(context, type, response, "response", covered);
+        public HashSet<ITypeSymbol> Covered { get; } = covered;
+
+        /// <summary>The roots each type of the assembly contributes, keyed by the type.</summary>
+        public Dictionary<ISymbol, List<JsonMetadataPlanner.Root>> RootsByType { get; } =
+            new(SymbolEqualityComparer.Default);
+
+        /// <summary>Why Elarion's generator does not describe a root, or null when it does.</summary>
+        public Dictionary<ITypeSymbol, string?> Descriptions { get; } = new(SymbolEqualityComparer.Default);
+
+        public OwnModule? ModuleOf(INamedTypeSymbol type) {
+            var ns = JsonContextDiscovery.NamespaceOf(type);
+            OwnModule? best = null;
+            foreach (var candidate in Modules) {
+                if (!ModuleScanner.Contains(candidate.Module, ns))
+                    continue;
+                if (best is null || candidate.Module.Namespace.Length > best.Module.Namespace.Length)
+                    best = candidate;
+            }
+
+            return best;
+        }
+
+        public static Scope Collect(Compilation compilation, KnownTypes known) {
+            var modules = new List<OwnModule>();
+            var contexts = new List<INamedTypeSymbol>();
+            if (ModuleMembership.ReadAssemblyModule(compilation.Assembly) is { IsContracts: false } part) {
+                modules.Add(new OwnModule(ModuleScanner.CreatePart(part.Name, string.Empty), null));
+                CollectTypes(compilation.Assembly.GlobalNamespace, null, contexts);
+            } else {
+                CollectTypes(compilation.Assembly.GlobalNamespace, modules, contexts);
+            }
+
+            var scope = new Scope(modules, new Dictionary<string, INamedTypeSymbol>(), []);
+            var firstByModule = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
+            var pending = new Stack<ITypeSymbol>();
+            contexts.Sort(static (a, b) => string.CompareOrdinal(a.ToDisplayString(), b.ToDisplayString()));
+            foreach (var context in contexts) {
+                if (scope.ModuleOf(context) is not { } owner)
+                    continue;
+
+                if (!firstByModule.ContainsKey(owner.Module.Name))
+                    firstByModule[owner.Module.Name] = context;
+
+                foreach (var attribute in context.GetAttributes())
+                    if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, known.JsonSerializable)
+                        && attribute.ConstructorArguments.Length > 0
+                        && attribute.ConstructorArguments[0].Value is ITypeSymbol root)
+                        pending.Push(root);
+            }
+
+            var covered = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+            while (pending.Count > 0) {
+                var type = pending.Pop();
+                if (!covered.Add(type))
+                    continue;
+
+                switch (type) {
+                    case IArrayTypeSymbol array:
+                        pending.Push(array.ElementType);
+                        break;
+                    case INamedTypeSymbol named:
+                        Expand(named, known, pending);
+                        break;
+                }
+            }
+
+            var result = new Scope(modules, firstByModule, covered);
+            if (JsonMetadataPlanner.Create(compilation) is not { } planner)
+                return result;
+
+            // The assembly's own shared metadata covers what the generator leaves out of its modules (ADR-0180); the
+            // name of its class does not matter here.
+            JsonMetadataEmitter.CoverShared(
+                compilation, planner, modules.Select(static m => m.Module).ToList(), "shared");
+
+            foreach (var type in JsonMetadataEmitter.AllTypes(compilation.Assembly.GlobalNamespace)) {
+                if (result.ModuleOf(type) is null)
+                    continue;
+
+                var roots = planner.RootsOf(type).ToList();
+                if (roots.Count == 0)
+                    continue;
+
+                result.RootsByType[type] = roots;
+                foreach (var root in roots)
+                    if (!result.Descriptions.ContainsKey(root.Type))
+                        result.Descriptions[root.Type] = planner.Describe(
+                            root.Type,
+                            new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default),
+                            new HashSet<string>(StringComparer.Ordinal));
+            }
+
+            return result;
+        }
+
+        private static void CollectTypes(
+            INamespaceOrTypeSymbol container, List<OwnModule>? modules, List<INamedTypeSymbol> contexts) {
+            foreach (var member in container.GetMembers()) {
+                if (member is INamespaceSymbol @namespace) {
+                    CollectTypes(@namespace, modules, contexts);
+                    continue;
+                }
+
+                if (member is not INamedTypeSymbol type)
+                    continue;
+
+                if (JsonContextDiscovery.IsDiscoverable(type))
+                    contexts.Add(type);
+
+                if (modules is not null && ReadModuleName(type) is { } name)
+                    modules.Add(new OwnModule(
+                        new ModuleScanner.Module(
+                            name, JsonContextDiscovery.NamespaceOf(type), type.Name, ModuleScanner.BuildMetadataName(type)),
+                        type));
+
+                CollectTypes(type, modules, contexts);
+            }
+        }
+
+        private static string? ReadModuleName(INamedTypeSymbol type) {
+            foreach (var attribute in type.GetAttributes())
+                if (attribute.AttributeClass?.ToDisplayString() == ElarionGeneratorConventions.AppModuleAttribute
+                    && attribute.ConstructorArguments.Length > 0
+                    && attribute.ConstructorArguments[0].Value is string name)
+                    return name;
+
+            return null;
         }
     }
 
-    // [Handler] with no name-routed transport left (Transports = 0) is dispatched in process only.
-    private static bool IsOnATransport(INamedTypeSymbol type, KnownTypes known) {
-        foreach (var attribute in type.GetAttributes()) {
-            if (!SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, known.HandlerAttribute))
-                continue;
+    private static void AnalyzeType(SymbolAnalysisContext context, Lazy<Scope> scope) {
+        var type = (INamedTypeSymbol)context.Symbol;
+        if (!scope.Value.RootsByType.TryGetValue(type, out var roots) || scope.Value.ModuleOf(type) is not { } module)
+            return;
 
-            foreach (var argument in attribute.NamedArguments)
-                if (argument.Key == "Transports" && argument.Value.Value is int transports)
-                    return transports != 0;
-
-            return true;
-        }
-
-        return false;
+        // A handler on no transport (Transports = 0) is dispatched in process only: its types are described when
+        // they can be, and not checked.
+        foreach (var root in roots)
+            if (root.Checked)
+                Check(context, type, root, module, scope.Value);
     }
 
     private static void Check(
         SymbolAnalysisContext context,
-        INamedTypeSymbol handler,
-        ITypeSymbol type,
-        string role,
-        Lazy<HashSet<ITypeSymbol>?> covered) {
-        // Only a concrete type this assembly declares: a framework, shared-kernel or collection type is another
-        // context's to list (or the framework's), and a type parameter is checked where it is bound.
-        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Interface } named
-            || !SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, context.Compilation.Assembly)
-            || ContainsTypeParameter(named))
+        INamedTypeSymbol owner,
+        JsonMetadataPlanner.Root root,
+        OwnModule module,
+        Scope scope) {
+        var type = root.Type;
+        if (ContainsTypeParameter(type) || !MentionsModuleType(type, module.Module.Name, context.Compilation)
+            || scope.Covered.Contains(type)
+            || !scope.Descriptions.TryGetValue(type, out var reason) || reason is null)
             return;
 
-        if (covered.Value is not { } types || types.Contains(named))
-            return;
+        var properties = ImmutableDictionary.CreateBuilder<string, string?>();
+        properties[ContractTypeDisplayProperty] = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        properties[ContractTypeShortProperty] = type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+        if (type is INamedTypeSymbol { IsGenericType: false } named) {
+            properties[ContractTypeProperty] = ModuleScanner.BuildMetadataName(named);
+            if (named.ContainingType is not null)
+                properties[TypeInfoPropertyNameProperty] = NestedName(named);
+        }
 
+        properties[ModuleNameProperty] = module.Module.Name;
+        properties[NamespaceProperty] = module.Type is null
+            ? JsonContextDiscovery.NamespaceOf(owner)
+            : module.Module.Namespace;
+        if (module.Type is not null)
+            properties[ModuleTypeProperty] = module.Module.MetadataName;
+        if (scope.FirstContextByModule.TryGetValue(module.Module.Name, out var target))
+            properties[ContextProperty] = ModuleScanner.BuildMetadataName(target);
+
+        var site = root.Site;
         context.ReportDiagnostic(Diagnostic.Create(
             TypeNotInJsonContext,
-            handler.Locations[0],
-            handler.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            role,
-            named.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
+            site.Locations.FirstOrDefault(static l => l.IsInSource) ?? owner.Locations[0],
+            properties.ToImmutable(),
+            site is IPropertySymbol property
+                ? owner.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) + "." + property.Name
+                : site.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            root.Role,
+            type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat),
+            module.Module.Name,
+            reason));
     }
 
-    private static bool ContainsTypeParameter(INamedTypeSymbol type) {
-        for (var current = type; current is not null; current = current.ContainingType)
-            foreach (var argument in current.TypeArguments)
-                if (argument is ITypeParameterSymbol
-                    || (argument is INamedTypeSymbol named && ContainsTypeParameter(named)))
+    /// <summary>The name System.Text.Json's metadata property gets for a nested type: its containing types' names and
+    /// its own, joined (<c>CreateInvoice.Command</c> becomes <c>CreateInvoiceCommand</c>).</summary>
+    private static string NestedName(INamedTypeSymbol type) {
+        var name = type.Name;
+        for (var current = type.ContainingType; current is not null; current = current.ContainingType)
+            name = current.Name + name;
+        return name;
+    }
+
+    // Whether the type, a type argument or an array element of it is declared by the module: in this assembly, or in
+    // the module's contract assembly. A type the module does not declare is another context's to list.
+    private static bool MentionsModuleType(ITypeSymbol type, string moduleName, Compilation compilation) {
+        switch (type) {
+            case IArrayTypeSymbol array:
+                return MentionsModuleType(array.ElementType, moduleName, compilation);
+            case INamedTypeSymbol named:
+                if (named.TypeKind is TypeKind.Class or TypeKind.Struct or TypeKind.Interface or TypeKind.Enum
+                    && named.ContainingAssembly is { } assembly
+                    && (SymbolEqualityComparer.Default.Equals(assembly, compilation.Assembly)
+                        || ModuleMembership.ReadAssemblyModule(assembly) is { IsContracts: true } contracts
+                        && contracts.Name == moduleName))
                     return true;
 
-        return false;
-    }
+                foreach (var argument in named.TypeArguments)
+                    if (MentionsModuleType(argument, moduleName, compilation))
+                        return true;
 
-    private static HashSet<ITypeSymbol>? CollectCoveredTypes(Compilation compilation, KnownTypes known) {
-        var pending = new Stack<ITypeSymbol>();
-        var anyContext = false;
-        CollectListedTypes(compilation.Assembly.GlobalNamespace, known, pending, ref anyContext);
-        if (!anyContext)
-            return null;
-
-        var covered = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        while (pending.Count > 0) {
-            var type = pending.Pop();
-            if (!covered.Add(type))
-                continue;
-
-            switch (type) {
-                case IArrayTypeSymbol array:
-                    pending.Push(array.ElementType);
-                    break;
-                case INamedTypeSymbol named:
-                    Expand(named, known, pending);
-                    break;
-            }
-        }
-
-        return covered;
-    }
-
-    private static void CollectListedTypes(
-        INamespaceOrTypeSymbol container, KnownTypes known, Stack<ITypeSymbol> listed, ref bool anyContext) {
-        foreach (var member in container.GetMembers()) {
-            if (member is INamespaceSymbol @namespace) {
-                CollectListedTypes(@namespace, known, listed, ref anyContext);
-                continue;
-            }
-
-            if (member is not INamedTypeSymbol type)
-                continue;
-
-            if (DerivesFrom(type, known.JsonContext)) {
-                anyContext = true;
-                foreach (var attribute in type.GetAttributes())
-                    if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, known.JsonSerializable)
-                        && attribute.ConstructorArguments.Length > 0
-                        && attribute.ConstructorArguments[0].Value is ITypeSymbol root)
-                        listed.Push(root);
-            }
-
-            CollectListedTypes(type, known, listed, ref anyContext);
+                return false;
+            default:
+                return false;
         }
     }
 
-    private static bool DerivesFrom(INamedTypeSymbol type, INamedTypeSymbol ancestor) {
-        for (var current = type.BaseType; current is not null; current = current.BaseType)
-            if (SymbolEqualityComparer.Default.Equals(current, ancestor))
+    private static bool ContainsTypeParameter(ITypeSymbol type) {
+        switch (type) {
+            case ITypeParameterSymbol:
                 return true;
-
-        return false;
+            case IArrayTypeSymbol array:
+                return ContainsTypeParameter(array.ElementType);
+            case INamedTypeSymbol named:
+                for (var current = named; current is not null; current = current.ContainingType)
+                    foreach (var argument in current.TypeArguments)
+                        if (ContainsTypeParameter(argument))
+                            return true;
+                return false;
+            default:
+                return false;
+        }
     }
 
     // What the System.Text.Json generator generates metadata for once a type is listed. Broader is safe here: a
-    // type wrongly counted as covered is a missed warning, never a false one.
+    // type wrongly counted as covered is a missed error, never a false one.
     private static void Expand(INamedTypeSymbol type, KnownTypes known, Stack<ITypeSymbol> pending) {
         foreach (var argument in type.TypeArguments)
             pending.Push(argument);

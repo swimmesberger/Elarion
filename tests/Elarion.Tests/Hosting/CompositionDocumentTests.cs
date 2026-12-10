@@ -1,0 +1,253 @@
+using System.Text.Json;
+using AwesomeAssertions;
+using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Scheduling;
+using Elarion.Features;
+using Elarion.Hosting;
+using Elarion.Migrations;
+using Elarion.Modules;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Xunit;
+
+namespace Elarion.Tests.Hosting;
+
+/// <summary>
+/// The composition document (ADR-0163, spec 0035): what a host composes, written by the application's
+/// <c>composition</c> command from its registrations, without a database and without building a provider.
+/// </summary>
+public sealed class CompositionDocumentTests : IDisposable {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly string _contentRoot = Directory.CreateTempSubdirectory("elarion-composition-").FullName;
+
+    public interface IWorkerDirectory;
+
+    public interface ITimeEntryRule;
+
+    private sealed class StaffDirectory : IWorkerDirectory;
+
+    private sealed class NoBlockBeyondADay : ITimeEntryRule;
+
+    private sealed class NoWeekends : ITimeEntryRule;
+
+    private sealed class NoNights : ITimeEntryRule;
+
+    private static readonly ElarionCompositionDescription Description = new() {
+        Application = new ElarionComposedAssembly { Name = "Acme.Host", Version = "1.0.0+abc" },
+        Modules = [
+            new ElarionComposedModule {
+                Name = "TimeTracking",
+                Assembly = new ElarionComposedAssembly { Name = "Acme.TimeTracking", Version = "2.1.0" },
+                Contracts = new ElarionComposedAssembly { Name = "Acme.TimeTracking.Contract", Version = "2.1.0" },
+                Parts = [new ElarionComposedAssembly { Name = "Acme.TimeTracking.Csv", Version = "2.1.0" }],
+                IsSwitchable = true,
+                Schema = "time_tracking",
+                ReadSurface = ["time_tracking.weekly_hours"],
+                RequiredPorts = [typeof(IWorkerDirectory)],
+                ExtensionPoints = [typeof(ITimeEntryRule)],
+                Operations = ["timeTracking.record", "timeTracking.exportCsv"]
+            },
+            new ElarionComposedModule {
+                Name = "Payroll",
+                Assembly = new ElarionComposedAssembly { Name = "Acme.Payroll", Version = "2.1.0" },
+                DependsOn = ["TimeTracking"],
+                Reads = ["TimeTracking"],
+                OptionalReads = ["Billing"]
+            }
+        ]
+    };
+
+    public void Dispose() {
+        Directory.Delete(_contentRoot, recursive: true);
+    }
+
+    [Fact]
+    public void TheDocument_SaysWhatTheHostComposes_FromTheBuildAndTheRegistrations() {
+        var builder = Builder();
+        builder.Services.AddSingleton<IWorkerDirectory, StaffDirectory>();
+        builder.Services.AddSingleton<ITimeEntryRule, NoBlockBeyondADay>();
+        builder.Services.AddSingleton<ITimeEntryRule>(static _ => new NoWeekends());
+        // A module's [Service] under a module contract: registered through the forwarder's factory, named by its type.
+        builder.Services.Add(new ModuleContractServiceDescriptor(typeof(ITimeEntryRule), typeof(NoNights),
+            static _ => new NoNights(), ServiceLifetime.Singleton));
+        builder.Services.AddKeyedSingleton<IWorkerDirectory, StaffDirectory>("other");
+        builder.Services.AddSingleton(new PermissionCatalogModule {
+            Module = "TimeTracking",
+            Permissions = [
+                new PermissionCatalogEntry { Permission = "timeTracking.record", Resource = "timeTracking", Verb = "record" },
+                new PermissionCatalogEntry { Permission = "timeTracking.export", Resource = "timeTracking", Verb = "export" }
+            ],
+            Roles = []
+        });
+        builder.Services.AddElarionBackendFeatureFlag("timeTracking.overtime", "TimeTracking");
+        builder.Services.AddSingleton(new ScheduledJobDescriptor {
+            Name = "timeTracking.closeWeek", InvokeAsync = static (_, _, _, _) => ValueTask.CompletedTask
+        });
+        Compose(builder);
+
+        using var document = Document(builder);
+
+        var root = document.RootElement;
+        root.GetProperty("format").GetInt32().Should().Be(1);
+        root.GetProperty("application").GetProperty("version").GetString().Should().Be("1.0.0+abc");
+        root.GetProperty("database").GetString().Should().Be("InMemory");
+        root.GetProperty("jobs").EnumerateArray().Select(static j => j.GetString()).Should().Equal("timeTracking.closeWeek");
+
+        var modules = root.GetProperty("modules").EnumerateArray().ToList();
+        modules.Select(static m => m.GetProperty("name").GetString()).Should().Equal("TimeTracking", "Payroll");
+
+        var timeTracking = modules[0];
+        timeTracking.GetProperty("assembly").GetProperty("name").GetString().Should().Be("Acme.TimeTracking");
+        timeTracking.GetProperty("contracts").GetProperty("name").GetString().Should().Be("Acme.TimeTracking.Contract");
+        timeTracking.GetProperty("parts")[0].GetProperty("name").GetString().Should().Be("Acme.TimeTracking.Csv");
+        timeTracking.GetProperty("switch").GetString().Should().Be("Modules:TimeTracking:Enabled");
+        timeTracking.GetProperty("enabled").GetBoolean().Should().BeTrue();
+        timeTracking.GetProperty("schema").GetString().Should().Be("time_tracking");
+        timeTracking.GetProperty("readSurface").EnumerateArray().Select(static r => r.GetString())
+            .Should().Equal("time_tracking.weekly_hours");
+        timeTracking.GetProperty("reads").GetArrayLength().Should().Be(0);
+        var port = timeTracking.GetProperty("requiredPorts")[0];
+        port.GetProperty("type").GetString().Should().Be(typeof(IWorkerDirectory).FullName!.Replace('+', '.'));
+        port.GetProperty("implementations").EnumerateArray().Select(static i => i.GetString())
+            .Should().Equal(new[] { typeof(StaffDirectory).FullName!.Replace('+', '.') }, "a keyed registration does not count");
+        timeTracking.GetProperty("extensionPoints")[0].GetProperty("contributions").EnumerateArray()
+            .Select(static i => i.GetString())
+            .Should().Equal(typeof(NoBlockBeyondADay).FullName!.Replace('+', '.'), "a factory",
+                typeof(NoNights).FullName!.Replace('+', '.'));
+        timeTracking.GetProperty("operations").EnumerateArray().Select(static o => o.GetString())
+            .Should().Equal("timeTracking.exportCsv", "timeTracking.record");
+        timeTracking.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString())
+            .Should().Equal("timeTracking.export", "timeTracking.record");
+        timeTracking.GetProperty("flags").EnumerateArray().Select(static f => f.GetString())
+            .Should().Equal("timeTracking.overtime");
+
+        var payroll = modules[1];
+        payroll.GetProperty("contracts").ValueKind.Should().Be(JsonValueKind.Null);
+        payroll.GetProperty("switch").ValueKind.Should().Be(JsonValueKind.Null, "the host did not name it switchable");
+        payroll.GetProperty("dependsOn").EnumerateArray().Select(static d => d.GetString()).Should().Equal("TimeTracking");
+        payroll.GetProperty("reads").EnumerateArray().Select(static d => d.GetString()).Should().Equal("TimeTracking");
+        payroll.GetProperty("optionalReads").EnumerateArray().Select(static d => d.GetString()).Should().Equal("Billing");
+        payroll.GetProperty("readSurface").GetArrayLength().Should().Be(0);
+        payroll.GetProperty("permissions").GetArrayLength().Should().Be(0);
+        payroll.GetProperty("operations").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public void AModuleConfigurationSwitchesOff_IsListedAsOff_WithWhatTheBuildKnows() {
+        var builder = Builder();
+        builder.Configuration.AddInMemoryCollection([new("Modules:TimeTracking:Enabled", "false")]);
+        Compose(builder);
+
+        using var document = Document(builder);
+
+        var timeTracking = document.RootElement.GetProperty("modules")[0];
+        timeTracking.GetProperty("enabled").GetBoolean().Should().BeFalse();
+        timeTracking.GetProperty("schema").GetString().Should().Be("time_tracking");
+        timeTracking.GetProperty("requiredPorts")[0].GetProperty("implementations").GetArrayLength().Should().Be(0);
+        timeTracking.GetProperty("operations").GetArrayLength().Should().Be(2, "the build knows them");
+    }
+
+    [Fact]
+    public void TheDocument_IsTheSameForTheSameComposition_AndEndsInOneLineFeed() {
+        var first = Builder();
+        Compose(first);
+        var second = Builder();
+        Compose(second);
+
+        var text = Text(first);
+
+        text.Should().Be(Text(second));
+        text.Should().NotContain("\r").And.EndWith("}\n");
+    }
+
+    [Fact]
+    public async Task TheCompositionCommand_WritesTheDocumentToTheContentRoot() {
+        var builder = Builder();
+        Compose(builder);
+
+        var exitCode = await builder.RunElarionCommandAsync(["composition"], Ct);
+
+        exitCode.Should().Be(0);
+        var written = await File.ReadAllTextAsync(Path.Combine(_contentRoot, ElarionCompositionDocument.FileName), Ct);
+        written.Should().Be(Text(builder));
+    }
+
+    [Fact]
+    public async Task TheCompositionCommand_WritesWhereOutputSays() {
+        var builder = Builder();
+        Compose(builder);
+
+        var exitCode = await builder.RunElarionCommandAsync(["composition", "--output", "deploy/app.json"], Ct);
+
+        exitCode.Should().Be(0);
+        File.Exists(Path.Combine(_contentRoot, "deploy", "app.json")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task TheCompositionCommand_RefusesAnUnknownArgument() {
+        var builder = Builder();
+        Compose(builder);
+
+        var exitCode = await builder.RunElarionCommandAsync(["composition", "--force"], Ct);
+
+        exitCode.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task OtherArguments_StartTheApplication() {
+        var builder = Builder();
+        Compose(builder);
+
+        (await builder.RunElarionCommandAsync([], Ct)).Should().BeNull();
+        (await builder.RunElarionCommandAsync(["--urls", "http://localhost:5000"], Ct)).Should().BeNull();
+        (await builder.RunElarionCommandAsync(["db", "status"], Ct)).Should().BeNull(
+            "the database commands come with Elarion.Migrations, which this host does not register");
+    }
+
+    [Fact]
+    public async Task TheDatabaseCommands_JoinTheSameCommandLine() {
+        var builder = Builder();
+        builder.Services.AddElarionMigrations();
+        Compose(builder);
+
+        builder.Services.Count(static d => d.ServiceType == typeof(IElarionCommand))
+            .Should().Be(2, "the database commands and the composition command");
+        (await builder.RunElarionCommandAsync(["db", "help"], Ct)).Should().Be(0);
+    }
+
+    [Fact]
+    public void AHostNotComposedWithAddElarion_HasNoDocument() {
+        var builder = Builder();
+
+        ElarionCompositionDocument.IsComposed(builder.Services).Should().BeFalse();
+        var act = () => ElarionCompositionDocument.Write(builder.Services, builder.Configuration, Stream.Null);
+        act.Should().Throw<InvalidOperationException>().WithMessage("*not composed with builder.AddElarion*");
+    }
+
+    private HostApplicationBuilder Builder() {
+        return Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
+            EnvironmentName = Environments.Production,
+            ContentRootPath = _contentRoot
+        });
+    }
+
+    private static void Compose(IHostApplicationBuilder builder) {
+        ElarionComposition.Compose(builder, static elarion => elarion.UseInMemory(),
+            static elarion => elarion.Describe(Description),
+            static (services, validate) => services.BuildServiceProvider(
+                new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
+    }
+
+    private static string Text(IHostApplicationBuilder builder) {
+        using var stream = new MemoryStream();
+        ElarionCompositionDocument.Write(builder.Services, builder.Configuration, stream);
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    private static JsonDocument Document(IHostApplicationBuilder builder) {
+        return JsonDocument.Parse(Text(builder));
+    }
+}

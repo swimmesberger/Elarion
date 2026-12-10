@@ -23,7 +23,7 @@ internal static class RpcMethodEmission {
         "Handler is not in any module",
         "Handler '{0}' is annotated with [Handler] but its namespace is not under any [AppModule]; it will be "
         + "registered unconditionally (not gated by a module feature flag)",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
@@ -32,7 +32,7 @@ internal static class RpcMethodEmission {
         "Handler has no resolvable request/response shape",
         "Handler '{0}' is annotated with [Handler] but does not implement IHandler<TRequest, TResponse> with a "
         + "Result<T> response; no operation will be generated",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
@@ -41,7 +41,7 @@ internal static class RpcMethodEmission {
         "Duplicate operation name",
         "Operation name '{0}' is produced by more than one handler; operation names must be unique across the bus — "
         + "give one an explicit [Handler(\"...\")] name (inferred names can collide)",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
@@ -59,7 +59,7 @@ internal static class RpcMethodEmission {
         "A written resource is read by no query",
         "Operation '{0}' declares [Writes(\"{1}\")], but no query of the application reads '{1}', so the declaration "
         + "invalidates nothing — check the spelling, or declare [Reads(\"{1}\")] on the queries that show it",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
@@ -68,17 +68,17 @@ internal static class RpcMethodEmission {
         "[Reads] or [Writes] does not match the request kind",
         "Handler '{0}' declares [{1}] but its request is {2}; a query declares what it reads ([Reads]) and any other "
         + "operation what it writes ([Writes]), so this declaration is ignored",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
 
     public static readonly DiagnosticDescriptor StreamedFileOnJsonTransport = new(
         "ELRPC005",
         "A streamed file cannot be carried by a [Handler] transport",
-        "Handler '{0}' responds with ElarionStreamedFile, which only HTTP can carry; JSON-RPC, MCP and connections need a "
+        "Handler '{0}' responds with ElarionStreamedFile, which only an [HttpEndpoint] can carry; the operation wire, MCP and connections need a "
         + "payload that serializes. Remove [Handler] and map it with [HttpEndpoint] alone, or respond with ElarionFile "
         + "(small files) or a pending blob the client downloads (large files).",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 
@@ -100,10 +100,14 @@ internal static class RpcMethodEmission {
         bool HasServerChecks,
         EquatableArray<ClientTag> Tags,
         // [RequirePermissionFor], in declaration order (ADR-0121).
-        EquatableArray<ClientMemberPermission> MemberPermissions = default) {
+        EquatableArray<ClientMemberPermission> MemberPermissions = default,
+        // The operation requires the permission named like it (ADR-0141), which ClientRequirementScopes adds to
+        // Permissions once it knows the resolved name; a model leaving that stage, or decoded from a manifest, has it
+        // resolved and this flag cleared.
+        bool TakesOperationPermission = false) {
         public bool IsEmpty =>
             !AllowAnonymous && !RequiresAuthentication && Permissions.IsEmpty && Roles.IsEmpty && !HasServerChecks
-            && Tags.IsEmpty && MemberPermissions.IsEmpty;
+            && Tags.IsEmpty && MemberPermissions.IsEmpty && !TakesOperationPermission;
     }
 
     /// <summary>
@@ -154,7 +158,7 @@ internal static class RpcMethodEmission {
         string RequestTypeFqn,
         string ResponseTypeFqn,
         string? ToolName,
-        bool OnJsonRpc,
+        bool OnRpc,
         bool OnMcp,
         bool OnConnection,
         string? Description,
@@ -180,18 +184,31 @@ internal static class RpcMethodEmission {
     /// declared error contract (ADR-0080) is registered with it, so the schema export lists the errors and the
     /// runtime verifies handler failures against them.
     /// </summary>
-    public static void AppendMapHandler(StringBuilder sb, Model entry, string indent, string registryVar) {
+    /// <remarks>
+    /// <paramref name="module"/> is the module the operation belongs to (ADR-0162), written into its client metadata so
+    /// the schema names it per method and an export can be filtered to one module; <see langword="null"/> for an
+    /// operation under no module. It never changes the operation name.
+    /// </remarks>
+    public static void AppendMapHandler(
+        StringBuilder sb, Model entry, string indent, string registryVar, string? module = null) {
+        var client = entry.Client is { IsEmpty: false } || module is not null
+            ? $", client: {ClientExpression(entry.Client, module)}"
+            : "";
         sb.AppendLine(
             $"{indent}{registryVar}.Map<{entry.RequestTypeFqn}, {entry.ResponseTypeFqn}>("
             + $"{Literal(entry.MethodName)}, {TransportsExpression(entry)}"
             + (entry.IsIdempotent ? ", idempotent: true" : "")
             + $", errors: {ErrorsExpression(entry)}"
-            + (entry.Client is { IsEmpty: false } client ? $", client: {ClientExpression(client)}" : "")
+            + client
             + ");");
     }
 
-    private static string ClientExpression(ClientMetadata client) {
+    private static string ClientExpression(ClientMetadata? client, string? module) {
         var members = new List<string>();
+        if (module is not null) members.Add($"Module = {Literal(module)}");
+        if (client is null)
+            return $"new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata {{ {string.Join(", ", members)} }}";
+
         if (client.AllowAnonymous) members.Add("AllowAnonymous = true");
         if (client.RequiresAuthentication) members.Add("RequiresAuthentication = true");
         if (!client.Permissions.IsEmpty)
@@ -233,10 +250,11 @@ internal static class RpcMethodEmission {
     };
 
     /// <summary>
-    /// Reads the client metadata a handler declares itself (its own and its base types' attributes, which are all
-    /// <c>Inherited = true</c>, matching the runtime authorization decorator). Authentication required by an
-    /// <c>[ElarionAuthorizationDefaults]</c> in scope is merged in a second stage (<see cref="ClientRequirementScopes"/>),
-    /// which also resolves the catalog references of member-scoped permissions.
+    /// Reads the client metadata of a handler (its own and its base types' attributes, which are all
+    /// <c>Inherited = true</c>, matching the runtime authorization decorator), with the operation's implicit
+    /// requirement when it takes one (ADR-0141): an authenticated caller holding the permission named like the
+    /// operation. That permission is added in a second stage (<see cref="ClientRequirementScopes"/>), which knows the
+    /// resolved name of an inferred operation and also resolves the catalog references of member-scoped permissions.
     /// </summary>
     public static ClientMetadata ReadClientMetadata(INamedTypeSymbol type, ITypeSymbol requestType, Compilation compilation) {
         var allowAnonymous = false;
@@ -289,14 +307,18 @@ internal static class RpcMethodEmission {
         var memberPermissions = MemberPermissionDiscovery.Read(type, requestType, compilation, null)
             .Select(static requirement => new ClientMemberPermission(requirement.Member, requirement.Values, requirement.AnyOf))
             .ToEquatableArray();
+        // A [Handler] responds with Result<T>, so it can always refuse a call.
+        var takesOperationPermission = OperationDefaults.TakesImplicitRequirement(type, requestType, canRefuse: true);
         return new ClientMetadata(
             false,
-            permissions.Count > 0 || roles.Count > 0 || hasServerChecks || !memberPermissions.IsEmpty,
+            takesOperationPermission || permissions.Count > 0 || roles.Count > 0 || hasServerChecks
+            || !memberPermissions.IsEmpty || OperationDefaults.DeclaresCallerRequirement(type),
             permissions.ToEquatableArray(),
             roles.ToEquatableArray(),
             hasServerChecks,
             sortedTags,
-            memberPermissions);
+            memberPermissions,
+            takesOperationPermission);
     }
 
     private static string ErrorsExpression(Model entry) {
@@ -327,19 +349,19 @@ internal static class RpcMethodEmission {
     /// <summary>The fully-qualified <c>HandlerTransports</c> flag expression for an entry's surfaces.</summary>
     public static string TransportsExpression(Model entry) {
         const string ns = "global::Elarion.Abstractions.HandlerTransports";
-        if (entry.OnJsonRpc && entry.OnMcp && entry.OnConnection)
+        if (entry.OnRpc && entry.OnMcp && entry.OnConnection)
             return $"{ns}.All";
 
         var parts = new List<string>(3);
-        if (entry.OnJsonRpc)
-            parts.Add($"{ns}.JsonRpc");
+        if (entry.OnRpc)
+            parts.Add($"{ns}.Rpc");
         if (entry.OnMcp)
             parts.Add($"{ns}.Mcp");
         if (entry.OnConnection)
             parts.Add($"{ns}.Connection");
-        // No flag set cannot come from the attribute (its default is All); keep the historical JSON-RPC
+        // No flag set cannot come from the attribute (its default is All); keep the historical RPC
         // fallback so a malformed constant still maps somewhere deterministic.
-        return parts.Count > 0 ? string.Join(" | ", parts) : $"{ns}.JsonRpc";
+        return parts.Count > 0 ? string.Join(" | ", parts) : $"{ns}.Rpc";
     }
 
     /// <summary>
@@ -387,7 +409,7 @@ internal static class RpcMethodEmission {
         var isNameInferred = string.IsNullOrEmpty(explicitName);
         var operationName = isNameInferred ? InferOperationName(type.Name) : explicitName!;
 
-        var (onJsonRpc, onMcp, onConnection) = ReadTransports(attr);
+        var (onRpc, onMcp, onConnection) = ReadTransports(attr);
 
         ct.ThrowIfCancellationRequested();
         if (!HandlerShape.TryResolve(type, out var requestType, out var responseInner, out _)) {
@@ -415,8 +437,12 @@ internal static class RpcMethodEmission {
         var parameters = CollectParameterDescriptions(requestType, descriptionType);
         var isIdempotent = HasIdempotentAttribute(type);
         var errors = ErrorContractDiscovery.Collect(type, requestType, compilation, isIdempotent, report, responseInner);
-        if (report is not null)
+        if (report is not null) {
             ErrorContractDiscovery.VerifyResponseContract(type, responseInner, report);
+            // The schema describes the request only where a client reads it: the operation wire and MCP.
+            if (onRpc || onMcp)
+                RequestMemberDefaults.VerifyRequestContract(type, requestType, report);
+        }
 
         model = new Model(
             operationName,
@@ -424,7 +450,7 @@ internal static class RpcMethodEmission {
             requestType.ToDisplayString(fmt),
             responseInner.ToDisplayString(fmt),
             toolName,
-            onJsonRpc,
+            onRpc,
             onMcp,
             onConnection,
             description,
@@ -446,7 +472,7 @@ internal static class RpcMethodEmission {
     /// query reads, anything else writes; the other one is reported (<see cref="ResourceDeclarationOnWrongKind"/>)
     /// and ignored.
     /// </summary>
-    private static ResourceDeclaration ReadResources(
+    internal static ResourceDeclaration ReadResources(
         INamedTypeSymbol type, ITypeSymbol requestType, Action<DiagnosticInfo>? report) {
         var isQuery = requestType is INamedTypeSymbol named && HandlerShape.Implements(named, "Elarion.Abstractions.IQuery");
         var expected = isQuery ? ReadsAttributeMetadataName : WritesAttributeMetadataName;
@@ -520,10 +546,10 @@ internal static class RpcMethodEmission {
             : moduleName;
     }
 
-    // HandlerTransports flags: JsonRpc = 1, Mcp = 2, Connection = 4, All = 7 (default when the named
-    // argument is absent). A constant baked by an older Elarion (All = 3) decodes as JSON-RPC + MCP only —
+    // HandlerTransports flags: Rpc = 1, Mcp = 2, Connection = 4, All = 7 (default when the named
+    // argument is absent). A constant baked by an older Elarion (All = 3) decodes as RPC + MCP only —
     // correct: that compilation never opted into the connection surface.
-    internal static (bool OnJsonRpc, bool OnMcp, bool OnConnection) ReadTransports(AttributeData attr) {
+    internal static (bool OnRpc, bool OnMcp, bool OnConnection) ReadTransports(AttributeData attr) {
         var transports = 7;
         foreach (var named in attr.NamedArguments)
             if (named.Key == "Transports" && named.Value.Value is int value) {

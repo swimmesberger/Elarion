@@ -1,8 +1,8 @@
 using AwesomeAssertions;
 using Elarion.Settings;
-using Elarion.Settings.EntityFrameworkCore;
+using Elarion.Settings.Sql;
 using Elarion.Settings.PostgreSql;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -16,14 +16,14 @@ public sealed class PostgreSqlSettingsChangeRegistrationTests {
     private static ServiceCollection CreateServices() {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContext<SettingsIntegrationDbContext>(options => options.UseNpgsql(ConnectionString));
+        services.AddElarionPostgreSql(ConnectionString);
         return services;
     }
 
     [Fact]
     public void ReplacesInProcessChangeSourceAndPublisher() {
         var services = CreateServices();
-        services.AddElarionSettingsEntityFrameworkCore<SettingsIntegrationDbContext>();
+        services.AddElarionSqlSettings();
         services.AddElarionPostgreSqlSettingsChanges(ConnectionString);
 
         using var provider = services.BuildServiceProvider();
@@ -33,26 +33,29 @@ public sealed class PostgreSqlSettingsChangeRegistrationTests {
     }
 
     [Fact]
-    public void IsAuthoritativeRegardlessOfRegistrationOrder() {
+    public async Task IsAuthoritativeRegardlessOfRegistrationOrder() {
         var services = CreateServices();
         services.AddElarionPostgreSqlSettingsChanges(ConnectionString);
-        services.AddElarionSettingsEntityFrameworkCore<SettingsIntegrationDbContext>();
+        services.AddElarionSqlSettings();
 
-        using var provider = services.BuildServiceProvider();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
         provider.GetRequiredService<ISettingsChangeSource>().Should().BeOfType<PostgreSqlSettingsChangeSource>();
-        provider.GetRequiredService<IEfCoreSettingsChangeNotifier>()
+        await using var scope = provider.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ISqlSettingsChangeNotifier>()
             .Should().BeOfType<PostgreSqlTransactionalSettingsChangeNotifier>();
     }
 
     [Fact]
-    public void RegistersTransactionalNotifierAndListener() {
+    public async Task RegistersTransactionalNotifierAndListener() {
         var services = CreateServices();
-        services.AddElarionSettingsEntityFrameworkCore<SettingsIntegrationDbContext>();
+        services.AddElarionSqlSettings();
         services.AddElarionPostgreSqlSettingsChanges(ConnectionString);
 
-        using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<IEfCoreSettingsChangeNotifier>()
-            .Should().BeOfType<PostgreSqlTransactionalSettingsChangeNotifier>();
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+        await using (var scope = provider.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ISqlSettingsChangeNotifier>()
+                .Should().BeOfType<PostgreSqlTransactionalSettingsChangeNotifier>();
+        }
         provider.GetServices<IHostedService>()
             .Should().ContainSingle(service => service is PostgreSqlSettingsChangeListener);
     }
@@ -62,7 +65,7 @@ public sealed class PostgreSqlSettingsChangeRegistrationTests {
         var services = CreateServices();
         var logger = new CapturingLogger();
         services.AddSingleton<ILoggerFactory>(new CapturingLoggerFactory(logger));
-        services.AddElarionSettingsEntityFrameworkCore<SettingsIntegrationDbContext>();
+        services.AddElarionSqlSettings();
         services.AddElarionPostgreSqlSettingsChanges(ConnectionString);
 
         await using var provider = services.BuildServiceProvider();

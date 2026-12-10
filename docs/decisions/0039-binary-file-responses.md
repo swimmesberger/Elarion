@@ -12,7 +12,7 @@ status: stable
   [ADR-0031](0031-imperative-handler-transport-mapping.md) (why HTTP mapping stays concrete),
   [ADR-0035](0035-protocol-neutral-staged-upload-seam.md) (resumable uploads feeding the staging area),
   [ADR-0040](0040-host-declared-module-endpoints.md) (the sibling seam for endpoints a handler cannot express),
-  the [http-endpoints](../capabilities/transports/http-endpoints.mdx), [json-rpc](../capabilities/transports/json-rpc.mdx),
+  the [http-endpoints](../capabilities/transports/http-endpoints.mdx), [json-rpc](../capabilities/transports/operations.mdx),
   and [blob-storage](../capabilities/blob-storage.mdx) docs.
 
 ## Context

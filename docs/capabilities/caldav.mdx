@@ -11,7 +11,7 @@ answers the calendar apps' WebDAV requests from it, so sync is exact on every no
 | Package | Role |
 | --- | --- |
 | `Elarion.WebDav` | The WebDAV core without a wire: the hardened XML reader, the `DavDispatcher`, `sync-collection`, the store seam `IDavCollectionStore`. NativeAOT-safe. |
-| `Elarion.WebDav.EntityFrameworkCore` | The store and its journal on the application's `DbContext`: `[GenerateElarionDavStore]`. PostgreSQL. |
+| `Elarion.WebDav.PostgreSql` | The store and its journal on the SQL session, with or without EF Core; its tables come from a migration stream of its own. PostgreSQL. |
 | `Elarion.CalDav` | Calendar sources, `ICalDavPublisher`, the calendar properties and reports. NativeAOT-safe. |
 | `Elarion.WebDav.AspNetCore` | The host: `MapElarionDav()`, `/.well-known/caldav`, the app-password scheme on the DAV routes only. |
 | `Elarion.AppPasswords` (+ `.EntityFrameworkCore`, `.AspNetCore`) | The credential calendar apps send: see [App passwords](/docs/capabilities/app-passwords). |
@@ -25,19 +25,20 @@ Why it is shaped this way, and what was rejected, is in
 
 ```bash
 dotnet add package Elarion.CalDav
-dotnet add package Elarion.WebDav.EntityFrameworkCore
+dotnet add package Elarion.WebDav.PostgreSql
 ```
 
 ```bash
 dotnet add package Elarion.WebDav.AspNetCore
-dotnet add package Elarion.AppPasswords.EntityFrameworkCore
+dotnet add package Elarion.AppPasswords.PostgreSql
 dotnet add package Elarion.AppPasswords.AspNetCore
 ```
 
 ```csharp
-builder.Services.AddElarionWebDavEntityFrameworkCore<AppDbContext>(builder.Configuration.GetSection("WebDav"));
+builder.Services.AddElarionMigrations();               // runs the store's migration stream
+builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));
 builder.Services.AddElarionCalDav(builder.Configuration.GetSection("CalDav"));
-builder.Services.AddElarionAppPasswordsEntityFrameworkCore<AppDbContext>(builder.Configuration.GetSection("AppPasswords"));
+builder.Services.AddElarionPostgreSqlAppPasswords(builder.Configuration.GetSection("AppPasswords"));
 builder.Services.AddAuthentication()
     .AddElarionAppPasswordAuthentication();          // plus AddElarionIdentityAppPasswordPrincipals<TUser>() or OnCreatePrincipal
 
@@ -113,7 +114,7 @@ Every DAV request invokes every registered source's handler through the handler 
 `[RequirePermission]`, resource rules with `WhereAuthorized` and `[FeatureGate]` decide what a calendar app shows
 exactly as they decide what the application shows. A source that answers not-found (a closed feature gate), forbidden or
 unauthorized shows no calendars; any other failure answers `500`. A calendar no source returns, and a principal or home
-of another user, answer `404`, never `403`. Leave `[Handler]` off a source's handler unless you also want it on JSON-RPC:
+of another user, answer `404`, never `403`. Leave `[Handler]` off a source's handler unless you also want it on the operation wire:
 it is invoked in process.
 
 A source name and a key are 1 to 64 ASCII letters, digits, `-` and `_`; a calendar's URL segment is `{source}.{key}`
@@ -276,19 +277,27 @@ objects as written, a counter, and a journal of changes:
 | `elarion_dav_objects` | The objects: name, `uid`, strong `etag`, `content`, `content_type`, the time span they cover (`range_start`, `range_end`). |
 | `elarion_dav_changes` | One row per change: the counter it was given, the object name, added/changed/removed, and when. |
 
-Map the tables onto the application's context and register the store:
+Register the store on the host's PostgreSQL database; the host runs the migration plan:
 
 ```csharp
-[GenerateDbSets]
-[GenerateElarionDavStore]                       // or modelBuilder.UseElarionDavStore() in OnModelCreating
-public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options);
-
-builder.Services.AddElarionWebDavEntityFrameworkCore<AppDbContext>(builder.Configuration.GetSection("WebDav"));
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the SQL session, with or without EF Core contexts on it
+builder.Services.AddElarionMigrations();
+builder.Services.AddElarionPostgreSqlWebDav(builder.Configuration.GetSection("WebDav"));
 ```
 
-Then create the tables with a migration. The store is scoped over the request's context: a publish joins the context's
-transaction, so a published object becomes visible exactly when the handler commits and disappears with a rollback.
-Without a transaction, a write runs in a transaction of its own.
+The store is written once against the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work)
+([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)),
+so it is the same in a host with EF Core and in an EF-free one. Its tables are version 1 of its own
+[migration stream](/docs/capabilities/migrations#module-migration-streams), `Elarion.WebDav` (history
+`elarion_webdav_schema_history`), which creates them only where they are missing: a database whose EF Core model
+created them with `[GenerateElarionDavStore]` or `UseElarionDavStore()` keeps them and every published object. Remove
+the attribute or the call, and delete the `DropTable` calls of the three tables from the next migration EF scaffolds.
+Another database than PostgreSQL is refused at the first start, with a message that names the store.
+
+The store is scoped on the request's session: a publish joins the unit of work's transaction, whether the handler
+writes through the session or through an EF Core context enlisted in it, so a published object becomes visible exactly
+when the handler commits and disappears with a rollback. Without a transaction, a write runs in a unit of work of its
+own.
 
 - **No change, no write.** Publishing bytes equal to the stored ones compares the entity tag and writes nothing, so a
   handler may re-publish after every save, and a nightly re-projection costs no client a refetch.

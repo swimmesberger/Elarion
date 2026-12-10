@@ -27,9 +27,11 @@ web-framework dependency. In a single-project host, reference both.
 ## Wiring
 
 ```csharp
-// Program.cs
+// Program.cs — before AddElarion, so its claim mapping and authorization options are the ones that hold.
 builder.Services.AddElarionIdentity<ApplicationUser, ApplicationRole, AppDbContext>();
-builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<AppDbContext>((o, connection) => o.UseNpgsql(connection)));
 ```
 
 `AddElarionIdentity<TUser, TRole, TDbContext>`:
@@ -39,7 +41,7 @@ builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(connectionString));
 - registers the transport-neutral authorizer via `AddElarionAuthorization`, so handler `[Require*]` attributes are enforced.
 
 Cookie/authentication policy (`ConfigureApplicationCookie`, login endpoints, `UseAuthentication`,
-`UseElarionCurrentUser`) stays the host's job — the package wires Identity and authorization, not your sign-in UX.
+`UseElarion`) stays the host's job — the package wires Identity and authorization, not your sign-in UX.
 
 ## The context composes Identity
 
@@ -51,7 +53,7 @@ its generator come from `Elarion.EntityFrameworkCore.Identity`, so this assembly
 [GenerateDbSets]
 [GenerateElarionIdentity<ApplicationUser, ApplicationRole, Guid>(SnakeCase = true)]
 public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureEntities(modelBuilder);
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => ConfigureElarion(modelBuilder);
 }
 
 public sealed class ApplicationUser : IdentityUser<Guid>;
@@ -61,10 +63,10 @@ public sealed class ApplicationRole : IdentityRole<Guid>;
 The bundled generator emits the seven Identity `DbSet`s (`db.Users`, `db.Roles`, `db.UserClaims`, …) and
 applies the full Identity model configuration — keys, composite keys, unique normalized indexes,
 relationships, max-lengths — through the EF generator's **per-feature** model-configuration seam (one seam per
-`[GenerateElarion…]` feature, so Identity composes with resource grants, idempotency keys, and any other feature
+`[GenerateElarion…]` feature, so Identity composes with settings, blob storage, and any other feature
 on the same context). The neutral `OnEntitiesConfigured` seam stays reserved for **your** hand-written model
 configuration — implement it for a global query filter or extra mapping without colliding with Identity. So the
-single `ConfigureEntities(modelBuilder)` call configures **both** your domain entities (from
+single `ConfigureElarion(modelBuilder)` call configures **both** your domain entities (from
 `[EntityConfiguration]`) and Identity, with no `<TUser, TRole, TKey>` repeated at the call site and no
 `IdentityDbContext` in the hierarchy. (Requires `[GenerateDbSets]` on the same context, else `ELIDN001`.)
 

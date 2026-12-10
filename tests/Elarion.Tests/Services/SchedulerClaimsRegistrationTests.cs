@@ -1,9 +1,10 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Scheduling;
-using Elarion.Scheduling.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Elarion.Migrations;
+using Elarion.Scheduling.PostgreSql;
+using Elarion.Scheduling.PostgreSql.Migrations;
+using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -37,62 +38,44 @@ public sealed class SchedulerClaimsRegistrationTests {
     }
 
     [Fact]
-    public void AddElarionSchedulerEntityFrameworkCore_ReplacesCoordinator_EitherOrder() {
+    public void AddElarionPostgreSqlSchedulerClaims_ReplacesCoordinator_EitherOrder() {
         var before = new ServiceCollection();
         before.AddLogging();
         before.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        before.AddDbContext<SchedulerClaimsDbContext>(options => options.UseNpgsql("Host=localhost;Database=elarion"));
-        before.AddElarionSchedulerEntityFrameworkCore<SchedulerClaimsDbContext>();
+        before.AddElarionPostgreSql("Host=localhost;Database=elarion");
+        before.AddElarionPostgreSqlSchedulerClaims();
         before.AddElarionScheduler();
 
         var after = new ServiceCollection();
         after.AddLogging();
         after.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        after.AddDbContext<SchedulerClaimsDbContext>(options => options.UseNpgsql("Host=localhost;Database=elarion"));
+        after.AddElarionPostgreSql("Host=localhost;Database=elarion");
         after.AddElarionScheduler();
-        after.AddElarionSchedulerEntityFrameworkCore<SchedulerClaimsDbContext>(options =>
-            options.ClaimRetention = TimeSpan.FromDays(2));
+        after.AddElarionPostgreSqlSchedulerClaims(options => options.ClaimRetention = TimeSpan.FromDays(2));
 
         foreach (var services in new[] { before, after }) {
             using var provider = services.BuildServiceProvider();
             provider.GetRequiredService<IScheduledOccurrenceCoordinator>()
-                .Should().BeOfType<EfCoreScheduledOccurrenceCoordinator<SchedulerClaimsDbContext>>();
+                .Should().BeOfType<PostgreSqlScheduledOccurrenceCoordinator>();
             provider.GetServices<IHostedService>()
-                .Should().Contain(service => service is SchedulerClaimPurgeService<SchedulerClaimsDbContext>);
+                .Should().ContainSingle(service => service is SchedulerClaimPurgeService);
         }
     }
 
     [Fact]
-    public void UseElarionSchedulerClaims_Defaults_MapClaimsTable() {
-        var modelBuilder = new ModelBuilder(new ConventionSet());
-        modelBuilder.UseElarionSchedulerClaims();
-        var model = modelBuilder.FinalizeModel();
+    public void AddElarionPostgreSqlSchedulerClaims_RegistersItsMigrationStreamAndTableStep_Once() {
+        var services = new ServiceCollection();
 
-        var claim = model.FindEntityType(typeof(SchedulerClaimEntity))!;
-        claim.GetTableName().Should().Be("elarion_scheduler_claims");
-        claim.FindPrimaryKey()!.Properties.Select(property => property.Name)
-            .Should().Equal(nameof(SchedulerClaimEntity.JobName), nameof(SchedulerClaimEntity.OccurrenceUtc));
-        claim.FindProperty(nameof(SchedulerClaimEntity.OccurrenceUtc))!.GetColumnName().Should().Be("occurrence_utc");
-        claim.GetIndexes().Single().GetDatabaseName().Should().Be("ix_elarion_scheduler_claims_purge");
-    }
+        services.AddElarionPostgreSqlSchedulerClaims();
+        services.AddElarionPostgreSqlSchedulerClaims();
 
-    [Fact]
-    public void UseElarionSchedulerClaims_OverridesAndPascalCase_AreApplied() {
-        var modelBuilder = new ModelBuilder(new ConventionSet());
-        modelBuilder.UseElarionSchedulerClaims("MyClaims", "jobs", false);
-        var model = modelBuilder.FinalizeModel();
-
-        var claim = model.FindEntityType(typeof(SchedulerClaimEntity))!;
-        claim.GetTableName().Should().Be("MyClaims");
-        claim.GetSchema().Should().Be("jobs");
-        claim.FindProperty(nameof(SchedulerClaimEntity.OccurrenceUtc))!.GetColumnName().Should().Be("OccurrenceUtc");
-        claim.GetIndexes().Single().GetDatabaseName().Should().Be("IX_MyClaims_Purge");
-    }
-}
-
-/// <summary>EF Core context mapping the scheduler-claims table for registration/integration tests.</summary>
-public sealed class SchedulerClaimsDbContext(DbContextOptions<SchedulerClaimsDbContext> options) : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        modelBuilder.UseElarionSchedulerClaims();
+        using var provider = services.BuildServiceProvider();
+        var stream = provider.GetServices<MigrationStream>().Should().ContainSingle().Subject;
+        stream.Name.Should().Be("Elarion.Scheduling");
+        stream.Schema.Should().BeNull();
+        stream.HistoryTableName.Should().Be("elarion_scheduler_schema_history");
+        provider.GetServices<ICodeMigration>().Should().ContainSingle()
+            .Which.Should().BeOfType<SchedulerClaimsTableMigration>()
+            .Which.Version.Should().Be("1");
     }
 }

@@ -27,13 +27,14 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   appropriate public package directly.
 - Generator implementation projects are bundled implementation details, not independently selectable
   packages. Do not reconstruct a second package catalog here.
-- Runtime packages build for `net10.0` (LTS) and `net11.0` (`Directory.Build.props`); `*.Generators` projects stay
-  `netstandard2.0`. Packages on the .NET release train resolve to the major of the framework being built
-  (`Directory.Packages.props`); the EF Core stack stays on 10.x for both until the Npgsql EF Core 11 provider ships.
-  Bridge an API difference between the majors with `#if NET11_0_OR_GREATER` in the package, and, for generated
-  code, by having the generator detect which shape the compilation references (as `ValidationResolverGenerator`
-  does) — generated code compiles against the consumer's framework, not ours. Keep the generators' Roslyn floor at
-  the oldest consumer SDK band, not at `global.json`.
+- Runtime packages build for `net11.0` only (`Directory.Build.props`, ADR-0136); `*.Generators` projects stay
+  `netstandard2.0`. Packages on the .NET release train are at the 11.x major (`Directory.Packages.props`); the EF
+  Core stack stays on 10.x until the Npgsql EF Core 11 provider ships. Do not reference a Microsoft.Extensions
+  abstractions package (dependency injection, logging, hosting, options, configuration): the framework provides
+  them, and the build fails with `NU1510`. There is one target framework, so no `#if` on a framework symbol and no
+  generator that probes which shape the compilation references. Generated code compiles against the consumer's
+  framework, which is `net11.0` or later. Keep the generators' Roslyn floor at the oldest consumer SDK band, not
+  at `global.json`.
 - Package-specific API shape, dependencies, supported providers, and typical references belong in the
   package reference. Read the relevant capability page before adding actors, connections, blobs, devices,
   migrations, a transport, or frontend tooling.
@@ -42,14 +43,17 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 
 ### Modules, handlers, and transports
 
-- A handler is the framework's use-case boundary. JSON-RPC, MCP, and HTTP are parallel optional projections
+- A handler is the framework's use-case boundary. The operation wire, MCP, and HTTP are parallel optional projections
   of one handler definition; HTTP is explicit because routing and binding are transport-specific. Keep
   handler behavior transport-neutral.
-- `[GenerateModuleBootstrapper]` and the generated module registration/mapping path are canonical. Modules
+- The composition entry (`builder.AddElarion(…)`, `app.UseElarion()`, `app.MapElarion()`, ADR-0152) and the generated
+  bootstrapper underneath it are the canonical registration/mapping path; a package that registers something
+  publishes an `IElarionPackageDefaults` rather than asking the host for a call, and a capability a composed module
+  uses without a provider refuses the host, never falls back silently. Modules
   own handlers, services, validators, jobs, consumers, actors, and client-event topics by namespace. Do not
   add flat, ungated handler maps or manually duplicate generated default registrations.
 - Core modules map unconditionally; feature modules are enabled through configuration and must disappear
-  consistently from registration, validation, HTTP, JSON-RPC, and MCP when disabled. A host still declares a
+  consistently from registration, validation, HTTP, the operation wire, and MCP when disabled. A host still declares a
   core module even if it has no feature modules.
 - In-process request/reply is always typed: inject `IHandler<TRequest, Result<TResponse>>`, use
   `IHandlerSender`, `HandlerInvoker`, or a typed generated module API. The named `HandlerDispatcher` is a
@@ -65,7 +69,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   `X-Content-Type-Options: nosniff`. Consult the file and blob capability docs before changing envelope,
   ownership, lifecycle, or resumable-upload behavior.
 - The schema/client chain is `[Handler]` → `rpc-schema.json` → generated TypeScript. Do not hand-write a
-  parallel JSON-RPC fetch client or a second transport registry.
+  parallel fetch client for the operation wire or a second transport registry.
 
 ### Serialization and AOT
 
@@ -77,6 +81,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Resolver composition is ordered and first-match-wins. Transport envelope contexts, generated module
   contexts, and host contexts must use the established contributor seam; read the serialization capability
   page before changing resolver ordering or reflection behavior.
+- A module's contract JSON metadata is generated (ADR-0149). A new kind of type the framework serializes for a
+  module is a new root in `JsonMetadataPlanner.RootsOf`, so the generator describes it and `ELRPC016` checks it;
+  do not make applications list it in a context.
 
 ### Authorization, feature gates, and validation
 
@@ -160,11 +167,21 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Bulk inserts, SQL mapping, migrations, settings, blobs, and auditing each have deliberate transaction and
   provider seams. Preserve ambient-transaction behavior and connection ownership; do not add a second
   connection/data source merely for convenience.
+- A concurrency failure (stale row, serialization failure, deadlock, lock not available) is classified and answered by
+  the framework, never by each application (ADR-0138): the database's code before the exception's type, translators
+  first, then a `Conflict` with `concurrency.conflict`, `concurrency.contended` or `concurrency.locked`, never stored
+  and never run again. A new owner of a command's unit of work does the same through the shared helper in
+  `Elarion.Pipeline`; a provider whose failures carry no SQLSTATE brings its `IConcurrencyFailureClassifier` with its
+  registration.
 - Blob contracts remain provider-neutral and streaming-first. Pending blobs are temporary until committed in
   the caller's transaction; owner checks fail closed; staged uploads are protocol-neutral. Listing is a
   browse/operations surface, not a substitute for an application query model.
 - The AOT SQL tier is not an ORM: no change tracking, LINQ, reflection fallback, or query-builder DSL. SQL
-  interpolation binds values; only explicit trusted identifier fragments are verbatim. Use real bulk COPY for
+  interpolation binds values; only explicit trusted identifier fragments are verbatim. The only predicate the
+  generator writes is a record's key, with its version when it has one (the key statements, ADR-0137), a set of
+  keys or of a declared `[SqlForeignKey]`'s values (rows and children by keys, ADR-0157), and an archive's own
+  `archived_at` in its purge (ADR-0155); any other predicate, a join or a set-based statement stays hand-written. No
+  navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written. Use real bulk COPY for
   bulk throughput rather than growing convenience batch APIs into a second bulk subsystem.
 - The migration core is database-neutral and roll-forward only. A provider is a new package, not a dialect
   configuration flag; keep no-transaction behavior explicit and fail closed on an unresolved migration.
@@ -223,7 +240,18 @@ design language, so an application learns it once. `Elarion.Spreadsheets` (ADR-0
   transport primitive, tuple-aware batching, Zod validation, browser support, and NodeNext support. Generated
   runtime code must not import React, TanStack, Vite, or an application framework.
 - The contributions package supplies typed extension points and capability-aware UX composition, not a UI kit,
-  route system, or security model. Applications own point payloads, module discovery, shell composition, and
-  route composition. Duplicate co-visible contribution ids are an error because they are render keys.
+  route system, or security model. Applications own point payloads, the discovery of their own modules, shell
+  composition, and route composition. Duplicate co-visible contribution ids are an error because they are render keys.
+- Packaged UI modules are found at build time, never at run time: the `/vite` plugin of the contributions package
+  takes the application's direct dependencies marked `"elarion": { "module": … }`, and a module mounts its pages
+  through a route factory generic in the parent and the path, registered by the application with one typed line
+  (ADR-0165). Do not add a runtime module loader or a route factory typed `AnyRoute`.
+- The UI packages (ADR-0112, ADR-0148) are the one place Elarion ships UI. `@swimmesberger/elarion-ui-headless`
+  holds the state of the framework's contracts and the shell contract, and its framework-free entry imports no UI
+  framework; `@swimmesberger/elarion-ui` holds primitives and components bound to a framework contract. Elarion
+  owns behaviour, structure and token names; the application owns token values, the shell's layout and its brand.
+  A component enters the styled package only when a bound component uses it or it binds a framework contract; no
+  application-domain component, no brand, no shell layout. The packages never import generated code: the
+  application binds its client with `defineElarionClient`.
 - Frontend `when` axes remain strict against the application's declared vocabulary and fail closed for omitted
   axes. They are still UX projections; server-side authorization and feature gates protect the action.

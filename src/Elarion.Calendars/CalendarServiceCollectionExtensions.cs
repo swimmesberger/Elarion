@@ -1,9 +1,11 @@
 using System.Globalization;
+using Elarion.Calendars;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Calendars;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the calendar reader (ADR-0109).</summary>
 public static class CalendarServiceCollectionExtensions {

@@ -109,8 +109,8 @@ internal sealed class InMemoryIdempotencyStore(
         logger.LogWarning(
             "The in-memory IIdempotencyStore is in use: it is single-process and non-durable, so on a multi-node " +
             "deployment two nodes can both claim the same key and both execute. It is for single-process dev/test " +
-            "only. Call AddElarionIdempotencyEntityFrameworkCore<TDbContext>() from " +
-            "Elarion.Idempotency.EntityFrameworkCore for the durable, cross-node guarantee in production.");
+            "only. Call AddElarionPostgreSqlIdempotency() from Elarion.Idempotency.PostgreSql for the durable, " +
+            "cross-node guarantee in production.");
     }
 
     private sealed class Entry(string fingerprint) {

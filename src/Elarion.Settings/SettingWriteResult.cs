@@ -13,7 +13,7 @@ public enum SettingWriteStatus {
 
 /// <summary>
 /// The result of a settings write. Failures are returned as data rather than thrown, so the store seam stays
-/// exception-free across providers (mirroring the EF Core outbox store).
+/// exception-free across providers (mirroring the outbox store's finalize results).
 /// </summary>
 /// <param name="Status">Whether the write succeeded or hit a concurrency conflict.</param>
 /// <param name="Version">The new version on success; <c>0</c> on conflict.</param>

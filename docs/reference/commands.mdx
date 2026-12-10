@@ -1,0 +1,422 @@
+---
+title: Commands
+description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
+---
+
+The commands run inside the application
+([ADR-0150](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md),
+[ADR-0163](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0163-module-tooling.md)).
+Elarion core provides the entry and the `composition` command; `Elarion.Migrations` adds the database commands
+(`db …`, `migration add`) when the host calls `AddElarionMigrations`. The host enables them with one line after its
+registrations and before it builds:
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly));
+builder.AddElarion(elarion => elarion.UsePostgreSql(builder.Configuration.GetConnectionString("Default")));
+// … the rest of the registrations
+
+if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
+
+var app = builder.Build();
+// …
+await app.RunAsync();
+return 0;
+```
+
+`RunElarionCommandAsync(this IHostApplicationBuilder, string[] args, CancellationToken)`, in the
+`Microsoft.Extensions.Hosting` namespace, runs a command when the first argument names one (`composition`, `db`,
+`migration`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
+service provider from a copy of the builder's registrations and starts no hosted service, so `ApplyOnStartup` does
+not matter to it; `composition` builds none. Output goes to standard output. Run a command with
+`dotnet run -- <command>`, or with the published executable: `./MyApp db status`.
+
+A package adds commands of its own by registering an `IElarionCommand` (`Elarion.Abstractions.Hosting`): the groups
+it answers to (the first argument) and `RunAsync(ElarionCommandContext, CancellationToken)`, which gets the host's
+registrations, configuration, environment, the arguments and the output.
+
+The database commands need a provider that brings the database tools: `UsePostgreSql` or `UseSqlite` (or
+`AddElarionPostgreSql`, `AddElarionSqlite`). Paths
+without an option are relative to the content root (the project directory under `dotnet run`).
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Done; for `db status`, nothing pending, the snapshot current and the database matching it |
+| `1` | Something to act on (a pending or invalid step, a stale snapshot, drift), a failed step, or a refused command |
+| `2` | A usage error: an unknown command, an unknown option, a missing argument |
+
+## On a store per tenant
+
+On a host with a [store per tenant](/docs/capabilities/tenant-stores), `db migrate`, `db status`, `db seed`,
+`db reset`, `db drop-stream` and `db baseline` take one of three options that pick the databases they act on
+([ADR-0166](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md)):
+
+| Option | Acts on |
+| --- | --- |
+| `--tenant <id>` | The store of one tenant, whatever its state, except an erased one |
+| `--all-tenants` | The store of every active tenant, one after the other |
+| `--catalog` | The tenant catalog; refused by `db reset` |
+
+Without one, a command acts on the host as a whole: `db migrate` and `db status` on the catalog and then every active
+tenant's store, each under a heading (`Catalog:`, `Tenant 'acme':`); `db seed` on scopes without a tenant, so a seed
+enters the tenants it fills itself; `db reset` drops every tenant store the catalog records, then the catalog;
+`db drop-stream` and `db baseline` visit the catalog and then every active tenant's store, as `db migrate` does. Two of
+the options together are a usage error (exit code 2), and so is any of them on a host with one database. A tenant the
+catalog does not know, or an erased one, is exit code 1, and so is the first tenant whose store fails; the heading
+names it. On an [instance per tenant](/docs/capabilities/tenant-stores#an-instance-per-tenant) `--tenant` takes the
+instance's tenant, whose store is the configured database. `db snapshot` and `db dump` take none: they run the whole plan
+on one throwaway database.
+
+```bash
+dotnet run -- db status                    # the catalog and every active tenant
+dotnet run -- db migrate --tenant acme     # acme's store alone; the catalog records where it stands
+dotnet run -- db reset --tenant acme --seed
+```
+
+## composition
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--output <file>` | `elarion-composition.json` | Where to write the document; `-` writes it to standard output |
+
+```bash
+dotnet run -- composition
+# composition: wrote /src/MyApp/elarion-composition.json
+```
+
+Writes the [composition document](/docs/capabilities/hosting#the-composition-document): what the host composes, for
+the tool that deploys it. It reads the host's registrations, builds no service provider and opens no database, so it
+runs in a pipeline without infrastructure. Exit code 1 when the host is not composed with `AddElarion`.
+
+## db migrate
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the databases to migrate |
+
+Applies every pending step of the migration plan, every stream in order, and lists what it recorded. The same run
+as at start, under the same lock; use it in a pipeline with `ApplyOnStartup = false`. A tenant's store migrated on its
+own is recorded in the catalog as the host's migration records it, so a node serves the tenant once its store is where
+the node's plan needs it.
+
+```bash
+dotnet run -- db migrate
+```
+
+A database migrated by a newer release than the one running the command is refused before any step runs (exit code
+1): a stream whose history records a version above every version its plan knows would be downgraded
+([A downgrade is refused](/docs/capabilities/migrations#a-downgrade-is-refused)). After migrating, the command lists each
+[orphaned stream](#orphaned-streams) of the database; that is information, not a failure.
+
+On a PostgreSQL host that [enforces module boundaries](/docs/reference/configuration#module-boundaries-options-not-config),
+every run first creates the roles that are missing and grants the login membership in each, hands each module's objects
+to its role, runs each module's stream under its role and the application's stream under the application's, and then
+grants each module's read surface to the other roles and revokes the rest. Every statement is idempotent, so a second
+run changes nothing. A login without `CREATEROLE` stops the run before any step with exit code 1.
+
+## db status
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--snapshot <file>` | `elarion-sql-schema.json` | The schema snapshot to compare with; a file the option names must exist (exit code 2) |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the databases to check |
+
+Lists, for each database:
+
+1. every invalid step (`invalid`) and every pending step (`pending`) of every stream; a database ahead of the plan
+   is an invalid step that names the stream, its newest recorded version and step, and the newest version the plan
+   knows;
+2. every [orphaned stream](#orphaned-streams) (`orphaned`), which does not count as a problem;
+3. once nothing is pending there and the snapshot is current, every difference between the database and the snapshot
+   (`drift`): a missing or extra table or column, another type, nullability, key, identity or allowed values, a missing
+   enum label.
+
+Then every planned step the snapshot does not record with its checksum, and, when the snapshot describes statements,
+every fixed-text statement of the application it does not describe (`stale`), with the advice to run `db snapshot`.
+
+Once the snapshot is current, every EF Core context the application registers is compared with it
+([the drift check of an EF Core model](/docs/capabilities/migrations#an-ef-core-model-and-the-snapshot)), without a
+database: for each table both describe, a column one side lacks or spells otherwise, another type or nullability,
+another primary key, or a unique key the model declares and the snapshot lacks (`model`). A context without a
+difference says so in one line, with the number of tables compared, as the database does. A `note`, which does not
+count as a problem, names what is not compared: the tables a context maps that the snapshot does not describe (one
+note per context); a context none of whose tables the snapshot describes, or whose database is another provider, or
+that cannot be built; and, in one note after the contexts, the snapshot's tables that no context maps, of the streams
+and schemas that hold a compared table. Views, the tables of other streams and of schemas no context maps are not
+listed.
+
+```bash
+dotnet run -- db status
+# model     column public.orders."Amount" of AppDbContext is missing from the snapshot.
+# model     column public.orders.total is in the snapshot but not in AppDbContext.
+# note      AppDbContext maps public.legacy_imports, which the snapshot does not describe; not compared.
+# ReportingDbContext matches the schema snapshot (4 table(s) compared).
+# note      The snapshot describes public.audit_entries, public.invoices, which no EF Core context maps: the SQL tier's own tables, or tables a context no longer maps; not compared.
+```
+
+Exit code 1 when any line other than `orphaned` and `note` is printed. Without a snapshot file the comparison is skipped and said so. On a store per
+tenant the snapshot records the whole plan, and the catalog and each tenant's store are compared with the tables of
+their own set of steps.
+
+## db snapshot
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--output <file>` | `elarion-sql-schema.json` | Where to write the snapshot |
+| `--database <connection string>` | a new throwaway database | An empty database to migrate instead, for example one a pipeline provides; it is neither created nor dropped |
+
+Creates a throwaway database, runs the whole plan there with the application's registrations (scripts, code steps,
+EF Core steps, every stream), describes it, writes the [schema snapshot](/docs/capabilities/migrations#the-schema-snapshot)
+and drops the database. The configured database is not touched. On PostgreSQL it also describes the application's
+[fixed-text statements](/docs/capabilities/sql-mapping#described-statements) on that database before dropping it,
+without running them, and lists each statement the database refuses (`refused`, with the SQLSTATE); a refused
+statement does not fail the command, the build reports it (`ELSQL037`). Then it compares every registered EF Core
+context with the snapshot it wrote, as `db status` does, and prints the `model` and `note` lines and the line of each
+context that matches; a difference does not
+fail the command (the snapshot is the truth, and it is written), `db status` fails on it.
+
+- **PostgreSQL**: `CREATE DATABASE elarion_scratch_<random>` through the `postgres` database on the configured
+  server, with the configured credentials; dropped `WITH (FORCE)` afterwards.
+- **SQLite**: a file in the temporary folder, deleted afterwards.
+
+### Without a container
+
+`db snapshot` starts no container itself: it needs a PostgreSQL server that the configured connection string reaches
+(for example `ConnectionStrings__app`, the name the host passes to `UsePostgreSql`) and a role there that may create
+a database. Docker is one way to get such a server; any of these is another
+([research note](https://github.com/swimmesberger/Elarion/blob/main/docs/research/2026-12-08-postgresql-parser-and-analyzer-in-process.md#3-a-real-postgresql-without-a-container)):
+
+| Server | Install | Notes |
+| --- | --- | --- |
+| A local install | Homebrew (`postgresql@17`), Postgres.app, the EDB installer, a distribution package | Runs as a service; nothing to start per snapshot |
+| Embedded binaries | [`pgembed`](https://github.com/mysticmind/pgembed-cli) (the command-line tool of `MysticMind.PostgresEmbed`) | Downloads PostgreSQL binaries on first use (15–74 MB per platform), then starts a server on localhost in about a second; no system install |
+| A temporary instance | [`pg_tmp`](https://eradman.com/ephemeralpg/) (macOS, Linux, BSD) | Starts a short-lived server from an installed PostgreSQL and prints its URL; translate it into Npgsql's `Host=…;Database=…` form for the connection string |
+
+```bash
+ConnectionStrings__app="Host=localhost;Port=5432;Username=postgres" dotnet run -- db snapshot
+```
+
+Two things decide whether such a server gives the same snapshot as production:
+
+- **The major version.** Describe on the major version production runs (16 or later,
+  [ADR-0177](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0177-postgresql-16-is-the-minimum.md)):
+  types, functions and plans differ between majors.
+- **The extensions.** Embedded binaries carry the contrib extensions (`pgcrypto`, `citext`, `pg_trgm`, …); `pg_tmp`
+  and a local install have what that installation has. A migration that creates PostGIS, TimescaleDB or another
+  extension needs a server that has it, which usually means a container or a full install.
+
+A pipeline that provides its own empty database passes it with `--database` instead; then no role needs `CREATEDB`.
+
+An application whose modules read another module's [read surface](/docs/concepts/modules#reading-across-modules) runs
+it with the MSBuild property `ElarionSqlSnapshotBuild`:
+
+```bash
+dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot
+```
+
+A statement or record over another module's surface that the snapshot cannot check yet is an error in a normal build
+(`ELSQL043`, `ELSQL044`), and the command needs a build that succeeds; the property makes them the warnings `ELSQL041`
+and `ELSQL030` for that build ([SQL mapping](/docs/capabilities/sql-mapping#reading-another-modules-read-surface)).
+
+## db dump
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--stream <name>` | the application's stream | The stream to dump (a module's or a store's stream by its name) |
+| `--version <version>` | the stream's newest versioned step | The version the baseline script stands for |
+| `--output <dir or file>` | `Migrations/` | A directory for `B{version}__baseline.sql`, or a `.sql` file name |
+| `--database <connection string>` | a new throwaway database | As for `db snapshot` |
+| `--tool "<command line>"` | `pg_dump` | PostgreSQL only: the dump program and its leading arguments, for example `"docker exec -e PGUSER -e PGPASSWORD -e PGDATABASE db pg_dump"` |
+
+Migrates a throwaway database like `db snapshot` and writes a
+[baseline script](/docs/capabilities/migrations#starting-a-new-database-from-a-baseline-script) of one stream: its
+schema, or its tables when it shares the application's schema, without the history tables and the tables of other
+streams. Embed the file unchanged.
+
+- **PostgreSQL**: runs `pg_dump --schema-only --no-owner --no-privileges` with the connection in `PGHOST`, `PGPORT`,
+  `PGUSER`, `PGPASSWORD` and `PGDATABASE`, never on the command line. The `pg_dump` must be able to dump the server's
+  version; `--tool` runs one inside the database's container.
+- **SQLite**: written in process from `sqlite_schema`; `--tool` is refused.
+
+## db reset
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--seed` | off | Load the seed data after migrating, as `db seed` does |
+| `--force` | off | Reset outside the Development environment |
+| `--tenant <id>`, `--all-tenants` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the tenant stores to reset; `--catalog` is refused |
+
+Drops and creates the configured database (deletes the SQLite file with its `-wal`, `-shm` and `-journal` files),
+then migrates it like `db migrate`, which writes the [required data](/docs/capabilities/migrations#required-data).
+With `--seed` it then loads the seed data. Refused with exit code 1 outside the Development environment unless
+`--force` is given.
+
+On a store per tenant it first drops the store of every tenant the catalog records, whatever its state, and then the
+catalog, which leaves no tenant. With `--tenant` or `--all-tenants` it drops and creates those tenants' stores only,
+migrates each, and with `--seed` seeds each inside its tenant; the catalog keeps the tenants. `--catalog` is refused: it
+would forget the tenants and leave their stores behind.
+
+## db seed
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--force` | off | Seed outside the Development environment |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | scopes without a tenant | [On a store per tenant](#on-a-store-per-tenant), the stores to seed: each seed runs in scopes inside the tenant; `--catalog` is the default |
+
+```bash
+dotnet run -- db seed
+# seeded    three demo customers
+# Ran 1 seed(s).
+```
+
+Runs every registered [`ISeedData`](/docs/capabilities/migrations#seed-data) (`AddSeedData<T>()`), each in a scope of
+its own, in registration order, and lists them. Refused with exit code 1 when a step of the plan is pending (run
+`db migrate` first), and outside the Development environment unless `--force` is given. Without seed data it says so
+and exits with 0. A seed runs again on every call, so write it to skip what it finds.
+
+## db drop-stream
+
+| Argument or option | Default | Meaning |
+| --- | --- | --- |
+| `<schema>` | required | The schema the orphaned stream's history is recorded in, as `db status` names it |
+| `--force` | off | Drop outside the Development environment |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the databases to drop it from |
+
+```bash
+dotnet run -- db status
+# orphaned  billing.elarion_schema_history: recorded by a stream the application no longer composes; its schema and data are kept. Drop them with 'db drop-stream billing'.
+dotnet run -- db drop-stream billing
+# Dropped schema 'billing' with its tables, data and migration history.
+```
+
+Drops the stream of a module the application no longer composes, under the migration lock: the deliberate operator
+step after `db status` reported it orphaned. Nothing else drops it.
+
+- **PostgreSQL**: `DROP SCHEMA "<schema>" CASCADE`, with the tables, the data and the history. Refused for `public`
+  and for the schema the application's stream lives in; drop such a stream's tables by hand. On a host that enforces
+  module boundaries it then drops the module's role, after what the role owns and holds in this database
+  (`DROP OWNED BY`); a role that another database of the server still uses (another tenant's store) stays, with a
+  warning, until the last one drops the stream.
+- **SQLite**: has no schemas, so only the history table `<schema>_elarion_schema_history` goes; the command says
+  that the stream's tables stay, and you drop them by hand.
+
+Refused with exit code 2 when a stream of the plan keeps its history in that schema: the module is composed, switched
+off or not, and a composed module keeps its data on purpose. Refused with exit code 1 when no database records a
+history there, and outside the Development environment unless `--force` is given. On a store per tenant, a database
+without that history says so and the command goes on to the next.
+
+### Orphaned streams
+
+A history table in the database that no stream of the plan keeps its history in was written by a stream the
+application no longer composes: a module that was removed. Its schema and data stay, so a module composed again
+resumes from its history ([When the composition changes](/docs/capabilities/migrations#when-the-composition-changes)).
+`db status` and `db migrate` list each one:
+
+```text
+orphaned  billing.elarion_schema_history: recorded by a stream the application no longer composes; its schema and data are kept. Drop them with 'db drop-stream billing'.
+```
+
+## db baseline
+
+| Argument or option | Default | Meaning |
+| --- | --- | --- |
+| `<version>` | required | The version the existing schema is at, as a step's name carries it (`20261209101500`, `2`) |
+| `--stream <name>` | the application's stream | The stream to mark (a module's stream by its name) |
+| `--description <text>` | `baseline` | The description of the history row |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the databases to mark |
+
+```bash
+dotnet run -- db baseline 20261209101500
+# Recorded the application's stream as at version 20261209101500: its steps at or below it are taken as applied and never run here.
+```
+
+Marks a database whose schema exists already as being at `<version>` of one stream, with `BaselineAsync`: a
+`baseline` history row, after which the stream's steps of every kind at or below the version are taken as applied and
+never run there, and its baseline scripts never run. It creates nothing. Refused with exit code 1 when the stream's
+history is not empty, so it runs once per database. It is the step that adopts a database
+[`EnsureCreated` made](/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream) before the release
+whose create script would fail there.
+
+## migration add
+
+```bash
+dotnet run -- migration add AddStatusToOrders
+# Wrote /src/MyApp/Migrations/V20261207093000__add_status_to_orders.sql.
+```
+
+| Argument or option | Default | Meaning |
+| --- | --- | --- |
+| `<name>` | required | The script's description, in any case or with spaces; written in snake case |
+| `--output <dir>` | the folder of the stream's scripts | The directory of the script |
+| `--stream <name>` | the application's stream | The stream the script belongs to |
+| `--from-dbcontext <context>` | none | Write the create script of this EF Core context (its simple or full type name) instead of an empty script |
+| `--kind V\|B` | `V` | With `--from-dbcontext`: a versioned script, or a baseline script `B{yyyyMMddHHmmss}__{name}.sql` |
+| `--snapshot <file>` | `elarion-sql-schema.json` | With `--from-dbcontext`: the schema snapshot the script is checked against; a file the option names must exist (exit code 2) |
+| `--partial` | off | With `--from-dbcontext`: write a script that lacks tables the snapshot records for the stream, with a warning |
+
+Writes an empty versioned script `V{yyyyMMddHHmmss}__{name}.sql`, the version being the current time in UTC, with
+one comment line. Refuses to overwrite an existing file (exit code 1), and a stream the plan does not have (exit
+code 2).
+
+- **Where.** Where the stream reads its scripts from. The application's stream reads the scripts of its
+  `AddScripts(assembly, prefix)` calls; the script goes to the folder the prefix names below the root namespace of
+  the project that builds that assembly (`MyApp.Data.Migrations.` in the project `MyApp.Data` is `Migrations/` of
+  that project, `MyApp.Migrations.` in the host's project `MyApp` its `Migrations/`), the folder that holds scripts
+  already when there are several. A stream of a module reads the scripts under its namespace: the script goes to the
+  `Migrations/` folder under it (`MyApp.Modules.Shop` in `MyApp` is `Modules/Shop/Migrations/`). The host's project is
+  the content root; another assembly's project is the one project file of its name (or naming it in
+  `<AssemblyName>`) in the source tree, from the folder that holds `.git`, or else the highest folder with a solution
+  file, above the content root. When the project is not found, or the prefix is outside its root namespace, the
+  command exits with 2 and says to pass `--output`. Without any `AddScripts` the script goes to `Migrations/` of the
+  content root.
+- **What it says.** The full path of the file written. When the stream will not read the file (an `--output` the
+  stream's prefixes do not cover, a file in another assembly's project, or no script source at all), a `warning:`
+  line names the resource name the file gets, what the stream reads, and the folder to move it to or the
+  `AddScripts` call to add.
+
+### From an EF Core context
+
+```bash
+dotnet run -- migration add create_schema --from-dbcontext AppDbContext
+# Wrote /src/MyApp/Migrations/V20261209101500__create_schema.sql: the schema of MyApp.AppDbContext, as the first versioned script of the application's stream. …
+```
+
+With `--from-dbcontext` the script holds what `Database.GenerateCreateScript()` writes for the context, the
+statements `EnsureCreated` runs on an empty database, after one comment line naming the context: the way
+[from `EnsureCreated` to a migration stream](/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream).
+The context is one the application registers (`UseDbContext`, `AddElarionDbContext`), resolved from the host's
+registrations; its connection is never opened, but the connection string must be configured for the host to build it.
+The option needs `Elarion.Migrations.EntityFrameworkCore`, which `builder.AddElarion(…)` then registers (or
+`services.AddEntityFrameworkCreateScripts()`); without it the command exits with 1 and says so.
+
+- **Where, and what it says**, as for an empty script [above](#migration-add).
+- **Once.** Refused with exit code 1 when the folder holds a script of that description already, and when the stream
+  has versioned steps and `--kind` is `V`: a script that creates the whole schema would create what they created.
+  `--kind B` writes it as a baseline script that stands for them on a new database.
+- **Against the snapshot.** When the [schema snapshot](/docs/capabilities/migrations#the-schema-snapshot) records the
+  stream, the tables the script creates are compared with the tables and views the snapshot records for it; history
+  tables are never in a snapshot, and the framework's stores keep their tables in streams of their own. A script that
+  lacks any (tables moved to the SQL tier, which the context no longer maps or excludes from its migrations) is refused
+  with exit code 2, naming each, since a new database built from it would lack them and the foreign keys that
+  reference them. Map them in the context again, or pass `--partial`: the script is written with a `warning:` line
+  naming them, and their statements go into it by hand before a database runs it. Without a snapshot, or with one
+  that does not record the stream, the script is written with one line saying it was not checked.
+
+  ```bash
+  dotnet run -- migration add baseline --from-dbcontext AppDbContext --kind B
+  # The create script of MyApp.AppDbContext lacks 2 of the 12 table(s) and view(s) the schema snapshot /src/MyApp/elarion-sql-schema.json records for the application's stream: public.invoices, public.invoice_lines. …
+  ```
+- **Usage errors** (exit code 2): a context the application does not register (the message lists those it does), a
+  stream the plan does not have, a `--kind` other than `V` or `B`.
+
+## In a pipeline
+
+```bash
+dotnet run -- db migrate          # when the application does not migrate at start
+dotnet run -- db status           # stops the pipeline on a pending step, a stale snapshot or drift
+```
+
+A test can run the drift comparison of `db status` on the services of a migrated host with
+`SchemaDrift.CheckAsync(services, await SchemaSnapshot.ReadFileAsync(path))`.

@@ -17,6 +17,12 @@ public sealed record MigrationStepInfo {
     /// <summary>The content checksum (lowercase hex SHA-256 for scripts), or <see langword="null"/> for steps without content.</summary>
     public string? Checksum { get; init; }
 
+    /// <summary>
+    /// The <see cref="MigrationStream"/> the step belongs to, or <see langword="null"/> for the application's stream
+    /// (ADR-0143).
+    /// </summary>
+    public string? Stream { get; init; }
+
     /// <summary>Whether this is a repeatable step.</summary>
     public bool IsRepeatable => Version is null;
 }

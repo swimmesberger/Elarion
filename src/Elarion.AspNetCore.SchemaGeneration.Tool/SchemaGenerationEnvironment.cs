@@ -1,4 +1,4 @@
-using Elarion.JsonRpc;
+using Elarion.Schema;
 
 namespace Elarion.AspNetCore.SchemaGeneration.Tool;
 
@@ -16,16 +16,16 @@ internal sealed class SchemaGenerationEnvironment : IDisposable {
         var previousValues = new Dictionary<string, string?> {
             [DotnetEnvironmentVariable] = Environment.GetEnvironmentVariable(DotnetEnvironmentVariable),
             [AspNetCoreEnvironmentVariable] = Environment.GetEnvironmentVariable(AspNetCoreEnvironmentVariable),
-            [JsonRpcSchemaGeneration.IsRunningEnvironmentVariable] =
-                Environment.GetEnvironmentVariable(JsonRpcSchemaGeneration.IsRunningEnvironmentVariable),
-            [JsonRpcSchemaGeneration.OutputPathEnvironmentVariable] =
-                Environment.GetEnvironmentVariable(JsonRpcSchemaGeneration.OutputPathEnvironmentVariable)
+            [OperationSchemaGeneration.IsRunningEnvironmentVariable] =
+                Environment.GetEnvironmentVariable(OperationSchemaGeneration.IsRunningEnvironmentVariable),
+            [OperationSchemaGeneration.OutputPathEnvironmentVariable] =
+                Environment.GetEnvironmentVariable(OperationSchemaGeneration.OutputPathEnvironmentVariable)
         };
 
         Environment.SetEnvironmentVariable(DotnetEnvironmentVariable, environmentName);
         Environment.SetEnvironmentVariable(AspNetCoreEnvironmentVariable, environmentName);
-        Environment.SetEnvironmentVariable(JsonRpcSchemaGeneration.IsRunningEnvironmentVariable, "true");
-        Environment.SetEnvironmentVariable(JsonRpcSchemaGeneration.OutputPathEnvironmentVariable, outputPath);
+        Environment.SetEnvironmentVariable(OperationSchemaGeneration.IsRunningEnvironmentVariable, "true");
+        Environment.SetEnvironmentVariable(OperationSchemaGeneration.OutputPathEnvironmentVariable, outputPath);
 
         return new SchemaGenerationEnvironment(previousValues);
     }

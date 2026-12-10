@@ -17,7 +17,6 @@ public sealed class ValidationResolverGeneratorTests {
         using Elarion.Abstractions.Modules;
         using Elarion.Abstractions.Results;
 
-        [assembly: UseElarion]
         """;
 
     [Fact]
@@ -64,7 +63,7 @@ public sealed class ValidationResolverGeneratorTests {
         var filler = GetGenerated(result, "Sample_App_AppModuleElarionModuleServices.Validators.g.cs");
         filler.Should().Contain("static partial void AddValidators(");
         filler.Should().Contain(
-            "global::Elarion.Validation.ElarionValidationServiceCollectionExtensions.AddElarionValidationResolver(services, new global::Sample.App.AppValidatableInfoResolver());");
+            "global::Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions.AddElarionValidationResolver(services, new global::Sample.App.AppValidatableInfoResolver());");
 
         AssertGeneratedOutputCompiles(source);
     }
@@ -92,10 +91,8 @@ public sealed class ValidationResolverGeneratorTests {
 
         var generated = GetGenerated(Run(source), "AppValidatableInfoResolver.g.cs");
 
-        // The test compilation references the Elarion.Validation build of the running framework, so each target
-        // framework pins its own shape: Microsoft.Extensions.Validation 11 no longer exposes the walker base
-        // classes, and the net11 build of Elarion.Validation carries them instead (ADR-0027).
-#if NET11_0_OR_GREATER
+        // Microsoft.Extensions.Validation 11 does not expose the walker base classes; Elarion.Validation carries
+        // them instead (ADR-0027).
         generated.Should().Contain(
             "private sealed class ElarionValidatableTypeInfo : global::Elarion.Validation.Metadata.ValidatableTypeInfo");
         generated.Should().Contain(
@@ -104,18 +101,11 @@ public sealed class ValidationResolverGeneratorTests {
         generated.Should().Contain(
             "out global::Microsoft.Extensions.Validation.IValidatableParameterInfo? validatableInfo)");
         generated.Should().NotContain("global::Microsoft.Extensions.Validation.ValidatableTypeInfo");
-#else
-        generated.Should().Contain(
-            "private sealed class ElarionValidatableTypeInfo : global::Microsoft.Extensions.Validation.ValidatableTypeInfo");
-        generated.Should().Contain("out global::Microsoft.Extensions.Validation.IValidatableInfo? validatableInfo)");
-        generated.Should().NotContain("Elarion.Validation.Metadata");
-#endif
 
         AssertGeneratedOutputCompiles(source);
         Run(source).Diagnostics.Should().NotContain(diagnostic => diagnostic.Id == "ELVAL003");
     }
 
-#if NET11_0_OR_GREATER
     [Fact]
     public void UnionProperty_RegistersEveryCaseType_ButNotTheUnion() {
         // The shape the compiler lowers `union Lookup(Found, Missing)` to (the test compiler predates the keyword):
@@ -223,7 +213,6 @@ public sealed class ValidationResolverGeneratorTests {
             .Should().Contain("new global::Sample.App.EmailAvailableAttribute(),");
         AssertGeneratedOutputCompiles(source);
     }
-#endif
 
     [Fact]
     public void AllowedValuesRequest_EmitsConstantConstructedEnumAttribute() {
@@ -511,9 +500,9 @@ public sealed class ValidationResolverGeneratorTests {
         var result = Run(source, true);
 
         // The attributes would flow into every exported schema but nothing would enforce them — that must be
-        // a visible choice (ELVAL002), never a silent one.
+        // an error (ELVAL002), never a silent choice.
         result.Diagnostics
-            .Any(d => d.Id == "ELVAL002" && d.Severity == DiagnosticSeverity.Warning)
+            .Any(d => d.Id == "ELVAL002" && d.Severity == DiagnosticSeverity.Error)
             .Should().BeTrue();
         result.GeneratedTrees.Should().BeEmpty();
     }
@@ -602,7 +591,7 @@ public sealed class ValidationResolverGeneratorTests {
 
         result.Diagnostics.Should().ContainSingle().Which.Should().Match<Diagnostic>(diagnostic =>
             diagnostic.Id == "ELVAL002"
-            && diagnostic.Severity == DiagnosticSeverity.Warning
+            && diagnostic.Severity == DiagnosticSeverity.Error
             && diagnostic.GetMessage(null).Contains("global::Sample.App.ImportRow"));
         result.GeneratedTrees.Should().BeEmpty();
     }

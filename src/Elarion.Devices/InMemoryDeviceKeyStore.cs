@@ -4,7 +4,7 @@ namespace Elarion.Devices;
 
 /// <summary>
 /// In-memory <see cref="IDeviceKeyStore"/> for tests and single-node development. Keys vanish on
-/// restart — production uses the EF-backed store (<c>Elarion.Devices.EntityFrameworkCore</c>),
+/// restart — production uses the durable store (<c>Elarion.Devices.PostgreSql</c>),
 /// which is why registration is an explicit opt-in, never a silent default.
 /// </summary>
 public sealed class InMemoryDeviceKeyStore : IDeviceKeyStore {

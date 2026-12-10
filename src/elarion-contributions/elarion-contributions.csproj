@@ -23,6 +23,7 @@
     <None Include="package-lock.json"/>
     <None Include="tsconfig.json"/>
     <None Include="README.md"/>
+    <None Include="vite-client.d.ts"/>
     <None Include="src/**/*.ts"/>
     <None Include="src/**/*.tsx"/>
     <None Include="tests/**/*.ts"/>

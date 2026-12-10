@@ -1,8 +1,10 @@
 using Elarion.Abstractions;
-using Microsoft.Extensions.DependencyInjection;
+using Elarion.Blobs;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Blobs;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// Registers the <see cref="IUploadedFiles"/> reader that hands staged uploads to handlers taking an
@@ -26,7 +28,7 @@ public static class UploadedFilesServiceCollectionExtensions {
     /// </remarks>
     /// <example>
     /// <code>
-    /// services.AddElarionPostgreSqlBlobLifecycle&lt;AppDbContext&gt;();
+    /// services.AddElarionPostgreSqlBlobLifecycle();
     /// services.AddElarionBlobUploads(o =&gt; o.Ttl = TimeSpan.FromHours(2)); // a wizard keeps the file for 2 hours
     /// services.AddElarionUploadedFiles();
     /// </code>

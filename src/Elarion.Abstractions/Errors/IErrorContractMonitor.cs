@@ -2,7 +2,7 @@ namespace Elarion.Abstractions;
 
 /// <summary>
 /// Observes handlers that fail with an error their operation did not declare (see
-/// <see cref="ProducesErrorAttribute"/>). Whether a handler body returns an undeclared code is not statically
+/// <see cref="DeclaredErrorAttribute"/> and <see cref="ProducesErrorAttribute"/>). Whether a handler body returns an undeclared code is not statically
 /// knowable, so the contract is verified at runtime: the framework registers a monitor that logs each distinct
 /// violation once in development and does nothing otherwise.
 /// </summary>

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Elarion.Settings.DataProtection;
 
 /// <summary>Options for <see cref="SettingsDataProtectionServiceCollectionExtensions.AddElarionSettingsDataProtection"/>.</summary>

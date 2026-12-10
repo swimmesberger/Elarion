@@ -4,28 +4,27 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "npm run build:modules && vite",
+    "build": "npm run build:modules && tsc -b && vite build",
+    "build:modules": "tsc -p module-packages/help/tsconfig.json",
     "preview": "vite preview",
-    "gen:rpc": "elarion-jsonrpc-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"Billing sample (rpc-schema.json)\""
+    "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"Billing sample (rpc-schema.json)\""
   },
   "dependencies": {
-    "@radix-ui/react-dialog": "1.1.23",
-    "@radix-ui/react-slot": "1.3.3",
+    "@billing-sample/help": "file:./module-packages/help",
     "@swimmesberger/elarion-contributions": "file:../../../src/elarion-contributions",
+    "@swimmesberger/elarion-ui": "file:../../../src/elarion-ui",
+    "@swimmesberger/elarion-ui-headless": "file:../../../src/elarion-ui-headless",
     "@tanstack/react-query": "5.103.2",
     "@tanstack/react-router": "^1.170.39",
-    "class-variance-authority": "0.7.1",
-    "clsx": "2.1.1",
     "lucide-react": "^1.48.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "sonner": "2.0.8",
-    "tailwind-merge": "3.7.0",
     "zod": "4.6.5"
   },
   "devDependencies": {
-    "@swimmesberger/elarion-jsonrpc-client-generator": "file:../../../src/elarion-jsonrpc-client-generator",
+    "@swimmesberger/elarion-client-generator": "file:../../../src/elarion-client-generator",
     "@tailwindcss/vite": "4.3.3",
     "@types/node": "26.6.2",
     "@types/react": "19.3.0",

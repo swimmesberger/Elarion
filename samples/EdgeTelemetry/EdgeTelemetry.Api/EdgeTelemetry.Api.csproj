@@ -23,6 +23,13 @@
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
+  <!-- Integration events on the SQL session (ADR-0145): the transactional outbox, and the PostgreSQL idempotency store
+       as its consumers' inbox. Neither needs EF Core; each ships its table as a migration stream of its own. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
+  </ItemGroup>
+
   <!-- Readings as spreadsheets (ADR-0108): [SpreadsheetRecord] mappers export and import .xlsx without reflection, and
        Elarion.Validation checks each imported row against the record's DataAnnotations through the generated metadata. -->
   <ItemGroup>
@@ -58,5 +65,9 @@
   <ItemGroup>
     <EmbeddedResource Include="Migrations/**/*.sql"/>
   </ItemGroup>
+
+  <!-- The schema snapshot (ADR-0150): the db snapshot command writes elarion-sql-schema.json next to this file, and
+       the SQL generator checks every [SqlRecord] against it and writes the properties of ProvisioningRow from it.
+       Elarion.Sql's targets, which hand the snapshot to the generator, are imported by samples/Directory.Build.targets. -->
 
 </Project>

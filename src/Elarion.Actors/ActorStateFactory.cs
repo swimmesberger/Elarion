@@ -31,7 +31,7 @@ public static class ActorStateFactory {
                     ?? throw new InvalidOperationException(
                         $"Actor '{context.ActorName}' declares IActorState<{typeof(TState).Name}> but no "
                         + "IActorSnapshotStore is registered. Reference a snapshot store package and register it "
-                        + "(e.g. Elarion.Actors.PostgreSql: services.AddElarionPostgreSqlActorSnapshots<TDbContext>()).");
+                        + "(e.g. Elarion.Actors.PostgreSql: services.AddElarionPostgreSqlActorSnapshots()).");
         var serialization = serviceProvider.GetService<IElarionJsonSerialization>()
                             ?? throw new InvalidOperationException(
                                 $"Actor '{context.ActorName}' declares IActorState<{typeof(TState).Name}> but Elarion's "

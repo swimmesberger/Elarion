@@ -37,9 +37,7 @@ public sealed class TypstProcessTests : IDisposable {
 
         var exception = (await act.Should().ThrowAsync<TypstCompilationException>()).Which;
         exception.ExitCode.Should().Be(137);
-#if NET11_0_OR_GREATER
         exception.Diagnostics.Should().Contain("SIGKILL", ".NET 11 reports the terminating signal");
-#endif
     }
 
     [Fact]

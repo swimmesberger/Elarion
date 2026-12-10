@@ -10,7 +10,12 @@ modules depend on the contract, never on the module's internals.
 
 The framework owns the convention (`[ModuleContract]`) and an analyzer that enforces it. Mapping
 between a contract's DTOs and a module's handler DTOs is the **module's concern** — write it by hand
-or with any mapper. There is no generated forwarder for the contract and no mapper dependency.
+or with any mapper. Nothing is generated that maps a contract to handlers, and there is no mapper dependency; the one
+forwarder the generator writes in front of a contract only [switches the module code](#what-a-contracts-consumer-must-know)
+on a host that enforces module boundaries.
+
+A module that needs to **read and join** another module's data in SQL, a report over several modules, does not call a
+contract per row: it reads the other module's [read surface](/docs/concepts/modules#reading-across-modules).
 
 ## The contract
 
@@ -62,9 +67,15 @@ The recommended layout keeps each entity's `[EntityConfiguration]` in the shared
 no `[AppModule]`), so it is shareable too; an `[EntityConfiguration]` is flagged only when deliberately
 placed *inside* a module.
 
-Foundation (`Core`) modules are **no exception** — the analyzer reads only the module name, never its
-`Kind`, so a core module exports through a `[ModuleContract]` (or a platform port outside the modules) just
-like any other. Making "what a module exports to the outside world" explicit is the point, core included.
+Foundation modules are **no exception** — whether the host keeps a module always on does not change its boundary,
+so a foundation module exports through a `[ModuleContract]` (or a platform port outside the modules) just like any
+other. Making "what a module exports to the outside world" explicit is the point, foundation included.
+
+Across assemblies the export is the module's contract assembly: other modules may inject any type of an
+`[assembly: ModuleContracts("Name")]` assembly, and `ELMOD002` reports a type of the module's implementation
+assembly or of one of its parts. Once a module has a contract assembly, a public type in its implementation assembly
+or a part is reported too (`ELMOD011`), and so is a module's reference to another module's implementation assembly
+(`ELMOD018`); see [A module in several assemblies](/docs/concepts/modules#a-module-in-several-assemblies).
 
 ## Mental model: module-private namespaces
 
@@ -121,7 +132,7 @@ internal sealed class CustomerLookup(ISalesApi api) : ICustomerLookup {
 <Callout type="info">
   The typed module API is **not a transport**. It dispatches typed-direct to the decorated
   `IHandler<,>` (so the full decorator pipeline runs), crosses no serialization boundary, and is
-  absent from the JSON-RPC/MCP schema. Because its methods expose handler DTOs it is module-internal —
+  absent from the operation schema and MCP. Because its methods expose handler DTOs it is module-internal —
   never inject it across a module boundary.
 </Callout>
 
@@ -130,13 +141,22 @@ whole module, so the forwarder never builds a handler's pipeline until you invok
 
 ### What a contract's consumer must know
 
-- **Declare the dependency.** The implementation is registered with the module that owns the contract, so it is
-  gone when that feature module is disabled, and a consumer that injects it fails when it is resolved. Name the
-  owner in the consumer's `[AppModule(..., DependsOn = "Owner")]`; the analyzer reports an undeclared one as
-  `ELMOD008` (a Core module's contract needs none, Core modules are never disabled). `DependsOn` orders the modules
-  and documents the dependency; it does not switch the consumer off with its owner. Two modules that inject each
-  other's contracts name each other, a cycle the generator accepts and reports as `ELMOD009` (Info); see
+- **Injecting it is the dependency.** The implementation is registered with the module that owns the contract, so
+  it is gone when that module is switched off. A consumer that injects it through a constructor depends on the owner:
+  the generator derives that, initializes the owner first, and the host refuses to start when the consumer is on and
+  the owner off — it does not switch the consumer off with its owner. A dependency on a module the application does
+  not compose is a build error (`ELMOD012`). Two modules that inject each other's contracts form a cycle the
+  generator accepts and reports as `ELMOD009` (Info); see
   [Modules that depend on each other](/docs/concepts/modules#modules-that-depend-on-each-other).
+- **A call through it runs as the implementation's module.** On a host that enforces module boundaries in the
+  database (`UsePostgreSql(…).EnforceModuleBoundaries()`), a `[Service]` of a module registered under a module contract
+  (a type of a module contract assembly, or an interface marked `[ModuleContract]`, `[ExtensionPoint]` or
+  `[RequiredPort]`) is resolved through a generated forwarder that enters the implementation's module code around
+  every call, so its statements run under its own module's role and the caller is its own module again once the call
+  returns. A `Task` or `ValueTask` carries the callee's module across its awaits, and an `IAsyncEnumerable<T>` each of
+  its steps; anything the caller runs later (a lazy `IEnumerable<T>`, a delegate, an `IQueryable<T>`) runs as the
+  caller. A host that does not enforce module boundaries gets the implementation itself. A contract the forwarder
+  cannot implement (a static abstract member, an `init` accessor, a pointer) is reported as `ELSG021`.
 - **A contract that returns `IQueryable<T>` shares the caller's `DbContext`.** The query is composed by the caller
   and runs when the caller enumerates it, on the scoped `DbContext` the implementation was resolved with — the
   caller's request scope, its transaction and its change tracker. That is what lets the caller join, filter and
@@ -216,14 +236,70 @@ internal sealed class CustomerLookup(ISalesApi api) : ICustomerLookup {
   mapping onto `google.rpc.Code`. **Prefer `Result`; only drop it when a concrete need calls for it.**
 </Callout>
 
+## Required ports and extension points
+
+A contract is what a module *offers*. A module can also declare what it *needs* from the host or another module,
+with one of two attributes on a public interface:
+
+- `[RequiredPort]`: the module needs **exactly one** implementation. The host refuses to start when a composed module
+  that is switched on has a required port with none, or with more than one.
+- `[ExtensionPoint]`: the module consumes **any number** of contributions, none included, by injecting
+  `IEnumerable<T>`. No contribution is a designed state, never a gap. The owner fixes the payload, the order and what
+  several contributions mean; a contributor depends on the owner, never the reverse.
+
+```csharp title="TimeTracking.Contract (the module's contract assembly)"
+using Elarion.Abstractions.Modules;
+
+[RequiredPort]
+public interface IWorkerDirectory {
+    ValueTask<WorkerSummary?> FindAsync(Guid workerId, CancellationToken cancellationToken);
+}
+
+[ExtensionPoint]
+public interface ITimesheetExportColumn {
+    string Header { get; }
+    string Value(TimesheetRow row);
+}
+```
+
+Declare the interface where its module's public surface lives: in the module's contract assembly, in its own
+assembly or in one of its [parts](/docs/concepts/modules#a-module-in-several-assemblies). The port belongs to that
+module. An implementation is registered like any service, for example as a `[Service]` in the host or in the module
+that supplies it, and the module injects the interface (or `IEnumerable<T>` of an extension point) as usual.
+
+A host that composes the module and registers no `IWorkerDirectory` does not start, with one line per gap among the
+other refusals of the [composition check](/docs/capabilities/hosting#what-the-host-refuses-to-start-without):
+
+```text
+The host cannot start:
+- Module TimeTracking requires IWorkerDirectory, and no implementation is registered.
+```
+
+Two registrations name both, `… requires exactly one IWorkerDirectory, and 2 implementations are registered: …`.
+A port is gated with its module's [switch](/docs/concepts/modules#switching-a-module-off): a switched-off module
+requires nothing. The check runs when the host builds its service provider, so a test host that composes the module
+sees the gap as well.
+
+The ports are found at build time: each assembly records its ports in its generated manifest, and the host's
+bootstrapper reads a referenced contract assembly's attributes directly, since a contract assembly may run no
+generator. A port that belongs to no module is `ELMOD016`, a port that is not public `ELMOD017`; both are errors.
+The design and the rejected alternatives are in [ADR-0153](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0153-required-ports-and-extension-points.md).
+
 ## Data owned across modules
 
 Some data belongs to records of other modules: notes or files attached to a property, a contact, a request. Keep
-the reference in the database, not in a cleanup call in every deleting handler. Modules share one schema, so a
-foreign key to another module's table breaks no boundary. For data that attaches to several kinds of records, use an
-exclusive arc (one nullable foreign key per kind) or a shared identity table, and let `ON DELETE CASCADE` remove it
-with its owner. [Polymorphic references](/docs/concepts/polymorphic-references) compares the patterns. Records in
-another bounded context announce their deletion with an integration event instead.
+the reference in the database, not in a cleanup call in every deleting handler. Modules that share the application's
+schema (no `Schema` on their `[AppModule]`) can keep a foreign key to another module's table without breaking a
+boundary. For data that attaches to several kinds of records, use an exclusive arc (one nullable foreign key per kind)
+or a shared identity table, and let `ON DELETE CASCADE` remove it with its owner.
+[Polymorphic references](/docs/concepts/polymorphic-references) compares the patterns.
+
+A module with a schema of its own owns its tables: a foreign key into its schema names one of its relations
+(`REFERENCES` counts as a read, so a private table is `ELMOD020`), and under
+[`EnforceModuleBoundaries()`](/docs/capabilities/migrations#module-roles) other modules hold only `SELECT` on its read
+surface, which a foreign key cannot use. Reference such a module's records by ID, read them through its
+[read surface](/docs/concepts/modules#reading-across-modules), and let it announce a deletion with an integration
+event, as records in another bounded context do.
 
 ## Why not just call the handler (`IHandlerSender`/`IHandler`)?
 

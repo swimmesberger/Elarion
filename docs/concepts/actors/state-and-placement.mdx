@@ -33,16 +33,32 @@ The surface mirrors Orleans `IPersistentState<TState>`:
 `State`, `RecordExists`, `Etag`, `ReadStateAsync`, `WriteStateAsync`, and `ClearStateAsync`. Passivation
 never writes implicitly. `TState` must participate in Elarion's canonical source-generated JSON options.
 
-The PostgreSQL provider stores canonical JSON in `elarion_actor_snapshots.payload` (`jsonb`) and a
-monotonic version as the ETag:
+The PostgreSQL provider stores canonical JSON in `elarion_actor_snapshots.state` (`jsonb`) and a
+monotonic version as the ETag. It writes on the [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work), so it needs the
+database and the migration plan, and no EF Core context. With `Elarion.Actors.PostgreSql` referenced, the host's
+`builder.AddElarion(…)` registers the store when it names PostgreSQL:
 
 ```csharp
-[GenerateDbSets]
-[GenerateElarionActorSnapshots]
-public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options);
-
-services.AddElarionPostgreSqlActorSnapshots<AppDbContext>();
+builder.Services.AddElarionMigrations();     // creates elarion_actor_snapshots (stream Elarion.Actors)
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // and the snapshot store with it
 ```
+
+The table is version 1 of the `Elarion.Actors` migration stream, recorded in `elarion_actor_schema_history`. A
+database whose EF Core model created it before keeps the table and every snapshot in it. The store opens a session of
+its own per operation: an actor turn is no request, so a snapshot write never joins a handler's unit of work. The
+stream's step refuses any database but PostgreSQL.
+
+### Snapshots under a store per tenant
+
+An actor's identity is its name and its key: one activation per key serves every caller, of whatever tenant, and its
+turn runs on no caller's scope. Its state is the application's, so the snapshot lives in the
+[tenant catalog](/docs/capabilities/tenant-stores#3-data-that-belongs-to-no-tenant): the `Elarion.Actors` stream
+belongs to the catalog's set of steps, and the store opens its sessions on the catalog. On a host with one database the
+catalog is that database; on an instance per tenant it is the tenant's own database.
+
+A tenant's export and erasure do not reach the catalog. An actor whose state is one tenant's, such as a coordinator per
+customer, carries the tenant in its key, and the application clears its state (`ClearStateAsync`) when it erases the
+tenant.
 
 ## The state record is the query contract
 
@@ -91,13 +107,10 @@ key; snapshots prevent lost writes but do not make turns globally sequential. Ch
 The recommended authoritative shape uses the PostgreSQL-backed `"actors"` role lease:
 
 ```csharp
-[GenerateDbSets]
-[GenerateElarionActorSnapshots]
-[GenerateElarionRoleLeases]
-public partial class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options);
-
-services.AddElarionPostgreSqlActorHome<AppDbContext>();
-services.AddElarionOutbox<AppDbContext>();
+builder.Services.AddElarionMigrations();     // creates elarion_role_leases and elarion_actor_snapshots
+builder.Services.AddElarionPostgreSqlActorHome();
+// The snapshot store and, with Elarion.Messaging.Outbox referenced, the outbox come with the database:
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
 Facade calls on a non-home instance fail with `ActorNotHomedException`; they are never silently
@@ -114,7 +127,7 @@ up front or introducing activation rebalancing. Register the same role set on ev
 [Actor(Placement = ActorPlacementMode.VirtualShards)]
 public sealed class OrderActor(IActorContext<Guid> context) { /* ... */ }
 
-services.AddElarionPostgreSqlActorSharding<AppDbContext>(); // 16 shards by default
+services.AddElarionPostgreSqlActorSharding(); // 16 shards by default
 ```
 
 The PostgreSQL recipe creates `actors:partition-0` through `actors:partition-15` as ordinary role leases. A

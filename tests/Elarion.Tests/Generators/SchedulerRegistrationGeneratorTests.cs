@@ -199,7 +199,7 @@ public sealed class SchedulerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void GenerateScheduledJobs_UseElarion_EmitsTypedDescriptor() {
+    public void GenerateScheduledJobs_OnWhenReferenced_EmitsTypedDescriptor() {
         var source = CreateSource(
             """
             namespace Sample.Jobs {
@@ -209,8 +209,7 @@ public sealed class SchedulerRegistrationGeneratorTests {
                         System.Threading.Tasks.ValueTask.CompletedTask;
                 }
             }
-            """,
-            "[assembly: Elarion.Abstractions.UseElarion]");
+            """);
 
         var result = Generate(source);
         var generatedSource = AllGenerated(result);
@@ -553,7 +552,6 @@ public sealed class SchedulerRegistrationGeneratorTests {
 
     private static string CreateSource(
         string testSource,
-        string assemblyTrigger = "[assembly: Elarion.Abstractions.GenerateScheduledJobs]",
         bool wrapInModule = true) {
         // Jobs register only per module, so wrap the `Sample.Jobs` test namespace in a module by default.
         // Skip when the test declares its own module attribute; tests asserting no-module behavior pass false.
@@ -575,14 +573,8 @@ public sealed class SchedulerRegistrationGeneratorTests {
             : "";
 
         return $$"""
-                 {{assemblyTrigger}}
-
                  namespace Elarion.Abstractions {
-                     [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                     public sealed class GenerateScheduledJobsAttribute : System.Attribute;
 
-                     [System.AttributeUsage(System.AttributeTargets.Assembly)]
-                     public sealed class UseElarionAttribute : System.Attribute;
                  }
 
                  namespace Elarion.Abstractions.Scheduling {

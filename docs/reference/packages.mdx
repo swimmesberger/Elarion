@@ -7,14 +7,21 @@ Elarion is split by capability and dependency boundary. Start with `Elarion`, th
 and adapters the host uses. Generator-only implementation projects are bundled by their public packages
 and are intentionally absent from this list.
 
+Referencing a package is how a host uses it. A package that registers something publishes a default the host's
+`builder.AddElarion(…)` calls: the validator, the handler cache, the resilience runtime, the outbox, the PostgreSQL
+idempotency store, audit trail and actor snapshots, the ASP.NET JSON options and the operation wire, MCP and OpenAPI are
+registered because the package is referenced and, where it matters, because a composed module uses it or the host
+names PostgreSQL. A module that uses a capability whose package is missing refuses the host at start; see
+[Hosting](/docs/capabilities/hosting#what-the-host-refuses-to-start-without).
+
 ## Core application model
 
 These packages stay independent of ASP.NET Core, EF Core, and provider infrastructure.
 
 | Package | Add it when |
 | --- | --- |
-| `Elarion.Abstractions` | A contract-only assembly needs handlers (including request-driven `IStreamHandler<,>`), results, attributes, seams, canonical JSON, or generation triggers without runtime behavior. |
-| `Elarion` | An application assembly needs modules, handlers, decorators, scheduling, streams, buffering, current user, rules composed into queries, or source generation. This is the normal starting package and bundles `Elarion.Generators`. |
+| `Elarion.Abstractions` | A contract-only assembly needs handlers (including request-driven `IStreamHandler<,>`), results, attributes, seams, canonical JSON, the composition contracts (`IElarionBuilder`, `IElarionPackageDefaults`), or the port attributes (`[RequiredPort]`, `[ExtensionPoint]`) without runtime behavior. |
+| `Elarion` | An application assembly needs modules, handlers, decorators, scheduling, streams, buffering, current user, rules composed into queries, or source generation. This is the normal starting package and bundles `Elarion.Generators`: generation runs in every assembly that references it, and an executable also gets the bootstrapper and the `builder.AddElarion(…)` entry. Also the application's command line (`builder.RunElarionCommandAsync(args)`) and its `composition` command, which writes the [composition document](/docs/capabilities/hosting#the-composition-document). |
 | `Elarion.Validation` | DataAnnotations on requests must be enforced at runtime through `Microsoft.Extensions.Validation`. |
 | `Elarion.Resilience` | `[Resilient]` handlers or deferred scheduler retries need the Polly-backed default runner. |
 | `Elarion.Caching` | `[Cacheable]`/`[CacheInvalidate]` need the HybridCache-backed `IHandlerCache`. |
@@ -28,17 +35,18 @@ Protocols remain host-neutral where possible; ASP.NET packages own only their wi
 
 | Package | Add it when |
 | --- | --- |
-| `Elarion.JsonRpc` | Handlers need the transport-neutral JSON-RPC dispatcher, MCP tool model, envelopes, telemetry, or schema export. |
+| `Elarion.Schema` | Code exports the [schema](/docs/capabilities/transports/schema-generation) (`rpc-schema.json`) itself with `OperationSchemaExporter`; the build-time package and MCP bring it. |
+| `Elarion.JsonRpc` | Handlers need the MCP tool model, or the transport-neutral JSON-RPC dispatcher (`JsonRpcDispatcher`) for a custom transport, with its envelopes and telemetry. `Elarion.AspNetCore.Mcp` brings it; the operation wire does not use it. |
 | `Elarion.Grpc` | A custom gRPC host needs typed unary or request-driven server-stream invocation, optional inline mapper delegates, one host-configured principal source, a correctly seeded dispatch scope, and stable startup `AppError` → `RpcException` translation without an ASP.NET dependency. |
 | `Elarion.Grpc.AspNetCore` | A grpc-dotnet ASP.NET Core host wants `AddGrpc().AddElarion()` plus `ServerCallContext.InvokeElarionAsync`/`InvokeElarionStreamAsync`, with `HttpContext.User` and `RequestServices` adopted automatically. This is the recommended gRPC host package. |
-| `Elarion.AspNetCore` | An ASP.NET host exposes JSON-RPC, `[HttpEndpoint]`, files, ordered or request-driven SSE streams, current user middleware, or the role-holder proxy. |
-| `Elarion.AspNetCore.OpenApi` | `[HttpEndpoint]` routes should appear in OpenAPI with canonical schema and idempotency metadata. |
-| `Elarion.AspNetCore.Mcp` | Handlers should be exposed as an MCP server over Streamable HTTP. This is the only package referencing the MCP SDK. |
+| `Elarion.AspNetCore` | An ASP.NET host exposes the [operation wire](/docs/capabilities/transports/operations) (one URL per operation), `[HttpEndpoint]`, files, ordered or request-driven SSE streams, or the role-holder proxy: `app.UseElarion()` (the current-user middleware) and `app.MapElarion()` (every Elarion route). |
+| `Elarion.AspNetCore.OpenApi` | `[HttpEndpoint]` routes and the operations of the operation wire should appear in OpenAPI with canonical schema and idempotency metadata. |
+| `Elarion.AspNetCore.Mcp` | Handlers should be exposed as an MCP server over Streamable HTTP, mounted by `app.MapElarion()` and configured with `UseMcp`. This is the only package referencing the MCP SDK; it references `Elarion.AspNetCore`. |
 | `Elarion.AspNetCore.SchemaGeneration` | An ASP.NET build should export `rpc-schema.json` for client generation. |
 | `Elarion.AspNetCore.Identity` | An ASP.NET host needs Identity registration, EF stores, `ICurrentUser` claims mapping, and the default authorizer. |
 | `Elarion.AspNetCore.ProxyIdentity` | The app sits behind an authenticating reverse proxy (Cloudflare Access, Google IAP, oauth2-proxy, an OIDC gateway) and must validate the token it forwards in a header or cookie, refuse to start unauthenticated, and run locally with a stand-in identity. See [proxy identity](/docs/capabilities/proxy-identity). |
 | `Elarion.AppPasswords` | People connect calendar apps or subscribe to feeds with app passwords: `IAppPasswords` issues, lists, revokes and verifies them (only a hash is stored), over the `IAppPasswordStore` seam. NativeAOT-safe. See [app passwords](/docs/capabilities/app-passwords). |
-| `Elarion.AppPasswords.EntityFrameworkCore` | App passwords need a durable table on the application's `DbContext` (`[GenerateElarionAppPasswords]`). |
+| `Elarion.AppPasswords.PostgreSql` | App passwords need a durable table on the application's PostgreSQL database, with or without EF Core: `AddElarionPostgreSqlAppPasswords()` writes on a SQL session of its own per call, and its table is the migration stream `Elarion.AppPasswords`. |
 | `Elarion.AppPasswords.AspNetCore` | Calendar apps authenticate with an app password over HTTP Basic, or a feed token in a feed URL: the `AddElarionAppPasswordAuthentication` scheme and its events, and `AddElarionIdentityAppPasswordPrincipals<TUser>()`. |
 
 See [transport capabilities](/docs/capabilities/transports) and
@@ -49,43 +57,47 @@ See [transport capabilities](/docs/capabilities/transports) and
 Choose the EF Core tier or the NativeAOT SQL tier per host. EF applications keep authoring EF migrations but
 run them through the one migration plan (`Elarion.Migrations` + a provider + `Elarion.Migrations.EntityFrameworkCore`);
 an EF-free AOT host pairs `Elarion.Sql` with the database-neutral `Elarion.Migrations` engine and one provider package
-that picks the database for both subsystems — `Elarion.Sql.PostgreSql` (`AddElarionPostgreSql`) or
-`Elarion.Sql.Sqlite` (`AddElarionSqlite`). That single call registers one data source shared by the access
-tier and migrations; the registrations that follow (`AddElarionSqlUnitOfWork`, `AddElarionMigrations`) name
-no provider.
+that picks the database for both subsystems — `Elarion.Sql.PostgreSql` (`UsePostgreSql`) or
+`Elarion.Sql.Sqlite` (`UseSqlite`), named in `builder.AddElarion(…)`. That single call registers one data source shared
+by the access tier and migrations, and the scoped SQL session over it, which is the unit of work of every request
+scope on both tiers; the registrations beside it (`AddElarionMigrations`, an EF Core context's `UseDbContext`) name no
+provider.
 
 | Package | Add it when |
 | --- | --- |
 | `Elarion.EntityFrameworkCore` | EF models need generated `DbSet`s, entity configuration application, key conventions, keyset paging support, ambient tenant scoping (`[GenerateElarionTenantScoping]`, `ITenantScoped<T>`), or the opt-in value-shape conventions (`UseElarionEnumStringConversions`, `HasElarionJsonStringArray`, `ElarionValueComparers`). Depends on `Microsoft.EntityFrameworkCore` (provider-neutral) for those conventions and on `Elarion.Abstractions` for the tenancy contracts. |
-| `Elarion.EntityFrameworkCore.UnitOfWork` | Handler transactions need the EF-backed `IUnitOfWork`, PostgreSQL lock timeout, and savepoints — and the transaction-scoped PostgreSQL row and advisory locks (`LockRowAsync`, `AdvisoryLockAsync`, `TryAdvisoryLockAsync`), and `RunEachInTransactionAsync` for a job that gives each row its own transaction. |
-| `Elarion.EntityFrameworkCore.LeasedWork` | An application queue table (outbound deliveries, webhook dispatches, a durable retry table) needs workers on several instances to claim rows one at a time: the lease-guarded claim/finalize of ADR-0073, giving up exhausted rows at claim, eligibility-guarded finalizes, batch release on shutdown, projected claims, the partial claim index, and retry backoff helpers, without holding a row lock across the external call. Provider-neutral; brings `Microsoft.EntityFrameworkCore.Relational`. The outbox is built on it. |
-| `Elarion.Paging` | EF queries need keyset/offset execution, opaque cursors, or sort maps. (`[ResourceFilter]` and `WhereAuthorized` moved to `Elarion.Abstractions`, so data-level authorization no longer pulls this in.) |
+| `Elarion.EntityFrameworkCore.UnitOfWork` | An EF Core context takes part in the unit of work: `UseDbContext<TContext>((options, connection) => …)` registers it on the scope's SQL session, on the session's connection and in its transaction, so it commits and rolls back with the session's statements, the framework stores and every other context. Also the transaction-scoped row and advisory locks on the context (`LockRowAsync`, `AdvisoryLockAsync`, `TryAdvisoryLockAsync`), on PostgreSQL and SQLite, and `RunEachInTransactionAsync` for a job that gives each row its own transaction. Its registration also classifies `DbUpdateConcurrencyException` as a stale row, so a command that loses to a concurrent one is answered `concurrency.conflict`. Depends on `Elarion.Sql`; the database comes from a provider package (`Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`). |
+| `Elarion.EntityFrameworkCore.LeasedWork` | An application queue table (outbound deliveries, webhook dispatches, a durable retry table) needs workers on several instances to claim rows one at a time: the lease-guarded claim/finalize of ADR-0073, giving up exhausted rows at claim, eligibility-guarded finalizes, batch release on shutdown, projected claims, the partial claim index, and retry backoff helpers, without holding a row lock across the external call. Provider-neutral; brings `Microsoft.EntityFrameworkCore.Relational`. |
+| `Elarion.Paging` | A list needs sort maps, opaque keyset cursors or `[Keyset<T>]` definitions. Provider-neutral and AOT-compatible: the sort grammar (`SortKeySet`, `SortMap<T>`), the cursor codec and `PageSize`, on both tiers. The EF Core execution helpers (`ToKeysetPageAsync`, `ToOffsetPageAsync`) ship in `Elarion.EntityFrameworkCore`, the SQL session's (`QueryOffsetPageAsync`, `QueryKeysetPageAsync`, `SqlSortMap<T>`) in `Elarion.Sql`, which both reference it. (`[ResourceFilter]` and `WhereAuthorized` moved to `Elarion.Abstractions`, so data-level authorization no longer pulls this in.) |
 | `Elarion.EntityFrameworkCore.Design` | An EF application has many migrations, and neither the compiler nor a pull request should carry one copy of the model per migration: on `dotnet ef migrations add` the new Designer file takes its model from the snapshot and the older ones lose their entities where the generated SQL is proven unchanged (ADR-0134). Referenced by the startup project with `PrivateAssets="all"`; design-time only. Brings `Microsoft.EntityFrameworkCore.Design`. |
 | `Elarion.EntityFrameworkCore.BulkOperations` | EF code needs provider-neutral streaming `ExecuteInsertAsync` and the bulk provider seam. |
 | `Elarion.BulkOperations.PostgreSql` | EF bulk inserts should use PostgreSQL binary `COPY` on the context connection. |
-| `Elarion.Sql` | An EF-free NativeAOT host needs generated row mappers and injection-safe SQL interpolation with no reflection fallback. Also supplies the EF-free `IUnitOfWork` — `AddElarionSqlUnitOfWork()` registers a scoped `ISqlSession` so handler transactions commit atomically without EF. Stays Npgsql-free; `ISqlDatabase` is the application's database handle (the `DbContext`/`IDbContextFactory` counterpart): the scoped session opens from it, and `db.OpenSessionAsync()` serves singleton-eligible handlers. |
-| `Elarion.Sql.PostgreSql` | The EF-free tier should run on PostgreSQL. The single `AddElarionPostgreSql(connectionString)` picks the provider for **every** subsystem: it registers one central `NpgsqlDataSource` (the shared core, EF Core's `DbContext` analogue), the provider the session opens from, and the PostgreSQL migration engine (session advisory lock, 1–10 nodes) behind the neutral `AddElarionMigrations`. Also ships `UnpooledNpgsqlSession`, a self-owned unpooled connection for session-scoped work and per-test databases that never touches Npgsql's static pool registry. |
-| `Elarion.Sql.Sqlite` | The EF-free tier should run on a single-node / edge SQLite file. The single `AddElarionSqlite(connectionString)` picks SQLite for **every** subsystem — a `DbDataSource` over `Microsoft.Data.Sqlite` (which ships none) and the provider the session opens from, plus the SQLite migration engine (per-file in-process lock) behind the neutral `AddElarionMigrations`. The full mirror of `Elarion.Sql.PostgreSql`. |
-| `Elarion.Migrations` | A host needs the one migration plan (ADR-0081): embedded versioned/repeatable SQL scripts and C# `ICodeMigration` steps merged into one version-ordered sequence with one history and one lock, planned and executed roll-forward without a database driver — the provider-neutral `AddElarionMigrations` over a provider registered elsewhere (`Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`). NativeAOT-compatible; EF-free. |
-| `Elarion.Migrations.EntityFrameworkCore` | An EF host should run its EF migrations through the plan instead of `Database.MigrateAsync()`: each EF migration becomes a version-ordered step beside SQL scripts and code steps (expand → C# backfill → contract in one release), via `o.AddEntityFrameworkMigrations<TContext>()`. Brings `Microsoft.EntityFrameworkCore.Relational`; not AOT. |
+| `Elarion.Sql` | An EF-free NativeAOT host needs generated row mappers and injection-safe SQL interpolation with no reflection fallback. Also supplies the scoped SQL session, which is the `IUnitOfWork` of both tiers: registering the database registers it, so handler transactions commit atomically, and `ISqlSessionEnlistment` lets an EF Core context (or another participant) join its transaction. Stays Npgsql-free; `ISqlDatabase` is the application's database handle (the `DbContext`/`IDbContextFactory` counterpart): the scoped session opens from it, and `db.OpenSessionAsync()` serves singleton-eligible handlers. `ISqlCatalogSession` and `ISqlCatalogDatabase` are the session and handle on the database that belongs to no tenant, the same one on a host with one database. The session takes transaction-scoped row locks (a find by key with a `RowLockMode`) and advisory locks (`AdvisoryLockAsync`) on PostgreSQL and SQLite, and pages a hand-written statement (`QueryOffsetPageAsync`, `QueryKeysetPageAsync`) with a `SqlSortMap<T>` over the record's generated sortable columns. Depends on `Elarion.Paging`. |
+| `Elarion.Sql.PostgreSql` | The EF-free tier should run on PostgreSQL 16 or later (ADR-0177; the database commands refuse an older server). The single `UsePostgreSql(connectionString)` picks the provider for **every** subsystem: it registers one central `NpgsqlDataSource` (the shared core, EF Core's `DbContext` analogue), the provider the session opens from, and the PostgreSQL migration engine (session advisory lock, 1–10 nodes) behind the neutral `AddElarionMigrations`. Also ships `UnpooledNpgsqlSession`, a self-owned unpooled connection for session-scoped work and per-test databases that never touches Npgsql's static pool registry. |
+| `Elarion.Sql.Sqlite` | The EF-free tier should run on a single-node / edge SQLite file. The single `UseSqlite(connectionString)` picks SQLite for **every** subsystem — a `DbDataSource` over `Microsoft.Data.Sqlite` (which ships none) and the provider the session opens from, plus the SQLite migration engine (per-file in-process lock) behind the neutral `AddElarionMigrations`. The full mirror of `Elarion.Sql.PostgreSql`. It also classifies a busy or locked SQLite database as `concurrency.locked`, for the SQL tier and for an EF Core context on SQLite (`UseDbContext<T>((o, c) => o.UseSqlite(c))`). |
+| `Elarion.Sql.Tenancy` | Tenants should each have a store of their own on the SQL tier, a database on PostgreSQL or a file on SQLite, inside one instance ([a store per tenant](/docs/capabilities/tenant-stores), ADR-0160): the tenant catalog (`ITenantCatalog`), provisioning, suspend, export and erase (`ITenantStores`), the plan run on the catalog and on every tenant store, a SQL session that refuses a scope without an active, current tenant, and the loop across tenants (`ITenantLoop`). Database-neutral; named in the composition entry with `UsePostgreSqlTenantStores` (`Elarion.Sql.PostgreSql`) or `UseSqliteTenantStores` (`Elarion.Sql.Sqlite`), which both reference it (or registered with `AddElarionPostgreSqlTenantStores`, `AddElarionSqliteTenantStores`). Depends on `Elarion`, `Elarion.Sql` and `Elarion.Migrations`. NativeAOT-compatible. |
+| `Elarion.Migrations` | A host needs the one migration plan (ADR-0081): embedded versioned/repeatable SQL scripts and C# `ICodeMigration` steps merged into one version-ordered sequence with one history and one lock, a stream of its own for each module that owns a schema (ADR-0143), planned and executed roll-forward without a database driver — the provider-neutral `AddElarionMigrations` over a provider registered elsewhere (`Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`). Also the database commands (`db …`, `migration add`), which it adds to the application's command line as an `IElarionCommand` ([Commands](/docs/reference/commands)). Depends on `Elarion.Abstractions` and the dependency-injection abstractions; NativeAOT-compatible; EF-free. |
+| `Elarion.Migrations.EntityFrameworkCore` | An EF host should run its EF migrations through the plan instead of `Database.MigrateAsync()`: each EF migration becomes a version-ordered step beside SQL scripts and code steps (expand → C# backfill → contract in one release), via `o.AddEntityFrameworkMigrations<TContext>()`. An EF host that built its schema with `EnsureCreated` references it for `migration add <name> --from-dbcontext <context>`, which writes the context's create script as the first script of a stream. While tables move to the SQL tier, `db status` compares every registered context's model with the schema snapshot through it (`EntityFrameworkSchemaDrift.Compare` in a test). Brings `Microsoft.EntityFrameworkCore.Relational`; not AOT. |
 | `Elarion.EntityFrameworkCore.Identity` | A persistence layer needs the web-free Identity model on a plain `DbContext`, or the Identity-backed `IPrincipalDirectory` that lets a resource rule list the principals a record is visible to (`AddElarionIdentityPrincipalDirectory`). |
-| `Elarion.Authorization.EntityFrameworkCore` | `[RequireResource]` should check a record through the entity's `IQueryAuthorizer<T>` (`AddElarionResourceFilterCheck`, no grants table needed), or needs the EF-backed resource-grant store and authorizer (`AddElarionResourceAuthorization`). |
-| `Elarion.Idempotency.EntityFrameworkCore` | `[Idempotent]` and event inbox claims need durable PostgreSQL-backed storage in the handler transaction. |
-| `Elarion.Auditing.EntityFrameworkCore` | `[Auditable]` handlers and `[Audited]` entities need a durable audit trail and field-level change capture. |
-| `Elarion.Scheduling.EntityFrameworkCore` | Recurring occurrences must be claimed once across multiple PostgreSQL-backed instances. |
-| `Elarion.Coordination.PostgreSql` | A coarse named role needs heartbeat leases, holder address advertisement, and fail-closed election. |
+| `Elarion.Authorization.EntityFrameworkCore` | `[RequireResource]` should check a record through the entity's `IQueryAuthorizer<T>` (`AddElarionResourceFilterCheck`, no grants table needed), or a `[ResourceFilter(Shared = true)]` list rule should read the shares in its query (`ApplyElarionResourceGrants()` on the context, `AddElarionResourceGrantFilters<TDbContext>()`). |
+| `Elarion.Authorization.PostgreSql` | Records are shared with users and roles: `AddElarionPostgreSqlResourceGrants()` registers `IResourceGrantStore` and the grants-backed `[RequireResource]` point check on the SQL session, with or without EF Core, and brings `elarion_resource_grants` as the migration stream `Elarion.ResourceGrants` (ADR-0145). NativeAOT-compatible. |
+| `Elarion.Idempotency.PostgreSql` | `[Idempotent]` and event inbox claims need durable PostgreSQL-backed storage in the handler transaction, with or without EF Core: registered by `builder.AddElarion(…)` when the host names PostgreSQL, it writes the keys on the SQL session and brings its table as a migration stream of its own (ADR-0145). NativeAOT-compatible. |
+| `Elarion.Auditing.PostgreSql` | `[Auditable]` handlers need a durable audit trail: registered by `builder.AddElarion(…)` when a handler is `[Auditable]` and the host names PostgreSQL, it writes one record per invocation on the SQL session, committed with the handler's transaction, with or without EF Core, plus the opt-in retention purge; its table `elarion_audit_log` is the migration stream `Elarion.Auditing` (ADR-0145). NativeAOT-compatible. |
+| `Elarion.Auditing.EntityFrameworkCore` | `[Audited]` EF Core entities should add their field-level changes to the audit record: `AddElarionAuditChangeCapture<TDbContext>()` and the additive `IAuditChangeContributor` seam. Stores nothing itself; pair it with a trail such as `Elarion.Auditing.PostgreSql`. |
+| `Elarion.Scheduling.PostgreSql` | Recurring occurrences must be claimed once across multiple PostgreSQL-backed instances, with or without EF Core: `AddElarionPostgreSqlSchedulerClaims()` claims on a session of its own and brings its table as a migration stream of its own (ADR-0145). NativeAOT-compatible. |
+| `Elarion.Coordination.PostgreSql` | A coarse named role needs heartbeat leases, holder address advertisement, and fail-closed election, with or without EF Core: `AddElarionPostgreSqlRoleLease(…)` renews on a session of its own, and its table is the migration stream `Elarion.Coordination`. |
 
 ## Events and browser updates
 
 | Package | Add it when |
 | --- | --- |
 | `Elarion.Messaging.InMemory` | Integration events may be best-effort and process-local while still dispatching after the EF transaction commits. |
-| `Elarion.Messaging.Outbox` | Integration events must survive crashes and deliver at least once after the business transaction commits. |
+| `Elarion.Messaging.Outbox` | Integration events must survive crashes and deliver at least once after the business transaction commits. Writes on the SQL session, with or without EF Core, on PostgreSQL; its table is a migration stream of its own, so the host also references `Elarion.Migrations` (ADR-0145). NativeAOT-compatible. |
 | `Elarion.ClientEvents` | Browsers need authorized at-most-once re-query hints, topic registration, subscription lifecycle, and in-process delivery. |
 | `Elarion.ClientEvents.PostgreSql` | Client-event hints must fan out across roughly 1–10 nodes over PostgreSQL `LISTEN/NOTIFY`. |
 | `Elarion.ClientEvents.AspNetCore` | Client events should stream to browsers over authorized Server-Sent Events. |
 | `Elarion.WebPush` | Users should be notified while the app is closed: Web Push (VAPID) delivery to their browsers/PWAs with dead-subscription cleanup, a subscription-store seam, and an in-memory default. |
-| `Elarion.WebPush.EntityFrameworkCore` | Push subscriptions and the VAPID key pair need durable EF tables (PostgreSQL or SQLite). |
+| `Elarion.WebPush.Sql` | Push subscriptions and the VAPID key pair need durable tables, on the SQL session (PostgreSQL or SQLite), in an EF Core host or an EF-free one. |
 | `Elarion.WebPush.AspNetCore` | The browser package's default transport should call `MapElarionWebPush` endpoints rather than application handlers. |
 
 See [events and messaging](/docs/capabilities/events) for domain events, integration events, outbox,
@@ -100,23 +112,32 @@ bidirectional connection, or device identity chain is actually the consistency b
 | Package | Add it when |
 | --- | --- |
 | `Elarion.Actors` | A live in-memory resource, hot ephemeral state, or decide-once coordinator needs a keyed mailbox and generated typed facade. Placement is explicit through `ActorPlacementMode.Local`, `SingleHome`, or fixed `VirtualShards` (ADR-0061). |
-| `Elarion.Actors.PostgreSql` | Actor snapshots need PostgreSQL durability/query access, single-homed actors need the `"actors"` role binding, or virtual-sharded actors need fixed `actors:partition-N` role leases via `AddElarionPostgreSqlActorSharding<TDbContext>()`. |
+| `Elarion.Actors.PostgreSql` | Actor snapshots need PostgreSQL durability/query access, with or without EF Core (registered by `builder.AddElarion(…)` when the host names PostgreSQL, the store writes on a session of its own, and its table is the migration stream `Elarion.Actors`), single-homed actors need the `"actors"` role binding, or virtual-sharded actors need fixed `actors:partition-N` role leases via `AddElarionPostgreSqlActorSharding()`. |
 | `Elarion.Connections` | A bidirectional client/device link needs the node-local registry, protocol codec seam, bounded server invocation, and client-event bridge. |
 | `Elarion.Connections.AspNetCore` | A device/client gateway needs the WebSocket lifecycle adapter with app-owned authentication and codec. |
 | `Elarion.Connections.Tcp` | A proprietary protocol needs hosted TCP listen/dial, TLS-before-framing, reconnect, framing, bounded outbound delivery, idle handling, or runtime-managed endpoints. |
 | `Elarion.Connections.Simulation` | Connection tests or developer simulators need in-memory sinks, observers, framed clients, or the socket-free full TCP lifecycle. |
 | `Elarion.Connections.AspNetCore.Simulation` | WebSocket adapter tests need a real Kestrel upgrade, handshake, codec, and close path via `WebSocketTestHost`. |
 | `Elarion.Devices` | Device provisioning needs pairing codes, key-store seams, HMAC challenge verification, and the canonical device principal. |
-| `Elarion.Devices.EntityFrameworkCore` | Device keys and single-use pairing codes need durable EF/PostgreSQL stores. |
+| `Elarion.Devices.PostgreSql` | Device keys and single-use pairing codes need durable stores on the application's PostgreSQL database, with or without EF Core: `AddElarionPostgreSqlDeviceIdentity()` writes on a SQL session of its own per call, and its tables are the migration stream `Elarion.Devices`. |
 
 Read the [actor decision guide](/docs/concepts/actors) before adding the actor packages.
+
+## Testing
+
+| Package | Add it when |
+| --- | --- |
+| `Elarion.Testing` | A test project states what concurrent writers get: `ConcurrentCalls.SendAsync` sends a command many times at once, each copy in its own dispatch scope through the full pipeline, released together, and returns every result in order; `RunAsync` does the same for any call ([concurrent commands](/docs/concepts/persistence-and-transactions#concurrent-commands)). Referenced by test projects only. Depends on `Elarion.Abstractions` only; AOT-compatible. |
+| `Elarion.Testing.Sql` | A test project tests an application on the SQL session against its database: `ElarionTestFixture` leases a migrated database per parallel test worker from a pool, starts the host against it and refuses one that connects elsewhere; a test scope rolls back what its handlers committed, `ResetAsync` empties the tables and writes the required data again for code that commits, and `Statements` reports a statement run many times on one session. `TenantStoreTestFixture` does the same for a store per tenant: the leased database is the catalog, with the declared tenants' stores beside it. Also the SQLite test server (database files in a temporary folder). See [Testing](/docs/capabilities/testing). Depends on `Elarion.Testing`, `Elarion.Sql`, `Elarion.Migrations` and `Elarion.Sql.Tenancy`; no container library; AOT-compatible. |
+| `Elarion.Templates` | A new packaged module should start in the shape the framework checks: `dotnet new install Elarion.Templates`, then `dotnet new elarion-module --name Contoso.TimeTracking` creates the contract assembly, the implementation with its own schema and migration stream, and a test project that is the module's reference host with the install test, and with `--ui` a UI package ([A packaged module from the template](/docs/concepts/modules#a-packaged-module-from-the-template), ADR-0163). A template package: no assembly, no dependency. |
+| `Elarion.Testing.PostgreSql` | The fixture's databases live on PostgreSQL: `PostgreSqlTestServer` starts one container per test run through Testcontainers (any image, such as one with an extension the plan enables), or uses a server the run names, and creates a database per parallel test worker on it; without a container runtime the fixture skips. The only Elarion package that references Testcontainers. |
 
 ## Blob storage and upload transports
 
 | Package | Add it when |
 | --- | --- |
 | `Elarion.Blobs` | Application code needs streaming provider-neutral blob contracts, pending/commit lifecycle, listing, staged upload seams, or the `IUploadedFiles` reader for handlers that take an `UploadedFile`. |
-| `Elarion.Blobs.PostgreSql` | Blobs and/or resumable upload staging should live in the application's PostgreSQL database. |
+| `Elarion.Blobs.PostgreSql` | Blobs and/or resumable upload staging should live in the application's PostgreSQL database. Written on the SQL session, with or without EF Core; its tables come from migration streams of its own. |
 | `Elarion.Blobs.Azure` | Blobs and staged uploads should use Azure Blob Storage and append blobs. |
 | `Elarion.Blobs.AspNetCore` | An ASP.NET host needs direct upload/cancel and owner-scoped streaming download endpoints. |
 | `Elarion.Blobs.Tus` | Large uploads should use the recommended tus 1.0 resumable transport over any staged-upload store. |
@@ -129,7 +150,7 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 | `Elarion.Spreadsheets` | The application exports lists as `.xlsx` files or fill-in templates, or imports master data from uploaded workbooks, with [spreadsheet records](/docs/capabilities/spreadsheets): `[SpreadsheetRecord]` classes mapped by a bundled generator, `SpreadsheetWorkbook` writing forward-only to a stream, an `ElarionFile` or an `ElarionStreamedFile`, and `SpreadsheetReader` reading `.xlsx`, `.xlsb` and `.xls` into a result with every row, every located problem and the columns the file states, or into plain rows. Depends on `Elarion.Abstractions`, `Microsoft.Extensions` abstractions and Sylvan.Data.Excel (behind an internal interface); AOT-compatible. Validating rows needs `Elarion.Validation`. |
 | `Elarion.Calendars` | The application imports uploaded `.ics` calendars with a preview or publishes calendars and feeds, with [calendars](/docs/capabilities/calendars): `CalendarReader` reading leniently into events and to-dos with every problem located under a stable `calendar.*` code, a lossless component tree, time-zone resolution, recurrence expansion within a window, and `CalendarWriter` writing deterministically to a stream, an `ElarionFile` or an `ElarionStreamedFile`. Depends on `Elarion.Abstractions` and `Microsoft.Extensions` abstractions only; AOT-compatible. |
 | `Elarion.WebDav` | The WebDAV core of [CalDAV](/docs/capabilities/caldav) and [CardDAV](/docs/capabilities/carddav), without a wire: the hardened XML reader and writer, the `DavDispatcher` for `OPTIONS`, `PROPFIND`, `REPORT` and `GET` over principals, homes, published collections and their objects, RFC 6578 `sync-collection`, the `IDavCollectionStore` store seam and the `IDavProtocol` seam. Depends on `Elarion.Abstractions` and `Microsoft.Extensions` abstractions only; AOT-compatible. |
-| `Elarion.WebDav.EntityFrameworkCore` | Published calendars need their durable store and change journal on the application's `DbContext` (`[GenerateElarionDavStore]`), joining its transaction. PostgreSQL. |
+| `Elarion.WebDav.PostgreSql` | Published calendars and address books need their durable store and change journal, with or without EF Core: `AddElarionPostgreSqlWebDav()` writes on the SQL session, so a publish joins the handler's unit of work, and brings its tables as a migration stream of its own (ADR-0145). PostgreSQL; NativeAOT-compatible. |
 | `Elarion.WebDav.AspNetCore` | An ASP.NET host serves [CalDAV](/docs/capabilities/caldav#the-host): `MapElarionDav()` maps the DAV route group (only the app-password scheme, dispatch scope seeded with the DAV principal, exempt from cross-origin protection) and `/.well-known/caldav` (and `/.well-known/carddav` with [CardDAV](/docs/capabilities/carddav)). Depends on `Elarion.WebDav` and `Elarion.AspNetCore`. |
 | `Elarion.CalDav` | People see the application's calendars in iOS, macOS, Thunderbird, DAVx5 or Evolution: [calendar sources](/docs/capabilities/caldav#calendar-sources-who-sees-which-calendar) (`ICalDavSource<TSelf>` handlers deciding who sees which calendar), `ICalDavPublisher` publishing `Elarion.Calendars` objects in the handler's transaction, the calendar properties and reports (`calendar-multiget`, `calendar-query`, `free-busy-query`), ICS feeds behind feed tokens, and `CalDavClient`, which discovers external accounts and syncs their calendars step by step. Depends on `Elarion.WebDav`, `Elarion.Calendars` and `Elarion.AppPasswords`; AOT-compatible. |
 | `Elarion.CardDav` | People see the application's contacts in iOS, macOS, Thunderbird, DAVx5 or Evolution: [address-book sources](/docs/capabilities/carddav#address-book-sources-who-sees-which-address-book) (`ICardDavSource<TSelf>` handlers deciding who sees which address book), `ICardDavPublisher` publishing `Elarion.Contacts` contacts as vCard 3.0 in the handler's transaction, and the address-book properties and reports (`addressbook-multiget`, `addressbook-query`, vCard 4.0 on request), read-only, on the same store, host and app passwords as CalDAV. Depends on `Elarion.WebDav` and `Elarion.Contacts`; AOT-compatible. |
@@ -140,7 +161,7 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 | Package | Add it when |
 | --- | --- |
 | `Elarion.Settings` | Application code needs declared, typed runtime settings resolved through one layered resolver (default, store, configuration pin), plus the in-process default store/change source. |
-| `Elarion.Settings.EntityFrameworkCore` | Settings need durable relational storage with optimistic concurrency (provider-neutral; PostgreSQL and SQLite are exercised by the test suite). |
+| `Elarion.Settings.Sql` | Settings need durable storage with optimistic concurrency, on the SQL session (PostgreSQL or SQLite), in an EF Core host or an EF-free one. |
 | `Elarion.Settings.Configuration` | The effective global settings (secrets excluded) should project into `IConfiguration`/`IOptionsMonitor` with live reload. |
 | `Elarion.Settings.DataProtection` | Secret settings must be encrypted at rest with ASP.NET Core Data Protection (the opt-in `ISettingValueProtector`; secret definitions fail startup without a protector). |
 | `Elarion.Settings.PostgreSql` | Setting changes must notify every node over PostgreSQL `LISTEN/NOTIFY`. |
@@ -149,8 +170,10 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 
 | Package | Add it when |
 | --- | --- |
-| `@swimmesberger/elarion-jsonrpc-client-generator` | A TypeScript client should be generated from `rpc-schema.json` with Zod validation and typed client-event subscriptions. |
-| `@swimmesberger/elarion-contributions` | A frontend needs typed extension points, declarative module contributions, capability gating, action gating from the RPC contract (`canCall` over the generated `rpcMethodInfo`), and optional React/Angular/TanStack Router bindings. |
+| `@swimmesberger/elarion-client-generator` | A TypeScript client should be generated from `rpc-schema.json` with Zod validation and typed client-event subscriptions. |
+| `@swimmesberger/elarion-contributions` | A frontend needs typed extension points, declarative module contributions, capability gating, action gating from the RPC contract (`canCall` over the generated `rpcMethodInfo`), and optional React/Angular/TanStack Router bindings; its `/vite` entry discovers packaged UI modules among the application's dependencies. See [Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules). |
+| `@swimmesberger/elarion-ui-headless` | A frontend should bind lists, commands and forms to the generated client (paging, sort keys, presets, limits, request validation, server field errors, decisions, previews, invalidation) without Elarion's markup, or a module needs the shell contract (`ShellProvider`, `useShell`, the shell's extension points). Peers: `@swimmesberger/elarion-contributions`; React, TanStack Query and TanStack Router for its `/react` and `/tanstack-router` entries. See [UI packages](/docs/concepts/frontend-modules/ui-packages). |
+| `@swimmesberger/elarion-ui` | A React frontend should use Elarion's styled components: primitives with shadcn/ui's APIs on Radix, the data table, command form, confirmation, decision and preview dialogs, and error states, themed by `theme.css` with shadcn/ui's token names on Tailwind CSS v4. Peers: `@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-contributions`, React, TanStack Query, lucide-react. |
 | `@swimmesberger/elarion-webpush` | A browser/PWA should subscribe to Web Push: availability detection (including the iOS Home Screen requirement), gesture-safe permission, subscribe/refresh helpers, and the service-worker handlers. |
 | `@swimmesberger/elarion-pwa` | The frontend should install as an app: install-prompt capture with iOS instructions, reloading into a new deploy only on a safe page change, renewing an expired authenticating-proxy session, a service-worker shell router (`/sw`) that never caches the API, personal pages, or redirects, and a Vite plugin (`/vite`) publishing the build version. See [Installable apps (PWA)](/docs/capabilities/pwa). |
 
@@ -161,23 +184,65 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
   `Elarion.EntityFrameworkCore` and `Elarion.Sql` bundle their own generators.
 - Provider-neutral cores (`Blobs`, `Connections`, `ClientEvents`, settings seams) never depend on a
   concrete provider or wire adapter.
-- `Elarion.JsonRpc` has no ASP.NET dependency; `Elarion.AspNetCore` owns HTTP hosting.
+- `Elarion.JsonRpc` and `Elarion.Schema` have no ASP.NET dependency; `Elarion.AspNetCore` owns HTTP hosting.
 - EF packages own EF mapping and providers; NativeAOT SQL packages stay EF-free.
 - Generators emit deterministic code and diagnostics rather than scanning at runtime. Reference
   `Elarion` directly in every assembly that needs its bundled analyzer; analyzer assets are not transitive.
+
+## Versions an application pins
+
+Elarion's packages declare the lowest versions of their dependencies they need. An application that pins a
+dependency lower in its own central package management (`Directory.Packages.props`) does not get an error: NuGet
+resolves the higher version Elarion asks for and keeps the application's pin in the file, so the two disagree
+without a word. Pin at least these:
+
+| Dependency | At least | Why |
+| --- | --- | --- |
+| `Microsoft.EntityFrameworkCore`, `Microsoft.EntityFrameworkCore.Abstractions`, `Microsoft.EntityFrameworkCore.Analyzers`, `Microsoft.EntityFrameworkCore.Relational`, `Microsoft.EntityFrameworkCore.Sqlite`, `Microsoft.EntityFrameworkCore.Design`, `Microsoft.AspNetCore.Identity.EntityFrameworkCore`: the ones the application references | 10.0.16 | The EF Core stack stays on 10.x on `net11.0` until the PostgreSQL provider for EF Core 11 ships; 10.0.16 is the release patched for [GHSA-47j5-f64q-w7xc](https://github.com/advisories/GHSA-47j5-f64q-w7xc) |
+| `Npgsql`, `Npgsql.EntityFrameworkCore.PostgreSQL` | 10.0.3 | The provider line Elarion's PostgreSQL packages build against |
+| `Microsoft.Bcl.Cryptography` | 10.0.16 | Only when the application references `Microsoft.AspNetCore.Authentication.JwtBearer` itself: its IdentityModel dependency still asks for 10.0.2, which [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) affects. `Elarion.AspNetCore.ProxyIdentity` references the patched version for the applications that use it |
+| `Microsoft.Extensions.AI.Abstractions`, and every other `Microsoft.Extensions.AI` package the application references (`Microsoft.Extensions.AI`, `Microsoft.Extensions.AI.OpenAI`) at the same version | 10.11.0 | Only when the application references `Elarion.AspNetCore.Mcp` and uses Microsoft.Extensions.AI itself: the MCP SDK it brings (`ModelContextProtocol` 2.4.0) needs Abstractions 10.11.0, and a sibling package left on an older pin then runs against a newer Abstractions than it was built with. Raising `Microsoft.Extensions.AI.OpenAI` to 10.11.0 also raises the OpenAI SDK it depends on from the 2.12 line to 2.14.0, for an application that calls the SDK directly as well. That includes `Azure.AI.OpenAI`, which builds on the same SDK: an application that creates an Azure OpenAI client runs it on 2.14.0 |
+| `ModelContextProtocol`, `ModelContextProtocol.Core`, `ModelContextProtocol.AspNetCore` | 2.4.0 | Only when the application references `Elarion.AspNetCore.Mcp` and uses the MCP SDK itself: the version the package builds against |
+| `Microsoft.OpenApi` | 3.11.0 | Only when the application references `Elarion.AspNetCore.OpenApi` and writes its own document transformers: the version the package builds against |
+| `OpenFeature`, `OpenFeature.Hosting` | 2.14.1 | Only when the application references `Elarion.FeatureFlags.OpenFeature` or `Elarion.FeatureFlags.FeatureManagement` and writes its own provider or hook |
+| `Grpc.AspNetCore.Server`, `Grpc.Core.Api`, `Grpc.Net.Common`, and `Grpc.AspNetCore` when the application references it | 2.85.0 | Only when the application references `Elarion.Grpc` or `Elarion.Grpc.AspNetCore`: the gRPC line the packages build against |
+| `Azure.Storage.Blobs` | 12.30.1 | Only when the application references `Elarion.Blobs.Azure` and uses the Azure SDK itself |
+| `Microsoft.Data.Sqlite`, `Microsoft.Data.Sqlite.Core` | 11.0.0 | Only when the application references `Elarion.Sql.Sqlite`. The EF Core SQLite provider (10.0.x) asks for an older version and runs on this one; Elarion's tests run the two together |
+| `SQLitePCLRaw.bundle_e_sqlite3`, `SQLitePCLRaw.core`, `SQLitePCLRaw.provider.e_sqlite3`, `SQLitePCLRaw.config.e_sqlite3` | 3.0.5 | Only when the application references `Elarion.Sql.Sqlite`. The EF Core SQLite provider (10.0.x) asks for the 2.1 line and runs on this one; Elarion's tests run the two together |
+| `Testcontainers`, `Testcontainers.PostgreSql` | 4.16.0 | Only in a test project that references `Elarion.Testing.PostgreSql` |
+| `Microsoft.AspNetCore.Authentication.JwtBearer`, `Microsoft.AspNetCore.OpenApi` | 11.0.0 | Only when the application references `Elarion.AspNetCore.ProxyIdentity` or `Elarion.AspNetCore.OpenApi`. Both ship beside .NET 11 but outside its shared framework, and their 10.0 line runs on .NET 11 too, so a 10.0 pin is raised |
+| `Microsoft.Extensions.Caching.Hybrid`, `Microsoft.Extensions.Resilience`, `Microsoft.Extensions.Telemetry.Abstractions`, `Microsoft.Extensions.Compliance.Abstractions`, `Microsoft.Extensions.Diagnostics.ExceptionSummarization`, and the other packages of that family the application references (`Microsoft.Extensions.Http.Resilience`) at the same version | 11.0.0 | Only when the application references `Elarion.Caching` or `Elarion.Resilience`. These ship outside the shared framework with 10.x releases that run on .NET 11, so a 10.x pin is raised, and a sibling left on it runs against newer packages than it was built with |
+| `Polly.Core`, `Polly.Extensions`, `Polly.RateLimiting` | 8.4.2 | Only when the application references `Elarion.Resilience` and Polly itself: the version `Microsoft.Extensions.Resilience` 11.0.0 brings |
+| `Microsoft.IdentityModel.Tokens`, `Microsoft.IdentityModel.JsonWebTokens`, `Microsoft.IdentityModel.Logging`, `Microsoft.IdentityModel.Abstractions`, `Microsoft.IdentityModel.Protocols`, `Microsoft.IdentityModel.Protocols.OpenIdConnect`, `System.IdentityModel.Tokens.Jwt` | 8.19.2 | Only when the application references `Elarion.AspNetCore.ProxyIdentity` and an IdentityModel package itself: JwtBearer 11.0.0 brings 8.19.2, and the IdentityModel packages must all be on one version |
+| `Microsoft.FeatureManagement` | 4.4.0 | Only when the application references `Elarion.FeatureFlags.FeatureManagement` and Microsoft.FeatureManagement itself |
+| `Azure.Core` | 1.60.0 | Only when the application references `Elarion.Blobs.Azure` and another Azure SDK package, such as `Azure.AI.OpenAI` or `Azure.Identity` |
+| `System.ClientModel` | 1.14.0 | Only when the application references `Elarion.Blobs.Azure` and the OpenAI SDK or another package built on `System.ClientModel` |
+| `Microsoft.Identity.Client`, `Microsoft.Identity.Client.Extensions.Msal` | 4.84.2 | Only when the application references `Elarion.Blobs.Azure` and `Azure.Identity` or MSAL itself: `Azure.Core` 1.60.0 brings 4.84.2 |
+
+The table names every outside package Elarion's packages bring, directly or through another package, that an
+application may reference itself. The rest are left out on purpose: the packages in the .NET 11 shared framework,
+which the application's framework already carries, and the packages one dependency uses inside, such as EF Core's
+design-time tooling or Testcontainers' Docker client. A test fails when a row names a lower version than Elarion's
+own packages resolve, and when a package they bring is in neither the table, the shared framework, nor a reviewed
+list of packages left out.
+
+`CHANGELOG.md` names a raised version in the release that raises it.
 
 ## Typical references
 
 | Project | Usual starting references |
 | --- | --- |
 | Application/module assembly | `Elarion`; optionally `Elarion.Validation` and provider-neutral capability packages |
-| EF persistence assembly | `Elarion.EntityFrameworkCore` plus the exact EF-backed capability packages it maps |
+| EF persistence assembly | `Elarion.EntityFrameworkCore` plus the exact EF-backed capability packages it maps (the stores on the SQL session — outbox, idempotency, scheduling claims, the WebDAV collection store — are referenced by the host, not mapped) |
 | EF host running migrations | `Elarion.Migrations` + `Elarion.Migrations.EntityFrameworkCore` + `Elarion.Sql.PostgreSql` (or `.Sqlite`) for the plan's connection and lock |
 | EF-free NativeAOT host (PostgreSQL) | `Elarion.Sql` + `Elarion.Sql.PostgreSql` + `Elarion.Migrations` |
 | EF-free NativeAOT host (SQLite, single-node / edge) | `Elarion.Sql` + `Elarion.Sql.Sqlite` + `Elarion.Migrations` |
-| ASP.NET Core host | `Elarion`, `Elarion.JsonRpc`, `Elarion.AspNetCore`; opt in to OpenAPI, MCP, schema generation, Identity, SSE, and blob transports as needed |
+| A store per tenant (SQL tier) | `Elarion.Sql` + `Elarion.Sql.PostgreSql` or `Elarion.Sql.Sqlite` + `Elarion.Migrations`; `Elarion.Sql.Tenancy` comes with the provider |
+| Test project that states what concurrent commands get | `Elarion.Testing` (`ConcurrentCalls`), against a real database |
+| Test project of an application on the SQL session | `Elarion.Testing.Sql` (`ElarionTestFixture`), plus `Elarion.Testing.PostgreSql` for PostgreSQL |
+| ASP.NET Core host | `Elarion`, `Elarion.AspNetCore`; opt in to OpenAPI, MCP, schema generation, Identity, SSE, and blob transports as needed |
 | Assembly that renders PDF documents | `Elarion.Typst`, with `ElarionTypstAssetsDirectory` pointing at its Typst package and fonts; the executables referencing it get the binary |
 | Module assembly that exports or imports spreadsheets | `Elarion.Spreadsheets` (its generator is bundled), plus `Elarion.Validation` when the records carry validation attributes |
 | Module assembly that imports or publishes calendars | `Elarion.Calendars` |
 | Module assembly that imports or exports contacts | `Elarion.Contacts` |
-| Frontend | `@swimmesberger/elarion-jsonrpc-client-generator`; optionally `@swimmesberger/elarion-contributions`, `@swimmesberger/elarion-pwa`, and `@swimmesberger/elarion-webpush` |
+| Frontend | `@swimmesberger/elarion-client-generator`; optionally `@swimmesberger/elarion-contributions`, `@swimmesberger/elarion-ui` with `@swimmesberger/elarion-ui-headless`, `@swimmesberger/elarion-pwa`, and `@swimmesberger/elarion-webpush` |

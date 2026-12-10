@@ -4,7 +4,6 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Serialization;
 using Elarion.AspNetCore;
-using Elarion.AspNetCore.Streams;
 using Elarion.Streams;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;

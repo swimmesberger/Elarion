@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.RegularExpressions;
 using Elarion.Migrations;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -12,48 +13,57 @@ namespace Elarion.Sql.PostgreSql;
 /// through the connection's lifetime owner: the pooled connection itself, or the
 /// <see cref="UnpooledNpgsqlSession"/> a connection-string database opened it through.
 /// </summary>
-internal sealed class PostgreSqlMigrationSession : IMigrationSession {
+internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
     private readonly NpgsqlConnection _connection;
     private readonly IAsyncDisposable _lifetime;
-    private readonly SchemaHistory _history;
+    private readonly string? _schema;
     private readonly int _commandTimeoutSeconds;
     private readonly bool _holdsLock;
     private readonly long _advisoryLockKey;
     private readonly int _lockTimeoutSeconds;
     private readonly ILogger _logger;
+    private readonly ModuleRoleProvisioner? _roles;
+    private readonly TenantRowPolicyProvisioner? _tenantRows;
 
     internal PostgreSqlMigrationSession(
         NpgsqlConnection connection,
         IAsyncDisposable lifetime,
         string? schema,
-        string historyTableName,
         int commandTimeoutSeconds,
         bool holdsLock,
         long advisoryLockKey,
         int lockTimeoutSeconds,
-        ILogger logger) {
+        ILogger logger,
+        string? rolePrefix = null,
+        string historyTableName = "elarion_schema_history",
+        IReadOnlyList<string>? modulesWithoutSchema = null,
+        bool tenantRows = false) {
         _connection = connection;
+        // A host that enforces tenant rows (ADR-0190): the session works in the system scope and keeps the policies.
+        _tenantRows = tenantRows ? new TenantRowPolicyProvisioner(connection, commandTimeoutSeconds, logger) : null;
+        // A host that enforces module boundaries (ADR-0172): each stream runs under its module's database role.
+        _roles = rolePrefix is null
+            ? null
+            : new ModuleRoleProvisioner(connection, rolePrefix, schema, historyTableName, commandTimeoutSeconds, holdsLock,
+                logger, modulesWithoutSchema);
         _lifetime = lifetime;
         _commandTimeoutSeconds = commandTimeoutSeconds;
         _holdsLock = holdsLock;
         _advisoryLockKey = advisoryLockKey;
         _lockTimeoutSeconds = lockTimeoutSeconds;
         _logger = logger;
-        _history = new SchemaHistory(connection, schema, historyTableName, commandTimeoutSeconds);
+        _schema = schema;
     }
 
     public DbConnection Connection => _connection;
 
-    public Task EnsureHistoryTableAsync(CancellationToken cancellationToken) {
-        return _history.EnsureTableAsync(cancellationToken);
-    }
-
-    public Task<bool> HistoryTableExistsAsync(CancellationToken cancellationToken) {
-        return _history.TableExistsAsync(cancellationToken);
-    }
-
-    public Task<IReadOnlyList<AppliedMigrationRow>> LoadHistoryAsync(CancellationToken cancellationToken) {
-        return _history.LoadAsync(cancellationToken);
+    /// <summary>
+    /// The application's stream keeps its history in the schema of the connection's search path; a module's stream
+    /// in the schema it names, which the history creates when missing (ADR-0143).
+    /// </summary>
+    public IMigrationHistory GetHistory(MigrationHistoryLocation location) {
+        return new SchemaHistory(_connection, location.Schema ?? _schema, location.Schema is not null,
+            location.TableName, _commandTimeoutSeconds);
     }
 
     public async Task ExecuteSqlAsync(string sql, DbTransaction? transaction, CancellationToken cancellationToken) {
@@ -74,20 +84,126 @@ internal sealed class PostgreSqlMigrationSession : IMigrationSession {
         }
     }
 
-    public Task InsertHistoryRowAsync(MigrationHistoryRecord historyRow, DbTransaction? transaction,
+    /// <summary>
+    /// Runs the output of <c>pg_dump --schema-only</c> (spec 0012). Two things in it are written for a restore into an
+    /// empty database: <c>CREATE SCHEMA &lt;name&gt;;</c>, for the schema this session already created, is sent as
+    /// <c>CREATE SCHEMA IF NOT EXISTS</c>; and the <c>SET</c> statements and the empty search path the dump sets outlive
+    /// the transaction, so <c>RESET ALL</c> returns every setting to the connection's own, including the schema of the
+    /// <c>Search Path</c>, before the later steps run.
+    /// </summary>
+    public async Task ExecuteBaselineScriptAsync(string sql, DbTransaction transaction,
         CancellationToken cancellationToken) {
-        return _history.InsertAsync(historyRow, transaction, cancellationToken);
+        await ExecuteSqlAsync(PgDumpCreateSchema().Replace(sql, "CREATE SCHEMA IF NOT EXISTS $1;"), transaction,
+            cancellationToken);
+        await ExecuteSqlAsync("RESET ALL", transaction, cancellationToken);
+        // RESET ALL emptied the tenant setting too: the steps after the baseline still see every tenant's rows.
+        if (_tenantRows is not null) await _tenantRows.EnterSystemScopeAsync(cancellationToken);
     }
 
-    public Task DeleteHistoryRowAsync(int installedRank, CancellationToken cancellationToken) {
-        return _history.DeleteAsync(installedRank, cancellationToken);
+    /// <summary>
+    /// Every table named <paramref name="tableName"/> outside the system schemas. The one in the schema the
+    /// application's stream keeps its history in (the connection's <c>Search Path</c> schema, or
+    /// <c>current_schema()</c> without one) comes back without a schema, the way that stream names its location.
+    /// </summary>
+    public async Task<IReadOnlyList<MigrationHistoryLocation>> FindHistoriesAsync(string tableName,
+        CancellationToken cancellationToken) {
+        const string sql = """
+                           SELECT n.nspname::text, n.nspname::text = coalesce($2::text, current_schema()::text)
+                           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                           WHERE c.relname = $1 AND c.relkind IN ('r', 'p')
+                             AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+                           ORDER BY n.nspname
+                           """;
+        await using var command = new NpgsqlCommand(sql, _connection) {
+            CommandTimeout = _commandTimeoutSeconds,
+            Parameters = {
+                new NpgsqlParameter<string> { TypedValue = tableName },
+                new NpgsqlParameter<string?> { TypedValue = _schema }
+            }
+        };
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var found = new List<MigrationHistoryLocation>();
+        while (await reader.ReadAsync(cancellationToken)) {
+            var isApplications = !reader.IsDBNull(1) && reader.GetBoolean(1);
+            found.Add(new MigrationHistoryLocation {
+                Schema = isApplications ? null : reader.GetString(0), TableName = tableName
+            });
+        }
+
+        return found;
     }
 
-    public Task MarkHistoryRowAppliedAsync(int installedRank, string? checksum, CancellationToken cancellationToken) {
-        return _history.MarkAppliedAsync(installedRank, checksum, cancellationToken);
+    /// <summary>
+    /// Drops the schema of an orphaned stream with everything in it (<c>DROP SCHEMA … CASCADE</c>): its tables, its data
+    /// and its history. Refused for the schema the application's stream lives in and for <c>public</c>, whose objects
+    /// belong to whatever else uses the database: there the orphaned stream's tables are dropped by hand.
+    /// </summary>
+    public async Task<bool> DropStreamAsync(MigrationHistoryLocation history, CancellationToken cancellationToken) {
+        var schema = history.Schema
+                     ?? throw new MigrationException(
+                         $"The history {history} is the application's stream's; it is never dropped as a stream.");
+        string? current;
+        await using (var query = new NpgsqlCommand("SELECT coalesce($1::text, current_schema()::text)", _connection) {
+                         CommandTimeout = _commandTimeoutSeconds,
+                         Parameters = { new NpgsqlParameter<string?> { TypedValue = _schema } }
+                     }) {
+            current = await query.ExecuteScalarAsync(cancellationToken) as string;
+        }
+
+        if (schema == "public" || schema == current)
+            throw new MigrationException(
+                $"Schema '{schema}' is {(schema == current ? "where the application's stream lives" : "the database's default schema")}; "
+                + "it is not dropped as a stream's schema. Drop the orphaned stream's tables and its history table "
+                + $"{PostgreSqlMigrationDatabaseTools.Quote(schema)}.{PostgreSqlMigrationDatabaseTools.Quote(history.TableName)} by hand.");
+
+        await using (var command = new NpgsqlCommand(
+                         $"DROP SCHEMA IF EXISTS {PostgreSqlMigrationDatabaseTools.Quote(schema)} CASCADE", _connection) {
+                         CommandTimeout = _commandTimeoutSeconds
+                     }) {
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        // The module's role goes with its schema (ADR-0172), once no other database of the cluster still holds its objects.
+        if (_roles is not null && await _roles.DropRoleAsync(schema, cancellationToken))
+            _logger.LogInformation("Dropped the database role of the stream in schema {Schema}.", schema);
+
+        return true;
     }
+
+    public async Task BeginPlanAsync(MigrationSessionPlan plan, CancellationToken cancellationToken) {
+        if (_tenantRows is not null) await _tenantRows.EnterSystemScopeAsync(cancellationToken);
+        if (_roles is not null) await _roles.BeginAsync(plan, cancellationToken);
+    }
+
+    public Task EnterStreamAsync(string? stream, CancellationToken cancellationToken) {
+        return _roles?.EnterAsync(stream, cancellationToken) ?? Task.CompletedTask;
+    }
+
+    public Task CompleteStreamAsync(string? stream, CancellationToken cancellationToken) {
+        return _roles?.CompleteAsync(stream, cancellationToken) ?? Task.CompletedTask;
+    }
+
+    public async Task EndPlanAsync(CancellationToken cancellationToken) {
+        if (_roles is not null) await _roles.EndAsync(cancellationToken);
+        // After every stream made its tables: each tenant-scoped one gets its policy (ADR-0190).
+        if (_tenantRows is not null && _holdsLock) await _tenantRows.ProvisionAsync(cancellationToken);
+    }
+
+    // Exactly pg_dump's line: CREATE SCHEMA, one (possibly quoted) name, a semicolon. Anything else is left alone.
+    [GeneratedRegex("""^CREATE SCHEMA ("(?:[^"]|"")+"|[^\s;"]+);$""", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex PgDumpCreateSchema();
 
     public async ValueTask DisposeAsync() {
+        // A run that failed midway left a stream's role set: the login takes its own back, so a pooled connection goes
+        // back to the pool as the login and the advisory lock is released by the login that took it.
+        if (_roles?.CurrentRole is not null)
+            try {
+                await _roles.ResetAsync(CancellationToken.None);
+            }
+            catch (Exception ex) {
+                _logger.LogDebug(ex, "Resetting the migration session's role failed; the connection will be discarded.");
+            }
+
         if (_holdsLock) await ReleaseLockAsync();
 
         await _lifetime.DisposeAsync();

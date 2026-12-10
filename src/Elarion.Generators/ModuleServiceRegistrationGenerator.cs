@@ -8,16 +8,13 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// Generates per-service and per-module DI registration extension methods for classes
-/// annotated with <c>[Service]</c>, and fills in the host's <c>[GenerateKernelServiceRegistration]</c> method with
-/// the kernel services: the <c>[Service]</c> classes whose namespace lies under no <c>[AppModule]</c>.
+/// annotated with <c>[Service]</c>, and the assembly's <c>ElarionAssemblyServices</c>, which registers the kernel
+/// services: the <c>[Service]</c> classes whose namespace lies under no <c>[AppModule]</c>. The composition entry of
+/// every host that references the assembly calls it, never gated (ADR-0152, which replaces ADR-0135's host-declared
+/// method).
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName =
-        "Elarion.Abstractions.GenerateModuleServicesAttribute";
-
-    private const string KernelRegistrationAttributeMetadataName =
-        "Elarion.Abstractions.GenerateKernelServiceRegistrationAttribute";
 
     private const string ServiceAttributeMetadataName =
         "Elarion.Abstractions.ServiceAttribute";
@@ -61,33 +58,6 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    private static readonly DiagnosticDescriptor KernelServiceIsNotRegistered = new(
-        "ELSG021",
-        "Kernel service is not registered",
-        "Service '{0}' is in no module, and this assembly declares no [GenerateKernelServiceRegistration] method, " +
-        "so nothing registers it",
-        "Elarion.Generators",
-        DiagnosticSeverity.Warning,
-        true);
-
-    private static readonly DiagnosticDescriptor InvalidKernelRegistrationMethod = new(
-        "ELSG022",
-        "Invalid kernel-service registration method",
-        "Kernel-service registration method '{0}' must be declared 'static partial IServiceCollection {0}(this IServiceCollection services)' " +
-        "on a non-generic static partial class, without a hand-written implementation",
-        "Elarion.Generators",
-        DiagnosticSeverity.Error,
-        true);
-
-    private static readonly DiagnosticDescriptor DuplicateKernelRegistrationMethod = new(
-        "ELSG023",
-        "Duplicate kernel-service registration method",
-        "'{0}' is a second [GenerateKernelServiceRegistration] method in this assembly; only '{1}' registers the " +
-        "kernel services",
-        "Elarion.Generators",
-        DiagnosticSeverity.Error,
-        true);
-
     private sealed record ServiceInfo(
         string ServiceIdentifier,
         string Namespace,
@@ -96,7 +66,8 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
         string HintName,
         ServiceScope Scope,
         bool IsHostedService,
-        EquatableArray<string> ContractsForRegistration) {
+        EquatableArray<string> ContractsForRegistration,
+        ModuleContractForwarders.Discovery ContractCalls) {
         public string RegistrationTypeName => $"{ServiceIdentifier}ServiceRegistration";
 
         public string RegistrationMethodName => $"Add{ServiceIdentifier}Service";
@@ -114,24 +85,8 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
         EquatableArray<DiagnosticInfo> Diagnostics,
         LocationInfo Location);
 
-    /// <summary>
-    /// One host-authored <c>[GenerateKernelServiceRegistration]</c> method. <see cref="IsValid"/> is
-    /// <see langword="false"/> when its shape is wrong (ELSG022); such a method gets no implementation.
-    /// </summary>
-    private sealed record KernelRegistrationDeclaration(
-        bool IsValid,
-        string Namespace,
-        string ContainingTypeName,
-        string DisplayName,
-        string MethodAccessibility,
-        string MethodName,
-        string ParameterName,
-        string HintName,
-        LocationInfo Location);
-
     private static class TrackingNames {
         public const string Services = "Services";
-        public const string KernelRegistrations = "KernelServiceRegistrations";
         public const string Combined = "ServicesCombined";
     }
 
@@ -148,150 +103,50 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
             .WithTrackingName(TrackingNames.Services);
 
         var modules = ModuleProviders.CollectModules(context);
-        var trigger = ModuleProviders.HasTrigger(context, TriggerAttributeMetadataName);
+        var enabled = ModuleProviders.GenerationEnabled(context);
+        var rootNamespace = ModuleProviders.RootNamespace(context);
 
-        var kernelRegistrations = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
-                KernelRegistrationAttributeMetadataName,
-                static (node, _) => node is MethodDeclarationSyntax,
-                static (ctx, _) => CreateKernelRegistration(ctx))
-            .Where(static declaration => declaration is not null)
-            .Select(static (declaration, _) => declaration!)
-            .Collect()
-            .WithTrackingName(TrackingNames.KernelRegistrations);
-
-        var combined = services.Combine(modules).Combine(trigger).Combine(kernelRegistrations)
+        var combined = services.Combine(modules).Combine(enabled).Combine(rootNamespace)
             .WithTrackingName(TrackingNames.Combined);
 
         context.RegisterSourceOutput(combined, static (spc, source) => {
-            var (((results, modules), hasTrigger), declarations) = source;
-
-            // A kernel-service method is an opt-in of its own: it works without the assembly trigger, and then
-            // registers the kernel services only (the module aggregation stays the trigger's).
-            if (!hasTrigger && declarations.IsEmpty) return;
+            var (((results, modules), enabled), rootNs) = source;
+            if (!enabled) return;
 
             foreach (var result in results)
             foreach (var diagnostic in result.Diagnostics)
                 spc.ReportDiagnostic(diagnostic.ToDiagnostic());
 
             var serviceList = new List<ServiceInfo>();
-            var kernelServices = new List<ServiceResult>();
+            var kernelServices = new List<ServiceInfo>();
             foreach (var result in results) {
                 if (result.Service is null) continue;
 
                 serviceList.Add(result.Service);
-                if (FindModule(result.Service, modules) is null) kernelServices.Add(result);
+                if (FindModule(result.Service, modules) is null) {
+                    kernelServices.Add(result.Service);
+                    continue;
+                }
+
+                // Only a module's service switches module code on a contract call: a kernel service runs as its caller.
+                foreach (var diagnostic in result.Service.ContractCalls.Diagnostics)
+                    spc.ReportDiagnostic(diagnostic.ToDiagnostic());
             }
 
-            var emitted = hasTrigger ? serviceList : kernelServices.Select(static r => r.Service!).ToList();
-            foreach (var service in emitted.OrderBy(s => s.HintName, StringComparer.Ordinal)) {
-                var code = GeneratePerServiceRegistration(service);
+            foreach (var service in serviceList.OrderBy(s => s.HintName, StringComparer.Ordinal)) {
+                // A kernel service runs as its caller; a module's hosted service and contract calls as its module.
+                var code = GeneratePerServiceRegistration(service, FindModule(service, modules) is not null);
                 spc.AddSource($"{service.HintName}.g.cs", SourceText.From(code, Encoding.UTF8));
             }
 
-            if (hasTrigger) GenerateModuleAggregations(spc, serviceList, modules);
-
-            GenerateKernelRegistration(spc, declarations, kernelServices);
+            GenerateModuleAggregations(spc, serviceList, modules);
+            spc.AddSource(
+                $"{AssemblyServices.TypeName}.g.cs",
+                SourceText.From(AssemblyServices.Build(rootNs, kernelServices
+                    .OrderBy(static s => s.ImplementationFqn, StringComparer.Ordinal)
+                    .Select(static s => $"{GetRegistrationTypeReference(s)}.{s.RegistrationMethodName}(services);")),
+                    Encoding.UTF8));
         });
-    }
-
-    private static KernelRegistrationDeclaration? CreateKernelRegistration(GeneratorAttributeSyntaxContext ctx) {
-        if (ctx.TargetSymbol is not IMethodSymbol method) return null;
-
-        var containingType = method.ContainingType;
-        var fmt = SymbolDisplayFormat.FullyQualifiedFormat;
-        return new KernelRegistrationDeclaration(
-            RegistrationMethodShape.IsValid(method),
-            GetNamespace(containingType),
-            containingType.Name,
-            $"{containingType.ToDisplayString()}.{method.Name}",
-            RegistrationMethodShape.AccessibilityKeyword(method.DeclaredAccessibility),
-            method.Name,
-            method.Parameters.Length > 0 ? method.Parameters[0].Name : "services",
-            $"{HintNames.Sanitize(containingType.ToDisplayString(fmt))}_{method.Name}.KernelServices",
-            LocationInfo.From((ctx.TargetNode as MethodDeclarationSyntax)?.Identifier.GetLocation()));
-    }
-
-    private static void GenerateKernelRegistration(
-        SourceProductionContext spc,
-        ImmutableArray<KernelRegistrationDeclaration> declarations,
-        IReadOnlyList<ServiceResult> kernelServices) {
-        // Provider order is unspecified: the first declaration by file position is the one that registers.
-        var ordered = declarations
-            .OrderBy(static d => d.Location.FilePath, StringComparer.Ordinal)
-            .ThenBy(static d => d.Location.TextSpan.Start)
-            .ToList();
-
-        KernelRegistrationDeclaration? winner = null;
-        foreach (var declaration in ordered) {
-            if (!declaration.IsValid) {
-                spc.ReportDiagnostic(DiagnosticInfo
-                    .Create(InvalidKernelRegistrationMethod, declaration.Location, declaration.MethodName)
-                    .ToDiagnostic());
-                continue;
-            }
-
-            if (winner is not null) {
-                // Implemented empty, so the author sees this error and not a cascading CS8795.
-                spc.ReportDiagnostic(DiagnosticInfo
-                    .Create(
-                        DuplicateKernelRegistrationMethod,
-                        declaration.Location,
-                        declaration.DisplayName,
-                        winner.DisplayName)
-                    .ToDiagnostic());
-                AddKernelRegistrationSource(spc, declaration, []);
-                continue;
-            }
-
-            winner = declaration;
-        }
-
-        var services = kernelServices
-            .Select(static r => r.Service!)
-            .OrderBy(static s => s.ImplementationFqn, StringComparer.Ordinal)
-            .ToList();
-
-        if (winner is not null) {
-            AddKernelRegistrationSource(spc, winner, services);
-            return;
-        }
-
-        // An invalid declaration already reports ELSG022; warning on every service besides would only repeat it.
-        if (ordered.Count > 0) return;
-
-        foreach (var result in kernelServices.OrderBy(static r => r.Service!.ImplementationFqn, StringComparer.Ordinal))
-            spc.ReportDiagnostic(DiagnosticInfo
-                .Create(KernelServiceIsNotRegistered, result.Location, result.Service!.ImplementationFqn)
-                .ToDiagnostic());
-    }
-
-    private static void AddKernelRegistrationSource(
-        SourceProductionContext spc,
-        KernelRegistrationDeclaration declaration,
-        IReadOnlyList<ServiceInfo> services) {
-        var sb = new StringBuilder();
-        sb.AppendLine("// <auto-generated/>");
-        sb.AppendLine("// Source: Elarion.Generators.ModuleServiceRegistrationGenerator (kernel services)");
-        sb.AppendLine("#nullable enable");
-        sb.AppendLine("#pragma warning disable CS1591 // Generated code is not documented; a consuming project that enables GenerateDocumentationFile must not be warned about it.");
-        sb.AppendLine();
-        sb.AppendLine("using Microsoft.Extensions.DependencyInjection;");
-        sb.AppendLine();
-        AppendNamespaceDeclaration(sb, declaration.Namespace);
-        sb.AppendLine($"partial class {declaration.ContainingTypeName}");
-        sb.AppendLine("{");
-        sb.AppendLine(
-            $"    {declaration.MethodAccessibility} static partial IServiceCollection {declaration.MethodName}(this IServiceCollection {declaration.ParameterName})");
-        sb.AppendLine("    {");
-        foreach (var service in services)
-            sb.AppendLine(
-                $"        {GetRegistrationTypeReference(service)}.{service.RegistrationMethodName}({declaration.ParameterName});");
-
-        sb.AppendLine($"        return {declaration.ParameterName};");
-        sb.AppendLine("    }");
-        sb.AppendLine("}");
-        spc.AddSource($"{declaration.HintName}.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
     }
 
     private static ServiceResult? CreateServiceResult(GeneratorAttributeSyntaxContext ctx) {
@@ -364,6 +219,8 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
 
         var anchor = contractsForRegistration[0];
         var implementationFqn = classSymbol.ToDisplayString(fmt);
+        var contractCalls = ModuleContractForwarders.Discover(classSymbol, contractsForRegistration, explicitContracts,
+            location);
         var serviceIdentifier = GetServiceIdentifier(classSymbol);
         var ns = GetNamespace(classSymbol);
         var hintName = HintNames.Sanitize(classSymbol.ToDisplayString(fmt));
@@ -376,7 +233,8 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
             hintName,
             scope,
             isHostedService,
-            contractsForRegistration);
+            contractsForRegistration,
+            contractCalls);
         return new ServiceResult(service, ImmutableArray<DiagnosticInfo>.Empty, locationInfo);
     }
 
@@ -525,7 +383,11 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
         }
     }
 
-    private static string GeneratePerServiceRegistration(ServiceInfo service) {
+    private static string GeneratePerServiceRegistration(ServiceInfo service, bool inModule) {
+        // A module's service registered under a module contract: the class becomes the anchor, so the contract can put
+        // its generated forwarder in front of the one instance while the host tracks module code (ADR-0172).
+        var forwarders = inModule ? service.ContractCalls.Forwarders : EquatableArray<ModuleContractForwarders.Forwarder>.Empty;
+        var anchor = forwarders.IsEmpty ? service.AnchorFqn : service.ImplementationFqn;
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
         sb.AppendLine("// Source: Elarion.Generators.ModuleServiceRegistrationGenerator");
@@ -548,29 +410,42 @@ public sealed class ModuleServiceRegistrationGenerator : IIncrementalGenerator {
         };
 
         sb.AppendLine($"        services.Add(new ServiceDescriptor(");
-        sb.AppendLine($"            typeof({service.AnchorFqn}),");
+        sb.AppendLine($"            typeof({anchor}),");
         sb.AppendLine($"            typeof({service.ImplementationFqn}),");
         sb.AppendLine($"            {lifetime}));");
 
         foreach (var contract in service.ContractsForRegistration) {
-            if (string.Equals(contract, service.AnchorFqn, StringComparison.Ordinal)) continue;
+            if (string.Equals(contract, anchor, StringComparison.Ordinal)) continue;
+
+            if (forwarders.FirstOrDefault(f => string.Equals(f.ContractFqn, contract, StringComparison.Ordinal)) is
+                { } forwarder) {
+                ModuleContractForwarders.AppendRegistration(sb, forwarder, service.ImplementationFqn, lifetime);
+                continue;
+            }
 
             sb.AppendLine("        services.Add(new ServiceDescriptor(");
             sb.AppendLine($"            typeof({contract}),");
-            sb.AppendLine($"            sp => sp.GetRequiredService<{service.AnchorFqn}>(),");
+            sb.AppendLine($"            sp => sp.GetRequiredService<{anchor}>(),");
             sb.AppendLine($"            {lifetime}));");
         }
 
         if (service.IsHostedService) {
             sb.AppendLine("        services.Add(new ServiceDescriptor(");
             sb.AppendLine("            typeof(global::Microsoft.Extensions.Hosting.IHostedService),");
-            sb.AppendLine(
-                $"            sp => (global::Microsoft.Extensions.Hosting.IHostedService)sp.GetRequiredService<{service.AnchorFqn}>(),");
+            // A module's hosted service runs as its module's code while the host tracks it (ADR-0181), so its loop, and
+            // what it starts, takes on the module's database role.
+            var hosted = $"(global::Microsoft.Extensions.Hosting.IHostedService)sp.GetRequiredService<{anchor}>()";
+            sb.AppendLine(inModule
+                ? $"            sp => global::Elarion.Modules.ModuleHostedService.For(sp, typeof({service.ImplementationFqn}), {hosted}),"
+                : $"            sp => {hosted},");
             sb.AppendLine("            ServiceLifetime.Singleton));");
         }
 
         sb.AppendLine("        return services;");
         sb.AppendLine("    }");
+        foreach (var forwarder in forwarders)
+            ModuleContractForwarders.AppendClass(sb, forwarder);
+
         sb.AppendLine("}");
         return sb.ToString();
     }

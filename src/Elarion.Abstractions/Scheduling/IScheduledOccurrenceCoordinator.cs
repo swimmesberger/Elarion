@@ -29,8 +29,8 @@ public readonly record struct ScheduledOccurrence {
 /// </summary>
 /// <remarks>
 /// The shipped default (<c>LocalScheduledOccurrenceCoordinator</c> in the <c>Elarion</c> core) always claims,
-/// preserving single-node semantics with no I/O. The EF Core/PostgreSQL implementation
-/// (<c>Elarion.Scheduling.EntityFrameworkCore</c>) claims through a unique-constrained database row, making
+/// preserving single-node semantics with no I/O. The PostgreSQL implementation
+/// (<c>Elarion.Scheduling.PostgreSql</c>, on the SQL session) claims through a unique-constrained database row, making
 /// recurring jobs fire once per occurrence cluster-wide. Implementations should let failures propagate — the
 /// scheduler fails <b>closed</b> (skips the occurrence) when a claim cannot be made, because running anyway
 /// would reintroduce the duplication coordination exists to prevent.

@@ -3,6 +3,9 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Authorization.EntityFrameworkCore;
+using Elarion.Authorization.PostgreSql;
+using Elarion.EntityFrameworkCore.UnitOfWork;
+using Elarion.Sql.PostgreSql;
 using Elarion.EntityFrameworkCore;
 using Elarion.EntityFrameworkCore.Identity;
 using Elarion.Tests.Identity;
@@ -27,8 +30,12 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
 
     private ServiceProvider BuildProvider(Action<IServiceCollection>? configure = null) {
         var services = new ServiceCollection();
-        services.AddDbContext<ReadersDbContext>(options => options.UseNpgsql(fixture.ConnectionString).UseElarionQuerySets());
-        services.AddElarionResourceAuthorization<ReadersDbContext>();
+        services.AddLogging();
+        services.AddElarionPostgreSql(fixture.ConnectionString);
+        services.AddElarionDbContext<ReadersDbContext>(
+            (options, connection) => options.UseNpgsql(connection).UseElarionQuerySets());
+        services.AddElarionResourceGrantFilters<ReadersDbContext>();
+        services.AddElarionPostgreSqlResourceGrants();
         configure?.Invoke(services);
         services.AddElarionIdentityPrincipalDirectory<ReadersDbContext, ApplicationRole, Guid>();
         return services.BuildServiceProvider();
@@ -542,9 +549,12 @@ public sealed class PrincipalDirectoryFixture : IAsyncLifetime {
 
         _container = container;
         ConnectionString = container.GetConnectionString();
-        await using var context = new ReadersDbContext(
-            new DbContextOptionsBuilder<ReadersDbContext>().UseNpgsql(ConnectionString).Options);
-        await context.Database.EnsureCreatedAsync();
+        await using (var context = new ReadersDbContext(
+                         new DbContextOptionsBuilder<ReadersDbContext>().UseNpgsql(ConnectionString).Options)) {
+            await context.Database.EnsureCreatedAsync();
+        }
+
+        await ResourceGrantSchema.CreateAsync(ConnectionString);
         IsAvailable = true;
     }
 

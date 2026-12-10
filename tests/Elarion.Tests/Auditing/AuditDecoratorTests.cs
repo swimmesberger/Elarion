@@ -125,6 +125,67 @@ public sealed class AuditDecoratorTests {
     }
 
     [Fact]
+    public async Task TheOperationsResource_IsTheDefault_WhenNothingNamesOne() {
+        // ADR-0141: "sales.createOrder" acts on the resource "sales".
+        var (pipeline, _, trail) = Build(new StubHandler(_ => Result<string>.Success("ok")));
+
+        await pipeline.HandleAsync(new TestCommand(), Ct);
+
+        var record = trail.Records.Single().Record;
+        record.ResourceType.Should().Be("sales");
+        record.ResourceId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SetResourceId_KeepsTheDefaultResourceType() {
+        AuditScope? captured = null;
+        var (pipeline, scope, trail) = Build(new StubHandler(_ => {
+            captured!.SetResourceId("42");
+            return Result<string>.Success("ok");
+        }));
+        captured = scope;
+
+        await pipeline.HandleAsync(new TestCommand(), Ct);
+
+        var record = trail.Records.Single().Record;
+        record.ResourceType.Should().Be("sales");
+        record.ResourceId.Should().Be("42");
+    }
+
+    [Fact]
+    public async Task SetResourceId_KeepsTheAuditableResourceType() {
+        AuditScope? captured = null;
+        var (pipeline, scope, trail) = Build(
+            new StubHandler(_ => {
+                captured!.SetResourceId("7");
+                return Result<string>.Success("ok");
+            }),
+            typeof(AnnotatedHandler));
+        captured = scope;
+
+        await pipeline.HandleAsync(new TestCommand(), Ct);
+
+        var record = trail.Records.Single().Record;
+        record.ResourceType.Should().Be("order");
+        record.ResourceId.Should().Be("7");
+    }
+
+    [Fact]
+    public async Task AnOperationNameWithoutADot_HasNoDefaultResource() {
+        var scope = new AuditScope();
+        var trail = new RecordingAuditTrail();
+        var commit = new AuditCommitDecorator<TestCommand, Result<string>>(
+            new StubHandler(_ => Result<string>.Success("ok")), scope, trail);
+        var outer = new AuditDecorator<TestCommand, Result<string>>(
+            commit, new HandlerMetadata(typeof(PlainHandler), typeof(TestCommand), typeof(Result<string>)),
+            "ping", "Sales", scope, trail, null);
+
+        await outer.HandleAsync(new TestCommand(), Ct);
+
+        trail.Records.Single().Record.ResourceType.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Retry_ResetsAccumulatedChanges_SoTheRecordCarriesOnlyTheSucceedingAttempt() {
         // Chain shaped like the generated pipeline under resilience: the retrying wrapper sits between the
         // outer audit decorator and the inner commit decorator (resilience is outside the transaction).

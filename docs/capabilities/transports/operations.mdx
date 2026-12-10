@@ -1,0 +1,360 @@
+---
+title: Operation wire
+description: Each operation is served at its own URL, POST /rpc/{operation} with the request DTO as JSON, and Elarion takes it from handler to typed TypeScript client.
+---
+
+The operation wire serves every operation of a host at its own URL: `POST /rpc/invoices.create`, the request DTO as
+the JSON body, the response DTO as the answer. It lives in `Elarion.AspNetCore`, outside the core framework package,
+so an application that does not serve it pays nothing for it. The pipeline is **end-to-end and typed**, from a C#
+handler to a generated TypeScript client, with no hand-written DTO in between.
+
+## Why operations
+
+Elarion's application model is a set of **handlers**: named use cases that take a request and return a `Result<T>`.
+The operation wire exposes them as they are, as **operations**, not resources. The operation `clients.create` is one
+handler, and its URL is its name.
+
+That removes a category of API design work. With REST you decide, for every endpoint:
+
+- the **URL path** and how to model nesting and collections,
+- which **HTTP verb** fits (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`) and what that implies,
+- how to map an outcome onto a **status code**,
+- resource representations, content negotiation, and partial-update semantics.
+
+On the operation wire none of that is a decision. `clients.create` is served at `/rpc/clients.create`, takes a
+`Command` and returns a `Result`. A failure maps once, centrally, from
+[`AppError.Kind`](/docs/concepts/results-and-errors#mapping-to-a-transport) to an HTTP status, not per endpoint. The
+envelope is HTTP itself, so a log, a trace, a rate limit, a proxy and a browser's network panel read which operation
+ran, whether it was a read and whether it failed
+([ADR-0161](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0161-the-operation-wire.md)).
+
+### It feels like calling the handler directly
+
+The [generated TypeScript client](/docs/capabilities/transports/typescript-client) is produced from the same schema
+the server dispatches, so a frontend call is about as close as a network round-trip gets to invoking the C# handler:
+same parameter shape, same result type, validated by Zod.
+
+```ts
+// Frontend: the call mirrors the server-side GetClient handler
+const client = await rpc.clients.get({ id })
+//    ^? { id: string; name: string }   (typed from the C# Response)
+```
+
+```csharp
+// Backend: the handler the call above resolves to
+[Handler("clients.get")]
+public sealed class GetClient(AppDbContext db)
+    : IHandler<GetClient.Query, Result<GetClient.Response>> { /* ... */ }
+```
+
+Add a handler, mark it `[Handler]`, regenerate the client, and call it as a typed method. There is no route to design,
+no DTO to duplicate on the client, and no transport plumbing to write.
+
+### Where it fits, and where it doesn't
+
+The operation wire fits **first-party APIs** where one team controls the backend and the client: a web app talking to
+its own backend, a BFF, service-to-service calls. A third party still gets a client from any OpenAPI generator, since
+the [OpenAPI document](/docs/capabilities/transports/openapi) describes every operation as its own path.
+
+Reach for [HTTP endpoints](/docs/capabilities/transports/http-endpoints) when consumers expect resourceful URLs or
+HTTP caching. Modules can expose `[HttpEndpoint]` routes and ordinary
+[Minimal API endpoints](/docs/concepts/modules#endpoints-in-modules) beside the operations, or instead of them.
+
+## One bus, thin adapters
+
+The operation wire is not a dispatcher of its own. The transport-neutral core is one **named request/reply bus**,
+`HandlerDispatcher` (in `Elarion.Abstractions`, namespace `Elarion.Abstractions.Dispatch`), which maps an operation
+name to a handler and invokes it through the full decorator pipeline. It owns no serialization or wire format.
+
+The operation wire is an adapter over that bus: it serves the operations flagged `HandlerTransports.Rpc`, one endpoint
+each. MCP is a second adapter over the *same* bus. The generator builds one registry of handlers (`RegisterHandlers`)
+and every adapter resolves it, so a handler is *defined once, its surfaces chosen by the `Transports` flag*, never
+registered separately per transport.
+
+## The end-to-end pipeline
+
+1. Application handlers declare `[Handler("module.action")]` (the operation name is optional, see
+   [name inference](#the-operation-name-is-optional)).
+2. `AppModuleDiscoveryGenerator` emits, in the host's bootstrapper, the gated handler registration map
+   (`RegisterHandlers`).
+3. `builder.AddElarion(…)` builds the one `HandlerDispatcher` from that map and, with `Elarion.AspNetCore` referenced
+   and a composed module that has an operation on the wire, registers the operation wire. It reads the canonical
+   [`IElarionJsonSerialization`](/docs/capabilities/serialization) options, the serializer the whole app uses.
+4. `app.MapElarion()` maps the operations at `/rpc`, or `app.MapElarionOperations(prefix)` maps them where the host
+   wants them (see [Mapping the operations](#mapping-the-operations)).
+5. The [build-time package](/docs/capabilities/transports/schema-generation) (or `OperationSchemaExporter`) exports
+   `rpc-schema.json` from the registered dispatcher, with the prefix the host mapped the operations at and the request
+   DTOs' DataAnnotations constraints as JSON Schema keywords (see [Validation](/docs/concepts/validation)).
+6. [`elarion-client-generator`](/docs/capabilities/transports/typescript-client) converts that schema into
+   TypeScript types, constraint-aware Zod schemas, and a typed fetch client that pre-validates request params.
+7. The frontend uses the generated client directly or wraps it in framework-specific helpers.
+
+Each stage has a single owner:
+
+- `Elarion.Abstractions` owns the transport-neutral `HandlerDispatcher` bus.
+- `Elarion.AspNetCore` owns the operation wire and ASP.NET Core transport behavior.
+- `Elarion.Schema` owns the schema export (`OperationSchemaExporter`).
+- `Elarion.JsonRpc` owns MCP's JSON-RPC format (see [What remains of JSON-RPC](#what-remains-of-json-rpc)); the
+  operation wire does not use it.
+- `Elarion.AspNetCore.SchemaGeneration` owns build-time schema export.
+- `elarion-client-generator` owns schema-to-TypeScript generation.
+- Applications own server-function, auth and cache adapters around the generated client.
+
+## Marking a handler
+
+Add `[Handler]` to a handler that follows the conventional shape:
+
+```csharp
+[Handler("clients.create")]
+public sealed class CreateClient
+    : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
+    public sealed record Command(string Name);
+    public sealed record Response(Guid Id);
+
+    public ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
+        // ...
+    }
+}
+```
+
+The handler generator reads the request and response types from the `IHandler<TRequest, Result<TResponse>>`
+implementation. Nesting the DTOs inside the handler (as above) is a convention, not a requirement: request and response
+types may be nested or top-level, and their names carry no semantic weight.
+
+### The operation name is optional
+
+The operation name is **optional**: `[Handler]` alone is valid. When omitted, the name is inferred by convention as
+`{module}.{operation}`, where `operation` is the handler type name with a trailing `Handler`/`Command`/`Query`/`Request`
+suffix removed, then camelCased. So in a `Clients` module, `CreateClient` becomes `clients.createClient`:
+
+```csharp
+[Handler]   // inferred: clients.createClient
+public sealed class CreateClient
+    : IHandler<CreateClient.Command, Result<CreateClient.Response>> { /* ... */ }
+```
+
+An explicit name is **recommended for stable public or wire contracts**, since a type rename would otherwise change the
+operation name, and with it the URL. An explicit name is kept verbatim. Two modules that declare one operation name are
+the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries); a duplicate inside one module is the warning
+`ELRPC003`
+([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
+
+The generated map registers each operation on the shared `HandlerDispatcher` registry with its transport flags:
+
+```csharp
+registry.Map<CreateClient.Command, CreateClient.Response>("clients.create", HandlerTransports.Rpc);
+```
+
+In hand-written or test code you map directly onto a `HandlerDispatcher` with the convenience overloads:
+`dispatcher.Map<TRequest, TResponse>("name")` resolves the handler from DI, and
+`dispatcher.MapDelegate<TRequest, TResponse>("name", fn)` maps an inline delegate:
+
+```csharp
+dispatcher.Map<CreateClient.Command, CreateClient.Response>("clients.create");
+dispatcher.MapDelegate<Ping.Request, Ping.Response>("diagnostics.ping", (req, services, ct) => /* ... */);
+```
+
+## Routes and methods
+
+Each operation is served at `{prefix}/{operation}`, the operation name verbatim with its dot. The name matches without
+regard to case, as the bus keys it.
+
+| Operation | Methods | Route (prefix `/rpc`) |
+| --- | --- | --- |
+| A command | `POST` | `/rpc/invoices.create` |
+| A query (its request implements `IQuery`; the schema marks it `readOnly`) | `QUERY` and `POST` | `/rpc/invoices.list` |
+
+A query is served under `QUERY` (RFC 10008) and `POST` at the same URL with the same body: `QUERY` says the call is a
+safe read, and `POST` stays for a client or proxy that refuses the method. No operation is served under `GET`, which
+answers `405`. A command called under `QUERY` answers `405` with `Allow: POST`.
+
+```bash
+curl -s https://localhost:7100/rpc/clients.create \
+  -H 'content-type: application/json' -d '{"name":"Acme"}'
+
+curl -s -X QUERY https://localhost:7100/rpc/clients.list \
+  -H 'content-type: application/json' -d '{}'
+```
+
+## Requests must be JSON
+
+The body is the request DTO, sent with `Content-Type: application/json` (or any `application/*+json` type, with or
+without a charset). Anything else, a missing header included, is refused with `415` and the code
+`request.unsupported_media_type` before the body is read: a cross-site `<form enctype="text/plain">` or a `no-cors`
+fetch sends exactly that, without a CORS preflight and with the browser's cookies. The requirement has no opt-out. An
+empty body counts as `{}`, so an operation whose request has no required member may be called without one.
+
+The generated TypeScript client sends the header; add `-H 'content-type: application/json'` to a `curl` call. See
+[CSRF and cookie authentication](/docs/capabilities/hosting#csrf-and-cookie-authentication) for the cross-origin
+protection middleware, which checks `QUERY` like `POST`.
+
+## Answers and error codes
+
+A success is `200` with the response DTO as JSON, or `204` with no body for an operation without a value: `Unit`, or
+a response type with no member to write, as an [`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints)
+decides it.
+
+A failure is a problem details body (RFC 9457) with the extension members `code` (the stable error code), `data` (the
+typed payload the operation [declares](/docs/reference/result-and-errors#the-declared-error-contract)
+for the code, omitted when there is none) and `reference` (the support reference of an unexpected error). The status
+is the error kind's, from `HttpAppErrorMapper`, the mapping `[HttpEndpoint]` uses:
+
+| Answer | Status | `code` |
+| --- | --- | --- |
+| Success with a value | `200` | — |
+| Success without a value | `204` | — |
+| `AppError` of kind `Validation` | `400` | the error's code (default `validation`) |
+| `Unauthorized` | `401` | the error's code (default `unauthorized`) |
+| `Forbidden` | `403` | the error's code (default `forbidden`) |
+| `NotFound` | `404` | the error's code (default `not_found`) |
+| `Conflict` and `DecisionRequired` | `409` | the error's code; the code tells them apart (`decision_required` for a decision) |
+| `BusinessRule` | `422` | the error's code (default `business_rule`) |
+| An exception that escapes the handler pipeline | `500` | `internal`, with `reference` |
+| A name the wire does not serve, an operation that is not on the wire included | `404` | `operation.not_found` |
+| A command called under `QUERY` | `405` | `request.method_not_allowed` |
+| A body that is not sent as JSON | `415` | `request.unsupported_media_type` |
+| A body that is not JSON, is `null`, or does not bind to the request | `400` | `validation`, with the field errors in `errors` |
+
+The last four never reach a handler. A caller the operation's gate refuses gets the gate's `401` or `403` before a
+body refusal, so a caller who may not call the operation does not learn its request's shape. An unexpected exception
+is logged with the support reference the answer carries (see
+[Unexpected errors](/docs/concepts/results-and-errors#unexpected-errors)).
+
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "A client with email billing@acme.test already exists.",
+  "code": "conflict"
+}
+```
+
+Handlers declare the codes and payloads they produce as the cases of their result
+([the declared error contract](/docs/reference/result-and-errors#the-declared-error-contract)), and the schema
+export lists them per operation. Each operation in the exported schema also says what a client may know before calling
+it: `requires` (`anonymous`, or `authenticated` with its `permissions` and `roles`), `readOnly` for queries, and
+`[ClientTag]` hints under `tags`, which the generated client exposes as
+[`rpcMethodInfo`](/docs/capabilities/transports/typescript-client#method-requirements-and-ui-gating).
+
+## Idempotency
+
+The `Idempotency-Key` header keys the call of an [`[Idempotent]`](/docs/concepts/idempotency) operation. One request
+is one call, so the header names one call. A key on an operation that is not idempotent is ignored.
+
+```bash
+curl -s https://localhost:7100/rpc/invoices.create \
+  -H 'content-type: application/json' -H 'Idempotency-Key: 6f1c…' -d '{"clientId":"…"}'
+```
+
+## Mapping the operations
+
+`app.MapElarion()` maps the operations at `/rpc` when a composed module has an operation on the wire. To put them
+elsewhere, or to add conventions to them alone, call `MapElarionOperations` before `MapElarion()`:
+
+```csharp
+app.UseAuthentication();
+app.UseElarion();
+app.UseAuthorization();
+
+app.MapElarionOperations("/api").RequireRateLimiting("api");
+app.MapElarion();   // leaves the operations where the host put them
+```
+
+`MapElarionOperations(prefix = "/rpc")` maps one endpoint per operation, named after the operation, in a
+`RouteGroupBuilder` it returns, so the host adds a rate limit, CORS or an endpoint filter to all of them. Authorization
+stays in the handler pipeline; `RequireAuthorization()` on the group adds a host condition and replaces nothing.
+`""` maps the operations directly under the route builder. The operations are mapped once per host: a second call
+throws.
+
+`AddElarion` registers the wire when a composed module has an operation on it. A host wired by hand calls
+`services.AddElarionOperations()`.
+
+Each call runs in the request scope, where `UseElarion()` set the current user; the wire opens no child scope of its
+own. The schema export writes the prefix into `rpc-schema.json`, and the generated client takes it as its default URL
+(see [Schema generation](/docs/capabilities/transports/schema-generation)).
+
+## HTTPS and HTTP/2 in development
+
+A browser speaks HTTP/2 only over TLS, and it opens at most six HTTP/1.1 connections to one origin, so a page that
+calls many operations at once queues them over plain HTTP. Serve `https://localhost` in development: Kestrel
+negotiates HTTP/2 through ALPN on an HTTPS endpoint.
+
+```bash
+dotnet dev-certs https --trust   # once per machine
+```
+
+`WebApplication.CreateSlimBuilder` leaves HTTPS configuration out; add it back:
+
+```csharp
+var builder = WebApplication.CreateSlimBuilder(args);
+builder.WebHost.UseKestrelHttpsConfiguration();
+```
+
+The Billing sample's launch profile serves `https://localhost:7100` (HTTP/2) and `http://localhost:5000`.
+
+## File payloads
+
+`ElarionFile`, the in-memory small-file payload shared with the
+[HTTP transport](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads), works in **both
+directions**. On every JSON surface it rides a fixed base64 envelope (canonical, independent of the host's naming
+policy):
+
+```json
+{ "contentType": "text/csv", "fileName": "clients.csv", "data": "aWQ7bmFtZQ==" }
+```
+
+A `Result<ElarionFile>` handler returns the envelope as its result; an `ElarionFile` **property in a request DTO is an
+upload**: the client sends the same envelope and the handler receives decoded bytes. No registration needed: the type
+is seeded into the canonical serializer's framework context
+([ADR-0039](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0039-binary-file-responses.md)).
+
+The exported schema marks the envelope with `x-elarion-file`, and the
+[generated TypeScript client](/docs/capabilities/transports/typescript-client) turns that into a **native `File`**;
+callers never see base64:
+
+```ts
+// Upload: pass a File (e.g. from an <input type="file">); the client encodes the envelope.
+const receipt = await rpc.documents.import({ container: 'invoices', file: input.files[0] })
+
+// Download: the result is a real File, ready for URL.createObjectURL or a save dialog.
+const exported: File = await rpc.exports.get({ list: 'clients' })
+```
+
+The trade against a raw HTTP body is buffering: base64 adds ~33% and the payload sits in memory on both ends. That is
+the deliberate scope of `ElarionFile`: small files, up to a few megabytes. Past that, switch to the staged-blob tier.
+For an upload, declare the member as an
+[`UploadedFile`](/docs/capabilities/blob-uploads#passing-an-upload-to-a-handler): the bytes are streamed once to the
+upload endpoint, the request carries only the blob id (a string, marked `x-elarion-upload` in the schema), and the
+handler reads it through `IUploadedFiles`, which answers only the caller's own pending upload. A multi-step flow passes
+the same reference to every step instead of resending the file:
+
+```csharp
+public sealed record Command : ICommand {
+    public required UploadedFile Statement { get; init; }   // "0193…" on the wire
+}
+```
+
+For an export, write a pending blob and return its reference for a streamed download (see
+[blob uploads](/docs/capabilities/blob-uploads#streaming-downloads-and-temp-file-flows)).
+
+## What remains of JSON-RPC
+
+JSON-RPC over HTTP is gone: there is no `POST /rpc` with the operation in the body's `method`, no batch, and no
+JSON-RPC error code on HTTP. Send the calls you need, in parallel when they are independent; over HTTP/2 they share one
+connection. `Elarion.JsonRpc` stays for two things:
+
+- **MCP's format.** MCP requires JSON-RPC on one URL, so the [MCP server](/docs/capabilities/transports/mcp) keeps
+  its endpoint, its envelope and its error codes.
+- **A custom transport.** `JsonRpcDispatcher` dispatches a JSON-RPC 2.0 message over the same bus without binding a
+  wire; a host that wants JSON-RPC over a socket, or over HTTP, maps it itself (see
+  [Custom transports](/docs/capabilities/transports/custom-transports)).
+
+## In this section
+
+<Cards>
+  <Card title="Hosting" href="/docs/capabilities/hosting">Compose the host and map every Elarion route.</Card>
+  <Card title="Serialization" href="/docs/capabilities/serialization">Compose module JSON contexts into the runtime serializer.</Card>
+  <Card title="Schema generation" href="/docs/capabilities/transports/schema-generation">Export `rpc-schema.json` during `dotnet build`.</Card>
+  <Card title="TypeScript client" href="/docs/capabilities/transports/typescript-client">Generate a typed, portable fetch client and Zod schemas.</Card>
+</Cards>

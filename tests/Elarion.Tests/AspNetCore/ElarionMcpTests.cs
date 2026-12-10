@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Dispatch;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
@@ -133,7 +134,8 @@ public sealed class ElarionMcpTests {
     [Fact]
     public void AddElarionJsonRpcDispatcher_RegistersFrozenUsableDispatcher() {
         var services = new ServiceCollection();
-        services.AddElarionJsonRpcDispatcher(d => d.Map<CreateClientCommand, CreateClientResponse>("clients.create"));
+        services.AddSingleton(new HandlerDispatcher().Map<CreateClientCommand, CreateClientResponse>("clients.create").Freeze());
+        services.AddElarionJsonRpcDispatcher();
 
         using var provider = services.BuildServiceProvider();
         var dispatcher = provider.GetRequiredService<JsonRpcDispatcher>();
@@ -143,18 +145,16 @@ public sealed class ElarionMcpTests {
     }
 
     [Fact]
-    public void AddElarionMcp_IsSelfContained_WithoutJsonRpcEndpoint() {
+    public void AddElarionMcp_IsSelfContained_WithoutTheOperationWire() {
         var services = new ServiceCollection();
 
-        var builder = services.AddElarionMcp(
-            BuildMetadata(),
-            d => d.Map<CreateClientCommand, CreateClientResponse>("clients.create"),
-            o => o.ServerName = "MyApp");
+        services.AddSingleton(new HandlerDispatcher().Map<CreateClientCommand, CreateClientResponse>("clients.create").Freeze());
+        var builder = services.AddElarionMcp(BuildMetadata(), o => o.ServerName = "MyApp");
 
         builder.Should().NotBeNull();
         using var provider = services.BuildServiceProvider();
         // No AddJsonRpc / AddElarionJsonRpcDispatcher anywhere: MCP owns a dedicated dispatcher and never registers
-        // the unkeyed /rpc JsonRpcDispatcher.
+        // the unkeyed JsonRpcDispatcher.
         provider.GetRequiredService<ElarionMcpOptions>().ServerName.Should().Be("MyApp");
         provider.GetRequiredService<McpDispatcher>().Inner
             .RoutesFor(HandlerTransports.Mcp).Select(r => r.Name).Should().Contain("clients.create");
@@ -163,7 +163,7 @@ public sealed class ElarionMcpTests {
 
     [Fact]
     public void AddElarionMcp_Throws_WhenServerNameMissing() {
-        var act = () => new ServiceCollection().AddElarionMcp(BuildMetadata(), d => d, _ => { });
+        var act = () => new ServiceCollection().AddElarionMcp(BuildMetadata(), _ => { });
 
         act.Should().Throw<InvalidOperationException>();
     }

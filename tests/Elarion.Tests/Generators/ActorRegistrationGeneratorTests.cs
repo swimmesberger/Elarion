@@ -169,10 +169,6 @@ public sealed class ActorRegistrationGeneratorTests {
                         System.Threading.Tasks.Task.CompletedTask;
                 }
             }
-            """,
-            """
-            [assembly: Elarion.Abstractions.GenerateActors]
-            [assembly: Elarion.Abstractions.GenerateEventConsumers]
             """);
 
         var result = Generate(source);
@@ -476,10 +472,6 @@ public sealed class ActorRegistrationGeneratorTests {
                         System.Threading.Tasks.Task.CompletedTask;
                 }
             }
-            """,
-            """
-            [assembly: Elarion.Abstractions.GenerateActors]
-            [assembly: Elarion.Abstractions.GenerateEventConsumers]
             """);
 
         var result = Generate(source);
@@ -518,10 +510,6 @@ public sealed class ActorRegistrationGeneratorTests {
                         System.Threading.Tasks.Task.CompletedTask;
                 }
             }
-            """,
-            """
-            [assembly: Elarion.Abstractions.GenerateActors]
-            [assembly: Elarion.Abstractions.GenerateEventConsumers]
             """);
 
         var result = Generate(source);
@@ -548,10 +536,6 @@ public sealed class ActorRegistrationGeneratorTests {
                         System.Threading.Tasks.Task.CompletedTask;
                 }
             }
-            """,
-            """
-            [assembly: Elarion.Abstractions.GenerateActors]
-            [assembly: Elarion.Abstractions.GenerateEventConsumers]
             """);
 
         var result = Generate(source, allowedDiagnosticIds: ["ELACT008"]);
@@ -578,10 +562,6 @@ public sealed class ActorRegistrationGeneratorTests {
                         System.Threading.Tasks.Task.CompletedTask;
                 }
             }
-            """,
-            """
-            [assembly: Elarion.Abstractions.GenerateActors]
-            [assembly: Elarion.Abstractions.GenerateEventConsumers]
             """);
 
         var result = Generate(source);
@@ -606,10 +586,6 @@ public sealed class ActorRegistrationGeneratorTests {
                         System.Threading.Tasks.Task.CompletedTask;
                 }
             }
-            """,
-            """
-            [assembly: Elarion.Abstractions.GenerateActors]
-            [assembly: Elarion.Abstractions.GenerateEventConsumers]
             """);
 
         var result = Generate(source, allowedDiagnosticIds: ["ELACT009"]);
@@ -634,10 +610,6 @@ public sealed class ActorRegistrationGeneratorTests {
                         System.Threading.Tasks.Task.CompletedTask;
                 }
             }
-            """,
-            """
-            [assembly: Elarion.Abstractions.GenerateActors]
-            [assembly: Elarion.Abstractions.GenerateEventConsumers]
             """);
 
         var result = Generate(source, allowedDiagnosticIds: ["ELACT010"]);
@@ -673,10 +645,6 @@ public sealed class ActorRegistrationGeneratorTests {
                         System.Threading.Tasks.Task.CompletedTask;
                 }
             }
-            """,
-            """
-            [assembly: Elarion.Abstractions.GenerateActors]
-            [assembly: Elarion.Abstractions.GenerateEventConsumers]
             """);
 
         var result = Generate(source);
@@ -689,24 +657,6 @@ public sealed class ActorRegistrationGeneratorTests {
             "GetRequiredKeyedService<global::Elarion.Abstractions.IHandler<global::Sample.Orders.OrderShipped, global::Elarion.Abstractions.Result<global::Elarion.Abstractions.Results.Unit>>>(\"global::Sample.Orders.Inventory_OnShipped_EventRelay\")");
         generated.Should().Contain(
             "GetRequiredKeyedService<global::Elarion.Abstractions.IHandler<global::Sample.Orders.OrderShipped, global::Elarion.Abstractions.Result<global::Elarion.Abstractions.Results.Unit>>>(\"global::Sample.Orders.Shipping_OnShipped_EventRelay\")");
-    }
-
-    [Fact]
-    public void GenerateActors_NoTrigger_EmitsNothing() {
-        var source = CreateSource(
-            """
-            namespace Sample.Orders {
-                [Elarion.Actors.Actor]
-                public sealed class PingActor {
-                    public System.Threading.Tasks.Task Ping() => System.Threading.Tasks.Task.CompletedTask;
-                }
-            }
-            """,
-            "");
-
-        var result = Generate(source);
-
-        AllGenerated(result).Should().NotContain("IPing");
     }
 
     [Fact]
@@ -739,7 +689,6 @@ public sealed class ActorRegistrationGeneratorTests {
 
     private static string CreateSource(
         string testSource,
-        string assemblyTrigger = "[assembly: Elarion.Abstractions.GenerateActors]",
         bool wrapInModule = true) {
         // Actors register only per module, so wrap the `Sample.Orders` test namespace in a module by
         // default. Tests asserting no-module behavior pass false.
@@ -753,8 +702,6 @@ public sealed class ActorRegistrationGeneratorTests {
             : "";
 
         return $"""
-                {assemblyTrigger}
-
                 {moduleDeclaration}
 
                 {testSource}

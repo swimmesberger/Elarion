@@ -15,22 +15,22 @@ This page builds Clients in full. The Invoicing module follows the same patterns
 
 <Step>
 
-### Define the decorator pipeline
+### Add an application decorator
 
-Elarion auto-attaches its framework gates — authorization, feature gating, and
-[request validation](/docs/concepts/validation) — from the handler's own attributes; you never list
-those. What you define is the pipeline itself — your app-specific cross-cutting behavior, such as logging, plus
-the framework's transaction boundary — exposed with `[DecoratorList]`. A decorator
-can declare *where it attaches* — by a generic constraint (`where TRequest : ICommand`) or a
-`static bool AppliesTo(HandlerMetadata handler)` predicate the generator evaluates per handler — so **one**
-pipeline serves commands, queries, and event handlers alike.
+Elarion builds every handler's pipeline from fixed framework stages that attach from what the handler declares —
+authorization, feature gating, [request validation](/docs/concepts/validation), the transaction of a command — so you
+never list those. What you add is your app-specific cross-cutting behavior, such as logging: a decorator that marks
+itself with `[HandlerDecorator]` and names the [slot](/docs/concepts/decorator-pipelines#the-stages-and-the-slots)
+it runs in. A decorator outside every module's namespace wraps every handler of the assembly.
 
 ```csharp title="src/Billing.Application/Decorators/Decorators.cs"
 using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.Logging;
 
 namespace Billing.Application.Decorators;
 
+[HandlerDecorator(PipelineSlot.Outer)]
 public sealed class LoggingDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     ILogger<LoggingDecorator<TRequest, TResponse>> logger
@@ -42,46 +42,21 @@ public sealed class LoggingDecorator<TRequest, TResponse>(
 }
 ```
 
-You do **not** write the transaction decorator. The framework's `Elarion.Pipeline.TransactionDecorator<,>`
-opens a unit of work through the `IUnitOfWork` seam (the host registers the EF Core implementation over
-`BillingDbContext` in [Host the API](/docs/tutorial/hosting)), commits on a successful `Result`, and rolls
-back otherwise. Its `static bool AppliesTo` predicate attaches it at compile time only to **commands** —
-queries and domain-event handlers skip it, and so do handlers whose pipeline already owns the unit of
-work: `[Idempotent]` commands (the idempotency decorator commits the key with the writes) and
-integration-event consumers (the default [inbox](/docs/capabilities/events/consuming-events) commits its
-claim with the writes). Once the handler has succeeded the commit ignores cancellation, so a late cancel
-can never roll back completed work.
+The `Outer` slot runs inside tracing and outside authorization, so a refused call is logged too. A decorator that
+must run only once a call is admitted takes `PipelineSlot.Admitted`; one whose writes must commit with the handler's
+takes `PipelineSlot.Inner`, inside the transaction.
 
-Now expose **one** pipeline for the whole application. A single pipeline is correct everywhere, with no
-second "read-only" pipeline to define and no per-handler tag.
+You do **not** write a transaction decorator. Every command runs in the framework's
+[transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage): it opens a unit of work through the
+`IUnitOfWork` seam (the SQL session the host registers in [Host the API](/docs/tutorial/hosting)), commits on a
+successful `Result`, and rolls back otherwise. Queries and domain-event handlers get no transaction, and neither do
+handlers whose pipeline already owns the unit of work: `[Idempotent]` commands (the idempotency decorator commits the
+key with the writes) and integration-event consumers (the default [inbox](/docs/capabilities/events/consuming-events)
+commits its claim with the writes). Validation runs before the transaction, so a bad request is rejected without ever
+opening one. Once the handler has succeeded the commit ignores cancellation, so a late cancel can never roll back
+completed work.
 
-```csharp title="src/Billing.Application/Pipeline/Pipelines.cs"
-using Billing.Application.Decorators;
-using Elarion.Abstractions.Pipeline;
-
-namespace Billing.Application.Pipeline;
-
-[DecoratorList(
-    typeof(LoggingDecorator<,>),
-    typeof(Elarion.Pipeline.TransactionDecorator<,>))]
-[AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-public sealed class DefaultPipelineAttribute : Attribute;
-```
-
-Decorators run **outermost first**, in list order. Logging wraps everything; the transaction wraps only the
-handler — and only on commands, since its `AppliesTo` predicate keeps the generator from attaching it to
-queries, event handlers, or handlers whose pipeline already owns the unit of work. The framework's validation gate
-runs *before* this whole list, so a bad request is rejected without ever opening a transaction. Apply
-the pipeline across the
-whole assembly:
-
-```csharp title="src/Billing.Application/ElarionAssembly.cs"
-using Billing.Application.Pipeline;
-using Elarion.Abstractions;
-
-[assembly: DefaultPipeline]
-[assembly: UseElarion]
-```
+The assembly needs no opt-in: it references Elarion, so the decorator is found and placed at build time.
 
 </Step>
 
@@ -157,14 +132,14 @@ it — tag a handler `[Auditable]` and the framework [audit trail](/docs/concept
 structured record per invocation, committed **atomically** with the handler's transaction (a rolled-back
 command leaves no misleading "success" row) and capturing denied and failed attempts too.
 
-Turn it on with one host line — the durable EF sink over the same `BillingDbContext` (the `elarion_audit_log`
-table is mapped beside the outbox):
+The durable trail comes with the `Elarion.Auditing.PostgreSql` package: because a handler is `[Auditable]` and the
+host names PostgreSQL, `builder.AddElarion(…)` registers it, writing on the SQL session the billing context is
+enlisted in. A host without it refuses to start rather than run the handler unaudited. Change capture over
+`BillingDbContext` is one host line. The `elarion_audit_log` table is not in the billing model: the migration plan
+creates it, as it does the outbox's table.
 
 ```csharp title="src/Billing.Api/Program.cs (excerpt)"
-builder.Services.AddElarionAuditingEntityFrameworkCore<BillingDbContext>();
-```
-```csharp title="src/Billing.Application/Persistence/BillingDbContext.cs (excerpt)"
-modelBuilder.UseElarionAuditing();   // maps the elarion_audit_log table
+builder.Services.AddElarionAuditChangeCapture<BillingDbContext>();
 ```
 
 A handler opts in with `[Auditable]` (you'll see it on `CreateClient` next). An entity opts into automatic
@@ -220,12 +195,13 @@ public sealed class ClientNumberGenerator(BillingDbContext db) : IClientNumberGe
 
 `CreateClient` is a state change, so its request is a nested `Command`. It runs through the pipeline
 (the framework's validation gate, then authorization, then logging → transaction), scopes the row to the current
-user, invalidates the clients cache on success, and is exposed over JSON-RPC.
-`[RequirePermission("clients", "create")]` enforces the `clients.create` permission claim in the handler
-pipeline — transport-neutral, so the same gate protects the JSON-RPC and MCP surfaces alike
-([Authorization](/docs/concepts/authorization)). `[Auditable]` records the compliance audit trail
-automatically (`audit.SetResource` just pins *which* client was acted on, using the same `clients` resource
-vocabulary). `[Handler]` names the operation; the name is
+user, invalidates the clients cache on success, and is served as an operation at `/rpc/clients.create`.
+None of that needs an attribute: the operation is `clients.create`, so its **resource** is `clients`, the prefix
+of its name. A caller needs the `clients.create` permission, enforced in the handler pipeline — transport-neutral,
+so the same gate protects the operation wire and MCP alike ([Authorization](/docs/concepts/authorization)) —
+and a success evicts the cache of `clients`. `[Auditable]` records the compliance audit trail automatically under
+the resource `clients` (`audit.SetResourceId` just pins *which* client was acted on). `[Handler]` names the
+operation; the name is
 optional, and when omitted Elarion infers `{module}.{operation}` by convention (here `clients.createClient`
 from module `Clients` and the handler type name minus its `Handler`/`Command`/`Query`/`Request` suffix,
 camelCased). An explicit name like `"clients.create"` is recommended for stable public/wire contracts. The
@@ -239,17 +215,13 @@ using Billing.Application.Modules.Clients.Services;
 using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
-using Elarion.Abstractions.Authorization;
-using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
-[Handler("clients.create")]
-[RequirePermission("clients", "create")]   // pipeline-enforced: caller needs the "clients.create" permission claim
-[CacheInvalidate("clients")]
-[Auditable]   // framework audit trail: one compliance record per invocation (SetResource pins which client)
+[Handler("clients.create")]   // requires the "clients.create" permission; a success evicts the "clients" cache
+[Auditable]   // framework audit trail: one compliance record per invocation (SetResourceId pins which client)
 [Description("Creates a new client for the current account.")]
 public sealed class CreateClient(
     BillingDbContext db,
@@ -289,7 +261,7 @@ public sealed class CreateClient(
         db.Clients.Add(client);
         await db.SaveChangesAsync(ct);
 
-        audit.SetResource("clients", client.Id.ToString());   // audit resource type = the [RequirePermission] vocabulary
+        audit.SetResourceId(client.Id.ToString());   // the resource type is the operation's: "clients"
 
         return new Response(client.Id, client.Number);
     }
@@ -297,7 +269,7 @@ public sealed class CreateClient(
 ```
 
 The handler returns a value, never throws for expected failures: a duplicate email becomes
-`AppError.Conflict`, which the host later maps to a JSON-RPC error code. Only a **successful** result
+`AppError.Conflict`, which the operation wire answers with `409` and a problem details body. Only a **successful** result
 triggers the `clients` cache invalidation.
 
 Runtime feature gating uses the same declarative shape: `[FeatureGate("client-portal")]` on a handler
@@ -323,12 +295,9 @@ input schemas, and the generated Zod client (which pre-validates the form input 
 rules, in [Build the frontend](/docs/tutorial/frontend)).
 
 Enforcement comes from the `Elarion.Validation` package added during
-[scaffolding](/docs/tutorial#scaffold-the-solution); the host registers it with one line in
-[Host the API](/docs/tutorial/hosting):
-
-```csharp title="src/Billing.Api/Program.cs (excerpt)"
-builder.Services.AddElarionValidation();
-```
+[scaffolding](/docs/tutorial#scaffold-the-solution): the host registers it without a line of its own in
+[Host the API](/docs/tutorial/hosting), because the package is referenced. Without it, an annotated request is a
+build error (`ELVAL002`), not a silently unchecked one.
 
 Business rules stay in the handler: the duplicate-email check above is a database question, so it runs
 **inside the transaction** and returns `AppError.Conflict` — see
@@ -340,9 +309,10 @@ Business rules stay in the handler: the duplicate-email check above is a databas
 
 ### Write the cached read handlers
 
-Reads are `IQuery` types, so `TransactionDecorator`'s `AppliesTo` predicate excludes them — no
-per-handler tag, no transaction around a read. `GetClient` is marked `[Cacheable]`: the generator
-inserts a cache decorator that keys off the request and only runs the handler on a miss. The default `CurrentUser` scope isolates entries per account, so one user's cached
+Reads are `IQuery` types, so the pipeline has no transaction stage for them — no per-handler tag, no transaction
+around a read. `GetClient` is marked `[Cacheable]`: the generator
+inserts a cache decorator that keys off the request and only runs the handler on a miss, tagged with the
+operation's resource, `clients`. The default `CurrentUser` scope isolates entries per account, so one user's cached
 client is never served to another.
 
 ```csharp title="src/Billing.Application/Modules/Clients/Handlers/GetClient.cs"
@@ -354,7 +324,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
-[Cacheable("clients", DurationSeconds = 120)]
+[Cacheable(DurationSeconds = 120)]   // tagged "clients", the operation's resource
 [Handler("clients.get")]
 public sealed class GetClient(BillingDbContext db, ICurrentUser user)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
@@ -374,8 +344,8 @@ public sealed class GetClient(BillingDbContext db, ICurrentUser user)
 }
 ```
 
-`ListClients` is the read the frontend's table calls. It is cached under the same `clients` tag, so
-`CreateClient`'s `[CacheInvalidate("clients")]` clears it the moment a client is added.
+`ListClients` is the read the frontend's table calls. It is cached under the same `clients` resource, so
+`CreateClient`, a command on `clients`, clears it the moment a client is added.
 
 ```csharp title="src/Billing.Application/Modules/Clients/Handlers/ListClients.cs"
 using System.Collections.Generic;
@@ -387,7 +357,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
-[Cacheable("clients", DurationSeconds = 60)]
+[Cacheable(DurationSeconds = 60)]
 [Handler("clients.list")]
 public sealed class ListClients(BillingDbContext db, ICurrentUser user)
     : IHandler<ListClients.Query, Result<ListClients.Response>> {
@@ -417,25 +387,13 @@ public sealed class ListClients(BillingDbContext db, ICurrentUser user)
 
 <Step>
 
-### Register the JSON metadata
+### JSON metadata: nothing to write
 
-Each module contributes [source-generated JSON metadata](/docs/capabilities/serialization) for its
-request/response types. Add an entry per type the module exposes.
-
-```csharp title="src/Billing.Application/Modules/Clients/ClientsJsonContext.cs"
-using System.Text.Json.Serialization;
-using Billing.Application.Modules.Clients.Handlers;
-
-namespace Billing.Application.Modules.Clients;
-
-[JsonSerializable(typeof(CreateClient.Command))]
-[JsonSerializable(typeof(CreateClient.Response))]
-[JsonSerializable(typeof(GetClient.Query))]
-[JsonSerializable(typeof(GetClient.Response))]
-[JsonSerializable(typeof(ListClients.Query))]
-[JsonSerializable(typeof(ListClients.Response))]
-public sealed partial class ClientsJsonContext : JsonSerializerContext;
-```
+The transports read and write the handlers' requests and responses through
+[source-generated JSON metadata](/docs/capabilities/serialization), and you write none of it. The generators describe
+every record the module's handlers take and return in `ClientsModuleElarionJsonMetadata`, and the module's
+registration contributes it. A shape they cannot describe (a struct, a field, extension data) fails the build with
+`ELRPC016`, whose code fix creates a `ClientsJsonContext` listing it.
 
 </Step>
 
@@ -443,7 +401,7 @@ public sealed partial class ClientsJsonContext : JsonSerializerContext;
 
 ## What you have so far
 
-- One handler that is simultaneously a use case, a DI registration, a JSON-RPC method, and an MCP tool.
+- One handler that is simultaneously a use case, a DI registration, an operation at its own URL, and an MCP tool.
 - A pipeline that applies logging and transactions to every command — declared once — with request
   validation attached automatically from the DTO's DataAnnotations.
 - Per-user reads that are cached and invalidated by tag, with no manual key management.

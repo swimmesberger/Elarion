@@ -12,6 +12,8 @@ internal sealed class CodeMigrationStep(ICodeMigration migration) : MigrationSte
 
     public override string Origin { get; } = migration.GetType().FullName ?? migration.GetType().Name;
 
+    public override Type OwnerType { get; } = migration.GetType();
+
     public override bool UseTransaction => migration.UseTransaction;
 
     public override ValueTask<bool> IsAlreadySatisfiedAsync(MigrationStepContext context,

@@ -41,28 +41,27 @@ public sealed class OwnershipStamp(ICurrentUser user) {
 ## Wiring it in an ASP.NET Core host
 
 The default implementation reads claims from the authenticated principal into a scoped snapshot.
-Register it during service configuration and add the middleware after authentication:
+`builder.AddElarion(…)` registers it; add Elarion's middleware after authentication:
 
 ```csharp
-using Elarion.AspNetCore.Identity;   // AddElarionCurrentUser / UseElarionCurrentUser
-
-builder.Services.AddElarionCurrentUser();
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 
 var app = builder.Build();
 
 app.UseAuthentication();
-app.UseElarionCurrentUser();   // after authentication, before endpoints
+app.UseElarion();   // after authentication, before endpoints
 app.UseAuthorization();
+app.MapElarion();
 ```
 
-`UseElarionCurrentUser()` seeds the scoped `ClaimsPrincipalCurrentUser` with the request principal once
+`UseElarion()` seeds the scoped `ClaimsPrincipalCurrentUser` with the request principal once
 per request.
 Application handlers then read the snapshot, so they never touch `HttpContext` and stay testable —
 in a unit test you simply register a fake `ICurrentUser`.
 
 ### Endpoints that authenticate later
 
-`UseElarionCurrentUser()` sees the principal of the default scheme. A route group that names its own scheme —
+`UseElarion()` sees the principal of the default scheme. A route group that names its own scheme —
 `RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = "Basic" })`, as for
 [app passwords](/docs/capabilities/app-passwords) — is authenticated by the authorization middleware, after the
 request scope was seeded, so `ICurrentUser` would still be the earlier principal. Seed the scope again at the start of
@@ -82,18 +81,17 @@ DAV host of the CalDAV and CardDAV packages does this for its group.
 
 ## Works across every transport
 
-`ICurrentUser` resolves identically under plain HTTP endpoints, JSON-RPC (single and batch), and MCP —
-no extra wiring. This matters because the JSON-RPC and MCP dispatchers run each call in a **fresh DI
-child scope** for isolation, and a child scope does not inherit the request scope's scoped instances. So
-the snapshot the request middleware initialized is not the one a JSON-RPC/MCP handler would otherwise
-resolve.
+`ICurrentUser` resolves identically under plain HTTP endpoints, the operation wire, and MCP — no extra
+wiring. `[HttpEndpoint]` handlers and [operations](/docs/capabilities/transports/operations) run in the request
+scope and read the snapshot the middleware seeds. MCP runs each call in a **fresh DI child scope**, rooted at the
+session or app root, and a child scope does not inherit the request scope's scoped instances, so the snapshot the
+request middleware initialized is not the one an MCP handler would otherwise resolve.
 
 Elarion bridges that gap explicitly (no `IHttpContextAccessor`, no `AsyncLocal`) with one uniform path:
-each transport captures the authenticated principal at its boundary into a `DispatchScopeContext`, and a
-single initializer seeds the per-call snapshot from it. JSON-RPC captures `HttpContext.User`; MCP captures
-the per-message `RequestContext.User` (its per-call scope is rooted at the session/app root, so it can't
-reach the HTTP request scope anyway). HTTP `[HttpEndpoint]` handlers run in the request scope and read the
-snapshot the middleware seeds — the same `Initialize(principal)` operation. The snapshot **materializes
+a transport that opens a scope of its own captures the authenticated principal at its boundary into a
+`DispatchScopeContext`, and a single initializer seeds the per-call snapshot from it. MCP captures the per-message
+`RequestContext.User`; a [custom transport](/docs/capabilities/transports/custom-transports) captures its own. The
+middleware's seeding is the same `Initialize(principal)` operation. The snapshot **materializes
 claims lazily**, so seeding it per call costs nothing until a handler reads a claim, and each snapshot
 parses at most once — no duplicate work. Authorization rides the same path, since the authorizer reads
 `ICurrentUser`.
@@ -125,12 +123,14 @@ By default the middleware maps standard claim types. Override them when your ide
 different ones:
 
 ```csharp
-builder.Services.AddElarionCurrentUser(options => {
-    options.UserIdClaimType = "sub";
-    options.EmailClaimType = "email";
-    options.RoleClaimType = ClaimTypes.Role;
-    options.DefaultRolesWhenAuthenticated = ["user"];
-});
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseCurrentUser(options => {
+        options.UserIdClaimType = "sub";
+        options.EmailClaimType = "email";
+        options.RoleClaimType = ClaimTypes.Role;
+        options.DefaultRolesWhenAuthenticated = ["user"];
+    }));
 ```
 
 | Option | Default | Purpose |
@@ -145,9 +145,10 @@ from its own claim-name settings.
 
 ### One mapping per host
 
-A host has exactly one mapping, and the **first registration wins**: `AddElarionCurrentUser` (and with it
+A host has exactly one mapping, and the **first registration wins**: `UseCurrentUser` (and with it
 `AddElarionClaimsCurrentUser`, `AddElarionIdentity` and `AddElarionProxyIdentity`, which call it) registers the
-`ClaimsCurrentUserOptions` singleton with `TryAdd`, so a later call's mapping is ignored without an error.
+`ClaimsCurrentUserOptions` singleton with `TryAdd`, so a later call's mapping is ignored without an error. The
+composition's own default comes after the host's choices, so it never overrides one.
 
 When the application builds or replaces the principal itself — a local account's principal from ASP.NET Core
 Identity, a hand-built one — build it under the claim types of the mapping in effect rather than registering a second
@@ -159,5 +160,4 @@ shows the recipe.
 
 [`CurrentUser`-scoped caching](/docs/capabilities/caching) depends on this abstraction: the cache uses
 `ICurrentUser.UserId` (hashed) to isolate entries per user. If you use `CurrentUser` scope, make sure
-`AddElarionCurrentUser()` and `UseElarionCurrentUser()` are wired and the principal carries a user id
-claim.
+`app.UseElarion()` runs after authentication and the principal carries a user id claim.

@@ -20,7 +20,6 @@ public sealed class InternalHandlerCompilationTests {
             using Elarion.Abstractions;
             using Elarion.Abstractions.Modules;
 
-            [assembly: UseElarion]
 
             namespace Sample.Modules.Sales {
                 [AppModule("Sales")]

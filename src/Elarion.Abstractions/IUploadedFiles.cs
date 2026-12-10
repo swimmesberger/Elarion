@@ -78,12 +78,10 @@ public interface IUploadedFiles {
     /// the call is idempotent.
     /// </returns>
     /// <remarks>
-    /// The delete is the blob store's. The PostgreSQL store removes the row through the scoped <c>DbContext</c> it
-    /// shares with the handler and saves that context, so the call also writes every change the handler still tracks
-    /// at that moment: call it after the handler's own <c>SaveChangesAsync</c>, never between changing tracked entities
-    /// and saving them. Inside the handler's transaction the delete commits and rolls back with it. On a store outside
-    /// the database (Azure Blob Storage) it is an immediate side effect: delete only after the transaction commits, or
-    /// leave the upload to the garbage collector.
+    /// The delete is the blob store's. The PostgreSQL store deletes the row on the scope's SQL session, so inside the
+    /// handler's unit of work the delete commits and rolls back with it, and outside one it is durable at once. On a
+    /// store outside the database (Azure Blob Storage) it is an immediate side effect: delete only after the
+    /// transaction commits, or leave the upload to the garbage collector.
     /// </remarks>
     ValueTask<bool> DeleteAsync(UploadedFile file, CancellationToken cancellationToken = default);
 }

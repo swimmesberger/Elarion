@@ -13,9 +13,10 @@ namespace Elarion.EntityFrameworkCore.MultiTenancy;
 /// <remarks>
 /// Entity Framework Core applies every registered <see cref="IDbContextOptionsConfiguration{TContext}"/> when
 /// it builds the context options, passing the context's own (scoped) service provider — which is what makes the
-/// options, and therefore the tenant, per-scope. Consequently tenant scoping requires <c>AddDbContext</c>:
-/// <c>AddDbContextPool</c> builds its options once for the pool, so a pooled context would serve every scope
-/// the first one's tenant. That would be a silent cross-tenant leak, so the failure is made loud at startup.
+/// options, and therefore the tenant, per-scope. Consequently tenant scoping requires a context whose options are
+/// built per scope, as <c>UseDbContext</c> (the composition entry), <c>AddElarionDbContext</c> and <c>AddDbContext</c>
+/// register it: <c>AddDbContextPool</c> builds its options once for the pool, so a pooled context would serve every
+/// scope the first one's tenant. That would be a silent cross-tenant leak, so the failure is made loud at startup.
 /// </remarks>
 /// <typeparam name="TContext">The application's context.</typeparam>
 internal sealed class TenantScopingDbContextOptionsConfiguration<TContext> : IDbContextOptionsConfiguration<TContext>

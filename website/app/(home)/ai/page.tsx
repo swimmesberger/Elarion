@@ -161,7 +161,7 @@ function ReachSection() {
             <>
               Software has a third audience now — AI assistants acting on your customers&apos;
               behalf. A handler you select for MCP can serve that audience through the same
-              operation contract and policy pipeline as your HTTP and JSON-RPC clients.
+              operation contract and policy pipeline as your web and HTTP clients.
             </>
           }
           points={[

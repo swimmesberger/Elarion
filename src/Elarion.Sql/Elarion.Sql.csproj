@@ -6,16 +6,20 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions"/>
     <!-- The generated AddElarionSqlMappers registers a hosted service that installs the canonical JSON
          accessor for self-mapping [SqlJson] rows (ADR-0058) — so a JSON-column host needs no extra
          wiring. AOT-compatible. Justified: convention-over-configuration for the self-mapping happy path. -->
-    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions"/>
   </ItemGroup>
 
   <ItemGroup>
     <!-- Contracts only: the canonical JSON accessor ([SqlJson] rides IElarionJsonSerialization, ADR-0023). -->
     <ProjectReference Include="../Elarion.Abstractions/Elarion.Abstractions.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Paging on the session (spec 0031, ADR-0158) shares the sort grammar, the cursor codec and the page size rule
+         with the EF Core tier; Elarion.Paging is provider-neutral and depends on Abstractions only. -->
+    <ProjectReference Include="../Elarion.Paging/Elarion.Paging.csproj"/>
   </ItemGroup>
 
   <!-- Bundle the row-mapper source generator's analyzer into this package (single home, like Elarion core's
@@ -42,7 +46,15 @@
     </ItemGroup>
   </Target>
 
+  <!-- buildTransitive: the project that holds the records and the scripts may reference Elarion.Sql through another
+       package; it hands the schema snapshot and the migration scripts to the generator (ADR-0150). A project reference
+       imports the file itself (samples). -->
   <ItemGroup>
+    <None Include="buildTransitive\Elarion.Sql.targets" Pack="true" PackagePath="buildTransitive\;build\"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 

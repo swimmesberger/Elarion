@@ -18,7 +18,6 @@ public sealed class PreviewGeneratorTests {
         using Elarion.Abstractions.Pipeline;
         using Elarion.Abstractions.Previews;
 
-        [assembly: UseElarion]
         """;
 
     private const string Outcome =
@@ -64,17 +63,12 @@ public sealed class PreviewGeneratorTests {
     }
 
     [Fact]
-    public void PreviewDecorator_SitsInsideIdempotency_AndOutsideTheDecoratorList() {
+    public void PreviewDecorator_SitsInsideIdempotency_WhichOwnsTheUnitOfWork() {
         const string source = Preamble +
                               $$"""
 
                                 namespace Sample.App {
-                                    [DecoratorList(typeof(Elarion.Pipeline.TransactionDecorator<,>))]
-                                    [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class)]
-                                    public sealed class DefaultPipelineAttribute : Attribute;
-
                                     [AppModule("App")]
-                                    [DefaultPipeline]
                                     public static class AppModule { }
 
                                 {{Outcome}}
@@ -90,13 +84,43 @@ public sealed class PreviewGeneratorTests {
         var (result, _) = Run(source);
         var generated = GetGenerated(result, "Sample_App_ImportHandler.g.cs");
 
-        // Emission is innermost-first: the [DecoratorList] entry, then the preview decorator, then idempotency.
-        var transaction = generated.IndexOf("new global::Elarion.Pipeline.TransactionDecorator<", StringComparison.Ordinal);
+        // Emission is innermost-first: the preview decorator, then idempotency, which owns the command's unit of work,
+        // so the command has no transaction stage (ADR-0146).
         var preview = generated.IndexOf("new global::Elarion.Pipeline.PreviewDecorator<", StringComparison.Ordinal);
         var idempotency = generated.IndexOf("new global::Elarion.Pipeline.IdempotencyDecorator<", StringComparison.Ordinal);
+        preview.Should().BePositive();
+        idempotency.Should().BeGreaterThan(preview);
+        generated.Should().NotContain("TransactionDecorator");
+
+        AssertCompiles(source, generated);
+    }
+
+    [Fact]
+    public void PreviewDecorator_SitsOutsideTheTransactionStage() {
+        const string source = Preamble +
+                              $$"""
+
+                                namespace Sample.App {
+                                    [AppModule("App")]
+                                    public static class AppModule { }
+
+                                {{Outcome}}
+
+                                    public sealed class ImportHandler : IHandler<ImportCommand, Result<ImportOutcome>> {
+                                        public ValueTask<Result<ImportOutcome>> HandleAsync(ImportCommand request, CancellationToken ct) =>
+                                            ValueTask.FromResult<Result<ImportOutcome>>(new ImportOutcome(1, 0));
+                                    }
+                                }
+                                """;
+
+        var (result, _) = Run(source);
+        var generated = GetGenerated(result, "Sample_App_ImportHandler.g.cs");
+
+        // The transaction stage nests in the preview's unit of work (a savepoint), so a preview rolls back its writes.
+        var transaction = generated.IndexOf("new global::Elarion.Pipeline.TransactionDecorator<", StringComparison.Ordinal);
+        var preview = generated.IndexOf("new global::Elarion.Pipeline.PreviewDecorator<", StringComparison.Ordinal);
         transaction.Should().BePositive();
         preview.Should().BeGreaterThan(transaction);
-        idempotency.Should().BeGreaterThan(preview);
 
         AssertCompiles(source, generated);
     }

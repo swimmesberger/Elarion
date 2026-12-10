@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 
 namespace Elarion.Messaging.Outbox;
@@ -11,11 +12,11 @@ namespace Elarion.Messaging.Outbox;
 /// background worker.
 /// </summary>
 /// <remarks>
-/// Recording does not call <c>SaveChanges</c>; the publisher's unit of work persists the row within the same
-/// transaction. If the transaction rolls back, the event is discarded with every other change — the
-/// per-scope buffer the in-memory tier needs is unnecessary here because the database transaction provides atomicity.
+/// Recording inserts the row on the scope's SQL session, inside the unit of work's transaction (ADR-0142, ADR-0145).
+/// If the transaction rolls back, the event is discarded with every other change — the per-scope buffer the in-memory
+/// tier needs is unnecessary here because the database transaction provides atomicity.
 /// </remarks>
-public sealed class OutboxIntegrationEventBus(
+internal sealed class OutboxIntegrationEventBus(
     IOutboxStore store,
     OutboxConsumerCatalog consumerCatalog,
     IServiceProvider serviceProvider,
@@ -24,7 +25,7 @@ public sealed class OutboxIntegrationEventBus(
     TimeProvider timeProvider)
     : IIntegrationEventBus {
     /// <inheritdoc />
-    public ValueTask PublishAsync<TEvent>(TEvent @event, CancellationToken ct = default)
+    public async ValueTask PublishAsync<TEvent>(TEvent @event, CancellationToken ct = default)
         where TEvent : IIntegrationEvent {
         ArgumentNullException.ThrowIfNull(@event);
 
@@ -35,7 +36,8 @@ public sealed class OutboxIntegrationEventBus(
             throw new InvalidOperationException(
                 $"Integration event '{typeof(TEvent)}' has no registered consumers and cannot be written to the outbox.");
 
-        var payload = JsonSerializer.Serialize(@event, options.SerializerOptions ?? jsonSerialization.Options);
+        var serializerOptions = options.SerializerOptions ?? jsonSerialization.Options;
+        var payload = JsonSerializer.Serialize(@event, serializerOptions.GetTypeInfo(typeof(TEvent)));
         var messageId = Guid.CreateVersion7();
         var occurredOnUtc = timeProvider.GetUtcNow();
         var eventType = typeof(TEvent).FullName
@@ -43,20 +45,28 @@ public sealed class OutboxIntegrationEventBus(
                             $"Integration event '{typeof(TEvent)}' has no full name and cannot be persisted.");
         var correlationId = Guid.CreateVersion7();
         var traceParent = Activity.Current?.Id;
+        // The consumers run in the publisher's tenant; an event of the system scope or of no tenant names none (ADR-0190).
+        var tenantId = serviceProvider.GetService(typeof(ITenantContext)) is ITenantContext { IsSystemScope: false } tenant
+            ? tenant.TenantId
+            : null;
 
         // Most events have no role-routed consumers. The catalog records that once at startup so this path remains
         // one envelope, one append and O(1) with respect to consumer count.
         if (!consumerCatalog.HasDeliveryRoleResolvers(typeof(TEvent))) {
-            store.Append(new OutboxMessage {
-                Id = messageId,
-                MessageId = messageId,
-                OccurredOnUtc = occurredOnUtc,
-                EventType = eventType,
-                Payload = payload,
-                CorrelationId = correlationId,
-                TraceParent = traceParent
-            });
-            return ValueTask.CompletedTask;
+            await store.AppendAsync(
+                    new OutboxMessage {
+                        Id = messageId,
+                        MessageId = messageId,
+                        OccurredOnUtc = occurredOnUtc,
+                        EventType = eventType,
+                        Payload = payload,
+                        CorrelationId = correlationId,
+                        TraceParent = traceParent,
+                        TenantId = tenantId
+                    },
+                    ct)
+                .ConfigureAwait(false);
+            return;
         }
 
         var groups = new List<DeliveryGroup>();
@@ -86,22 +96,24 @@ public sealed class OutboxIntegrationEventBus(
 
         for (var index = 0; index < groups.Count; index++) {
             var group = groups[index];
-            store.Append(new OutboxMessage {
-                // Keep the common one-group shape identical to the historical outbox: its row id is
-                // also the logical message id. Additional target groups get their own lease identity.
-                Id = index == 0 ? messageId : Guid.CreateVersion7(),
-                MessageId = messageId,
-                OccurredOnUtc = occurredOnUtc,
-                EventType = eventType,
-                Payload = payload,
-                CorrelationId = correlationId,
-                TraceParent = traceParent,
-                ConsumerIdsJson = OutboxConsumerIds.Serialize(group.ConsumerIds),
-                TargetRole = group.TargetRole
-            });
+            await store.AppendAsync(
+                    new OutboxMessage {
+                        // Keep the common one-group shape identical to the historical outbox: its row id is
+                        // also the logical message id. Additional target groups get their own lease identity.
+                        Id = index == 0 ? messageId : Guid.CreateVersion7(),
+                        MessageId = messageId,
+                        OccurredOnUtc = occurredOnUtc,
+                        EventType = eventType,
+                        Payload = payload,
+                        CorrelationId = correlationId,
+                        TraceParent = traceParent,
+                        ConsumerIdsJson = OutboxConsumerIds.Serialize(group.ConsumerIds),
+                        TargetRole = group.TargetRole,
+                        TenantId = tenantId
+                    },
+                    ct)
+                .ConfigureAwait(false);
         }
-
-        return ValueTask.CompletedTask;
     }
 
     private sealed class DeliveryGroup(string? targetRole) {

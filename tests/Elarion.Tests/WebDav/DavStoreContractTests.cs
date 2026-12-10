@@ -9,13 +9,13 @@ namespace Elarion.Tests.WebDav;
 
 /// <summary>
 /// The behaviour every <see cref="IDavCollectionStore"/> must have (spec 0006 FR-006, FR-007, FR-020, FR-021), run against
-/// the in-memory store and the EF store on PostgreSQL.
+/// the in-memory store and the PostgreSQL store on the SQL session, in a host with EF Core and in one without.
 /// </summary>
 public abstract class DavStoreContractTests {
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>Creates a service provider whose scopes hold a store; the time provider drives journal retention.</summary>
-    protected abstract ServiceProvider CreateServices(FakeTimeProvider time, Action<WebDavOptions>? options = null);
+    protected abstract Task<ServiceProvider> CreateServicesAsync(FakeTimeProvider time, Action<WebDavOptions>? options = null);
 
     protected virtual void SkipUnlessAvailable() { }
 
@@ -40,7 +40,7 @@ public abstract class DavStoreContractTests {
     [Fact]
     public async Task PublishingTheSameEventAgainUnchanged_DoesNotChangeTheSyncToken() {
         SkipUnlessAvailable();
-        await using var services = CreateServices(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        await using var services = await CreateServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
         var address = NewAddress();
 
         (await WithStoreAsync(services, s => s.PublishAsync(address, Content("a", "A"), Ct).AsTask())).Should().Be(DavPublishOutcome.Added);
@@ -53,7 +53,7 @@ public abstract class DavStoreContractTests {
     [Fact]
     public async Task PublishingWithAChangedStart_ChangesTheTokenAndETag_AndASyncFromTheOldTokenReportsIt() {
         SkipUnlessAvailable();
-        await using var services = CreateServices(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        await using var services = await CreateServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
         var address = NewAddress();
         await WithStoreAsync(services, s => s.PublishAsync(address, Content("a", "DTSTART:1"), Ct).AsTask());
         var before = await StateAsync(services, address);
@@ -72,7 +72,7 @@ public abstract class DavStoreContractTests {
     [Fact]
     public async Task RemovingAnEvent_IsReportedAsRemoved() {
         SkipUnlessAvailable();
-        await using var services = CreateServices(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        await using var services = await CreateServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
         var address = NewAddress();
         await WithStoreAsync(services, s => s.PublishAsync(address, Content("a", "A"), Ct).AsTask());
         var before = await StateAsync(services, address);
@@ -88,7 +88,7 @@ public abstract class DavStoreContractTests {
     [Fact]
     public async Task ReplacingA300EventCalendarWith299OneChanged_RecordsExactlyOneChangeAndOneRemoval() {
         SkipUnlessAvailable();
-        await using var services = CreateServices(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        await using var services = await CreateServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
         var address = NewAddress();
         var initial = await WithStoreAsync(services, s => s.ReplaceAsync(address,
             Enumerable.Range(0, 300).Select(i => Content("e" + i, "v1-" + i)).ToAsyncEnumerable(), Ct).AsTask());
@@ -112,7 +112,7 @@ public abstract class DavStoreContractTests {
     [Fact]
     public async Task TheJournal_PrunesBeyondItsRowCapWhileTheCollectionChanges() {
         SkipUnlessAvailable();
-        await using var services = CreateServices(new FakeTimeProvider(DateTimeOffset.UtcNow), o => o.MaxJournalRowsPerCollection = 3);
+        await using var services = await CreateServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow), o => o.MaxJournalRowsPerCollection = 3);
         var address = NewAddress();
         for (var i = 0; i < 10; i++) await WithStoreAsync(services, s => s.PublishAsync(address, Content("a", "v" + i), Ct).AsTask());
 
@@ -128,7 +128,7 @@ public abstract class DavStoreContractTests {
     public async Task TheJournal_PrunesChangesOlderThanTheRetention() {
         SkipUnlessAvailable();
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        await using var services = CreateServices(time, o => o.JournalRetention = TimeSpan.FromDays(30));
+        await using var services = await CreateServicesAsync(time, o => o.JournalRetention = TimeSpan.FromDays(30));
         var address = NewAddress();
         await WithStoreAsync(services, s => s.PublishAsync(address, Content("a", "1"), Ct).AsTask());
         await WithStoreAsync(services, s => s.PublishAsync(address, Content("b", "1"), Ct).AsTask());
@@ -144,7 +144,7 @@ public abstract class DavStoreContractTests {
     [Fact]
     public async Task Candidates_AreSelectedByTheirRecordedSpan() {
         SkipUnlessAvailable();
-        await using var services = CreateServices(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        await using var services = await CreateServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
         var address = NewAddress();
         var t0 = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         await WithStoreAsync(services, s => s.ReplaceAsync(address, new[] {
@@ -164,7 +164,7 @@ public abstract class DavStoreContractTests {
     [Fact]
     public async Task ANewCollection_StartsAtZeroAndAnEmptyTokenIsValid() {
         SkipUnlessAvailable();
-        await using var services = CreateServices(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        await using var services = await CreateServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
         var address = NewAddress();
 
         (await StateAsync(services, address)).SyncSeq.Should().Be(0);
@@ -183,7 +183,7 @@ public abstract class DavStoreContractTests {
     public async Task RandomizedPublishingAndSyncing_KeepsTheClientsCopyEqualToTheStore() {
         SkipUnlessAvailable();
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        await using var services = CreateServices(time, o => o.MaxJournalRowsPerCollection = 25);
+        await using var services = await CreateServicesAsync(time, o => o.MaxJournalRowsPerCollection = 25);
         var address = NewAddress();
         var dispatcher = services.GetRequiredService<DavDispatcher>();
         var protocol = (TestThingsProtocol)services.GetRequiredService<IDavProtocol>();
@@ -264,7 +264,7 @@ public abstract class DavStoreContractTests {
 
 /// <summary>The store contract on the in-memory store.</summary>
 public sealed class InMemoryDavStoreContractTests : DavStoreContractTests {
-    protected override ServiceProvider CreateServices(FakeTimeProvider time, Action<WebDavOptions>? options = null) {
+    protected override Task<ServiceProvider> CreateServicesAsync(FakeTimeProvider time, Action<WebDavOptions>? options = null) {
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(time);
         services.AddElarionWebDav(configure: options);
@@ -272,6 +272,6 @@ public sealed class InMemoryDavStoreContractTests : DavStoreContractTests {
         services.AddSingleton<IDavProtocol, TestThingsProtocol>();
         services.AddScoped<TestUserAccessor>();
         services.AddScoped<Elarion.Abstractions.Identity.ICurrentUser>(p => p.GetRequiredService<TestUserAccessor>().User);
-        return services.BuildServiceProvider();
+        return Task.FromResult(services.BuildServiceProvider());
     }
 }

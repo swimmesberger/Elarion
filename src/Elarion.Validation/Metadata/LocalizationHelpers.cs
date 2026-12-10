@@ -1,4 +1,3 @@
-#if NET11_0_OR_GREATER
 // Adapted from the Microsoft.Extensions.Validation 11.0.0 source-generator templates (dotnet/aspnetcore,
 // src/Validation), Copyright (c) .NET Foundation and Contributors, licensed under the MIT License — see
 // THIRD-PARTY-NOTICES.md.
@@ -52,4 +51,3 @@ internal static class LocalizationHelpers {
         return arityIndex < 0 ? name : name[..arityIndex];
     }
 }
-#endif

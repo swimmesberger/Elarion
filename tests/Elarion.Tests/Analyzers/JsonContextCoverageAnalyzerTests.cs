@@ -9,8 +9,8 @@ using Xunit;
 namespace Elarion.Tests.Analyzers;
 
 /// <summary>
-/// Covers ELRPC016 (<see cref="JsonContextCoverageAnalyzer"/>): a <c>[Handler]</c>'s request or response type that no
-/// <c>JsonSerializerContext</c> of its assembly lists or reaches.
+/// Covers ELRPC016 (<see cref="JsonContextCoverageAnalyzer"/>, ADR-0149): a module's <c>[Handler]</c> whose request or
+/// response type no JSON context of the module lists or reaches is a build error.
 /// </summary>
 public sealed class JsonContextCoverageAnalyzerTests {
     private const string Usings =
@@ -20,7 +20,15 @@ public sealed class JsonContextCoverageAnalyzerTests {
         using System.Threading;
         using System.Threading.Tasks;
         using Elarion.Abstractions;
+        using Elarion.Abstractions.Modules;
         using Elarion.Abstractions.Results;
+
+        """;
+
+    private const string Module =
+        """
+            [AppModule("Clients")]
+            public static class ClientsModule;
 
         """;
 
@@ -28,8 +36,9 @@ public sealed class JsonContextCoverageAnalyzerTests {
         """
             [Handler("clients.get")]
             public sealed class GetClient : IHandler<GetClient.Query, Result<GetClient.Response>> {
-                public sealed record Query(int Id) : IQuery;
-                public sealed record Response(int Id, Address Address);
+                // A shape Elarion's generator does not describe, so the types are a context's to list.
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Query(int Id) : IQuery;
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Response(int Id, Address Address);
                 public sealed record Address(string City);
                 public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
             }
@@ -37,8 +46,8 @@ public sealed class JsonContextCoverageAnalyzerTests {
         """;
 
     [Fact]
-    public async Task ARequestAndAResponseNoContextLists_AreEachReported() {
-        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + GetClient +
+    public async Task ARequestAndAResponseNoContextLists_AreEachReportedAsErrors() {
+        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + Module + GetClient +
             """
                 public sealed record Other(int Id);
 
@@ -49,17 +58,38 @@ public sealed class JsonContextCoverageAnalyzerTests {
 
         var reported = diagnostics.Where(d => d.Id == "ELRPC016").ToList();
         reported.Should().HaveCount(2);
-        // A suggestion by default: the declaring assembly cannot see which transports its host maps.
-        reported.Should().OnlyContain(d => d.Severity == DiagnosticSeverity.Info);
+        reported.Should().OnlyContain(d => d.Severity == DiagnosticSeverity.Error);
         reported.Select(d => d.GetMessage()).Should().Contain(m =>
                 m.Contains("'GetClient' has the request type 'GetClient.Query'")
-                && m.Contains("[JsonSerializable(typeof(GetClient.Query))]"))
+                && m.Contains("module 'Clients'")
+                && m.Contains("[JsonSerializable(typeof(GetClient.Query))]")
+                && m.Contains("does not describe ('GetClient.Query' has [JsonUnmappedMemberHandling])"))
             .And.Contain(m => m.Contains("response type 'GetClient.Response'"));
+
+        // What the code fix needs: the type, the property name a nested type gets, and the context to add it to.
+        var request = reported.Single(d => d.GetMessage().Contains("request type"));
+        request.Properties[JsonContextCoverageAnalyzer.ContractTypeProperty].Should().Be("Sample.GetClient+Query");
+        request.Properties[JsonContextCoverageAnalyzer.ContractTypeDisplayProperty]
+            .Should().Be("global::Sample.GetClient.Query");
+        request.Properties[JsonContextCoverageAnalyzer.TypeInfoPropertyNameProperty].Should().Be("GetClientQuery");
+        request.Properties[JsonContextCoverageAnalyzer.ContextProperty].Should().Be("Sample.ClientsJsonContext");
+        request.Properties[JsonContextCoverageAnalyzer.ModuleNameProperty].Should().Be("Clients");
+        request.Properties[JsonContextCoverageAnalyzer.NamespaceProperty].Should().Be("Sample");
+        request.Properties[JsonContextCoverageAnalyzer.ModuleTypeProperty].Should().Be("Sample.ClientsModule");
+    }
+
+    [Fact]
+    public async Task AModuleWithoutAContext_IsReported_WithNoContextToAddTo() {
+        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + Module + GetClient + "}");
+
+        var reported = diagnostics.Where(d => d.Id == "ELRPC016").ToList();
+        reported.Should().HaveCount(2);
+        reported.Should().OnlyContain(d => !d.Properties.ContainsKey(JsonContextCoverageAnalyzer.ContextProperty));
     }
 
     [Fact]
     public async Task ListedTypes_AreNotReported() {
-        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + GetClient +
+        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + Module + GetClient +
             """
                 [JsonSerializable(typeof(GetClient.Query), TypeInfoPropertyName = "GetClientQuery")]
                 [JsonSerializable(typeof(GetClient.Response), TypeInfoPropertyName = "GetClientResponse")]
@@ -70,13 +100,42 @@ public sealed class JsonContextCoverageAnalyzerTests {
         diagnostics.Should().NotContain(d => d.Id == "ELRPC016");
     }
 
+    [Fact]
+    public async Task AContextInASubNamespaceOfTheModule_Covers() {
+        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + Module + GetClient + "}\n" +
+            """
+            namespace Sample.Serialization {
+                [JsonSerializable(typeof(Sample.GetClient.Query))]
+                [JsonSerializable(typeof(Sample.GetClient.Response))]
+                internal sealed partial class ClientsJsonContext : JsonSerializerContext;
+            }
+            """);
+
+        diagnostics.Should().NotContain(d => d.Id == "ELRPC016");
+    }
+
+    [Fact]
+    public async Task AContextUnderNoModule_CoversNothing() {
+        // Nothing the generator writes registers a context outside every module, so it cannot vouch for the types.
+        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + Module + GetClient + "}\n" +
+            """
+            namespace Elsewhere {
+                [JsonSerializable(typeof(Sample.GetClient.Query))]
+                [JsonSerializable(typeof(Sample.GetClient.Response))]
+                public sealed partial class HostJsonContext : JsonSerializerContext;
+            }
+            """);
+
+        diagnostics.Where(d => d.Id == "ELRPC016").Should().HaveCount(2);
+    }
+
     [Theory]
     [InlineData("List<GetClient.Response>")]
     [InlineData("GetClient.Response[]")]
     [InlineData("Envelope")]
     [InlineData("Base")]
     public async Task AResponseAListedTypeReaches_IsNotReported(string listed) {
-        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + GetClient +
+        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + Module + GetClient +
             $$"""
                 public sealed record Envelope(GetClient.Response? Item);
 
@@ -94,17 +153,43 @@ public sealed class JsonContextCoverageAnalyzerTests {
     }
 
     [Fact]
-    public async Task AnAssemblyWithoutAContext_IsNotReported() {
-        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + GetClient + "}");
-
-        diagnostics.Should().NotContain(d => d.Id == "ELRPC016");
-    }
-
-    [Fact]
-    public async Task TypesOfAnotherAssembly_AndAHandlerOnNoTransport_AreNotReported() {
+    public async Task ACollectionOfAModuleType_IsCheckedAsAWhole() {
+        // System.Text.Json needs metadata for List<Item> itself; listing Item alone does not give it.
         var diagnostics = await AnalyzeAsync(Usings +
             """
             namespace Sample {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Item(int Id);
+                public sealed record Ping : IQuery;
+
+                [Handler("clients.items")]
+                public sealed class Items : IHandler<Ping, Result<List<Item>>> {
+                    public ValueTask<Result<List<Item>>> HandleAsync(Ping request, CancellationToken ct) => default;
+                }
+
+                [JsonSerializable(typeof(Ping))]
+                [JsonSerializable(typeof(Item))]
+                public sealed partial class ClientsJsonContext : JsonSerializerContext;
+            }
+            """);
+
+        var reported = diagnostics.Should().ContainSingle(d => d.Id == "ELRPC016").Subject;
+        reported.GetMessage().Should().Contain("response type 'List<Item>'");
+        reported.Properties[JsonContextCoverageAnalyzer.ContractTypeDisplayProperty]
+            .Should().Be("global::System.Collections.Generic.List<global::Sample.Item>");
+        reported.Properties.ContainsKey(JsonContextCoverageAnalyzer.ContractTypeProperty).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task FrameworkTypes_AHandlerOnNoTransport_AndAHandlerOutsideEveryModule_AreNotReported() {
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Sample")]
+                public static class SampleModule;
+
                 public sealed record Ping : ICommand;
                 public sealed record Local(int Id) : IQuery;
 
@@ -130,16 +215,201 @@ public sealed class JsonContextCoverageAnalyzerTests {
                 [JsonSerializable(typeof(Ping))]
                 public sealed partial class SampleJsonContext : JsonSerializerContext;
             }
+
+            namespace Host {
+                public sealed record Status(int Code) : IQuery;
+
+                // A handler under no module is the host's: its host contributes the context it needs.
+                [Handler("status")]
+                public sealed class GetStatus : IHandler<Status, Result<Status>> {
+                    public ValueTask<Result<Status>> HandleAsync(Status request, CancellationToken ct) => default;
+                }
+            }
             """);
 
         diagnostics.Should().NotContain(d => d.Id == "ELRPC016");
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(string source) {
+    [Fact]
+    public async Task AModulePart_IsCheckedAgainstItsOwnContexts() {
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            [assembly: ModulePart("Clients")]
+
+            namespace Clients.Export {
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Export(string Csv);
+                public sealed record ExportQuery(int Id) : IQuery;
+
+                [Handler("clients.export")]
+                public sealed class ExportClients : IHandler<ExportQuery, Result<Export>> {
+                    public ValueTask<Result<Export>> HandleAsync(ExportQuery request, CancellationToken ct) => default;
+                }
+
+                [JsonSerializable(typeof(ExportQuery))]
+                internal sealed partial class ExportJsonContext : JsonSerializerContext;
+            }
+            """);
+
+        var reported = diagnostics.Should().ContainSingle(d => d.Id == "ELRPC016").Subject;
+        reported.GetMessage().Should().Contain("response type 'Export'").And.Contain("module 'Clients'");
+        reported.Properties[JsonContextCoverageAnalyzer.ContextProperty].Should().Be("Clients.Export.ExportJsonContext");
+        reported.Properties[JsonContextCoverageAnalyzer.NamespaceProperty].Should().Be("Clients.Export");
+        reported.Properties.ContainsKey(JsonContextCoverageAnalyzer.ModuleTypeProperty).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ATypeOfTheModulesContractAssembly_IsChecked_AndOneOfAnotherModuleIsNot() {
+        var contract = CompileToImage(
+            """
+            [assembly: Elarion.Abstractions.Modules.ModuleContracts("Clients")]
+
+            namespace Clients.Contract {
+                [System.Text.Json.Serialization.JsonUnmappedMemberHandling(
+                    System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
+                public sealed record ClientRef(int Id) : Elarion.Abstractions.IQuery;
+            }
+            """,
+            "Clients.Contract");
+        var foreign = CompileToImage(
+            """
+            [assembly: Elarion.Abstractions.Modules.ModuleContracts("Billing")]
+
+            namespace Billing.Contract {
+                public sealed record Invoice(int Id);
+            }
+            """,
+            "Billing.Contract");
+
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Clients {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+
+                [Handler("clients.invoice")]
+                public sealed class GetInvoice : IHandler<Clients.Contract.ClientRef, Result<Billing.Contract.Invoice>> {
+                    public ValueTask<Result<Billing.Contract.Invoice>> HandleAsync(
+                        Clients.Contract.ClientRef request, CancellationToken ct) => default;
+                }
+            }
+            """,
+            contract,
+            foreign);
+
+        var reported = diagnostics.Should().ContainSingle(d => d.Id == "ELRPC016").Subject;
+        reported.GetMessage().Should().Contain("request type 'ClientRef'");
+    }
+
+    [Fact]
+    public async Task ATypeTheGeneratorDescribes_NeedsNoContext() {
+        // Elarion's generator writes the metadata of these shapes into the module's registration (ADR-0149, stage two).
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+
+                public enum Tier { Free, Paid }
+
+                [Handler("clients.get")]
+                public sealed class GetClient : IHandler<GetClient.Query, Result<GetClient.Response>> {
+                    public sealed record Query : IQuery { public required int Id { get; init; } }
+                    public sealed record Response(int Id, string? Name, Tier Tier, IReadOnlyList<Line> Lines,
+                        Dictionary<string, decimal> Totals);
+                    public sealed record Line(string Sku, int? Count);
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """);
+
+        diagnostics.Should().NotContain(d => d.Id == "ELRPC016");
+    }
+
+    [Fact]
+    public async Task ADictionaryKeyedByAnEnumWithSystemTextJsonsEnumConverter_IsDescribed_AnotherConverterIsNot() {
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+
+                [JsonConverter(typeof(JsonStringEnumConverter<Tier>))]
+                public enum Tier { Basic, Gold }
+
+                [JsonConverter(typeof(JsonNumberEnumConverter<Rank>))]
+                public enum Rank { Low, High }
+
+                [JsonConverter(typeof(JsonStringEnumConverter))]
+                public enum Region { North, South }
+
+                [JsonConverter(typeof(SizeConverter))]
+                public enum Size { Small, Large }
+
+                public sealed class SizeConverter : JsonConverter<Size> {
+                    public override Size Read(ref System.Text.Json.Utf8JsonReader reader, System.Type type,
+                        System.Text.Json.JsonSerializerOptions options) => default;
+
+                    public override void Write(System.Text.Json.Utf8JsonWriter writer, Size value,
+                        System.Text.Json.JsonSerializerOptions options) { }
+                }
+
+                [Handler("clients.tiers")]
+                public sealed class CountTiers : IHandler<CountTiers.Query, Result<CountTiers.Response>> {
+                    public sealed record Query(int Year) : IQuery;
+                    public sealed record Response(
+                        IReadOnlyDictionary<Tier, int> Tiers, Dictionary<Rank, int> Ranks, IDictionary<Region, int> Regions);
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+
+                [Handler("clients.sizes")]
+                public sealed class CountSizes : IHandler<CountSizes.Query, Result<CountSizes.Response>> {
+                    public sealed record Query(int Year) : IQuery;
+                    public sealed record Response(Dictionary<Size, int> Sizes);
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """);
+
+        // A custom converter need not write a property name, so a dictionary keyed by its enum stays a context's to list.
+        diagnostics.Where(d => d.Id == "ELRPC016").Should().ContainSingle()
+            .Which.GetMessage().Should().Contain("'CountSizes' has the response type 'CountSizes.Response'")
+            .And.Contain("'Dictionary<Size, int>' has a key that is not a primitive or an enum");
+    }
+
+    [Fact]
+    public async Task AnEventAndAnActorStateTheGeneratorCannotDescribe_AreReportedWhereTheyAreDeclared() {
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Clients")]
+                public static class ClientsModule;
+
+                public readonly record struct ClientMoved(int Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+
+                public sealed class Standing {
+                    [JsonExtensionData] public Dictionary<string, object>? Rest { get; set; }
+                }
+
+                public sealed class StandingActor(Elarion.Actors.IActorState<Standing> state);
+            }
+            """);
+
+        var reported = diagnostics.Where(d => d.Id == "ELRPC016").ToList();
+        reported.Should().HaveCount(2);
+        reported.Should().Contain(d =>
+            d.GetMessage().Contains("'ClientMoved' has the event type 'ClientMoved'")
+            && d.GetMessage().Contains("'ClientMoved' is a struct"));
+        reported.Should().Contain(d =>
+            d.GetMessage().Contains("'StandingActor' has the actor state type 'Standing'")
+            && d.GetMessage().Contains("[JsonExtensionData]"));
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(
+        string source, params MetadataReference[] references) {
         var compilation = CSharpCompilation.Create(
             "JsonContextCoverageAnalyzerTests",
             [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview))],
-            CreateMetadataReferences(),
+            CreateMetadataReferences().Concat(references),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         // The context is incomplete until System.Text.Json's generator adds its other half, which does not run here
@@ -151,6 +421,19 @@ public sealed class JsonContextCoverageAnalyzerTests {
         return await compilation
             .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new JsonContextCoverageAnalyzer()))
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static MetadataReference CompileToImage(string source, string assemblyName) {
+        var compilation = CSharpCompilation.Create(
+            assemblyName,
+            [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview))],
+            CreateMetadataReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        result.Success.Should().BeTrue(string.Join("\n", result.Diagnostics));
+        return MetadataReference.CreateFromImage(image.ToArray());
     }
 
     private static IReadOnlyList<MetadataReference> CreateMetadataReferences() {

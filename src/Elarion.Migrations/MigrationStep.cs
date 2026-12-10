@@ -7,19 +7,22 @@ public static class MigrationStepKinds {
 
     /// <summary>A C# <see cref="ICodeMigration"/> (<c>code</c>).</summary>
     public const string Code = "code";
+
+    /// <summary>Required data in C#, an <see cref="IRequiredData"/> (<c>data</c>): a repeatable step (ADR-0154).</summary>
+    public const string RequiredData = "data";
 }
 
 /// <summary>
 /// One unit of work in the migration plan (ADR-0081): a SQL script, a C# code migration, an EF Core
 /// migration — anything a <see cref="IMigrationStepSource"/> contributes. Every step carries a version, and
-/// the runner orders <em>all</em> steps of <em>all</em> sources in one sequence by it, runs them under one
-/// lock, and records them in one history, so an expand → backfill → contract release interleaves SQL, code
-/// and EF steps in the order their versions say.
+/// the runner orders <em>all</em> steps of a <see cref="MigrationStream"/>, whatever their source, in one
+/// sequence by it, runs them under one lock, and records them in the stream's history, so an expand → backfill →
+/// contract release interleaves SQL, code and EF steps in the order their versions say (ADR-0143).
 /// </summary>
 /// <remarks>
 /// A versioned step runs exactly once; a step with a <see langword="null"/> <see cref="Version"/> is
-/// repeatable and is re-applied whenever its <see cref="Checksum"/> changes (only SQL <c>R__</c> scripts use
-/// this). Subclass it to add a step source; application code normally implements <see cref="ICodeMigration"/>
+/// repeatable and is re-applied whenever its <see cref="Checksum"/> changes (SQL <c>R__</c> scripts and
+/// <see cref="IRequiredData"/>). Subclass it to add a step source; application code normally implements <see cref="ICodeMigration"/>
 /// instead.
 /// </remarks>
 public abstract class MigrationStep {
@@ -35,7 +38,7 @@ public abstract class MigrationStep {
     /// <summary>
     /// The version that orders the step: numeric segments separated by <c>.</c> or <c>_</c>
     /// (<c>20260713093000</c>, <c>1.2</c>); <see langword="null"/> for a repeatable step. Versions are unique
-    /// across <em>all</em> steps of the plan, whatever their kind.
+    /// across <em>all</em> steps of a stream, whatever their kind.
     /// </summary>
     public abstract string? Version { get; }
 
@@ -47,6 +50,14 @@ public abstract class MigrationStep {
     /// version report. Defaults to <see cref="Name"/>.
     /// </summary>
     public virtual string Origin => Name;
+
+    /// <summary>
+    /// The type the step comes from, which decides its <see cref="MigrationStream"/> (ADR-0143): a code step's own
+    /// type, an EF Core step's <c>DbContext</c>. The step belongs to the stream whose
+    /// <see cref="MigrationStream.Scopes"/> contain the type, or to the application's stream when none does or when
+    /// this is <see langword="null"/> (the default).
+    /// </summary>
+    public virtual Type? OwnerType => null;
 
     /// <summary>
     /// A content checksum guarding against edits to an applied step (a SQL script's SHA-256), or

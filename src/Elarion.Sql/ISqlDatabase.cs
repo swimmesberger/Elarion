@@ -27,7 +27,10 @@ public interface ISqlDatabase {
 /// (a container-registered <see cref="DbDataSource"/>, or the one a provider registration such as
 /// <c>AddElarionPostgreSql</c> created). The single-database happy path.
 /// </summary>
-internal sealed class DataSourceSqlDatabase(DbDataSource dataSource) : ISqlDatabase {
+internal sealed class DataSourceSqlDatabase(DbDataSource dataSource, ISqlSessionRoles? roles = null)
+    : ISqlDatabase, ISqlDatabaseRoles {
+    public ISqlSessionRoles? Roles => roles;
+
     public DbDataSource GetDataSource() {
         return dataSource;
     }

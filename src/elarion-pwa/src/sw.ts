@@ -25,7 +25,7 @@
 
 /** The paths Elarion's own endpoints map to by default. Spread it into `serverPrefixes` and add the app's own. */
 export const ELARION_SERVER_PREFIXES: readonly string[] = [
-  '/rpc', // MapElarionJsonRpc
+  '/rpc', // MapElarionOperations, its default prefix (each operation at /rpc/{name}); add the host's own prefix
   '/mcp', // MapElarionMcp
   '/events', // MapElarionClientEvents (SSE)
   '/session', // MapElarionSession
@@ -146,8 +146,8 @@ export interface ShellRouter {
 }
 
 /**
- * Whether `pathname` is one of `prefixes` or below one, by path segment: `/rpc` matches `/rpc` and `/rpc/batch` but
- * not `/rpcx`. A trailing slash on a prefix is ignored.
+ * Whether `pathname` is one of `prefixes` or below one, by path segment: `/rpc` matches `/rpc` and
+ * `/rpc/invoices.create` but not `/rpcx`. A trailing slash on a prefix is ignored.
  */
 export function isServerPath(pathname: string, prefixes: readonly string[]): boolean {
   return prefixes.some((raw) => {

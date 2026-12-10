@@ -1,11 +1,11 @@
 ---
 title: Quickstart
-description: Build a module, a handler, and a working JSON-RPC endpoint with Elarion in a few minutes.
+description: Build a module, a handler, and a working operation at its own URL with Elarion in a few minutes.
 ---
 
 This walkthrough builds a minimal but complete Elarion application: one module, one handler exposed
-over JSON-RPC, and a host that wires it together. By the end you can call the handler with a JSON-RPC
-request over HTTP.
+as an operation, and a host that wires it together. By the end you can call the handler at its own URL,
+`POST /rpc/clients.get`.
 
 It assumes you have followed [Installation](/docs/getting-started/installation) and have two
 projects: an application library (`MyApp.Application`) and an ASP.NET Core host (`MyApp.Api`).
@@ -22,16 +22,11 @@ dotnet add MyApp.Api package Microsoft.EntityFrameworkCore.InMemory --version 10
 
 <Step>
 
-### Turn on the generators
+### Generation is on
 
-In the application project, opt in once. This enables the framework-owned application generators
-across the assembly; the narrower trigger list is in [Source generation](/docs/concepts/source-generation).
-
-```csharp title="MyApp.Application/ElarionAssembly.cs"
-using Elarion.Abstractions;
-
-[assembly: UseElarion]
-```
+There is nothing to opt in: referencing the `Elarion` package turns the framework-owned generators on in every
+assembly, and the host, an executable, also gets the bootstrapper. See
+[Source generation](/docs/concepts/source-generation).
 
 </Step>
 
@@ -43,28 +38,21 @@ A module is a static partial class marked with `[AppModule]`, placed at the root
 will contain your handlers and services. Modules are enabled by default.
 
 ```csharp title="MyApp.Application/Modules/Clients/ClientsModule.cs"
-using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Modules;
 
 namespace MyApp.Application.Modules.Clients;
 
 [AppModule("Clients")]
-public static partial class ClientsModule {
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() =>
-        ClientsJsonContext.Default;
-}
+public static partial class ClientsModule;
 ```
 
-That is the whole module declaration. You don't register its handlers or services by hand —
-under `[GenerateModuleBootstrapper]` (added below) the generators emit a `ConfigureDefaultServices` that
-the host bootstrapper calls for you, gated by `Modules:Clients:Enabled`. The optional `ConfigureServices`
+That is the whole module declaration. You don't register its handlers, services or JSON metadata by hand —
+the generators emit a `ConfigureDefaultServices` that the host's `builder.AddElarion(…)` calls for you, gated by `Modules:Clients:Enabled`. The optional `ConfigureServices`
 hook is reserved for additional, non-generated wiring (options binding, third-party libraries):
 
 ```csharp
 [AppModule("Clients")]
 public static partial class ClientsModule {
-    public static IJsonTypeInfoResolver GetJsonTypeInfoResolver() => ClientsJsonContext.Default;
-
     // Optional hook — only for wiring the generators can't emit (options, third-party services):
     public static void ConfigureServices(IServiceCollection services, IConfiguration configuration) {
         services.Configure<ClientsOptions>(configuration.GetSection("Clients"));
@@ -122,7 +110,7 @@ public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options)
     : DbContext(options) {
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
-        ConfigureEntities(modelBuilder);   // generated
+        ConfigureElarion(modelBuilder);   // generated
     }
 }
 ```
@@ -139,17 +127,19 @@ logic, not an infrastructure detail); the quickstart keeps everything in one pro
 
 ### Write a handler
 
-Handlers are the unit of work. This one is exposed over JSON-RPC with `[Handler]`, injects
+Handlers are the unit of work. This one is exposed as an operation with `[Handler]`, injects
 `AppDbContext`, and returns a `Result<T>`.
 
 ```csharp title="MyApp.Application/Modules/Clients/Handlers/GetClient.cs"
 using Elarion.Abstractions;
+using Elarion.Abstractions.Authorization;
 using Microsoft.EntityFrameworkCore;
 using MyApp.Application;
 
 namespace MyApp.Application.Modules.Clients.Handlers;
 
 [Handler("clients.get")]
+[AllowAnonymous]   // the quickstart has no sign-in; a handler otherwise requires the permission "clients.get"
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id);
@@ -177,51 +167,15 @@ they could equally be top-level; nesting carries no semantic weight. The handler
 
 <Step>
 
-### Add a JSON context
-
-Each module contributes source-generated JSON metadata for its request/response types. This keeps
-serialization AOT-friendly and scoped to the module.
-
-```csharp title="MyApp.Application/Modules/Clients/ClientsJsonContext.cs"
-using System.Text.Json.Serialization;
-using MyApp.Application.Modules.Clients.Handlers;
-
-namespace MyApp.Application.Modules.Clients;
-
-[JsonSerializable(typeof(GetClient.Query))]
-[JsonSerializable(typeof(GetClient.Response))]
-public sealed partial class ClientsJsonContext : JsonSerializerContext;
-```
-
-</Step>
-
-<Step>
-
-### Add the host bootstrapper
-
-In the host, one small partial class tells the generator to emit the cross-module wiring — including the
-gated handler registration, so disabling a module also removes its `[Handler]` operations.
-
-```csharp title="MyApp.Api/ElarionAssembly.cs"
-using Elarion.AspNetCore;
-
-[assembly: GenerateModuleBootstrapper]
-```
-
-</Step>
-
-<Step>
-
 ### Wire the host
 
-The host composes modules, configures serialization, and publishes the JSON-RPC endpoint. The host
-owns infrastructure (here, the database provider); modules own application logic. The concrete
-`AppDbContext` is registered once and injected into handlers directly.
+The host composes modules, configures serialization, and serves the operations, with one call on the
+builder and two on the application. The host owns infrastructure (here, the choice of no database); modules own
+application logic. The concrete `AppDbContext` is registered once and injected into handlers directly. The generator
+emitted the bootstrapper into the host because it is an executable that references Elarion.
 
 ```csharp title="MyApp.Api/Program.cs"
-using Elarion.AspNetCore;
 using Microsoft.EntityFrameworkCore;
-using MyApp.Api;                 // the generated ElarionBootstrapper lives in the host's root namespace
 using MyApp.Application;
 using MyApp.Application.Data;
 
@@ -229,12 +183,10 @@ var builder = WebApplication.CreateSlimBuilder(args);
 
 builder.Services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase("quickstart"));
 
-// Registers modules and contributes every enabled module's source-generated JSON context to the
-// canonical serializer every subsystem reads — no hand-built JsonSerializerOptions needed.
-builder.Services.AddElarion(builder.Configuration);
-
-// Gated dispatcher: only enabled modules' [Handler] operations are registered.
-builder.Services.AddElarionJsonRpc(ElarionBootstrapper.RegisterHandlers);
+// Composes every module (gated by Modules:{Name}:Enabled), contributes every enabled module's source-generated
+// JSON metadata to the canonical serializer, and builds the one handler dispatcher the operations run on. UseInMemory()
+// names no database: the unit of work commits nothing, which is what a demo without one needs.
+builder.AddElarion(elarion => elarion.UseInMemory());
 
 var app = builder.Build();
 
@@ -248,8 +200,8 @@ using (var scope = app.Services.CreateScope()) {
     db.SaveChanges();
 }
 
-app.MapElarionEndpoints(app.Configuration);
-app.MapElarionJsonRpc();
+app.UseElarion();   // the current user, for every request
+app.MapElarion();   // POST /rpc/{operation}, GET /session and any [HttpEndpoint] routes
 
 app.Run();
 ```
@@ -272,21 +224,18 @@ app.Run();
 dotnet run --project MyApp.Api
 ```
 
-Then send a JSON-RPC request:
+Then call the operation at its own URL, with the request DTO as the JSON body:
 
 ```bash
-curl -s http://localhost:5000/rpc \
+curl -s http://localhost:5000/rpc/clients.get \
   -H 'content-type: application/json' \
-  -d '{
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "clients.get",
-        "params": { "id": "00000000-0000-0000-0000-000000000001" }
-      }'
+  -d '{ "id": "00000000-0000-0000-0000-000000000001" }'
 ```
 
-A registered client returns a result envelope; a missing one returns the JSON-RPC error your host
-mapped from `AppError.NotFound`.
+A registered client returns `200` with `{ "id": "…", "name": "Acme Inc." }`; a missing one returns `404` with a
+problem details body whose `code` is `not_found`, mapped from `AppError.NotFound`. See
+[Operation wire](/docs/capabilities/transports/operations) for every answer, and for serving `https://localhost` with
+HTTP/2 in development.
 
 </Step>
 
@@ -295,7 +244,7 @@ mapped from `AppError.NotFound`.
 ## What you just built
 
 - A **module** that publishes its own handlers and services with no host-side registration list.
-- A **handler** that is simultaneously a use case, a DI registration, and a JSON-RPC method.
+- A **handler** that is simultaneously a use case, a DI registration, and an operation at its own URL.
 - A host that **composes** modules and **maps** the transport — and owns nothing about `clients`
   except the database provider.
 

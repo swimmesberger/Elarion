@@ -1,3 +1,4 @@
+using Elarion.Identity;
 using System.Security.Claims;
 using AwesomeAssertions;
 using Elarion.Abstractions;
@@ -12,7 +13,7 @@ using Xunit;
 namespace Elarion.Tests.AspNetCore;
 
 /// <summary>
-/// Verifies that <c>AddElarionCurrentUser</c> registers an <see cref="IDispatchScopeInitializer"/> that seeds
+/// Verifies that <c>AddElarionClaimsCurrentUser</c> registers an <see cref="IDispatchScopeInitializer"/> that seeds
 /// the per-call child scope from the captured principal, so <c>ICurrentUser</c> (and the authorization that
 /// depends on it) resolves inside the fresh scope the JSON-RPC / MCP dispatchers create — the scope the
 /// request-scope middleware snapshot never reaches.
@@ -21,7 +22,7 @@ public sealed class CurrentUserScopeSeedingTests {
     private static ServiceProvider BuildProvider(bool withAuthorization = false) {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddElarionCurrentUser();
+        services.AddElarionClaimsCurrentUser();
         if (withAuthorization) services.AddElarionAuthorization();
 
         return services.BuildServiceProvider();

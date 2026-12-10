@@ -7,13 +7,13 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Elarion.Generators;
 
 /// <summary>
-/// The declarations the JSON-RPC schema exports as values (ADR-0100):
+/// The declarations the schema exports as values (ADR-0100):
 /// <list type="bullet">
 /// <item><c>[ClientConstants]</c> classes: their public constants are registered, per module, into the module's default
 /// services as a <c>ModuleClientConstants</c>, which the schema export writes as its <c>constants</c> block — so a
 /// constant exists exactly when its module is enabled, and nothing is scanned at run time. An unexportable member is
 /// a build error.</item>
-/// <item><c>[RequestPreset]</c> fields: checked here (a static readonly field of a JSON-RPC handler, of its request
+/// <item><c>[RequestPreset]</c> fields: checked here (a static readonly field of a handler on the operation wire, of its request
 /// type, with a unique name); the build-time schema export reads their values from the handler type.</item>
 /// </list>
 /// </summary>
@@ -29,7 +29,7 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
         "Invalid request preset",
         "[RequestPreset] field '{0}' is not exported because {1}; a preset is a static readonly field of a [Handler] "
         + "class holding that handler's request type",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 
@@ -37,16 +37,16 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
         "ELRPC007",
         "Duplicate request preset name",
         "Handler '{0}' declares the request preset '{1}' more than once; a preset name is unique per handler",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 
     internal static readonly DiagnosticDescriptor PresetWithoutMethod = new(
         "ELRPC008",
-        "Request preset of a handler that is not on JSON-RPC",
-        "[RequestPreset] field '{0}' belongs to handler '{1}', which is not a JSON-RPC method, so the preset has no method "
-        + "to belong to; expose the handler on JSON-RPC or remove the preset",
-        "Elarion.JsonRpc",
+        "Request preset of a handler that is not on the operation wire",
+        "[RequestPreset] field '{0}' belongs to handler '{1}', which is not on the operation wire, so the preset has no operation "
+        + "to belong to; put the handler on the operation wire or remove the preset",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 
@@ -54,7 +54,7 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
         "ELRPC009",
         "Invalid client constants class",
         "[ClientConstants] class '{0}' exports nothing because {1}",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 
@@ -64,7 +64,7 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
         "Member '{0}' of [ClientConstants] class '{1}' cannot be exported because {2}; export public const or static "
         + "readonly members (or static get-only properties) of a number, string, boolean or enum type, or an array, "
         + "read-only list or immutable array of one, or make the member non-public",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 
@@ -72,7 +72,7 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
         "ELRPC011",
         "Duplicate client constant name",
         "Module '{0}' exports the client constant '{1}' from both '{2}' and '{3}'; a constant name is unique per module",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 
@@ -167,16 +167,16 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
         else if (!SymbolEqualityComparer.Default.Equals(field.Type, request))
             problem = Invalid($"its type '{field.Type.ToDisplayString(fmt)}' is not the handler's request type "
                               + $"'{request.ToDisplayString(fmt)}'");
-        else if (!IsOnJsonRpc(handler))
+        else if (!IsOnRpc(handler))
             problem = DiagnosticInfo.Create(PresetWithoutMethod, location, fieldDisplay, handler.ToDisplayString(fmt));
 
         return new PresetField(handler.ToDisplayString(fmt), fieldDisplay, name, location, problem);
     }
 
-    private static bool IsOnJsonRpc(INamedTypeSymbol handler) {
+    private static bool IsOnRpc(INamedTypeSymbol handler) {
         foreach (var attribute in handler.GetAttributes())
             if (attribute.AttributeClass?.ToDisplayString() == RpcMethodEmission.HandlerAttributeMetadataName)
-                return RpcMethodEmission.ReadTransports(attribute).OnJsonRpc;
+                return RpcMethodEmission.ReadTransports(attribute).OnRpc;
 
         return false;
     }

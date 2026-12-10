@@ -10,7 +10,7 @@ namespace Elarion.Generators;
 /// <summary>
 /// Generates the fixed-name <c>ElarionBootstrapper</c> class that auto-discovers all classes annotated
 /// with <c>[AppModule]</c> and emits feature-flag-gated calls to their convention-based
-/// static methods (<c>ConfigureServices</c>, <c>MapEndpoints</c>, <c>GetJsonTypeInfoResolver</c>), plus
+/// static methods (<c>ConfigureServices</c>, <c>MapEndpoints</c>), plus
 /// <c>[ModuleEndpoints]</c> contributor classes declaring endpoint hooks for a module from outside its assembly
 /// (current compilation and referenced manifests), called inside the named module's feature gate.
 /// <para>
@@ -19,9 +19,9 @@ namespace Elarion.Generators;
 /// <c>Add{Module}Handlers</c>, and <c>Get{Module}McpMetadata</c> — plus gated aggregate entry points
 /// (<c>MapElarionEndpoints</c>, <c>RegisterHandlers</c>, <c>GetMcpMetadata</c>). <c>RegisterHandlers</c> builds
 /// the single transport-neutral <c>HandlerDispatcher</c> (the named bus); each operation carries its
-/// <c>HandlerTransports</c> flags, so the JSON-RPC and MCP adapters each expose only the subset they serve. A
-/// handler chooses its surfaces via <c>[Handler(..., Transports = HandlerTransports.JsonRpc | HandlerTransports.Mcp)]</c>
-/// (both by default), so an operation can be JSON-RPC-only, MCP-only, or both. This makes a disabled module
+/// <c>HandlerTransports</c> flags, so the operation wire and MCP each expose only the subset they serve. A
+/// handler chooses its surfaces via <c>[Handler(..., Transports = HandlerTransports.Rpc | HandlerTransports.Mcp)]</c>
+/// (both by default), so an operation can be on the operation wire only, on MCP only, or on both. This makes a disabled module
 /// disappear across every transport surface, and
 /// the per-module methods are emitted as extension methods, so they double as the customization hook (e.g.
 /// <c>app.MapGroup("/billing").RequireAuthorization(policy).MapBillingHttp()</c>).
@@ -29,7 +29,8 @@ namespace Elarion.Generators;
 /// <see cref="HttpEndpointEmission"/>, <see cref="RpcMethodEmission"/>, and <see cref="McpMetadataEmission"/>.
 /// </para>
 /// <para>
-/// Trigger: <c>[assembly: GenerateModuleBootstrapper]</c> in the host project. The generator emits the
+/// It runs in the application assembly (ADR-0152): an executable that is no test project, unless the
+/// <c>ElarionBootstrapper</c> build property says otherwise. The generator emits the
 /// fixed-name <c>ElarionBootstrapper</c> static into the host's root namespace (ADR-0018), consumes per-assembly
 /// Elarion manifests from references, directly reads modules, transport handlers, and resource filters declared
 /// in the current compilation (so a single-project host — Program and modules in one csproj — wires its
@@ -39,9 +40,6 @@ namespace Elarion.Generators;
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
-    private const string TriggerAttributeMetadataName =
-        "Elarion.AspNetCore.GenerateModuleBootstrapperAttribute";
-
     private const string AppModuleAttributeMetadataName = ElarionGeneratorConventions.AppModuleAttribute;
 
     private const string ModuleEndpointsAttributeMetadataName = ElarionGeneratorConventions.ModuleEndpointsAttribute;
@@ -76,21 +74,48 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Warning,
         true);
 
-    private static readonly DiagnosticDescriptor DependsOnCycle = new(
+    internal static readonly DiagnosticDescriptor ModuleOperationCollision = new(
+        "ELMOD019",
+        "Two modules declare the same operation name",
+        "Modules '{1}' and '{2}' both declare the operation '{0}'; an operation name is its URL and must belong to "
+        + "one module. Rename the operation in one of them, for example by starting it with a resource of that module.",
+        "Elarion.Modules",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor DependencyCycle = new(
         "ELMOD009",
-        "Modules depend on each other through DependsOn",
-        "The modules {0} depend on each other through DependsOn, so no dependency orders them; they initialize "
-        + "together, Core modules first and then by name: {1}. A mutual dependency is allowed when each module needs "
-        + "the other; neither may rely on the other having initialized first.",
+        "Modules depend on each other",
+        "The modules {0} depend on each other, through the types they inject or the read surfaces they read, so no "
+        + "dependency orders them; they initialize together, by name: {1}. A mutual dependency is allowed when each "
+        + "module needs the other; neither may rely on the other having initialized first.",
         "Elarion.Modules",
         DiagnosticSeverity.Info,
         true);
 
-    private static readonly DiagnosticDescriptor UnknownDependsOnModule = new(
-        "ELMOD010",
-        "DependsOn names an unknown module",
-        "Module '{0}' names '{1}' in DependsOn, but no [AppModule] of the application is named '{1}'; the name "
-        + "orders nothing",
+    private static readonly DiagnosticDescriptor MissingDependency = new(
+        "ELMOD012",
+        "A module depends on a module the application does not compose",
+        "Module '{0}' injects a type of module '{1}', which the application does not compose; reference the "
+        + "assembly that declares [AppModule(\"{1}\")], or stop injecting its types",
+        "Elarion.Modules",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor PartOfMissingModule = new(
+        "ELMOD013",
+        "A module part names a module the application does not compose",
+        "Assembly part '{0}' belongs to module '{1}', which the application does not compose; reference the "
+        + "assembly that declares [AppModule(\"{1}\")], or remove the part",
+        "Elarion.Modules",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor UnknownSwitchableModule = new(
+        "ELMOD014",
+        "[SwitchableModules] names a module the application does not compose",
+        "[assembly: SwitchableModules] names '{0}', but no composed [AppModule] is named '{0}'; the name switches "
+        + "nothing",
         "Elarion.Modules",
         DiagnosticSeverity.Warning,
         true);
@@ -117,14 +142,17 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         string ModuleName,
         string Namespace,
         string TypeFqn,
-        string? DependsOn,
-        bool IsCore,
+        EquatableArray<string> DependsOn,
         bool HasConfigureServices,
         bool HasMapEndpoints,
-        bool HasGetJsonTypeInfoResolver,
         bool HasConfigureEndpointGroup,
-        bool EmitDefaultServices
-    );
+        bool EmitDefaultServices,
+        string? Schema
+    ) {
+        /// <summary>Whether the host names the module in <c>[assembly: SwitchableModules]</c>, so configuration can
+        /// switch it off; set once the composition is known.</summary>
+        public bool Switchable { get; init; }
+    }
 
     /// <summary>Grouped transport handlers, keyed by owning module name, plus the unmatched buckets.</summary>
     private sealed record TransportMaps(
@@ -139,7 +167,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         public bool HasResourceFilters => ResourceFiltersByModule.Count > 0 || UnmatchedResourceFilters.Count > 0;
 
-        public bool HasJsonRpc => HasRpcSurface(static m => m.OnJsonRpc);
+        public bool HasRpc => HasRpcSurface(static m => m.OnRpc);
 
         public bool HasMcp => HasRpcSurface(static m => m.OnMcp);
 
@@ -165,7 +193,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// <summary>The fully-built bootstrapper output: the final source text plus its diagnostics, both
     /// value-equatable, so the source-output stage (and the re-parse of the emitted file) is skipped whenever
     /// no input actually changed.</summary>
-    private sealed record BootstrapperOutput(string? Source, EquatableArray<DiagnosticInfo> Diagnostics);
+    private sealed record BootstrapperOutput(
+        string? Source,
+        string? Entry,
+        EquatableArray<DiagnosticInfo> Diagnostics);
 
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context) {
@@ -251,16 +282,28 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // The error declarations a handler inherits from its pipeline decorators, module and assembly (ADR-0080),
         // and the authentication its authorization defaults require, merged against the current compilation exactly
         // as the manifest generator does; that generator reports their diagnostics.
+        var scannedModules = ModuleProviders.CollectModules(context);
+        var decorators = HandlerDecoratorDiscovery.Collect(context);
         var scopedRpcMethods = currentRpcMethods
-            .Combine(ModuleProviders.CollectModules(context))
+            .Combine(scannedModules)
+            .Combine(decorators)
             .Combine(context.CompilationProvider)
             .Combine(rootNamespace)
             .Select(static (source, ct) => {
-                var (((methods, modules), compilation), rootNs) = source;
+                var ((((methods, modules), declarations), compilation), rootNs) = source;
+                // The bootstrapper only runs in the host, so its own host-wide decorators wrap its handlers.
                 return ClientRequirementScopes.Apply(
-                    ErrorContractScopes.Apply(methods, modules, compilation, null, ct), modules, compilation, rootNs, ct);
+                    ErrorContractScopes.Apply(methods, modules, declarations, true, compilation, null, ct), modules,
+                    compilation, rootNs, ct);
             })
             .WithTrackingName("BootstrapperRpcErrorScopes");
+
+        // The host-wide decorators (ADR-0146), for the pipeline contributor that wraps the handlers of referenced
+        // assemblies, and for the errors those handlers' operations inherit from them.
+        var hostPipeline = decorators
+            .Combine(context.CompilationProvider)
+            .Select(static (source, ct) => HostPipelineEmission.Build(source.Left, source.Right, ct))
+            .WithTrackingName("BootstrapperHostPipeline");
 
         var currentResourceFilters = context.SyntaxProvider
             .ForAttributeWithMetadataName(
@@ -278,12 +321,47 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // Deliberately compilation-fresh, cheap per-keystroke probes (symbol-table lookups only): the assembly
         // trigger, and which referenced modules' generated ConfigureDefaultServices siblings exist. Both project
         // to small equatable values, so downstream stays cached when they don't change.
-        var trigger = context.CompilationProvider
-            .Select(static (compilation, _) => HasBootstrapperTrigger(compilation));
+        var trigger = ModuleProviders.IsHost(context);
         var referencedSiblings = manifestProvider
             .Combine(context.CompilationProvider)
             .Select(static (source, _) => ProbeReferencedSiblings(source.Left, source.Right))
             .WithTrackingName("BootstrapperSiblings");
+        // Whether the host can register migration streams (ADR-0143): Elarion.Migrations is referenced.
+        var hasMigrationStreams = context.CompilationProvider
+            .Select(static (compilation, _) =>
+                compilation.GetTypeByMetadataName(MigrationStreamMetadataName) is not null);
+
+        // The module model of the current compilation (ADR-0140): its modules' derived dependencies, the part it is
+        // (when it is one), and the modules the host names as switchable.
+        var moduleModel = ModuleDependencyDiscovery.Collect(context, scannedModules)
+            .Combine(ModuleProviders.ModulePart(context))
+            .Combine(context.CompilationProvider.Select(static (compilation, _) => ReadSwitchableModules(compilation)))
+            .Select(static (source, _) => new CurrentModuleModel(source.Left.Left, source.Left.Right, source.Right))
+            .WithTrackingName("BootstrapperModuleModel");
+
+        // The composition entry's inputs (ADR-0152, ADR-0153): what the references contribute (assembly services,
+        // package defaults, ports), the current compilation's own ports, and which framework types the host can call.
+        var hostReferences = HostReferences.Collect(context);
+        var currentPorts = PortDiscovery.Collect(context);
+        var contractPorts = PortDiscovery.ReferencedContracts(context);
+        var hostFeatures = context.CompilationProvider
+            .Select(static (compilation, _) => new HostFeatures(
+                compilation.GetTypeByMetadataName(CompositionMetadataName) is not null,
+                compilation.GetTypeByMetadataName(EndpointMapMetadataName) is not null,
+                compilation.GetTypeByMetadataName(McpMetadataSourceMetadataName) is not null))
+            .WithTrackingName("BootstrapperHostFeatures");
+        var composition = hostReferences
+            .Combine(currentPorts)
+            .Combine(contractPorts)
+            .Combine(hostFeatures)
+            .Combine(ComposedAssemblies.Collect(context))
+            .Combine(ModuleReadDiscovery.CollectForHost(context))
+            .Select(static (source, _) => new CompositionInputs(
+                source.Left.Left.Left.Left.Left,
+                source.Left.Left.Left.Left.Right.Ports.Concat(source.Left.Left.Left.Right).ToEquatableArray(),
+                source.Left.Left.Right,
+                source.Left.Right,
+                source.Right));
 
         var model = manifestProvider
             .Combine(currentModules)
@@ -294,12 +372,16 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .Combine(referencedSiblings)
             .Combine(trigger)
             .Combine(rootNamespace)
+            .Combine(moduleModel)
+            .Combine(hasMigrationStreams)
+            .Combine(hostPipeline)
+            .Combine(composition)
             .Select(static (source, ct) => {
-                var ((((((((manifests, modules), moduleEndpoints), httpEndpoints), rpcMethods), resourceFilters),
-                    siblings), hasTrigger), rootNs) = source;
+                var ((((((((((((manifests, modules), moduleEndpoints), httpEndpoints), rpcMethods), resourceFilters),
+                    siblings), hasTrigger), rootNs), current), migrationStreams), host), inputs) = source;
                 return BuildBootstrapperOutput(
                     manifests, modules, moduleEndpoints, httpEndpoints, rpcMethods, resourceFilters,
-                    siblings, hasTrigger, rootNs, ct);
+                    siblings, hasTrigger, rootNs, current, migrationStreams, host, inputs, ct);
             })
             .WithTrackingName("Bootstrapper");
 
@@ -309,8 +391,37 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
             if (output.Source is not null)
                 spc.AddSource("ElarionBootstrapper.g.cs", SourceText.From(output.Source, Encoding.UTF8));
+            if (output.Entry is not null)
+                spc.AddSource("ElarionEntry.g.cs", SourceText.From(output.Entry, Encoding.UTF8));
         });
     }
+
+    private const string CompositionMetadataName = "Elarion.Hosting.ElarionComposition";
+    private const string CompositionFqn = "global::Elarion.Hosting.ElarionComposition";
+    private const string EndpointMapMetadataName = "Elarion.AspNetCore.ElarionEndpointMap";
+    private const string McpMetadataSourceMetadataName = "Elarion.JsonRpc.Mcp.IRpcMcpMetadataSource";
+    private const string ElarionBuilderFqn = "global::Elarion.Abstractions.Hosting.IElarionBuilder";
+
+    /// <summary>
+    /// The framework types the host can call: the composition entry (core), the endpoint map (ASP.NET) and the MCP tool
+    /// table (JSON-RPC).
+    /// </summary>
+    /// <param name="HasComposition">The host references Elarion core, whose composition entry it calls.</param>
+    /// <param name="HasEndpointMap">The host references Elarion.AspNetCore, whose endpoint map it registers.</param>
+    /// <param name="HasMcpMetadata">
+    /// The host references Elarion.JsonRpc, whose types describe the MCP tool table. A host without it (a worker, a test
+    /// host) serves no MCP and gets no table.
+    /// </param>
+    private sealed record HostFeatures(bool HasComposition, bool HasEndpointMap, bool HasMcpMetadata);
+
+    /// <summary>The composition entry's inputs: the references' contributions, the ports of the compilation and of the
+    /// referenced contract assemblies, the host's features, and what the modules read of each other (ADR-0171).</summary>
+    private sealed record CompositionInputs(
+        HostReferences References,
+        EquatableArray<PortDiscovery.Port> OwnPorts,
+        HostFeatures Features,
+        ComposedAssemblies Assemblies,
+        ModuleReadDiscovery.HostReads Reads);
 
     private static BootstrapperOutput BuildBootstrapperOutput(
         ImmutableArray<ManifestReadResult> manifests,
@@ -322,9 +433,14 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         EquatableArray<string> referencedSiblings,
         bool hasTrigger,
         string rootNs,
+        CurrentModuleModel current,
+        bool hasMigrationStreams,
+        HostPipelineEmission.Model hostPipeline,
+        CompositionInputs inputs,
         CancellationToken ct) {
-        if (!hasTrigger)
-            return new BootstrapperOutput(null, EquatableArray<DiagnosticInfo>.Empty);
+        // The composition entry lives in Elarion core: an executable that references only the contracts gets none.
+        if (!hasTrigger || !inputs.Features.HasComposition)
+            return new BootstrapperOutput(null, null, EquatableArray<DiagnosticInfo>.Empty);
 
         var diagnostics = new List<DiagnosticInfo>();
         foreach (var result in manifests)
@@ -333,18 +449,186 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         var manifest = ElarionManifest.Data.Combine(manifests.Select(static r => r.Data));
         var siblingSet = new HashSet<string>(referencedSiblings.AsImmutableArray, StringComparer.Ordinal);
-        var entries = CollectModuleEntries(currentModules, manifest.Modules, siblingSet, diagnostics);
-        var sorted = TopologicalSort(entries, diagnostics);
+        var currentEntries = currentModules
+            .Select(entry => entry with {
+                DependsOn = ModuleDependencyDiscovery.Of(current.Dependencies, entry.ModuleName)
+            })
+            .ToEquatableArray();
+        var entries = CollectModuleEntries(currentEntries, manifest.Modules, siblingSet, diagnostics);
+        var parts = CollectModuleParts(manifest.ModuleParts, current, entries, diagnostics);
+        var switchable = CollectSwitchable(current.Switchable, entries, diagnostics);
+        var dependencies = CollectDependencies(entries, parts, diagnostics);
+        // The read dependencies (ADR-0171), derived from the SQL the modules name: they order the modules and their
+        // migration streams, but never the switches, since a switched-off source keeps its tables.
+        var reads = ModuleReadDiscovery.Compose(
+            inputs.Reads,
+            entries.Select(static e => new ModuleReadDiscovery.KnownModule(e.ModuleName, e.Schema)).ToList(),
+            diagnostics);
+        var order = MergeReadDependencies(dependencies, reads);
+        var sorted = TopologicalSort(entries, order, diagnostics);
         ct.ThrowIfCancellationRequested();
 
+        // A type of the current compilation belongs to the part it is, or to its own module whose namespace contains
+        // it; namespaces never match across assemblies (ADR-0140).
+        var currentScopes = currentModules
+            .Select(static entry => new ModuleScanner.Module(entry.ModuleName, entry.Namespace, string.Empty, string.Empty))
+            .ToList();
+        var currentPart = current.Part?.Name;
+
         var transport = CollectTransportMaps(
-            manifest, currentHttpEndpoints, currentRpcMethods, currentResourceFilters, entries, diagnostics);
+            manifests, currentHttpEndpoints, currentRpcMethods, currentResourceFilters,
+            ns => currentPart ?? ModuleScanner.FindBest(ns, currentScopes)?.Name, entries, hostPipeline, diagnostics);
         var contributors = CollectModuleEndpointContributors(
             currentModuleEndpoints, manifest.ModuleEndpointHooks, entries, diagnostics);
 
+        var composed = sorted
+            .Select(entry => entry with { Switchable = switchable.Contains(entry.ModuleName) })
+            .ToList();
+        var composition = new Composition(composed, switchable, dependencies, order, reads, parts, hasMigrationStreams);
         var target = new ClassTarget(rootNs.Length == 0 ? null : rootNs, BootstrapperTypeName);
-        var code = BuildSource(target, sorted, transport, contributors);
-        return new BootstrapperOutput(code, diagnostics.ToEquatableArray());
+        var code = BuildSource(target, composition, transport, contributors, hostPipeline, inputs);
+        return new BootstrapperOutput(code, BuildEntry(target), diagnostics.ToEquatableArray());
+    }
+
+    /// <summary>The module model of the bootstrapper's own compilation (ADR-0140).</summary>
+    private sealed record CurrentModuleModel(
+        EquatableArray<ModuleDependencyDiscovery.ModuleDependencies> Dependencies,
+        ModuleScanner.Module? Part,
+        EquatableArray<string> Switchable);
+
+    /// <summary>
+    /// The composed modules in initialization order, which of them the host lets configuration switch off, the
+    /// modules each depends on through the types it injects, the modules each comes after (those and the sources it
+    /// reads, ADR-0171), what each reads and publishes, the parts each is extended by, and whether the host can register
+    /// migration streams.
+    /// </summary>
+    private sealed record Composition(
+        List<ModuleEntry> Modules,
+        HashSet<string> Switchable,
+        Dictionary<string, List<string>> Dependencies,
+        Dictionary<string, List<string>> Order,
+        ModuleReadDiscovery.ReadComposition Reads,
+        Dictionary<string, List<ElarionManifest.ModulePart>> Parts,
+        bool HasMigrationStreams);
+
+    // The modules each module comes after: those it injects, the sources it reads, and the optional sources it reads
+    // that the application composes.
+    private static Dictionary<string, List<string>> MergeReadDependencies(
+        Dictionary<string, List<string>> dependencies,
+        ModuleReadDiscovery.ReadComposition reads) {
+        var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var pair in dependencies) {
+            var names = new SortedSet<string>(pair.Value, StringComparer.Ordinal);
+            if (reads.Reads.TryGetValue(pair.Key, out var required))
+                names.UnionWith(required);
+            if (reads.OptionalReads.TryGetValue(pair.Key, out var optional))
+                names.UnionWith(optional.Where(dependencies.ContainsKey));
+            names.Remove(pair.Key);
+            result[pair.Key] = names.ToList();
+        }
+
+        return result;
+    }
+
+    private static EquatableArray<string> ReadSwitchableModules(Compilation compilation) {
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var attribute in compilation.Assembly.GetAttributes()) {
+            if (attribute.AttributeClass?.ToDisplayString() != ElarionGeneratorConventions.SwitchableModulesAttribute)
+                continue;
+
+            foreach (var argument in attribute.ConstructorArguments) {
+                if (argument.Kind == TypedConstantKind.Array) {
+                    foreach (var value in argument.Values)
+                        if (value.Value is string name && name.Length > 0)
+                            names.Add(name);
+                }
+                else if (argument.Value is string single && single.Length > 0) {
+                    names.Add(single);
+                }
+            }
+        }
+
+        return names.ToEquatableArray();
+    }
+
+    // The parts of every composed module: from referenced manifests, and the current compilation when it is a part.
+    // A part of a module the application does not compose is an error (ELMOD013): its registrations would have no
+    // switch to run under.
+    private static Dictionary<string, List<ElarionManifest.ModulePart>> CollectModuleParts(
+        IReadOnlyList<ElarionManifest.ModulePart> manifestParts,
+        CurrentModuleModel current,
+        List<ModuleEntry> modules,
+        List<DiagnosticInfo> diagnostics) {
+        var known = new HashSet<string>(modules.Select(static m => m.ModuleName), StringComparer.Ordinal);
+        var all = new List<ElarionManifest.ModulePart>();
+        if (current.Part is { } part)
+            all.Add(new ElarionManifest.ModulePart(
+                part.Name,
+                "global::" + (part.Namespace.Length > 0 ? part.Namespace + "." : string.Empty)
+                           + ModuleDefaultsEmitter.SiblingClassName(part.TypeName),
+                ModuleDependencyDiscovery.Of(current.Dependencies, part.Name)));
+        all.AddRange(manifestParts);
+
+        var byModule = new Dictionary<string, List<ElarionManifest.ModulePart>>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in all) {
+            if (!seen.Add(entry.RegistrarFqn))
+                continue;
+
+            if (!known.Contains(entry.ModuleName)) {
+                diagnostics.Add(DiagnosticInfo.Create(
+                    PartOfMissingModule, (Location?)null, DisplayTypeName(entry.RegistrarFqn), entry.ModuleName));
+                continue;
+            }
+
+            Bucket(byModule, entry.ModuleName).Add(entry);
+        }
+
+        foreach (var list in byModule.Values)
+            list.Sort(static (a, b) => string.Compare(a.RegistrarFqn, b.RegistrarFqn, StringComparison.Ordinal));
+
+        return byModule;
+    }
+
+    private static HashSet<string> CollectSwitchable(
+        EquatableArray<string> names, List<ModuleEntry> modules, List<DiagnosticInfo> diagnostics) {
+        var known = new HashSet<string>(modules.Select(static m => m.ModuleName), StringComparer.Ordinal);
+        var switchable = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in names)
+            if (known.Contains(name))
+                switchable.Add(name);
+            else
+                diagnostics.Add(DiagnosticInfo.Create(UnknownSwitchableModule, (Location?)null, name));
+
+        return switchable;
+    }
+
+    // A module's dependencies are those of its own types and of its parts' types, without itself. A dependency on a
+    // module the application does not compose is an error (ELMOD012) and orders nothing.
+    private static Dictionary<string, List<string>> CollectDependencies(
+        List<ModuleEntry> modules,
+        Dictionary<string, List<ElarionManifest.ModulePart>> parts,
+        List<DiagnosticInfo> diagnostics) {
+        var known = new HashSet<string>(modules.Select(static m => m.ModuleName), StringComparer.Ordinal);
+        var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var module in modules) {
+            var names = new SortedSet<string>(module.DependsOn, StringComparer.Ordinal);
+            if (parts.TryGetValue(module.ModuleName, out var moduleParts))
+                foreach (var part in moduleParts)
+                    names.UnionWith(part.DependsOn);
+
+            names.Remove(module.ModuleName);
+            var dependencies = new List<string>();
+            foreach (var name in names)
+                if (known.Contains(name))
+                    dependencies.Add(name);
+                else
+                    diagnostics.Add(DiagnosticInfo.Create(MissingDependency, (Location?)null, module.ModuleName, name));
+
+            result[module.ModuleName] = dependencies;
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -409,37 +693,52 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             .ToEquatableArray();
     }
 
-    private static bool HasBootstrapperTrigger(Compilation compilation) {
-        foreach (var attribute in compilation.Assembly.GetAttributes())
-            if (attribute.AttributeClass?.ToDisplayString() == TriggerAttributeMetadataName)
-                return true;
-
-        return false;
-    }
-
     private static TransportMaps CollectTransportMaps(
-        ElarionManifest.Data manifest,
+        ImmutableArray<ManifestReadResult> manifests,
         EquatableArray<HttpEndpointEmission.Model> currentHttpEndpoints,
         EquatableArray<RpcMethodEmission.Model> currentRpcMethods,
         EquatableArray<ElarionManifest.ResourceFilter> currentResourceFilters,
+        Func<string, string?> currentOwner,
         List<ModuleEntry> modules,
+        HostPipelineEmission.Model hostPipeline,
         List<DiagnosticInfo> diagnostics) {
-        // Current-compilation entries first (mirrors CollectModuleEntries): a handler that somehow also appears
+        var byName = new Dictionary<string, ModuleEntry>(StringComparer.Ordinal);
+        foreach (var module in modules)
+            byName[module.ModuleName] = module;
+
+        ModuleEntry? Resolve(string? owner) {
+            return owner is not null && byName.TryGetValue(owner, out var module) ? module : null;
+        }
+
+        // Each entry's module is resolved inside the assembly that declares it (ADR-0140): the current compilation's
+        // entries against its own modules (or the part it is), a referenced manifest's entries against that manifest.
+        // Current-compilation entries come first (mirrors CollectModuleEntries): a handler that somehow also appears
         // in a referenced manifest deduplicates to the local entry.
+        var httpOwners = new List<(HttpEndpointEmission.Model Model, string? Owner)>();
+        foreach (var entry in currentHttpEndpoints)
+            httpOwners.Add((entry, currentOwner(entry.HandlerNamespace)));
+        foreach (var result in manifests)
+        foreach (var entry in result.Data.HttpEndpoints)
+            httpOwners.Add((entry, result.Data.OwnerOf(entry.HandlerNamespace)));
+
         var httpByModule = new Dictionary<string, List<HttpEndpointEmission.Model>>(StringComparer.Ordinal);
         var unmatchedHttp = new List<HttpEndpointEmission.Model>();
-        var httpEntries = currentHttpEndpoints.AsImmutableArray.Concat(manifest.HttpEndpoints).ToList();
-        httpEntries = DeduplicateHttpEndpoints(httpEntries);
+        var httpSeen = new HashSet<string>(StringComparer.Ordinal);
+        var httpEntries = httpOwners
+            .Where(pair => httpSeen.Add(HttpEndpointKey(pair.Model)))
+            .ToList();
         httpEntries.Sort(static (a, b) => {
-            var byVerb = string.Compare(a.Verb, b.Verb, StringComparison.Ordinal);
+            var byVerb = string.Compare(a.Model.Verb, b.Model.Verb, StringComparison.Ordinal);
             if (byVerb != 0)
                 return byVerb;
-            var byRoute = string.Compare(a.Route, b.Route, StringComparison.Ordinal);
-            return byRoute != 0 ? byRoute : string.Compare(a.EndpointName, b.EndpointName, StringComparison.Ordinal);
+            var byRoute = string.Compare(a.Model.Route, b.Model.Route, StringComparison.Ordinal);
+            return byRoute != 0
+                ? byRoute
+                : string.Compare(a.Model.EndpointName, b.Model.EndpointName, StringComparison.Ordinal);
         });
-        HttpEndpointEmission.ReportDuplicateRoutes(httpEntries, diagnostics);
-        foreach (var entry in httpEntries) {
-            var module = FindBestModule(entry.HandlerNamespace, modules);
+        HttpEndpointEmission.ReportDuplicateRoutes(httpEntries.Select(static pair => pair.Model).ToList(), diagnostics);
+        foreach (var (entry, owner) in httpEntries) {
+            var module = Resolve(owner);
             if (module is null) {
                 unmatchedHttp.Add(entry);
                 diagnostics.Add(DiagnosticInfo.Create(
@@ -450,13 +749,26 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             Bucket(httpByModule, module.ModuleName).Add(entry);
         }
 
+        var rpcOwners = new List<(RpcMethodEmission.Model Model, string? Owner)>();
+        foreach (var entry in currentRpcMethods)
+            rpcOwners.Add((entry, currentOwner(entry.HandlerNamespace)));
+        // An operation of a referenced assembly is also wrapped by this host's host-wide decorators (ADR-0146), which
+        // its own manifest could not know; the current compilation's operations got them in ErrorContractScopes.
+        foreach (var result in manifests)
+        foreach (var entry in result.Data.RpcMethods)
+            rpcOwners.Add((HostPipelineEmission.WithErrors(entry, hostPipeline),
+                result.Data.OwnerOf(entry.HandlerNamespace)));
+
         var rpcByModule = new Dictionary<string, List<RpcMethodEmission.Model>>(StringComparer.Ordinal);
         var unmatchedRpc = new List<RpcMethodEmission.Model>();
-        var rpcEntries = currentRpcMethods.AsImmutableArray.Concat(manifest.RpcMethods).ToList();
-        rpcEntries = DeduplicateRpcMethods(rpcEntries);
-        rpcEntries.Sort(static (a, b) => string.Compare(a.MethodName, b.MethodName, StringComparison.Ordinal));
-        foreach (var entry in rpcEntries) {
-            var module = FindBestModule(entry.HandlerNamespace, modules);
+        var rpcSeen = new HashSet<string>(StringComparer.Ordinal);
+        var rpcEntries = rpcOwners
+            .Where(pair => rpcSeen.Add(RpcMethodKey(pair.Model)))
+            .ToList();
+        rpcEntries.Sort(static (a, b) =>
+            string.Compare(a.Model.MethodName, b.Model.MethodName, StringComparison.Ordinal));
+        foreach (var (entry, owner) in rpcEntries) {
+            var module = Resolve(owner);
             // Resolve an inferred operation into its final, module-qualified name now that the owning module is
             // known, so the registry route and the MCP metadata table agree on one name.
             var resolved = ResolveOperationName(entry, module?.ModuleName);
@@ -480,29 +792,40 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         ReportDuplicateOperationNames(rpcByModule, unmatchedRpc, diagnostics);
         ReportUnreadResources(rpcByModule, unmatchedRpc, diagnostics);
 
+        // A filter of this compilation is accessible here whatever its accessibility, so it is registered directly;
+        // only a referenced assembly's non-public filter goes through the registrar that assembly emitted.
+        var filterOwners = new List<(ElarionManifest.ResourceFilter Filter, string? Owner)>();
+        foreach (var filter in currentResourceFilters)
+            filterOwners.Add((filter with { RegistrarFqn = null }, currentOwner(filter.Namespace)));
+        foreach (var result in manifests)
+        foreach (var filter in result.Data.ResourceFilters)
+            filterOwners.Add((filter, result.Data.OwnerOf(filter.Namespace)));
+
         var resourceFiltersByModule =
             new Dictionary<string, List<ElarionManifest.ResourceFilter>>(StringComparer.Ordinal);
         var unmatchedResourceFilters = new List<ElarionManifest.ResourceFilter>();
-        // A filter of this compilation is accessible here whatever its accessibility, so it is registered directly;
-        // only a referenced assembly's non-public filter goes through the registrar that assembly emitted.
-        var resourceFilterEntries = currentResourceFilters.AsImmutableArray
-            .Select(static filter => filter with { RegistrarFqn = null })
-            .Concat(manifest.ResourceFilters)
-            .Distinct()
-            .ToList();
-        resourceFilterEntries.Sort(static (a, b) => string.Compare(a.SpecFqn, b.SpecFqn, StringComparison.Ordinal));
-        ReportDuplicateResourceFilters(resourceFilterEntries, diagnostics);
-        foreach (var entry in resourceFilterEntries) {
-            var module = FindBestModule(entry.Namespace, modules);
+        var filterEntries = filterOwners.Distinct().ToList();
+        filterEntries.Sort(static (a, b) => string.Compare(a.Filter.SpecFqn, b.Filter.SpecFqn, StringComparison.Ordinal));
+        ReportDuplicateResourceFilters(filterEntries.Select(static pair => pair.Filter).Distinct().ToList(), diagnostics);
+        foreach (var (filter, owner) in filterEntries) {
+            var module = Resolve(owner);
             // A filter under no module is registered ungated rather than silently dropped (mirrors transports).
             if (module is null)
-                unmatchedResourceFilters.Add(entry);
+                unmatchedResourceFilters.Add(filter);
             else
-                Bucket(resourceFiltersByModule, module.ModuleName).Add(entry);
+                Bucket(resourceFiltersByModule, module.ModuleName).Add(filter);
         }
 
         return new TransportMaps(
             httpByModule, unmatchedHttp, rpcByModule, unmatchedRpc, resourceFiltersByModule, unmatchedResourceFilters);
+    }
+
+    private static string HttpEndpointKey(HttpEndpointEmission.Model entry) {
+        return string.Join("\u001f", entry.EndpointName, entry.RequestTypeFqn, entry.ResponseTypeFqn, entry.Verb, entry.Route);
+    }
+
+    private static string RpcMethodKey(RpcMethodEmission.Model entry) {
+        return string.Join("\u001f", entry.MethodName, entry.RequestTypeFqn, entry.ResponseTypeFqn);
     }
 
     // Each registered filter becomes IQueryAuthorizer<TEntity>, and one service resolves to one registration: with two
@@ -560,20 +883,34 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         Dictionary<string, List<RpcMethodEmission.Model>> rpcByModule,
         List<RpcMethodEmission.Model> unmatchedRpc,
         List<DiagnosticInfo> diagnostics) {
-        // The bus keys names case-insensitively, so detect collisions the same way.
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // The bus keys names case-insensitively, so detect collisions the same way. Two composed modules that declare
+        // one operation name are an error naming both (ADR-0162): the name is the operation's URL, and a module's own
+        // client would call the other module's handler. A collision inside one module, or with a handler under no
+        // module, stays ELRPC003.
+        var owners = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        void Scan(List<RpcMethodEmission.Model> entries) {
-            foreach (var entry in entries)
-                if (!seen.Add(entry.MethodName) && reported.Add(entry.MethodName))
-                    diagnostics.Add(DiagnosticInfo.Create(
-                        RpcMethodEmission.DuplicateOperationName, (Location?)null, entry.MethodName));
+        void Scan(List<RpcMethodEmission.Model> entries, string? module) {
+            foreach (var entry in entries) {
+                if (owners.TryGetValue(entry.MethodName, out var owner)) {
+                    if (!reported.Add(entry.MethodName))
+                        continue;
+                    diagnostics.Add(owner is not null && module is not null
+                                    && !string.Equals(owner, module, StringComparison.Ordinal)
+                        ? DiagnosticInfo.Create(
+                            ModuleOperationCollision, (Location?)null, entry.MethodName, owner, module)
+                        : DiagnosticInfo.Create(
+                            RpcMethodEmission.DuplicateOperationName, (Location?)null, entry.MethodName));
+                    continue;
+                }
+
+                owners[entry.MethodName] = module;
+            }
         }
 
-        foreach (var list in rpcByModule.Values)
-            Scan(list);
-        Scan(unmatchedRpc);
+        foreach (var pair in rpcByModule.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+            Scan(pair.Value, pair.Key);
+        Scan(unmatchedRpc, null);
     }
 
     private static int RpcMethodOrder(RpcMethodEmission.Model a, RpcMethodEmission.Model b) {
@@ -600,26 +937,6 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         }
 
         return list;
-    }
-
-    private static ModuleEntry? FindBestModule(string handlerNamespace, List<ModuleEntry> modules) {
-        ModuleEntry? best = null;
-        foreach (var module in modules) {
-            if (!IsNamespaceInScope(handlerNamespace, module.Namespace))
-                continue;
-            if (best is null || module.Namespace.Length > best.Namespace.Length)
-                best = module;
-        }
-
-        return best;
-    }
-
-    private static bool IsNamespaceInScope(string handlerNamespace, string moduleNamespace) {
-        if (moduleNamespace.Length == 0)
-            return true;
-
-        return handlerNamespace == moduleNamespace
-               || handlerNamespace.StartsWith(moduleNamespace + ".", StringComparison.Ordinal);
     }
 
     private static List<ModuleEntry> CollectModuleEntries(
@@ -659,12 +976,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             module.Namespace,
             module.TypeFqn,
             module.DependsOn,
-            module.IsCore,
             module.HasConfigureServices,
             module.HasMapEndpoints,
-            module.HasGetJsonTypeInfoResolver,
             module.HasConfigureEndpointGroup,
-            emitDefaultServices);
+            emitDefaultServices,
+            module.Schema);
     }
 
     /// <summary>
@@ -684,41 +1000,6 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in entries) {
             var key = string.Join("\u001f", entry.ModuleName, entry.TypeFqn);
-            if (seen.Add(key))
-                result.Add(entry);
-        }
-
-        return result;
-    }
-
-    private static List<HttpEndpointEmission.Model> DeduplicateHttpEndpoints(
-        IEnumerable<HttpEndpointEmission.Model> entries) {
-        var result = new List<HttpEndpointEmission.Model>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in entries) {
-            var key = string.Join(
-                "\u001f",
-                entry.EndpointName,
-                entry.RequestTypeFqn,
-                entry.ResponseTypeFqn,
-                entry.Verb,
-                entry.Route);
-            if (seen.Add(key))
-                result.Add(entry);
-        }
-
-        return result;
-    }
-
-    private static List<RpcMethodEmission.Model> DeduplicateRpcMethods(IEnumerable<RpcMethodEmission.Model> entries) {
-        var result = new List<RpcMethodEmission.Model>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in entries) {
-            var key = string.Join(
-                "\u001f",
-                entry.MethodName,
-                entry.RequestTypeFqn,
-                entry.ResponseTypeFqn);
             if (seen.Add(key))
                 result.Add(entry);
         }
@@ -770,17 +1051,19 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     }
 
     /// <summary>
-    /// Orders modules by their <c>DependsOn</c> declarations, so a module's dependencies initialize before it. Among
-    /// modules that are ready at the same time, Core modules come first, then the module names in ordinal order.
+    /// Orders modules by their derived dependencies (ADR-0140), so a module's dependencies initialize before it. Among
+    /// modules that are ready at the same time, the module names in ordinal order.
     /// </summary>
     /// <remarks>
     /// Modules that depend on each other (a cycle, found as a strongly connected component of the dependency graph) are
     /// placed as one unit: after everything any of them depends on, before everything that depends on any of them, and
-    /// among themselves by the same rule (Core first, then by name), since no dependency orders them. Each cycle is
-    /// reported (ELMOD009, Info). A <c>DependsOn</c> name no module carries orders nothing and is reported
-    /// (ELMOD010). For an acyclic graph this is Kahn's algorithm with the same tie-break as before.
+    /// among themselves by name, since no dependency orders them. Each cycle is reported (ELMOD009, Info). For an
+    /// acyclic graph this is Kahn's algorithm.
     /// </remarks>
-    private static List<ModuleEntry> TopologicalSort(List<ModuleEntry> entries, List<DiagnosticInfo> diagnostics) {
+    private static List<ModuleEntry> TopologicalSort(
+        List<ModuleEntry> entries,
+        Dictionary<string, List<string>> dependencies,
+        List<DiagnosticInfo> diagnostics) {
         if (entries.Count == 0)
             return entries;
 
@@ -788,41 +1071,19 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         foreach (var entry in entries)
             byName[entry.ModuleName] = entry;
 
-        // A module's known dependencies, without repeats; unknown names are reported and ignored.
-        var dependencies = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var entry in entries) {
-            var known = new List<string>();
-            dependencies[entry.ModuleName] = known;
-            if (entry.DependsOn is null)
-                continue;
-
-            foreach (var dep in entry.DependsOn.Split(',')) {
-                var trimmed = dep.Trim();
-                if (trimmed.Length == 0 || known.Contains(trimmed))
-                    continue;
-
-                if (byName.ContainsKey(trimmed))
-                    known.Add(trimmed);
-                else
-                    diagnostics.Add(DiagnosticInfo.Create(
-                        UnknownDependsOnModule, (Location?)null, entry.ModuleName, trimmed));
-            }
-        }
-
-        var readyOrder = Comparer<string>.Create((left, right) => CompareReadyModules(left, right, byName));
+        var readyOrder = StringComparer.Ordinal;
         var components = FindDependencyCycles(entries, dependencies);
         foreach (var component in components) {
             component.Sort(readyOrder);
-            var single = component[0];
-            if (component.Count > 1 || dependencies[single].Contains(single))
+            if (component.Count > 1)
                 diagnostics.Add(DiagnosticInfo.Create(
-                    DependsOnCycle,
+                    DependencyCycle,
                     (Location?)null,
                     string.Join(", ", component.Select(static name => "'" + name + "'")),
                     string.Join(", ", component)));
         }
 
-        // Kahn's algorithm over the components; a component is keyed by its first member in ready order.
+        // Kahn's algorithm over the components; a component is keyed by its first member in name order.
         var componentOf = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < components.Count; i++)
             foreach (var name in components[i])
@@ -868,7 +1129,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     /// <summary>
     /// The strongly connected components of the module dependency graph (Tarjan's algorithm): each module alone, or
-    /// the modules of one <c>DependsOn</c> cycle together.
+    /// the modules of one dependency cycle together.
     /// </summary>
     private static List<List<string>> FindDependencyCycles(
         List<ModuleEntry> entries,
@@ -922,24 +1183,16 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         ready.Insert(insertAt, item);
     }
 
-    private static int CompareReadyModules(
-        string left,
-        string right,
-        Dictionary<string, ModuleEntry> byName) {
-        var leftKind = byName.TryGetValue(left, out var leftEntry) && leftEntry.IsCore ? 0 : 1;
-        var rightKind = byName.TryGetValue(right, out var rightEntry) && rightEntry.IsCore ? 0 : 1;
-        var kindComparison = leftKind.CompareTo(rightKind);
-        if (kindComparison != 0)
-            return kindComparison;
-
-        return string.Compare(left, right, StringComparison.Ordinal);
-    }
-
     private static string BuildSource(
         ClassTarget target,
-        List<ModuleEntry> entries,
+        Composition composition,
         TransportMaps transport,
-        Dictionary<string, List<ModuleEndpointsEntry>> contributorsByModule) {
+        Dictionary<string, List<ModuleEndpointsEntry>> contributorsByModule,
+        HostPipelineEmission.Model hostPipeline,
+        CompositionInputs inputs) {
+        var entries = composition.Modules;
+        var mapsEndpoints = inputs.Features.HasEndpointMap;
+        var describesMcp = transport.HasMcp && inputs.Features.HasMcpMetadata;
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
         sb.AppendLine("// Source: Elarion.Generators.AppModuleDiscoveryGenerator");
@@ -950,7 +1203,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         // Usings are added only for HTTP mapping, so hosts without [HttpEndpoint] handlers get the exact same
         // output as before. The handler registry and MCP metadata are emitted fully-qualified (no using needed).
-        if (transport.HasHttp) {
+        if (transport.HasHttp && mapsEndpoints) {
             sb.AppendLine("using Elarion.AspNetCore;");
             sb.AppendLine("using Microsoft.AspNetCore.Builder;");
             sb.AppendLine("using Microsoft.AspNetCore.Http;");
@@ -965,39 +1218,35 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine($"public static partial class {target.ClassName}");
         sb.AppendLine("{");
 
-        // --- AddElarion ---
+        // --- Compose: the generated half of the composition entry (ADR-0152) ---
         sb.AppendLine(
-            "    /// <summary>Registers default services and calls ConfigureServices on all enabled modules.</summary>");
-        sb.AppendLine("    public static void AddElarion(");
-        sb.AppendLine("        this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services,");
-        sb.AppendLine("        global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
+            "    /// <summary>Composes every module, kernel service and package default of the host; the host calls it through <c>builder.AddElarion(…)</c>.</summary>");
+        sb.AppendLine($"    internal static void Compose({ElarionBuilderFqn} elarion)");
         sb.AppendLine("    {");
-        // The typed in-process mediator send, available wherever handlers are. Idempotent (TryAddScoped).
+        sb.AppendLine("        var services = elarion.Services;");
+        sb.AppendLine("        var configuration = elarion.Configuration;");
+        // Refuse a composition configuration cannot start: a module switched off that the host did not name as
+        // switchable, or an enabled module that depends on a disabled one (ADR-0140).
+        sb.AppendLine($"        {ModuleSwitchesFqn}.EnsureStartable(configuration, {ModuleSwitchTableName});");
+        AppendMigrationStreams(sb, composition);
+        // The canonical JSON accessor every subsystem reads. Each module's generated services class contributes the
+        // module's JSON contexts to it (ADR-0149), gated with the module like the rest of its registrations.
         sb.AppendLine(
-            "        global::Elarion.HandlerSenderServiceCollectionExtensions.AddElarionHandlerSender(services);");
-        // Work a handler enqueues to run after its unit of work committed (ADR-0123). Idempotent (TryAddScoped).
-        sb.AppendLine(
-            "        global::Elarion.Pipeline.AfterCommitServiceCollectionExtensions.AddElarionAfterCommit(services);");
-        // The development-time check that handlers stay inside their declared error contract (ADR-0080).
-        sb.AppendLine(
-            "        global::Elarion.ErrorContractMonitorServiceCollectionExtensions.AddElarionErrorContractMonitor(services);");
-        // Contribute every enabled module's source-generated JSON context to the canonical serializer options, so
-        // every subsystem (JSON-RPC, MCP, idempotency, caching, outbox, settings) reads one shared configuration.
-        sb.AppendLine(
-            "        global::Elarion.Abstractions.Serialization.ElarionJsonServiceCollectionExtensions.ConfigureElarionJson(services, o =>");
-        sb.AppendLine("        {");
-        sb.AppendLine("            foreach (var resolver in GetAllJsonTypeInfoResolvers(configuration))");
-        sb.AppendLine("                o.TypeInfoResolvers.Add(resolver);");
-        sb.AppendLine("        });");
+            "        global::Microsoft.Extensions.DependencyInjection.ElarionJsonServiceCollectionExtensions.AddElarionJson(services);");
         foreach (var entry in entries) {
-            // Generated defaults (handlers, services, validators, scheduled jobs, event consumers) first,
-            // then the module's optional hand-written ConfigureServices for custom registrations. Both gated.
-            // The sibling is skipped for referenced modules whose assembly predates the skeleton generator.
+            // Generated defaults (handlers, services, validators, scheduled jobs, event consumers) first, then those
+            // of the module's parts (ADR-0140), then the module's optional hand-written ConfigureServices for custom
+            // registrations. All gated. The sibling is skipped for referenced modules whose assembly predates the
+            // skeleton generator.
             if (entry.EmitDefaultServices)
                 EmitModuleCall(
                     sb,
                     entry,
                     $"{entry.TypeFqn}{ModuleDefaultsEmitter.ClassSuffix}.ConfigureDefaultServices(services);");
+
+            if (composition.Parts.TryGetValue(entry.ModuleName, out var parts))
+                foreach (var part in parts)
+                    EmitModuleCall(sb, entry, $"{part.RegistrarFqn}.ConfigureDefaultServices(services);");
 
             if (entry.HasConfigureServices)
                 EmitModuleCall(
@@ -1017,6 +1266,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 sb.AppendLine($"        {ResourceFiltersMethodName(UnmatchedModuleName)}(services);");
         }
 
+        // The host-wide decorators for the pipelines of handlers in referenced assemblies (ADR-0146).
+        HostPipelineEmission.AppendRegistration(sb, hostPipeline, TryAddExtensions);
+        AppendCompositionEntry(sb, target, composition, transport, inputs);
         sb.AppendLine("    }");
         sb.AppendLine();
 
@@ -1024,11 +1276,12 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // Everything maps into one prefix-less route group that is returned, so the host attaches conventions to
         // every Elarion-mapped endpoint at once (e.g. .RequireAuthorization()); module hooks receive the group as
         // their IEndpointRouteBuilder, so they map exactly as onto the root builder.
+        if (mapsEndpoints) {
         sb.AppendLine(
             "    /// <summary>Calls MapEndpoints (module-declared and [ModuleEndpoints] contributors) and maps generated [HttpEndpoint] handlers on all enabled modules, inside one prefix-less route group.</summary>");
         sb.AppendLine(
             "    /// <returns>The route group holding every mapped endpoint, so the host can add conventions to all of them (for example <c>.RequireAuthorization()</c>).</returns>");
-        sb.AppendLine("    public static global::Microsoft.AspNetCore.Routing.RouteGroupBuilder MapElarionEndpoints(");
+        sb.AppendLine("    internal static global::Microsoft.AspNetCore.Routing.RouteGroupBuilder MapElarionEndpoints(");
         sb.AppendLine("        this global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints,");
         sb.AppendLine("        global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
         sb.AppendLine("    {");
@@ -1047,13 +1300,14 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine($"        return {ElarionEndpointGroup};");
         sb.AppendLine("    }");
         sb.AppendLine();
+        }
 
         // --- RegisterHandlers (generated [Handler] registration onto the neutral bus, gated) — only when handlers exist ---
         if (transport.HasHandlers) {
             sb.AppendLine(
                 "    /// <summary>Registers all [Handler] operations for all enabled modules onto the shared handler dispatcher (the named bus).</summary>");
             sb.AppendLine(
-                "    public static global::Elarion.Abstractions.Dispatch.HandlerDispatcher RegisterHandlers(");
+                "    internal static global::Elarion.Abstractions.Dispatch.HandlerDispatcher RegisterHandlers(");
             sb.AppendLine("        this global::Elarion.Abstractions.Dispatch.HandlerDispatcher dispatcher,");
             sb.AppendLine("        global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
             sb.AppendLine("    {");
@@ -1069,10 +1323,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             sb.AppendLine();
         }
 
-        // --- GetMcpMetadata (generated MCP tool table, gated) — only when MCP handlers exist ---
-        if (transport.HasMcp) {
+        // --- GetMcpMetadata (generated MCP tool table, gated) — only when MCP handlers exist and the host references
+        // Elarion.JsonRpc, whose types describe them ---
+        if (describesMcp) {
             sb.AppendLine("    /// <summary>Collects MCP tool metadata for all enabled modules.</summary>");
-            sb.AppendLine($"    public static {McpMetadataEmission.Ns}.IRpcMcpMetadataSource GetMcpMetadata(");
+            sb.AppendLine($"    internal static {McpMetadataEmission.Ns}.IRpcMcpMetadataSource GetMcpMetadata(");
             sb.AppendLine("        this global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
             sb.AppendLine("    {");
             sb.AppendLine(
@@ -1089,31 +1344,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             sb.AppendLine();
         }
 
-        // --- GetAllJsonTypeInfoResolvers ---
-        sb.AppendLine("    /// <summary>Collects JSON type info resolvers from all enabled modules.</summary>");
-        sb.AppendLine(
-            "    public static global::System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver[] GetAllJsonTypeInfoResolvers(");
-        sb.AppendLine("        this global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
-        sb.AppendLine("    {");
-        sb.AppendLine(
-            "        var resolvers = new global::System.Collections.Generic.List<global::System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver>();");
-        foreach (var entry in entries) {
-            if (!entry.HasGetJsonTypeInfoResolver)
-                continue;
-
-            EmitModuleCall(
-                sb,
-                entry,
-                $"resolvers.Add({entry.TypeFqn}.GetJsonTypeInfoResolver());");
-        }
-
-        sb.AppendLine("        return resolvers.ToArray();");
-        sb.AppendLine("    }");
-        sb.AppendLine();
-
         // --- IsModuleEnabled ---
         sb.AppendLine(
-            "    /// <summary>Returns whether a module is enabled by generated module metadata and configuration.</summary>");
+            "    /// <summary>Returns whether a composed module is on: a module the host names as switchable unless configuration switches it off, every other composed module always; a name no composed module carries is off.</summary>");
         sb.AppendLine("    public static bool IsModuleEnabled(");
         sb.AppendLine("        this global::Microsoft.Extensions.Configuration.IConfiguration configuration,");
         sb.AppendLine("        string moduleName)");
@@ -1121,16 +1354,18 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine("        return moduleName switch");
         sb.AppendLine("        {");
         foreach (var entry in entries)
-            if (entry.IsCore)
-                sb.AppendLine($"            {SourceString(entry.ModuleName)} => true,");
-            else
+            if (entry.Switchable)
                 sb.AppendLine(
-                    $"            {SourceString(entry.ModuleName)} => ReadModuleEnabled(configuration, \"Modules:{entry.ModuleName}:Enabled\"),");
+                    $"            {SourceString(entry.ModuleName)} => {ModuleSwitchesFqn}.IsEnabled(configuration, {SourceString(entry.ModuleName)}),");
+            else
+                sb.AppendLine($"            {SourceString(entry.ModuleName)} => true,");
 
-        sb.AppendLine("            _ => ReadModuleEnabled(configuration, $\"Modules:{moduleName}:Enabled\"),");
+        sb.AppendLine("            _ => false,");
         sb.AppendLine("        };");
         sb.AppendLine("    }");
         sb.AppendLine();
+
+        AppendModuleSwitchTable(sb, composition);
 
         // --- GetRegisteredModuleNames ---
         sb.AppendLine("    /// <summary>Returns all discovered module names (for diagnostics).</summary>");
@@ -1155,43 +1390,321 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         AppendClientCapabilityManifest(sb, entries);
 
         // --- Per-module transport methods (group hooks) ---
-        AppendHttpMethods(sb, entries, transport);
+        if (mapsEndpoints)
+            AppendHttpMethods(sb, entries, transport);
         AppendHandlersMethods(sb, entries, transport);
-        AppendMcpMetadataMethods(sb, entries, transport);
+        if (describesMcp)
+            AppendMcpMetadataMethods(sb, entries, transport);
         AppendResourceFilterMethods(sb, entries, transport);
 
-        // Reads a module's "Enabled" flag off raw configuration and parses it directly, rather than calling
-        // ConfigurationBinder.GetValue<bool> (which is annotated [RequiresUnreferencedCode]/[RequiresDynamicCode]
-        // for its general TypeConverter path). bool needs none of that, so the manual parse stays trim/AOT-clean
-        // with no suppression. Absent/blank value defaults to enabled; a non-boolean value fails loud.
-        sb.AppendLine(
-            "    private static bool ReadModuleEnabled(global::Microsoft.Extensions.Configuration.IConfiguration configuration, string key)");
-        sb.AppendLine("    {");
-        sb.AppendLine("        var value = configuration[key];");
-        sb.AppendLine("        if (string.IsNullOrWhiteSpace(value))");
-        sb.AppendLine("        {");
-        sb.AppendLine("            return true;");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine("        if (bool.TryParse(value, out var parsed))");
-        sb.AppendLine("        {");
-        sb.AppendLine("            return parsed;");
-        sb.AppendLine("        }");
-        sb.AppendLine();
-        sb.AppendLine(
-            "        throw new global::System.InvalidOperationException($\"Configuration value '{key}' must be a boolean.\");");
-        sb.AppendLine("    }");
+        // --- The host's pipeline contributor (ADR-0146) ---
+        HostPipelineEmission.AppendContributor(sb, hostPipeline);
 
         sb.AppendLine("}");
 
         return sb.ToString();
     }
 
+    private const string HandlerDispatcherFqn = "global::Elarion.Abstractions.Dispatch.HandlerDispatcher";
+
+    /// <summary>
+    /// The rest of the composition entry (ADR-0152, ADR-0153): the kernel services of the host and every referenced
+    /// assembly, never gated; the one handler dispatcher, built once; the session; the MCP metadata and the endpoint
+    /// map when the host has them; the ports of every composed module, gated with it; and last the default
+    /// registration of every referenced package, which reads what the modules above use.
+    /// </summary>
+    private static void AppendCompositionEntry(
+        StringBuilder sb,
+        ClassTarget target,
+        Composition composition,
+        TransportMaps transport,
+        CompositionInputs inputs) {
+        var ownServices = Generators.AssemblyServices.Fqn(target.Namespace ?? string.Empty);
+        sb.AppendLine("        // The kernel services and resilience policies of every assembly (ADR-0152), never gated.");
+        foreach (var services in inputs.References.AssemblyServices.Where(s => s != ownServices))
+            sb.AppendLine($"        {services}.Register(services);");
+        sb.AppendLine($"        {ownServices}.Register(services);");
+
+        // The one handler dispatcher every transport adapts, with the framework's session operation (ADR-0031).
+        var register = transport.HasHandlers ? $"RegisterHandlers(new {HandlerDispatcherFqn}(), configuration)" : $"new {HandlerDispatcherFqn}()";
+        sb.AppendLine(
+            $"        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<{HandlerDispatcherFqn}>(services, _ =>");
+        sb.AppendLine(
+            $"            global::Elarion.Session.ElarionSessionServiceCollectionExtensions.MapElarionSession({register}).Freeze());");
+        sb.AppendLine(
+            "        global::Elarion.Session.ElarionSessionServiceCollectionExtensions.AddElarionSession(services, GetClientCapabilityManifest(configuration));");
+        if (transport.HasMcp && inputs.Features.HasMcpMetadata)
+            sb.AppendLine(
+                $"        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<{McpMetadataEmission.Ns}.IRpcMcpMetadataSource>(services, GetMcpMetadata(configuration));");
+        if (inputs.Features.HasEndpointMap)
+            sb.AppendLine(
+                "        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, new global::Elarion.AspNetCore.ElarionEndpointMap(MapElarionEndpoints));");
+
+        // The modules with an operation on the operation wire, so a web host maps /rpc only when an operation is on it.
+        foreach (var module in composition.Modules)
+            if (transport.RpcByModule.TryGetValue(module.ModuleName, out var methods)
+                && methods.FirstOrDefault(static m => m.OnRpc) is { } method)
+                EmitModuleCall(sb, module, CapabilityUse("Rpc", module.ModuleName, method.MethodName));
+        if (transport.UnmatchedRpc.FirstOrDefault(static m => m.OnRpc) is { } unmatched)
+            sb.AppendLine($"        {CapabilityUse("Rpc", UnmatchedModuleName, unmatched.MethodName)}");
+
+        // The ports of every composed module (ADR-0153), gated with the module: a switched-off module requires nothing.
+        var modules = composition.Modules.ToDictionary(static m => m.ModuleName, StringComparer.Ordinal);
+        foreach (var port in inputs.References.Ports.Concat(inputs.OwnPorts).Distinct()
+                     .OrderBy(static p => p.Module, StringComparer.Ordinal)
+                     .ThenBy(static p => p.TypeFqn, StringComparer.Ordinal)) {
+            if (!modules.TryGetValue(port.Module, out var module))
+                continue;
+
+            var method = port.IsRequired ? "RequirePort" : "DeclareExtensionPoint";
+            EmitModuleCall(sb, module,
+                $"{CompositionFqn}.{method}(elarion, {SourceString(port.Module)}, typeof({port.TypeFqn}));");
+        }
+
+        AppendCompositionDescription(sb, composition, transport, inputs);
+
+        // The packages' defaults, after everything they read (ADR-0152).
+        foreach (var defaults in inputs.References.PackageDefaults)
+            sb.AppendLine($"        {defaults}.Register(elarion);");
+    }
+
+    private const string ComposedAssemblyFqn = "global::Elarion.Hosting.ElarionComposedAssembly";
+    private const string ComposedModuleFqn = "global::Elarion.Hosting.ElarionComposedModule";
+
+    /// <summary>
+    /// What the build knows of the composition, for the composition document (ADR-0163): the host's assembly and every
+    /// composed module with its assemblies and versions, dependencies, switch, schema and ports. Not gated: the
+    /// document lists a module that configuration switches off too.
+    /// </summary>
+    private static void AppendCompositionDescription(StringBuilder sb, Composition composition, TransportMaps transport,
+        CompositionInputs inputs) {
+        var assemblies = inputs.Assemblies;
+        var ports = inputs.References.Ports.Concat(inputs.OwnPorts).Distinct().ToList();
+        sb.AppendLine("        // What the build knows of the composition, for the composition document (ADR-0163), switched off or not.");
+        sb.AppendLine("        global::Elarion.Hosting.ElarionComposition.Describe(elarion, new global::Elarion.Hosting.ElarionCompositionDescription");
+        sb.AppendLine("        {");
+        sb.AppendLine($"            Application = {ComposedAssembly(assemblies.Application)},");
+        sb.AppendLine($"            Modules = new {ComposedModuleFqn}[]");
+        sb.AppendLine("            {");
+        foreach (var module in composition.Modules) {
+            var declared = assemblies.Of(module.ModuleName, ComposedAssemblies.Role.Declares).FirstOrDefault()
+                           ?? assemblies.Application;
+            sb.AppendLine($"                new {ComposedModuleFqn}");
+            sb.AppendLine("                {");
+            sb.AppendLine($"                    Name = {SourceString(module.ModuleName)},");
+            sb.AppendLine($"                    Assembly = {ComposedAssembly(declared)},");
+            if (assemblies.Of(module.ModuleName, ComposedAssemblies.Role.Contracts).FirstOrDefault() is { } contracts)
+                sb.AppendLine($"                    Contracts = {ComposedAssembly(contracts)},");
+            var parts = assemblies.Of(module.ModuleName, ComposedAssemblies.Role.Part).ToList();
+            if (parts.Count > 0)
+                sb.AppendLine(
+                    $"                    Parts = new {ComposedAssemblyFqn}[] {{ {string.Join(", ", parts.Select(ComposedAssembly))} }},");
+            if (composition.Dependencies.TryGetValue(module.ModuleName, out var dependencies) && dependencies.Count > 0)
+                sb.AppendLine(
+                    $"                    DependsOn = new string[] {{ {string.Join(", ", dependencies.Select(SourceString))} }},");
+            if (module.Switchable)
+                sb.AppendLine("                    IsSwitchable = true,");
+            if (module.Schema is not null)
+                sb.AppendLine($"                    Schema = {SourceString(module.Schema)},");
+            AppendNames(sb, "                    ", "Reads", composition.Reads.Reads, module.ModuleName);
+            AppendNames(sb, "                    ", "OptionalReads", composition.Reads.OptionalReads, module.ModuleName);
+            AppendNames(sb, "                    ", "ReadSurface", composition.Reads.Surfaces, module.ModuleName);
+            AppendPortTypes(sb, "RequiredPorts", ports, module.ModuleName, true);
+            AppendPortTypes(sb, "ExtensionPoints", ports, module.ModuleName, false);
+            AppendOperations(sb, transport, module.ModuleName);
+            sb.AppendLine("                },");
+        }
+
+        sb.AppendLine("            },");
+        sb.AppendLine("        });");
+    }
+
+    private static void AppendNames(StringBuilder sb, string indent, string property,
+        Dictionary<string, List<string>> names, string module) {
+        if (names.TryGetValue(module, out var list) && list.Count > 0)
+            sb.AppendLine($"{indent}{property} = new string[] {{ {string.Join(", ", list.Select(SourceString))} }},");
+    }
+
+    private static void AppendPortTypes(StringBuilder sb, string property, List<PortDiscovery.Port> ports,
+        string module, bool required) {
+        var types = ports
+            .Where(port => port.IsRequired == required && string.Equals(port.Module, module, StringComparison.Ordinal))
+            .Select(static port => port.TypeFqn)
+            .OrderBy(static type => type, StringComparer.Ordinal)
+            .ToList();
+        if (types.Count > 0)
+            sb.AppendLine(
+                $"                    {property} = new global::System.Type[] {{ {string.Join(", ", types.Select(static t => $"typeof({t})"))} }},");
+    }
+
+    // The module's operations on the operation wire (ADR-0162): their names are their URLs, which a deployment's proxy
+    // or rate limit names. Sorted and distinct by the bus's case-insensitive key; a duplicate is ELRPC003's to report.
+    private static void AppendOperations(StringBuilder sb, TransportMaps transport, string module) {
+        if (!transport.RpcByModule.TryGetValue(module, out var methods))
+            return;
+
+        var names = methods.Where(static m => m.OnRpc)
+            .Select(static m => m.MethodName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static name => name, StringComparer.Ordinal)
+            .ToList();
+        if (names.Count > 0)
+            sb.AppendLine(
+                $"                    Operations = new string[] {{ {string.Join(", ", names.Select(SourceString))} }},");
+    }
+
+    private static string ComposedAssembly(ComposedAssemblies.Assembly assembly) {
+        return $"new {ComposedAssemblyFqn} {{ Name = {SourceString(assembly.Name)}, Version = {SourceString(assembly.Version)} }}";
+    }
+
+    private static string CapabilityUse(string capability, string module, string handler) {
+        return "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, "
+               + "new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
+               + $"Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.{capability}, "
+               + $"Module = {SourceString(module)}, Handler = {SourceString(handler)} }});";
+    }
+
+    /// <summary>
+    /// The host's entry point: <c>builder.AddElarion(elarion =&gt; …)</c> on any <c>IHostApplicationBuilder</c>. Emitted
+    /// into <c>Microsoft.Extensions.Hosting</c>, so it is in scope wherever the builder is, and internal, so each host
+    /// sees only its own.
+    /// </summary>
+    private static string BuildEntry(ClassTarget target) {
+        var bootstrapper = target.Namespace is null
+            ? $"global::{target.ClassName}"
+            : $"global::{target.Namespace}.{target.ClassName}";
+        var sb = new StringBuilder();
+        sb.AppendLine("// <auto-generated/>");
+        sb.AppendLine("// Source: Elarion.Generators.AppModuleDiscoveryGenerator (composition entry)");
+        sb.AppendLine("#nullable enable");
+        sb.AppendLine();
+        sb.AppendLine("namespace Microsoft.Extensions.Hosting;");
+        sb.AppendLine();
+        sb.AppendLine("/// <summary>The composition entry of this host (ADR-0152).</summary>");
+        sb.AppendLine("internal static class ElarionHostApplicationBuilderExtensions");
+        sb.AppendLine("{");
+        sb.AppendLine("    /// <summary>");
+        sb.AppendLine("    /// Composes the host: the database and the options <paramref name=\"configure\"/> names, then every module, kernel");
+        sb.AppendLine("    /// service and package default, then the framework's defaults, and a start check that refuses to start a host");
+        sb.AppendLine("    /// with a gap. Call it once.");
+        sb.AppendLine("    /// </summary>");
+        sb.AppendLine("    /// <param name=\"builder\">The host's application builder.</param>");
+        sb.AppendLine("    /// <param name=\"configure\">The host's choices, for example <c>elarion =&gt; elarion.UsePostgreSql(connectionString)</c>.</param>");
+        sb.AppendLine("    /// <returns>The builder, for chaining.</returns>");
+        sb.AppendLine("    public static TBuilder AddElarion<TBuilder>(");
+        sb.AppendLine("        this TBuilder builder,");
+        sb.AppendLine($"        global::System.Action<{ElarionBuilderFqn}>? configure = null)");
+        sb.AppendLine("        where TBuilder : global::Microsoft.Extensions.Hosting.IHostApplicationBuilder");
+        sb.AppendLine("    {");
+        sb.AppendLine($"        {CompositionFqn}.Compose(builder, configure, {bootstrapper}.Compose, static (services, validate) =>");
+        sb.AppendLine("            global::Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(");
+        sb.AppendLine("                services,");
+        sb.AppendLine("                new global::Microsoft.Extensions.DependencyInjection.ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));");
+        sb.AppendLine("        return builder;");
+        sb.AppendLine("    }");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    private const string MigrationStreamMetadataName = "Elarion.Migrations.MigrationStream";
+    private const string MigrationStreamFqn = "global::Elarion.Migrations.MigrationStream";
+    private const string MigrationStreamScopeFqn = "global::Elarion.Migrations.MigrationStreamScope";
+
+    /// <summary>
+    /// Registers the migration stream of every composed module that declares its schema (ADR-0143), outside the
+    /// module switches: a switched-off module's steps still run and its tables stay. A stream's scopes are the
+    /// module's own assembly under its namespace and each of its parts as a whole (ADR-0140's membership); it depends
+    /// on the streams of the modules it depends on or reads (ADR-0171), directly or through modules without a stream,
+    /// and carries the module's read surface. Emitted only when the host references Elarion.Migrations.
+    /// </summary>
+    private static void AppendMigrationStreams(StringBuilder sb, Composition composition) {
+        if (!composition.HasMigrationStreams)
+            return;
+
+        var streams = composition.Modules.Where(static m => m.Schema is not null).ToList();
+        if (streams.Count == 0)
+            return;
+
+        var withStream = new HashSet<string>(streams.Select(static m => m.ModuleName), StringComparer.Ordinal);
+        sb.AppendLine("        // The migration streams of the modules that own a schema (ADR-0143), switched off or not.");
+        foreach (var module in streams) {
+            sb.AppendLine(
+                $"        global::Microsoft.Extensions.DependencyInjection.MigrationServiceCollectionExtensions.AddElarionMigrationStream(services, new {MigrationStreamFqn}");
+            sb.AppendLine("            {");
+            sb.AppendLine($"                Name = {SourceString(module.ModuleName)},");
+            sb.AppendLine($"                Schema = {SourceString(module.Schema!)},");
+            var dependsOn = StreamDependencies(module.ModuleName, composition.Order, withStream);
+            if (dependsOn.Count > 0)
+                sb.AppendLine(
+                    $"                DependsOn = new string[] {{ {string.Join(", ", dependsOn.Select(SourceString))} }},");
+            AppendNames(sb, "                ", "ReadSurface", composition.Reads.Surfaces, module.ModuleName);
+            sb.AppendLine($"                Scopes = new {MigrationStreamScopeFqn}[]");
+            sb.AppendLine("                {");
+            var ns = module.Namespace.Length == 0 ? "null" : SourceString(module.Namespace);
+            sb.AppendLine($"                    new {MigrationStreamScopeFqn}(typeof({module.TypeFqn}).Assembly, {ns}),");
+            if (composition.Parts.TryGetValue(module.ModuleName, out var parts))
+                foreach (var part in parts)
+                    sb.AppendLine($"                    new {MigrationStreamScopeFqn}(typeof({part.RegistrarFqn}).Assembly, null),");
+            sb.AppendLine("                },");
+            sb.AppendLine("            });");
+        }
+    }
+
+    // The modules with a stream that a module depends on, directly or through modules without one, sorted.
+    private static List<string> StreamDependencies(
+        string module,
+        Dictionary<string, List<string>> dependencies,
+        HashSet<string> withStream) {
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<string>(StringComparer.Ordinal) { module };
+        var pending = new Stack<string>();
+        pending.Push(module);
+        while (pending.Count > 0) {
+            if (!dependencies.TryGetValue(pending.Pop(), out var direct))
+                continue;
+
+            foreach (var dependency in direct) {
+                if (!visited.Add(dependency))
+                    continue;
+
+                if (withStream.Contains(dependency))
+                    found.Add(dependency);
+                else
+                    pending.Push(dependency);
+            }
+        }
+
+        return found.ToList();
+    }
+
+    private const string ModuleSwitchesFqn = "global::Elarion.Modules.ModuleSwitches";
+    private const string ModuleSwitchFqn = "global::Elarion.Modules.ModuleSwitch";
+    private const string ModuleSwitchTableName = "__elarionModuleSwitches";
+
+    /// <summary>
+    /// Emits the table <c>ModuleSwitches.EnsureStartable</c> checks configuration against: every composed module, whether
+    /// the host names it as switchable, and the modules it depends on (ADR-0140).
+    /// </summary>
+    private static void AppendModuleSwitchTable(StringBuilder sb, Composition composition) {
+        sb.AppendLine($"    private static readonly {ModuleSwitchFqn}[] {ModuleSwitchTableName} = new {ModuleSwitchFqn}[]");
+        sb.AppendLine("    {");
+        foreach (var entry in composition.Modules) {
+            sb.Append($"        new {ModuleSwitchFqn} {{ Name = {SourceString(entry.ModuleName)}");
+            if (entry.Switchable)
+                sb.Append(", IsSwitchable = true");
+            if (composition.Dependencies.TryGetValue(entry.ModuleName, out var dependencies) && dependencies.Count > 0)
+                sb.Append($", DependsOn = new string[] {{ {string.Join(", ", dependencies.Select(SourceString))} }}");
+            sb.AppendLine(" },");
+        }
+
+        sb.AppendLine("    };");
+        sb.AppendLine();
+    }
+
     /// <summary>
     /// Emits the deployment-resolved client-capability manifest the session bootstrap handler consumes: every module
     /// with its <c>IsModuleEnabled</c> state. The client-visible flags are not part of it: they come from the runtime
-    /// feature-flag catalog (ADR-0079). Always emitted so <c>AddElarionSession(configuration.GetClientCapabilityManifest())</c>
-    /// compiles for every host.
+    /// feature-flag catalog (ADR-0079). The composition entry registers the session with it.
     /// </summary>
     private static void AppendClientCapabilityManifest(StringBuilder sb, List<ModuleEntry> entries) {
         const string ManifestFqn = "global::Elarion.Abstractions.Modules.ClientCapabilityManifest";
@@ -1200,7 +1713,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine();
         sb.AppendLine(
             "    /// <summary>Builds the deployment-resolved client-capability manifest (the module map) the session bootstrap projects.</summary>");
-        sb.AppendLine($"    public static {ManifestFqn} GetClientCapabilityManifest(");
+        sb.AppendLine($"    internal static {ManifestFqn} GetClientCapabilityManifest(");
         sb.AppendLine("        this global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
         sb.AppendLine("    {");
         sb.AppendLine($"        return new {ManifestFqn}");
@@ -1313,7 +1826,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine("        this global::Elarion.Abstractions.Dispatch.HandlerDispatcher dispatcher)");
         sb.AppendLine("    {");
         foreach (var method in methods)
-            RpcMethodEmission.AppendMapHandler(sb, method, "        ", "dispatcher");
+            RpcMethodEmission.AppendMapHandler(
+                sb, method, "        ", "dispatcher", moduleName == UnmatchedModuleName ? null : moduleName);
 
         sb.AppendLine("        return dispatcher;");
         sb.AppendLine("    }");
@@ -1398,7 +1912,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     }
 
     private static void EmitModuleCall(StringBuilder sb, ModuleEntry entry, string statement) {
-        if (entry.IsCore) {
+        if (!entry.Switchable) {
             sb.AppendLine($"        {statement}");
             return;
         }
@@ -1451,8 +1965,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         if (hasHttp)
             statements.Add($"{HttpMethodName(entry.ModuleName)}({target});");
 
-        if (entry.IsCore) {
-            // Core modules with a group hook need a block to scope the local; otherwise emit flat.
+        if (!entry.Switchable) {
+            // An always-on module with a group hook needs a block to scope the local; otherwise emit flat.
             if (useGroup) {
                 sb.AppendLine("        {");
                 foreach (var statement in statements)

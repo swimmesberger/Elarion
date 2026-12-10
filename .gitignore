@@ -71,3 +71,7 @@ apm_modules/
 
 # Python bytecode of the repository tools (tools/)
 __pycache__/
+
+# The composition document a sample writes with `dotnet run -- composition` (ADR-0163): an output of the build,
+# not committed.
+elarion-composition.json

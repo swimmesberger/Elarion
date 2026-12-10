@@ -4,7 +4,7 @@ description: Pre-upload files over an open, resumable transport (tus) or a minim
 ---
 
 A common requirement is to **create an entity (say a `Contract`) and attach files to it**. Over a JSON
-transport (JSON-RPC) the entity and its files cannot travel together — JSON cannot carry binary. So the
+transport (the operation wire) the entity and its files cannot travel together — JSON cannot carry binary. So the
 file is uploaded *separately*, the upload returns a reference, and the entity-creation call carries that
 reference. This is the same shape S3 apps use: **pre-upload, then reference**.
 
@@ -27,7 +27,7 @@ protocol lives only at the HTTP layer.
 | Package | Use it in | Contains |
 | --- | --- | --- |
 | `Elarion.Blobs` | Application | `BlobLifecycleState`, `IBlobLifecycle` (`CommitAsync`/`DeleteExpiredPendingAsync`), the additive `BlobUploadRequest.InitialState`/`ExpiresAt`, the protocol-neutral **staged-upload seam** (`IStagedUploadStore`) with its in-memory default and the garbage collectors, and the owner-checked reader behind the [`UploadedFile`](#passing-an-upload-to-a-handler) handler parameter (`AddElarionUploadedFiles`). |
-| `Elarion.Blobs.PostgreSql` | Infrastructure / host | The lifecycle on the PostgreSQL store (`state`/`expires_at` columns with a partial index, `AddElarionPostgreSqlBlobLifecycle`) and durable staged-upload staging (`UseElarionStagedUploads`, `AddElarionPostgreSqlStagedUploads`) so in-progress uploads survive restarts. |
+| `Elarion.Blobs.PostgreSql` | Infrastructure / host | The lifecycle on the PostgreSQL store (`state`/`expires_at` columns with a partial index, `AddElarionPostgreSqlBlobLifecycle`) and durable staged-upload staging (`AddElarionPostgreSqlStagedUploads`) so in-progress uploads survive restarts, both on the SQL session with tables from migration streams of their own. |
 | `Elarion.Blobs.Azure` | Infrastructure / host | The same two roles on Azure Blob Storage: blob store + lifecycle over blob metadata, and native staging over append blobs (`AddElarionAzureBlobLifecycle`, `AddElarionAzureStagedUploads`). |
 | `Elarion.Blobs.Tus` | Host | The tus 1.0 resumable transport (`MapElarionResumableBlobUploads`, `AddElarionResumableBlobUploads`) — a pure protocol adapter over the staging seam. |
 | `Elarion.Blobs.AspNetCore` | Host | The minimal direct-upload endpoint (`MapElarionBlobUploads`, `AddElarionBlobUploads`) and the owner-scoped streaming download endpoint (`MapElarionBlobDownloads`). |
@@ -49,7 +49,7 @@ operations:
 
 | Method | Purpose |
 | --- | --- |
-| `CommitAsync(blobRef, ct)` | Promotes a `Pending` blob to `Committed` and clears its expiry. Idempotent; participates in the **caller's** transaction (it mutates within the ambient transaction and persists on the caller's `SaveChangesAsync`), so the commit and the entity insert are atomic. Returns `false` when the blob no longer exists. |
+| `CommitAsync(blobRef, ct)` | Promotes a `Pending` blob to `Committed` and clears its expiry. Idempotent; on the PostgreSQL store it joins the **caller's** unit of work (a guarded `UPDATE` on the scope's SQL session), so the commit and the entity insert are atomic, and outside a unit of work it is durable at once. Returns `false` when the blob no longer exists. |
 | `DeleteExpiredPendingAsync(olderThanUtc, batchSize, ct)` | The garbage-collection entry point. |
 
 A `Pending` blob has two fates. Either an application **commits** it — the pre-upload-then-reference pattern
@@ -60,14 +60,14 @@ after its TTL (see [temp-file flows](#streaming-downloads-and-temp-file-flows)).
 Register the PostgreSQL lifecycle and its background collector:
 
 ```csharp
-services.AddElarionPostgreSqlBlobLifecycle<AppDbContext>(); // store + lifecycle + GC sweeper
-// (streaming reads clone the context's connection — no other wiring, ADR-0041)
-// in OnModelCreating:
-modelBuilder.UseElarionBlobStorage();
+builder.Services.AddElarionMigrations();                    // creates the blob tables
+builder.Services.AddElarionPostgreSqlBlobLifecycle();       // store + lifecycle + GC sweeper
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the SQL session, the unit of work
 ```
 
-This adds `state` and `expires_at` columns plus a partial index over pending rows; create a migration
-(or `EnsureCreated` for throwaway databases) as for any model change.
+The `state` and `expires_at` columns and the partial index over pending rows are part of the tables the store's
+`Elarion.Blobs` migration stream creates (see [PostgreSQL setup](/docs/capabilities/blob-storage#postgresql-setup));
+there is nothing to map in your `DbContext`.
 
 ### Attaching a file to an entity
 
@@ -108,10 +108,10 @@ If the handler rolls back, the blob stays `Pending` and the collector reclaims i
 the race and a never-committed upload is always reclaimed.
 
 <Callout type="info">
-The blob store is registered against your `DbContext` as a scoped service, so `CommitAsync` shares the
-same `DbContext` and transaction as your handler — no extra wiring. Wrap the handler in a transaction
-decorator (or rely on `SaveChangesAsync`'s implicit transaction) so the promote and the insert commit
-together.
+The PostgreSQL blob store is a scoped service on the scope's SQL session, the unit of work your `DbContext` is
+enlisted in, so `CommitAsync` runs in the same transaction as your handler's writes, whether they go through the
+context or the session — no extra wiring. A command runs in a unit of work by default; a handler that opted out
+(`[NoTransaction]`) opens one around the promote and the insert so they commit together.
 </Callout>
 
 ## Upload transports
@@ -152,23 +152,16 @@ past a retention window:
 
 ```csharp
 services.AddElarionResumableBlobUploads();
-services.AddElarionPostgreSqlStagedUploads<AppDbContext>();
-modelBuilder.UseElarionBlobStorage();  // blob tables, in OnModelCreating
-modelBuilder.UseElarionStagedUploads(); // staging table, in OnModelCreating
+services.AddElarionPostgreSqlStagedUploads();   // with AddElarionPostgreSql and AddElarionMigrations
 ```
 
 `AddElarionPostgreSqlStagedUploads` also wires the PostgreSQL **blob lifecycle** and its
 `BlobGarbageCollector` (idempotently, via `AddElarionPostgreSqlBlobLifecycle`) — a completed upload
-produces a *pending* blob, so without that collector an abandoned upload would leak its blob forever. Map
-the blob tables with `UseElarionBlobStorage()` alongside the staging table. Both wiring methods take
-optional `tableName` (plus `contentTableName` on the blob side) and `schema` parameters and a `snakeCase`
-toggle (default `true`; `false` switches to PascalCase names — `StagedUploads`,
-`StoredBlobs`/`BlobContents`); the stores' raw Npgsql SQL (content streaming and the staging conditional
-append) is built from the EF model, so the overrides apply there too. On a `[GenerateDbSets]` context,
-`[GenerateElarionBlobStorage]` and `[GenerateElarionStagedUploads]` (each with optional
-`SnakeCase`/`TableName`/`Schema` — the blob attribute also takes `ContentTableName`) replace the
-hand-written calls: the bundled generators emit the `DbSet`s and apply the same configuration through the
-EF generator's model-config seam (`ELBLB001`/`ELBLB002` if `[GenerateDbSets]` is missing). A completed
+produces a *pending* blob, so without that collector an abandoned upload would leak its blob forever. The
+staging table `staged_uploads` is version 1 of the store's own migration stream, `Elarion.Blobs.StagedUploads`
+(history `elarion_staged_uploads_schema_history`), beside the blob store's `Elarion.Blobs`; nothing of either is in
+your `DbContext`. Completion writes the pending blob and marks the session complete in one transaction on the
+scope's SQL session: the caller's unit of work when one is open, otherwise one the store opens. A completed
 session row is retained for `ResumableBlobUploadOptions.CompletedSessionRetention` (default 1 hour) so a client `HEAD`
 can still fetch the reference, then reclaimed; the session collector applies a
 `StagedUploadGcOptions.SafetyMargin` (default 1 minute) to the expiry cutoff, mirroring the blob
@@ -216,8 +209,8 @@ configured values — the route prefix, the container — reads `IOptions<BlobUp
 cancel and download endpoints carries `X-Content-Type-Options: nosniff`.
 
 <Callout type="warn">
-Both transports bake the current user's id into the upload, so the host must register an `ICurrentUser`
-(via `AddElarionCurrentUser` or the optional Identity integration) and opt the route group into
+Both transports bake the current user's id into the upload, so the host needs an authenticated `ICurrentUser`
+(the claims-based one `builder.AddElarion(…)` registers, or the optional Identity integration) and opts the route group into
 `.RequireAuthorization(...)`. Per-endpoint authorization is the host's job, as for all generated routes.
 </Callout>
 
@@ -270,12 +263,12 @@ The client names the policy, and the record it is for, when it uploads:
 
 ## Passing an upload to a handler
 
-A handler takes an upload as an **`UploadedFile`** member: on every JSON surface (JSON-RPC, MCP, HTTP bodies) a plain
+A handler takes an upload as an **`UploadedFile`** member: on every JSON surface (the operation wire, MCP, HTTP bodies) a plain
 string, the blob id the upload endpoint answered with. It reads, keeps or discards the file only through
 **`IUploadedFiles`**, never by handing that id to `IBlobStore` itself:
 
 ```csharp
-services.AddElarionPostgreSqlBlobLifecycle<AppDbContext>();
+services.AddElarionPostgreSqlBlobLifecycle();
 services.AddElarionBlobUploads(o => o.Ttl = TimeSpan.FromHours(2));   // and/or AddElarionResumableBlobUploads
 services.AddElarionUploadedFiles();                                   // IUploadedFiles
 
@@ -307,7 +300,7 @@ public sealed class AnalyzeStatement(IUploadedFiles uploads, StatementParser par
 | --- | --- |
 | `OpenAsync(file, constraints?, ct)` | Opens the content for reading. The upload stays pending, so the next step of a flow opens it again. Dispose the result. |
 | `CommitAsync(file, constraints?, ct)` | Keeps it: promotes the pending blob inside the caller's transaction ([above](#attaching-a-file-to-an-entity)) and answers a `CommittedUpload` (`BlobId`, `FileName`, `ContentType`, `Length`, `ContentSha256`) for the record. Needs an `IBlobLifecycle`. |
-| `DeleteAsync(file, ct)` | Discards it now instead of after its TTL. Idempotent; `false` when there was nothing of the caller's to delete. On the PostgreSQL store it saves the `DbContext` it shares with the handler: call it after the handler's own save ([below](#streaming-downloads-and-temp-file-flows)). |
+| `DeleteAsync(file, ct)` | Discards it now instead of after its TTL. Idempotent; `false` when there was nothing of the caller's to delete. On the PostgreSQL store it joins the handler's unit of work ([below](#streaming-downloads-and-temp-file-flows)). |
 
 Every operation answers only an upload that is **still pending**, whose recorded owner is **exactly the current
 user**, and that lies in an **upload container** (`UploadedFilesOptions.Containers`, default `uploads`, the container
@@ -324,7 +317,7 @@ reference no longer opens it.
 | `upload.file_extension` | The stored file name does not end in one of `UploadConstraints.FileExtensions` (case-insensitive; a file uploaded without a name is stored as `upload`). | `UploadFileExtensionData`: the accepted `fileExtensions`, the file's `fileName` |
 
 The limits are checked in that order, and the first one the file breaks answers. All four are `Validation` errors
-(JSON-RPC `-32602`, HTTP `400`) the handler returns. A request that
+(HTTP `400` on the operation wire and an `[HttpEndpoint]`) the handler returns. A request that
 [declares its limits](#declaring-the-limits-on-the-member) has `upload.not_found` and the code of each declared limit,
 with its payload, in its error contract already. A handler that only passes `UploadConstraints` declares the codes it
 can produce with their payload:
@@ -445,7 +438,6 @@ public async ValueTask<Result<Unit>> HandleAsync(ImportRows.Command command, Can
         await importer.IngestAsync(file.Content, ct);   // stream and process
     }
 
-    await db.SaveChangesAsync(ct);                      // the handler's own save first (see below)
     await uploads.DeleteAsync(command.File, ct);        // reclaim now — no waiting for the GC
     return Unit.Value;
 }
@@ -461,14 +453,6 @@ imported rows and **rolls back with them** if the import fails, leaving the file
 calling `DeleteAsync` inside the handler is safe. On an **external store (Azure Blob Storage)** the delete is
 an immediate side effect, not part of your database transaction, so delete only **after** the import
 transaction commits — or skip the explicit delete and let the garbage collector reclaim it.
-</Callout>
-
-<Callout type="warn">
-On the PostgreSQL store, `DeleteAsync` removes the blob row through the scoped `DbContext` it shares with the handler
-and calls `SaveChangesAsync` on it. That save writes **everything the handler still tracks** at that moment, not only
-the delete. Call `DeleteAsync` **after** the handler's own `SaveChangesAsync`, as the example does, never between
-changing tracked entities and saving them: a delete in between would save half-made changes before the handler
-validated or finished them.
 </Callout>
 
 Note the handler works with the **pending blob** the upload produced, never the staging *session*: by the

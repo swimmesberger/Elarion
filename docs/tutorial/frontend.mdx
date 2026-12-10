@@ -10,9 +10,10 @@ deliberately pragmatic.
 
 <Callout type="info">
   To run the whole chain with one command, add the web app to the Aspire app host with
-  `builder.AddViteApp("web", "../../web").WithReference(api).WithEnvironment("VITE_API_URL", api.GetEndpoint("http"))`,
+  `builder.AddViteApp("web", "../../web").WithReference(api).WithEnvironment("VITE_API_URL", api.GetEndpoint("https"))`,
   capturing the API resource as `var api = builder.AddProject<Projects.Billing_Api>("api")…` (package `Aspire.Hosting.JavaScript`). Then `dotnet run` on the app host starts PostgreSQL, the API,
-  and the Vite dev server together, with the API URL injected as `VITE_API_URL`. The runnable
+  and the Vite dev server together, with the API's https URL injected as `VITE_API_URL`, so the browser calls the
+  operations over HTTP/2. The runnable
   [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) wires it this way.
 </Callout>
 
@@ -85,7 +86,7 @@ Install the generator and TanStack Query (plus Zod, which the generated schemas 
 
 ```bash
 npm install @tanstack/react-query zod
-npm install -D @swimmesberger/elarion-jsonrpc-client-generator
+npm install -D @swimmesberger/elarion-client-generator
 ```
 
 Add a script so regenerating is one command, and run it against the schema the backend emits:
@@ -93,7 +94,7 @@ Add a script so regenerating is one command, and run it against the schema the b
 ```json title="web/package.json"
 {
   "scripts": {
-    "gen:rpc": "elarion-jsonrpc-client-generator --schema ../rpc-schema.json --out src/generated"
+    "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated"
   }
 }
 ```
@@ -111,18 +112,24 @@ whenever a handler's request/response shape changes — the frontend types follo
 
 ### Wrap the client with auth
 
-`createRpcApi` is framework-neutral. Wrap it once with your base URL and a token resolver. Passing
-`headers` as a function means each request reads the current token.
+`createRpcApi` is framework-neutral. Wrap it once with your base URL and a token resolver. Each call goes to the
+operation's own URL under that base (`rpc.clients.create` posts to `…/rpc/clients.create`); `rpcPrefix` is the prefix
+the host mapped the operations at, from the schema. Passing `headers` as a function means each request reads the
+current token.
 
 ```ts title="web/src/lib/rpc.ts"
-import { createRpcApi } from "@/generated/rpc-client"
+import { createRpcApi, rpcPrefix } from "@/generated/rpc-client"
 import { getAccessToken } from "@/lib/auth"
 
 export const rpc = createRpcApi({
-  url: import.meta.env.VITE_API_URL + "/rpc",
+  url: import.meta.env.VITE_API_URL + rpcPrefix,
   headers: () => ({ Authorization: `Bearer ${getAccessToken()}` }),
 })
 ```
+
+A query such as `clients.list` is sent with the `QUERY` method, a command with `POST`. A cross-origin call (the Vite
+dev server and the API are two origins) needs a CORS policy on the host that allows the `QUERY` method; or pass
+`queryMethod: 'POST'` to send queries with `POST`.
 
 </Step>
 
@@ -310,9 +317,10 @@ export function CreateClientDialog() {
 ```
 
 <Callout type="info">
-  `err.message` carries whatever your host mapped from `AppError` — a duplicate email
-  (`AppError.Conflict`) or a server-side validation failure surfaces as a typed JSON-RPC error the
-  mutation rejects with, so the toast shows a real message without any extra plumbing. Shape errors
+  `err.message` carries the message of the `AppError` — a duplicate email (`AppError.Conflict`, `409`) or a
+  server-side validation failure (`400`) surfaces as a typed `RpcError` the mutation rejects with, read from the
+  problem details body, so the toast shows a real message without any extra plumbing; `err.isConflict` and
+  `err.code` let a page branch on it. Shape errors
   usually never reach the server at all: the generated client pre-validates params against the
   schema's constraints (the DataAnnotations you put on the `Command`) and rejects locally with an
   `RpcParamsValidationError`.
@@ -322,10 +330,10 @@ export function CreateClientDialog() {
 
 <Step>
 
-### One round-trip for the dashboard
+### Both lists for the dashboard
 
-The dashboard needs both lists at once. The generated `$batch` helper sends them in a single HTTP
-request and preserves order; each item resolves independently, so one failure does not sink the other.
+The dashboard needs both lists at once. Send the two calls in parallel: each is one request to its operation's URL,
+and over HTTP/2 they share one connection. Each settles independently, so one failure does not sink the other.
 
 ```ts title="web/src/hooks/useDashboard.ts"
 import { useQuery } from "@tanstack/react-query"
@@ -334,11 +342,13 @@ import { rpc } from "@/lib/rpc"
 export function useDashboard() {
   return useQuery({
     queryKey: ["dashboard"],
-    queryFn: () =>
-      rpc.$batch([
-        rpc.$request.clients.list({}),
-        rpc.$request.invoices.list({}),
-      ] as const),
+    queryFn: async ({ signal }) => {
+      const [clients, invoices] = await Promise.allSettled([
+        rpc.clients.list({}, { signal }),
+        rpc.invoices.list({}, { signal }),
+      ])
+      return { clients, invoices }
+    },
   })
 }
 ```
@@ -349,16 +359,20 @@ export function useDashboard() {
 
 ## What you built
 
-A fullstack billing app where a single C# handler is a use case, a DI registration, a JSON-RPC method,
-an MCP tool, a schema-exported contract, and — after `npm run gen:rpc` — a typed, cancellable frontend
+A fullstack billing app where a single C# handler is a use case, a DI registration, an operation at its own
+URL, an MCP tool, a schema-exported contract, and — after `npm run gen:rpc` — a typed, cancellable frontend
 call. The backend pieces compose through generated wiring; the frontend stays a thin, type-safe shell
 over the same contract.
 
 From here, the natural next moves:
 
 <Cards>
+  <Card title="UI packages" href="/docs/concepts/frontend-modules/ui-packages">
+    Replace the hand-written tables, dialogs and query hooks with Elarion's data table and command form, bound to
+    the same generated client. The runnable Billing sample has made that move.
+  </Card>
   <Card title="Telemetry" href="/docs/capabilities/telemetry">
-    Point the OTLP exporter at a collector and watch RPC, cache, scheduler, and resilience spans nest
+    Point the OTLP exporter at a collector and watch request, cache, scheduler, and resilience spans nest
     under each handler.
   </Card>
   <Card title="MCP server" href="/docs/capabilities/transports/mcp">

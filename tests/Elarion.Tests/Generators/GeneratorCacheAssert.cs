@@ -32,7 +32,7 @@ internal static class GeneratorCacheAssert {
             [generator.AsSourceGenerator()],
             parseOptions: parseOptions,
             additionalTexts: null,
-            optionsProvider: null,
+            optionsProvider: RootNamespaceOptions.Host,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, true));
 
         driver = driver.RunGenerators(compilation);
@@ -89,7 +89,7 @@ internal static class GeneratorCacheAssert {
             [generator.AsSourceGenerator()],
             parseOptions: parseOptions,
             additionalTexts: null,
-            optionsProvider: null,
+            optionsProvider: RootNamespaceOptions.Host,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, true));
 
         driver = driver.RunGenerators(compilation);

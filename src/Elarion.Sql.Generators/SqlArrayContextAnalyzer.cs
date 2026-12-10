@@ -141,7 +141,7 @@ public sealed class SqlArrayContextAnalyzer : DiagnosticAnalyzer {
     }
 
     // Mirrors the handler's runtime rule: IEnumerable expands, except string and byte[] (always scalars).
-    private static bool IsExpandedCollection(ITypeSymbol type) {
+    internal static bool IsExpandedCollection(ITypeSymbol type) {
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
             type = nullable.TypeArguments[0];
 

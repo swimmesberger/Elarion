@@ -22,27 +22,38 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     private readonly string? _schema;
     private readonly long _advisoryLockKey;
     private readonly ILogger _logger;
+    private readonly string? _rolePrefix;
+    private readonly IReadOnlyList<string> _modulesWithoutSchema;
+    private readonly bool _tenantRows;
 
     public PostgreSqlMigrationDatabase(string connectionString, MigrationOptions options,
-        long advisoryLockKey, ILogger? logger = null)
-        : this(options, advisoryLockKey, logger) {
+        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null,
+        IReadOnlyList<string>? modulesWithoutSchema = null, SqlTenantRowsSetting? tenantRows = null)
+        : this(options, advisoryLockKey, logger, modulesWithoutSchema) {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        _tenantRows = tenantRows is not null;
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(connectionString).SearchPath);
         _connectionString = connectionString;
+        _rolePrefix = boundaries?.ResolvePrefix(connectionString);
     }
 
     public PostgreSqlMigrationDatabase(NpgsqlDataSource dataSource, MigrationOptions options,
-        long advisoryLockKey, ILogger? logger = null)
-        : this(options, advisoryLockKey, logger) {
+        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null,
+        IReadOnlyList<string>? modulesWithoutSchema = null, SqlTenantRowsSetting? tenantRows = null)
+        : this(options, advisoryLockKey, logger, modulesWithoutSchema) {
         ArgumentNullException.ThrowIfNull(dataSource);
+        _tenantRows = tenantRows is not null;
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).SearchPath);
         _dataSource = dataSource;
+        _rolePrefix = boundaries?.ResolvePrefix(dataSource.ConnectionString);
     }
 
-    private PostgreSqlMigrationDatabase(MigrationOptions options, long advisoryLockKey, ILogger? logger) {
+    private PostgreSqlMigrationDatabase(MigrationOptions options, long advisoryLockKey, ILogger? logger,
+        IReadOnlyList<string>? modulesWithoutSchema) {
         ArgumentNullException.ThrowIfNull(options);
         MigrationTableName.Validate(options.HistoryTableName);
         _options = options;
+        _modulesWithoutSchema = modulesWithoutSchema ?? [];
         _advisoryLockKey = advisoryLockKey;
         _logger = logger ?? NullLogger.Instance;
     }
@@ -54,6 +65,8 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     public async Task<IMigrationSession> ConnectAsync(bool exclusive, CancellationToken cancellationToken) {
         var (connection, lifetime) = await OpenConnectionAsync(cancellationToken);
         try {
+            // Before anything is locked or changed: a server older than 16 is refused (ADR-0177).
+            PostgreSqlServerVersion.EnsureSupported(connection);
             if (exclusive) {
                 await AcquireLockAsync(connection, cancellationToken);
                 if (_schema is not null) await EnsureSchemaAsync(connection, _schema, cancellationToken);
@@ -68,12 +81,15 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
             connection,
             lifetime,
             _schema,
-            _options.HistoryTableName,
             CommandTimeoutSeconds,
             exclusive,
             _advisoryLockKey,
             LockTimeoutSeconds,
-            _logger);
+            _logger,
+            _rolePrefix,
+            _options.HistoryTableName,
+            _modulesWithoutSchema,
+            _tenantRows);
     }
 
     /// <summary>

@@ -39,13 +39,14 @@ public sealed class ClientDunningActorTests {
         if (timeProvider is not null) services.AddSingleton<TimeProvider>(timeProvider);
 
         // The snapshot store behind IActorState<ClientDunningState> (ADR-0047). Production registers the
-        // PostgreSQL store (AddElarionPostgreSqlActorSnapshots<BillingDbContext>); tests swap the seam for
+        // PostgreSQL store (AddElarionPostgreSqlActorSnapshots); tests swap the seam for
         // an in-memory fake — actor code and generated wiring are identical either way. The reader is the
         // query-side companion GetClientDunning consumes.
         services.AddSingleton<IActorSnapshotStore>(new InMemorySnapshotStore());
         services.AddSingleton<IActorStateReader, ActorStateReader>();
         services.AddElarionJson();
-        services.ConfigureElarionJson(options => options.TypeInfoResolvers.Add(InvoicingJsonContext.Default));
+        services.ConfigureElarionJson(
+            options => options.TypeInfoResolvers.Add(InvoicingModuleElarionJsonMetadata.Default));
 
         // The generated per-module registration: wires the actor system, the ClientDunningActor, and its
         // keyed InvoiceOverdue relay (+ the integration-subscription descriptor).

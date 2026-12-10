@@ -6,11 +6,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.JsonRpc\Elarion.JsonRpc.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.Mcp\Elarion.AspNetCore.Mcp.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.OpenApi\Elarion.AspNetCore.OpenApi.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Migrations.EntityFrameworkCore\Elarion.Migrations.EntityFrameworkCore.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.EntityFrameworkCore.UnitOfWork\Elarion.EntityFrameworkCore.UnitOfWork.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Caching\Elarion.Caching.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Caching.PostgreSql\Elarion.Caching.PostgreSql.csproj"/>
@@ -20,16 +23,23 @@
     <ProjectReference Include="..\Billing.Infrastructure\Billing.Infrastructure.csproj"/>
   </ItemGroup>
 
-  <!-- The host runs the Elarion generator to emit the module bootstrapper (RPC/HTTP/MCP maps,
-       ConfigureAllServices). Building from source we reference the generator project as an analyzer. -->
+  <!-- The host runs the Elarion generator, which emits the bootstrapper and builder.AddElarion(…) in an application
+       assembly. Building from source we reference the generator project as an analyzer. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
   </ItemGroup>
 
+  <!-- The application's migration scripts; the first is the EF Core model's create script. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations/**/*.sql"/>
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer"/>
+    <!-- Security floor for IdentityModel's transitive Microsoft.Bcl.Cryptography (GHSA-jhxf-6qff-p2jg). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography"/>
     <PackageReference Include="OpenTelemetry.Extensions.Hosting"/>
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore"/>
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol"/>

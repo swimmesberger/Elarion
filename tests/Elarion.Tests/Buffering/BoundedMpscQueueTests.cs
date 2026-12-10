@@ -119,7 +119,13 @@ public sealed class BoundedMpscQueueTests {
         }
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
-        allocated.Should().Be(0, "TryEnqueue and TryDequeue are the family's zero-allocation promise");
+        // Zero expected from the queue, but the runtime occasionally charges one-off work to this thread inside
+        // the window (tiering, an on-stack replacement of this loop, GC bookkeeping): a run once measured 4 KB.
+        // A bound per operation absorbs that without letting a real per-operation allocation (>= 24 B each,
+        // >= 2.4 MB in total) pass.
+        var bytesPerOp = allocated / (double)iterations;
+        bytesPerOp.Should().BeLessThan(1.0,
+            $"TryEnqueue and TryDequeue are the family's zero-allocation promise, but measured {bytesPerOp:F2} B/op");
     }
 
     [Fact]

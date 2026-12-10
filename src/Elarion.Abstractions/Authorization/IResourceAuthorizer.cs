@@ -16,7 +16,7 @@ namespace Elarion.Abstractions.Authorization;
 /// <c>Elarion.Authorization.EntityFrameworkCore</c>) asks the entity's <c>IQueryAuthorizer&lt;T&gt;</c>, so the point
 /// check and the list filter are one rule — owner, sharing, bypass and every composed alternative included. Every
 /// other type goes to the general backend: the resource-grants table (a share with the caller's user or any of their
-/// roles) once <c>AddElarionResourceAuthorization</c> is called, and otherwise a fail-closed denial.
+/// roles) once <c>AddElarionPostgreSqlResourceGrants</c> is called, and otherwise a fail-closed denial.
 /// </para>
 /// <para>
 /// A per-type check is a keyed <see cref="IResourceAuthorizer"/> whose service key is the resource

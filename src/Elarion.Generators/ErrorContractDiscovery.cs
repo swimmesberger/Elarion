@@ -6,11 +6,11 @@ using Microsoft.CodeAnalysis;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Collects a handler's declared error contract (ADR-0080): the <c>[ProducesError]</c> declarations on the handler
-/// plus the failures the framework pipeline adds where they are statically knowable (request validation,
-/// authorization requirements, feature gates, idempotency, previews, declared upload limits);
-/// <see cref="ErrorContractScopes"/> later adds the declarations the operation inherits from its pipeline decorators,
-/// its module and its assembly. The result is published with the operation, so the schema export and the generated
+/// Collects a handler's declared error contract (ADR-0080, ADR-0170): the cases of its result
+/// (<c>Result&lt;T, TError1, …&gt;</c>), the <c>[ProducesError]</c> declarations of the errors it forwards, plus the
+/// failures the framework pipeline adds where they are statically knowable (request validation, authorization
+/// requirements, feature gates, idempotency, previews, declared upload limits); <see cref="ErrorContractScopes"/> later
+/// adds the declarations the operation inherits from its pipeline decorators. The result is published with the operation, so the schema export and the generated
 /// clients describe every failure the operation can report. Also verifies that the response graph does not opt
 /// members out of the serializer contract (ADR-0082).
 /// </summary>
@@ -20,7 +20,7 @@ internal static class ErrorContractDiscovery {
     private const string ErrorKindMetadataName = "Elarion.Abstractions.ErrorKind";
     private const string JsonIgnoreAttributeMetadataName = "System.Text.Json.Serialization.JsonIgnoreAttribute";
     private const string ElarionValidationExtensionsMetadataName =
-        "Elarion.Validation.ElarionValidationServiceCollectionExtensions";
+        "Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions";
 
     // Default error codes per ErrorKind member name: a copy of Elarion.Abstractions.ErrorCodes.ForKind that the
     // generator cannot reference (it targets netstandard2.0); a test asserts both stay equal.
@@ -46,7 +46,9 @@ internal static class ErrorContractDiscovery {
         "Elarion.Abstractions.Authorization.RequirePermissionAttribute",
         "Elarion.Abstractions.Authorization.RequireRoleAttribute",
         "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
-        "Elarion.Abstractions.Authorization.RequireResourceAttribute"
+        "Elarion.Abstractions.Authorization.RequireResourceAttribute",
+        "Elarion.Abstractions.Authorization.RequirePermissionForAttribute",
+        OperationDefaults.RequireAuthenticatedAttribute
     ];
 
     public static readonly DiagnosticDescriptor InvalidErrorCode = new(
@@ -73,7 +75,7 @@ internal static class ErrorContractDiscovery {
         "Response member '{0}' of handler '{1}' is non-nullable but is annotated [JsonIgnore(Condition = {2})]. "
         + "Non-nullable members are required on the wire, so the serializer must always write them. Make the "
         + "member nullable to declare it optional, or remove the ignore condition.",
-        "Elarion.JsonRpc",
+        "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
 
@@ -114,6 +116,13 @@ internal static class ErrorContractDiscovery {
         var location = handler.Locations.FirstOrDefault();
         for (var current = handler; current is not null; current = current.BaseType)
             ReadDeclarations(current.GetAttributes(), owner, _ => location, byCode, report);
+
+        // The handler's own errors, the cases of its result (ADR-0170). A case wins over a [ProducesError] of the same
+        // code, which the handler generator reports (ELRPC021); invalid cases are reported there too and skipped here.
+        if (HandlerShape.FindHandlerInterface(handler) is { } handlerInterface
+            && ErrorUnionShape.TryRead(handlerInterface.TypeArguments[1], out _, out var cases))
+            foreach (var declared in ErrorUnionShape.Declarations(cases))
+                byCode[declared.Code] = declared;
 
         // The handler's own declaration wins over an implied one, so an upload code declared with another payload than
         // the one IUploadedFiles answers with (typically none, as before the payloads existed) would hide the typed data.
@@ -182,9 +191,9 @@ internal static class ErrorContractDiscovery {
             .ToEquatableArray();
     }
 
-    // The failures the framework pipeline adds to a handler. Only what is knowable from the handler's own
-    // attributes and request graph: assembly/module authorization defaults are not visible per handler, which is
-    // why the runtime check always admits the default unauthorized/forbidden codes.
+    // The failures the framework pipeline adds to a handler: what is knowable from the handler's own attributes and
+    // request graph, and the operation's implicit requirement (ADR-0141), which refuses with unauthorized/forbidden
+    // like a declared one. The runtime check admits the default unauthorized/forbidden codes regardless.
     private static IEnumerable<ErrorDeclaration> ImpliedErrors(
         INamedTypeSymbol handler, INamedTypeSymbol requestType, Compilation compilation, bool isIdempotent,
         ITypeSymbol? responseValueType) {
@@ -210,7 +219,8 @@ internal static class ErrorContractDiscovery {
                     hasHiddenResource = true;
             }
 
-        if (hasAuthorization) {
+        // A [Handler] responds with Result<T>, so it can always refuse: an undeclared one takes the implicit requirement.
+        if (hasAuthorization || OperationDefaults.TakesImplicitRequirement(handler, requestType, canRefuse: true)) {
             yield return new ErrorDeclaration("unauthorized", "Unauthorized", null);
             yield return new ErrorDeclaration("forbidden", "Forbidden", null);
         }
@@ -221,6 +231,9 @@ internal static class ErrorContractDiscovery {
             yield return new ErrorDeclaration("idempotency.key_required", "Validation", null);
             yield return new ErrorDeclaration("idempotency.in_progress", "Conflict", null);
             yield return new ErrorDeclaration("idempotency.key_reused", "BusinessRule", null);
+            // The idempotency decorator owns the command's unit of work and answers its concurrency failures.
+            foreach (var concurrency in ConcurrencyErrors)
+                yield return concurrency;
         }
 
         // A previewable command (ADR-0104): exactly where the preview decorator attaches, it can refuse a stale
@@ -231,6 +244,10 @@ internal static class ErrorContractDiscovery {
             yield return new ErrorDeclaration(
                 "preview.changed", "Conflict", responseValueType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
             yield return new ErrorDeclaration("preview.unsupported", "Internal", null);
+            // The preview decorator owns the unit of work of a preview and of a checked commit, and answers its
+            // concurrency failures.
+            foreach (var concurrency in ConcurrencyErrors)
+                yield return concurrency;
         }
 
         // Declared upload limits (ADR-0105): exactly where the upload-limits decorator attaches, the handler reads
@@ -247,6 +264,17 @@ internal static class ErrorContractDiscovery {
                 yield return new ErrorDeclaration("upload.file_extension", "Validation", UploadFileExtensionDataFqn);
         }
     }
+
+    /// <summary>
+    /// The answers of the owner of a command's unit of work to a concurrency failure (ADR-0138,
+    /// <c>ErrorCodes.Concurrency*</c>): implied exactly where <c>TransactionDecorator</c>, the idempotency decorator or
+    /// the preview decorator owns the unit of work.
+    /// </summary>
+    public static readonly ErrorDeclaration[] ConcurrencyErrors = [
+        new("concurrency.conflict", "Conflict", null),
+        new("concurrency.contended", "Conflict", null),
+        new("concurrency.locked", "Conflict", null)
+    ];
 
     private const string UploadTooLargeDataFqn = "global::Elarion.Abstractions.UploadTooLargeData";
     private const string UploadContentTypeDataFqn = "global::Elarion.Abstractions.UploadContentTypeData";

@@ -7,6 +7,7 @@ using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Previews;
 using Elarion.Abstractions.Serialization;
+using Microsoft.Extensions.Logging;
 
 namespace Elarion.Pipeline;
 
@@ -19,8 +20,8 @@ namespace Elarion.Pipeline;
 /// <para>
 /// Auto-attached by the handler generator to every handler whose request implements
 /// <see cref="IPreviewableRequest"/> and whose response is <c>Result&lt;TOutcome&gt;</c>, just inside idempotency and
-/// outside the application's <c>[DecoratorList]</c>: under <c>[Idempotent]</c> its scope nests in the idempotency
-/// decorator's transaction (a savepoint), and an application transaction decorator inside it nests in its scope.
+/// outside the transaction stage (ADR-0146): under <c>[Idempotent]</c> its scope nests in the idempotency decorator's
+/// transaction (a savepoint), and the transaction stage inside it nests in its scope.
 /// </para>
 /// <para>
 /// An ordinary call (no <see cref="IPreviewableRequest.Preview"/>, no
@@ -37,6 +38,11 @@ namespace Elarion.Pipeline;
 /// metadata.
 /// </para>
 /// <para>
+/// A concurrency failure of the decorator's own unit of work — its begin, or the commit of an unchanged outcome — is
+/// answered as <c>TransactionDecorator</c> answers it (ADR-0138): the registered translators first, then a conflict
+/// with one of the <c>concurrency.*</c> codes; any other exception propagates.
+/// </para>
+/// <para>
 /// When the outcome has members visible by permission (<see cref="Abstractions.Authorization.VisibleWithAttribute"/>),
 /// the generator also passes the caller's permission check and the copy that hides them, and the fingerprint covers the
 /// outcome as this caller sees it. A hash over members the caller may not see would let it confirm a guess of their
@@ -50,10 +56,21 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
     IUnitOfWork? unitOfWork,
     IElarionJsonSerialization json,
     IPermissionChecker? permissions = null,
-    Func<TOutcome, IPermissionChecker, TOutcome>? visibleTo = null
+    Func<TOutcome, IPermissionChecker, TOutcome>? visibleTo = null,
+    IEnumerable<IUnitOfWorkFailureTranslator>? failureTranslators = null,
+    IEnumerable<IConcurrencyFailureClassifier>? concurrencyFailureClassifiers = null,
+    HandlerMetadata? handler = null,
+    ILoggerFactory? loggerFactory = null
 ) : IHandler<TRequest, Result<TOutcome>>
     where TRequest : IPreviewableRequest
     where TOutcome : IPreviewOutcome<TOutcome> {
+    // The container resolves IEnumerable<T> as an array, so the common case copies nothing.
+    private readonly IUnitOfWorkFailureTranslator[] _failureTranslators =
+        failureTranslators as IUnitOfWorkFailureTranslator[] ?? [.. failureTranslators ?? []];
+
+    private readonly IConcurrencyFailureClassifier[] _classifiers =
+        concurrencyFailureClassifiers as IConcurrencyFailureClassifier[] ?? [.. concurrencyFailureClassifiers ?? []];
+
     /// <inheritdoc />
     /// <remarks>
     /// Once the handler has succeeded the outcome is decided, so the flush, the fingerprint and the final commit or
@@ -76,11 +93,38 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
                 ErrorCodes.PreviewUnsupported));
         }
 
+        // A concurrency failure of this decorator's own unit of work (its begin, or the commit of an unchanged outcome)
+        // is answered as the other owners of a command's unit of work answer it (ADR-0138); a failure inside the
+        // handler's nested scope is answered there by the transaction decorator, when the pipeline holds one, except an
+        // aborted transaction, which the nested scope leaves to this one. A preview is not run again (ADR-0147): the
+        // caller previews again.
+        var afterCommitMark = AfterCommitWork.Mark();
+        var ownsTransaction = false;
+        UnitOfWorkFailureAnswer<Result<TOutcome>> answer;
+        try {
+            await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
+            ownsTransaction = scope.OwnsTransaction;
+            return await RunAsync(unitOfWork, scope, request, preview, expected, afterCommitMark, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (UnitOfWorkFailureAnswers.TryAnswer(
+                                       ex, Handler, _failureTranslators, _classifiers, ownsTransaction, out answer)) { }
+
+        RecordOutcome("failed");
+        AfterCommitWork.DiscardTo(afterCommitMark);
+        UnitOfWorkFailureAnswers.Report(answer, loggerFactory);
+        return answer.Failure;
+    }
+
+    private HandlerMetadata Handler =>
+        handler ?? new HandlerMetadata(inner.GetType(), typeof(TRequest), typeof(Result<TOutcome>));
+
+    private async ValueTask<Result<TOutcome>> RunAsync(
+        IUnitOfWork owner, IUnitOfWorkScope scope, TRequest request, bool preview, string? expected, int afterCommitMark,
+        CancellationToken ct) {
         // After-commit work the handler enqueues runs only if this decorator commits (ADR-0123): every rollback below
         // discards it, a successful preview included.
-        var afterCommitMark = AfterCommitWork.Mark();
-        await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
-        var response = await RunInNestedScopeAsync(unitOfWork, request, ct).ConfigureAwait(false);
+        var response = await RunInNestedScopeAsync(owner, request, ct).ConfigureAwait(false);
         if (!response.IsSuccess) {
             RecordOutcome("failed");
             AfterCommitWork.DiscardTo(afterCommitMark);
@@ -99,8 +143,8 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
         }
 
         if (string.Equals(fingerprint, expected, StringComparison.Ordinal)) {
-            RecordOutcome("committed");
             await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+            RecordOutcome("committed");
             return Result<TOutcome>.Success(stamped);
         }
 

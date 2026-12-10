@@ -3,9 +3,10 @@ using System.Runtime.CompilerServices;
 namespace Elarion.Sql;
 
 /// <summary>
-/// The SQL tier's <b>single</b> query/execute convenience surface, on <see cref="ISqlSession"/> — a connection
-/// paired with its transaction intent. Every call runs on the session's connection and every write enlists
-/// <see cref="ISqlSession.CurrentTransaction"/> automatically, so nothing on this surface can accidentally run
+/// The SQL tier's <b>single</b> query/execute convenience surface, on <see cref="ISqlStatementSession"/> — the
+/// <see cref="ISqlSession"/>, the <see cref="ISqlCatalogSession"/> and every one-shot session: a connection paired with
+/// its transaction intent. Every call runs on the session's connection and every write enlists
+/// <see cref="ISqlStatementSession.CurrentTransaction"/> automatically, so nothing on this surface can accidentally run
 /// outside the transaction its scope declared; there is deliberately no per-call transaction parameter and no
 /// raw-connection twin of these methods.
 /// </summary>
@@ -28,7 +29,7 @@ public static class SqlSessionExtensions {
 
     /// <summary>Runs the query and materializes every row through the row type's generated mapper.</summary>
     public static async Task<List<T>> QueryAsync<T>(
-        this ISqlSession session, SqlStatement sql, CancellationToken cancellationToken = default)
+        this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         // Built before the connection is obtained: a statement that cannot build (e.g. an empty IN list)
@@ -38,16 +39,16 @@ public static class SqlSessionExtensions {
         return await connection.QueryAsync<T>(sql, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <inheritdoc cref="QueryAsync{T}(ISqlSession, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="QueryAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static Task<List<T>> QueryAsync<T>(
-        this ISqlSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default)
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         return session.QueryAsync<T>(new SqlStatement(sql), cancellationToken);
     }
 
     /// <summary>Runs the query and maps the first row, or returns <see langword="default"/> when empty.</summary>
     public static async Task<T?> QueryFirstOrDefaultAsync<T>(
-        this ISqlSession session, SqlStatement sql, CancellationToken cancellationToken = default)
+        this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
@@ -55,9 +56,9 @@ public static class SqlSessionExtensions {
         return await connection.QueryFirstOrDefaultAsync<T>(sql, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <inheritdoc cref="QueryFirstOrDefaultAsync{T}(ISqlSession, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="QueryFirstOrDefaultAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static Task<T?> QueryFirstOrDefaultAsync<T>(
-        this ISqlSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default)
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         return session.QueryFirstOrDefaultAsync<T>(new SqlStatement(sql), cancellationToken);
     }
@@ -68,7 +69,7 @@ public static class SqlSessionExtensions {
     /// get-by-key than <c>QueryFirstOrDefaultAsync</c>, which silently takes the first of many).
     /// </summary>
     public static async Task<T?> QuerySingleOrDefaultAsync<T>(
-        this ISqlSession session, SqlStatement sql, CancellationToken cancellationToken = default)
+        this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
@@ -76,9 +77,9 @@ public static class SqlSessionExtensions {
         return await connection.QuerySingleOrDefaultAsync<T>(sql, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <inheritdoc cref="QuerySingleOrDefaultAsync{T}(ISqlSession, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="QuerySingleOrDefaultAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static Task<T?> QuerySingleOrDefaultAsync<T>(
-        this ISqlSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default)
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         return session.QuerySingleOrDefaultAsync<T>(new SqlStatement(sql), cancellationToken);
     }
@@ -88,7 +89,7 @@ public static class SqlSessionExtensions {
     /// connection is held by the enumeration; enumerate fully (or break) promptly.
     /// </summary>
     public static async IAsyncEnumerable<T> QueryUnbufferedAsync<T>(
-        this ISqlSession session, SqlStatement sql,
+        this ISqlStatementSession session, SqlStatement sql,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
@@ -98,9 +99,9 @@ public static class SqlSessionExtensions {
             yield return row;
     }
 
-    /// <inheritdoc cref="QueryUnbufferedAsync{T}(ISqlSession, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="QueryUnbufferedAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static IAsyncEnumerable<T> QueryUnbufferedAsync<T>(
-        this ISqlSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default)
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         return session.QueryUnbufferedAsync<T>(new SqlStatement(sql), cancellationToken);
     }
@@ -109,7 +110,7 @@ public static class SqlSessionExtensions {
 
     /// <summary>Runs the query and materializes every row through <paramref name="mapper"/>.</summary>
     public static async Task<List<T>> QueryAsync<T>(
-        this ISqlSession session, ISqlRowMapper<T> mapper, SqlStatement sql,
+        this ISqlStatementSession session, ISqlRowMapper<T> mapper, SqlStatement sql,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
@@ -117,9 +118,9 @@ public static class SqlSessionExtensions {
         return await connection.QueryAsync(mapper, sql, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <inheritdoc cref="QueryAsync{T}(ISqlSession, ISqlRowMapper{T}, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="QueryAsync{T}(ISqlStatementSession, ISqlRowMapper{T}, SqlStatement, CancellationToken)"/>
     public static Task<List<T>> QueryAsync<T>(
-        this ISqlSession session, ISqlRowMapper<T> mapper, SqlInterpolatedStringHandler sql,
+        this ISqlStatementSession session, ISqlRowMapper<T> mapper, SqlInterpolatedStringHandler sql,
         CancellationToken cancellationToken = default) {
         return session.QueryAsync(mapper, new SqlStatement(sql), cancellationToken);
     }
@@ -127,7 +128,7 @@ public static class SqlSessionExtensions {
     /// <summary>Runs the query and maps the first row through <paramref name="mapper"/>, or returns
     /// <see langword="default"/> when empty.</summary>
     public static async Task<T?> QueryFirstOrDefaultAsync<T>(
-        this ISqlSession session, ISqlRowMapper<T> mapper, SqlStatement sql,
+        this ISqlStatementSession session, ISqlRowMapper<T> mapper, SqlStatement sql,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
@@ -135,9 +136,9 @@ public static class SqlSessionExtensions {
         return await connection.QueryFirstOrDefaultAsync(mapper, sql, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <inheritdoc cref="QueryFirstOrDefaultAsync{T}(ISqlSession, ISqlRowMapper{T}, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="QueryFirstOrDefaultAsync{T}(ISqlStatementSession, ISqlRowMapper{T}, SqlStatement, CancellationToken)"/>
     public static Task<T?> QueryFirstOrDefaultAsync<T>(
-        this ISqlSession session, ISqlRowMapper<T> mapper, SqlInterpolatedStringHandler sql,
+        this ISqlStatementSession session, ISqlRowMapper<T> mapper, SqlInterpolatedStringHandler sql,
         CancellationToken cancellationToken = default) {
         return session.QueryFirstOrDefaultAsync(mapper, new SqlStatement(sql), cancellationToken);
     }
@@ -146,14 +147,17 @@ public static class SqlSessionExtensions {
 
     /// <summary>
     /// Inserts one row via the generated full-row INSERT, enlisting the session's transaction when one is
-    /// active; returns the affected row count.
+    /// active, and returns the row as stored. A column marked <see cref="SqlGeneratedAttribute">[SqlGenerated]</see>
+    /// is not sent and is read back with <c>RETURNING</c>, so the returned row carries the value the database
+    /// assigned (a generated key, a default); a record without one gets the row it passed.
     /// </summary>
-    public static async Task<int> InsertAsync<T>(
-        this ISqlSession session, T row, CancellationToken cancellationToken = default)
+    public static async Task<T> InsertAsync<T>(
+        this ISqlStatementSession session, T row, CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
+        var tenant = SqlTenantRows.For<T>(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InsertAsync(row, session.CurrentTransaction, cancellationToken).ConfigureAwait(false);
+        return await connection.InsertAsync(row, session.CurrentTransaction, cancellationToken, tenant).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -161,18 +165,65 @@ public static class SqlSessionExtensions {
     /// auto-prepared statement. With a session
     /// transaction active the batch enlists it; without one the batch runs in its own transaction (a batch is
     /// atomic on its own). <paramref name="sqlSuffix"/> is appended verbatim to the INSERT
-    /// (e.g. <c>" ON CONFLICT DO NOTHING"</c>). Returns the total affected row count. A convenience batch,
-    /// not bulk COPY — for high-throughput bulk load use the binary-COPY path
-    /// (<c>Elarion.BulkOperations.PostgreSql</c>, ADR-0051).
+    /// (e.g. <c>" ON CONFLICT DO NOTHING"</c>). A <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> column is
+    /// not sent, and nothing is read back. Returns the total affected row count. A convenience batch,
+    /// not bulk COPY — for thousands of rows use <see cref="CopyInAsync{T}"/> (ADR-0174).
     /// </summary>
     public static async Task<int> InsertManyAsync<T>(
-        this ISqlSession session, IEnumerable<T> rows, string? sqlSuffix = null,
+        this ISqlStatementSession session, IEnumerable<T> rows, string? sqlSuffix = null,
         CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
         ArgumentNullException.ThrowIfNull(session);
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.InsertManyAsync(rows, sqlSuffix, session.CurrentTransaction, cancellationToken)
+        return await connection.InsertManyAsync(rows, sqlSuffix, session.CurrentTransaction, cancellationToken,
+                SqlTenantRows.For<T>(session))
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Inserts every row via the generated full-row INSERT, as
+    /// <see cref="InsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, string?, CancellationToken)"/> does without a
+    /// suffix: <c>InsertManyAsync(rows, ct)</c>.
+    /// </summary>
+    public static Task<int> InsertManyAsync<T>(
+        this ISqlStatementSession session, IEnumerable<T> rows, CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        return session.InsertManyAsync(rows, sqlSuffix: null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Writes every row with PostgreSQL's binary <c>COPY … FROM STDIN</c> (ADR-0174): one statement on the session's
+    /// connection, inside its transaction when one is active, streaming the rows as they are enumerated. Every column
+    /// that is not <see cref="SqlGeneratedAttribute">[SqlGenerated]</see> is written with the provider conversion its
+    /// parameter uses; nothing is read back, and a row that violates a constraint fails the whole copy. Returns the
+    /// number of rows written.
+    /// </summary>
+    /// <remarks>
+    /// The writer is generated under <c>[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]</c>. A record
+    /// generated without it, or a connection that is not PostgreSQL's (SQLite), gets
+    /// <see cref="InsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, string?, CancellationToken)"/>'s behavior instead: one command per row in one transaction.
+    /// </remarks>
+    public static async Task<long> CopyInAsync<T>(
+        this ISqlStatementSession session, IEnumerable<T> rows, CancellationToken cancellationToken = default)
+        where T : ISqlRecord<T> {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(rows);
+        var tenant = SqlTenantRows.For<T>(session);
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (T.CopyIn is not { } copy || !copy.CanCopy(connection)) {
+            return await connection.InsertManyAsync(rows, null, session.CurrentTransaction, cancellationToken, tenant)
+                .ConfigureAwait(false);
+        }
+
+        var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+        try {
+            return tenant is null
+                ? await copy.CopyAsync(connection, rows, cancellationToken).ConfigureAwait(false)
+                : await copy.CopyAsync(connection, rows, tenant, cancellationToken).ConfigureAwait(false);
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -180,7 +231,7 @@ public static class SqlSessionExtensions {
     /// affected row count.
     /// </summary>
     public static async Task<int> ExecuteAsync(
-        this ISqlSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
+        this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -190,9 +241,9 @@ public static class SqlSessionExtensions {
             : await connection.ExecuteAsync(sql, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <inheritdoc cref="ExecuteAsync(ISqlSession, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="ExecuteAsync(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static Task<int> ExecuteAsync(
-        this ISqlSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
         return session.ExecuteAsync(new SqlStatement(sql), cancellationToken);
     }
 
@@ -201,16 +252,16 @@ public static class SqlSessionExtensions {
     /// <see langword="default"/> when the result is empty or <see cref="DBNull"/>.
     /// </summary>
     public static async Task<TResult?> ExecuteScalarAsync<TResult>(
-        this ISqlSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
+        this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await connection.ExecuteScalarAsync<TResult>(sql, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <inheritdoc cref="ExecuteScalarAsync{TResult}(ISqlSession, SqlStatement, CancellationToken)"/>
+    /// <inheritdoc cref="ExecuteScalarAsync{TResult}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static Task<TResult?> ExecuteScalarAsync<TResult>(
-        this ISqlSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
         return session.ExecuteScalarAsync<TResult>(new SqlStatement(sql), cancellationToken);
     }
 }

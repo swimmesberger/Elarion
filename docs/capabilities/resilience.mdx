@@ -10,8 +10,8 @@ is an explicit host choice — the attributes and generated metadata do not requ
 
 ## Defining a policy
 
-Enable policy generation with `[assembly: UseElarion]` or `[assembly: GenerateResiliencePolicies]`,
-then declare named policies as partial static classes:
+Policy generation needs no opt-in: it runs in every assembly that references Elarion. Declare named policies as
+partial static classes:
 
 ```csharp
 using Elarion.Abstractions.Resilience;
@@ -27,8 +27,9 @@ using Elarion.Abstractions.Resilience;
 public static partial class InvoiceEmailPolicy;
 ```
 
-The generator emits the policy name, a typed `Reference`, a per-policy registration method, and an
-assembly aggregation method.
+The generator emits the policy name, a typed `Reference` and a per-policy registration method, and adds every
+policy of the assembly to the assembly's generated service registration, which the host's `builder.AddElarion(…)`
+calls for the host and each referenced Elarion assembly.
 
 ### Policy properties
 
@@ -57,10 +58,12 @@ delays, and other async work so the underlying operation stops promptly.
 ## Registering a runtime
 
 Generated registration stores neutral `ResiliencePolicyMetadataRegistration` instances only — it does
-not build pipelines. The host picks a runtime:
+not build pipelines. The host picks a runtime by the package it references: with `Elarion.Resilience` referenced,
+`builder.AddElarion(…)` registers it when a composed module has a `[Resilient]` handler, and a module with such a handler
+and no runtime refuses the host at start. A host that uses policies only for
+[scheduled jobs](#scheduler-resilience) registers the runtime itself:
 
 ```csharp
-builder.Services.AddMyApp_ApplicationResiliencePolicies();
 builder.Services.AddElarionResilience();
 ```
 

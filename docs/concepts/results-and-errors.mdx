@@ -49,12 +49,48 @@ public sealed record AppError {
 
 `Message` is prose; clients branch on `Code`. Each kind has a default code (`not_found`, `conflict`, `validation`, ...)
 and any factory takes a specific one: `AppError.Conflict("Seat taken.", code: "seat.taken", data: new SeatTaken(4))`.
-A handler **declares** the failures it can produce with `[ProducesError("seat.taken", ErrorKind.Conflict, typeof(SeatTaken))]`;
-the declaration flows into the JSON-RPC schema and the generated TypeScript client, which types `error.code` and
-`error.data` per method. See the [reference](/docs/reference/result-and-errors#produceserror--the-declared-error-contract).
-Failures that many handlers share are declared once: on the assembly or the `[AppModule]` class for kind-default
-codes such as `not_found`, or on the decorator that adds them (see
-[Declaring errors for many operations](/docs/reference/result-and-errors#declaring-errors-for-many-operations)).
+
+## Declared errors: the cases of the result
+
+A handler's own errors are part of its return type. `Result<T, TError1, …>` (up to six declared errors) is a C# union:
+the success value, each **declared error**, or an `AppError`. Each declared error is a type marked
+`[DeclaredError(code, kind)]`:
+
+```csharp
+[DeclaredError("seats.taken", ErrorKind.Conflict, Message = "The seat is taken.")]
+public sealed record SeatTaken(int Row, int Number);
+
+[Handler("seats.book")]
+public sealed class BookSeat(ISqlSession db) : IHandler<BookSeat.Command, Result<Booking, SeatTaken>> {
+    public async ValueTask<Result<Booking, SeatTaken>> HandleAsync(Command command, CancellationToken ct) {
+        if (await IsTakenAsync(command, ct)) return new SeatTaken(command.Row, command.Number);
+        return new Booking(command.Row, command.Number);
+    }
+}
+```
+
+A handler returns any case directly. A caller in process that resolves `IHandler<BookSeat.Command, Result<Booking,
+SeatTaken>>` switches over the cases, and the compiler checks that the switch is exhaustive:
+
+```csharp
+var text = await bookSeat.HandleAsync(command, ct) switch {
+    Booking booking => $"Booked {booking.Row}/{booking.Number}",
+    SeatTaken taken => $"Seat {taken.Row}/{taken.Number} is taken",
+    AppError error => error.Message,   // validation, authorization, concurrency, a forwarded error
+};
+```
+
+The `AppError` case stays open: it holds what the handler does not own, which the pipeline or a called service answers
+with. The generator derives the operation's error contract from the cases, so the exported schema and the generated
+TypeScript client name each code with the case as its typed `data`. Before the pipeline and the transports see a declared
+error, it becomes an `AppError` with the case's code and kind, the case as `Data`, and as `Message` the case's own
+`Message` property, else the attribute's `Message`, else a sentence for the kind. Nothing is looked up at run time: the
+conversions are generated per handler ([ADR-0170](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0170-declared-errors-are-the-cases-of-the-result.md)).
+
+`[ProducesError]` declares what a case cannot: an error a handler **forwards** by code from a service (the paging
+sort refusal, a setting write refused), whose payload type does not name the code, and the errors an application
+decorator adds to the operations it wraps. A module or an assembly declares nothing; the reference has
+[the whole contract](/docs/reference/result-and-errors#the-declared-error-contract).
 
 ### Error kinds
 
@@ -77,7 +113,7 @@ Each kind has a factory; validation supports an optional structured payload:
 AppError.Validation("Name is required.");
 AppError.Validation("Invalid command.", new[] { "Name is required.", "Email is invalid." });
 AppError.Validation("Invalid command.", new Dictionary<string, string[]> {   // field-keyed: renders as
-    ["name"] = ["Name is required."],                                        // RFC 7807 `errors` over HTTP
+    ["name"] = ["Name is required."],                                        // RFC 9457 `errors` over HTTP
 });
 AppError.NotFound($"Client {id} was not found.");
 AppError.Conflict("Invoice number is already reserved.");
@@ -96,23 +132,25 @@ AppError.Internal("Failed to render the document.");
 different deployments can translate the same domain failure differently:
 
 ```csharp
-// The framework default: AppError → JSON-RPC error code (Elarion.JsonRpc.AppErrorMapper)
-var code = error.Kind switch {
-    ErrorKind.Validation   => -32602,        // spec "Invalid params"
-    ErrorKind.NotFound     => -32001,        // server range
-    ErrorKind.Conflict     => -32002,        // server range
-    ErrorKind.Forbidden    => -32003,        // server range
-    ErrorKind.BusinessRule => -32004,        // server range
-    ErrorKind.Unauthorized => -32005,        // server range
-    ErrorKind.DecisionRequired => -32006,    // server range
-    _                      => -32603,        // spec "Internal error"
+// The framework default: AppError → HTTP status (Elarion.AspNetCore.HttpAppErrorMapper),
+// used by the operation wire and [HttpEndpoint] routes
+var status = error.Kind switch {
+    ErrorKind.Validation       => 400,
+    ErrorKind.Unauthorized     => 401,
+    ErrorKind.Forbidden        => 403,
+    ErrorKind.NotFound         => 404,
+    ErrorKind.Conflict         => 409,
+    ErrorKind.DecisionRequired => 409,   // the code tells it from a conflict
+    ErrorKind.BusinessRule     => 422,
+    _                          => 500,
 };
 ```
 
-This keeps handlers free of transport details: the same `AppError.NotFound(...)` becomes a JSON-RPC
-error in one host and an HTTP `404` in another. For the complete, authoritative tables — both the
-JSON-RPC codes and the HTTP status mapping — see the
-[Result & error model reference](/docs/reference/result-and-errors).
+The answer is a problem details body (RFC 9457) with the members `code`, `data` and `reference`. This keeps handlers
+free of transport details: the same `AppError.NotFound(...)` becomes an HTTP `404` on the
+[operation wire](/docs/capabilities/transports/operations#answers-and-error-codes), a JSON-RPC error in an MCP tool
+call, and `NotFound` on gRPC. For the complete, authoritative tables, the HTTP status mapping and MCP's JSON-RPC
+codes, see the [Result & error model reference](/docs/reference/result-and-errors).
 
 ## Asking the caller to decide
 
@@ -191,7 +229,7 @@ public sealed class CommitImport(AppDbContext db) : IHandler<CommitImport.Comman
 - **Per item, the data lists the items.** The client answers by item key, so the payload names each item's key (and
   whatever the dialog shows).
 
-The kind is on the wire (JSON-RPC `-32006`, HTTP `409`, gRPC `FailedPrecondition`), so a generic client recognizes
+The kind is on the wire (HTTP `409` with the decision's code, MCP's JSON-RPC `-32006`, gRPC `FailedPrecondition`), so a generic client recognizes
 every decision without knowing its code. The generated TypeScript client's
 [`withDecisions`](/docs/capabilities/transports/typescript-client#answering-decisions) asks the application's dialog
 and resends; the dialog stays the application's.
@@ -199,16 +237,19 @@ and resends; the dialog stays the application's.
 ## Unexpected errors
 
 An exception is not a `Result`: it is a bug or an outage, and the caller gets one framework-owned answer for it.
-Every transport — JSON-RPC, MCP, and generated `[HttpEndpoint]` routes — catches an exception that escaped the
+A command that lost to a concurrent one is neither, and is not answered here: its unit of work answers it as a
+conflict with `concurrency.conflict` (reload first), `concurrency.contended` or `concurrency.locked` (send it again),
+see [Concurrency failures](/docs/concepts/persistence-and-transactions#concurrency-failures).
+Every transport — the operation wire, MCP, and generated `[HttpEndpoint]` routes — catches an exception that escaped the
 handler pipeline **outside every decorator**, so a throw from the authorization, validation, audit or observability
 decorator is answered exactly like a throw from the handler. The answer carries the stable code `internal`, a
 message, and a **reference** the user can quote to support:
 
 | Transport | Wire shape |
 | --- | --- |
-| JSON-RPC | `{"code": -32603, "message": "Internal error", "data": {"code": "internal", "reference": "4bf92f3577b34da6a3ce929d0e0e4736"}}` |
+| Operation wire and HTTP | `500` problem details with the message as `detail`, `"code": "internal"` and `"reference": "4bf92f3577b34da6a3ce929d0e0e4736"` |
 | MCP | an error tool result with the message, and `{"code": "internal", "reference": "…"}` as structured content (with `IncludeErrorDetails`, the default) |
-| HTTP | `500` ProblemDetails with the message as `detail`, `"code": "internal"` and `"reference": "…"` |
+| `JsonRpcDispatcher` on a custom transport | `{"code": -32603, "message": "Internal error", "data": {"code": "internal", "reference": "…"}}` |
 
 The reference is never part of the message, and the transport logs the exception at error level together with it,
 so support finds the log line (and the trace) from what the user reports. By default the message is
@@ -223,21 +264,21 @@ builder.Services.ConfigureElarionUnexpectedErrors(o => {
 });
 ```
 
-Each hook receives an `UnexpectedErrorContext` — the `Exception`, the `Transport` (`jsonrpc`, `mcp`, `http`), the
+Each hook receives an `UnexpectedErrorContext` — the `Exception`, the `Transport` (`rpc` for the operation wire, `mcp`, `http`, `jsonrpc` for `JsonRpcDispatcher`), the
 `Operation` being served, and the call's scoped `Services`, so a hook can resolve a localizer. A hook that throws
 falls back to the default for its part: the error path always answers. No application decorator, exception
 handler or pipeline-order test is needed for this. Clients branch on `code: "internal"` and show `reference`; the
 generated TypeScript `RpcError` exposes it as `error.reference`.
 
-Generated HTTP routes can hand an exception to the host instead — the developer exception page in Development, or
+Generated HTTP routes and the operation wire can hand an exception to the host instead — the developer exception page in Development, or
 an `IExceptionHandler` that maps an exception type to its own status:
 
 ```csharp
 builder.Services.ConfigureElarionUnexpectedErrors(o =>
-    o.LeaveToHost = context => builder.Environment.IsDevelopment() || context.Exception is DbUpdateConcurrencyException);
+    o.LeaveToHost = context => builder.Environment.IsDevelopment() || context.Exception is PaymentGatewayException);
 ```
 
-JSON-RPC and MCP always answer: a batch entry or a tool call has no host handler to fall back to.
+MCP and `JsonRpcDispatcher` always answer: a tool call or a JSON-RPC message has no host handler to fall back to.
 
 ## Results in pipelines
 

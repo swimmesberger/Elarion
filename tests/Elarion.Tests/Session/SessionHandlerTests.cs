@@ -130,7 +130,7 @@ public sealed class SessionHandlerTests {
             .Should().BeOfType<SessionHandler>();
 
         var dispatcher = new HandlerDispatcher().MapElarionSession().Freeze();
-        dispatcher.TryGetRoute("elarion.session", HandlerTransports.JsonRpc, out _).Should().BeTrue();
+        dispatcher.TryGetRoute("elarion.session", HandlerTransports.Rpc, out _).Should().BeTrue();
         dispatcher.TryGetRoute("elarion.session", HandlerTransports.Mcp, out _).Should().BeTrue();
 
         using var scope = provider.CreateScope();

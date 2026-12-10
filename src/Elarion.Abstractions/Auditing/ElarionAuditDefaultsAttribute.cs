@@ -3,8 +3,7 @@ namespace Elarion.Abstractions.Auditing;
 /// <summary>
 /// Opts an assembly or module into audit-by-default: every <b>command</b> handler in scope is audited as if
 /// it carried <see cref="AuditableAttribute"/>, unless it opts out with <c>[Auditable(Enabled = false)]</c>.
-/// Resolved most-specific-wins (the handler's module beats the assembly), mirroring
-/// <c>[ElarionAuthorizationDefaults]</c>.
+/// Declared on the assembly or on an <c>[AppModule]</c> class.
 /// </summary>
 /// <remarks>
 /// Queries are never audited by defaults — read auditing is deliberate and per-handler

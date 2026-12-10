@@ -1,10 +1,12 @@
 using Elarion.Abstractions.Coordination;
-using Microsoft.AspNetCore.Builder;
+using Elarion.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Elarion.AspNetCore;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>Installs the role-holder proxy (ADR-0050).</summary>
 public static class RoleHolderProxyApplicationBuilderExtensions {

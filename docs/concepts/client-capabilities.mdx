@@ -59,22 +59,21 @@ fully supported case.
 The bootstrap handler is framework-shipped (you don't own its class), so it is exposed **imperatively** — see
 [exposing a handler you don't own](/docs/capabilities/transports/custom-transports#exposing-a-handler-you-do-not-own) and
 [ADR-0031](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0031-imperative-handler-transport-mapping.md).
-A host opts in and chooses surfaces:
+The composition does it for every host:
+
+- `builder.AddElarion(…)` registers the handler and the deployment manifest (`AddElarionSession`), and maps the
+  operation onto the one handler dispatcher it builds, so the operation wire and MCP serve it.
+- `app.MapElarion()` maps `GET /session`, a concrete, framework-authored endpoint (AOT/trim-safe; see ADR-0031),
+  anonymous even when the host requires authorization on the group.
 
 ```csharp
-// DI — registers the handler and the deployment manifest.
-builder.Services.AddElarionSession(builder.Configuration.GetClientCapabilityManifest());
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 
-// Named bus (JSON-RPC + MCP) — chain MapElarionSession into the same RegisterHandlers delegate, so the
-// shared dispatcher is still built once.
-var registerHandlers = (HandlerDispatcher dispatcher, IConfiguration configuration) =>
-    ElarionBootstrapper.RegisterHandlers(dispatcher, configuration).MapElarionSession();
-
-builder.Services.AddElarionJsonRpc(registerHandlers);
-builder.Services.AddElarionMcp(configuration.GetMcpMetadata(), registerHandlers, configure);
-
-// REST — a concrete, framework-authored endpoint (AOT/trim-safe; see ADR-0031).
-app.MapElarionSession();   // GET /session
+var app = builder.Build();
+app.UseAuthentication();
+app.UseElarion();
+app.UseAuthorization();
+app.MapElarion().RequireAuthorization();   // GET /session stays anonymous
 ```
 
 Nothing else is needed for Native AOT: `AddElarionSession` contributes the framework-owned `SessionJsonContext`
@@ -206,9 +205,9 @@ shape changes:
 
 ```bash
 dotnet msbuild src/MyApp.Api/MyApp.Api.csproj \
-  -t:GenerateElarionJsonRpcSchema \
-  -p:ElarionJsonRpcGenerateSchema=true
-npx elarion-jsonrpc-client-generator --schema rpc-schema.json --out src/generated
+  -t:GenerateElarionSchema \
+  -p:ElarionGenerateSchema=true
+npx elarion-client-generator --schema rpc-schema.json --out src/generated
 ```
 </Callout>
 

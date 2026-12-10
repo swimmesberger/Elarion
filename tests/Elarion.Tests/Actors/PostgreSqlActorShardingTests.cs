@@ -3,7 +3,6 @@ using Elarion.Actors;
 using Elarion.Actors.PostgreSql;
 using Elarion.Abstractions.Coordination;
 using Elarion.Coordination.PostgreSql;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -14,7 +13,7 @@ public sealed class PostgreSqlActorShardingTests {
     public void RegistersOneRolePerVirtualShardAndResolvesTheStableRole() {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddElarionPostgreSqlActorSharding<ShardingDbContext>(options => {
+        services.AddElarionPostgreSqlActorSharding(options => {
             options.VirtualShardCount = 3;
             options.RolePrefix = "actors";
         });
@@ -40,7 +39,7 @@ public sealed class PostgreSqlActorShardingTests {
     public void DirectRoleRegistration_RejectsNamesThatCannotBePersisted() {
         var services = new ServiceCollection();
 
-        var act = () => services.AddElarionPostgreSqlRoleLease<ShardingDbContext>(new RoleLeaseOptions {
+        var act = () => services.AddElarionPostgreSqlRoleLease(new RoleLeaseOptions {
             RoleName = new string('r', RoleLeaseOptions.MaximumRoleNameLength + 1)
         });
 
@@ -52,7 +51,7 @@ public sealed class PostgreSqlActorShardingTests {
         var services = new ServiceCollection();
         var prefix = new string('p', RoleLeaseOptions.MaximumRoleNameLength);
 
-        var act = () => services.AddElarionPostgreSqlActorSharding<ShardingDbContext>(options => {
+        var act = () => services.AddElarionPostgreSqlActorSharding(options => {
             options.RolePrefix = prefix;
             options.VirtualShardCount = 16;
         });
@@ -60,6 +59,4 @@ public sealed class PostgreSqlActorShardingTests {
         act.Should().Throw<ArgumentException>().WithMessage("*at most 128 characters*");
         services.Should().NotContain(descriptor => descriptor.ServiceType == typeof(IRoleLease));
     }
-
-    private sealed class ShardingDbContext(DbContextOptions<ShardingDbContext> options) : DbContext(options);
 }

@@ -43,6 +43,36 @@ public sealed class MigrationPlanEntityFrameworkSqliteTests(SqliteMigrationsFixt
         }
     }
 
+    [Fact]
+    public async Task LeavingEfMigrations_ADeployedDatabaseRunsOnlyTheNewScript_AndANewOneStartsWithoutEf() {
+        var deployed = fixture.CreateConnectionString();
+        await using (var provider = BuildProvider(deployed))
+            await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(TestToken);
+        var fresh = fixture.CreateConnectionString();
+
+        var onDeployed = await CreateEfExitRunner(deployed).MigrateAsync(TestToken);
+        var onFresh = await CreateEfExitRunner(fresh).MigrateAsync(TestToken);
+
+        onDeployed.Select(a => a.Step.Name).Should().Equal("V20261001000000__add_item_note.sql");
+        onFresh.Select(a => $"{a.Step.Name}:{a.Outcome}").Should().Equal(
+            "B20260903000100__baseline.sql:Baseline", "V20261001000000__add_item_note.sql:Applied");
+        (await CreateEfExitRunner(deployed).ValidateAsync(TestToken)).IsValid.Should().BeTrue();
+        foreach (var connectionString in new[] { deployed, fresh }) {
+            await using var connection = new SqliteConnection(connectionString);
+            await connection.OpenAsync(TestToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT count(*) FROM pragma_table_info('raw_items') WHERE name = 'note'";
+            (await command.ExecuteScalarAsync(TestToken)).Should().Be(1L);
+        }
+    }
+
+    private static IMigrationRunner CreateEfExitRunner(string connectionString) {
+        var options = new MigrationOptions();
+        options.AddScripts(typeof(MigrationPlanEntityFrameworkSqliteTests).Assembly,
+            SqliteMigrationRunnerIntegrationTests.ScriptPrefix + "EfExit.");
+        return new SqliteMigrationRunner(connectionString, options);
+    }
+
     private static ServiceProvider BuildProvider(string connectionString) {
         var services = new ServiceCollection();
         services.AddLogging();

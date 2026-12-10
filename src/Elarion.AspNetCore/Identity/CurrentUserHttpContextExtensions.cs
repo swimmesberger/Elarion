@@ -11,10 +11,10 @@ namespace Elarion.AspNetCore.Identity;
 public static class CurrentUserHttpContextExtensions {
     /// <summary>
     /// Seeds the request scope with <see cref="HttpContext.User"/> through the registered dispatch-scope initializers,
-    /// as <see cref="CurrentUserApplicationBuilderExtensions.UseElarionCurrentUser"/> does for every request.
+    /// as <c>app.UseElarion()</c> does for every request.
     /// </summary>
     /// <remarks>
-    /// <c>UseElarionCurrentUser</c> runs before routing and sees the principal of the default scheme. A route group that
+    /// <c>UseElarion</c> runs before routing and sees the principal of the default scheme. A route group that
     /// authenticates later — its own scheme, required by <c>RequireAuthorization</c> and run by the authorization
     /// middleware (HTTP Basic app passwords for a calendar endpoint) — replaces <see cref="HttpContext.User"/> after the
     /// scope was seeded, so its endpoint calls this first; seeding again replaces the earlier principal.

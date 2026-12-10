@@ -16,6 +16,24 @@ internal static class ElarionGeneratorConventions {
     public const string AppModuleAttribute = "Elarion.Abstractions.Modules.AppModuleAttribute";
 
     /// <summary>
+    /// <c>[assembly: ModulePart("Name")]</c> — every type of the assembly belongs to the named module (ADR-0140). Read
+    /// from the current compilation by the module discovery, and from referenced assemblies' metadata.
+    /// </summary>
+    public const string ModulePartAttribute = "Elarion.Abstractions.Modules.ModulePartAttribute";
+
+    /// <summary>
+    /// <c>[assembly: ModuleContracts("Name")]</c> — the assembly is the named module's contract (ADR-0140). A contract
+    /// assembly bundles no generator, so the referencing assemblies read it from metadata.
+    /// </summary>
+    public const string ModuleContractsAttribute = "Elarion.Abstractions.Modules.ModuleContractsAttribute";
+
+    /// <summary><c>[assembly: SwitchableModules(…)]</c> — the modules the host lets configuration switch off.</summary>
+    public const string SwitchableModulesAttribute = "Elarion.Abstractions.Modules.SwitchableModulesAttribute";
+
+    /// <summary><c>[ModuleContract]</c> — a module's published contract inside one assembly.</summary>
+    public const string ModuleContractAttribute = "Elarion.Abstractions.Modules.ModuleContractAttribute";
+
+    /// <summary>
     /// <c>[ModuleEndpoints("Name")]</c> — declared on a static class contributing endpoint hooks to a module from
     /// outside its assembly; read by the manifest generator (which publishes the contributor) <b>and</b> the
     /// bootstrapper generator (which calls the hooks inside the module's feature gate).
@@ -62,7 +80,7 @@ internal static class ElarionGeneratorConventions {
     private const string AttributeSuffix = "Attribute";
 
     /// <summary>
-    /// Whether an attribute (by short name, e.g. <c>"GenerateElarionResourceGrantsAttribute"</c>) opts a context
+    /// Whether an attribute (by short name, e.g. <c>"GenerateElarionTenantScopingAttribute"</c>) opts a context
     /// into a per-feature model-configuration seam. The EF DbContext generator emits one
     /// <c>partial void OnEntitiesConfigured_{Feature}(ModelBuilder)</c> per such attribute; the owning feature
     /// generator implements the seam derived from its own attribute by <see cref="ModelConfigurationSeamName"/>.
@@ -76,7 +94,7 @@ internal static class ElarionGeneratorConventions {
 
     /// <summary>
     /// The model-configuration seam method name for a <c>[GenerateElarion{Feature}]</c> attribute, e.g.
-    /// <c>GenerateElarionResourceGrantsAttribute</c> → <c>OnEntitiesConfigured_GenerateElarionResourceGrants</c>.
+    /// <c>GenerateElarionTenantScopingAttribute</c> → <c>OnEntitiesConfigured_GenerateElarionTenantScoping</c>.
     /// The DbContext generator (declaring the seam) and the feature generator (implementing it) both call this,
     /// so they cannot drift.
     /// </summary>

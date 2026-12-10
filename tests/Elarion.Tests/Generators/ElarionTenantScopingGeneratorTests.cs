@@ -56,7 +56,7 @@ public sealed class ElarionTenantScopingGeneratorTests {
             """);
 
         result.Diagnostics.Should().ContainSingle(d => d.Id == "ELTEN001");
-        // Emitting the seam without the generated ConfigureEntities that calls it would be a dead method.
+        // Emitting the seam without the generated ConfigureElarion that calls it would be a dead method.
         result.GeneratedTrees.Should().BeEmpty();
     }
 

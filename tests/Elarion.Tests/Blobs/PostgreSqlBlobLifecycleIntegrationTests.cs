@@ -1,283 +1,213 @@
 using AwesomeAssertions;
 using Elarion.Blobs;
-using Elarion.Blobs.PostgreSql;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
+using Elarion.Tests.Infrastructure;
 using Xunit;
+using static Elarion.Tests.Blobs.BlobTestContent;
 
 namespace Elarion.Tests.Blobs;
 
 /// <summary>
-/// Integration tests for the pending/commit/garbage-collection lifecycle of
-/// <see cref="PostgreSqlBlobStore{TDbContext}"/> against a real PostgreSQL instance. Each test uses a
-/// unique container name so they stay isolated, and skips when Docker is unavailable.
+/// Integration tests for the pending/commit/garbage-collection lifecycle of the PostgreSQL blob store on the SQL session
+/// (ADR-0145), in both hosts. Each test uses a container of its own, so the tests stay isolated; they skip when Docker
+/// is unavailable.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlBlobLifecycleIntegrationTests(PostgreSqlBlobStoreFixture fixture)
     : IClassFixture<PostgreSqlBlobStoreFixture> {
-    [Fact]
-    public async Task SaveAsync_Pending_WritesStateAndExpiry() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-        var expiresAt = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        var request = NewPendingRequest(expiresAt);
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-        await using (var context = fixture.CreateContext()) {
-            await CreateStore(context).SaveAsync(request, new MemoryStream(Bytes(128)), ct);
+    private static readonly DateTimeOffset Past = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Future = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task SaveAsync_Pending_WritesStateAndExpiry(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+
+        var blobRef = await SaveAsync(host, NewPendingRequest(Future));
+
+        await using var scope = host.CreateScope();
+        var metadata = await scope.Get<IBlobStore>().GetMetadataAsync(blobRef, Ct);
+        metadata!.State.Should().Be(BlobLifecycleState.Pending);
+        (await ExpiresAtAsync(host, blobRef.Value)).Should().Be(Future);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task SaveAsync_Default_IsCommittedWithoutExpiry(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+
+        var blobRef = await SaveAsync(host, NewRequest());
+
+        await using var scope = host.CreateScope();
+        var metadata = await scope.Get<IBlobStore>().GetMetadataAsync(blobRef, Ct);
+        metadata!.State.Should().Be(BlobLifecycleState.Committed);
+        (await ExpiresAtAsync(host, blobRef.Value)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task CommitAsync_OutsideATransaction_PromotesPendingAndClearsExpiry_AtOnce(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        var blobRef = await SaveAsync(host, NewPendingRequest(Future));
+
+        await using (var scope = host.CreateScope()) {
+            (await scope.Get<IBlobLifecycle>().CommitAsync(blobRef, Ct)).Should().BeTrue();
         }
 
-        await using var verify = fixture.CreateContext();
-        var row = await Row(verify, request, ct);
-        row!.State.Should().Be(BlobLifecycleState.Pending);
-        row.ExpiresAt.Should().Be(expiresAt);
+        await using var verify = host.CreateScope();
+        var metadata = await verify.Get<IBlobStore>().GetMetadataAsync(blobRef, Ct);
+        metadata!.State.Should().Be(BlobLifecycleState.Committed);
+        (await ExpiresAtAsync(host, blobRef.Value)).Should().BeNull();
     }
 
-    [Fact]
-    public async Task SaveAsync_Default_IsCommittedWithoutExpiry() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-        var request = NewCommittedRequest();
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task CommitAsync_AlreadyCommitted_IsIdempotent(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        var blobRef = await SaveAsync(host, NewRequest());
 
-        await using (var context = fixture.CreateContext()) {
-            await CreateStore(context).SaveAsync(request, new MemoryStream(Bytes(64)), ct);
-        }
-
-        await using var verify = fixture.CreateContext();
-        var row = await Row(verify, request, ct);
-        row!.State.Should().Be(BlobLifecycleState.Committed);
-        row.ExpiresAt.Should().BeNull();
+        await using var scope = host.CreateScope();
+        (await scope.Get<IBlobLifecycle>().CommitAsync(blobRef, Ct)).Should().BeTrue();
     }
 
-    [Fact]
-    public async Task CommitAsync_PromotesPendingAndClearsExpiry() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-        var request = NewPendingRequest(new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var blobRef = await SavePending(request, ct);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task CommitAsync_MissingBlob_ReturnsFalse(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
 
-        await using (var commitContext = fixture.CreateContext()) {
-            var lifecycle = (IBlobLifecycle)CreateStore(commitContext);
-            (await lifecycle.CommitAsync(blobRef, ct)).Should().BeTrue();
-            await commitContext.SaveChangesAsync(ct);
-        }
-
-        await using var verify = fixture.CreateContext();
-        var row = await Row(verify, request, ct);
-        row!.State.Should().Be(BlobLifecycleState.Committed);
-        row.ExpiresAt.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task CommitAsync_AlreadyCommitted_IsIdempotent() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-        var request = NewCommittedRequest();
-        var blobRef = await SaveCommitted(request, ct);
-
-        await using var commitContext = fixture.CreateContext();
-        var lifecycle = (IBlobLifecycle)CreateStore(commitContext);
-
-        (await lifecycle.CommitAsync(blobRef, ct)).Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task CommitAsync_MissingBlob_ReturnsFalse() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-
-        await using var context = fixture.CreateContext();
-        var lifecycle = (IBlobLifecycle)CreateStore(context);
-
-        (await lifecycle.CommitAsync(new BlobRef { Value = Guid.NewGuid().ToString() }, ct))
+        await using var scope = host.CreateScope();
+        (await scope.Get<IBlobLifecycle>().CommitAsync(new BlobRef { Value = Guid.NewGuid().ToString() }, Ct))
             .Should().BeFalse();
     }
 
-    [Fact]
-    public async Task DeleteExpiredPendingAsync_DeletesOnlyExpiredPending() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-
-        var expiredPending = NewPendingRequest(new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var futurePending = NewPendingRequest(new DateTimeOffset(2031, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var committed = NewCommittedRequest();
-        var expiredRef = await SavePending(expiredPending, ct);
-        var futureRef = await SavePending(futurePending, ct);
-        var committedRef = await SaveCommitted(committed, ct);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task DeleteExpiredPendingAsync_DeletesOnlyExpiredPending(StoreHost kind) {
+        // A database of its own: the sweep reaches every expired pending blob, not only this test's.
+        await using var host = await fixture.CreateHostAsync(kind);
+        var expiredRef = await SaveAsync(host, NewPendingRequest(Past));
+        var futureRef = await SaveAsync(host, NewPendingRequest(new DateTimeOffset(2031, 1, 1, 0, 0, 0, TimeSpan.Zero)));
+        var committedRef = await SaveAsync(host, NewRequest());
 
         int deleted;
-        await using (var gcContext = fixture.CreateContext()) {
-            var lifecycle = (IBlobLifecycle)CreateStore(gcContext);
-            deleted = await lifecycle.DeleteExpiredPendingAsync(
-                new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), 100, ct);
+        await using (var scope = host.CreateScope()) {
+            deleted = await scope.Get<IBlobLifecycle>().DeleteExpiredPendingAsync(
+                new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), 100, Ct);
         }
 
         deleted.Should().Be(1);
-        await using var verify = fixture.CreateContext();
-        (await Row(verify, expiredPending, ct)).Should().BeNull();
-        (await Row(verify, futurePending, ct)).Should().NotBeNull();
-        (await Row(verify, committed, ct)).Should().NotBeNull();
-        // Content of the surviving blobs is untouched; the deleted blob's content cascaded away.
-        (await ContentRowCount(verify, expiredRef, ct)).Should().Be(0);
-        (await ContentRowCount(verify, futureRef, ct)).Should().Be(1);
-        (await ContentRowCount(verify, committedRef, ct)).Should().Be(1);
+        (await StateAsync(host, expiredRef.Value)).Should().Be(-1);
+        (await StateAsync(host, futureRef.Value)).Should().Be((int)BlobLifecycleState.Pending);
+        (await StateAsync(host, committedRef.Value)).Should().Be((int)BlobLifecycleState.Committed);
+        // The deleted blob's content cascaded away; the survivors' content is untouched.
+        (await ContentRowCountAsync(host, expiredRef.Value)).Should().Be(0);
+        (await ContentRowCountAsync(host, futureRef.Value)).Should().Be(1);
+        (await ContentRowCountAsync(host, committedRef.Value)).Should().Be(1);
     }
 
-    [Fact]
-    public async Task DeleteExpiredPendingAsync_RespectsBatchSize() {
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-        var expired = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        var a = NewPendingRequest(expired);
-        var b = NewPendingRequest(expired);
-        var c = NewPendingRequest(expired);
-        await SavePending(a, ct);
-        await SavePending(b, ct);
-        await SavePending(c, ct);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task DeleteExpiredPendingAsync_RespectsBatchSize(StoreHost kind) {
+        await using var host = await fixture.CreateHostAsync(kind);
+        for (var i = 0; i < 3; i++) await SaveAsync(host, NewPendingRequest(Past));
 
-        await using var gcContext = fixture.CreateContext();
-        var lifecycle = (IBlobLifecycle)CreateStore(gcContext);
+        await using var scope = host.CreateScope();
+        var lifecycle = scope.Get<IBlobLifecycle>();
 
-        var first = await lifecycle.DeleteExpiredPendingAsync(DateTimeOffset.UtcNow, 2, ct);
-        var second = await lifecycle.DeleteExpiredPendingAsync(DateTimeOffset.UtcNow, 2, ct);
-
-        first.Should().Be(2);
-        second.Should().Be(1);
+        (await lifecycle.DeleteExpiredPendingAsync(DateTimeOffset.UtcNow, 2, Ct)).Should().Be(2);
+        (await lifecycle.DeleteExpiredPendingAsync(DateTimeOffset.UtcNow, 2, Ct)).Should().Be(1);
     }
 
-    [Fact]
-    public async Task Commit_BeforeSweep_KeepsBlob() {
-        // Race row 1/2: once committed, the partial index no longer matches, so the sweep skips it.
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-        var request = NewPendingRequest(new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var blobRef = await SavePending(request, ct);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task Commit_BeforeSweep_KeepsBlob(StoreHost kind) {
+        // Race rows 1/2: once committed, the partial index no longer matches, so the sweep skips the blob.
+        await using var host = await fixture.CreateHostAsync(kind);
+        var blobRef = await SaveAsync(host, NewPendingRequest(Past));
 
-        await using (var commitContext = fixture.CreateContext()) {
-            var lifecycle = (IBlobLifecycle)CreateStore(commitContext);
-            (await lifecycle.CommitAsync(blobRef, ct)).Should().BeTrue();
-            await commitContext.SaveChangesAsync(ct);
+        await using (var scope = host.CreateScope()) {
+            (await scope.Get<IBlobLifecycle>().CommitAsync(blobRef, Ct)).Should().BeTrue();
         }
 
-        await using (var gcContext = fixture.CreateContext()) {
-            var lifecycle = (IBlobLifecycle)CreateStore(gcContext);
-            (await lifecycle.DeleteExpiredPendingAsync(DateTimeOffset.UtcNow, 100, ct)).Should().Be(0);
+        await using (var gc = host.CreateScope()) {
+            (await gc.Get<IBlobLifecycle>().DeleteExpiredPendingAsync(DateTimeOffset.UtcNow, 100, Ct)).Should().Be(0);
         }
 
-        await using var verify = fixture.CreateContext();
-        (await Row(verify, request, ct))!.State.Should().Be(BlobLifecycleState.Committed);
+        (await StateAsync(host, blobRef.Value)).Should().Be((int)BlobLifecycleState.Committed);
     }
 
-    [Fact]
-    public async Task Sweep_BeforeCommit_LeavesNothingToCommit() {
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task Sweep_BeforeCommit_LeavesNothingToCommit(StoreHost kind) {
         // Race row 3: the sweep wins, so a later commit finds nothing and returns false.
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-        var request = NewPendingRequest(new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var blobRef = await SavePending(request, ct);
+        await using var host = await fixture.CreateHostAsync(kind);
+        var blobRef = await SaveAsync(host, NewPendingRequest(Past));
 
-        await using (var gcContext = fixture.CreateContext()) {
-            var lifecycle = (IBlobLifecycle)CreateStore(gcContext);
-            (await lifecycle.DeleteExpiredPendingAsync(DateTimeOffset.UtcNow, 100, ct)).Should().Be(1);
+        await using (var gc = host.CreateScope()) {
+            (await gc.Get<IBlobLifecycle>().DeleteExpiredPendingAsync(DateTimeOffset.UtcNow, 100, Ct)).Should().Be(1);
         }
 
-        await using var commitContext = fixture.CreateContext();
-        var commitLifecycle = (IBlobLifecycle)CreateStore(commitContext);
-        (await commitLifecycle.CommitAsync(blobRef, ct)).Should().BeFalse();
+        await using var scope = host.CreateScope();
+        (await scope.Get<IBlobLifecycle>().CommitAsync(blobRef, Ct)).Should().BeFalse();
     }
 
-    [Fact]
-    public async Task SaveAsync_PendingOverCommittedBlob_ThrowsAndLeavesRowCommitted() {
-        // A committed blob is already referenced by application data; a pre-upload transport re-saving
-        // its (container, name) as pending must fail loud instead of silently making the blob
-        // GC-eligible.
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-        var request = NewCommittedRequest();
-        await SaveCommitted(request, ct);
-        var downgrade = request with {
-            InitialState = BlobLifecycleState.Pending,
-            ExpiresAt = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero)
-        };
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task SaveAsync_PendingOverCommittedBlob_ThrowsAndLeavesRowCommitted(StoreHost kind) {
+        // A committed blob is already referenced by application data; a pre-upload transport re-saving its (container,
+        // name) as pending must fail loud instead of silently making the blob GC-eligible.
+        var host = await fixture.GetHostAsync(kind);
+        var request = NewRequest();
+        var blobRef = await SaveAsync(host, request);
+        var downgrade = request with { InitialState = BlobLifecycleState.Pending, ExpiresAt = Future };
 
-        await using (var context = fixture.CreateContext()) {
-            var act = async () => await CreateStore(context).SaveAsync(downgrade, new MemoryStream(Bytes(8)), ct);
+        await using (var scope = host.CreateScope()) {
+            var act = async () =>
+                await scope.Get<IBlobStore>().SaveAsync(downgrade, new MemoryStream(Bytes(8)), Ct);
             await act.Should().ThrowAsync<InvalidOperationException>();
         }
 
-        await using var verify = fixture.CreateContext();
-        var row = await Row(verify, request, ct);
-        row!.State.Should().Be(BlobLifecycleState.Committed);
-        row.ExpiresAt.Should().BeNull();
+        await using var verify = host.CreateScope();
+        var metadata = await verify.Get<IBlobStore>().GetMetadataAsync(blobRef, Ct);
+        metadata!.State.Should().Be(BlobLifecycleState.Committed);
+        metadata.Size.Should().Be(256);
+        (await ExpiresAtAsync(host, blobRef.Value)).Should().BeNull();
     }
 
-    [Fact]
-    public async Task SaveAsync_PendingOverPendingBlob_ReplacesIt() {
-        // Re-staging an uncommitted (pending) blob under the same name stays allowed — only the
-        // committed state is protected from the downgrade.
-        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
-        var ct = TestContext.Current.CancellationToken;
-        var request = NewPendingRequest(new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        await SavePending(request, ct);
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task SaveAsync_PendingOverPendingBlob_ReplacesIt(StoreHost kind) {
+        // Re-staging an uncommitted (pending) blob under the same name stays allowed: only the committed state is
+        // protected from the downgrade.
+        var host = await fixture.GetHostAsync(kind);
+        var request = NewPendingRequest(Future);
+        await SaveAsync(host, request);
 
-        await using (var context = fixture.CreateContext()) {
-            await CreateStore(context).SaveAsync(request, new MemoryStream(Bytes(16)), ct);
+        BlobRef blobRef;
+        await using (var scope = host.CreateScope()) {
+            blobRef = await scope.Get<IBlobStore>().SaveAsync(request, new MemoryStream(Bytes(16)), Ct);
         }
 
-        await using var verify = fixture.CreateContext();
-        var row = await Row(verify, request, ct);
-        row!.State.Should().Be(BlobLifecycleState.Pending);
-        row.Size.Should().Be(16);
+        await using var verify = host.CreateScope();
+        var metadata = await verify.Get<IBlobStore>().GetMetadataAsync(blobRef, Ct);
+        metadata!.State.Should().Be(BlobLifecycleState.Pending);
+        metadata.Size.Should().Be(16);
     }
 
-    private async Task<BlobRef> SavePending(BlobUploadRequest request, CancellationToken ct) {
-        await using var context = fixture.CreateContext();
-        return await CreateStore(context).SaveAsync(request, new MemoryStream(Bytes(256)), ct);
-    }
-
-    private async Task<BlobRef> SaveCommitted(BlobUploadRequest request, CancellationToken ct) {
-        await using var context = fixture.CreateContext();
-        return await CreateStore(context).SaveAsync(request, new MemoryStream(Bytes(256)), ct);
-    }
-
-    private static PostgreSqlBlobStore<IntegrationBlobDbContext> CreateStore(IntegrationBlobDbContext context) {
-        return new PostgreSqlBlobStore<IntegrationBlobDbContext>(context,
-            NullLogger<PostgreSqlBlobStore<IntegrationBlobDbContext>>.Instance, TimeProvider.System);
-    }
-
-    private static Task<StoredBlob?> Row(
-        IntegrationBlobDbContext context,
-        BlobUploadRequest request,
-        CancellationToken ct) {
-        return context.Set<StoredBlob>()
-            .AsNoTracking()
-            .FirstOrDefaultAsync(blob => blob.Container == request.Container && blob.Name == request.Name, ct);
-    }
-
-    private static async Task<long> ContentRowCount(
-        IntegrationBlobDbContext context,
-        BlobRef blobRef,
-        CancellationToken ct) {
-        return await context.Database
-            .SqlQueryRaw<long>("SELECT COUNT(*) AS \"Value\" FROM blob_contents WHERE blob_id = {0}", blobRef.Value)
-            .SingleAsync(ct);
-    }
-
-    private static BlobUploadRequest NewPendingRequest(DateTimeOffset expiresAt) {
-        return NewCommittedRequest() with { InitialState = BlobLifecycleState.Pending, ExpiresAt = expiresAt };
-    }
-
-    private static BlobUploadRequest NewCommittedRequest() {
-        return new BlobUploadRequest {
-            Container = $"c-{Guid.NewGuid():N}",
-            Name = "blob.bin",
-            ContentType = "application/octet-stream"
-        };
-    }
-
-    private static byte[] Bytes(int count) {
-        var bytes = new byte[count];
-        for (var i = 0; i < count; i++) bytes[i] = (byte)(i % 251);
-
-        return bytes;
+    private static async Task<BlobRef> SaveAsync(StoreTestHost host, BlobUploadRequest request) {
+        await using var scope = host.CreateScope();
+        return await scope.Get<IBlobStore>().SaveAsync(request, new MemoryStream(Bytes(256)), Ct);
     }
 }

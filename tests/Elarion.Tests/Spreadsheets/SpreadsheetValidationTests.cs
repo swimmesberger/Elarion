@@ -26,7 +26,6 @@ public sealed class SpreadsheetValidationTests {
         using Elarion.Abstractions.Modules;
         using Elarion.Spreadsheets;
 
-        [assembly: GenerateModuleHandlers]
 
         namespace Sample.Crm {
             [AppModule("Crm")]
@@ -92,7 +91,7 @@ public sealed class SpreadsheetValidationTests {
         var read = () => ReadAsync(scope.ServiceProvider.GetRequiredService<SpreadsheetReader>(), Build(TextRow(1, "Name")));
 
         (await read.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-            .Contain("Sample.Crm.ContactImportRow").And.Contain("AddElarionValidation()");
+            .Contain("Sample.Crm.ContactImportRow").And.Contain("Reference Elarion.Validation.");
     }
 
     [Fact]

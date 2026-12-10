@@ -1,9 +1,11 @@
+using Elarion.AppPasswords;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
-namespace Elarion.AppPasswords;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers app passwords (ADR-0111).</summary>
 public static class AppPasswordServiceCollectionExtensions {
@@ -15,7 +17,7 @@ public static class AppPasswordServiceCollectionExtensions {
     /// </summary>
     /// <remarks>
     /// Registers no store: app passwords are durable credentials, so a silent in-memory default would lose them on
-    /// restart. Add <c>AddElarionAppPasswordsEntityFrameworkCore&lt;TDbContext&gt;()</c> (production),
+    /// restart. Add <c>AddElarionPostgreSqlAppPasswords()</c> (production, <c>Elarion.AppPasswords.PostgreSql</c>),
     /// <see cref="AddElarionInMemoryAppPasswordStore"/> (tests, development) or an <see cref="IAppPasswordStore"/> of
     /// your own. Resolving <see cref="IAppPasswords"/> without a store throws.
     /// </remarks>
@@ -43,8 +45,8 @@ public static class AppPasswordServiceCollectionExtensions {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<IAppPasswords>(provider => new AppPasswordService(
             provider.GetService<IAppPasswordStore>() ?? throw new InvalidOperationException(
-                "No IAppPasswordStore is registered. Call AddElarionAppPasswordsEntityFrameworkCore<TDbContext>() "
-                + "(Elarion.AppPasswords.EntityFrameworkCore), AddElarionInMemoryAppPasswordStore() for tests, or "
+                "No IAppPasswordStore is registered. Call AddElarionPostgreSqlAppPasswords() "
+                + "(Elarion.AppPasswords.PostgreSql), AddElarionInMemoryAppPasswordStore() for tests, or "
                 + "register an IAppPasswordStore of your own."),
             provider.GetRequiredService<IOptions<AppPasswordOptions>>(),
             provider.GetRequiredService<TimeProvider>()));
@@ -61,13 +63,5 @@ public static class AppPasswordServiceCollectionExtensions {
         services.RemoveAll<IAppPasswordStore>();
         services.AddSingleton<IAppPasswordStore, InMemoryAppPasswordStore>();
         return services;
-    }
-}
-
-/// <summary>Refuses out-of-range <see cref="AppPasswordOptions"/> when they are first used or the host starts.</summary>
-internal sealed class AppPasswordOptionsValidator : IValidateOptions<AppPasswordOptions> {
-    public ValidateOptionsResult Validate(string? name, AppPasswordOptions options) {
-        var failures = options.Validate().ToArray();
-        return failures.Length == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

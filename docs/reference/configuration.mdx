@@ -8,7 +8,7 @@ optional with sensible defaults.
 
 ## Modules
 
-Feature modules are enabled by default. Disable one by name:
+A module the host names in `[assembly: SwitchableModules]` is enabled by default. Disable one by name:
 
 ```json
 {
@@ -20,13 +20,28 @@ Feature modules are enabled by default. Disable one by name:
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `Modules:{Name}:Enabled` | `true` | Disables a feature module's handlers, endpoints, JSON metadata, and scheduled jobs. Ignored for core modules. |
+| `Modules:{Name}:Enabled` | `true` | Disables a module the host names in `[assembly: SwitchableModules]`: its services, its parts' registrations, handlers, endpoints, JSON metadata, and scheduled jobs; its migrations still run. `false` for any other module refuses start, and so does disabling a module an enabled module depends on. |
 
 See [Modules](/docs/concepts/modules).
 
+## Build properties
+
+MSBuild properties the `Elarion` package makes visible to its generator (`buildTransitive/Elarion.targets`), set in a
+project's `.csproj`:
+
+| Property | Default | Effect |
+| --- | --- | --- |
+| `ElarionGeneration` | on | `false`: the assembly references Elarion for its types only, and nothing is generated in it. |
+| `ElarionBootstrapper` | unset: an executable (output type `Exe` or `WinExe`) that is not a test project (`IsTestProject`) gets it | `true`: the assembly gets the bootstrapper and the `AddElarion` entry, for example a test project or a tool that composes a host of its own. `false`: an executable that is no Elarion host does not. |
+
+Generation needs no assembly attribute: it runs in every assembly that references the `Elarion` package
+([ADR-0152](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0152-one-composition-entry-and-generation-on-reference.md)).
+A repository that references the generator as a project, not through the package, imports
+`src/Elarion/buildTransitive/Elarion.targets` itself. See [Source generation](/docs/concepts/source-generation).
+
 ## Scheduler
 
-Read by `AddElarionScheduler(IConfiguration)`:
+Read by the scheduler, which `builder.AddElarion(…)` registers when a composed module has a scheduled job:
 
 ```json
 {
@@ -108,27 +123,44 @@ implementation.
 `IBackendFeatureFlagEvaluator` and takes its flag values from whatever OpenFeature provider the
 host registers separately (`services.AddOpenFeature(b => b.AddProvider(...))` — LaunchDarkly, ConfigCat, flagd,
 Flagsmith, …), not from an Elarion-owned config section. It maps the explicit `FeatureEvaluationContext` into the OpenFeature
-`EvaluationContext` off-HTTP (targeting key plus the user id / groups / tenant), so per-user targeting works under
-JSON-RPC, MCP, and HTTP alike. Configure the provider per its own documentation.
+`EvaluationContext` off-HTTP (targeting key plus the user id / groups / tenant), so per-user targeting works on
+the operation wire, MCP, and HTTP alike. Configure the provider per its own documentation.
 
 See [Feature flags](/docs/capabilities/feature-flags).
 
-## JSON-RPC schema generation (MSBuild)
+## Operation schema generation (MSBuild)
 
-Properties read by `Elarion.AspNetCore.SchemaGeneration` during build:
+Properties read by `Elarion.AspNetCore.SchemaGeneration` during build; the schema describes the operation wire:
 
 | Property | Default | Purpose |
 | --- | --- | --- |
-| `ElarionJsonRpcGenerateSchema` | `false` | Enables the build-time export targets. |
-| `ElarionJsonRpcGenerateSchemaOnBuild` | same as above | Controls automatic generation during `dotnet build`. |
-| `ElarionJsonRpcSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact output file path. |
-| `ElarionJsonRpcSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Output directory (with `…FileName`). |
-| `ElarionJsonRpcSchemaFileName` | `rpc-schema.json` | Output file name. |
-| `ElarionJsonRpcSchemaEnvironment` | `Development` | Environment used while loading the app. |
-| `ElarionJsonRpcSchemaApplicationArguments` | empty | Args passed to the app entry point. |
-| `ElarionJsonRpcSchemaGenerationOptions` | empty | Extra tool arguments. |
+| `ElarionGenerateSchema` | `false` | Enables the build-time export targets. |
+| `ElarionGenerateSchemaOnBuild` | same as above | Controls automatic generation during `dotnet build`. |
+| `ElarionSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact output file path. |
+| `ElarionSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Output directory (with `…FileName`). |
+| `ElarionSchemaFileName` | `rpc-schema.json` | Output file name. |
+| `ElarionSchemaEnvironment` | `Development` | Environment used while loading the app. |
+| `ElarionSchemaApplicationArguments` | empty | Args passed to the app entry point. |
+| `ElarionSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` to export one module's operations and vocabulary. |
 
 See [Schema generation](/docs/capabilities/transports/schema-generation).
+
+## SQL schema snapshot (MSBuild)
+
+Properties read by the `Elarion.Sql` build file (`buildTransitive`), which hands the
+[schema snapshot](/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build) and the embedded `.sql` migration
+scripts to the SQL generator:
+
+| Property | Default | Purpose |
+| --- | --- | --- |
+| `ElarionSqlSchemaSnapshot` | `$(MSBuildProjectDirectory)/elarion-sql-schema.json` | The snapshot file. A project without it is not checked. A library of records whose application holds the snapshot points at that file; the file name must stay `elarion-sql-schema.json`. |
+| `ElarionSqlSnapshotBuild` | `false` | `true` for the build `db snapshot` runs on (`dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`): a read of another module's read surface the snapshot cannot check yet is the warning `ELSQL041` or `ELSQL030` instead of the error `ELSQL043` or `ELSQL044`, so that the build that clears the error succeeds. |
+
+The build file also adds `ELSQL027`, `ELSQL028`, `ELSQL030`, `ELSQL041` and `ELSQL045` to `WarningsNotAsErrors`: they
+must not fail the build that `db snapshot` needs. `ELSQL061` (a mapped unique constraint the snapshot does not record yet) and
+`ELSQL064` (a row record from a statement that waits for its description) are added for the same reason. The database
+commands take no configuration of their own; they use the
+application's registrations and its content root ([Commands](/docs/reference/commands)).
 
 ## Typst PDF rendering (MSBuild and options)
 
@@ -203,7 +235,7 @@ Write options (`ContactWriteOptions`) are passed per call, not configured. See
 
 ## WebDAV
 
-`AddElarionWebDav(configuration)` (and `AddElarionWebDavEntityFrameworkCore<TDbContext>(configuration)`, and
+`AddElarionWebDav(configuration)` (and `AddElarionPostgreSqlWebDav(configuration)`, and
 `AddElarionCalDav`, which calls it) binds `WebDavOptions` (package `Elarion.WebDav`), conventionally from the `WebDav`
 section (`WebDavOptions.SectionName`), with the configuration-binding source generator. The values are validated when
 the host starts.
@@ -255,7 +287,7 @@ See [CardDAV](/docs/capabilities/carddav#configuration).
 
 ## App passwords
 
-`AddElarionAppPasswords(configuration)` (and `AddElarionAppPasswordsEntityFrameworkCore<TDbContext>(configuration)`)
+`AddElarionAppPasswords(configuration)` (and `AddElarionPostgreSqlAppPasswords(configuration)`)
 binds `AppPasswordOptions` (package `Elarion.AppPasswords`), conventionally from the `AppPasswords` section
 (`AppPasswordOptions.SectionName`), with the configuration-binding source generator. The values are validated when the
 host starts.
@@ -304,7 +336,7 @@ See [Proxy identity](/docs/capabilities/proxy-identity).
 
 ## Current user (options, not config)
 
-`AddElarionCurrentUser(options => …)` configures claim mapping in code rather than `appsettings`:
+`UseCurrentUser(options => …)` in `builder.AddElarion(…)` configures claim mapping in code rather than `appsettings`:
 
 | Option | Default |
 | --- | --- |
@@ -317,10 +349,13 @@ See [Current user](/docs/capabilities/current-user).
 
 ## Authorization messages (options, not config)
 
-`AddElarionAuthorization(o => …)` registers `AuthorizationOptions` as a plain singleton; configure it in code:
+`UseAuthorization(o => …)` in `builder.AddElarion(…)` registers `AuthorizationOptions`, the grants included, as a
+plain singleton; configure it in code:
 
 ```csharp
-builder.Services.AddElarionAuthorization(o => o.ResourceNotFoundMessage = "Not found.");
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseAuthorization(o => o.ResourceNotFoundMessage = "Not found."));
 ```
 
 
@@ -334,10 +369,36 @@ builder.Services.AddElarionAuthorization(o => o.ResourceNotFoundMessage = "Not f
 See [Authorization](/docs/concepts/authorization) and
 [Resource authorization](/docs/concepts/resource-authorization#hidden-not-forbidden).
 
+## Module boundaries (options, not config)
+
+`EnforceModuleBoundaries(o => …)` after `UsePostgreSql(…)` or `UsePostgreSqlTenantStores(…)` gives every module with a
+schema a PostgreSQL role of its own, which may read another module's schema only through its read surface
+(`[ReadSurface]`); `db migrate` creates and grants the roles, and every path that runs a module's code (a handler,
+stream handler, scheduled job, event consumer, actor, connection, code migration step, seed, and a call through another
+module's contract) runs its statements under its module's role. A host that names SQLite throws: SQLite has no roles,
+and the build-time module checks are the guard there.
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .EnforceModuleBoundaries());
+```
+
+| Option | Default |
+| --- | --- |
+| `RolePrefix` | the login (`Username`) of the connection string — what the role names start with: `{prefix}_{schema}` for a module, `{prefix}$app` for the application. A name longer than 63 bytes keeps its start and ends in `_` and eight hex digits of a hash of the whole name. Set it when the connection string names no login, or when the login that migrates is not the login that serves |
+
+The login that migrates needs `CREATEROLE` (or is a superuser); without it `db migrate` stops and says so. The login may
+take on every role and inherits only the application's (PostgreSQL 16, the minimum, ADR-0177). Code in no module does
+not run as the login: its statements take on the application's role, one role statement per transaction like a
+module's, so it reads the read surfaces and the application's schema and never a module's private table, even when the
+login is a superuser.
+
 ## Idempotency purge (options, not config)
 
-`AddElarionIdempotencyEntityFrameworkCore<TDbContext>(configure => …)` takes an optional
-`Action<IdempotencyPurgeOptions>` configured in code rather than `appsettings`. It tunes the background
+`AddElarionPostgreSqlIdempotency(configure => …)` (from `Elarion.Idempotency.PostgreSql`) takes an optional
+`Action<IdempotencyPurgeOptions>` configured in code rather than `appsettings`. `builder.AddElarion(…)` registers the
+store without options; to set them, call this **before** `AddElarion`, because the first registration's options hold. It tunes the background
 `IdempotencyKeyPurgeService` that reclaims expired keys:
 
 | Option | Default |
@@ -351,9 +412,10 @@ See [Idempotency](/docs/concepts/idempotency).
 
 ## Outbox (options, not config)
 
-`AddElarionOutbox<TDbContext>(configure => …)` (from `Elarion.Messaging.Outbox`) takes an optional
-`Action<OutboxOptions>` configured in code rather than `appsettings`. It tunes the durable integration-event
-tier and its background `OutboxDeliveryService`:
+`AddElarionOutbox(configure => …)` (from `Elarion.Messaging.Outbox`) takes an optional
+`Action<OutboxOptions>` configured in code rather than `appsettings`. `builder.AddElarion(…)` registers the outbox
+without options; to set them, call this **before** `AddElarion`, because the first registration's options hold. It tunes the durable integration-event
+tier and its background delivery worker:
 
 | Option | Default |
 | --- | --- |
@@ -397,8 +459,8 @@ See [Serialization](/docs/capabilities/serialization).
 
 ## Unexpected errors (options, not config)
 
-`ConfigureElarionUnexpectedErrors(o => …)` (from `Elarion.Abstractions`) sets the answer JSON-RPC, MCP and generated
-`[HttpEndpoint]` routes give for an exception that escaped the handler pipeline. Calls accumulate; a later call
+`ConfigureElarionUnexpectedErrors(o => …)` (from `Elarion.Abstractions`) sets the answer the operation wire, MCP and
+generated `[HttpEndpoint]` routes give for an exception that escaped the handler pipeline. Calls accumulate; a later call
 overrides only the hooks it sets. Both hooks receive an `UnexpectedErrorContext` (`Exception`, `Transport`,
 `Operation`, the call's scoped `Services`); a hook that throws falls back to the default.
 
@@ -406,7 +468,7 @@ overrides only the hooks it sets. Both hooks receive an `UnexpectedErrorContext`
 | --- | --- |
 | `Message` | `"Internal error"` (`UnexpectedErrorOptions.DefaultMessage`) |
 | `Reference` | the current trace id (`Activity.Current.TraceId`), or a fresh id when no trace is active; return `null` to send none |
-| `LeaveToHost` | answer every exception. Generated HTTP routes only: `true` lets the exception reach the host's exception handling (the developer exception page, an `IExceptionHandler`); JSON-RPC and MCP always answer |
+| `LeaveToHost` | answer every exception. Generated HTTP routes and the operation wire only: `true` lets the exception reach the host's exception handling (the developer exception page, an `IExceptionHandler`); MCP and `JsonRpcDispatcher` always answer |
 
 ```csharp
 builder.Services.ConfigureElarionUnexpectedErrors(o =>
@@ -421,10 +483,11 @@ See [Unexpected errors](/docs/concepts/results-and-errors#unexpected-errors).
 `IRequestValidator` over `Microsoft.Extensions.Validation` and takes an optional
 `Action<ValidationOptions>` configured in code rather than `appsettings`. It also calls
 `AddElarionJson()`; the generated per-module validation resolvers register themselves through each
-module's `ConfigureDefaultServices`, so most hosts pass nothing:
+module's `ConfigureDefaultServices`. `builder.AddElarion(…)` calls it whenever the package is referenced, so most
+hosts never do; a host that sets an option calls it once more, and the extra configuration applies:
 
 ```csharp
-builder.Services.AddElarionValidation();
+builder.Services.AddElarionValidation(o => o.MaxDepth = 16);
 ```
 
 | Option | Default |

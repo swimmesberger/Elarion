@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Authorization;
 using Elarion.Identity;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.AspNetCore.Identity;
 

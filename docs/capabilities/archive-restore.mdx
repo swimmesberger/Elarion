@@ -13,6 +13,11 @@ decisions that actually matter (what each query returns, and what *delete* means
 This page is the recommended shape, and — because every team has met `IsDeleted` and
 `HasQueryFilter` before — [why the usual alternatives are rejected](#alternatives-this-recipe-rejects).
 
+This recipe is for the EF tier. On the EF-free [SQL tier](/docs/capabilities/sql-mapping), where every statement is
+hand-written and a predicate protects only the statements that remember it, a row deleted softly moves to an
+[archive table](/docs/capabilities/sql-mapping#archive-tables) instead, with generated moves by key, a restore and a
+build-time check of the archive against its live table.
+
 ## 1. The state is a nullable timestamp
 
 One property: `ArchivedAt`, `null` while active. A timestamp costs the same as an `IsArchived`
@@ -122,7 +127,7 @@ security boundary; it is per-screen UX, and per-screen decisions belong at the c
 
 ## 3. Archive and restore are ordinary commands
 
-Two handlers, nothing exotic: the [`TransactionDecorator`](/docs/concepts/persistence-and-transactions)
+Two handlers, nothing exotic: the [transaction stage](/docs/concepts/persistence-and-transactions)
 owns the unit of work, the state change and the [integration event](/docs/capabilities/events) commit
 together, and both transitions are **naturally idempotent** — archiving an archived customer converges
 to success with no `[Idempotent]` machinery needed.
@@ -244,11 +249,14 @@ Naming the state *archived* rather than *deleted* is what keeps these honest: th
   conflates two axes: archive is orthogonal to the domain lifecycle (a *paid* invoice gets archived
   and must still read as paid after restore). One nullable timestamp beside the enum keeps both
   axes; one merged enum multiplies states and loses the pre-archive value.
-- **Moving rows to an `_archive` table** — twice the schema to migrate, foreign keys that dangle or
-  duplicate, and restore becomes a cross-table insert racing the unique indexes. Row volume is not
-  a problem this pattern needs to solve at [Elarion's target tier](/docs/why-elarion); when cold-data
-  volume is genuinely the concern, that is retention/partitioning (see
-  [time-series](/docs/capabilities/time-series)), not archive semantics.
+- **Moving rows to an `_archive` table, by hand on the EF tier** — twice the schema to migrate, foreign
+  keys that dangle or duplicate, and restore becomes a cross-table insert racing the unique indexes, all
+  hand-written around a model that knows neither table's relation to the other. Row volume is not a problem this
+  pattern needs to solve at [Elarion's target tier](/docs/why-elarion); when cold-data volume is genuinely the
+  concern, that is retention/partitioning (see [time-series](/docs/capabilities/time-series)), not archive
+  semantics. The SQL tier makes the other choice, because there a shared predicate is the thing that cannot be
+  enforced: its [archive tables](/docs/capabilities/sql-mapping#archive-tables) are generated moves, and the build
+  checks the second schema against the first.
 - **Hard delete now, restore from the audit trail** — the [audit trail](/docs/concepts/auditing)
   records *actions with diffs* for compliance; point-in-time reconstruction is an explicit
   non-goal. "Undelete" via audit forensics means reassembling a row (and its children, and its

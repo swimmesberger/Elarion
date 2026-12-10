@@ -16,12 +16,14 @@
     <!-- The HTTP endpoint dispatch benchmark compares the ADR-0071 generated shape against a TRUE
          RDG-compiled baseline: RDG intercepts the hand-written Map* lambdas in this compilation. -->
     <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <!-- The EF Core comparison's row record from a statement (SqlMapping/VersusEfCore) declares its properties: this
+         project has no schema snapshot to describe its statement, so the record waits for one (ELSQL064) by design. -->
+    <NoWarn>$(NoWarn);ELSQL064</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet"/>
     <!-- Transitive security pin; see Directory.Packages.props. -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs"/>
     <!-- Cross-platform profiling (opt-in via the "profiler DT" CLI switch, macOS-friendly): auto-downloads
          the JetBrains dotTrace CLI on first run and emits a .dtt snapshot. The speedscope/flamegraph path
          (the "profiler EP" switch) needs no package; EventPipeProfiler ships in the core package. See Program.cs. -->
@@ -36,6 +38,8 @@
     <!-- SQL row-mapping competitors (ADR-0058 gate). -->
     <PackageReference Include="Dapper"/>
     <PackageReference Include="Dapper.AOT"/>
+    <!-- The keys of a set on a provider without array parameters (SqliteSqlKeysBenchmarks), in memory. -->
+    <PackageReference Include="Microsoft.Data.Sqlite"/>
   </ItemGroup>
 
   <ItemGroup>

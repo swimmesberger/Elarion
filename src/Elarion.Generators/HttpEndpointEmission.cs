@@ -54,6 +54,19 @@ internal static partial class HttpEndpointEmission {
         DiagnosticSeverity.Warning,
         true);
 
+    // A warning, not an error: a route value can be read outside the request (host middleware that resolves the
+    // tenant from a path segment, a CustomizeEndpoint hook), so a template token the request ignores can be
+    // intended. Such a segment belongs in the module group's prefix, which this check does not see; a project that
+    // keeps it in the handler's template suppresses the warning.
+    public static readonly DiagnosticDescriptor UnboundRouteParameter = new(
+        "ELHTTP008",
+        "Route parameter is not bound to the request",
+        "Handler '{0}': the route parameter '{1}' of '{2}' binds to no request member, so the value a client sends "
+        + "in the path is dropped; {3}",
+        "Elarion.Http",
+        DiagnosticSeverity.Warning,
+        true);
+
     public static readonly DiagnosticDescriptor UnmatchedModule = new(
         "ELHTTP003",
         "HTTP endpoint handler is not in any module",
@@ -198,6 +211,9 @@ internal static partial class HttpEndpointEmission {
         if (useAsParameters
             && !TryAnalyzeBindingMembers(type, requestType, route, fmt, report, out bindingMembers))
             return false;
+
+        if (report is not null)
+            ReportUnboundRouteParameters(type, attr, route, verb, useAsParameters, bindingMembers, report, ct);
 
         model = new Model(
             type.ToDisplayString(),

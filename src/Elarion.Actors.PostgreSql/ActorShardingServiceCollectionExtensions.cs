@@ -1,11 +1,12 @@
 using Elarion.Abstractions.Coordination;
 using Elarion.Actors;
+using Elarion.Actors.PostgreSql;
 using Elarion.Coordination.PostgreSql;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Elarion.Actors.PostgreSql;
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers the fixed virtual-shard actor placement recipe over PostgreSQL role leases.</summary>
 public static class ActorShardingServiceCollectionExtensions {
@@ -13,20 +14,19 @@ public static class ActorShardingServiceCollectionExtensions {
     /// Registers a fixed Coordination role partition plus the actor placement resolver.
     /// The default has 16 virtual shards and does not require the process count up front. Each
     /// process can hold any number of shards; there is no rebalancing or activation forwarding.
-    /// <typeparamref name="TDbContext"/> must map the role lease table — annotate the context with
-    /// <c>[GenerateElarionRoleLeases]</c> or call <c>modelBuilder.UseElarionRoleLeases()</c>.
+    /// The role leases keep their table on the SQL session's PostgreSQL database, created by the migration stream
+    /// <c>Elarion.Coordination</c> (ADR-0145); the host runs the plan with <c>AddElarionMigrations</c>.
     /// </summary>
-    public static IServiceCollection AddElarionPostgreSqlActorSharding<TDbContext>(
+    public static IServiceCollection AddElarionPostgreSqlActorSharding(
         this IServiceCollection services,
-        Action<PostgreSqlActorShardingOptions>? configure = null)
-        where TDbContext : DbContext {
+        Action<PostgreSqlActorShardingOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(services);
 
         var options = new PostgreSqlActorShardingOptions();
         configure?.Invoke(options);
         Validate(options);
 
-        services.AddElarionPostgreSqlRolePartition<TDbContext>(partition => {
+        services.AddElarionPostgreSqlRolePartition(partition => {
             partition.Name = options.RolePrefix;
             partition.PartitionCount = options.VirtualShardCount;
             partition.ConfigureLease = options.ConfigureLease;

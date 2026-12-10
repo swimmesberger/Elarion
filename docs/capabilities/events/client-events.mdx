@@ -65,8 +65,7 @@ renames cannot break deployed frontends.
 
 ## 2. Register the topic
 
-Under `[assembly: UseElarion]` (or the standalone `[assembly: GenerateClientEventTopics]`), registration is
-**generated**: every `IClientEvent` contract under an `[AppModule]` becomes a topic named `{module}.{name}`
+Registration is **generated**, in every assembly that references Elarion: every `IClientEvent` contract under an `[AppModule]` becomes a topic named `{module}.{name}`
 — both parts camel-cased, a trailing `Event` suffix stripped, so `InvoiceChanged` in the Invoicing module is
 `"invoicing.invoiceChanged"`. Attributes on the contract become subscribe-time requirements, and
 `[ClientEvent("…")]` pins the full wire name across a type rename:
@@ -232,7 +231,7 @@ separate read, never a delivery receipt. `samples/LiveQuotes` dogfoods the whole
 ## 5. The browser
 
 The schema exporter emits the declared topics as the schema's `events` block, and the
-[TypeScript client generator](/docs/capabilities/transports/json-rpc) turns it into `events-client.ts`: a
+[TypeScript client generator](/docs/capabilities/transports/typescript-client) turns it into `events-client.ts`: a
 topic-typed subscription client (a typo'd topic is a compile error, payloads are Zod-validated on receipt)
 that multiplexes every subscription over one `EventSource`. With TanStack Query the whole client story is
 invalidation:

@@ -6,6 +6,9 @@
  ELPIPE002  | Elarion.Generators                 | Error    | Decorator AppliesTo predicate has an unsupported signature
  ELPIPE003  | Elarion.Abstractions.Resilience    | Error    | Domain-event consumer cannot be resilient
  ELPIPE004  | Elarion.Abstractions.Resilience    | Warning  | Retrying resilient command handler is not idempotent
+ ELPIPE005  | Elarion.Generators                 | Error    | Invalid handler decorator
+ ELPIPE006  | Elarion.Generators                 | Error    | Host-wide decorator carries generic constraints
+ ELPIPE007  | Elarion.Generators                 | Error    | Host-wide decorator outside the host
  ELSG001    | Elarion.Generators                 | Error    | Hosted service scope must be singleton
  ELSG002    | Elarion.Generators                 | Error    | Invalid explicit service contract
  ELSG003    | Elarion.Generators                 | Error    | Generic services are not supported
@@ -26,9 +29,7 @@
  ELSG018    | Elarion.Generators                 | Warning  | Contract-set implementation also registers the contract through [Service]
  ELSG019    | Elarion.Generators                 | Error    | Invalid contract-set method
  ELSG020    | Elarion.Generators                 | Warning  | Injected [Service] class is not registered as itself
- ELSG021    | Elarion.Generators                 | Warning  | Kernel service is not registered
- ELSG022    | Elarion.Generators                 | Error    | Invalid kernel-service registration method
- ELSG023    | Elarion.Generators                 | Error    | Duplicate kernel-service registration method
+ ELSG021    | Elarion.Generators                 | Warning  | Module contract call does not switch module code
  ELACT001   | Elarion.Generators                 | Error    | Invalid [Actor] type
  ELACT002   | Elarion.Generators                 | Error    | Invalid actor method
  ELACT003   | Elarion.Generators                 | Warning  | Actor is not in any module
@@ -53,6 +54,7 @@
  ELHTTP005  | Elarion.Http                       | Warning  | HTTP endpoint request member cannot be bound
  ELHTTP006  | Elarion.Http                       | Warning  | CustomizeEndpoint hook has an unusable shape
  ELHTTP007  | Elarion.Http                       | Error    | A streamed file response cannot be cached or replayed
+ ELHTTP008  | Elarion.Http                       | Warning  | Route parameter is not bound to the request
  ELMOD001   | Elarion.Modules                    | Warning  | Multiple app modules share a namespace
  ELMOD002   | Elarion.Modules                    | Warning  | Cross-module reference to a module-internal type
  ELMOD003   | Elarion.Modules                    | Warning  | Referenced assembly advertises an unsupported Elarion manifest schema version
@@ -60,26 +62,44 @@
  ELMOD005   | Elarion.Modules                    | Warning  | [ModuleEndpoints] class declares no endpoint hook
  ELMOD006   | Elarion.Modules                    | Error    | Duplicate [AppModule] name
  ELMOD007   | Elarion.Modules                    | Warning  | Entity has more than one registered [ResourceFilter]
- ELMOD008   | Elarion.Modules                    | Warning  | A module injects another module's contract without declaring the dependency
- ELMOD009   | Elarion.Modules                    | Info     | Modules depend on each other through DependsOn
- ELMOD010   | Elarion.Modules                    | Warning  | DependsOn names an unknown module
+ ELMOD009   | Elarion.Modules                    | Info     | Modules depend on each other
+ ELMOD011   | Elarion.Modules                    | Warning  | A module's implementation assembly exports a type
+ ELMOD012   | Elarion.Modules                    | Error    | A module depends on a module the application does not compose
+ ELMOD013   | Elarion.Modules                    | Error    | A module part names a module the application does not compose
+ ELMOD014   | Elarion.Modules                    | Warning  | [SwitchableModules] names a module the application does not compose
+ ELMOD015   | Elarion.Modules                    | Error    | An assembly belongs to a module in more than one role
+ ELMOD016   | Elarion.Modules                    | Error    | A port belongs to no module
+ ELMOD017   | Elarion.Modules                    | Error    | A port is not public
+ ELMOD018   | Elarion.Modules                    | Warning  | A module references another module's implementation
+ ELMOD019   | Elarion.Modules                    | Error    | Two modules declare the same operation name
+ ELMOD020   | Elarion.Modules                    | Error    | A module reads a private relation of another module
+ ELMOD021   | Elarion.Modules                    | Error    | A module writes a relation of another module
+ ELMOD022   | Elarion.Modules                    | Error    | A migration script names a relation of an optional source
+ ELMOD023   | Elarion.Modules                    | Error    | Invalid read surface
+ ELMOD024   | Elarion.Modules                    | Error    | A module reads a module the application does not compose
+ ELMOD025   | Elarion.Modules                    | Error    | A referenced module reads a private relation of another module
+ ELMOD026   | Elarion.Modules                    | Error    | Invalid [OptionalSource]
+ ELMOD027   | Elarion.Modules                    | Error    | A module names a relation in a schema no module of the application owns
+ ELMOD028   | Elarion.Modules                    | Warning  | A module opens a database connection past the SQL session
+ ELMOD029   | Elarion.Modules                    | Warning  | A module's migration script declares SECURITY DEFINER
+ ELMOD030   | Elarion.Modules                    | Warning  | A module names a relation without a schema that several schemas hold
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module
  ELAPI004   | Elarion.Modules                    | Error    | Duplicate module API method
- ELRPC001   | Elarion.JsonRpc                    | Warning  | RPC method handler is not in any module
- ELRPC002   | Elarion.JsonRpc                    | Warning  | RPC handler has no resolvable request/response shape
- ELRPC003   | Elarion.JsonRpc                    | Warning  | Duplicate operation name across the handler bus
- ELRPC004   | Elarion.JsonRpc                    | Error    | Response member is omitted from the wire contract
- ELRPC005   | Elarion.JsonRpc                    | Error    | A streamed file cannot be carried by a [Handler] transport
- ELRPC006   | Elarion.JsonRpc                    | Error    | Invalid request preset
- ELRPC007   | Elarion.JsonRpc                    | Error    | Duplicate request preset name
- ELRPC008   | Elarion.JsonRpc                    | Error    | Request preset of a handler that is not on JSON-RPC
- ELRPC009   | Elarion.JsonRpc                    | Error    | Invalid client constants class
- ELRPC010   | Elarion.JsonRpc                    | Error    | Client constant cannot be exported
- ELRPC011   | Elarion.JsonRpc                    | Error    | Duplicate client constant name
- ELRPC012   | Elarion.JsonRpc                    | Warning  | Handler declares more than one sort map
- ELRPC013   | Elarion.JsonRpc                    | Error    | Invalid timeout client tag
+ ELRPC001   | Elarion.Operations                 | Warning  | RPC method handler is not in any module
+ ELRPC002   | Elarion.Operations                 | Warning  | RPC handler has no resolvable request/response shape
+ ELRPC003   | Elarion.Operations                 | Warning  | Duplicate operation name across the handler bus
+ ELRPC004   | Elarion.Operations                 | Error    | Response member is omitted from the wire contract
+ ELRPC005   | Elarion.Operations                 | Error    | A streamed file cannot be carried by a [Handler] transport
+ ELRPC006   | Elarion.Operations                 | Error    | Invalid request preset
+ ELRPC007   | Elarion.Operations                 | Error    | Duplicate request preset name
+ ELRPC008   | Elarion.Operations                 | Error    | Request preset of a handler that is not on the operation wire
+ ELRPC009   | Elarion.Operations                 | Error    | Invalid client constants class
+ ELRPC010   | Elarion.Operations                 | Error    | Client constant cannot be exported
+ ELRPC011   | Elarion.Operations                 | Error    | Duplicate client constant name
+ ELRPC012   | Elarion.Operations                 | Warning  | Handler declares more than one sort map
+ ELRPC013   | Elarion.Operations                 | Error    | Invalid timeout client tag
  ELERR001   | Elarion.Errors                     | Error    | Invalid error code
  ELERR002   | Elarion.Errors                     | Error    | Conflicting error declaration
  ELERR003   | Elarion.Errors                     | Error    | Decision options are not an enum
@@ -126,7 +146,7 @@
  ELVAR010   | Elarion.Abstractions.Features      | Warning  | Variant registry accessor collision
  ELVAR011   | Elarion.Abstractions.Features      | Error    | Variant attribute argument cannot be read
  ELVAL001   | Elarion.Abstractions.Validation    | Error    | Validated handler response cannot represent failure
- ELVAL002   | Elarion.Abstractions.Validation    | Warning  | Validation attributes are not enforced without Elarion.Validation
+ ELVAL002   | Elarion.Abstractions.Validation    | Error    | Validation attributes are not enforced without Elarion.Validation
  ELVAL003   | Elarion.Abstractions.Validation    | Warning  | Asynchronous request validation runs before the transaction
  ELVAL004   | Elarion.Abstractions.Validation    | Error    | Validation root is not in any module
  ELIDEM001  | Elarion.Abstractions.Idempotency   | Error    | Idempotent handler response cannot represent failure
@@ -154,6 +174,23 @@
  ELSDEF006  | Elarion.Abstractions.Settings      | Error    | Pinnable setting must allow the global scope
  ELSDEF007  | Elarion.Abstractions.Settings      | Error    | Invalid setting default
  ELSDEF008  | Elarion.Abstractions.Settings      | Error    | Invalid fallback configuration key
- ELRPC014   | Elarion.JsonRpc                    | Warning  | A written resource is read by no query
- ELRPC015   | Elarion.JsonRpc                    | Warning  | [Reads] or [Writes] does not match the request kind
- ELRPC016   | Elarion.JsonRpc                    | Info     | Handler request or response type is in no JSON context
+ ELRPC014   | Elarion.Operations                 | Warning  | A written resource is read by no query
+ ELRPC015   | Elarion.Operations                 | Warning  | [Reads] or [Writes] does not match the request kind
+ ELRPC016   | Elarion.Operations                 | Error    | Handler request or response type is in no JSON context
+ ELRPC017   | Elarion.Operations                 | Error    | Error case is not a declared error
+ ELRPC018   | Elarion.Operations                 | Error    | Error case repeats another case of the result
+ ELRPC019   | Elarion.Operations                 | Error    | Two error cases declare the same code
+ ELRPC020   | Elarion.Operations                 | Error    | Declared error cannot be used
+ ELRPC021   | Elarion.Operations                 | Error    | Error code declared as a case and with [ProducesError]
+ ELRPC022   | Elarion.Operations                 | Error    | [ProducesError] on a module is not read
+ ELRPC023   | Elarion.Operations                 | Warning  | Request member is required without the serializer requiring it
+ ELRPC030   | Elarion.Operations                 | Error    | Shared JSON context cannot be contributed by a module
+ ELTX001    | Elarion.Generators                 | Error    | [Transaction] on a handler without a unit of work of its own
+ ELTX002    | Elarion.Generators                 | Error    | [Transaction] lock timeout cannot be read
+ ELTX003    | Elarion.Generators                 | Warning  | [Transaction] lock timeout has no effect under idempotency
+ ELTX004    | Elarion.Generators                 | Error    | [Exclusive] on a handler without a unit of work of its own
+ ELTX005    | Elarion.Generators                 | Error    | [Exclusive] scope cannot be used
+ ELTX006    | Elarion.Generators                 | Error    | [Exclusive] key member is not a member of the request
+ ELTX007    | Elarion.Generators                 | Error    | [Exclusive] key member cannot be a key
+ ELTX008    | Elarion.Generators                 | Warning  | [Exclusive] scope names a member of the request
+ ELTX009    | Elarion.Generators                 | Warning  | A lock in a handler without a unit of work of its own

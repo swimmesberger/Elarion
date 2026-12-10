@@ -78,7 +78,7 @@ export interface SessionRenewalOptions {
 /** Session renewal for an app behind an authenticating proxy; see {@link createSessionRenewal}. */
 export interface SessionRenewal {
   /**
-   * A `fetch` for the app's API — the generated JSON-RPC client's `fetch` option. It adds
+   * A `fetch` for the app's API — the generated RPC client's `fetch` option. It adds
    * {@link SESSION_REQUEST_HEADERS} (unless the call sets them) and `redirect: 'manual'` (unless the call sets
    * `redirect`); when the answer means the session expired it reloads the page and never settles, so the page goes
    * away instead of flashing an error first. When it does not reload ({@link SessionRenewalOptions.onSignedOut}) the
@@ -99,7 +99,7 @@ export interface SessionRenewal {
 }
 
 /**
- * Creates the session renewal: pass its `fetch` to the JSON-RPC client and its `eventSource` to the client-events
+ * Creates the session renewal: pass its `fetch` to the generated RPC client and its `eventSource` to the client-events
  * client, and an expired proxy session renews itself with one reload.
  *
  * @example
@@ -107,7 +107,7 @@ export interface SessionRenewal {
  * import { createSessionRenewal } from '@swimmesberger/elarion-pwa'
  *
  * const session = createSessionRenewal({ onSignedOut: () => showSignedOutBanner() })
- * export const rpc = createRpcApi({ url: '/rpc', fetch: session.fetch })
+ * export const rpc = createRpcApi({ fetch: session.fetch })
  * export const events = createElarionEvents({ url: '/events', eventSource: session.eventSource })
  * ```
  */
