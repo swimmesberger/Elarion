@@ -336,26 +336,42 @@ whose create script would fail there.
 
 ```bash
 dotnet run -- migration add AddStatusToOrders
-# Wrote Migrations/V20261207093000__add_status_to_orders.sql.
+# Wrote /src/MyApp/Migrations/V20261207093000__add_status_to_orders.sql.
 ```
 
 | Argument or option | Default | Meaning |
 | --- | --- | --- |
 | `<name>` | required | The script's description, in any case or with spaces; written in snake case |
-| `--output <dir>` | `Migrations/`; with `--from-dbcontext`, the folder of the stream's scripts | The directory of the script |
+| `--output <dir>` | the folder of the stream's scripts | The directory of the script |
+| `--stream <name>` | the application's stream | The stream the script belongs to |
 | `--from-dbcontext <context>` | none | Write the create script of this EF Core context (its simple or full type name) instead of an empty script |
 | `--kind V\|B` | `V` | With `--from-dbcontext`: a versioned script, or a baseline script `B{yyyyMMddHHmmss}__{name}.sql` |
-| `--stream <name>` | the application's stream | With `--from-dbcontext`: the stream the script belongs to |
 
 Writes an empty versioned script `V{yyyyMMddHHmmss}__{name}.sql`, the version being the current time in UTC, with
-one comment line. Refuses to overwrite an existing file. The script is picked up when the project embeds
-`Migrations/**/*.sql`.
+one comment line. Refuses to overwrite an existing file (exit code 1), and a stream the plan does not have (exit
+code 2).
+
+- **Where.** Where the stream reads its scripts from. The application's stream reads the scripts of its
+  `AddScripts(assembly, prefix)` calls; the script goes to the folder the prefix names below the root namespace of
+  the project that builds that assembly (`MyApp.Data.Migrations.` in the project `MyApp.Data` is `Migrations/` of
+  that project, `MyApp.Migrations.` in the host's project `MyApp` its `Migrations/`), the folder that holds scripts
+  already when there are several. A stream of a module reads the scripts under its namespace: the script goes to the
+  `Migrations/` folder under it (`MyApp.Modules.Shop` in `MyApp` is `Modules/Shop/Migrations/`). The host's project is
+  the content root; another assembly's project is the one project file of its name (or naming it in
+  `<AssemblyName>`) in the source tree, from the folder that holds `.git`, or else the highest folder with a solution
+  file, above the content root. When the project is not found, or the prefix is outside its root namespace, the
+  command exits with 2 and says to pass `--output`. Without any `AddScripts` the script goes to `Migrations/` of the
+  content root.
+- **What it says.** The full path of the file written. When the stream will not read the file (an `--output` the
+  stream's prefixes do not cover, a file in another assembly's project, or no script source at all), a `warning:`
+  line names the resource name the file gets, what the stream reads, and the folder to move it to or the
+  `AddScripts` call to add.
 
 ### From an EF Core context
 
 ```bash
 dotnet run -- migration add create_schema --from-dbcontext AppDbContext
-# Wrote Migrations/V20261209101500__create_schema.sql: the schema of MyApp.AppDbContext, as the first versioned script of the application's stream. …
+# Wrote /src/MyApp/Migrations/V20261209101500__create_schema.sql: the schema of MyApp.AppDbContext, as the first versioned script of the application's stream. …
 ```
 
 With `--from-dbcontext` the script holds what `Database.GenerateCreateScript()` writes for the context, the
@@ -366,20 +382,7 @@ registrations; its connection is never opened, but the connection string must be
 The option needs `Elarion.Migrations.EntityFrameworkCore`, which `builder.AddElarion(…)` then registers (or
 `services.AddEntityFrameworkCreateScripts()`); without it the command exits with 1 and says so.
 
-- **Where.** Where the stream reads its scripts from. The application's stream reads the scripts of its
-  `AddScripts(assembly, prefix)` calls; the script goes to the folder the prefix names below the root namespace of
-  the project that builds that assembly (`MyApp.Data.Migrations.` in the project `MyApp.Data` is `Migrations/` of
-  that project), the folder that holds scripts already when there are several. A stream of a module reads the
-  scripts under its namespace: the script goes to the `Migrations/` folder under it (`MyApp.Modules.Shop` in `MyApp`
-  is `Modules/Shop/Migrations/`). The host's project is the content root; another assembly's project is the one
-  project file of its name (or naming it in `<AssemblyName>`) in the source tree, from the folder that holds `.git`, or
-  else the highest folder with a solution file, above the content root. When the project is not found, or the prefix
-  is outside its root namespace, the command exits with 2 and says to pass `--output`. Without any `AddScripts` the
-  script goes to `Migrations/` of the content root.
-- **What it says.** The full path of the file written. When the stream will not read the file (an `--output` the
-  stream's prefixes do not cover, a file in another assembly's project, or no script source at all), a `warning:`
-  line names the resource name the file gets, what the stream reads, and the folder to move it to or the
-  `AddScripts` call to add.
+- **Where, and what it says**, as for an empty script [above](#migration-add).
 - **Once.** Refused with exit code 1 when the folder holds a script of that description already, and when the stream
   has versioned steps and `--kind` is `V`: a script that creates the whole schema would create what they created.
   `--kind B` writes it as a baseline script that stands for them on a new database.

@@ -40,8 +40,9 @@ internal static partial class ElarionCommands {
           db baseline <version> [--stream <name>] [--description <text>]
                                          mark a database whose schema exists as being at <version>: the steps
                                          at or below it are recorded as applied and never run
-          migration add <name> [--output <dir>]
-                                         write an empty versioned script V{timestamp}__{name}.sql
+          migration add <name> [--stream <name>] [--output <dir>]
+                                         write an empty versioned script V{timestamp}__{name}.sql into the
+                                         folder the stream reads its scripts from
           migration add <name> --from-dbcontext <context> [--stream <name>] [--kind V|B] [--output <dir>]
                                          write the script that creates the schema of an EF Core context
 
@@ -80,7 +81,7 @@ internal static partial class ElarionCommands {
                 ("db", "baseline") => await BaselineAsync(context, cancellationToken),
                 ("migration", "add") => context.Line.HasOption(FromDbContextOption)
                     ? await AddMigrationFromModelAsync(context, cancellationToken)
-                    : await AddMigrationAsync(context),
+                    : await AddMigrationAsync(context, cancellationToken),
                 (_, "help" or "--help" or "-h") => await HelpAsync(output, Success),
                 _ => await HelpAsync(output, UsageError, $"Unknown command '{string.Join(' ', args)}'.")
             };
@@ -482,24 +483,37 @@ internal static partial class ElarionCommands {
                 Failure);
     }
 
-    private static async Task<int> AddMigrationAsync(CommandContext context) {
+    /// <summary>
+    /// <c>migration add &lt;name&gt;</c>: an empty versioned script, in the folder the stream reads its scripts from
+    /// (spec 0023, FR-025), the way <c>--from-dbcontext</c> finds it.
+    /// </summary>
+    private static async Task<int> AddMigrationAsync(CommandContext context, CancellationToken cancellationToken) {
         var name = context.Line.Argument(0)
                    ?? throw new CommandException("migration add needs a name: migration add <name>.", UsageError);
-        var directory = context.Line.Option("output") ?? context.DefaultMigrationsDirectory;
+        var streamName = context.Line.Option("stream");
+        var outputOption = context.Line.Option("output");
         context.Line.ExpectNoOther(arguments: 1);
 
         var description = ScriptDescription(name);
         if (description.Length == 0)
             throw new CommandException($"'{name}' holds no letter or digit to name the script after.", UsageError);
 
+        await using var provider = context.BuildProvider();
+        if (streamName is not null)
+            RequireStream(DescribePlanIfAny(provider), streamName);
+
+        var sources = ScriptSourcesOf(provider, streamName);
+        var directory = Path.GetFullPath(outputOption ?? DefaultScriptFolder(context, sources, streamName));
         var version = context.Time.GetUtcNow().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-        Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, $"V{version}__{description}.sql");
         if (File.Exists(path))
             throw new CommandException($"{path} exists already.", Failure);
 
-        await File.WriteAllTextAsync(path, $"-- {name}\n", new UTF8Encoding(false));
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(path, $"-- {name}\n", new UTF8Encoding(false), cancellationToken);
         await context.Output.WriteLineAsync($"Wrote {path}.");
+        if (UnreadScriptWarning(context, sources, streamName, path) is { } warning)
+            await context.Output.WriteLineAsync(warning);
         return Success;
     }
 

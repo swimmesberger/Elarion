@@ -1317,6 +1317,13 @@ minor releases may include breaking changes.
   the statement (`WHERE tenant_id = {tenant}`). `ELSQL068` now also checks a row record's statement, which it did not
   see before; suppress it on the member that builds the statement for work in the system scope. See
   [Row records from a statement](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#row-records-from-a-statement).
+- **`migration add <name>` writes where the stream reads its scripts** (`Elarion.Migrations`, spec 0023, FR-025).
+  Without `--from-dbcontext` it still wrote the empty script to `Migrations/` of the host, where a stream that reads
+  its scripts from another assembly never picked it up. It now finds the folder as `--from-dbcontext` does, takes
+  `--stream <name>` for a module's stream (exit code 2 for one the plan does not have), exits with 2 and asks for
+  `--output` when it cannot find the folder, prints the full path, and warns when the stream will not read the file. A
+  host whose application stream reads its own `Migrations/` (`AddScripts(typeof(Program).Assembly, "MyApp.Migrations.")`)
+  gets the same folder as before. See [migration add](https://elarion.wimmesberger.dev/docs/reference/commands#migration-add).
 - **`migration add --from-dbcontext` writes where the stream reads its scripts** (`Elarion.Migrations`, spec 0023,
   FR-025). It wrote the application's stream's script to `Migrations/` of the host, although the stream read its
   scripts from another assembly through `AddScripts`, which never picked the file up. Without `--output` it now writes

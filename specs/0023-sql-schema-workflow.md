@@ -205,10 +205,11 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
 - **FR-024**: `db baseline <version> [--stream <name>]` MUST record the stream as at that version on each database it
   acts on, so its steps at or below it never run there, and MUST refuse with exit code 1 when the stream's history is
   not empty.
-- **FR-025**: Without `--output`, `migration add --from-dbcontext` MUST write into the folder the stream reads its
-  embedded scripts from (the folder an `AddScripts` prefix names in the project of its assembly, the `Migrations`
-  folder under a module's namespace), MUST exit with 2 naming `--output` when it cannot find that folder, MUST print
-  the full path it wrote, and MUST print a warning when no script source of the stream covers the written file.
+- **FR-025**: Without `--output`, `migration add`, with or without `--from-dbcontext`, MUST write into the folder the
+  stream (the application's, or `--stream`) reads its embedded scripts from (the folder an `AddScripts` prefix names in
+  the project of its assembly, the `Migrations` folder under a module's namespace), MUST exit with 2 naming `--output`
+  when it cannot find that folder, MUST print the full path it wrote, and MUST print a warning when no script source of
+  the stream covers the written file.
 - **FR-026**: `db status` MUST compare every EF Core context the application registers with a current snapshot, for
   each table both describe (columns by real spelling, the type without modifiers, nullability, primary key, the unique
   keys the model declares), print each difference and exit with 1 on one; `db snapshot` MUST print the same

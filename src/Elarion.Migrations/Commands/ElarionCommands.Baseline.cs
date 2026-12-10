@@ -65,13 +65,7 @@ internal static partial class ElarionCommands {
 
         // The stream the script belongs to. A versioned script that creates the whole schema is a stream's first step:
         // on a stream with versioned steps it would create what they created.
-        var plan = DescribePlanIfAny(provider);
-        if (plan is not null) {
-            var stream = plan.FirstOrDefault(s => s.Name == streamName)
-                         ?? throw new CommandException(
-                             $"The plan has no stream named '{streamName}'; its streams are "
-                             + $"{string.Join(", ", plan.Select(s => s.Name is null ? "(application)" : "'" + s.Name + "'"))}.",
-                             UsageError);
+        if (RequireStream(DescribePlanIfAny(provider), streamName) is { } stream) {
             var versioned = stream.Steps.Where(s => s.Version is not null && !IsBaselineScript(s)).ToList();
             if (kind == 'V' && versioned.Count > 0)
                 throw new CommandException(
@@ -80,10 +74,6 @@ internal static partial class ElarionCommands {
                     + "schema would create what they created. Write it with --kind B, as a baseline script that stands "
                     + "for them on a new database, or write the change as a script of its own.",
                     Failure);
-        }
-        else if (streamName is not null) {
-            throw new CommandException(
-                $"The plan has no stream named '{streamName}': it has no step and no stream yet.", UsageError);
         }
 
         // Where the stream reads its scripts from (the embedded scripts of its sources, possibly of another assembly):
@@ -124,6 +114,25 @@ internal static partial class ElarionCommands {
         if (UnreadScriptWarning(context, sources, streamName, path) is { } warning)
             await context.Output.WriteLineAsync(warning);
         return Success;
+    }
+
+    /// <summary>
+    /// The stream of <paramref name="plan"/> named <paramref name="streamName"/> (the application's for
+    /// <see langword="null"/>); <see langword="null"/> without a plan, where only the application's stream can be named.
+    /// </summary>
+    /// <exception cref="CommandException">The plan has no such stream: exit code 2.</exception>
+    private static MigrationStreamInfo? RequireStream(IReadOnlyList<MigrationStreamInfo>? plan, string? streamName) {
+        if (plan is null)
+            return streamName is null
+                ? null
+                : throw new CommandException(
+                    $"The plan has no stream named '{streamName}': it has no step and no stream yet.", UsageError);
+
+        return plan.FirstOrDefault(s => s.Name == streamName)
+               ?? throw new CommandException(
+                   $"The plan has no stream named '{streamName}'; its streams are "
+                   + $"{string.Join(", ", plan.Select(s => s.Name is null ? "(application)" : "'" + s.Name + "'"))}.",
+                   UsageError);
     }
 
     /// <summary>

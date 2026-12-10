@@ -737,7 +737,7 @@ schema snapshot describes statements with `EXPLAIN (GENERIC_PLAN)`.
 | `db seed` | Loads the [seed data](#seed-data) into the migrated database; Development only unless `--force` |
 | `db drop-stream <schema>` | Drops the schema of a stream the application [no longer composes](#when-the-composition-changes), with its data and history; Development only unless `--force` |
 | `db baseline <version>` | Marks a database whose schema exists as being at a version of a stream: its steps at or below it are recorded as applied and never run there ([adopting an existing database](#adopting-an-existing-database)) |
-| `migration add <name>` | Writes an empty `Migrations/V{UTC yyyyMMddHHmmss}__{name}.sql` |
+| `migration add <name>` | Writes an empty `V{UTC yyyyMMddHHmmss}__{name}.sql` into the folder the stream reads its scripts from (`--stream <name>` for a module's) |
 | `migration add <name> --from-dbcontext <context>` | Writes the create script of an EF Core context as the first script of a stream ([from `EnsureCreated`](#from-ensurecreated-to-a-migration-stream)) |
 
 Exit codes are 0 for done, 1 for something to act on or a failed step, 2 for a usage error; `db help` lists the
@@ -946,7 +946,8 @@ changes it with code of its own. It moves onto the plan without touching a deplo
    `db migrate` never does this by itself: a database without history is migrated from the start, and adopting one
    that has the schema is explicit. The baseline records the version, not the state, so the upgrade code of the old
    application must have brought the database up to the model first.
-4. **Write every later change as a script** with a later version (`migration add <name>`), and keep the
+4. **Write every later change as a script** with a later version (`migration add <name>`, which writes it beside
+   the create script, in the same folder of the stream's scripts), and keep the
    [schema snapshot](#the-schema-snapshot) with them.
 
 **Why a versioned script, not a baseline script.** The create script is the first step of the stream; there are no

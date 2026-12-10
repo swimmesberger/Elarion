@@ -4,11 +4,11 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Migrations;
 
 /// <summary>
-/// Where a new script of a stream goes in the source tree, for <c>migration add --from-dbcontext</c>: the folder of the
-/// project that embeds the stream's scripts, under the resource-name prefix the stream reads them by. The plan knows the
-/// assembly and the prefix of each script source; the project of an assembly other than the application is found by
-/// convention, as the project file named after it (or naming it in <c>&lt;AssemblyName&gt;</c>) under the root of the
-/// source tree the content root is in.
+/// Where a new script of a stream goes in the source tree, for <c>migration add</c> with or without
+/// <c>--from-dbcontext</c>: the folder of the project that embeds the stream's scripts, under the resource-name prefix
+/// the stream reads them by. The plan knows the assembly and the prefix of each script source; the project of an assembly
+/// other than the application is found by convention, as the project file named after it (or naming it in
+/// <c>&lt;AssemblyName&gt;</c>) under the root of the source tree the content root is in.
 /// </summary>
 internal static partial class ElarionCommands {
     /// <summary>The directories never searched for a project file.</summary>
