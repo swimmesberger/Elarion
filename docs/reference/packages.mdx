@@ -217,6 +217,7 @@ without a word. Pin at least these:
 | `Microsoft.FeatureManagement` | 4.4.0 | Only when the application references `Elarion.FeatureFlags.FeatureManagement` and Microsoft.FeatureManagement itself |
 | `Azure.Core` | 1.60.0 | Only when the application references `Elarion.Blobs.Azure` and another Azure SDK package, such as `Azure.AI.OpenAI` or `Azure.Identity` |
 | `System.ClientModel` | 1.14.0 | Only when the application references `Elarion.Blobs.Azure` and the OpenAI SDK or another package built on `System.ClientModel` |
+| `Microsoft.Identity.Client`, `Microsoft.Identity.Client.Extensions.Msal` | 4.84.2 | Only when the application references `Elarion.Blobs.Azure` and `Azure.Identity` or MSAL itself: `Azure.Core` 1.60.0 brings 4.84.2 |
 
 The table names every outside package Elarion's packages bring, directly or through another package, that an
 application may reference itself. The rest are left out on purpose: the packages in the .NET 11 shared framework,

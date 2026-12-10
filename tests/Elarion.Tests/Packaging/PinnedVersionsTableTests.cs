@@ -42,7 +42,9 @@ public sealed partial class PinnedVersionsTableTests {
         ["OpenFeature.Contrib.Provider.FeatureManagement"] = "used only inside Elarion.FeatureFlags.FeatureManagement",
         ["Sylvan.Data.Excel"] = "used only inside Elarion.Spreadsheets",
         ["SQLite"] = "the native SQLite library SQLitePCLRaw.bundle_e_sqlite3 carries",
-        ["Microsoft.Bcl.TimeProvider"] = "a compatibility package: on .NET 11 its types come from the framework",
+        ["Microsoft.Bcl.TimeProvider"] = CompatibilityPackage,
+        ["Microsoft.Bcl.AsyncInterfaces"] = CompatibilityPackage,
+        ["System.Memory.Data"] = "carried by Azure.Core and System.ClientModel for their BinaryData type; an application gets it through them",
         ["Humanizer.Core"] = EfDesignTooling,
         ["Microsoft.Build.Framework"] = EfDesignTooling,
         ["Microsoft.CodeAnalysis.Analyzers"] = EfDesignTooling,
@@ -54,7 +56,7 @@ public sealed partial class PinnedVersionsTableTests {
         ["Microsoft.Extensions.DependencyModel"] = EfDesignTooling,
         ["Microsoft.VisualStudio.SolutionPersistence"] = EfDesignTooling,
         ["Mono.TextTemplating"] = EfDesignTooling,
-        ["Newtonsoft.Json"] = EfDesignTooling,
+        ["Newtonsoft.Json"] = "brought by Microsoft.EntityFrameworkCore.Design into the startup project; a raise within 13.0 keeps the API",
         ["System.CodeDom"] = EfDesignTooling,
         ["System.Composition"] = EfDesignTooling,
         ["System.Composition.AttributedModel"] = EfDesignTooling,
@@ -74,11 +76,7 @@ public sealed partial class PinnedVersionsTableTests {
         ["SSH.NET"] = TestcontainersInside,
         ["Apache.Arrow"] = AzureStorageInside,
         ["Azure.Storage.Common"] = AzureStorageInside,
-        ["Microsoft.Bcl.AsyncInterfaces"] = AzureStorageInside,
-        ["Microsoft.Identity.Client"] = AzureStorageInside,
-        ["Microsoft.Identity.Client.Extensions.Msal"] = AzureStorageInside,
         ["System.IO.Hashing"] = AzureStorageInside,
-        ["System.Memory.Data"] = AzureStorageInside,
         ["System.Security.Cryptography.ProtectedData"] = AzureStorageInside,
     };
 
@@ -88,6 +86,8 @@ public sealed partial class PinnedVersionsTableTests {
     private const string TestcontainersInside = "Testcontainers' own Docker client, only in a test project";
 
     private const string AzureStorageInside = "used by the Azure Storage SDK inside Elarion.Blobs.Azure";
+
+    private const string CompatibilityPackage = "a compatibility package: on .NET 11 its types come from the framework";
 
     [Fact]
     public void EveryPackageElarionBrings_IsInTheTableTheSharedFrameworkOrLeftOutOnPurpose() {
