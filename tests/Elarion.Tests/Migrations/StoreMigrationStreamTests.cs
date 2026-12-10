@@ -23,10 +23,11 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
     : IClassFixture<PostgreSqlMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly (string Stream, string History, string Table)[] Stores = [
-        ("Elarion.Outbox", "elarion_outbox_schema_history", "elarion_outbox_messages"),
-        ("Elarion.Idempotency", "elarion_idempotency_schema_history", "elarion_idempotency_keys"),
-        ("Elarion.Scheduling", "elarion_scheduler_schema_history", "elarion_scheduler_claims")
+    // Versions: the outbox's version 2 adds the publisher's tenant column.
+    private static readonly (string Stream, string History, string Table, string Versions)[] Stores = [
+        ("Elarion.Outbox", "elarion_outbox_schema_history", "elarion_outbox_messages", "1,2"),
+        ("Elarion.Idempotency", "elarion_idempotency_schema_history", "elarion_idempotency_keys", "1"),
+        ("Elarion.Scheduling", "elarion_scheduler_schema_history", "elarion_scheduler_claims", "1")
     ];
 
     private async Task<string> CreateDatabaseAsync() {
@@ -68,15 +69,16 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
 
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome)).Should().BeEquivalentTo([
             ("Elarion.Outbox", "1", MigrationOutcome.Applied),
+            ("Elarion.Outbox", "2", MigrationOutcome.Applied),
             ("Elarion.Idempotency", "1", MigrationOutcome.Applied),
             ("Elarion.Scheduling", "1", MigrationOutcome.Applied)
         ]);
-        foreach (var (_, history, table) in Stores) {
+        foreach (var (_, history, table, versions) in Stores) {
             (await ScalarAsync<long>(connectionString,
                     $"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '{table}'"))
                 .Should().Be(1, table);
-            (await ScalarAsync<string>(connectionString, $"SELECT string_agg(version, ',') FROM {history}"))
-                .Should().Be("1", history);
+            (await ScalarAsync<string>(connectionString, $"SELECT string_agg(version, ',' ORDER BY version) FROM {history}"))
+                .Should().Be(versions, history);
         }
 
         // The application's own history records none of the store steps.
@@ -135,11 +137,11 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         await using var host = BuildHost(connectionString);
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
-        applied.Should().HaveCount(3);
-        foreach (var (_, history, table) in Stores) {
+        applied.Should().HaveCount(4);
+        foreach (var (_, history, table, versions) in Stores) {
             (await ScalarAsync<long>(connectionString, $"SELECT count(*) FROM {table}")).Should().Be(1, table);
-            (await ScalarAsync<string>(connectionString, $"SELECT string_agg(version, ',') FROM {history}"))
-                .Should().Be("1", history);
+            (await ScalarAsync<string>(connectionString, $"SELECT string_agg(version, ',' ORDER BY version) FROM {history}"))
+                .Should().Be(versions, history);
         }
 
         // The missing index was added beside the table it took over.
