@@ -31,8 +31,15 @@ public sealed partial class SqlRecordMapperGenerator {
         DiagnosticSeverity.Warning,
         true);
 
-    /// <summary>The text of a row record's statement, or why the build cannot know it.</summary>
-    private sealed record RowStatementModel(string TypeFqn, string? Text, string? Problem);
+    /// <summary>
+    /// The text of a row record's statement, or why the build cannot know it, with where the record is and whether its
+    /// statement suppresses the tenant check (ELSQL068).
+    /// </summary>
+    private sealed record RowStatementModel(string TypeFqn, string? Text, string? Problem) {
+        public LocationInfo Location { get; init; }
+
+        public bool AcrossTenants { get; init; }
+    }
 
     /// <summary>
     /// Reads the statement a row record names: a static property, method or field of the record that returns
@@ -158,9 +165,12 @@ public sealed partial class SqlRecordMapperGenerator {
                 if (problem is not null) break;
             }
 
-            rows.Add(problem is null
+            rows.Add((problem is null
                 ? new RowStatementModel(model.TypeFqn, builder.ToString(), null)
-                : new RowStatementModel(model.TypeFqn, null, problem));
+                : new RowStatementModel(model.TypeFqn, null, problem)) with {
+                Location = model.Location,
+                AcrossTenants = model.StatementAcrossTenants
+            });
         }
 
         return rows.ToImmutableArray().ToEquatableArray();
@@ -222,7 +232,6 @@ public sealed partial class SqlRecordMapperGenerator {
         if (diagnostics.Count > reported) return Off();
 
         model = model with { Columns = columns.ToEquatableArray() };
-        var tenant = TenantColumnName(model, description.Columns.Select(static c => c.Name));
         foreach (var result in description.Columns) {
             if (model.Columns.Any(c => c.ColumnName == result.Name)) continue;
 
@@ -264,9 +273,7 @@ public sealed partial class SqlRecordMapperGenerator {
                     ElementValueFqn = element,
                     NpgsqlDbType = null
                 });
-            // The tenant column of a tenant-scoped record is stamped, not given (ADR-0190).
-            var stamped = result.Name == tenant;
-            properties.Add(new GeneratedPropertyModel(name, propertyType, !nullable && !stamped, !nullable && !isValueType && stamped,
+            properties.Add(new GeneratedPropertyModel(name, propertyType, !nullable, false,
                 "The result column '" + result.Name + "'"
                 + (result.Table is not null && result.Column is not null ? ", read from " + result.Table + "." + result.Column : "")
                 + ", of the statement '" + model.FromStatement + "'."));

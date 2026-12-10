@@ -832,7 +832,8 @@ parents, one statement per level is the default: each row is sent once, and the 
 A record marked `[SqlTenantScoped]` keeps the rows of every tenant in one table, by its tenant column: each statement
 by key, by keys, of many rows and of children ends with the tenant predicate, an insert stamps the current tenant, and
 a statement without a tenant throws. `session.TenantId<T>()` binds the tenant in a hand-written statement, and
-`ELSQL068` warns about a fixed-text statement over the table that never names the column. On PostgreSQL,
+`ELSQL068` warns about a fixed-text statement over the table that never names the column, a
+[row record's](#row-records-from-a-statement) included: a row record maps no table and is not marked itself. On PostgreSQL,
 `EnforceTenantRows()` adds row-level security.
 
 Such a record also gets `TenantRows`, every row of the current tenant, with the names of the rows by keys
@@ -1297,11 +1298,13 @@ record's mapper:
 - nullable unless the description says the column cannot be NULL: a column of a `NOT NULL` table column is not, a
   column of the outer side of an outer join is, and an expression (`count(l.id)`) is, because the description does
   not know. A column of a view is not when the statement's plan proves it (see [Views](#views)). A non-nullable
-  property is `required`, except a tenant column.
+  property is `required`.
 
 A property the record declares is not generated and is checked against its result column (`ELSQL038` to `ELSQL040`):
 that is where an enum, a converted type, a JSON column, a narrower nullability or another name goes. A row record maps
-no table and has no key; it is read, not written.
+no table and has no key; it is read, not written. For the same reason it is not [`[SqlTenantScoped]`](#rows-per-tenant)
+(`ELSQL066`): a statement over a scoped table puts the tenant filter in its text (`WHERE i.tenant_id = {tenant}`), and
+`ELSQL068` warns when it does not.
 
 A new row record is written in two steps: declare it and build, which warns with `ELSQL064` until the snapshot
 describes the statement, run `db snapshot`, then write the code that reads its properties. Until then the record has

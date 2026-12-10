@@ -77,7 +77,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
     /// <summary>
     /// The name of the tenant column among the <paramref name="available"/> columns of a record whose properties the
-    /// generator writes (from the schema or a statement), or null when the record is not tenant-scoped or none matches.
+    /// generator writes from the schema, or null when the record is not tenant-scoped or none matches.
     /// Its generated property is not <c>required</c>: the insert stamps the current tenant into a row that leaves it unset.
     /// </summary>
     private static string? TenantColumnName(SqlRecordModel model, IEnumerable<string> available) {
@@ -86,9 +86,22 @@ public sealed partial class SqlRecordMapperGenerator {
             : null;
     }
 
-    /// <summary>Checks the tenant column against the record's complete columns (ELSQL066) and records it.</summary>
+    /// <summary>
+    /// Checks the tenant column against the record's complete columns (ELSQL066) and records it. A row record from a
+    /// statement is refused whatever its columns: it maps no table, so its type's name would register a tenant table
+    /// that does not exist, and no statement of the generator's would carry its predicate.
+    /// </summary>
     private static SqlRecordModel CompleteTenant(SqlRecordModel model) {
-        if (model.TenantDeclaration is not { } declaration || !model.Emit) return model;
+        if (model.TenantDeclaration is not { } declaration) return model;
+
+        if (model.FromStatement is not null)
+            return model with {
+                Diagnostics = model.Diagnostics.Append(DiagnosticInfo.Create(InvalidTenantScoped, declaration.Location,
+                    model.TypeFqn, "a row record from a statement maps no table; put the tenant filter in the statement, "
+                                   + "which ELSQL068 checks")).ToImmutableArray().ToEquatableArray()
+            };
+
+        if (!model.Emit) return model;
 
         var column = SqlNames.Find(model.Columns, static c => c.ColumnName, declaration.Column);
         var kind = column?.ValueTypeFqn switch {
@@ -262,6 +275,29 @@ public sealed partial class SqlRecordMapperGenerator {
         EquatableArray<SqlRecordModel> records) {
         if (resolved.Text is not { } text || site.AcrossTenants) return resolved;
 
+        var found = FindStatementsWithoutTenant(text, site.Location, records);
+        return found is null
+            ? resolved
+            : resolved with { Diagnostics = resolved.Diagnostics.Concat(found).ToImmutableArray().ToEquatableArray() };
+    }
+
+    /// <summary>
+    /// The statements of the row records from a statement checked as a call's statement is (ELSQL068): the statement is
+    /// where a row record's tenant filter goes, since <c>[SqlTenantScoped]</c> on the record is refused (ELSQL066).
+    /// </summary>
+    private static EquatableArray<DiagnosticInfo> CheckRowStatementTenants(EquatableArray<RowStatementModel> rows,
+        EquatableArray<SqlRecordModel> records) {
+        var found = new List<DiagnosticInfo>();
+        foreach (var row in rows)
+            if (row is { Text: { } text, AcrossTenants: false }
+                && FindStatementsWithoutTenant(text, row.Location, records) is { } diagnostics)
+                found.AddRange(diagnostics);
+
+        return found.ToImmutableArray().ToEquatableArray();
+    }
+
+    private static List<DiagnosticInfo>? FindStatementsWithoutTenant(string text, LocationInfo location,
+        EquatableArray<SqlRecordModel> records) {
         List<DiagnosticInfo>? found = null;
         foreach (var record in records) {
             if (record.Tenant is not { } tenant) continue;
@@ -276,13 +312,11 @@ public sealed partial class SqlRecordMapperGenerator {
 
             if (NamesColumn(text, tenant.Name)) continue;
 
-            (found ??= []).Add(DiagnosticInfo.Create(StatementWithoutTenant, site.Location, record.TableName,
+            (found ??= []).Add(DiagnosticInfo.Create(StatementWithoutTenant, location, record.TableName,
                 record.TypeFqn, tenant.Column));
         }
 
-        return found is null
-            ? resolved
-            : resolved with { Diagnostics = resolved.Diagnostics.Concat(found).ToImmutableArray().ToEquatableArray() };
+        return found;
     }
 
     /// <summary>

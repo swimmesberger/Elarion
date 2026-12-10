@@ -9,7 +9,9 @@ namespace Elarion.Sql;
 /// <para>
 /// The record maps the tenant column, <c>tenant_id</c> unless <see cref="Column"/> names another, as a property of type
 /// <see cref="Guid"/>, <see cref="string"/>, <see cref="int"/> or <see cref="long"/> that is not nullable, generated, the
-/// version, JSON, an array or flattened (<c>ELSQL066</c>). The column may be part of the key.
+/// version, JSON, an array or flattened (<c>ELSQL066</c>). The column may be part of the key. A row record from a
+/// statement (<c>FromStatement</c>) maps no table and cannot be marked (<c>ELSQL066</c>): its statement carries the
+/// tenant filter, which <c>ELSQL068</c> checks.
 /// </para>
 /// <para>
 /// A statement by key carries the tenant predicate and binds the current tenant. A statement that sends a row stamps

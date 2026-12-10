@@ -119,17 +119,44 @@ public sealed class SqlRowStatementGeneratorTests {
     }
 
     [Fact]
-    public void TheTenantColumnOfATenantScopedRowRecord_IsNotRequired() {
-        // Spec 0042, FR-001: the tenant column is stamped, never a member a caller must set.
+    public void ATenantScopedRowRecord_IsAnError_AndRegistersNoTenantTable() {
+        // Spec 0042, FR-001: a row record maps no table, so [SqlTenantScoped] on it would scope nothing.
         var scoped = Row.Replace("[SqlRecord(FromStatement = nameof(Query))]",
             "[SqlRecord(FromStatement = nameof(Query))]\n[SqlTenantScoped(Column = \"device_id\")]");
 
-        var (errors, generated) = Compile(Usings + scoped, Snapshot(statements: [QueryDescribed]));
+        var result = Generate(Usings + scoped, Snapshot(statements: [QueryDescribed]));
 
-        errors.Should().BeEmpty();
-        generated.Should().Contain("public string DeviceId { get; init; } = default!;")
-            .And.NotContain("public required string DeviceId")
-            .And.Contain("public required string Name { get; init; }");
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELSQL066");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage().Should().Contain("a row record from a statement maps no table")
+            .And.Contain("ELSQL068");
+        result.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith("ElarionSqlTenantTables.g.cs", StringComparison.Ordinal));
+        Generated(result, "Sample_Domain_DeviceReading.SqlMapper.g.cs").Should().NotContain("Tenant");
+    }
+
+    [Theory]
+    [InlineData("SELECT name FROM {Device.Table}", "", true)]
+    [InlineData("SELECT name FROM {Device.Table} WHERE tenant_id = {tenant}", "", false)]
+    [InlineData("SELECT name FROM {Device.Table}", "[System.Diagnostics.CodeAnalysis.SuppressMessage(\"Elarion.Sql\", \"ELSQL068\")]", false)]
+    public void TheStatementOfARowRecord_OverATenantScopedTable_IsCheckedForTheTenantColumn(string text, string suppress,
+        bool warns) {
+        // Spec 0042, FR-010: the statement is where a row record's tenant filter goes.
+        var source = Usings.Replace("[SqlRecord(\"devices\")]", "[SqlRecord(\"devices\")]\n[SqlTenantScoped]")
+                         .Replace("public required string Name { get; init; }",
+                             "public required string Name { get; init; }\n    public System.Guid TenantId { get; init; }")
+                     + "[SqlRecord(FromStatement = nameof(Query))]\npublic sealed partial record DeviceName {\n"
+                     + "    public required string Name { get; init; }\n"
+                     + "    " + suppress + "\n    public static SqlStatement Query(System.Guid tenant) => new($\"" + text + "\");\n}\n";
+
+        var result = Generate(source, Snapshot(statements: [], tenant: true));
+
+        result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        if (warns)
+            result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSQL068").Which.GetMessage()
+                .Should().Contain("'devices'").And.Contain("'tenant_id'");
+        else
+            Ids(result).Should().NotContain("ELSQL068");
     }
 
     [Fact]
@@ -212,7 +239,7 @@ public sealed class SqlRowStatementGeneratorTests {
         return new SchemaStatementColumn { Name = name, Type = type, Nullable = nullable, Table = table, Column = name };
     }
 
-    private static SchemaSnapshot Snapshot(IReadOnlyList<SchemaStatement>? statements) {
+    private static SchemaSnapshot Snapshot(IReadOnlyList<SchemaStatement>? statements, bool tenant = false) {
         return new SchemaSnapshot {
             Provider = "postgresql",
             DefaultSchema = "public",
@@ -226,7 +253,10 @@ public sealed class SqlRowStatementGeneratorTests {
                 new SchemaTable {
                     Schema = "public",
                     Name = "devices",
-                    Columns = [new SchemaColumn { Name = "device_id", Type = "text" }, new SchemaColumn { Name = "name", Type = "text" }],
+                    Columns = [
+                        new SchemaColumn { Name = "device_id", Type = "text" }, new SchemaColumn { Name = "name", Type = "text" },
+                        .. tenant ? [new SchemaColumn { Name = "tenant_id", Type = "uuid" }] : Array.Empty<SchemaColumn>()
+                    ],
                     PrimaryKey = ["device_id"]
                 }
             ],

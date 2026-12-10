@@ -176,7 +176,9 @@ public sealed partial record Project {
 
 A [record from the schema](/docs/capabilities/sql-mapping#records-from-the-schema) gets the tenant property from its
 table like every other column, without `required`: `new Project { Id = id, Name = name }` compiles, and the insert
-stamps the tenant. A tenant property the record declares stays as it declares it.
+stamps the tenant. A tenant property the record declares stays as it declares it. A
+[row record from a statement](/docs/capabilities/sql-mapping#row-records-from-a-statement) maps no table, so it cannot
+be marked (`ELSQL066`): its statement carries the tenant filter, and `ELSQL068` checks it as any other.
 
 Every statement the generator writes for the record runs in the scope's tenant (`ITenantContext`):
 
@@ -220,8 +222,8 @@ var open = await db.QueryAsync<Project>(
     $"{Project.Select} WHERE tenant_id = {db.TenantId<Guid>()} AND name LIKE {pattern}", ct);
 ```
 
-The build warns with `ELSQL068` when a fixed-text statement reads or writes a scoped table and never names its tenant
-column; work in the system scope suppresses it on its member with
+The build warns with `ELSQL068` when a fixed-text statement, a row record's included, reads or writes a scoped table
+and never names its tenant column; work in the system scope suppresses it on its member with
 `[SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "…")]`. It warns with `ELSQL067` when a `[SqlUnique]` of a
 scoped record maps a constraint without the tenant column: a value one tenant holds would be taken in every tenant.
 

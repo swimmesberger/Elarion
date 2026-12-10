@@ -119,8 +119,9 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
 - **FR-001**: `[SqlTenantScoped]` MUST mark a `[SqlRecord]` whose table holds rows per tenant, with the tenant column
   `tenant_id` unless `Column` names another; the record MUST map that column as a non-nullable `Guid`, `string`,
   `int` or `long` that is not generated, the version, JSON, an array or flattened, else the build MUST fail with
-  `ELSQL066`. A tenant property the generator writes (a record from the schema or from a statement) MUST NOT be
-  `required`, so that a new row can leave the tenant to the insert's stamp.
+  `ELSQL066`. A tenant property the generator writes (a record from the schema) MUST NOT be `required`, so that a new
+  row can leave the tenant to the insert's stamp. A row record from a statement maps no table: `[SqlTenantScoped]` on
+  it MUST fail the build with `ELSQL066` and MUST NOT register a tenant table.
 - **FR-002**: Every generated statement of a scoped record that names rows by key (find, find locked, exists, delete,
   partial update, rows by keys, children by keys, delete and update of many rows, archive, restore and archived reads
   by key) MUST match only rows of the current tenant.
@@ -140,10 +141,10 @@ A host composed with `UsePostgreSql(…).EnforceTenantRows()`.
   `ISqlStatementSession.TenantContext` MUST expose it.
 - **FR-009**: `session.TenantId<T>()` MUST answer the current tenant converted to `T` (`Guid`, `string`, `int`,
   `long`) and MUST throw `TenantScopeViolationException` without a tenant or in the system scope.
-- **FR-010**: The build MUST warn with `ELSQL068` for a fixed-text statement that reads or writes the table of a
-  tenant-scoped record of the compilation and does not name its tenant column; the warning MUST stay a warning under
-  `TreatWarningsAsErrors`, and MUST NOT be reported for a statement in a member or type that carries
-  `[SuppressMessage("Elarion.Sql", "ELSQL068")]`.
+- **FR-010**: The build MUST warn with `ELSQL068` for a fixed-text statement, a call's or a row record's, that reads or
+  writes the table of a tenant-scoped record of the compilation and does not name its tenant column; the warning MUST
+  stay a warning under `TreatWarningsAsErrors`, and MUST NOT be reported for a statement in a member or type that
+  carries `[SuppressMessage("Elarion.Sql", "ELSQL068")]`.
 - **FR-011**: The build MUST warn with `ELSQL067` for a `[SqlUnique]` of a scoped record whose constraint the current
   snapshot records with columns that do not include the tenant column.
 - **FR-012**: `EnforceTenantRows()` on a PostgreSQL host MUST make `db migrate` enable and force row-level security with

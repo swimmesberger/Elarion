@@ -1310,6 +1310,13 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`[SqlTenantScoped]` on a row record from a statement is a build error** (`Elarion.Sql`, ADR-0190, spec 0042,
+  FR-001, FR-010). A `[SqlRecord(FromStatement = …)]` record maps no table, so the attribute scoped nothing, yet it
+  registered the record's snake_case type name as a tenant table, which `db migrate` under `EnforceTenantRows()` then
+  only logged as missing. It is now `ELSQL066` and registers no table: remove the attribute and put the tenant filter in
+  the statement (`WHERE tenant_id = {tenant}`). `ELSQL068` now also checks a row record's statement, which it did not
+  see before; suppress it on the member that builds the statement for work in the system scope. See
+  [Row records from a statement](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#row-records-from-a-statement).
 - **`migration add --from-dbcontext` writes where the stream reads its scripts** (`Elarion.Migrations`, spec 0023,
   FR-025). It wrote the application's stream's script to `Migrations/` of the host, although the stream read its
   scripts from another assembly through `AddScripts`, which never picked the file up. Without `--output` it now writes

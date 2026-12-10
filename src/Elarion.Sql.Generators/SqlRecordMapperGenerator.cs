@@ -470,6 +470,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         public EquatableArray<StatementPart> StatementParts { get; init; } = EquatableArray<StatementPart>.Empty;
 
+        // Whether the member that builds the statement, or a type around it, suppresses ELSQL068 (ADR-0190).
+        public bool StatementAcrossTenants { get; init; }
+
         public EquatableArray<string> Omit { get; init; } = EquatableArray<string>.Empty;
 
         public EquatableArray<string> MemberNames { get; init; } = EquatableArray<string>.Empty;
@@ -643,6 +646,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             FromSchema = fromSchema,
             FromStatement = fromStatement,
             StatementParts = statementParts,
+            StatementAcrossTenants = fromStatement is not null
+                                     && SuppressesTenantCheck(type.GetMembers(fromStatement).FirstOrDefault() ?? type),
             Omit = omit.ToEquatableArray(),
             MemberNames = MemberNamesOf(type),
             Location = LocationInfo.From(type),

@@ -162,6 +162,14 @@ public sealed partial class SqlRecordMapperGenerator {
             foreach (var diagnostic in statement.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
         });
 
+        // The statements of the row records over a tenant-scoped table (ELSQL068): their filter is the only one they get.
+        var rowTenants = rowStatements.Combine(records)
+            .Select(static (pair, _) => CheckRowStatementTenants(pair.Left, pair.Right))
+            .WithTrackingName("SqlRowStatementsTenantChecked");
+        context.RegisterSourceOutput(rowTenants, static (spc, diagnostics) => {
+            foreach (var diagnostic in diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+        });
+
         // A project without a snapshot that reads another module's read surface, said once (ELSQL045).
         var surfaceReads = completed.Collect()
             .Select(static (models, _) => models
