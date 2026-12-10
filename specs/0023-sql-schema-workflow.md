@@ -134,6 +134,13 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
   code 2, names the project file it looked for and says to pass `--output`, and writes nothing.
 - Given an `--output` folder whose scripts the stream does not read, or no script source at all, when the command
   runs, then it writes the script and prints a warning that names what the stream reads and what to change.
+- Given a schema snapshot that records tables or views for the stream the create script does not create (tables moved
+  to the SQL tier, which the context no longer maps or excludes from its migrations), when the command runs, then it
+  refuses with exit code 2, names each of them and `--partial`, and writes nothing; with `--partial` it writes the
+  script and prints a warning that names them.
+- Given a create script that creates every table and view the snapshot records for the stream, when the command runs,
+  then it prints nothing about the snapshot; given no snapshot, it writes the script and prints one line saying the
+  script was not checked against one.
 - Given a database `EnsureCreated` made and the plan with the create script, when the developer runs `db migrate`, then
   it fails with exit code 1; after `db baseline <version>`, `db migrate` applies nothing; `db baseline` again refuses
   with exit code 1.
@@ -215,6 +222,12 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
   keys the model declares), print each difference and exit with 1 on one; `db snapshot` MUST print the same
   differences against the snapshot it wrote and still exit with 0; a table only one side describes MUST NOT be a
   difference; `EntityFrameworkSchemaDrift.Compare` MUST compare a context by the same rules (ADR-0192).
+- **FR-027**: When a schema snapshot exists (the content root's, or `--snapshot <file>`) and records the stream,
+  `migration add <name> --from-dbcontext <context>` MUST compare the tables the create script creates with the tables
+  and views the snapshot records for that stream, and when the script lacks any MUST refuse with exit code 2, naming
+  each and `--partial`, without writing; with `--partial` it MUST write the script and print a `warning:` line naming
+  them. Without a snapshot, or with one that does not record the stream, it MUST write the script and print one line
+  saying it was not checked (ADR-0188).
 
 ## Success criteria
 

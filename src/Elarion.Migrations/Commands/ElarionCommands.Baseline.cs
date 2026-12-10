@@ -12,6 +12,7 @@ namespace Elarion.Migrations;
 /// </summary>
 internal static partial class ElarionCommands {
     private const string FromDbContextOption = "from-dbcontext";
+    private const string PartialFlag = "partial";
 
     private static async Task<int> AddMigrationFromModelAsync(CommandContext context, CancellationToken cancellationToken) {
         var name = context.Line.Argument(0)
@@ -21,6 +22,8 @@ internal static partial class ElarionCommands {
         var streamName = context.Line.Option("stream");
         var kindOption = context.Line.Option("kind") ?? "V";
         var outputOption = context.Line.Option("output");
+        var snapshotPath = context.Line.Option("snapshot") ?? context.DefaultSnapshotPath;
+        var partial = context.Line.Flag(PartialFlag);
         context.Line.ExpectNoOther(arguments: 1);
 
         var kind = kindOption.ToUpperInvariant() switch {
@@ -85,11 +88,31 @@ internal static partial class ElarionCommands {
             throw new CommandException(
                 $"{existing} exists already; a create script is written once. Delete it to write it again.", Failure);
 
-        string script;
+        ModelCreateScript created;
         var scope = provider.CreateAsyncScope();
         await using (scope.ConfigureAwait(false)) {
             var model = scope.ServiceProvider.GetRequiredService(modelType);
-            script = generators.First(g => g.CanGenerate(modelType)).GenerateCreateScript(model);
+            created = generators.First(g => g.CanGenerate(modelType)).GenerateCreateScript(model);
+        }
+
+        var script = created.Script;
+
+        // The script stands for the stream on a new database, so it must create what the snapshot records for the
+        // stream. A context that no longer maps the tables moved to the SQL tier writes a script without them.
+        string? coverageWarning = null;
+        var coverage = await CheckCoverageAsync(snapshotPath, created, streamName, cancellationToken);
+        if (coverage.Missing.Count > 0) {
+            var lacks = $"lacks {coverage.Missing.Count} of the {coverage.Expected} table(s) and view(s) the schema snapshot "
+                        + $"{snapshotPath} records for {StreamTitle(streamName)}: {string.Join(", ", coverage.Missing)}";
+            if (!partial)
+                throw new CommandException(
+                    $"The create script of {modelType.FullName} {lacks}. A new database built from it would lack them "
+                    + "and the foreign keys that reference them. Map them in the context and run the command again, or pass "
+                    + $"--{PartialFlag} to write the script anyway and add their statements to it by hand before a "
+                    + "database runs it.",
+                    UsageError);
+            coverageWarning = $"warning: the script {lacks}. Add their statements, and the foreign keys that reference them, "
+                              + "to it by hand before a database runs it.";
         }
 
         var version = context.Time.GetUtcNow().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
@@ -111,10 +134,44 @@ internal static partial class ElarionCommands {
             $"Wrote {path}: the schema of {modelType.FullName}, as {(kind == 'V' ? "the first versioned script" : "a baseline script")} "
             + $"of {StreamTitle(streamName)}. A database whose tables exist already runs "
             + $"'db baseline {version}{streamArgument}' once, before it migrates.");
+        if (coverage.Unchecked is { } uncheckedLine)
+            await context.Output.WriteLineAsync(uncheckedLine);
+        if (coverageWarning is not null)
+            await context.Output.WriteLineAsync(coverageWarning);
         if (UnreadScriptWarning(context, sources, streamName, path) is { } warning)
             await context.Output.WriteLineAsync(warning);
         return Success;
     }
+
+    /// <summary>
+    /// The tables and views the schema snapshot at <paramref name="snapshotPath"/> records for the stream that
+    /// <paramref name="created"/> does not create. Only the stream's own objects count: history tables are never in a
+    /// snapshot, and the framework's stores keep their tables in streams of their own. Without a snapshot, or one that
+    /// does not record the stream, nothing is missing and <see cref="ScriptCoverage.Unchecked"/> says why.
+    /// </summary>
+    private static async Task<ScriptCoverage> CheckCoverageAsync(string snapshotPath, ModelCreateScript created,
+        string? streamName, CancellationToken cancellationToken) {
+        if (!File.Exists(snapshotPath))
+            return new ScriptCoverage([], 0, $"No schema snapshot at {snapshotPath}; the script is not checked against one.");
+
+        var snapshot = await SchemaSnapshot.ReadFileAsync(snapshotPath, cancellationToken);
+        if (snapshot.Streams.Count > 0 && snapshot.Streams.All(s => s.Name != streamName))
+            return new ScriptCoverage([], 0,
+                $"The schema snapshot {snapshotPath} does not record {StreamTitle(streamName)}; the script is not checked against it.");
+
+        var expected = snapshot.Tables.Where(t => t.Stream == streamName).ToList();
+        var missing = expected
+            .Where(t => !created.Tables.Any(c => SchemaNames.Same(c.Schema ?? snapshot.DefaultSchema, t.Schema)
+                                                 && SchemaNames.Same(c.Name, t.Name)))
+            .Select(t => t.Kind == SchemaTableKind.View ? t.QualifiedName + " (view)" : t.QualifiedName)
+            .ToList();
+        return new ScriptCoverage(missing, expected.Count, null);
+    }
+
+    /// <param name="Missing">The snapshot's tables and views of the stream the script does not create.</param>
+    /// <param name="Expected">How many tables and views the snapshot records for the stream.</param>
+    /// <param name="Unchecked">Why the script was not checked; <see langword="null"/> when it was.</param>
+    private sealed record ScriptCoverage(IReadOnlyList<string> Missing, int Expected, string? Unchecked);
 
     /// <summary>
     /// The stream of <paramref name="plan"/> named <paramref name="streamName"/> (the application's for

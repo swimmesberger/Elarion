@@ -931,7 +931,11 @@ changes it with code of its own. It moves onto the plan without touching a deplo
    module's namespace. The command prints the full path it wrote, warns when the stream will not read the file there,
    and exits with 2, asking for `--output <dir>`, when it cannot find that project
    ([the rules](/docs/reference/commands#from-an-ef-core-context)). It writes the script once: it refuses when the
-   folder holds a script of that name, and on a stream that has versioned steps already.
+   folder holds a script of that name, and on a stream that has versioned steps already. When a
+   [schema snapshot](#the-schema-snapshot) records the stream, a script that lacks any of the tables or views it
+   records there (tables already moved to the SQL tier, which the context no longer creates) is refused with exit
+   code 2, naming them: a new database built from it would lack them. `--partial` writes it anyway, with a warning
+   naming them, for their statements to be added to it by hand.
 2. **Embed it and stop calling `EnsureCreated`.** `<EmbeddedResource Include="Migrations/**/*.sql" />` and
    `AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."))`. A new database now runs the
    script.

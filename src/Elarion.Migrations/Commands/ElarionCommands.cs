@@ -44,7 +44,10 @@ internal static partial class ElarionCommands {
                                          write an empty versioned script V{timestamp}__{name}.sql into the
                                          folder the stream reads its scripts from
           migration add <name> --from-dbcontext <context> [--stream <name>] [--kind V|B] [--output <dir>]
-                                         write the script that creates the schema of an EF Core context
+                        [--snapshot <file>] [--partial]
+                                         write the script that creates the schema of an EF Core context;
+                                         refused when it lacks tables the schema snapshot records for the
+                                         stream, unless --partial
 
         On a store per tenant, db migrate, status, seed, reset, drop-stream and baseline take one of
           --tenant <id>    the store of one tenant

@@ -45,6 +45,15 @@ database `EnsureCreated` already made is told that the script has run.
 3. **It is written once.** The command refuses when the folder already holds a script of that description, and it
    refuses a versioned create script on a stream that has versioned steps, which it would collide with; the message
    names `--kind B`.
+
+   *Amended 2026-12-10:* a trial move wrote a baseline script from a context that no longer mapped the tables already
+   moved to the SQL tier, and a new database built from it lacked them. When a schema snapshot records the stream, the
+   command now compares the tables the script creates with the tables and views the snapshot records for that stream,
+   and refuses a script that lacks any with exit code 2, naming them; `--partial` writes it with a warning naming
+   them, for their statements to be added by hand. Without a snapshot it says the script was not checked. History
+   tables are never in a snapshot and the framework's stores have streams of their own, so nothing else is excluded.
+   For this, `IModelScriptGenerator.GenerateCreateScript` returns a `ModelCreateScript`: the script and the tables it
+   creates, which for EF Core leaves out a table excluded from migrations.
 4. **It goes to the stream's folder.** The application's stream writes to `Migrations/` of the content root, as
    `migration add`. `--stream <name>` names a module's stream; when the stream's scripts are embedded from the
    application's own project, the folder is the `Migrations/` folder under the stream's namespace, the namespace below

@@ -48,6 +48,23 @@ folder of the stream's scripts. How, decided while building and revisable:
   application stream reads `<RootNamespace>.Migrations.` of its own assembly, or that has no `AddScripts` yet, still
   gets `Migrations/` of the content root, the latter with the warning. Tests: `MigrationAddTests`.
 
+FR-027 was built on 2026-12-10, after a trial move wrote a baseline script from a context that no longer mapped the
+tables moved to the SQL tier, so a new database built from it lacked three of twelve tables: `CheckCoverageAsync` in
+`Commands/ElarionCommands.Baseline.cs`. Decided while building, revisable:
+
+- The tables the script creates come from the generator: `IModelScriptGenerator.GenerateCreateScript` returns a
+  `ModelCreateScript` with the script and its `Tables`, which the EF Core generator takes from the relational model
+  without the tables excluded from migrations. Rejected: the describer of the drift check (FR-026), which describes
+  every mapped table, including those excluded from migrations that the script does not create; and parsing the
+  script's `CREATE TABLE` statements, which is the provider's dialect.
+- What the script must create is what the snapshot records for the stream (`SchemaTable.Stream`), tables and views:
+  the baseline script stands for the stream's steps, views included. History tables are never in a snapshot, and the
+  framework's stores (outbox, inbox, jobs) keep their tables in streams of their own, so no list of names is excluded.
+  A table matches by schema and name without case, the script's unqualified table resolving to the snapshot's default
+  schema; a name that differs only in case is the drift check's business.
+- Refused with exit code 2, as an option the call lacks: `--partial` writes it anyway. Rejected: writing it with a
+  warning by default, which is what the trial missed in its output.
+
 FR-026 (ADR-0192) was built on 2026-12-10: the seam `IModelSchemaDescriber` and `SchemaDrift.CompareModel`
 (`Schema/SchemaDrift.Model.cs`) in `Elarion.Migrations`, the commands' part in `Commands/ElarionCommands.Models.cs` (run by
 `db status` once the snapshot is current, and by `db snapshot` after it wrote it), and in
@@ -144,8 +161,8 @@ generated property is mapped like a declared one.
 | Know when the snapshot is old | `AStaleSnapshot_WarnsOnce_AndSwitchesTheDriftCheckOff`, `AScriptChangedSinceTheSnapshot_MakesItStale_AndOtherSqlFilesDoNot`, `AScriptWithOnlyAnotherLineEnding_IsNotStale`, `AnUnreadableSnapshot_Warns_AndSwitchesTheDriftCheckOff` |
 | Generate a record from the schema | `ARecordFromTheSchema_GetsAPropertyForEveryColumnItDoesNotDeclare`, `…_WithoutASnapshot_Warns_AndKeepsTheBuildGoing`, `…_WithATableTheCurrentSnapshotLacks_OrAColumnItCannotMap_IsAnError`, `…_DeclaresAJsonColumnItself`, `…_OnSqlite_TakesTheRowIdAsAGeneratedKey`, `…_RefusesAPropertyNameThatCollides` |
 | Migrate, reset, dump and add a migration | `Reset_RebuildsTheDatabaseInDevelopment_AndRefusesElsewhere`, `Dump_WritesTheBaselineScriptOfOneStream`, `SqliteSchemaCommandTests.Dump_IsAScriptThatBuildsTheStreamsTables`, `MigrationAdd_WritesAnEmptyVersionedScript`, `UnknownCommand_ExitsWithTheUsageCode_AndOtherArgumentsAreNotCommands` |
-| Move off EnsureCreated | `MigrationAddFromDbContextTests` (the script, written once, the refused `V` and the `B` on a stream with steps, a module's folder, the usage errors; FR-025: the folder of the prefix, another assembly's project, exit code 2 when it is not found, the warnings for an unread `--output` and for no script source); `MigrationAddTests` (FR-025 for an empty script: the host's `Migrations/`, another assembly's project, exit code 2, the unread `--output`, a module's stream and an unknown one); `PostgreSqlSchemaCommandTests.MigrationAddFromDbContext_MigratesAFreshDatabaseToTheSchemaEnsureCreatedMakes_AndBaselineAdoptsOne` (the schema compared with `SchemaDrift.Compare` both ways and `pg_indexes`, then `db baseline` on the database `EnsureCreated` made) |
-| Compare an EF Core model with the snapshot | `EntityFrameworkSchemaDriftTests` (an agreeing context, a renamed column, nullability, type, a unique key the database lacks, a table one side knows, a quoted PascalCase table in a schema, another provider, the store types, SQLite's case-insensitive names against a real database, `db status` and `db snapshot` on SQLite with a drifted second context); `PostgreSqlSchemaCommandTests.SnapshotAndStatus_CompareEveryEfModelWithTheSnapshot_InTheCatalogsTypesAndSpelling` (the models against the catalog's own description, the drifted context failing `db status`) |
+| Move off EnsureCreated | `MigrationAddFromDbContextTests` (the script, written once, the refused `V` and the `B` on a stream with steps, a module's folder, the usage errors; FR-025: the folder of the prefix, another assembly's project, exit code 2 when it is not found, the warnings for an unread `--output` and for no script source; FR-027: a script that covers the snapshot's stream, one that lacks tables and a view refused, written with `--partial`, a table excluded from migrations, the line without a snapshot); `MigrationAddTests` (FR-025 for an empty script: the host's `Migrations/`, another assembly's project, exit code 2, the unread `--output`, a module's stream and an unknown one); `PostgreSqlSchemaCommandTests.MigrationAddFromDbContext_MigratesAFreshDatabaseToTheSchemaEnsureCreatedMakes_AndBaselineAdoptsOne` (the schema compared with `SchemaDrift.Compare` both ways and `pg_indexes`, then `db baseline` on the database `EnsureCreated` made) |
+| Compare an EF Core model with the snapshot | `EntityFrameworkSchemaDriftTests` (an agreeing context, a renamed column, nullability, type, a unique key the database lacks, a table one side knows, a quoted PascalCase table in a schema, another provider, the store types, SQLite's case-insensitive names against a real database, `db status` and `db snapshot` on SQLite with a drifted second context); `PostgreSqlSchemaCommandTests.SnapshotAndStatus_CompareEveryEfModelWithTheSnapshot_InTheCatalogsTypesAndSpelling` (the models against the catalog's own description, the drifted context failing `db status`; FR-027: a baseline script of one context refused against the snapshot `db snapshot` wrote, naming the other context's table) |
 | Check a live database in a test | `samples/EdgeTelemetry`: `TelemetryApiTests` compares the database the host migrated with the committed snapshot through `SchemaDrift.CheckAsync` |
 
 The PostgreSQL command tests run `pg_dump` inside the test container (`--tool "docker exec … pg_dump"`), so the

@@ -49,9 +49,69 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
         script.Should().Contain("CREATE TABLE shop_customers").And.Contain("CREATE TABLE shop_orders")
             .And.Contain("CREATE UNIQUE INDEX").And.NotContain("\r\n");
         output.Should().Contain("db baseline 20261209091500").And.Contain($"Wrote {path}:");
+        // No snapshot yet: the script is written, and the output says it was not checked against one.
+        output.Should().Contain(
+            $"No schema snapshot at {Path.Combine(_contentRoot, SchemaSnapshot.FileName)}; the script is not checked against one.");
         // No AddScripts yet: the script is written where the application's scripts go, and the output says what reads it.
         output.Should().Contain("warning: no script source of the application's stream reads")
             .And.Contain("o.AddScripts(typeof(Program).Assembly, \"Elarion.Tests.Migrations.\")");
+    }
+
+    [Fact]
+    public async Task WritesTheScriptWithoutALine_WhenItCreatesEveryTableTheSnapshotRecordsForTheStream() {
+        // The outbox's table is in a stream of its own: the application's create script does not stand for it.
+        await WriteSnapshotAsync(
+            Table("shop_customers"), Table("shop_orders"), Table("elarion_outbox_messages") with { Stream = "Elarion.Outbox" });
+
+        var (exitCode, output) = await RunAsync(Services(), At(9, 15, 0),
+            "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopDbContext), "--kind", "B");
+
+        exitCode.Should().Be(0, output);
+        File.Exists(Path.Combine(_contentRoot, "Migrations", "B20261209091500__create_schema.sql")).Should().BeTrue();
+        output.Should().NotContain("lacks").And.NotContain("not checked");
+    }
+
+    [Fact]
+    public async Task RefusesAScriptThatLacksTablesTheSnapshotRecordsForTheStream_AndNamesThem() {
+        // Tables moved to the SQL tier: the context no longer maps them, the snapshot still records them.
+        await WriteSnapshotAsync(Table("shop_customers"), Table("shop_invoices"), Table("shop_orders"),
+            Table("shop_order_totals") with { Kind = SchemaTableKind.View });
+
+        var (exitCode, output) = await RunAsync(Services(), At(9, 15, 0),
+            "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopDbContext), "--kind", "B");
+
+        exitCode.Should().Be(2, output);
+        output.Should().Contain($"The create script of {typeof(ShopDbContext).FullName} lacks 2 of the 4 table(s) and view(s) "
+                                + $"the schema snapshot {Path.Combine(_contentRoot, SchemaSnapshot.FileName)} records for the "
+                                + "application's stream: public.shop_invoices, public.shop_order_totals (view).")
+            .And.Contain("--partial");
+        Directory.Exists(Path.Combine(_contentRoot, "Migrations")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WritesAScriptThatLacksTablesTheSnapshotRecords_WithPartial_AndWarnsWhatItLacks() {
+        await WriteSnapshotAsync(Table("shop_customers"), Table("shop_invoices"), Table("shop_orders"));
+
+        var (exitCode, output) = await RunAsync(Services(), At(9, 15, 0),
+            "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopDbContext), "--kind", "B", "--partial");
+
+        exitCode.Should().Be(0, output);
+        File.Exists(Path.Combine(_contentRoot, "Migrations", "B20261209091500__create_schema.sql")).Should().BeTrue();
+        output.Should().Contain("warning: the script lacks 1 of the 3 table(s) and view(s) the schema snapshot ")
+            .And.Contain("records for the application's stream: public.shop_invoices. Add their statements");
+    }
+
+    [Fact]
+    public async Task ATableTheContextMapsButExcludesFromMigrations_IsNotInTheScript_AndSoIsMissing() {
+        await WriteSnapshotAsync(Table("shop_customers"), Table("shop_orders"));
+        var services = Services();
+        services.AddElarionDbContext<ShopWithMovedOrdersDbContext>((options, connection) => options.UseNpgsql(connection));
+
+        var (exitCode, output) = await RunAsync(services, At(9, 15, 0),
+            "migration", "add", "create_schema", "--from-dbcontext", nameof(ShopWithMovedOrdersDbContext), "--kind", "B");
+
+        exitCode.Should().Be(2, output);
+        output.Should().Contain("lacks 1 of the 2 table(s) and view(s)").And.Contain(": public.shop_orders.");
     }
 
     [Fact]
@@ -171,6 +231,27 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
         Directory.Exists(_contentRoot).Should().BeFalse();
     }
 
+    /// <summary>A schema snapshot of the application's stream (and the outbox's) at the content root, with these tables.</summary>
+    private async Task WriteSnapshotAsync(params SchemaTable[] tables) {
+        var snapshot = new SchemaSnapshot {
+            Provider = "postgresql",
+            DefaultSchema = "public",
+            Streams = [
+                new SchemaSnapshotStream { Name = "Elarion.Outbox", HistoryTable = "elarion_outbox_schema_history" },
+                new SchemaSnapshotStream { HistoryTable = "elarion_schema_history" }
+            ],
+            Tables = tables
+        };
+        Directory.CreateDirectory(_contentRoot);
+        await File.WriteAllTextAsync(Path.Combine(_contentRoot, SchemaSnapshot.FileName), snapshot.ToJson(), TestToken);
+    }
+
+    private static SchemaTable Table(string name, string schema = "public") {
+        return new SchemaTable {
+            Schema = schema, Name = name, Columns = [new SchemaColumn { Name = "Id", Type = "uuid" }], PrimaryKey = ["Id"]
+        };
+    }
+
     /// <summary>An assembly with no embedded script: the script source of another project that holds none yet.</summary>
     private static System.Reflection.Assembly ScriptsAssembly => typeof(MigrationOptions).Assembly;
 
@@ -239,6 +320,14 @@ public sealed class ShopDbContext(DbContextOptions<ShopDbContext> options) : DbC
             order.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
             order.HasOne<ShopCustomer>().WithMany().HasForeignKey(o => o.CustomerId);
         });
+    }
+}
+
+/// <summary>ShopDbContext with its orders created elsewhere: still mapped, excluded from EF Core's migrations.</summary>
+public sealed class ShopWithMovedOrdersDbContext(DbContextOptions<ShopWithMovedOrdersDbContext> options) : DbContext(options) {
+    protected override void OnModelCreating(ModelBuilder modelBuilder) {
+        modelBuilder.Entity<ShopCustomer>(customer => customer.ToTable("shop_customers"));
+        modelBuilder.Entity<ShopOrder>(order => order.ToTable("shop_orders", t => t.ExcludeFromMigrations()));
     }
 }
 

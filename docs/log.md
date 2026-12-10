@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+* **Update**: [ADR-0188](decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md) amended: `migration add --from-dbcontext` checks the create script against the tables the schema snapshot records for the stream and refuses a partial one unless `--partial`, after a trial move wrote a baseline script without the tables moved to the SQL tier
 * **Update**: [ADR-0188](decisions/0188-a-schema-ensurecreated-made-starts-a-stream-from-its-create-script.md) notes that the script folder is now found from the stream's script sources (ADR-0192)
 * **Decision**: [ADR-0192](decisions/0192-db-status-compares-every-ef-core-model-with-the-schema-snapshot.md) records that db status compares every registered EF Core model with the schema snapshot, after a second trial move found the two descriptions drifting; [The SQL tier](sql-tier.md) (2.6) marks the gap closed
 * **Update**: [ADR-0190](decisions/0190-the-sql-tier-scopes-rows-per-tenant.md) notes what the tenant row policy guards against: a statement that forgot the tenant, not SQL the application's login runs on purpose or injected SQL, which can set elarion.tenant; why no unforgeable variant was built and why the system value stays '*'; [spec 0042](../specs/0042-sql-tenant-rows.md) narrows its intent and lists it as out of scope, and the multi-tenancy page says it

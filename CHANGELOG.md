@@ -1310,6 +1310,16 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`migration add --from-dbcontext` refuses a create script that lacks tables the snapshot records** (`Elarion.Migrations`,
+  `Elarion.Migrations.EntityFrameworkCore`, ADR-0188, spec 0023, FR-027). After some tables moved to the SQL tier, the
+  context no longer mapped them, and `--kind B` silently wrote a baseline script without them: a new database built
+  from it lacked tables the schema snapshot describes. When a snapshot records the stream, the command now compares the
+  tables the script creates with the tables and views the snapshot records for that stream and, when the script lacks
+  any, exits with 2 and names them; `--partial` writes it anyway with a `warning:` line naming them, for their
+  statements to be added by hand. Without a snapshot it prints that the script was not checked; `--snapshot <file>`
+  names another snapshot. `IModelScriptGenerator.GenerateCreateScript` now returns a `ModelCreateScript` (the script and
+  the tables it creates; EF Core's leaves out a table excluded from migrations): an implementation of the seam returns
+  one. See [migration add](https://elarion.wimmesberger.dev/docs/reference/commands#from-an-ef-core-context).
 - **`[SqlTenantScoped]` on a row record from a statement is a build error** (`Elarion.Sql`, ADR-0190, spec 0042,
   FR-001, FR-010). A `[SqlRecord(FromStatement = …)]` record maps no table, so the attribute scoped nothing, yet it
   registered the record's snake_case type name as a tenant table, which `db migrate` under `EnforceTenantRows()` then

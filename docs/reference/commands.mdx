@@ -346,6 +346,8 @@ dotnet run -- migration add AddStatusToOrders
 | `--stream <name>` | the application's stream | The stream the script belongs to |
 | `--from-dbcontext <context>` | none | Write the create script of this EF Core context (its simple or full type name) instead of an empty script |
 | `--kind V\|B` | `V` | With `--from-dbcontext`: a versioned script, or a baseline script `B{yyyyMMddHHmmss}__{name}.sql` |
+| `--snapshot <file>` | `elarion-sql-schema.json` | With `--from-dbcontext`: the schema snapshot the script is checked against |
+| `--partial` | off | With `--from-dbcontext`: write a script that lacks tables the snapshot records for the stream, with a warning |
 
 Writes an empty versioned script `V{yyyyMMddHHmmss}__{name}.sql`, the version being the current time in UTC, with
 one comment line. Refuses to overwrite an existing file (exit code 1), and a stream the plan does not have (exit
@@ -386,6 +388,19 @@ The option needs `Elarion.Migrations.EntityFrameworkCore`, which `builder.AddEla
 - **Once.** Refused with exit code 1 when the folder holds a script of that description already, and when the stream
   has versioned steps and `--kind` is `V`: a script that creates the whole schema would create what they created.
   `--kind B` writes it as a baseline script that stands for them on a new database.
+- **Against the snapshot.** When the [schema snapshot](/docs/capabilities/migrations#the-schema-snapshot) records the
+  stream, the tables the script creates are compared with the tables and views the snapshot records for it; history
+  tables are never in a snapshot, and the framework's stores keep their tables in streams of their own. A script that
+  lacks any (tables moved to the SQL tier, which the context no longer maps or excludes from its migrations) is refused
+  with exit code 2, naming each, since a new database built from it would lack them and the foreign keys that
+  reference them. Map them in the context again, or pass `--partial`: the script is written with a `warning:` line
+  naming them, and their statements go into it by hand before a database runs it. Without a snapshot, or with one
+  that does not record the stream, the script is written with one line saying it was not checked.
+
+  ```bash
+  dotnet run -- migration add baseline --from-dbcontext AppDbContext --kind B
+  # The create script of MyApp.AppDbContext lacks 2 of the 12 table(s) and view(s) the schema snapshot /src/MyApp/elarion-sql-schema.json records for the application's stream: public.invoices, public.invoice_lines. …
+  ```
 - **Usage errors** (exit code 2): a context the application does not register (the message lists those it does), a
   stream the plan does not have, a `--kind` other than `V` or `B`.
 

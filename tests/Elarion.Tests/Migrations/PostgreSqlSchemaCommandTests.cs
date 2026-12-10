@@ -376,6 +376,13 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         agreeing.ExitCode.Should().Be(0, agreeing.Output);
         agreeing.Output.Should().NotContain("model ");
 
+        // A baseline script from one context would stand for the whole stream, and the snapshot records the other's
+        // table in it too: refused, naming the table, unless --partial.
+        var partial = await RunAsync(services, "migration", "add", "baseline", "--from-dbcontext", nameof(ShopDbContext),
+            "--kind", "B", "--output", Path.Combine(ContentRoot, "Baseline"));
+        partial.ExitCode.Should().Be(2, partial.Output);
+        partial.Output.Should().Contain("lacks 1 of the 3 table(s) and view(s)").And.Contain(": Billing.Invoices.");
+
         // A model that did not follow the scripts fails db status, line by line.
         services.AddElarionDbContext<DriftedShopDbContext>((options, connection) => options.UseNpgsql(connection));
         var drifted = await RunAsync(services, "db", "status");

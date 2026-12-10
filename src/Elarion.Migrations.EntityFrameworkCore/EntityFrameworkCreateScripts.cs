@@ -3,6 +3,8 @@ using Elarion.Abstractions.Hosting;
 using Elarion.Migrations;
 using Elarion.Migrations.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -28,9 +30,21 @@ internal sealed class DbContextCreateScriptGenerator : IModelScriptGenerator {
         return typeof(DbContext).IsAssignableFrom(modelType);
     }
 
-    public string GenerateCreateScript(object model) {
+    public ModelCreateScript GenerateCreateScript(object model) {
         ArgumentNullException.ThrowIfNull(model);
-        return ((DbContext)model).Database.GenerateCreateScript();
+        var context = (DbContext)model;
+        // The tables the script creates: those of the relational model EF Core's migrations own. A table excluded from
+        // migrations is mapped but created elsewhere, and a view is never created by the script.
+        var designTime = context.GetService<IDesignTimeModel>().Model;
+        var defaultSchema = designTime.GetDefaultSchema();
+        return new ModelCreateScript {
+            Script = context.Database.GenerateCreateScript(),
+            Tables = [
+                .. designTime.GetRelationalModel().Tables
+                    .Where(t => !t.IsExcludedFromMigrations)
+                    .Select(t => new SchemaObjectName(t.Schema ?? defaultSchema, t.Name))
+            ]
+        };
     }
 }
 
