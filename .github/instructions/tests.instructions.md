@@ -14,6 +14,8 @@ The rules for everything under `tests/`. This file is their source; `AGENTS.md` 
 - `ActivityCollector` and `MeterCollector` listen process-wide, and test classes run in parallel: an assertion that
   something is absent, single or counted names what only this test emits (its own handler tag, or a root
   `Activity` it starts and the collected spans' `TraceId`).
+- A zero-allocation test measures enough operations and asserts less than one byte per operation, not exactly zero
+  bytes: the runtime charges occasional one-off work (tiering, GC bookkeeping) to the measuring thread.
 - Generator changes require generator tests, inspectable deterministic output, and the incremental cache test
   described above. Run the affected generator suite after each change.
 - Test database behavior against **real PostgreSQL through Testcontainers**, never EF Core InMemory. InMemory
