@@ -194,14 +194,28 @@ Read the [actor decision guide](/docs/concepts/actors) before adding the actor p
 Elarion's packages declare the lowest versions of their dependencies they need. An application that pins a
 dependency lower in its own central package management (`Directory.Packages.props`) does not get an error: NuGet
 resolves the higher version Elarion asks for and keeps the application's pin in the file, so the two disagree
-without a word. Pin at least these (a test compares the table with what Elarion's own packages resolve):
+without a word. Pin at least these:
 
 | Dependency | At least | Why |
 | --- | --- | --- |
 | `Microsoft.EntityFrameworkCore`, `Microsoft.EntityFrameworkCore.Relational`, `Microsoft.EntityFrameworkCore.Sqlite`, `Microsoft.EntityFrameworkCore.Design`, `Microsoft.AspNetCore.Identity.EntityFrameworkCore`: the ones the application references | 10.0.16 | The EF Core stack stays on 10.x on `net11.0` until the PostgreSQL provider for EF Core 11 ships; 10.0.16 is the release patched for [GHSA-47j5-f64q-w7xc](https://github.com/advisories/GHSA-47j5-f64q-w7xc) |
 | `Npgsql`, `Npgsql.EntityFrameworkCore.PostgreSQL` | 10.0.3 | The provider line Elarion's PostgreSQL packages build against |
 | `Microsoft.Bcl.Cryptography` | 10.0.16 | Only when the application references `Microsoft.AspNetCore.Authentication.JwtBearer` itself: its IdentityModel dependency still asks for 10.0.2, which [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) affects. `Elarion.AspNetCore.ProxyIdentity` references the patched version for the applications that use it |
-| `Microsoft.Extensions.AI.Abstractions`, and every other `Microsoft.Extensions.AI` package the application references (`Microsoft.Extensions.AI`, `Microsoft.Extensions.AI.OpenAI`) at the same version | 10.11.0 | Only when the application references `Elarion.AspNetCore.Mcp` and uses Microsoft.Extensions.AI itself: the MCP SDK it brings (`ModelContextProtocol` 2.4.0) needs Abstractions 10.11.0, and a sibling package left on an older pin then runs against a newer Abstractions than it was built with |
+| `Microsoft.Extensions.AI.Abstractions`, and every other `Microsoft.Extensions.AI` package the application references (`Microsoft.Extensions.AI`, `Microsoft.Extensions.AI.OpenAI`) at the same version | 10.11.0 | Only when the application references `Elarion.AspNetCore.Mcp` and uses Microsoft.Extensions.AI itself: the MCP SDK it brings (`ModelContextProtocol` 2.4.0) needs Abstractions 10.11.0, and a sibling package left on an older pin then runs against a newer Abstractions than it was built with. Raising `Microsoft.Extensions.AI.OpenAI` to 10.11.0 also raises the OpenAI SDK it depends on from the 2.12 line to 2.14.0, for an application that calls the SDK directly as well |
+| `ModelContextProtocol`, `ModelContextProtocol.AspNetCore` | 2.4.0 | Only when the application references `Elarion.AspNetCore.Mcp` and uses the MCP SDK itself: the version the package builds against |
+| `Microsoft.OpenApi` | 3.11.0 | Only when the application references `Elarion.AspNetCore.OpenApi` and writes its own document transformers: the version the package builds against |
+| `OpenFeature`, `OpenFeature.Hosting` | 2.14.1 | Only when the application references `Elarion.FeatureFlags.OpenFeature` or `Elarion.FeatureFlags.FeatureManagement` and writes its own provider or hook |
+| `Grpc.AspNetCore.Server`, `Grpc.Core.Api`, and `Grpc.AspNetCore` when the application references it | 2.85.0 | Only when the application references `Elarion.Grpc` or `Elarion.Grpc.AspNetCore`: the gRPC line the packages build against |
+| `Azure.Storage.Blobs` | 12.30.1 | Only when the application references `Elarion.Blobs.Azure` and uses the Azure SDK itself |
+| `Microsoft.Data.Sqlite` | 11.0.0 | Only when the application references `Elarion.Sql.Sqlite`. The EF Core SQLite provider (10.0.x) asks for an older version and runs on this one; Elarion's tests run the two together |
+| `SQLitePCLRaw.bundle_e_sqlite3` | 3.0.5 | Only when the application references `Elarion.Sql.Sqlite`. The EF Core SQLite provider (10.0.x) asks for the 2.1 line and runs on this one; Elarion's tests run the two together |
+| `Testcontainers.PostgreSql` | 4.16.0 | Only in a test project that references `Elarion.Testing.PostgreSql` |
+
+The table names every outside package an Elarion package depends on and an application may reference itself. The
+rest are left out on purpose: the packages released with .NET 11, where Elarion asks for the first .NET 11 release,
+and the packages only one Elarion package uses inside, which an application has no reason to reference. A test
+fails when a row names a lower version than Elarion's own packages resolve, and when a dependency is in neither the
+table nor that reviewed list.
 
 `CHANGELOG.md` names a raised version in the release that raises it.
 
