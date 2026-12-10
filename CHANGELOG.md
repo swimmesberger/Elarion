@@ -1426,6 +1426,7 @@ minor releases may include breaking changes.
   the method tree, the file and upload paths, the decision helper and the media-type check), in the topic tree of
   `events-client.ts` and in the content-type check of an upload member's Zod schema in `rpc-schemas.ts`. The generated files now type-check with and without
   those flags; regenerate to pick it up.
+- `db status` and `migration add --from-dbcontext` refuse a `--snapshot` that names a missing file (exit code 2). The default path may still be missing, which means no snapshot yet; a mistyped path skipped the check without a word.
 
 ### Security
 

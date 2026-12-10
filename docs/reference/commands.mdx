@@ -120,7 +120,7 @@ run changes nothing. A login without `CREATEROLE` stops the run before any step 
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--snapshot <file>` | `elarion-sql-schema.json` | The schema snapshot to compare with |
+| `--snapshot <file>` | `elarion-sql-schema.json` | The schema snapshot to compare with; a file the option names must exist (exit code 2) |
 | `--tenant <id>`, `--all-tenants`, `--catalog` | the whole host | [On a store per tenant](#on-a-store-per-tenant), the databases to check |
 
 Lists, for each database:
@@ -353,7 +353,7 @@ dotnet run -- migration add AddStatusToOrders
 | `--stream <name>` | the application's stream | The stream the script belongs to |
 | `--from-dbcontext <context>` | none | Write the create script of this EF Core context (its simple or full type name) instead of an empty script |
 | `--kind V\|B` | `V` | With `--from-dbcontext`: a versioned script, or a baseline script `B{yyyyMMddHHmmss}__{name}.sql` |
-| `--snapshot <file>` | `elarion-sql-schema.json` | With `--from-dbcontext`: the schema snapshot the script is checked against |
+| `--snapshot <file>` | `elarion-sql-schema.json` | With `--from-dbcontext`: the schema snapshot the script is checked against; a file the option names must exist (exit code 2) |
 | `--partial` | off | With `--from-dbcontext`: write a script that lacks tables the snapshot records for the stream, with a warning |
 
 Writes an empty versioned script `V{yyyyMMddHHmmss}__{name}.sql`, the version being the current time in UTC, with

@@ -222,6 +222,12 @@ public sealed class MigrationAddFromDbContextTests : IDisposable {
         (await RunAsync(Services(), At(9, 15, 0), "migration", "add", "x", "--from-dbcontext", nameof(ShopDbContext),
             "--stream", "Nope")).ExitCode.Should().Be(2);
         (await RunAsync(Services(), At(9, 15, 0), "migration", "add", "x", "--from-dbcontext")).ExitCode.Should().Be(2);
+        // A snapshot named on the command line must exist: a mistyped path would skip the check unnoticed.
+        var missing = Path.Combine(_contentRoot, "nope.json");
+        var mistyped = await RunAsync(Services(), At(9, 15, 0), "migration", "add", "x", "--from-dbcontext",
+            nameof(ShopDbContext), "--snapshot", missing);
+        mistyped.ExitCode.Should().Be(2, mistyped.Output);
+        mistyped.Output.Should().Contain($"--snapshot names {missing}, which does not exist.");
 
         var withoutGenerator = Services(generator: false);
         var (exitCode, output) = await RunAsync(withoutGenerator, At(9, 15, 0),

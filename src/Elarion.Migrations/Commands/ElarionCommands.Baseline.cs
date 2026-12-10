@@ -22,7 +22,7 @@ internal static partial class ElarionCommands {
         var streamName = context.Line.Option("stream");
         var kindOption = context.Line.Option("kind") ?? "V";
         var outputOption = context.Line.Option("output");
-        var snapshotPath = context.Line.Option("snapshot") ?? context.DefaultSnapshotPath;
+        var snapshotPath = ReadSnapshotPath(context);
         var partial = context.Line.Flag(PartialFlag);
         context.Line.ExpectNoOther(arguments: 1);
 

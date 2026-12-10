@@ -151,6 +151,11 @@ public sealed class EntityFrameworkSchemaDriftTests(SqliteMigrationsFixture fixt
             "The snapshot describes audit_entries, which no EF Core context maps: the SQL tier's own tables, or tables a "
             + "context no longer maps; not compared.");
         status.Output.Should().Contain("ShopDbContext matches the schema snapshot (2 table(s) compared).");
+
+        // A snapshot named on the command line must exist; only the default path may be missing.
+        var mistyped = await RunAsync(services, "db", "status", "--snapshot", "nope.json");
+        mistyped.ExitCode.Should().Be(2, mistyped.Output);
+        mistyped.Output.Should().Contain("--snapshot names nope.json, which does not exist.");
     }
 
     [Fact]

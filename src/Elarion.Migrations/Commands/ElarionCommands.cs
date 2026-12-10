@@ -144,8 +144,20 @@ internal static partial class ElarionCommands {
                 + (location.Schema is null ? "" : $" Drop them with 'db drop-stream {location.Schema}'."));
     }
 
+    /// <summary>
+    /// The schema snapshot a command reads: <c>--snapshot</c>, or the content root's. A missing file at the default path
+    /// means no snapshot yet; a missing file the option names is a mistake, refused before the command does anything.
+    /// </summary>
+    private static string ReadSnapshotPath(CommandContext context) {
+        var option = context.Line.Option("snapshot");
+        if (option is null) return context.DefaultSnapshotPath;
+        if (!File.Exists(option))
+            throw new CommandException($"--snapshot names {option}, which does not exist.", UsageError);
+        return option;
+    }
+
     private static async Task<int> StatusAsync(CommandContext context, CancellationToken cancellationToken) {
-        var snapshotPath = context.Line.Option("snapshot") ?? context.DefaultSnapshotPath;
+        var snapshotPath = ReadSnapshotPath(context);
         var target = CommandTarget.Read(context.Line);
         context.Line.ExpectNoOther();
         await using var provider = context.BuildProvider();
