@@ -49,11 +49,16 @@ cd src/Billing.Api
 dotnet add package Elarion.Idempotency.PostgreSql
 dotnet add package Elarion.Migrations.EntityFrameworkCore
 dotnet add package Microsoft.AspNetCore.Authentication.JwtBearer
+dotnet add package Microsoft.Bcl.Cryptography --version 10.0.16
 dotnet add package OpenTelemetry.Extensions.Hosting
 dotnet add package OpenTelemetry.Instrumentation.AspNetCore
 dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol
 cd ../..
 ```
+
+`Microsoft.Bcl.Cryptography` is there for JwtBearer: its IdentityModel dependency asks for a version with a known
+vulnerability, and with warnings treated as errors the restore fails on it
+([Versions an application pins](/docs/reference/packages#versions-an-application-pins)).
 
 <Callout type="info">
   Handler caching and resilience are opt-in packages — `Elarion.Caching` (`[Cacheable]`/`[CacheInvalidate]`)

@@ -1433,6 +1433,7 @@ minor releases may include breaking changes.
 - The EF Core and Identity packages move to 10.0.16, and `Elarion.AspNetCore.ProxyIdentity` references `Microsoft.Bcl.Cryptography` 10.0.16, the patched releases of [GHSA-47j5-f64q-w7xc](https://github.com/advisories/GHSA-47j5-f64q-w7xc) and [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). JwtBearer's IdentityModel still pulls the vulnerable `Microsoft.Bcl.Cryptography` 10.0.2, so the reference raises the floor for every application that uses the package; an application that uses JwtBearer directly needs the same reference.
 
 ### Documentation
+- [Packages](https://elarion.wimmesberger.dev/docs/reference/packages#versions-an-application-pins) lists the versions an application pins at least (EF Core and Identity 10.0.16, Npgsql 10.0.3, `Microsoft.Bcl.Cryptography` 10.0.16 beside JwtBearer): NuGet raises a lower pin to Elarion's without saying so. The hosting tutorial adds the `Microsoft.Bcl.Cryptography` reference beside JwtBearer.
 - **What the tenant row policy guards against** (`Elarion.Sql.PostgreSql`, ADR-0190). The row-level security of
   `EnforceTenantRows()` trusts the `elarion.tenant` setting, which the application's own login can set: it catches a
   statement that forgot the tenant, on the session, a raw connection or an EF Core context, but not SQL the login runs on
