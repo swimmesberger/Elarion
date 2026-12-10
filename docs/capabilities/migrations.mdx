@@ -805,7 +805,9 @@ The snapshot is the truth; the model is what follows it.
 
 - **Where.** `db status` compares every EF Core context the application registers with a current snapshot and fails
   on a difference (`model` lines), so the pipeline that runs it catches a script the model did not follow, or a model
-  changed without a script. `db snapshot` prints the same lines against the snapshot it wrote, without failing. It
+  changed without a script. A context without a difference gets one line instead,
+  `AppDbContext matches the schema snapshot (9 table(s) compared).`, so the output shows that it was compared.
+  `db snapshot` prints the same lines against the snapshot it wrote, without failing. It
   needs `Elarion.Migrations.EntityFrameworkCore`, which `builder.AddElarion(…)` registers; no database is asked.
 - **What.** For each table the model and the snapshot both describe: a column one side lacks (a renamed column is
   two lines), a table or column the model spells otherwise, the type, the nullability, the primary key, and a unique

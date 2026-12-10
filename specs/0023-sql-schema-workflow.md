@@ -148,7 +148,8 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
 ### Compare an EF Core model with the snapshot (P2)
 
 - Given an EF Core context whose tables the plan creates, and a current snapshot that agrees with its model, when
-  `db status` runs, then it prints no `model` line for it and exits with 0 when nothing else is wrong.
+  `db status` runs, then it prints no `model` line for it but one line saying it matches the snapshot, with the number
+  of tables compared, and exits with 0 when nothing else is wrong; `db snapshot` prints the same line.
 - Given a context whose model maps a column the snapshot does not have, misses one it has, spells one otherwise on
   PostgreSQL, or differs in type, nullability, primary key or a unique key it declares, when `db status` runs, then it
   prints a `model` line for each and exits with 1; `db snapshot` prints the same lines against the snapshot it wrote
@@ -219,7 +220,8 @@ The application registers a provider (`AddElarionPostgreSql` or `AddElarionSqlit
   the stream covers the written file.
 - **FR-026**: `db status` MUST compare every EF Core context the application registers with a current snapshot, for
   each table both describe (columns by real spelling, the type without modifiers, nullability, primary key, the unique
-  keys the model declares), print each difference and exit with 1 on one; `db snapshot` MUST print the same
+  keys the model declares), print each difference and exit with 1 on one, and print for a context without a
+  difference one line saying it matches the snapshot, with the number of tables compared; `db snapshot` MUST print the same
   differences against the snapshot it wrote and still exit with 0; a table only one side describes MUST NOT be a
   difference; `EntityFrameworkSchemaDrift.Compare` MUST compare a context by the same rules (ADR-0192).
 - **FR-027**: When a schema snapshot exists (the content root's, or `--snapshot <file>`) and records the stream,

@@ -1310,6 +1310,11 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`db status` and `db snapshot` say when an EF Core model matches the snapshot** (`Elarion.Migrations`, ADR-0192,
+  spec 0023, FR-026). A context that agreed with the schema snapshot printed nothing, so the output did not show that
+  it was compared at all. Each such context now prints one line, `AppDbContext matches the schema snapshot (9 table(s)
+  compared).`, like the database's own line; it is not a `model` line and does not fail `db status`. See
+  [db status](https://elarion.wimmesberger.dev/docs/reference/commands#db-status).
 - **`migration add --from-dbcontext` refuses a create script that lacks tables the snapshot records** (`Elarion.Migrations`,
   `Elarion.Migrations.EntityFrameworkCore`, ADR-0188, spec 0023, FR-027). After some tables moved to the SQL tier, the
   context no longer mapped them, and `--kind B` silently wrote a baseline script without them: a new database built

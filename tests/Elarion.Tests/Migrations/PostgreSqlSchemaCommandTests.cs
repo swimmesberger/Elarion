@@ -375,6 +375,10 @@ public sealed class PostgreSqlSchemaCommandTests(PostgreSqlMigrationsFixture fix
         var agreeing = await RunAsync(services, "db", "status");
         agreeing.ExitCode.Should().Be(0, agreeing.Output);
         agreeing.Output.Should().NotContain("model ");
+        // Each context that agrees says so, with the number of tables compared, in both commands.
+        foreach (var output in new[] { written.Output, agreeing.Output })
+            output.Should().Contain("LedgerDbContext matches the schema snapshot (1 table(s) compared).")
+                .And.Contain("ShopDbContext matches the schema snapshot (2 table(s) compared).");
 
         // A baseline script from one context would stand for the whole stream, and the snapshot records the other's
         // table in it too: refused, naming the table, unless --partial.

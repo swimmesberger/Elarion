@@ -40,8 +40,13 @@ internal static partial class ElarionCommands {
             }
 
             var notes = new List<string>();
-            var found = SchemaDrift.CompareModelWithNotes(snapshot, described, modelType.Name, notes);
+            var matched = new List<SchemaTable>();
+            var found = SchemaDrift.CompareModelWithNotes(snapshot, described, modelType.Name, notes, matched);
             foreach (var difference in found) await context.Output.WriteLineAsync($"model     {difference.Message}");
+            // A context that agrees says so, as the database does: without the line a reader cannot tell it was compared.
+            if (found.Count == 0 && matched.Count > 0)
+                await context.Output.WriteLineAsync(
+                    $"{modelType.Name} matches the schema snapshot ({matched.Count} table(s) compared).");
             foreach (var note in notes) await context.Output.WriteLineAsync($"note      {note}");
             differences += found.Count;
         }

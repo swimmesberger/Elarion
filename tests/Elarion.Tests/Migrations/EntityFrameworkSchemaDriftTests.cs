@@ -186,11 +186,13 @@ public sealed class EntityFrameworkSchemaDriftTests(SqliteMigrationsFixture fixt
 
         var written = await RunAsync(services, "db", "snapshot");
         written.ExitCode.Should().Be(0, written.Output);
-        written.Output.Should().NotContain("model ").And.NotContain("note ");
+        written.Output.Should().NotContain("model ").And.NotContain("note ")
+            .And.Contain("ShopDbContext matches the schema snapshot (2 table(s) compared).");
         (await RunAsync(services, "db", "migrate")).ExitCode.Should().Be(0);
         var agreeing = await RunAsync(services, "db", "status");
         agreeing.ExitCode.Should().Be(0, agreeing.Output);
-        agreeing.Output.Should().NotContain("model ");
+        agreeing.Output.Should().NotContain("model ")
+            .And.Contain("ShopDbContext matches the schema snapshot (2 table(s) compared).");
 
         // A second context whose model did not follow the scripts: a column renamed, another type, another nullability.
         services.AddElarionDbContext<DriftedShopDbContext>((options, connection) => options.UseSqlite(connection));
@@ -201,6 +203,9 @@ public sealed class EntityFrameworkSchemaDriftTests(SqliteMigrationsFixture fixt
             "column shop_orders.\"Amount\" of DriftedShopDbContext is missing from the snapshot.",
             "column shop_orders.Total is in the snapshot but not in DriftedShopDbContext.",
             "column shop_orders.Status has the type TEXT in the snapshot, INTEGER in DriftedShopDbContext.");
+        // Only the context that agrees says so.
+        drifted.Output.Should().Contain("\nShopDbContext matches the schema snapshot")
+            .And.NotContain("DriftedShopDbContext matches");
 
         var reported = await RunAsync(services, "db", "snapshot");
         reported.ExitCode.Should().Be(0, reported.Output);

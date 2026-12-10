@@ -29,9 +29,12 @@ public static partial class SchemaDrift {
         return CompareModelWithNotes(snapshot, model, modelName, null);
     }
 
-    /// <summary><see cref="CompareModel(SchemaSnapshot, SchemaSnapshot, string)"/>, adding to <paramref name="notes"/> what was not compared.</summary>
+    /// <summary>
+    /// <see cref="CompareModel(SchemaSnapshot, SchemaSnapshot, string)"/>, adding to <paramref name="notes"/> what was not
+    /// compared, and to <paramref name="matched"/> the snapshot's tables that were.
+    /// </summary>
     internal static IReadOnlyList<SchemaDifference> CompareModelWithNotes(SchemaSnapshot snapshot, SchemaSnapshot model,
-        string modelName, List<string>? notes) {
+        string modelName, List<string>? notes, List<SchemaTable>? matched = null) {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(model);
         ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
@@ -53,6 +56,7 @@ public static partial class SchemaDrift {
                 continue;
             }
 
+            matched?.Add(match);
             var name = match.QualifiedName;
             if (tableCaseOnly && exact)
                 differences.Add(new SchemaDifference(name,
