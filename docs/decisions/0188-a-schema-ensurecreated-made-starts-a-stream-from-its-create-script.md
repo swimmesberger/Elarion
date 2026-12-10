@@ -50,6 +50,10 @@ database `EnsureCreated` already made is told that the script has run.
    application's own project, the folder is the `Migrations/` folder under the stream's namespace, the namespace below
    the application's name taken as the path. Otherwise `--output` is required, since a host cannot know another
    project's folder.
+
+   *Amended 2026-12-10 (ADR-0192):* the command, and plain `migration add`, now find the folder from the stream's
+   script sources, including a project of another assembly, print the path they wrote and warn when the stream will
+   not read it; `--output` is needed only when that project cannot be found.
 5. **`db baseline <version> [--stream <name>]` marks a database whose tables exist.** A baseline script runs on every
    database whose history is empty (ADR-0139), and so would the versioned create script: on a database
    `EnsureCreated` made, both fail on the first `CREATE TABLE`, and neither is recorded. `BaselineAsync` is what the
