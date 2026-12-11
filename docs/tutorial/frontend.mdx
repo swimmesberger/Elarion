@@ -188,8 +188,8 @@ export function useCreateClient() {
 }
 ```
 
-The invoice flow adds a small twist: creating an invoice returns a `sendJobId`, and we poll its status
-until the background email lands.
+The invoice flow adds a small twist: the email goes out in the background, so we poll the new invoice's send
+status until it is `Sent`.
 
 ```ts title="web/src/hooks/useInvoices.ts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -212,16 +212,13 @@ export function useCreateInvoice() {
   })
 }
 
-const SETTLED = new Set(["Succeeded", "Failed", "Cancelled"])
-
-export function useSendStatus(jobId: string | undefined) {
+export function useSendStatus(invoiceId: string | undefined) {
   return useQuery({
-    queryKey: ["send-status", jobId],
-    enabled: !!jobId,
-    queryFn: ({ signal }) => rpc.invoices.sendStatus({ jobId: jobId! }, { signal }),
-    // Poll while the job is still working; stop once it settles.
-    refetchInterval: (query) =>
-      query.state.data && SETTLED.has(query.state.data.status) ? false : 1500,
+    queryKey: ["send-status", invoiceId],
+    enabled: !!invoiceId,
+    queryFn: ({ signal }) => rpc.invoices.sendStatus({ invoiceId: invoiceId! }, { signal }),
+    // Poll while the invoice is still a draft; stop once the email went out.
+    refetchInterval: (query) => (query.state.data?.status === "Sent" ? false : 1500),
   })
 }
 ```

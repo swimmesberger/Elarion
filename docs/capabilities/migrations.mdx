@@ -969,8 +969,10 @@ case on a database `EnsureCreated` made. `--kind B` writes the create script as 
 fits: a stream that already holds versioned steps whose result the model describes, which it then stands for on a new
 database.
 
-The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) holds its schema this way,
-in `Billing.Api/Migrations/`. As after [leaving EF Core migrations](#leaving-ef-core-migrations), an application that
+The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) started this way: its first
+script, `Billing.Application/Migrations/V20261209222642__create_schema.sql`, was written from its EF Core model. The
+sample has since moved its reads and writes to the SQL tier, so the scripts are the only description of its schema. As
+after [leaving EF Core migrations](#leaving-ef-core-migrations), an application that
 keeps reading through EF Core has two descriptions of its schema, the model and the scripts, which `db status`
 [compares](#an-ef-core-model-and-the-snapshot).
 

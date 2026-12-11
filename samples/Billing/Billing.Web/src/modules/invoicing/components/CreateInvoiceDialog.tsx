@@ -8,11 +8,11 @@ import {InvoiceForm} from "./InvoiceForm"
 
 export function CreateInvoiceDialog() {
   const [open, setOpen] = useState(false)
-  const [sendJobId, setSendJobId] = useState<string>()
+  const [invoiceId, setInvoiceId] = useState<string>()
   const clients = useClients()
   const allowed = useCanCall(billing, "invoices.create")
-  // The email goes out in the background; the dialog's trigger stays mounted, so it follows the job.
-  useSendStatus(sendJobId)
+  // The email goes out in the background; the dialog's trigger stays mounted, so it follows the invoice.
+  useSendStatus(invoiceId)
 
   if (!allowed.allowed) return null
   return (
@@ -26,7 +26,7 @@ export function CreateInvoiceDialog() {
         </DialogHeader>
         <InvoiceForm
           onCreated={(invoice) => {
-            setSendJobId(invoice.sendJobId)
+            setInvoiceId(invoice.invoiceId)
             setOpen(false)
           }}
         />

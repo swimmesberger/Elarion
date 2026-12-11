@@ -100,7 +100,6 @@ export interface RpcMethods {
     result: {
     invoiceId: string
     number: string
-    sendJobId: string
   }
     errors: {
       "accounts.credit_limit_exceeded": { kind: "business_rule"; data: {
@@ -141,19 +140,16 @@ export interface RpcMethods {
   }
   "invoices.sendStatus": {
     params: {
-    jobId: string
+    invoiceId: string
   }
     result: {
     status: string
-    attempt: number
-    maxAttempts: number
-    nextAttemptAt?: string | null | undefined
-    lastError?: string | null | undefined
+    sentAt?: string | null | undefined
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
-      "invoices.send_job_not_tracked": { kind: "not_found"; data: {
-        jobId: string
+      "invoices.not_found": { kind: "not_found"; data: {
+        invoiceId: string
       } }
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }

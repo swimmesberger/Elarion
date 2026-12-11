@@ -1,21 +1,28 @@
 ---
 title: Quickstart
-description: Build a module, a handler, and a working operation at its own URL with Elarion in a few minutes.
+description: Build a module, a table, two handlers and working operations at their own URLs with Elarion in a few minutes.
 ---
 
-This walkthrough builds a minimal but complete Elarion application: one module, one handler exposed
-as an operation, and a host that wires it together. By the end you can call the handler at its own URL,
-`POST /rpc/clients.get`.
+This walkthrough builds a minimal but complete Elarion application: one module, one table on PostgreSQL, two
+handlers exposed as operations, and a host that wires them together. By the end you can create a client at
+`POST /rpc/clients.create` and read it back at `POST /rpc/clients.get`.
 
 It assumes you have followed [Installation](/docs/getting-started/installation) and have two
 projects: an application library (`MyApp.Application`) and an ASP.NET Core host (`MyApp.Api`).
 
-The data-model step uses two packages beyond the base installation: the application project needs
-the EF Core integration/generator, and the host needs the demo-only in-memory provider.
+Data access uses the generated SQL tier: you write the table as a migration script and the statements as SQL, and the
+generator maps the rows. The application project needs `Elarion.Sql`, which bundles that generator; the host needs
+`Elarion.Sql.PostgreSql`, which names the database and runs the migrations:
 
 ```bash
-dotnet add MyApp.Application package Elarion.EntityFrameworkCore --version 0.5.2
-dotnet add MyApp.Api package Microsoft.EntityFrameworkCore.InMemory --version 10.0.12
+dotnet add MyApp.Application package Elarion.Sql --version 0.5.2
+dotnet add MyApp.Api package Elarion.Sql.PostgreSql --version 0.5.2
+```
+
+You also need a PostgreSQL 16 or later to run against. One container is enough:
+
+```bash
+docker run --name quickstart-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=quickstart -p 5432:5432 -d postgres:17
 ```
 
 <Steps>
@@ -66,102 +73,120 @@ See [Conventions](/docs/reference/conventions).
 
 <Step>
 
-### Define the data model
+### Create the table
 
-Handlers access data through the concrete `AppDbContext` directly — there is no repository layer and no
-context interface. Write an `IEntityTypeConfiguration<T>` for the entity and mark it with
-`[EntityConfiguration]`, annotate the concrete partial `AppDbContext` with `[GenerateDbSets]`, and let the
-[EF Core generator](/docs/capabilities/entity-framework) emit the `DbSet`s. The entity itself is a plain
-class — `[EntityConfiguration]` on its configuration is the single source of truth that drives both the
-generated `DbSet<Client>` and the `Configure(...)` application.
+The schema is a migration script, plain SQL in PostgreSQL's dialect. Embed the scripts in the application project:
 
-```csharp title="MyApp.Application/Data/Client.cs"
-namespace MyApp.Application.Data;
-
-public sealed class Client {
-    public Guid Id { get; set; }
-    public required string Name { get; set; }
-}
+```xml title="MyApp.Application/MyApp.Application.csproj"
+<ItemGroup>
+  <EmbeddedResource Include="Migrations/**/*.sql" />
+</ItemGroup>
 ```
 
-```csharp title="MyApp.Application/Data/ClientConfiguration.cs"
-using Elarion.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Metadata.Builders;
-
-namespace MyApp.Application.Data;
-
-[EntityConfiguration]
-public sealed class ClientConfiguration : IEntityTypeConfiguration<Client> {
-    public void Configure(EntityTypeBuilder<Client> builder) {
-        builder.HasKey(c => c.Id);
-    }
-}
+```sql title="MyApp.Application/Migrations/V1__create_clients.sql"
+CREATE TABLE clients
+(
+  id   uuid PRIMARY KEY,
+  name text NOT NULL
+);
 ```
 
-```csharp title="MyApp.Application/Data/AppDbContext.cs"
-using Microsoft.EntityFrameworkCore;
-using Elarion.EntityFrameworkCore;
-
-namespace MyApp.Application;
-
-[GenerateDbSets]
-public sealed partial class AppDbContext(DbContextOptions<AppDbContext> options)
-    : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        base.OnModelCreating(modelBuilder);
-        ConfigureElarion(modelBuilder);   // generated
-    }
-}
-```
-
-This step needs `Elarion.EntityFrameworkCore` (which bundles the EF Core source generator) in any
-assembly that declares `[EntityConfiguration]`/`[GenerateDbSets]` types, and an EF
-Core provider — the quickstart uses `Microsoft.EntityFrameworkCore.InMemory`. In a real application
-the concrete `AppDbContext` lives in the application's persistence layer (the database is application
-logic, not an infrastructure detail); the quickstart keeps everything in one project for brevity.
+`V1__` is the script's version. The [migration plan](/docs/capabilities/migrations) applies every script it has not
+applied yet, in version order, when the host starts, and records each in the `elarion_schema_history` table. A later
+change to the table is a new script, `V2__…`.
 
 </Step>
 
 <Step>
 
-### Write a handler
+### Map the row
 
-Handlers are the unit of work. This one is exposed as an operation with `[Handler]`, injects
-`AppDbContext`, and returns a `Result<T>`.
+A row of the table is a `partial` record marked `[SqlRecord]`. The generator writes its mapper at build time: no
+reflection, and a property it cannot map is a build error, not a runtime surprise.
+
+```csharp title="MyApp.Application/Data/Client.cs"
+using Elarion.Sql;
+
+namespace MyApp.Application.Data;
+
+[SqlRecord("clients")]
+public sealed partial record Client {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string Name { get; init; }
+}
+```
+
+Columns are the properties' names in snake_case (`Name` → `name`). `[SqlKey]` marks the key, which gives the record
+its key statements: `FindAsync`, `UpdateAsync`, `DeleteAsync` and the others, with no SQL to write. Every other
+statement is SQL you write. See [SQL mapping](/docs/capabilities/sql-mapping).
+
+</Step>
+
+<Step>
+
+### Write the handlers
+
+Handlers are the unit of work. Each is exposed as an operation with `[Handler]`, injects the scoped `ISqlSession`,
+and returns a `Result<T>`.
+
+```csharp title="MyApp.Application/Modules/Clients/Handlers/CreateClient.cs"
+using Elarion.Abstractions;
+using Elarion.Abstractions.Authorization;
+using Elarion.Sql;
+using MyApp.Application.Data;
+
+namespace MyApp.Application.Modules.Clients.Handlers;
+
+[Handler("clients.create")]
+[AllowAnonymous]   // the quickstart has no sign-in; a handler otherwise requires the permission "clients.create"
+public sealed class CreateClient(ISqlSession db)
+    : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
+    public sealed record Command(string Name) : ICommand;
+    public sealed record Response(Guid Id, string Name);
+
+    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
+        var client = await db.InsertAsync(new Client { Id = Guid.CreateVersion7(), Name = command.Name }, ct);
+        return new Response(client.Id, client.Name);
+    }
+}
+```
 
 ```csharp title="MyApp.Application/Modules/Clients/Handlers/GetClient.cs"
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
-using Microsoft.EntityFrameworkCore;
-using MyApp.Application;
+using Elarion.Sql;
+using MyApp.Application.Data;
 
 namespace MyApp.Application.Modules.Clients.Handlers;
 
 [Handler("clients.get")]
-[AllowAnonymous]   // the quickstart has no sign-in; a handler otherwise requires the permission "clients.get"
-public sealed class GetClient(AppDbContext db)
+[AllowAnonymous]
+public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
-    public sealed record Query(Guid Id);
+    public sealed record Query(Guid Id) : IQuery;
     public sealed record Response(Guid Id, string Name);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var client = await db.Clients
-            .Where(c => c.Id == query.Id)
-            .Select(c => new Response(c.Id, c.Name))
-            .FirstOrDefaultAsync(ct);
+        var client = await db.FindAsync(Client.ByKey(query.Id), ct);
 
         return client is null
             ? AppError.NotFound($"Client {query.Id} was not found.")
-            : client;
+            : new Response(client.Id, client.Name);
     }
 }
 ```
 
 The handler generator reads the request and response straight from the
-`IHandler<TRequest, Result<TResponse>>` interface — here the nested `Query` and `Response` types, though
-they could equally be top-level; nesting carries no semantic weight. The handler queries the generated
-`db.Clients` `DbSet` directly with EF Core async LINQ.
+`IHandler<TRequest, Result<TResponse>>` interface — here the nested types, though they could equally be top-level;
+nesting carries no semantic weight. `ICommand` and `IQuery` say which is which: a command runs in a transaction that
+commits when its `Result` succeeds and rolls back otherwise, so `CreateClient` writes no transaction code. A query
+gets none.
+
+A statement that is not by key is SQL with interpolated values, which become parameters, never SQL text:
+
+```csharp
+var clients = await db.QueryAsync<Client>($"{Client.Select} WHERE name ILIKE {pattern} ORDER BY name", ct);
+```
 
 </Step>
 
@@ -169,36 +194,25 @@ they could equally be top-level; nesting carries no semantic weight. The handler
 
 ### Wire the host
 
-The host composes modules, configures serialization, and serves the operations, with one call on the
-builder and two on the application. The host owns infrastructure (here, the choice of no database); modules own
-application logic. The concrete `AppDbContext` is registered once and injected into handlers directly. The generator
-emitted the bootstrapper into the host because it is an executable that references Elarion.
+The host names the database, registers the migration plan, and serves the operations, with one call on the builder
+and two on the application. The host owns infrastructure (here, which database); modules own application logic. The
+generator emitted the bootstrapper into the host because it is an executable that references Elarion.
 
 ```csharp title="MyApp.Api/Program.cs"
-using Microsoft.EntityFrameworkCore;
-using MyApp.Application;
-using MyApp.Application.Data;
+using MyApp.Application.Modules.Clients;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
-builder.Services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase("quickstart"));
+// The migration plan: the application project's embedded scripts, applied before the host reports ready.
+builder.Services.AddElarionMigrations(
+    migrations => migrations.AddScripts(typeof(ClientsModule).Assembly, "MyApp.Application.Migrations."));
 
-// Composes every module (gated by Modules:{Name}:Enabled), contributes every enabled module's source-generated
-// JSON metadata to the canonical serializer, and builds the one handler dispatcher the operations run on. UseInMemory()
-// names no database: the unit of work commits nothing, which is what a demo without one needs.
-builder.AddElarion(elarion => elarion.UseInMemory());
+// Composes every module (gated by Modules:{Name}:Enabled), contributes every enabled module's source-generated JSON
+// metadata to the canonical serializer, and builds the one handler dispatcher the operations run on. UsePostgreSql
+// names the database: the scoped ISqlSession the handlers inject is the unit of work of every request.
+builder.AddElarion(elarion => elarion.UsePostgreSql(builder.Configuration.GetConnectionString("Default")));
 
 var app = builder.Build();
-
-// Seed one client so the call below returns data.
-using (var scope = app.Services.CreateScope()) {
-    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    db.Clients.Add(new Client {
-        Id = Guid.Parse("00000000-0000-0000-0000-000000000001"),
-        Name = "Acme Inc.",
-    });
-    db.SaveChanges();
-}
 
 app.UseElarion();   // the current user, for every request
 app.MapElarion();   // POST /rpc/{operation}, GET /session and any [HttpEndpoint] routes
@@ -206,12 +220,18 @@ app.MapElarion();   // POST /rpc/{operation}, GET /session and any [HttpEndpoint
 app.Run();
 ```
 
-<Callout type="warn">
-  `UseInMemoryDatabase` is a **demo shortcut** so this quickstart runs without Docker — it is not a real
-  database, and its behavior diverges from one. A real application uses PostgreSQL (`UseNpgsql`). Do **not**
-  test database behavior on it either: a green InMemory test is false confidence (it skips constraints, real
-  transactions, and provider SQL). [Test against a real database](/docs/concepts/persistence-and-transactions#testing-persistence)
-  with Testcontainers instead.
+```json title="MyApp.Api/appsettings.json"
+{
+  "ConnectionStrings": {
+    "Default": "Host=localhost;Database=quickstart;Username=postgres;Password=postgres"
+  }
+}
+```
+
+<Callout type="info">
+  No server to run? `Elarion.Sql.Sqlite` and `UseSqlite("Data Source=app.db")` put the same application on a local
+  file, with the scripts written in SQLite's dialect. Elarion's default is PostgreSQL; SQLite fits single-node and
+  edge hosts. See [Migrations](/docs/capabilities/migrations).
 </Callout>
 
 </Step>
@@ -224,18 +244,27 @@ app.Run();
 dotnet run --project MyApp.Api
 ```
 
-Then call the operation at its own URL, with the request DTO as the JSON body:
+The host applies `V1__create_clients.sql` as it starts. Then call each operation at its own URL, with the request DTO
+as the JSON body:
+
+```bash
+curl -s http://localhost:5000/rpc/clients.create \
+  -H 'content-type: application/json' \
+  -d '{ "name": "Acme Inc." }'
+```
+
+It returns `200` with `{ "id": "…", "name": "Acme Inc." }`. Read the client back with the id it returned:
 
 ```bash
 curl -s http://localhost:5000/rpc/clients.get \
   -H 'content-type: application/json' \
-  -d '{ "id": "00000000-0000-0000-0000-000000000001" }'
+  -d '{ "id": "<the id>" }'
 ```
 
-A registered client returns `200` with `{ "id": "…", "name": "Acme Inc." }`; a missing one returns `404` with a
-problem details body whose `code` is `not_found`, mapped from `AppError.NotFound`. See
-[Operation wire](/docs/capabilities/transports/operations) for every answer, and for serving `https://localhost` with
-HTTP/2 in development.
+A registered client returns `200` with the same body; a missing one returns `404` with a problem details body whose
+`code` is `not_found`, mapped from `AppError.NotFound`. A create without a name returns `400` with the code
+`validation`, because `Name` is required. See [Operation wire](/docs/capabilities/transports/operations) for every
+answer, and for serving `https://localhost` with HTTP/2 in development.
 
 </Step>
 
@@ -244,9 +273,17 @@ HTTP/2 in development.
 ## What you just built
 
 - A **module** that publishes its own handlers and services with no host-side registration list.
-- A **handler** that is simultaneously a use case, a DI registration, and an operation at its own URL.
+- A **table** whose schema is a versioned SQL script, applied by the migration plan when the host starts.
+- A **SQL record** whose mapper and key statements are generated at build time, with no reflection.
+- **Handlers** that are each simultaneously a use case, a DI registration, and an operation at its own URL.
 - A host that **composes** modules and **maps** the transport — and owns nothing about `clients`
-  except the database provider.
+  except which database they live in.
+
+<Callout type="info">
+  **With EF Core instead.** An application that already has an EF Core model, or uses ASP.NET Core Identity, keeps its
+  `DbContext`: the host adds `UseDbContext<TContext>(…)` after `UsePostgreSql`, handlers inject the context, and it
+  joins the same unit of work. See [Entity Framework Core](/docs/capabilities/entity-framework).
+</Callout>
 
 ## Where to go next
 
@@ -254,13 +291,13 @@ HTTP/2 in development.
   <Card title="Project structure" href="/docs/getting-started/project-structure">
     The conventions generators rely on, and how to lay out a real application.
   </Card>
-  <Card title="Core concepts" href="/docs/concepts">
-    Handlers, results, modules, services, validation, and pipelines in depth.
+  <Card title="Tutorial" href="/docs/tutorial">
+    Build a complete application: validation, caching, background jobs, events and a typed frontend.
+  </Card>
+  <Card title="SQL mapping" href="/docs/capabilities/sql-mapping">
+    SQL records, key statements, pages, related rows and the schema snapshot the build checks against.
   </Card>
   <Card title="TypeScript client" href="/docs/capabilities/transports/typescript-client">
     Export a schema and generate a typed frontend client for `clients.get`.
-  </Card>
-  <Card title="Scheduled jobs" href="/docs/capabilities/scheduling">
-    Add recurring and one-off background work to your module.
   </Card>
 </Cards>

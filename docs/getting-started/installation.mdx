@@ -12,10 +12,10 @@ client generation and frontend contributions. You only install the pieces you us
   as well; .NET 10 and .NET 11 end support on the same day. The packages are built against .NET 11 (in-box
   `Microsoft.Extensions` abstractions, .NET 11 package majors, and runtime async instead of compiler-generated state
   machines, so live stack traces show the real handler and decorator chain). The source generators target
-  `netstandard2.0`, which the compiler requires. The Entity Framework Core packages depend on EF Core 10 until the
-  Npgsql EF Core 11 provider is released.
+  `netstandard2.0`, which the compiler requires. The optional Entity Framework Core packages depend on EF Core 10 until
+  the Npgsql EF Core 11 provider is released.
 - An **ASP.NET Core** host project if you want the operation wire or another HTTP transport (`Elarion.AspNetCore`).
-- **PostgreSQL 16** or later, if the application runs on PostgreSQL. `db migrate`, `db snapshot` and the other
+- **PostgreSQL 16** or later, the database Elarion is built for (SQLite serves single-node and edge hosts). `db migrate`, `db snapshot` and the other
   database commands refuse an older server and name the version they found: the schema snapshot describes the
   application's statements with `EXPLAIN (GENERIC_PLAN)`, which PostgreSQL 16 introduced.
 - **Node.js 20.11+** only if you use the npm packages (the TypeScript client generator or
@@ -32,6 +32,10 @@ client generation and frontend contributions. You only install the pieces you us
 | `Elarion.Validation` | Application | `Microsoft.Extensions.Validation`-backed default `IRequestValidator`, registered by `builder.AddElarion(…)` — **required to enforce the DataAnnotations validation attributes on request DTOs** (without it an annotated request is the build error `ELVAL002`). See [Validation](/docs/concepts/validation). |
 | `Elarion.FeatureFlags.OpenFeature` | Application / host | The `IBackendFeatureFlagEvaluator` over OpenFeature for `[BackendFeatureFlag]`s — `services.AddElarionOpenFeature()`. Bring your own OpenFeature provider. |
 | `Elarion.FeatureFlags.FeatureManagement` | Application / host | Batteries-included config-driven flags via the Microsoft.FeatureManagement OpenFeature provider — `services.AddElarionFeatureManagement(configuration)`. |
+| `Elarion.Sql` | Application | The SQL tier: `[SqlRecord]` SQL records, the scoped `ISqlSession` handlers inject, and injection-safe SQL interpolation. **Bundles the SQL source generator** (row mappers, key statements, the checks against the schema snapshot). See [SQL mapping](/docs/capabilities/sql-mapping). |
+| `Elarion.Sql.PostgreSql` | Host | Names the database: `UsePostgreSql(connectionString)` in `builder.AddElarion(…)` registers one `NpgsqlDataSource` for every subsystem, the SQL session that is the unit of work, and the PostgreSQL engine of the migration plan. |
+| `Elarion.Sql.Sqlite` | Host | The same for a single-node or edge host on a local file: `UseSqlite(connectionString)`. |
+| `Elarion.Migrations` | Host (comes with either provider) | The migration plan: embedded `V{version}__{description}.sql` scripts and C# code steps, applied before the host reports ready (`AddElarionMigrations`), and the database commands (`db status`, `db snapshot`, `migration add`). See [Migrations](/docs/capabilities/migrations). |
 | `Elarion.Blobs` | Application | Provider-neutral blob storage contracts and DTOs. |
 | `Elarion.Blobs.PostgreSql` | Infrastructure / host | PostgreSQL-backed blob storage and upload staging on the SQL session, with Npgsql content I/O and migration streams of their own. |
 | `Elarion.Typst` | Infrastructure / host | PDF rendering with Typst — `services.AddElarionTypst()`. Its build targets bundle the pinned, checksum-verified Typst binary into every executable that references it. See [PDF documents](/docs/capabilities/pdf-documents). |
@@ -41,18 +45,17 @@ client generation and frontend contributions. You only install the pieces you us
 | `Elarion.Grpc.AspNetCore` | ASP.NET Core gRPC host | Recommended grpc-dotnet conventions: `AddGrpc().AddElarion()`, automatic `HttpContext.User`/`RequestServices` adoption, and delegate-free `ServerCallContext.InvokeElarionAsync<TRequest,TResponse>(request)`/`InvokeElarionStreamAsync<TRequest,TItem>(request)` dispatch. |
 | `Elarion.AspNetCore` | Host | `app.UseElarion()` and `app.MapElarion()`: the current-user middleware and every Elarion route, the [operation wire](/docs/capabilities/transports/operations) among them. |
 | `Elarion.AspNetCore.SchemaGeneration` | Host (build tooling) | MSBuild target that exports `rpc-schema.json` during `dotnet build`. |
-| `Elarion.EntityFrameworkCore` | Application | Marker attributes for generated `DbSet`s and entity inclusion. **Bundles the EF Core source generator** (`DbSet` properties, entity configuration, keyset pagination). |
+| `Elarion.EntityFrameworkCore` | Application (only with EF Core) | For an application that keeps an EF Core model: marker attributes for generated `DbSet`s and entity inclusion. **Bundles the EF Core source generator** (`DbSet` properties, entity configuration, keyset pagination). The context joins the SQL session's unit of work through `Elarion.EntityFrameworkCore.UnitOfWork`. See [Entity Framework Core](/docs/capabilities/entity-framework). |
 | `@swimmesberger/elarion-client-generator` | Frontend (npm) | Generates TypeScript method contracts, constraint-aware Zod params/result schemas, and a params-pre-validating fetch client from a schema export. |
 | `@swimmesberger/elarion-contributions` | Frontend (npm) | The frontend contribution model: typed extension points, declarative module manifests, and capability-gated resolution; optional bindings under `/react`, `/angular`, and `/tanstack-router`. See [Frontend modules](/docs/concepts/frontend-modules). |
 
 <Callout type="info">
-  The source generators ship **inside** their runtime packages — the Elarion generator in `Elarion`
-  and the EF Core generator in `Elarion.EntityFrameworkCore`. There are no separate analyzer packages
-  to install. Because NuGet analyzer assets are not transitive, every assembly that needs a generator
-  must reference its package **directly**: `Elarion` for handlers/modules/transports, and
-  `Elarion.EntityFrameworkCore` for any assembly that declares `[EntityConfiguration]`/`[GenerateDbSets]`
-  types or holds the concrete `DbContext` (a pure domain/entity project declares neither — entities are
-  plain classes — so it needs no reference).
+  The source generators ship **inside** their runtime packages — the Elarion generator in `Elarion`,
+  the SQL generator in `Elarion.Sql` and the EF Core generator in `Elarion.EntityFrameworkCore`. There are no
+  separate analyzer packages to install. Because NuGet analyzer assets are not transitive, every assembly that needs a
+  generator must reference its package **directly**: `Elarion` for handlers/modules/transports, `Elarion.Sql` for any
+  assembly that declares a `[SqlRecord]`, and, with EF Core, `Elarion.EntityFrameworkCore` for any assembly that
+  declares `[EntityConfiguration]`/`[GenerateDbSets]` types or holds the concrete `DbContext`.
 </Callout>
 
 <Callout type="warn">
@@ -65,12 +68,17 @@ client generation and frontend contributions. You only install the pieces you us
 
 ## Application project
 
-An application (class library) holds your modules, handlers, and services. Add the
-runtime package — the source generator ships inside it:
+An application (class library) holds your modules, handlers, services, SQL records and migration scripts. Add the
+runtime package and the SQL tier — each source generator ships inside its package — and embed the scripts:
 
 ```xml
 <ItemGroup>
   <PackageReference Include="Elarion" Version="0.5.2" />
+  <PackageReference Include="Elarion.Sql" Version="0.5.2" />
+</ItemGroup>
+
+<ItemGroup>
+  <EmbeddedResource Include="Migrations/**/*.sql" />
 </ItemGroup>
 ```
 
@@ -81,7 +89,8 @@ that references Elarion for its types only sets `<ElarionGeneration>false</Elari
 
 ## Host project
 
-The ASP.NET Core host references your application, the ASP.NET Core integration and the provider of its database. It also
+The ASP.NET Core host references your application, the ASP.NET Core integration and the provider of its database,
+which brings the migration plan. It also
 needs the Elarion generator (for the module bootstrapper and the `builder.AddElarion(…)` entry it emits in the host
 assembly, because the host is an executable), which lives in the `Elarion` package — and since analyzer assets are
 not transitive, the host references `Elarion` **directly** (it already depends on it transitively via

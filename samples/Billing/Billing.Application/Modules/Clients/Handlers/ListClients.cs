@@ -1,10 +1,8 @@
-using System.Collections.Generic;
 using Billing.Application.Domain;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
@@ -13,7 +11,7 @@ namespace Billing.Application.Modules.Clients.Handlers;
 /// refreshes the moment a client is added (ADR-0141).</summary>
 [Handler("clients.list")]
 [Cacheable(DurationSeconds = 60)]
-public sealed class ListClients(BillingDbContext db, ICurrentUser user)
+public sealed class ListClients(ISqlSession db, ICurrentUser user)
     : IHandler<ListClients.Query, Result<ListClients.Response>> {
     public sealed record Query : IQuery;
 
@@ -22,12 +20,9 @@ public sealed class ListClients(BillingDbContext db, ICurrentUser user)
     public sealed record Response(IReadOnlyList<Item> Clients);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var items = await db.Clients
-            .Where(c => c.OwnerId == user.UserId)
-            .OrderBy(c => c.Number)
-            .Select(c => new Item(c.Id, c.Number, c.Name, c.Email))
-            .ToListAsync(ct);
+        var clients = await db.QueryAsync<Client>(
+            $"{Client.Select} WHERE owner_id = {user.UserId} ORDER BY number", ct);
 
-        return new Response(items);
+        return new Response(clients.ConvertAll(c => new Item(c.Id, c.Number, c.Name, c.Email)));
     }
 }

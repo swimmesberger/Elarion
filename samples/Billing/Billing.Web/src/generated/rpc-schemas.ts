@@ -25,7 +25,7 @@ export const rpcParamsSchemas = {
   }),
   "invoices.list": z.unknown(),
   "invoices.sendStatus": z.object({
-    jobId: z.string().uuid(),
+    invoiceId: z.string().uuid(),
   }),
 } as const
 
@@ -71,7 +71,6 @@ export const rpcResultSchemas = {
   "invoices.create": z.object({
     invoiceId: z.string().uuid(),
     number: z.string(),
-    sendJobId: z.string().uuid(),
   }),
   "invoices.list": z.object({
     invoices: z.array(z.object({
@@ -85,10 +84,7 @@ export const rpcResultSchemas = {
   }),
   "invoices.sendStatus": z.object({
     status: z.string(),
-    attempt: z.number().int(),
-    maxAttempts: z.number().int(),
-    nextAttemptAt: z.string().nullish().optional(),
-    lastError: z.string().nullish().optional(),
+    sentAt: z.string().nullish().optional(),
   }),
 } as const
 
@@ -124,8 +120,8 @@ export const rpcErrorDataSchemas = {
     }),
   },
   "invoices.sendStatus": {
-    "invoices.send_job_not_tracked": z.object({
-      jobId: z.string().uuid(),
+    "invoices.not_found": z.object({
+      invoiceId: z.string().uuid(),
     }),
   },
 } as const

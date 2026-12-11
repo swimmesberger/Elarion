@@ -492,6 +492,12 @@ tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the datab
 join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
 
+**SQL record**:
+A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,
+when a property is marked `[SqlKey]`, its key statements, at build time and without reflection (ADR-0058, ADR-0137).
+The SQL tier's counterpart of an EF Core entity.
+_Avoid_: row record, entity (the EF tier's term), row DTO, model
+
 **Store per tenant**:
 The level of tenancy the SQL tier makes easy: each tenant's data in a store of its own, a database on PostgreSQL or a
 file on SQLite, inside one instance, with one schema and no tenant column (ADR-0160). The same application runs as an

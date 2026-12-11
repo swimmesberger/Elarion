@@ -85,20 +85,21 @@ public interface IAccountStanding {
 ```csharp title="src/Billing.Application/Modules/Core/Services/AccountStanding.cs"
 using Billing.Application.Domain;
 using Billing.Application.Modules.Core.Contracts;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Core.Services;
 
 [Service(typeof(IAccountStanding))]
-internal sealed class AccountStanding(BillingDbContext db) : IAccountStanding {
+internal sealed class AccountStanding(ISqlSession db) : IAccountStanding {
     private const long CreditLimitCents = 1_000_000;   // €10,000 per customer, for the sample
 
     public async ValueTask<Result> EnsureCanInvoiceAsync(Guid clientId, long amountCents, CancellationToken ct = default) {
-        var outstanding = await db.Invoices
-            .Where(i => i.ClientId == clientId && (i.Status == InvoiceStatus.Sent || i.Status == InvoiceStatus.Overdue))
-            .SumAsync(i => i.AmountCents, ct);
+        var outstanding = await db.ExecuteScalarAsync<long>(
+            $"""
+             SELECT coalesce(sum(amount_cents), 0)::bigint FROM {Invoice.Table}
+             WHERE client_id = {clientId} AND status IN ({InvoiceStatus.Sent}, {InvoiceStatus.Overdue})
+             """, ct);
 
         return outstanding + amountCents > CreditLimitCents
             ? AppError.BusinessRule("Credit limit exceeded.")
@@ -132,29 +133,15 @@ it — tag a handler `[Auditable]` and the framework [audit trail](/docs/concept
 structured record per invocation, committed **atomically** with the handler's transaction (a rolled-back
 command leaves no misleading "success" row) and capturing denied and failed attempts too.
 
-The durable trail comes with the `Elarion.Auditing.PostgreSql` package: because a handler is `[Auditable]` and the
-host names PostgreSQL, `builder.AddElarion(…)` registers it, writing on the SQL session the billing context is
-enlisted in. A host without it refuses to start rather than run the handler unaudited. Change capture over
-`BillingDbContext` is one host line. The `elarion_audit_log` table is not in the billing model: the migration plan
-creates it, as it does the outbox's table.
+The durable trail comes with the `Elarion.Auditing.PostgreSql` package you added to the host: because a handler is
+`[Auditable]` and the host names PostgreSQL, `builder.AddElarion(…)` registers it, writing on the same SQL session as
+the handler. A host without it refuses to start rather than run the handler unaudited. The `elarion_audit_log` table
+is not in your script: the migration plan creates it from the package's own migration stream, as it does the outbox's
+table.
 
-```csharp title="src/Billing.Api/Program.cs (excerpt)"
-builder.Services.AddElarionAuditChangeCapture<BillingDbContext>();
-```
-
-A handler opts in with `[Auditable]` (you'll see it on `CreateClient` next). An entity opts into automatic
-field-level change capture with `[Audited]`, excluding sensitive columns with `[AuditIgnore]` — nothing on
-your entities is needed for the record *itself*; `[Audited]` only adds the `old → new` diffs:
-
-```csharp title="src/Billing.Application/Domain/Client.cs (excerpt)"
-[Audited]
-public sealed class Client {
-    public Guid Id { get; set; }
-    // …
-    [AuditIgnore]   // PII kept out of the audit trail's change capture
-    public required string Email { get; set; }
-}
-```
+A handler opts in with `[Auditable]` (you'll see it on `CreateClient` next). Nothing on the SQL records is needed for
+the record *itself*. When a record should also say which fields changed, `old → new`, the handler adds them with
+`IAuditScope.AddChange(…)`; the automatic change capture of `[Audited]` entities belongs to EF Core's change tracker.
 
 See [Audit trail](/docs/concepts/auditing) for the full model — including the distinction from an
 app-owned *activity log*, when history is a queryable feature rather than a compliance record.
@@ -165,12 +152,14 @@ app-owned *activity log*, when history is a queryable feature rather than a comp
 
 ### Add a module-owned service
 
-Clients get a human-friendly number like `C-000123`. A `[Service]` keeps that policy in one place.
+Clients get a human-friendly number like `C-000123`. A `[Service]` keeps that policy in one place. Its query is SQL
+with `Client.Table` spliced in and the owner as a parameter; `ExecuteScalarAsync` answers the first column of the
+first row.
 
 ```csharp title="src/Billing.Application/Modules/Clients/Services/ClientNumberGenerator.cs"
-using Billing.Application.Persistence;
+using Billing.Application.Domain;
 using Elarion.Abstractions;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Clients.Services;
 
@@ -179,9 +168,10 @@ public interface IClientNumberGenerator {
 }
 
 [Service(typeof(IClientNumberGenerator))]
-public sealed class ClientNumberGenerator(BillingDbContext db) : IClientNumberGenerator {
+public sealed class ClientNumberGenerator(ISqlSession db) : IClientNumberGenerator {
     public async ValueTask<string> NextAsync(string ownerId, CancellationToken ct) {
-        var count = await db.Clients.CountAsync(c => c.OwnerId == ownerId, ct);
+        var count = await db.ExecuteScalarAsync<long>(
+            $"SELECT count(*) FROM {Client.Table} WHERE owner_id = {ownerId}", ct);
         return $"C-{count + 1:D6}";
     }
 }
@@ -195,7 +185,9 @@ public sealed class ClientNumberGenerator(BillingDbContext db) : IClientNumberGe
 
 `CreateClient` is a state change, so its request is a nested `Command`. It runs through the pipeline
 (the framework's validation gate, then authorization, then logging → transaction), scopes the row to the current
-user, invalidates the clients cache on success, and is served as an operation at `/rpc/clients.create`.
+user, invalidates the clients cache on success, and is served as an operation at `/rpc/clients.create`. Its result
+names the declared error `ClientEmailTaken` as a case, `Result<Response, ClientEmailTaken>`, so the operation's
+contract says that this call can answer it.
 None of that needs an attribute: the operation is `clients.create`, so its **resource** is `clients`, the prefix
 of its name. A caller needs the `clients.create` permission, enforced in the handler pipeline — transport-neutral,
 so the same gate protects the operation wire and MCP alike ([Authorization](/docs/concepts/authorization)) —
@@ -212,11 +204,10 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Billing.Application.Domain;
 using Billing.Application.Modules.Clients.Services;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
@@ -224,12 +215,12 @@ namespace Billing.Application.Modules.Clients.Handlers;
 [Auditable]   // framework audit trail: one compliance record per invocation (SetResourceId pins which client)
 [Description("Creates a new client for the current account.")]
 public sealed class CreateClient(
-    BillingDbContext db,
+    ISqlSession db,
     ICurrentUser user,
     IClientNumberGenerator numbers,
     IAuditScope audit,
     TimeProvider clock
-) : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
+) : IHandler<CreateClient.Command, Result<CreateClient.Response, ClientEmailTaken>> {
     public sealed record Command : ICommand {
         [Description("The client's display name.")]
         [StringLength(200, MinimumLength = 1)]
@@ -242,35 +233,38 @@ public sealed class CreateClient(
 
     public sealed record Response(Guid Id, string Number);
 
-    public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
-        var exists = await db.Clients
-            .AnyAsync(c => c.OwnerId == user.UserId && c.Email == command.Email, ct);
-        if (exists) {
-            return AppError.Conflict($"A client with email {command.Email} already exists.");
-        }
-
-        var client = new Client {
+    public async ValueTask<Result<Response, ClientEmailTaken>> HandleAsync(Command command, CancellationToken ct) {
+        var inserted = await db.InsertAsync(new Client {
             Id = Guid.CreateVersion7(),
             OwnerId = user.UserId,
             Number = await numbers.NextAsync(user.UserId, ct),
             Name = command.Name,
             Email = command.Email,
             CreatedAt = clock.GetUtcNow(),
+        }, ct);
+
+        return inserted switch {
+            Client client => Created(client),
+            ClientEmailTaken taken => taken,   // the unique constraint ux_clients_owner_email, as the declared error
+            AppError error => error,
         };
 
-        db.Clients.Add(client);
-        await db.SaveChangesAsync(ct);
-
-        audit.SetResourceId(client.Id.ToString());   // the resource type is the operation's: "clients"
-
-        return new Response(client.Id, client.Number);
+        Response Created(Client client) {
+            audit.SetResourceId(client.Id.ToString());   // the resource type is the operation's: "clients"
+            return new Response(client.Id, client.Number);
+        }
     }
 }
 ```
 
-The handler returns a value, never throws for expected failures: a duplicate email becomes
-`AppError.Conflict`, which the operation wire answers with `409` and a problem details body. Only a **successful** result
-triggers the `clients` cache invalidation.
+The handler returns a value, never throws for expected failures. `InsertAsync` of a record with `[SqlUnique]`
+answers a result with the record's errors as cases: the row as stored, `ClientEmailTaken` when the insert violated
+`ux_clients_owner_email`, or an `AppError`. The handler switches over the cases, and the compiler checks the switch
+covers each. A duplicate email is decided by the constraint, so two concurrent creates cannot both pass a check that
+ran before either inserted; the operation wire answers it with `409` and a problem details body whose `code` is
+`clients.email_taken` and whose `data` carries the email. The violation rolls back only the insert, behind a
+savepoint, and the error result rolls back the rest. Only a **successful** result triggers the `clients` cache
+invalidation.
 
 Runtime feature gating uses the same declarative shape: `[FeatureGate("client-portal")]` on a handler
 makes it return the generic not-found outcome while the flag is off — the feature's existence is never
@@ -299,8 +293,8 @@ Enforcement comes from the `Elarion.Validation` package added during
 [Host the API](/docs/tutorial/hosting), because the package is referenced. Without it, an annotated request is a
 build error (`ELVAL002`), not a silently unchecked one.
 
-Business rules stay in the handler: the duplicate-email check above is a database question, so it runs
-**inside the transaction** and returns `AppError.Conflict` — see
+Business rules stay out of the validator: the duplicate email above is a database question, answered **inside the
+transaction** by the unique constraint as `ClientEmailTaken` — see
 [Validation](/docs/concepts/validation) for where that dividing line sits.
 
 </Step>
@@ -313,66 +307,61 @@ Reads are `IQuery` types, so the pipeline has no transaction stage for them — 
 around a read. `GetClient` is marked `[Cacheable]`: the generator
 inserts a cache decorator that keys off the request and only runs the handler on a miss, tagged with the
 operation's resource, `clients`. The default `CurrentUser` scope isolates entries per account, so one user's cached
-client is never served to another.
+client is never served to another. It loads the row by key, with no SQL, and treats a row of another account as
+missing, so it never tells a caller that someone else's client exists.
 
 ```csharp title="src/Billing.Application/Modules/Clients/Handlers/GetClient.cs"
-using Billing.Application.Persistence;
+using Billing.Application.Domain;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
 [Cacheable(DurationSeconds = 120)]   // tagged "clients", the operation's resource
 [Handler("clients.get")]
-public sealed class GetClient(BillingDbContext db, ICurrentUser user)
+public sealed class GetClient(ISqlSession db, ICurrentUser user)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id) : IQuery;
     public sealed record Response(Guid Id, string Number, string Name, string Email);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var client = await db.Clients
-            .Where(c => c.OwnerId == user.UserId && c.Id == query.Id)
-            .Select(c => new Response(c.Id, c.Number, c.Name, c.Email))
-            .FirstOrDefaultAsync(ct);
+        var client = await db.FindAsync(Client.ByKey(query.Id), ct);
 
-        return client is null
+        return client is null || client.OwnerId != user.UserId
             ? AppError.NotFound($"Client {query.Id} was not found.")
-            : client;
+            : new Response(client.Id, client.Number, client.Name, client.Email);
     }
 }
 ```
 
-`ListClients` is the read the frontend's table calls. It is cached under the same `clients` resource, so
-`CreateClient`, a command on `clients`, clears it the moment a client is added.
+`ListClients` is the read the frontend's table calls: SQL you write, with the generated `Client.Select` list spliced
+in and the owner as a parameter. It is cached under the same `clients` resource, so `CreateClient`, a command on
+`clients`, clears it the moment a client is added.
 
 ```csharp title="src/Billing.Application/Modules/Clients/Handlers/ListClients.cs"
-using System.Collections.Generic;
-using Billing.Application.Persistence;
+using Billing.Application.Domain;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
 [Cacheable(DurationSeconds = 60)]
 [Handler("clients.list")]
-public sealed class ListClients(BillingDbContext db, ICurrentUser user)
+public sealed class ListClients(ISqlSession db, ICurrentUser user)
     : IHandler<ListClients.Query, Result<ListClients.Response>> {
     public sealed record Query : IQuery;
     public sealed record Item(Guid Id, string Number, string Name, string Email);
     public sealed record Response(IReadOnlyList<Item> Clients);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var items = await db.Clients
-            .Where(c => c.OwnerId == user.UserId)
-            .OrderBy(c => c.Number)
-            .Select(c => new Item(c.Id, c.Number, c.Name, c.Email))
-            .ToListAsync(ct);
+        var clients = await db.QueryAsync<Client>(
+            $"{Client.Select} WHERE owner_id = {user.UserId} ORDER BY number", ct);
 
-        return new Response(items);
+        return new Response(clients.ConvertAll(c => new Item(c.Id, c.Number, c.Name, c.Email)));
     }
 }
 ```

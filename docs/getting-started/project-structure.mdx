@@ -11,10 +11,9 @@ layout right is what lets the generators emit registration code without a centra
 ```text
 MyApp.sln
 ├─ src/
-│  ├─ MyApp.Domain/            # entities (plain classes) + value objects + enums — no marker, no Elarion ref
-│  ├─ MyApp.Application/       # modules (behavior); Persistence (config + DbContext + migrations); [GenerateDbSets]  ← Elarion, Elarion.EntityFrameworkCore
+│  ├─ MyApp.Application/       # modules (behavior); Domain ([SqlRecord] rows, enums); Migrations (V…__*.sql)  ← Elarion, Elarion.Sql
 │  ├─ MyApp.Infrastructure/    # intent-only mechanism adapters: mail, blob storage, external services
-│  └─ MyApp.Api/               # ASP.NET Core host (UseNpgsql + connection)  ← Elarion, Elarion.AspNetCore
+│  └─ MyApp.Api/               # ASP.NET Core host (UsePostgreSql + connection string)  ← Elarion, Elarion.AspNetCore, Elarion.Sql.PostgreSql
 └─ tests/
 ```
 
@@ -25,25 +24,28 @@ the host compilation too, so `Program`, the modules, and the trigger can share o
 (`samples/LiveQuotes` is that shape); the split above is simply the layout that grows well.
 
 <Callout type="info">
-  `MyApp.Domain` above is shown as a separate project, but for a **single bounded context** a
-  shared-kernel *namespace* inside `MyApp.Application` (e.g. `MyApp.Application.Domain`) is usually
-  enough — a separate assembly only earns its keep when multiple host projects share the code. Either
-  way, entities belong to the **shared kernel, not inside a module**. [Solution
-  structure](/docs/concepts/solution-structure) explains why and when to graduate to a separate
-  assembly.
+  The SQL records several modules share live in a shared-kernel *namespace* inside `MyApp.Application` (e.g.
+  `MyApp.Application.Domain`), **not inside a module**; a separate assembly only earns its keep when several host
+  projects share the code. A table only one module touches can keep its record in that module, and a module that
+  owns a schema of its own (`[AppModule("Payroll", Schema = "payroll")]`) brings its own migration scripts.
+  [Solution structure](/docs/concepts/solution-structure) explains why and when to graduate to a separate assembly.
 </Callout>
 
 <Callout type="warn">
   The source generators ship **inside** their runtime packages, and NuGet analyzer assets are not
   transitive — so every assembly that declares generator-driven types must reference the package
-  directly. For EF Core that is the **application** project: it holds the persistence layer (the
-  `[EntityConfiguration]` configurations, the `[GenerateDbSets]` concrete `DbContext`, and
-  migrations — the database is application logic, not an infrastructure detail), so its generator emits the
-  `DbSet`s and `ConfigureElarion` in place. Reference **`Elarion.EntityFrameworkCore`** there. Entities
-  themselves stay plain classes with no marker, so a pure domain/entity project needs no reference. (If you
-  split the entities/configurations into a *separate* assembly from the `DbContext`, each needs the
-  reference, and the context reads the configurations from the other assembly's emitted manifest.) Without
-  the reference, the context resolves zero configurations and generates no `DbSet`s.
+  directly. For the SQL tier that is the assembly that declares the `[SqlRecord]` types, usually the
+  **application** project: reference **`Elarion.Sql`** there, and its generator writes each record's mapper and
+  statements in place. The migration scripts are embedded resources of the same project
+  (`<EmbeddedResource Include="Migrations/**/*.sql" />`): the database is application logic, not an infrastructure
+  detail. Only the provider and the connection string are the host's.
+</Callout>
+
+<Callout type="info">
+  **With EF Core instead.** An application that keeps an EF Core model holds its `[EntityConfiguration]`
+  configurations and the `[GenerateDbSets]` concrete `DbContext` in the application project, which references
+  `Elarion.EntityFrameworkCore`; the host registers the context with `UseDbContext<TContext>(…)`. See
+  [Entity Framework Core](/docs/capabilities/entity-framework).
 </Callout>
 
 ## Module layout
@@ -77,6 +79,8 @@ load-bearing:
 | Types live **under a module namespace** | Namespace containment decides which module owns a type and whose generated `ConfigureDefaultServices` registers it. |
 | Handlers implement `IHandler<TRequest, TResponse>` | The handler generator matches on this interface, and reads the request/response shape from it — the types may be nested in the handler or top-level. |
 | Services are annotated with `[Service]` | Marks the type for registration and contract resolution. |
+| SQL records are `partial` and marked `[SqlRecord]` | The SQL generator writes their mapper and statements; a property it cannot map, or with a [schema snapshot](/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build) a column the table does not have, is a build error. |
+| Migration scripts are named `V{version}__{description}.sql` and embedded | The migration plan orders them by version and applies each once. |
 | Request DTOs carry `DataAnnotations` attributes | The generators attach the validation decorator and emit the module's validation metadata from them — see [Validation](/docs/concepts/validation). |
 | Hosted services use singleton scope | The generator rejects scoped/transient `IHostedService` with a diagnostic. |
 
