@@ -1,35 +1,29 @@
+using Billing.Application.Domain;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Scheduling;
+using Elarion.Abstractions.Identity;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
-/// <summary>Exposes the scheduler's in-memory state for a send job. Takes the stable <c>JobId</c> the
-/// create handler returned (not a per-attempt <c>RunId</c>), so it reports the aggregate state —
-/// <c>WaitingRetry</c> between attempts, <c>Succeeded</c> once delivered, <c>Failed</c> once retries
-/// are exhausted. Requires the <c>invoices.sendStatus</c> permission (ADR-0141).</summary>
+/// <summary>Reports whether an invoice's email went out, from the invoice itself: <c>Draft</c> while the send job
+/// is still queued or retrying, <c>Sent</c> (with the time) once it delivered. The invoice row is durable, so the answer
+/// survives a restart, which the scheduler's in-memory job state would not. Requires the <c>invoices.sendStatus</c>
+/// permission (ADR-0141).</summary>
 [Handler("invoices.sendStatus")]
-public sealed class GetSendStatus(IJobSchedulerInspector scheduler)
-    : IHandler<GetSendStatus.Query, Result<GetSendStatus.Response, SendJobNotTracked>> {
-    public sealed record Query(Guid JobId) : IQuery;
+public sealed class GetSendStatus(ISqlSession db, ICurrentUser user)
+    : IHandler<GetSendStatus.Query, Result<GetSendStatus.Response, InvoiceNotFound>> {
+    public sealed record Query(Guid InvoiceId) : IQuery;
 
-    public sealed record Response(
-        string Status,
-        int Attempt,
-        int MaxAttempts,
-        DateTimeOffset? NextAttemptAt,
-        string? LastError);
+    public sealed record Response(string Status, DateTimeOffset? SentAt);
 
-    public ValueTask<Result<Response, SendJobNotTracked>> HandleAsync(Query query, CancellationToken ct) {
-        var state = scheduler.GetJob(query.JobId);
-        Result<Response, SendJobNotTracked> result = state is null
-            ? new SendJobNotTracked(query.JobId)
-            : new Response(
-                state.Status.ToString(), state.Attempt, state.MaxAttempts,
-                state.NextAttemptDueTimeUtc, state.LastError);
-        return ValueTask.FromResult(result);
+    public async ValueTask<Result<Response, InvoiceNotFound>> HandleAsync(Query query, CancellationToken ct) {
+        var invoice = await db.FindAsync(Invoice.ByKey(query.InvoiceId), ct);
+        if (invoice is null || invoice.OwnerId != user.UserId) return new InvoiceNotFound(query.InvoiceId);
+
+        return new Response(invoice.Status.ToString(), invoice.SentAt);
     }
 }
 
-/// <summary>The scheduler tracks no send job with the id, in this process.</summary>
-[DeclaredError("invoices.send_job_not_tracked", ErrorKind.NotFound, Message = "No such send job is currently tracked.")]
-public sealed record SendJobNotTracked(Guid JobId);
+/// <summary>The current account has no invoice with the id.</summary>
+[DeclaredError("invoices.not_found", ErrorKind.NotFound, Message = "The invoice does not exist.")]
+public sealed record InvoiceNotFound(Guid InvoiceId);

@@ -1,10 +1,8 @@
-using System.Collections.Generic;
 using Billing.Application.Domain;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
@@ -13,7 +11,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// permission (ADR-0141).</summary>
 [Handler("invoices.list")]
 [Cacheable(DurationSeconds = 30)]
-public sealed class ListInvoices(BillingDbContext db, ICurrentUser user)
+public sealed class ListInvoices(ISqlSession db, ICurrentUser user)
     : IHandler<ListInvoices.Query, Result<ListInvoices.Response>> {
     public sealed record Query : IQuery;
 
@@ -28,13 +26,10 @@ public sealed class ListInvoices(BillingDbContext db, ICurrentUser user)
     public sealed record Response(IReadOnlyList<Item> Invoices);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var items = await db.Invoices
-            .Where(i => i.OwnerId == user.UserId)
-            .OrderByDescending(i => i.CreatedAt)
-            .Select(i => new Item(
-                i.Id, i.Number, i.AmountCents, i.Currency, i.Status.ToString(), i.DueDate))
-            .ToListAsync(ct);
+        var invoices = await db.QueryAsync<Invoice>(
+            $"{Invoice.Select} WHERE owner_id = {user.UserId} ORDER BY created_at DESC", ct);
 
-        return new Response(items);
+        return new Response(invoices.ConvertAll(i => new Item(
+            i.Id, i.Number, i.AmountCents, i.Currency, i.Status.ToString(), i.DueDate)));
     }
 }
