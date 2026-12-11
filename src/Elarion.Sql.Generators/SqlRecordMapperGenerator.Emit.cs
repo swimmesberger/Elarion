@@ -146,12 +146,24 @@ public sealed partial class SqlRecordMapperGenerator {
                 $"            {column.Name} = reader.GetOrdinal({(column.SqlName == column.ColumnName ? "Columns." + column.Name : SourceLiterals.String(column.ColumnName))});");
 
         builder.AppendLine("        }");
+        builder.AppendLine();
+        builder.AppendLine("        private Ordinals(int first) {");
+        for (var i = 0; i < columns.Count; i++)
+            builder.AppendLine($"            {columns[i].Name} = first + {i};");
+
+        builder.AppendLine("        }");
+        builder.AppendLine();
+        builder.AppendLine("        /// <summary>The ordinals of a result whose columns are the record's columns in declaration order.</summary>");
+        builder.AppendLine("        public static readonly Ordinals InColumnOrder = new(0);");
         builder.AppendLine("    }");
 
         builder.AppendLine($$"""
 
                                  /// <inheritdoc />
                                  public {{type}} Read(global::System.Data.Common.DbDataReader reader) => Read(reader, new Ordinals(reader));
+
+                                 /// <inheritdoc />
+                                 public {{type}} ReadInColumnOrder(global::System.Data.Common.DbDataReader reader) => Read(reader, in Ordinals.InColumnOrder);
 
                                  /// <summary>Reads the current row with pre-resolved ordinals — the hot-loop overload.</summary>
                                  public {{type}} Read(global::System.Data.Common.DbDataReader reader, in Ordinals ordinals) {
@@ -498,20 +510,60 @@ public sealed partial class SqlRecordMapperGenerator {
         if (columns.Count == 0) return;
 
         builder.AppendLine("        global::System.Data.Common.DbParameter parameter;");
+        // A provider-neutral mapper names its parameters with their "@" where the command's provider finds them
+        // that way at once (SqlParameterPrefix); a PostgreSQL mapper keeps the bare names Npgsql binds as written.
+        var prefixable = provider != SqlProviderKind.Npgsql;
+        if (prefixable) builder.AppendLine("        var prefixed = global::Elarion.Sql.SqlParameterPrefix.Applies(command);");
         for (var i = 0; i < columns.Count; i++) {
             var column = columns[i];
             builder.AppendLine();
             builder.AppendLine("        parameter = command.CreateParameter();");
             // The column's constant is its parameter's name too, unless the name is quoted (ADR-0185).
-            builder.AppendLine(column.SqlName == column.Parameter
-                ? $"        parameter.ParameterName = {columnsClass}.{column.Name};"
-                : $"        parameter.ParameterName = {SourceLiterals.String(column.Parameter)};");
+            var name = column.SqlName == column.Parameter
+                ? $"{columnsClass}.{column.Name}"
+                : SourceLiterals.String(column.Parameter);
+            builder.AppendLine(prefixable
+                ? $"        parameter.ParameterName = prefixed ? {SourceLiterals.String("@" + column.Parameter)} : {name};"
+                : $"        parameter.ParameterName = {name};");
             if (NpgsqlParameterType(column, provider, "npgsql" + i) is { } assignment)
                 builder.AppendLine($"        if (parameter is global::Npgsql.NpgsqlParameter npgsql{i}) {assignment}");
+            else if (NullDbType(column) is { } dbType)
+                builder.AppendLine(
+                    $"        if ({source}.{column.PropertyName} is null) parameter.DbType = global::System.Data.DbType.{dbType};");
 
             builder.AppendLine($"        parameter.Value = {BindValue(column, source)};");
             builder.AppendLine("        command.Parameters.Add(parameter);");
         }
+    }
+
+    /// <summary>
+    /// The <see cref="System.Data.DbType"/> a null of a nullable column is declared with: the type Npgsql infers for the
+    /// column's non-null values, so a statement prepared on the server serves both. Npgsql matches a prepared statement
+    /// by the types of its parameters and sends an untyped null as of no type, so without it every execution whose null
+    /// differs from the one prepared runs unprepared (ADR-0193). Only types whose <c>DbType</c> Npgsql maps to the type
+    /// it infers; a <see cref="System.DateTime"/>, whose type depends on its kind, stays untyped.
+    /// </summary>
+    private static string? NullDbType(ColumnModel column) {
+        if (!column.IsNullable || column.MemberName is not null) return null;
+        if (column.Kind is not (ColumnKind.Scalar or ColumnKind.Enum or ColumnKind.EnumText or ColumnKind.Converted))
+            return null;
+
+        return column.ReadTypeFqn switch {
+            "global::System.Guid" => "Guid",
+            "string" => "String",
+            "int" => "Int32",
+            "long" => "Int64",
+            "short" => "Int16",
+            "bool" => "Boolean",
+            "decimal" => "Decimal",
+            "double" => "Double",
+            "float" => "Single",
+            "global::System.DateTimeOffset" => "DateTimeOffset",
+            "global::System.DateOnly" => "Date",
+            "global::System.TimeOnly" => "Time",
+            "byte[]" => "Binary",
+            _ => null
+        };
     }
 
     /// <summary>

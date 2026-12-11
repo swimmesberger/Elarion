@@ -144,6 +144,68 @@ public sealed class PostgreSqlKeyStatementsTests(PostgreSqlKeyStatementsFixture 
     }
 
     [Fact]
+    public async Task ACommandTheTierComposes_RunsOnPostgreSqlWithPositionalParameters() {
+        Assert.SkipUnless(IsAvailable, SkipReason);
+        var id = Guid.CreateVersion7();
+        await using (var setup = NewSession())
+            await setup.InsertAsync(new KeyDocument { Id = id, Title = "draft" }, Ct);
+        await using var connection = await fixture.DataSource.OpenConnectionAsync(Ct);
+        // An interpolated statement, and a named parameter composed onto it afterwards, as the tenant filter is.
+        var command = new SqlStatement($"SELECT title FROM key_documents WHERE id = {id}").CreateCommand(connection);
+        command.CommandText += " AND title = @title";
+        command.Parameters.Add(new NpgsqlParameter("title", "draft"));
+
+        await using (command) {
+            await using var reader = await command.RunReaderAsync(Ct);
+
+            (await reader.ReadAsync(Ct)).Should().BeTrue();
+            reader.GetString(0).Should().Be("draft");
+            command.CommandText.Should().Be("SELECT title FROM key_documents WHERE id = $1 AND title = $2");
+            command.Parameters.Cast<NpgsqlParameter>().Select(parameter => parameter.ParameterName).Should().AllBe("");
+        }
+    }
+
+    [Fact]
+    public async Task ANullOfANullableColumn_RunsTheStatementPreparedForItsValues() {
+        Assert.SkipUnless(IsAvailable, SkipReason);
+        // Prepared after two runs; Npgsql matches a prepared statement by the types of its parameters.
+        var builder = new NpgsqlDataSourceBuilder(fixture.ConnectionString);
+        builder.ConnectionStringBuilder.MaxAutoPrepare = 8;
+        builder.ConnectionStringBuilder.AutoPrepareMinUsages = 2;
+        await using var dataSource = builder.Build();
+        await using var connection = await dataSource.OpenConnectionAsync(Ct);
+        var root = Guid.CreateVersion7();
+        await InsertAsync(connection, new KeyCategory { Id = root, Name = "root" });
+        await InsertAsync(connection, new KeyCategory { Id = Guid.CreateVersion7(), ParentId = root, Name = "child" });
+
+        // The generated binder declares the null's type, so the statement prepared for a parent serves no parent too.
+        (await InsertAsync(connection, new KeyCategory { Id = Guid.CreateVersion7(), Name = "no parent" }))
+            .Should().BeTrue();
+        (await InsertAsync(connection, new KeyCategory { Id = Guid.CreateVersion7(), ParentId = root, Name = "parent" }))
+            .Should().BeTrue();
+
+        // An untyped null of the same text runs unprepared, however often: what the declared type avoids.
+        for (var run = 0; run < 3; run++) {
+            await using var untyped = new NpgsqlCommand(
+                "INSERT INTO key_categories (id, parent_id, name) VALUES ($1, $2, $3)", connection);
+            untyped.Parameters.Add(new NpgsqlParameter { Value = Guid.CreateVersion7() });
+            untyped.Parameters.Add(new NpgsqlParameter { Value = DBNull.Value });
+            untyped.Parameters.Add(new NpgsqlParameter { Value = "untyped" });
+            await untyped.ExecuteNonQueryAsync(Ct);
+            untyped.IsPrepared.Should().BeFalse();
+        }
+    }
+
+    // Runs the record's generated insert as the tier does; answers whether it ran prepared.
+    private static async Task<bool> InsertAsync<T>(NpgsqlConnection connection, T row) where T : ISqlRecord<T> {
+        await using var command = connection.CreateCommand();
+        command.CommandText = T.InsertCommandText;
+        T.BindInsertParameters(command, row);
+        await command.RunNonQueryAsync(Ct);
+        return command.IsPrepared;
+    }
+
+    [Fact]
     public async Task XminVersion_FindWithVersionAndPartialUpdateByRow_CompareIt() {
         Assert.SkipUnless(IsAvailable, SkipReason);
         await using var session = NewSession();

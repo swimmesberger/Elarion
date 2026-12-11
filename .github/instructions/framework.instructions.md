@@ -183,6 +183,13 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   `archived_at` in its purge (ADR-0155); any other predicate, a join or a set-based statement stays hand-written. No
   navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written. Use real bulk COPY for
   bulk throughput rather than growing convenience batch APIs into a second bulk subsystem.
+- The SQL tier runs each statement in its provider's fastest form (ADR-0193), measured, never assumed. Its texts stay
+  named (`@name`) where they are written; tier code executes a command it built through `SqlCommandExecution`
+  (`RunReaderAsync`, `RunNonQueryAsync`, `RunScalarAsync`), which sends it to PostgreSQL with positional parameters,
+  and reads the rows of its own statements by position (`ReadInColumnOrder`). A tier path that runs a `SqlStatement` as
+  it is uses `CreateCommandToRun`. A generated binder adds its parameters in the order its text names them (what the
+  tenant stamp binds comes last) and declares the type of a null, so no command is reordered and a prepared statement
+  serves nulls too. A new provider brings the same: what its driver does per execution, and the form that avoids it.
 - The migration core is database-neutral and roll-forward only. A provider is a new package, not a dialect
   configuration flag; keep no-transaction behavior explicit and fail closed on an unresolved migration.
 

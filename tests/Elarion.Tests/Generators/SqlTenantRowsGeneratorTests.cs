@@ -131,6 +131,25 @@ public sealed class SqlTenantRowsGeneratorTests {
     }
 
     [Fact]
+    public void AVersionedStatement_EndsWithTheTenantPredicate_AndItsBinderFollowsThePlaceholders() {
+        // The stamp binds the tenant last, so on PostgreSQL the parameters arrive in placeholder order (ADR-0193).
+        var tasks = Generated(Generate(Record(Records)), "Sample_Domain_TaskRow.SqlMapper.g.cs");
+
+        tasks.Should().Contain(
+            "UpdateByKeyAndVersion = \"UPDATE tasks SET project_id = @project_id, title = @title, version = version + 1 WHERE id = @id AND version = @version AND tenant_id = @elarion_tenant RETURNING");
+        tasks.Should().Contain(
+            "DeleteByKeyAndVersion = \"DELETE FROM tasks WHERE id = @id AND version = @version AND tenant_id = @elarion_tenant\"");
+        tasks.Should().Contain(
+            "PartialUpdateByKeyAndVersionSuffix = \", version = version + 1 WHERE id = @id AND version = @version AND tenant_id = @elarion_tenant RETURNING");
+
+        var update = tasks[tasks.IndexOf("public void BindUpdateParameters", StringComparison.Ordinal)..];
+        update = update[..update.IndexOf("    }", StringComparison.Ordinal)];
+        string[] order = ["Columns.ProjectId;", "Columns.Title;", "Columns.Id;", "Columns.Version;", "Columns.TenantId;"];
+        order.Select(name => update.IndexOf("ParameterName = " + name, StringComparison.Ordinal)).Should()
+            .BeInAscendingOrder().And.NotContain(-1);
+    }
+
+    [Fact]
     public void TheTenantScopedTables_AreRegistered_AndAnUnscopedRecordIsUnchanged() {
         var result = Generate(Record(Records));
 

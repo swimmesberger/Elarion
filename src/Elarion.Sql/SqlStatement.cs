@@ -41,6 +41,7 @@ public sealed class SqlStatement {
     private readonly int _textCapacityHint;
     private readonly int _valueCountHint;
     private List<object?>? _parameterValues;
+    private string? _positionalText;
     private string? _text;
 
     /// <summary>Builds a statement from an interpolated string; interpolated values become parameters.</summary>
@@ -114,9 +115,10 @@ public sealed class SqlStatement {
         }
 
         command.CommandText = _text!;
+        var prefixed = SqlParameterPrefix.Applies(command);
         for (var i = 0; i < values.Count; i++) {
             var parameter = command.CreateParameter();
-            parameter.ParameterName = ParameterName(i);
+            parameter.ParameterName = prefixed ? PrefixedParameterName(i) : ParameterName(i);
             parameter.Value = values[i] ?? DBNull.Value;
             command.Parameters.Add(parameter);
         }
@@ -128,6 +130,68 @@ public sealed class SqlStatement {
         ApplyTo(command);
         SqlCommandListeners.Notify(command);
         return command;
+    }
+
+    /// <summary>
+    /// Creates the command the tier runs as it is, nothing appended: on PostgreSQL with positional parameters
+    /// (<c>$1</c>, <c>$2</c>) bound in their order, which Npgsql sends without parsing the text (ADR-0193). The
+    /// statement numbers its own parameters, so this needs neither the text cache nor the lexer of
+    /// <see cref="SqlPositionalParameters"/>. Listeners still see the named text.
+    /// </summary>
+    internal DbCommand CreateCommandToRun(DbConnection connection) {
+        var command = connection.CreateCommand();
+        if (!SqlPositionalParameters.IsNpgsql(command)) {
+            ApplyTo(command);
+            SqlCommandListeners.Notify(command);
+            return command;
+        }
+
+        if (SqlCommandListeners.Any) {
+            ApplyTo(command);
+            SqlCommandListeners.Notify(command);
+            command.CommandText = PositionalText;
+            foreach (DbParameter parameter in command.Parameters) parameter.ParameterName = "";
+            return command;
+        }
+
+        var text = PositionalText;
+        var values = _parameterValues!;
+        foreach (var value in values) {
+            if (value is not Array || value is byte[]) continue;
+
+            SqlProviderDetection.ThrowIfArrayParametersUnsupported(command);
+            break;
+        }
+
+        command.CommandText = text;
+        for (var i = 0; i < values.Count; i++) {
+            var parameter = command.CreateParameter();
+            parameter.Value = values[i] ?? DBNull.Value;
+            command.Parameters.Add(parameter);
+        }
+
+        return command;
+    }
+
+    // The text with $1, $2 … in place of @p0, @p1 …; rendered on first use, beside the named text.
+    internal string PositionalText {
+        get {
+            var text = _positionalText;
+            if (text is not null) return text;
+
+            if (TryGetLiteral(out var literal)) {
+                _parameterValues ??= NoValues;
+                Volatile.Write(ref _positionalText, literal);
+                return literal;
+            }
+
+            var builder = new StringBuilder(_textCapacityHint);
+            var values = new List<object?>(_valueCountHint);
+            AppendTo(builder, values, positional: true);
+            _parameterValues ??= values;
+            Volatile.Write(ref _positionalText, text = builder.ToString());
+            return text;
+        }
     }
 
     /// <summary>
@@ -192,41 +256,42 @@ public sealed class SqlStatement {
         Volatile.Write(ref _text, builder.ToString());
     }
 
-    internal void AppendTo(StringBuilder builder, List<object?> values) {
+    internal void AppendTo(StringBuilder builder, List<object?> values, bool positional = false) {
         foreach (var segment in _segments)
             switch (segment.Kind) {
                 case SqlSegmentKind.Literal:
                     builder.Append(segment.Literal);
                     break;
                 case SqlSegmentKind.Value:
-                    AppendParameter(builder, values, segment.Value);
+                    AppendParameter(builder, values, segment.Value, positional);
                     break;
                 case SqlSegmentKind.Expansion:
-                    AppendExpansion(builder, values, (IEnumerable)segment.Value!);
+                    AppendExpansion(builder, values, (IEnumerable)segment.Value!, positional);
                     break;
                 case SqlSegmentKind.Array:
                     // default(SqlArray) is the only way to get here without values; binding it as NULL would
                     // silently match nothing, so it fails with the other build-time guards.
                     AppendParameter(builder, values, segment.Value ?? throw new InvalidOperationException(
-                        "default(SqlArray) carries no values — create the array parameter with SqlArray.Of(…)."));
+                        "default(SqlArray) carries no values — create the array parameter with SqlArray.Of(…)."), positional);
                     break;
                 case SqlSegmentKind.Fragment:
-                    ((SqlStatement)segment.Value!).AppendTo(builder, values);
+                    ((SqlStatement)segment.Value!).AppendTo(builder, values, positional);
                     break;
             }
     }
 
-    private static void AppendParameter(StringBuilder builder, List<object?> values, object? value) {
-        builder.Append('@').Append(ParameterName(values.Count));
+    private static void AppendParameter(StringBuilder builder, List<object?> values, object? value, bool positional) {
+        if (positional) builder.Append(Placeholder(values.Count));
+        else builder.Append('@').Append(ParameterName(values.Count));
         values.Add(value);
     }
 
-    private static void AppendExpansion(StringBuilder builder, List<object?> values, IEnumerable items) {
+    private static void AppendExpansion(StringBuilder builder, List<object?> values, IEnumerable items, bool positional) {
         var first = true;
         foreach (var item in items) {
             builder.Append(first ? "(" : ", ");
             first = false;
-            AppendParameter(builder, values, SqlValueConversions.ToProviderBoxed(item));
+            AppendParameter(builder, values, SqlValueConversions.ToProviderBoxed(item), positional);
         }
 
         if (first)
@@ -240,10 +305,26 @@ public sealed class SqlStatement {
         builder.Append(')');
     }
 
-    // "p0".."p31" precomputed: parameter names are on every execution's hot path.
+    // "p0".."p31" and "@p0".."@p31" precomputed: parameter names are on every execution's hot path.
     private static readonly string[] CachedNames = [.. Enumerable.Range(0, 32).Select(i => "p" + i)];
+    private static readonly string[] CachedPrefixedNames = [.. CachedNames.Select(name => "@" + name)];
+    private static readonly string[] CachedPlaceholders = [.. Enumerable.Range(1, 32).Select(i => "$" + i)];
+
+    // The positional placeholder of the parameter at index: $1 for the first.
+    private static string Placeholder(int index) {
+        return index < CachedPlaceholders.Length
+            ? CachedPlaceholders[index]
+            : "$" + (index + 1).ToString(CultureInfo.InvariantCulture);
+    }
 
     internal static string ParameterName(int index) {
         return index < CachedNames.Length ? CachedNames[index] : "p" + index.ToString(CultureInfo.InvariantCulture);
+    }
+
+    // The name with its "@", for a command whose provider binds it without a second lookup (SqlParameterPrefix).
+    private static string PrefixedParameterName(int index) {
+        return index < CachedPrefixedNames.Length
+            ? CachedPrefixedNames[index]
+            : "@p" + index.ToString(CultureInfo.InvariantCulture);
     }
 }

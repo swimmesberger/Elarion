@@ -59,9 +59,9 @@ internal static class SqlDbConnectionExtensions {
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
-            var command = sql.CreateCommand(connection);
+            var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await mapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false);
@@ -88,10 +88,10 @@ internal static class SqlDbConnectionExtensions {
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
-            var command = sql.CreateCommand(connection);
+            var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
                 var reader = await command
-                    .ExecuteReaderAsync(CommandBehavior.SingleResult | CommandBehavior.SingleRow, cancellationToken)
+                    .RunReaderAsync(CommandBehavior.SingleResult | CommandBehavior.SingleRow, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
@@ -120,9 +120,9 @@ internal static class SqlDbConnectionExtensions {
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
-            var command = sql.CreateCommand(connection);
+            var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         finally {
@@ -146,9 +146,9 @@ internal static class SqlDbConnectionExtensions {
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
-            var command = sql.CreateCommand(connection);
+            var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                var value = await command.RunScalarAsync(cancellationToken).ConfigureAwait(false);
                 return value is TResult result ? result : default;
             }
         }
@@ -179,9 +179,9 @@ internal static class SqlDbConnectionExtensions {
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
-            var command = sql.CreateCommand(connection);
+            var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return default;
@@ -223,9 +223,9 @@ internal static class SqlDbConnectionExtensions {
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
-            var command = sql.CreateCommand(connection);
+            var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     await foreach

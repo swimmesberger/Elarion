@@ -87,8 +87,9 @@ Per `[SqlRecord]` type, a sealed `partial` `{Type}SqlMapper` **and** a self-mapp
 | Member | On | Purpose |
 | --- | --- | --- |
 | `Read` / `Read(reader, in Ordinals)` | mapper | One row → `T`. Ordinals resolve **by name once per result set**, then typed `GetFieldValue<T>` per row — no name lookups, no boxing, no per-column `await`. |
+| `ReadInColumnOrder(reader)` | mapper | One row → `T`, read **by position**: for a result whose columns are the record's in declaration order, as in every statement the generated code writes. The key statements and the insert read their rows this way, without the name lookup Microsoft.Data.Sqlite builds per result. Never for hand-written SQL. |
 | `ReadAll` / `ReadAllAsync` / `ReadAllStreamAsync` | mapper | All rows → `List<T>` (ordinals once), or an unbuffered `IAsyncEnumerable<T>` stream. |
-| `BindParameters(command, row)` | mapper | One typed `DbParameter` per column, named like the column. `null` → `DBNull`. |
+| `BindParameters(command, row)` | mapper | One typed `DbParameter` per column, named like the column; on Microsoft.Data.Sqlite with its `@` (`@customer_name`), which SQLite binds without first trying the bare name. `null` → `DBNull`. |
 | `TableName`, `Columns.*`, `Columns.All`, `Columns.AllParameters`, `Columns.AllAssignments`, `Insert`, `Select` | mapper | `const string`s for composing hand-written SQL, names [quoted where needed](#names-and-quoting) (`AllAssignments` = the `UPDATE … SET` list; `Insert`/`Select` are clause-free — pure column enumeration, compose as consts, never a predicate). |
 | `Instance` | mapper | The cached singleton. |
 | `Order.SqlMapper`, `Order.InsertCommandText` | **row** | The self-mapping contract (`ISqlRecord<Order>`) the query extensions resolve `T.SqlMapper` through. |
@@ -1463,14 +1464,15 @@ Representative numbers (Apple M4 Pro, .NET 10, PostgreSQL 17 in a container; 202
 The key statements have their own gate (`--filter "*SqlKeyStatement*"`): each against the interpolated statement a
 handler would write in its place, on the same session. They bind the key through the generated binder instead of
 building a statement per call, so they allocate less and run within noise (Apple M4 Pro, .NET 11, PostgreSQL 17;
-2026-12):
+2026-12; the allocations measured again once both sides went to PostgreSQL with positional parameters, which took
+0.1 to 0.4 KB off each, the times from the run before):
 
 | Call | Hand-written | Key statement | Allocated (hand-written → key statement) |
 | --- | --- | --- | --- |
-| `FindAsync(Order.ByKey(id))` | 171.8 μs | 170.0 μs (0.99×) | 2.41 KB → 1.69 KB (0.70×) |
-| `UpdateAsync(row)` (version compared, row read back) | 195.1 μs | 192.2 μs (0.99×) | 3.47 KB → 2.52 KB (0.73×) |
-| `UpdateAsync(Order.ByKey(id), Order.Set.X(v))` | 177.0 μs | 184.4 μs (1.04×, within noise) | 2.28 KB → 2.06 KB (0.90×) |
-| `DeleteAsync(Order.ByKey(id))` | 170.1 μs | 166.7 μs (0.98×) | 1.77 KB → 1.26 KB (0.71×) |
+| `FindAsync(Order.ByKey(id))` | 171.8 μs | 170.0 μs (0.99×) | 2.23 KB → 1.50 KB (0.67×) |
+| `UpdateAsync(row)` (version compared, row read back) | 195.1 μs | 192.2 μs (0.99×) | 3.05 KB → 2.08 KB (0.68×) |
+| `UpdateAsync(Order.ByKey(id), Order.Set.X(v))` | 177.0 μs | 184.4 μs (1.04×, within noise) | 2.05 KB → 1.84 KB (0.90×) |
+| `DeleteAsync(Order.ByKey(id))` | 170.1 μs | 166.7 μs (0.98×) | 1.64 KB → 1.13 KB (0.69×) |
 
 [Related rows](#related-rows) have theirs (`--filter "*RelatedRows*"`): twenty parents with five children each,
 against `WHERE id = ANY({SqlArray.Of(ids)})` and, for the children, the same statement over `parent_id` grouped with
@@ -1482,6 +1484,30 @@ a shared container runtime, which ranged from 0.7 to 3 ms per call for both side
 | `FindManyAsync(Order.ByKeys(ids))` | 4.36 KB → 4.34 KB (0.99×) |
 | `FindManyAsync(keys, RowLockMode.NoKeyUpdate)` | 4.49 KB → 4.37 KB (0.97×) |
 | `FindChildrenAsync(OrderLine.ForeignKeys.Order, orders)` with `Of(order)` per order | 19.99 KB → 22.38 KB (1.12×): the per-parent lists the grouping keeps |
+
+### What the tier does per provider
+
+The tier runs each statement the way its provider runs it fastest
+([ADR-0193](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md)):
+
+- **PostgreSQL** prepares the statements a connection runs often on the server: `AddElarionPostgreSql` sets
+  `Max Auto Prepare=64` unless the connection string sets `Max Auto Prepare` itself. Npgsql prepares a statement once a
+  connection ran it five times (`Auto Prepare Min Usages`); the server then skips parsing and planning it, which saved
+  30 to 70 µs per execution of a read by key in a local measurement. A pooler in transaction mode must keep prepared
+  statements for this (PgBouncer 1.21 or later with `max_prepared_statements` above 0); behind one that cannot, set
+  `Max Auto Prepare=0`. A data source the host builds itself and passes to `AddElarionPostgreSql` keeps its own setting.
+  And every command the tier executes goes to Npgsql with positional parameters (`$1`, `$2`), which it sends without
+  parsing the text. An interpolated statement numbers its own values; any other command is rewritten from `@name` once
+  per text and the result kept. A statement still reads named wherever you see it (the generated constants,
+  `SqlStatement.Text`, an `ISqlCommandListener`), and only Npgsql's own log shows `$n`. A command the rewrite cannot
+  number exactly (two statements in one text, a text with its own `$1`) stays named, as Npgsql binds it otherwise.
+  Commands you build and execute yourself are untouched. The generated binders add their parameters in the order of
+  their placeholders, so the rewrite does not reorder them, and declare the type of a null (a `Guid?`, a `string?`),
+  so a statement prepared for a value also serves a null: Npgsql matches a prepared statement by its parameters'
+  types, and runs one whose null has no type unprepared.
+- **SQLite** gets parameter names with their `@` (`@customer_name`), which Microsoft.Data.Sqlite finds without first
+  trying the bare name, and the rows of the tier's own statements are read by position, without the dictionary of
+  column names Microsoft.Data.Sqlite builds for a lookup by name.
 
 ### Against EF Core
 

@@ -823,6 +823,38 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **The SQL tier sends its commands to PostgreSQL with positional parameters** (`Elarion.Sql`). Npgsql parses and
+  rewrites a text with named parameters on every execution, and sends one whose parameters are all unnamed as written:
+  an interpolated statement the tier runs is now bound as `$1`, `$2` from its own numbering, and every other text the
+  tier executes is rewritten from `@name` to `$n` once and the result kept. The generated binders add their parameters
+  in the order of their placeholders, so a command is only unnamed, never reordered; for that the tenant predicate of
+  a tenant-scoped record now ends each `WHERE` clause by key, after the version predicate, in the generated constants
+  too. 0.1 to 0.4 KB less per statement: a read by key allocates 1.50 KB instead of 1.69 KB, a versioned update
+  2.08 KB instead of 2.52 KB (the key statement benchmark). The texts stay named in the generated constants,
+  `SqlStatement.Text` and what an `ISqlCommandListener` observes; Npgsql's own command log shows the `$n` it sends. A
+  command that cannot be numbered exactly stays named, and commands an application executes itself are untouched
+  (ADR-0193).
+- **A generated binder declares the type of a null** (the SQL mapper generator). Npgsql matches a prepared statement by
+  the types of its parameters and sends an untyped null as of no type, so a statement prepared for a value ran
+  unprepared whenever a nullable column was null, and the other way round. A null of a `Guid?`, `string?`, integer,
+  `bool?`, `decimal?`, `double?`, `float?`, `DateTimeOffset?`, `DateOnly?`, `TimeOnly?` or `byte[]?` column (and of an
+  enum or converted value stored as one) now carries its `DbType`; a `DateTime?`, whose PostgreSQL type depends on its
+  kind, stays untyped (ADR-0193).
+- **PostgreSQL prepares the statements a connection runs often** (`Elarion.Sql.PostgreSql`). `AddElarionPostgreSql`
+  now sets Npgsql's `Max Auto Prepare=64` unless the connection string sets `Max Auto Prepare`: once a connection ran a
+  statement five times, the server skips parsing and planning it. Behind a pooler in transaction mode that cannot keep
+  prepared statements (PgBouncer before 1.21, or `max_prepared_statements = 0`), add `Max Auto Prepare=0` to the
+  connection string. A data source the host builds itself keeps its own setting.
+- **The SQL tier reads its own statements by position, and names SQLite parameters with their `@`** (`Elarion.Sql`,
+  the SQL mapper generator). A key statement or an insert read its row back through `GetOrdinal` by name, for which
+  Microsoft.Data.Sqlite builds a dictionary of the column names per result; the generated statements list the
+  record's columns in declaration order, so the new `ISqlRowMapper<T>.ReadInColumnOrder` reads them by position (a
+  hand-written mapper keeps reading by name through the interface's default). And Microsoft.Data.Sqlite looks a bare
+  parameter name up as written before it tries `@name`, allocating a string and its UTF-8 bytes per parameter on
+  every execution: the generated binders and `SqlStatement` now name parameters `@name` on a SQLite command. Npgsql
+  strips a prefix, which allocates, so a PostgreSQL command keeps the bare names. On SQLite, per request of the
+  end-to-end web benchmark's application: 0.9 KB less for a read by key, 1.9 KB less for an insert, 3.0 KB less for
+  a versioned update.
 - **A traced request allocates about 2 KB less** (`Elarion`). Two per-request costs found by profiling the end-to-end
   web benchmark's idiomatic application. The `elarion.handler.pipeline` span tag was rendered again for every
   request: its cache sat on the observability decorator, which is built anew for each request; it is now rendered
