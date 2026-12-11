@@ -176,19 +176,20 @@ public sealed class SqlDeclaredQueryGeneratorTests {
     }
 
     [Fact]
-    public void ADeclaredQuery_IsRegistered_AsItsPositionalText() {
+    public void ADeclaredQuery_IsRegistered_InTheFormOfAnInterpolatedStatement() {
         var catalog = Catalog(Generate(Handler(
             """
-            [SqlQuery("SELECT device_id, name, notes FROM devices WHERE device_id = @id")]
-            private static partial Task<List<Device>> ByIdAsync(ISqlStatementSession db, string id);
+            [SqlQuery("SELECT device_id, name, notes FROM devices WHERE device_id = @id OR name = @name OR notes = @id")]
+            private static partial Task<List<Device>> ByIdAsync(ISqlStatementSession db, string id, string name);
             """), Snapshot()));
 
-        catalog.Should().Contain("SELECT device_id, name, notes FROM devices WHERE device_id = $1");
+        // The describer derives the parameters of @pN texts; an interpolated statement of the same SQL shares the text.
+        catalog.Should().Contain("SELECT device_id, name, notes FROM devices WHERE device_id = @p0 OR name = @p1 OR notes = @p0");
     }
 
     [Fact]
     public void ADeclaredQuery_IsCheckedAgainstItsDescription_WithTheRecordItAnswers() {
-        const string text = "SELECT device_id, notes FROM devices WHERE device_id = $1";
+        const string text = "SELECT device_id, notes FROM devices WHERE device_id = @p0";
         var described = new SchemaStatement {
             Text = text,
             Parameters = ["text"],
@@ -206,7 +207,7 @@ public sealed class SqlDeclaredQueryGeneratorTests {
 
     [Fact]
     public void ADeclaredQueryOfRowsChanged_IsCheckedForRefusal_ButNotAgainstARecord() {
-        const string text = "DELETE FROM devices WHERE device_id = $1";
+        const string text = "DELETE FROM devices WHERE device_id = @p0";
         var described = new SchemaStatement { Text = text, Parameters = ["text"], Columns = [] };
 
         var result = Generate(Handler(

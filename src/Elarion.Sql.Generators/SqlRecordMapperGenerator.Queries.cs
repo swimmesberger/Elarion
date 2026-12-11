@@ -78,6 +78,7 @@ public sealed partial class SqlRecordMapperGenerator {
         EquatableArray<QueryParameterModel> Parameters,
         string NamedText,
         string PositionalText,
+        string CatalogText,
         EquatableArray<string> Placeholders,
         EquatableArray<DiagnosticInfo> Diagnostics,
         LocationInfo Location) {
@@ -89,10 +90,11 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public bool Emit => Diagnostics.Count == 0;
 
-        // The site the descriptions and the tenant check see: the text PostgreSQL runs, numbered as the describer plans
-        // it (EXPLAIN GENERIC_PLAN takes $n as they are), and the record the method answers.
+        // The site the descriptions and the tenant check see: the text in the form of every fixed-text statement, its
+        // placeholders @p0, @p1 by first appearance, which the describer derives the parameters of and plans (an
+        // interpolated statement of the same SQL shares its description), and the record the method answers.
         public StatementSiteModel Site => new(
-            ImmutableArray.Create(new StatementPart(StatementPartKind.Literal, PositionalText, null, null, false)).ToEquatableArray(),
+            ImmutableArray.Create(new StatementPart(StatementPartKind.Literal, CatalogText, null, null, false)).ToEquatableArray(),
             Result == QueryResultKind.Count ? null : RecordFqn, "", "", Location) {
             ReaderNamespace = ReaderNamespace,
             AcrossTenants = AcrossTenants
@@ -226,6 +228,7 @@ public sealed partial class SqlRecordMapperGenerator {
             parameters.ToImmutableArray().ToEquatableArray(),
             sql ?? "",
             lexed?.PositionalText ?? "",
+            lexed?.CatalogText ?? "",
             (lexed?.Placeholders ?? []).ToImmutableArray().ToEquatableArray(),
             diagnostics.ToImmutable().ToEquatableArray(),
             location) {
@@ -307,6 +310,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public string PositionalText { get; set; } = "";
 
+        public string CatalogText { get; set; } = "";
+
         public string? Problem { get; set; }
     }
 
@@ -314,12 +319,13 @@ public sealed partial class SqlRecordMapperGenerator {
     /// Lexes <paramref name="sql"/> by PostgreSQL's rules for strings (<c>'…'</c>, <c>E'…'</c>), quoted names, dollar
     /// quotes and nested comments, the rules of the run-time rewrite (<c>SqlPositionalParameters</c>), whose tests run
     /// the same texts through both. A placeholder is <c>@name</c> not preceded by a name character; it becomes
-    /// <c>$n</c>, numbered by the first appearance of its name.
+    /// <c>$n</c>, numbered by the first appearance of its name, and <c>@p</c><i>n-1</i> in the catalog's text.
     /// </summary>
     private static LexedQuery LexDeclaredQuery(string sql) {
         var lexed = new LexedQuery();
         var positions = new Dictionary<string, int>(StringComparer.Ordinal);
         var builder = new StringBuilder(sql.Length);
+        var catalog = new StringBuilder(sql.Length);
         var i = 0;
         while (i < sql.Length) {
             var c = sql[i];
@@ -366,6 +372,7 @@ public sealed partial class SqlRecordMapperGenerator {
                 }
 
                 builder.Append('$').Append((position + 1).ToString(CultureInfo.InvariantCulture));
+                catalog.Append("@p").Append(position.ToString(CultureInfo.InvariantCulture));
                 i = end;
                 continue;
             }
@@ -374,10 +381,12 @@ public sealed partial class SqlRecordMapperGenerator {
             }
 
             builder.Append(sql, i, end - i);
+            catalog.Append(sql, i, end - i);
             i = end;
         }
 
         lexed.PositionalText = builder.ToString();
+        lexed.CatalogText = catalog.ToString();
         return lexed;
     }
 

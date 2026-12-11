@@ -14,7 +14,7 @@ namespace Billing.Application.Modules.Invoicing.Jobs;
 /// and config placeholders so operators can retune the schedule without a redeploy. Each newly-overdue
 /// invoice is announced as an <see cref="InvoiceOverdue"/> integration event so the per-client
 /// <see cref="Actors.ClientDunningActor"/> can coordinate escalation.</summary>
-public sealed class OverdueReminderJob(
+public sealed partial class OverdueReminderJob(
     ISqlSession db,
     IUnitOfWork unitOfWork,
     IIntegrationEventBus integrationEvents,
@@ -33,8 +33,7 @@ public sealed class OverdueReminderJob(
         // a unit of work on its scope's SQL session, which the outbox writes on too.
         await using var transaction = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct);
 
-        var overdue = await db.QueryAsync<Invoice>(
-            $"{Invoice.Select} WHERE status = {InvoiceStatus.Sent} AND due_date < {today} FOR UPDATE", ct);
+        var overdue = await LockDueAsync(db, InvoiceStatus.Sent, today, ct);
         if (overdue.Count == 0) return;
 
         await db.UpdateManyAsync(
@@ -50,4 +49,12 @@ public sealed class OverdueReminderJob(
         await transaction.CommitAsync(ct);
         logger.LogInformation("Flagged {Count} invoices as overdue", overdue.Count);
     }
+
+    // Locks the invoices it flags, so two instances running the job never flag (and announce) one twice.
+    [SqlQuery("""
+        SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at
+        FROM invoices WHERE status = @status AND due_date < @today FOR UPDATE
+        """)]
+    private static partial Task<List<Invoice>> LockDueAsync(
+        ISqlStatementSession db, InvoiceStatus status, DateOnly today, CancellationToken ct);
 }

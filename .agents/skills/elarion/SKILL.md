@@ -534,9 +534,17 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `concurrency.conflict` or not-found as it is) and `db.UpdateAsync(Order.ByKey(id), Order.Set.Status(s))` replace
   the statements. Carry the version a screen showed in the command and pass it to `FindAsync(key, version, ct)`. A
   record without a version has `OverwriteAsync`/`UpsertAsync`, not `UpdateAsync(row)`. Other predicates, joins and
-  set-based updates stay interpolated SQL. To hold a row while changing it, find it with a mode,
+  set-based updates are SQL you write (below). To hold a row while changing it, find it with a mode,
   `db.FindAsync(Order.ByKey(id), RowLockMode.NoKeyUpdate, ct)`; for a key no row holds, `db.AdvisoryLockAsync(scope,
   key, ct)` — never `FOR UPDATE` written into a statement.
+- **On the SQL tier, declare a query whose text is fixed; interpolate only a shape that varies.** Next to the handler
+  that runs it (never a repository), on a `static partial` method of the `partial` class:
+  `[SqlQuery("SELECT id, name FROM clients WHERE owner_id = @ownerId ORDER BY name")] private static partial
+  Task<List<Client>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);`. Each `@name` binds
+  the parameter of that name; it answers `List<T>`, `T?` (one row or none) or `int` (rows changed), and the build
+  checks the text against the snapshot like any statement (`ELSQL069`–`ELSQL071` for a wrong method or text). Write
+  the columns out; there is no `{T.Select}` in a declared query. Interpolate (`db.QueryAsync<T>($"… {value}")`) an
+  `IN` list, an optional filter, a sort a request names, a single value (`ExecuteScalarAsync`) or a stream.
 - **On the SQL tier, answer a unique violation as a declared error, never by catching the exception.** Map the
   constraint or unique index on the record, `[SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]`, where
   `ClientEmailTaken` is a `[DeclaredError]` whose members are named like the record's properties; then

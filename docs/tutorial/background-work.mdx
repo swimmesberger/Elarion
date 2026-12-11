@@ -404,7 +404,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 
 [Cacheable(DurationSeconds = 30)]   // tagged "invoices", the operation's resource
 [Handler("invoices.list")]
-public sealed class ListInvoices(ISqlSession db, ICurrentUser user)
+public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
     : IHandler<ListInvoices.Query, Result<ListInvoices.Response>> {
     public sealed record Query : IQuery;
     public sealed record Item(
@@ -412,12 +412,17 @@ public sealed class ListInvoices(ISqlSession db, ICurrentUser user)
     public sealed record Response(IReadOnlyList<Item> Invoices);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var invoices = await db.QueryAsync<Invoice>(
-            $"{Invoice.Select} WHERE owner_id = {user.UserId} ORDER BY created_at DESC", ct);
+        var invoices = await OfOwnerAsync(db, user.UserId, ct);
 
         return new Response(invoices.ConvertAll(i => new Item(
             i.Id, i.Number, i.AmountCents, i.Currency, i.Status.ToString(), i.DueDate)));
     }
+
+    [SqlQuery("""
+        SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at
+        FROM invoices WHERE owner_id = @ownerId ORDER BY created_at DESC
+        """)]
+    private static partial Task<List<Invoice>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);
 }
 ```
 
@@ -429,7 +434,7 @@ public sealed class ListInvoices(ISqlSession db, ICurrentUser user)
 
 A recurring [scheduled job](/docs/capabilities/scheduling/schedules) flags sent-but-unpaid invoices as overdue
 every morning. It is one `UPDATE`, so the database changes every matching row at once and no row is loaded into
-the process. It uses **inline** resilience (`[Resilient]`) — short, idempotent work where one
+the process; declared with `[SqlQuery]`, it answers the number of rows it changed. It uses **inline** resilience (`[Resilient]`) — short, idempotent work where one
 occurrence owns its retries — and a config placeholder for the schedule so operators can retune it
 without a redeploy.
 
@@ -442,7 +447,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
 
-public sealed class OverdueReminderJob(
+public sealed partial class OverdueReminderJob(
     ISqlSession db,
     TimeProvider clock,
     ILogger<OverdueReminderJob> logger
@@ -455,14 +460,14 @@ public sealed class OverdueReminderJob(
         Enabled = "${Modules:Invoicing:Enabled:-true}")]
     public async ValueTask RunAsync(CancellationToken ct) {
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
-        var flagged = await db.ExecuteAsync(
-            $"""
-             UPDATE {Invoice.Table} SET status = {InvoiceStatus.Overdue}
-             WHERE status = {InvoiceStatus.Sent} AND due_date < {today}
-             """, ct);
+        var flagged = await FlagOverdueAsync(db, InvoiceStatus.Overdue, InvoiceStatus.Sent, today, ct);
 
         logger.LogInformation("Flagged {Count} invoices as overdue", flagged);
     }
+
+    [SqlQuery("UPDATE invoices SET status = @overdue WHERE status = @sent AND due_date < @today")]
+    private static partial Task<int> FlagOverdueAsync(
+        ISqlStatementSession db, InvoiceStatus overdue, InvoiceStatus sent, DateOnly today, CancellationToken ct);
 }
 ```
 

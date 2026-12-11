@@ -18,8 +18,11 @@ Implemented (2026-12-11). Decisions taken in the implementation, revisable:
   (`SqlPositionalParameters`) keeps its own, and the generator tests run the edge cases (strings, `E'…'`, quoted
   names, dollar quotes, nested comments) through it. A linked source would have tied the generator's netstandard2.0
   build to the runtime's, for a lexer of fifty lines.
-- The registered and checked text is the positional text: `db snapshot` plans `$n` as it is, where it only rewrites
-  `@pN`, so a declared query needs no change to the describer.
+- The registered and checked text is the catalog text: the SQL with its placeholders written `@p0`, `@p1` by first
+  appearance, the form of every fixed-text statement. The describer derives a statement's parameters through Npgsql,
+  which takes `@pN` but refuses `$n` for a command with nothing bound (found when `db snapshot` ran over the samples,
+  so the first form, the positional text, was replaced), and an interpolated statement of the same SQL shares the
+  description.
 - The command takes its final form when it is created; listeners are notified after binding (`SqlDeclaredQueries.Notify`),
   so they see the named text with named parameters, as the listener contract says. Without a listener the call is one
   check.
@@ -55,7 +58,7 @@ Implemented (2026-12-11). Decisions taken in the implementation, revisable:
   with `T.SqlMapper.Read` by name for a list; reading by position is left to the descriptions (see Open points).
 - `SqlRecordMapperGenerator.Statements.cs`: a declared query joins the project's fixed-text statements, registered in
   `SqlDescribedStatements` by the module initializer and checked against the snapshot (FR-017). The text registered
-  is the positional text, which `db snapshot` plans as it is.
+  is the catalog text (`@pN`), which `db snapshot` describes like any other.
 - `SqlRecordMapperGenerator.Tenancy.cs`: the ELSQL068 check runs over a declared query's text and reads
   `[SuppressMessage]` on the method (FR-018).
 - `AnalyzerReleases.Unshipped.md`: `ELSQL069`, `ELSQL070`, `ELSQL071`.

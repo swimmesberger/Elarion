@@ -585,7 +585,7 @@
       ]
     },
     {
-      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at FROM invoices WHERE owner_id = @p0 ORDER BY created_at DESC",
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at\nFROM invoices WHERE owner_id = @p0 ORDER BY created_at DESC",
       "parameters": [
         "text"
       ],
@@ -670,7 +670,7 @@
       ]
     },
     {
-      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at FROM invoices WHERE status = @p0 AND due_date < @p1 FOR UPDATE",
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at\nFROM invoices WHERE status = @p0 AND due_date < @p1 FOR UPDATE",
       "parameters": [
         "text",
         "date"

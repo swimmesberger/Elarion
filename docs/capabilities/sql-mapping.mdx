@@ -54,18 +54,33 @@ public sealed partial record Order {
 The generator emits `OrderSqlMapper : ISqlRowMapper<Order>` **and** makes `Order` self-mapping, so the
 query extensions resolve its mapper from the type — **no mapper argument**. In a handler, inject the
 scoped **`ISqlSession`** — the transaction-aware entry point (see
-[Transactions](#transactions-unit-of-work)); interpolated values become parameters, and `Order.Select`
-splices the generated `SELECT`-list with no `:raw`:
+[Transactions](#transactions-unit-of-work)). A query whose text is fixed is **declared** next to the handler: plain
+SQL with `@name` placeholders on a `static partial` method, whose body the generator writes, with the text fixed and
+checked when the project builds ([Declared queries](#declared-queries)):
 
 ```csharp
 [Handler]
-public sealed class ListOrders(ISqlSession db) {
+public sealed partial class ListOrders(ISqlSession db) {
     public async ValueTask<Result<List<Order>>> HandleAsync(ListOrdersQuery query, CancellationToken ct) {
-        List<Order> orders = await db.QueryAsync<Order>(
-            $"{Order.Select} WHERE status = {query.Status} AND customer_name IN {query.Names}", ct);
-        return orders;
+        return await OfCustomerAsync(db, query.CustomerName, query.Status, ct);
     }
+
+    [SqlQuery("""
+        SELECT id, customer_name, note, status, created_at FROM orders
+        WHERE customer_name = @customerName AND status = @status
+        ORDER BY created_at DESC
+        """)]
+    private static partial Task<List<Order>> OfCustomerAsync(
+        ISqlStatementSession db, string customerName, OrderStatus status, CancellationToken ct);
 }
+```
+
+A query whose shape depends on the request (an `IN` list, an optional filter, a sort the request names) is
+interpolated: the values become parameters, and `Order.Select` splices the generated `SELECT`-list with no `:raw`:
+
+```csharp
+List<Order> orders = await db.QueryAsync<Order>(
+    $"{Order.Select} WHERE status = {query.Status} AND customer_name IN {query.Names}", ct);
 ```
 
 The other read shapes take the same interpolated SQL on the same session:
@@ -362,14 +377,19 @@ public sealed partial class ListOpenOrders(ISqlSession db)
   On any other provider it carries the text as written. [Listeners](#observability) see the text as written, with
   the parameters named.
 - **Checked like any fixed text.** A declared query is a [described statement](#described-statements): `db snapshot`
-  describes it, as its positional text, and the build checks it against the description (`ELSQL037`–`ELSQL041`), with
+  describes it, its placeholders written `@p0`, `@p1` like an interpolated statement's, and the build checks it against the description (`ELSQL037`–`ELSQL041`), with
   the record the method answers as the record it reads. Over the table of a [tenant-scoped](#rows-per-tenant) record
   it must name the tenant column (`ELSQL068`); a query meant for every tenant says so with
   `[SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "…")]` on the method.
 
 Keep the method where it is used: in the handler, or in its module when two handlers run the same query. There is no
-interface to implement and no repository to inject; the method is the query. A query whose shape changes with the
-request (an optional filter, a sort a request names, an `IN` list) stays an interpolated statement.
+interface to implement and no repository to inject; the method is the query.
+
+**Which form to write.** A query whose text is fixed is declared: its text is decided once, checked against the
+snapshot as written, bound without composing anything per call, and readable on its own. Interpolate when the shape
+changes with the request (an optional filter, a sort a request names, an `IN` list), when it answers a single value
+(`ExecuteScalarAsync`), or when it streams rows: this first step of declared queries answers rows and the rows
+changed only.
 
 ### Array parameters
 

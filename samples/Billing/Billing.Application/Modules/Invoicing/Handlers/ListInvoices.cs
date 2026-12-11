@@ -11,7 +11,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// permission (ADR-0141).</summary>
 [Handler("invoices.list")]
 [Cacheable(DurationSeconds = 30)]
-public sealed class ListInvoices(ISqlSession db, ICurrentUser user)
+public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
     : IHandler<ListInvoices.Query, Result<ListInvoices.Response>> {
     public sealed record Query : IQuery;
 
@@ -26,10 +26,15 @@ public sealed class ListInvoices(ISqlSession db, ICurrentUser user)
     public sealed record Response(IReadOnlyList<Item> Invoices);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var invoices = await db.QueryAsync<Invoice>(
-            $"{Invoice.Select} WHERE owner_id = {user.UserId} ORDER BY created_at DESC", ct);
+        var invoices = await OfOwnerAsync(db, user.UserId, ct);
 
         return new Response(invoices.ConvertAll(i => new Item(
             i.Id, i.Number, i.AmountCents, i.Currency, i.Status.ToString(), i.DueDate)));
     }
+
+    [SqlQuery("""
+        SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at
+        FROM invoices WHERE owner_id = @ownerId ORDER BY created_at DESC
+        """)]
+    private static partial Task<List<Invoice>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);
 }

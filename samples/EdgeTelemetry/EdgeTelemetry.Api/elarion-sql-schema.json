@@ -22,6 +22,11 @@
           "kind": "code",
           "version": "1",
           "name": "OutboxTableMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "OutboxTenantMigration"
         }
       ]
     },
@@ -286,6 +291,11 @@
         },
         {
           "name": "error",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
           "type": "text",
           "nullable": true
         }
@@ -599,7 +609,7 @@
       ]
     },
     {
-      "text": "SELECT time_bucket(INTERVAL '1 hour', recorded_at) AS bucket,\n       count(*)   AS samples,\n       avg(value) AS avg_value,\n       min(value) AS min_value,\n       max(value) AS max_value\nFROM readings\nWHERE device_id = $1 AND metric = $2 AND recorded_at >= $3\nGROUP BY 1\nORDER BY 1",
+      "text": "SELECT time_bucket(INTERVAL '1 hour', recorded_at) AS bucket,\n       count(*)   AS samples,\n       avg(value) AS avg_value,\n       min(value) AS min_value,\n       max(value) AS max_value\nFROM readings\nWHERE device_id = @p0 AND metric = @p1 AND recorded_at >= @p2\nGROUP BY 1\nORDER BY 1",
       "parameters": [
         "text",
         "text",

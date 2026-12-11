@@ -1,5 +1,7 @@
 using AwesomeAssertions;
+using Elarion.Migrations;
 using Elarion.Sql;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
 
@@ -46,5 +48,25 @@ public sealed class PostgreSqlDeclaredQueryTests(PostgreSqlKeyStatementsFixture 
         statements.Should().ContainSingle(text => text.StartsWith("UPDATE key_orders", StringComparison.Ordinal))
             .Which.Should().Contain("SET shipped_at = $1, status = $2").And.Contain("customer = $3")
             .And.Contain("'@notAPlaceholder' OR customer = $3");
+    }
+
+    [Fact]
+    public async Task ADeclaredQuery_IsDescribedByDbSnapshot_UnderItsCatalogText() {
+        SkipUnlessAvailable();
+        // The text the generator registers for KeyOrderQueries.OfCustomerAsync: its placeholders @p0, @p1 by first
+        // appearance. Regression: registered as its $n text, the describer could not derive its parameters.
+        const string catalogText =
+            "SELECT id, customer, status, shipped_at, version\nFROM key_orders\nWHERE customer = @p0 AND status = @p1\nORDER BY id";
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(fixture.ConnectionString);
+        await using var provider = services.BuildServiceProvider();
+        var tools = provider.GetRequiredService<IMigrationDatabaseTools>();
+
+        var described = (await tools.DescribeStatementsAsync([catalogText], Ct))!.Should().ContainSingle().Which;
+
+        described.Error.Should().BeNull();
+        described.Parameters.Should().HaveCount(2);
+        described.Columns.Select(column => column.Name).Should().Equal("id", "customer", "status", "shipped_at", "version");
     }
 }
