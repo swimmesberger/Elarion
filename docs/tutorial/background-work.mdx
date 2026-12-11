@@ -237,9 +237,14 @@ and delivery.
 ### Create the invoice and enqueue the send
 
 `CreateInvoice` persists a `Draft` invoice and **enqueues** the send job with the resilience policy in
-**deferred-retry** mode. Deferred retry releases scheduler capacity between attempts and exposes a
-`WaitingRetry` status — the right model when the caller wants to observe progress. The handler returns
-the stable `JobId` so the frontend can poll it.
+**deferred-retry** mode. Deferred retry releases scheduler capacity between attempts instead of holding a
+worker while it waits.
+
+The job is enqueued **after the commit**. A runtime job lives in memory and is not part of the command's
+transaction: enqueued inside the handler, it could start before the invoice commits, find no invoice and send
+nothing. `IAfterCommit` holds the work until the outermost handler returned a success and everything committed,
+then runs it before the response goes out. A failed or rolled-back command runs none of it
+([Work after the commit](/docs/concepts/persistence-and-transactions#work-after-the-commit)).
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/Handlers/CreateInvoice.cs"
 using System.ComponentModel;
@@ -251,6 +256,7 @@ using Billing.Application.Modules.Invoicing.Jobs;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Sql;
 
@@ -264,6 +270,7 @@ public sealed class CreateInvoice(
     IJobScheduler scheduler,
     IIntegrationEventBus integrationEvents,
     IAccountStanding accountStanding,
+    IAfterCommit afterCommit,
     TimeProvider clock
 ) : IHandler<CreateInvoice.Command, Result<CreateInvoice.Response>> {
     public sealed record Command : ICommand {
@@ -276,7 +283,7 @@ public sealed class CreateInvoice(
         public required DateOnly DueDate { get; init; }
     }
 
-    public sealed record Response(Guid InvoiceId, string Number, Guid SendJobId);
+    public sealed record Response(Guid InvoiceId, string Number);
 
     public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
         var client = await db.FindAsync(Client.ByKey(command.ClientId), ct);
@@ -308,16 +315,17 @@ public sealed class CreateInvoice(
         // Record the integration event in the same unit of work — it commits with the invoice, or not at all.
         await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id), ct);
 
-        var handle = await scheduler.EnqueueAsync<SendInvoiceEmailJob, SendInvoiceEmailPayload>(
+        // Send once the invoice has committed. The work gets the host's stopping token, not the request's.
+        afterCommit.Enqueue(async stopping => await scheduler.EnqueueAsync<SendInvoiceEmailJob, SendInvoiceEmailPayload>(
             new SendInvoiceEmailPayload { InvoiceId = invoice.Id },
             new ScheduledJobOptions {
                 ResiliencePolicy = InvoiceEmailPolicy.Reference,
                 ResilienceMode = ScheduledJobResilienceMode.DeferredRetry,
                 CorrelationId = invoice.Id.ToString(),
             },
-            ct);
+            stopping));
 
-        return new Response(invoice.Id, invoice.Number, handle.JobId);
+        return new Response(invoice.Id, invoice.Number);
     }
 }
 ```
@@ -329,7 +337,13 @@ question, so it stays in the handler, and a client of another account is as miss
 
 The insert, the outbox row and the commit are one transaction: the framework's transaction stage commits them when
 the handler returns a success. There is no `SaveChanges` to call, because the insert ran when `InsertAsync`
-returned.
+returned. The send job comes after all of that.
+
+<Callout type="info">
+  After-commit work is **best-effort and in-process**: if the process stops between the commit and the work, the
+  email is not sent. The `InvoiceCreated` event above is the durable record that the invoice exists; an application
+  that must never miss the email sends it from a consumer of that event, which the outbox delivers at least once.
+</Callout>
 
 </Step>
 
@@ -337,49 +351,38 @@ returned.
 
 ### Observe the send
 
-The frontend wants to show "Sending…", "Sent", or "Retrying". Expose the scheduler's in-memory state
-through `IJobSchedulerInspector` as a plain query.
-
-The query takes the **`JobId`** the create handler returned — not the `RunId`. That distinction
-matters here: `JobId` identifies the *logical* "send this invoice's email" operation and stays stable
-across every deferred-retry attempt, while each attempt gets its own `RunId`. `GetJob(jobId)` returns
-the aggregate state — `WaitingRetry` between attempts, `Succeeded` only once an attempt actually
-delivers, `Failed` once retries are exhausted — which is exactly what a caller asking "is the whole
-send done yet?" needs. `RunId` is for operator/diagnostic tooling acting on one specific attempt from
-a [snapshot](/docs/capabilities/scheduling/inspection); polling it would lose the handle the moment a retry starts
-a new run. See [JobId vs. RunId](/docs/capabilities/scheduling/runtime-jobs#jobid-vs-runid).
+The frontend wants to show when the email went out. The invoice already says so: the job moves it from `Draft` to
+`Sent` and records `SentAt`. So the status query reads the invoice, by the id the create handler returned:
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/Handlers/GetSendStatus.cs"
+using Billing.Application.Domain;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Scheduling;
+using Elarion.Abstractions.Identity;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
 [Handler("invoices.sendStatus")]
-public sealed class GetSendStatus(IJobSchedulerInspector scheduler)
+public sealed class GetSendStatus(ISqlSession db, ICurrentUser user)
     : IHandler<GetSendStatus.Query, Result<GetSendStatus.Response>> {
-    public sealed record Query(Guid JobId) : IQuery;
-    public sealed record Response(
-        string Status, int Attempt, int MaxAttempts,
-        DateTimeOffset? NextAttemptAt, string? LastError);
+    public sealed record Query(Guid InvoiceId) : IQuery;
+    public sealed record Response(string Status, DateTimeOffset? SentAt);
 
-    public ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var state = scheduler.GetJob(query.JobId);
-        Result<Response> result = state is null
-            ? AppError.NotFound($"No send job {query.JobId} is currently tracked.")
-            : new Response(
-                state.Status.ToString(), state.Attempt, state.MaxAttempts,
-                state.NextAttemptDueTimeUtc, state.LastError);
-        return ValueTask.FromResult(result);
+    public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
+        var invoice = await db.FindAsync(Invoice.ByKey(query.InvoiceId), ct);
+        if (invoice is null || invoice.OwnerId != user.UserId) {
+            return AppError.NotFound($"Invoice {query.InvoiceId} was not found.");
+        }
+
+        return new Response(invoice.Status.ToString(), invoice.SentAt);
     }
 }
 ```
 
-<Callout type="warn">
-  Scheduler state is **in-memory**. `GetJob` returns `null` after the process restarts or once a
-  terminal state ages out of retention — which the `NotFound` branch handles. For status that must
-  survive restarts, persist it yourself; this is the lightweight, in-process model by design.
-</Callout>
+The row is durable, so the answer survives a restart. The scheduler's own view of the job, its attempts and its
+next retry, is in-memory and keyed by the job's id (`IJobSchedulerInspector.GetJob`); it suits an operator's
+dashboard more than a caller. See [Inspection](/docs/capabilities/scheduling/inspection) and
+[JobId vs. RunId](/docs/capabilities/scheduling/runtime-jobs#jobid-vs-runid).
 
 </Step>
 

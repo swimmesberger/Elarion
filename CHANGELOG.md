@@ -1433,6 +1433,11 @@ minor releases may include breaking changes.
 - The EF Core and Identity packages move to 10.0.16, and `Elarion.AspNetCore.ProxyIdentity` references `Microsoft.Bcl.Cryptography` 10.0.16, the patched releases of [GHSA-47j5-f64q-w7xc](https://github.com/advisories/GHSA-47j5-f64q-w7xc) and [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). JwtBearer's IdentityModel still pulls the vulnerable `Microsoft.Bcl.Cryptography` 10.0.2, so the reference raises the floor for every application that uses the package; an application that uses JwtBearer directly needs the same reference.
 
 ### Documentation
+- **The Billing sample and the tutorial send the invoice email after the commit** (`samples/Billing`,
+  `docs/tutorial/background-work.mdx`, `docs/tutorial/frontend.mdx`). `CreateInvoice` enqueued the in-memory send job
+  inside its transaction, so the job could run before the invoice committed, find nothing and drop the email. It now
+  enqueues it on `IAfterCommit`. The response loses `sendJobId`, and `invoices.sendStatus` takes the invoice id and
+  answers from the invoice row (`status`, `sentAt`, `invoices.not_found`), which survives a restart.
 - **SQL mapping and Solution structure lead with the SQL tier** (`docs/capabilities/sql-mapping.mdx`,
   `docs/concepts/solution-structure.mdx`). SQL mapping no longer presents itself as the EF-free alternative: it is
   the main data-access path, with EF Core for applications already on it or on Identity's EF stores. Solution

@@ -14,11 +14,13 @@ using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
-/// <summary>Persists a <c>Draft</c> invoice and enqueues the send job in deferred-retry mode, returning
-/// the stable <c>JobId</c> so the caller can poll progress. Requires the <c>invoices.create</c> permission and
+/// <summary>Persists a <c>Draft</c> invoice and, once it has committed, enqueues the send job in deferred-retry mode;
+/// the caller follows the send through <see cref="GetSendStatus"/> with the invoice id. Requires the <c>invoices.create</c> permission and
 /// invalidates the cache of <c>invoices</c>, both by default (ADR-0141).
 /// The <see cref="InvoiceCreated"/> integration event is recorded in the same unit of work — it commits
-/// with the invoice, or not at all. The result names its declared errors (ADR-0170): the unknown client, and the
+/// with the invoice, or not at all. The send job is an in-memory runtime job, not part of the unit of work: enqueued
+/// inside the handler it could run before the invoice commits, find nothing, and drop the email, so it is enqueued on
+/// <see cref="IAfterCommit"/>, which runs it after the commit and before the response is returned (ADR-0123). The result names its declared errors (ADR-0170): the unknown client, and the
 /// credit-limit refusal that Core's account-standing contract returns.
 /// The invoice number is the count of the owner's invoices plus one: a read, then a write. <c>[Exclusive]</c> runs
 /// invoice creations one after another (ADR-0156), so two at once cannot read the same count and the second never
@@ -35,6 +37,7 @@ public sealed class CreateInvoice(
     IIntegrationEventBus integrationEvents,
     IAccountStanding accountStanding,
     IAuditScope audit,
+    IAfterCommit afterCommit,
     TimeProvider clock
 ) : IHandler<CreateInvoice.Command, Result<CreateInvoice.Response, InvoiceClientNotFound, CreditLimitExceeded>> {
     /// <summary>Tier-1 wire-shape constraints live here as DataAnnotations (ADR-0027); the "due date must be
@@ -50,7 +53,7 @@ public sealed class CreateInvoice(
         public required DateOnly DueDate { get; init; }
     }
 
-    public sealed record Response(Guid InvoiceId, string Number, Guid SendJobId);
+    public sealed record Response(Guid InvoiceId, string Number);
 
     public async ValueTask<Result<Response, InvoiceClientNotFound, CreditLimitExceeded>> HandleAsync(
         Command command, CancellationToken ct) {
@@ -90,18 +93,20 @@ public sealed class CreateInvoice(
         // Record the integration event in the same unit of work — it commits with the invoice, or not at all.
         await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id), ct);
 
-        var handle = await scheduler.EnqueueAsync<SendInvoiceEmailJob, SendInvoiceEmailPayload>(
+        // Send the email once the invoice is committed: a job enqueued now could run before the commit and find no
+        // invoice. Nothing runs when the command fails or rolls back. The work gets the host's stopping token.
+        afterCommit.Enqueue(async stopping => await scheduler.EnqueueAsync<SendInvoiceEmailJob, SendInvoiceEmailPayload>(
             new SendInvoiceEmailPayload { InvoiceId = invoice.Id },
             new ScheduledJobOptions {
                 ResiliencePolicy = InvoiceEmailPolicy.Reference,
                 ResilienceMode = ScheduledJobResilienceMode.DeferredRetry,
                 CorrelationId = invoice.Id.ToString()
             },
-            ct);
+            stopping));
 
         // The record already names the operation's resource, invoices; this pins which invoice.
         audit.SetResourceId(invoice.Id.ToString());
-        return new Response(invoice.Id, invoice.Number, handle.JobId);
+        return new Response(invoice.Id, invoice.Number);
     }
 }
 
