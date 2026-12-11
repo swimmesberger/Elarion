@@ -97,16 +97,21 @@ method the host calls. You will reference both below.
 ### Write the resilient send job
 
 The actual delivery is a runtime job — `IScheduledJob<TPayload>` — so it can be enqueued on demand with
-a typed payload. It loads the invoice, sends the email, and marks the invoice `Sent`. The
-no-op-if-not-`Draft` guard makes it **idempotent**, which matters because deferred retry may run a fresh
+a typed payload. It loads the invoice and its client by key, sends the email, and marks the invoice `Sent` with an
+update of two columns, `Invoice.Set.Status(…)` and `Invoice.Set.SentAt(…)`, without loading or writing the rest of
+the row. The no-op-if-not-`Draft` guard makes it **idempotent**, which matters because deferred retry may run a fresh
 attempt after a transient failure.
+
+A job has no pipeline transaction: each statement it runs on the session commits on its own. That is all this job
+needs, one update after the email went out. A job that must write several statements together opens a transaction
+of its own with `ISqlDatabase.BeginTransactionAsync`
+([Transactions](/docs/capabilities/sql-mapping#transactions-unit-of-work)).
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/Jobs/SendInvoiceEmailJob.cs"
 using Billing.Application.Domain;
 using Billing.Application.Modules.Invoicing.Services;
-using Billing.Application.Persistence;
 using Elarion.Abstractions.Scheduling;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
 
@@ -116,18 +121,19 @@ public sealed record SendInvoiceEmailPayload {
 
 [ScheduledJob("invoicing.sendInvoiceEmail")]
 public sealed class SendInvoiceEmailJob(
-    BillingDbContext db,
+    ISqlSession db,
     IInvoiceEmailSender email,
     TimeProvider clock
 ) : IScheduledJob<SendInvoiceEmailPayload> {
     public async ValueTask ExecuteAsync(
         SendInvoiceEmailPayload payload, IScheduledJobContext context, CancellationToken ct) {
-        var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == payload.InvoiceId, ct);
+        var invoice = await db.FindAsync(Invoice.ByKey(payload.InvoiceId), ct);
         if (invoice is null || invoice.Status != InvoiceStatus.Draft) {
             return;   // already sent, or rolled back — nothing to do
         }
 
-        var client = await db.Clients.FirstAsync(c => c.Id == invoice.ClientId, ct);
+        var client = await db.FindAsync(Client.ByKey(invoice.ClientId), ct)
+            ?? throw new InvalidOperationException($"Invoice {invoice.Number} has no client.");
         await email.SendAsync(new InvoiceEmail {
             To = client.Email,
             InvoiceNumber = invoice.Number,
@@ -135,9 +141,10 @@ public sealed class SendInvoiceEmailJob(
             Currency = invoice.Currency,
         }, ct);
 
-        invoice.Status = InvoiceStatus.Sent;
-        invoice.SentAt = clock.GetUtcNow();
-        await db.SaveChangesAsync(ct);
+        await db.UpdateAsync(
+            Invoice.ByKey(invoice.Id),
+            [Invoice.Set.Status(InvoiceStatus.Sent), Invoice.Set.SentAt(clock.GetUtcNow())],
+            ct);
     }
 }
 ```
@@ -183,28 +190,27 @@ while this read-only one simply doesn't use it:
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/Events/InvoiceNotifications.cs"
 using Billing.Application.Domain;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Messaging;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 using Microsoft.Extensions.Logging;
 
 namespace Billing.Application.Modules.Invoicing.Events;
 
 [ConsumeEvent]
 public sealed class InvoiceNotifications(
-    BillingDbContext db,
+    ISqlSession db,
     ILogger<InvoiceNotifications> logger
 ) : IHandler<InvoiceCreated> {
     public async ValueTask<Result> HandleAsync(InvoiceCreated e, CancellationToken ct) {
-        var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == e.InvoiceId, ct);
+        var invoice = await db.FindAsync(Invoice.ByKey(e.InvoiceId), ct);
         if (invoice is null) {
             return Result.Success();
         }
 
-        var client = await db.Clients.FirstAsync(c => c.Id == invoice.ClientId, ct);
+        var client = await db.FindAsync(Client.ByKey(invoice.ClientId), ct);
         // A real consumer would push to a webhook, search index, or notification service.
-        logger.LogInformation("Invoice {Number} created for {Email}", invoice.Number, client.Email);
+        logger.LogInformation("Invoice {Number} created for {Email}", invoice.Number, client?.Email);
         return Result.Success();
     }
 }
@@ -216,8 +222,8 @@ public sealed class InvoiceNotifications(
   shutdown token, not the create request's; by the time this runs, that request is long done.
 </Callout>
 
-`CreateInvoice` (next step) publishes this **immediately before `SaveChanges`**, so the event row is
-written in the same transaction as the invoice — commit them both, or neither. The consumer is a
+`CreateInvoice` (next step) publishes this after it inserts the invoice, on the same SQL session, so the event row
+is written in the same transaction as the invoice — commit them both, or neither. The consumer is a
 `[ConsumeEvent]` handler, so it is discovered, registered, and module-gated automatically like every
 other handler; the
 host only chooses *how* delivery happens by wiring the [transactional outbox](/docs/capabilities/events/backends#transactional-outbox)
@@ -242,19 +248,18 @@ using Billing.Application.Domain;
 using Billing.Application.Modules.Core.Contracts;
 using Billing.Application.Modules.Invoicing.Events;
 using Billing.Application.Modules.Invoicing.Jobs;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Scheduling;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
 [Handler("invoices.create")]   // a command on invoices: a success evicts the "invoices" cache
 [Description("Creates a draft invoice and sends it to the client in the background.")]
 public sealed class CreateInvoice(
-    BillingDbContext db,
+    ISqlSession db,
     ICurrentUser user,
     IJobScheduler scheduler,
     IIntegrationEventBus integrationEvents,
@@ -274,9 +279,8 @@ public sealed class CreateInvoice(
     public sealed record Response(Guid InvoiceId, string Number, Guid SendJobId);
 
     public async ValueTask<Result<Response>> HandleAsync(Command command, CancellationToken ct) {
-        var clientExists = await db.Clients
-            .AnyAsync(c => c.OwnerId == user.UserId && c.Id == command.ClientId, ct);
-        if (!clientExists) {
+        var client = await db.FindAsync(Client.ByKey(command.ClientId), ct);
+        if (client is null || client.OwnerId != user.UserId) {
             return AppError.NotFound($"Client {command.ClientId} was not found.");
         }
 
@@ -287,8 +291,9 @@ public sealed class CreateInvoice(
             return standing.Error;
         }
 
-        var count = await db.Invoices.CountAsync(i => i.OwnerId == user.UserId, ct);
-        var invoice = new Invoice {
+        var count = await db.ExecuteScalarAsync<long>(
+            $"SELECT count(*) FROM {Invoice.Table} WHERE owner_id = {user.UserId}", ct);
+        var invoice = await db.InsertAsync(new Invoice {
             Id = Guid.CreateVersion7(),
             OwnerId = user.UserId,
             ClientId = command.ClientId,
@@ -298,12 +303,10 @@ public sealed class CreateInvoice(
             Status = InvoiceStatus.Draft,
             DueDate = command.DueDate,
             CreatedAt = clock.GetUtcNow(),
-        };
+        }, ct);
 
-        db.Invoices.Add(invoice);
         // Record the integration event in the same unit of work — it commits with the invoice, or not at all.
         await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id), ct);
-        await db.SaveChangesAsync(ct);
 
         var handle = await scheduler.EnqueueAsync<SendInvoiceEmailJob, SendInvoiceEmailPayload>(
             new SendInvoiceEmailPayload { InvoiceId = invoice.Id },
@@ -322,7 +325,11 @@ public sealed class CreateInvoice(
 The `[Range]` and `[Length]` attributes on the `Command` are the input rules — enforced by the
 auto-attached [validation gate](/docs/concepts/validation) before the transaction opens, and exported
 to the operation schema and the frontend's Zod client. The existence check on `ClientId` is a database
-question, so it stays in the handler.
+question, so it stays in the handler, and a client of another account is as missing as one that does not exist.
+
+The insert, the outbox row and the commit are one transaction: the framework's transaction stage commits them when
+the handler returns a success. There is no `SaveChanges` to call, because the insert ran when `InsertAsync`
+returned.
 
 </Step>
 
@@ -384,19 +391,17 @@ The invoices table reads through a cached query, invalidated by the `invoices` t
 `CreateInvoice` succeeds.
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/Handlers/ListInvoices.cs"
-using System.Collections.Generic;
 using Billing.Application.Domain;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
 [Cacheable(DurationSeconds = 30)]   // tagged "invoices", the operation's resource
 [Handler("invoices.list")]
-public sealed class ListInvoices(BillingDbContext db, ICurrentUser user)
+public sealed class ListInvoices(ISqlSession db, ICurrentUser user)
     : IHandler<ListInvoices.Query, Result<ListInvoices.Response>> {
     public sealed record Query : IQuery;
     public sealed record Item(
@@ -404,14 +409,11 @@ public sealed class ListInvoices(BillingDbContext db, ICurrentUser user)
     public sealed record Response(IReadOnlyList<Item> Invoices);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var items = await db.Invoices
-            .Where(i => i.OwnerId == user.UserId)
-            .OrderByDescending(i => i.CreatedAt)
-            .Select(i => new Item(
-                i.Id, i.Number, i.AmountCents, i.Currency, i.Status.ToString(), i.DueDate))
-            .ToListAsync(ct);
+        var invoices = await db.QueryAsync<Invoice>(
+            $"{Invoice.Select} WHERE owner_id = {user.UserId} ORDER BY created_at DESC", ct);
 
-        return new Response(items);
+        return new Response(invoices.ConvertAll(i => new Item(
+            i.Id, i.Number, i.AmountCents, i.Currency, i.Status.ToString(), i.DueDate)));
     }
 }
 ```
@@ -423,22 +425,22 @@ public sealed class ListInvoices(BillingDbContext db, ICurrentUser user)
 ### Chase overdue invoices nightly
 
 A recurring [scheduled job](/docs/capabilities/scheduling/schedules) flags sent-but-unpaid invoices as overdue
-every morning. It uses **inline** resilience (`[Resilient]`) — short, idempotent work where one
+every morning. It is one `UPDATE`, so the database changes every matching row at once and no row is loaded into
+the process. It uses **inline** resilience (`[Resilient]`) — short, idempotent work where one
 occurrence owns its retries — and a config placeholder for the schedule so operators can retune it
 without a redeploy.
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/Jobs/OverdueReminderJob.cs"
 using Billing.Application.Domain;
-using Billing.Application.Persistence;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Scheduling;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 using Microsoft.Extensions.Logging;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
 
 public sealed class OverdueReminderJob(
-    BillingDbContext db,
+    ISqlSession db,
     TimeProvider clock,
     ILogger<OverdueReminderJob> logger
 ) {
@@ -450,16 +452,13 @@ public sealed class OverdueReminderJob(
         Enabled = "${Modules:Invoicing:Enabled:-true}")]
     public async ValueTask RunAsync(CancellationToken ct) {
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
-        var overdue = await db.Invoices
-            .Where(i => i.Status == InvoiceStatus.Sent && i.DueDate < today)
-            .ToListAsync(ct);
+        var flagged = await db.ExecuteAsync(
+            $"""
+             UPDATE {Invoice.Table} SET status = {InvoiceStatus.Overdue}
+             WHERE status = {InvoiceStatus.Sent} AND due_date < {today}
+             """, ct);
 
-        foreach (var invoice in overdue) {
-            invoice.Status = InvoiceStatus.Overdue;
-        }
-
-        await db.SaveChangesAsync(ct);
-        logger.LogInformation("Flagged {Count} invoices as overdue", overdue.Count);
+        logger.LogInformation("Flagged {Count} invoices as overdue", flagged);
     }
 }
 ```
