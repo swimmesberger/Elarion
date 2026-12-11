@@ -823,6 +823,14 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Npgsql's statement log follows the environment** (`Elarion.Sql.PostgreSql`). Npgsql logs every statement at
+  `Information`, and `UsePostgreSql` hands it the host's logger factory, so a host left at the default level wrote a
+  line per statement in production unless its `appsettings.json` lowered `Npgsql`. The registration now sets a default
+  for the `Npgsql` category: `Information` in Development, where the statements are as useful as EF Core's command log,
+  and `Warning` elsewhere. A level the application names for `Npgsql`, in configuration or with `AddFilter`, still wins;
+  a host that passes in its own `NpgsqlDataSource` gets no default. To keep the statements outside Development, set
+  `Logging:LogLevel:Npgsql` to `Information`. See
+  [Logging](https://elarion.wimmesberger.dev/docs/capabilities/hosting#logging).
 - **A request member's initializer is a default, also when it equals the CLR default** (`Elarion`, `Elarion.Schema`,
   ADR-0184). `bool StartRaising { get; set; } = false` and `Condition Condition { get; set; } = Condition.Strong` (the
   enum's first member) were exported as required, because an initializer equal to the CLR default is invisible on a
