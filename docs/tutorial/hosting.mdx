@@ -38,8 +38,7 @@ tutorial uses the multi-project split because it is the shape that grows well.
 
 ### Install the remaining host packages
 
-The host adds the durable idempotency store, the EF Core step source of the migration plan, authentication and
-OpenTelemetry on top of the Elarion packages from
+The host adds the durable idempotency store, authentication and OpenTelemetry on top of the Elarion packages from
 [the overview](/docs/tutorial#scaffold-the-solution). The invoicing module consumes integration events, and their
 [inbox](/docs/capabilities/events/consuming-events) keeps its keys in the idempotency store; without one the host
 refuses to start and says so.
@@ -47,7 +46,6 @@ refuses to start and says so.
 ```bash
 cd src/Billing.Api
 dotnet add package Elarion.Idempotency.PostgreSql
-dotnet add package Elarion.Migrations.EntityFrameworkCore
 dotnet add package Microsoft.AspNetCore.Authentication.JwtBearer
 dotnet add package Microsoft.Bcl.Cryptography --version 10.0.16
 dotnet add package OpenTelemetry.Extensions.Hosting
@@ -77,11 +75,9 @@ vulnerability, and with warnings treated as errors the restore fails on it
 The host names its database and the options only it can give. One call composes the rest.
 
 ```csharp title="src/Billing.Api/Program.cs"
+using Billing.Application.Modules.Core;
 using Billing.Application.Modules.Invoicing.Services;
-using Billing.Application.Persistence;
 using Billing.Infrastructure.Email;
-using Elarion.Migrations.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
@@ -89,29 +85,25 @@ var builder = WebApplication.CreateSlimBuilder(args);
 // The slim builder leaves HTTPS out; serve https://localhost, where Kestrel speaks HTTP/2.
 builder.WebHost.UseKestrelHttpsConfiguration();
 
-// The migration plan, applied when the host starts: the EF Core migrations of the billing context, and the tables the
-// outbox and the audit trail ship as migration streams of their own. Registered before AddElarion, so it runs before
-// the outbox's worker (hosted services start in registration order).
-builder.Services.AddElarionMigrations(o => o.AddEntityFrameworkMigrations<BillingDbContext>());
+// The migration plan, applied when the host starts: the application's scripts, and the tables the outbox, the audit
+// trail and the idempotency store ship as migration streams of their own. Registered before AddElarion, so it runs
+// before the outbox's worker (hosted services start in registration order).
+builder.Services.AddElarionMigrations(
+    migrations => migrations.AddScripts(typeof(CoreModule).Assembly, "Billing.Application.Migrations."));
 
 // The composition entry. The database is named once: PostgreSQL, whose scoped SQL session owns the connection and the
-// transaction of a request and is the unit of work behind every command's transaction stage. The context lives in the
-// application's persistence layer (the database is application logic); it is created on the session's connection and
-// enlists in its transaction, so handlers inject the concrete BillingDbContext. Because the modules use them and their
-// packages are referenced, this call also registers the outbox, the audit trail, the idempotency store, the scheduler,
-// the resilience runtime with the generated policies, the handler cache, the validator, the operation wire and MCP.
+// transaction of a request and is the unit of work behind every command's transaction stage. Because the modules use
+// them and their packages are referenced, this call also registers the outbox, the audit trail, the idempotency store,
+// the scheduler, the resilience runtime with the generated policies, the handler cache, the validator, the operation
+// wire and MCP.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
-    .UseDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection))
     .UseMcp(mcp => mcp.ServerName = "Billing")
     // Transport-neutral current user, filled from the authenticated principal's claims.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     // Handler authorization: every handler requires a signed-in caller holding the permission named like its
     // operation (clients.create, invoices.list, …) unless it declares otherwise. This line says who holds them.
     .UseAuthorization(grants => grants.GrantAll("admin")));
-
-// Change capture adds the field-level changes of the billing context's [Audited] entities to the audit trail.
-builder.Services.AddElarionAuditChangeCapture<BillingDbContext>();
 
 // Infrastructure capability: the concrete email sender behind the module's port. (The account-standing
 // policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it self-registers.)
@@ -135,6 +127,10 @@ builder.Services.AddOpenTelemetry()
         .AddMeter("Elarion.*")
         .AddAspNetCoreInstrumentation()
         .AddOtlpExporter());
+
+// The application's command line: `dotnet run -- db status`, `db migrate`, `db snapshot`, `migration add <name>` run
+// here with every registration above and end the process; any other arguments start the host.
+if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
 ```
 
 A host that lacks something does not start half-composed. Without `UsePostgreSql`, or with an `[Auditable]` handler
@@ -161,13 +157,14 @@ app.UseAuthorization();
 app.MapElarion().RequireAuthorization();
 
 app.Run();
+return 0;
 ```
 
 <Callout type="info">
   Keep infrastructure work out of the code between `builder.Build()` and `app.Run()`: the
   [schema export](/docs/capabilities/transports/schema-generation) runs it at build time. The migrations run in the
-  migration plan, a hosted service, which the export never starts. A C# backfill or a SQL script between two EF
-  migrations joins the same [migration plan](/docs/capabilities/migrations).
+  migration plan, a hosted service, which the export never starts. A C# backfill between two scripts joins the same
+  [migration plan](/docs/capabilities/migrations) as a code step.
 </Callout>
 
 `MapElarion` maps each operation at its own URL, `POST /rpc/clients.create`, and publishes every handler that carries
@@ -177,7 +174,7 @@ a different projection. None of the Billing handlers opt in so far; making one R
 ```csharp
 [HttpEndpoint("clients/{id}")]   // verb inferred from the IQuery marker → GET /clients/{id}
 [Handler("clients.get")]         // …and still an operation and an MCP tool — one handler, every transport
-public sealed class GetClient(BillingDbContext db)
+public sealed class GetClient(ISqlSession db, ICurrentUser user)
     : IHandler<GetClient.Query, Result<GetClient.Response>> { /* … */ }
 ```
 
@@ -258,7 +255,8 @@ curl -s -X QUERY https://localhost:7100/rpc/clients.list \
 ```
 
 A success returns `200` with `{ "id": "…", "number": "C-000001" }`; a duplicate email returns `409` with a problem
-details body whose `code` is the conflict's code, mapped from `AppError.Conflict`. See
+details body whose `code` is `clients.email_taken` and whose `data` is `{ "email": "…" }`, mapped from the declared
+error `ClientEmailTaken`. See
 [Operation wire](/docs/capabilities/transports/operations#answers-and-error-codes) for every answer. The MCP server is live at `/mcp` for any MCP client, exposing
 `clients.create`, `invoices.create`, and the rest as tools.
 

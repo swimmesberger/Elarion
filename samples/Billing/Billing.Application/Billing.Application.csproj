@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Billing sample — shared-kernel entities, modules, handlers, and the persistence layer (configuration, the concrete DbContext, and migrations). The database is application logic, so it lives here, not in Infrastructure.</Description>
+    <Description>Billing sample — the shared-kernel SQL records, modules, handlers, and the migration scripts. The database is application logic, so it lives here, not in Infrastructure.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -13,40 +13,43 @@
          snapshot row (written on the SQL session, its table a migration stream of its own, ADR-0145), so it
          survives idle passivation and restarts. -->
     <ProjectReference Include="..\..\..\src\Elarion.Actors.PostgreSql\Elarion.Actors.PostgreSql.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.EntityFrameworkCore\Elarion.EntityFrameworkCore.csproj"/>
-    <!-- The persistence layer (DbContext, entity configurations) lives in the application, because the database is
-         application logic, not an infrastructure detail. Handlers publish integration events to the outbox. -->
+    <!-- The SQL tier (ADR-0058, ADR-0142): the [SqlRecord]s and the SQL session handlers inject. The records and the
+         migration scripts live in the application, because the database is application logic, not an infrastructure
+         detail. Handlers publish integration events to the outbox, on the same session. -->
+    <ProjectReference Include="..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
     <!-- Framework audit trail (ADR-0045, ADR-0145): the durable trail on the SQL session, with its own migration
-         stream, and change capture for the [Audited] entities of BillingDbContext. Handlers opt in with [Auditable]. -->
+         stream. Handlers opt in with [Auditable]. -->
     <ProjectReference Include="..\..\..\src\Elarion.Auditing.PostgreSql\Elarion.Auditing.PostgreSql.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.Auditing.EntityFrameworkCore\Elarion.Auditing.EntityFrameworkCore.csproj"/>
     <!-- Declarative request validation (ADR-0027): referencing Elarion.Validation is what activates the
          resolver generator, which turns the DataAnnotations on handler request DTOs into per-module
          IValidatableInfoResolvers wired through each module's ConfigureDefaultServices. -->
     <ProjectReference Include="..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
   </ItemGroup>
 
-  <!-- Building from source, the generators are referenced as analyzers (consuming Elarion from NuGet
-       they ship bundled in the Elarion / Elarion.EntityFrameworkCore packages). The EF Core generator
-       runs here because this assembly now holds the whole persistence layer — the [EntityConfiguration]
-       types AND the concrete BillingDbContext — so it emits the DbSets and ConfigureElarion in one
-       place (no cross-assembly manifest needed). -->
+  <!-- Building from source, the generators are referenced as analyzers (consuming Elarion from NuGet they ship bundled
+       in the Elarion / Elarion.Sql packages). The SQL generator runs here because this assembly declares the
+       [SqlRecord]s. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
-    <ProjectReference Include="..\..\..\src\Elarion.EntityFrameworkCore.Generators\Elarion.EntityFrameworkCore.Generators.csproj"
+    <ProjectReference Include="..\..\..\src\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
   </ItemGroup>
 
+  <!-- The application's schema snapshot (ADR-0150), which the host's db snapshot command writes next to it: the build
+       checks the SQL records and the statements against it. Elarion.Sql's targets, which read the property, are
+       imported by samples/Directory.Build.targets. -->
+  <PropertyGroup>
+    <ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../Billing.Api/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
+  </PropertyGroup>
+
+  <!-- The application's migration stream: the schema scripts, embedded under Billing.Application.Migrations, which the
+       host hands to AddElarionMigrations. -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
-    <!-- The concrete DbContext lives here, so the Npgsql provider does too. Provider *registration*
-         (UseNpgsql + connection string) stays in the host. This sample builds its schema from the model on
-         startup (EnsureCreated), so it needs no EF migrations and no Microsoft.EntityFrameworkCore.Design. -->
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL"/>
+    <EmbeddedResource Include="Migrations/**/*.sql"/>
   </ItemGroup>
 
 </Project>

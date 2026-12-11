@@ -1,59 +1,67 @@
 ---
 title: Model the domain
-description: Define the billing entities, the BillingDbContext data-access context, and the Core, Clients, and Invoicing modules.
+description: Write the billing schema as a migration script, map its rows with [SqlRecord], and define the Core, Clients, and Invoicing modules.
 ---
 
-Billing has two entities — `Client` and `Invoice` — and three modules. **Clients** and **Invoicing**
+Billing has two tables — `clients` and `invoices` — and three modules. **Clients** and **Invoicing**
 are modules the host will let configuration switch off; **Core** is an always-on foundation module that owns shared
-services. In this step
-you define the data model and the module boundaries; the handlers come in
+services. In this step you write the schema, map its rows and define the module boundaries; the handlers come in
 [Write the features](/docs/tutorial/features).
 
 <Steps>
 
 <Step>
 
-### Define the entities
+### Write the schema
 
-Entities are plain classes — generation is driven by an `[EntityConfiguration]` on each entity's
-`IEntityTypeConfiguration<T>` (which you add a couple of steps down), not by a marker on the entity
-itself. Both carry an `OwnerId` — the id of the signed-in account that owns the row — which is what
-later lets reads and caches be scoped per user.
+The schema is SQL, in a migration script the application project embeds. The [migration plan](/docs/capabilities/migrations)
+applies every script it has not applied yet, in version order, before the host reports ready, and records each in
+`elarion_schema_history`. A later change is a new script, `V2__…`; a script that ran is never edited.
 
-```csharp title="src/Billing.Application/Domain/Client.cs"
-namespace Billing.Application.Domain;
-
-public sealed class Client {
-    public Guid Id { get; set; }
-    public required string OwnerId { get; set; }
-    public required string Number { get; set; }
-    public required string Name { get; set; }
-    public required string Email { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-}
+```xml title="src/Billing.Application/Billing.Application.csproj"
+<ItemGroup>
+  <EmbeddedResource Include="Migrations/**/*.sql" />
+</ItemGroup>
 ```
 
-```csharp title="src/Billing.Application/Domain/Invoice.cs"
-namespace Billing.Application.Domain;
+```sql title="src/Billing.Application/Migrations/V1__create_schema.sql"
+CREATE TABLE clients
+(
+  id         uuid        PRIMARY KEY,
+  owner_id   text        NOT NULL,
+  number     text        NOT NULL,
+  name       text        NOT NULL,
+  email      text        NOT NULL,
+  created_at timestamptz NOT NULL,
+  CONSTRAINT ux_clients_owner_number UNIQUE (owner_id, number),
+  CONSTRAINT ux_clients_owner_email UNIQUE (owner_id, email)
+);
 
-public sealed class Invoice {
-    public Guid Id { get; set; }
-    public required string OwnerId { get; set; }
-    public Guid ClientId { get; set; }
-    public required string Number { get; set; }
-    public long AmountCents { get; set; }
-    public required string Currency { get; set; }
-    public InvoiceStatus Status { get; set; }
-    public DateOnly DueDate { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-    public DateTimeOffset? SentAt { get; set; }
-}
+CREATE TABLE invoices
+(
+  id           uuid        PRIMARY KEY,
+  owner_id     text        NOT NULL,
+  client_id    uuid        NOT NULL REFERENCES clients (id),
+  number       text        NOT NULL,
+  amount_cents bigint      NOT NULL CHECK (amount_cents > 0),
+  currency     text        NOT NULL CHECK (length(currency) = 3),
+  status       text        NOT NULL,
+  due_date     date        NOT NULL,
+  created_at   timestamptz NOT NULL,
+  sent_at      timestamptz,
+  CONSTRAINT ux_invoices_owner_number UNIQUE (owner_id, number)
+);
 
-public enum InvoiceStatus { Draft, Sent, Paid, Overdue, Cancelled }
+CREATE INDEX invoices_owner_status_due_idx ON invoices (owner_id, status, due_date);
 ```
+
+Both tables carry an `owner_id` — the id of the signed-in account that owns the row — which is what later lets reads
+and caches be scoped per user. The constraints are business rules the database keeps: one account cannot have two
+clients with the same email, whoever writes concurrently. You will see the handler answer that constraint as a typed
+error in the next step.
 
 <Callout type="info">
-  Money is stored as integer minor units (`AmountCents`) to avoid floating-point rounding. The handlers
+  Money is stored as integer minor units (`amount_cents`) to avoid floating-point rounding. The handlers
   expose it as cents on the wire too, so the frontend formats it once at the edge.
 </Callout>
 
@@ -61,108 +69,90 @@ public enum InvoiceStatus { Draft, Sent, Paid, Overdue, Cancelled }
 
 <Step>
 
+### Map the rows
+
+A row is a `partial` record marked `[SqlRecord]`, named after its table. The SQL generator writes its mapper at build
+time: no reflection, and a property it cannot map is a build error. Columns are the properties' names in snake_case
+(`OwnerId` → `owner_id`); `[SqlKey]` marks the key, which gives the record its key statements.
+
+```csharp title="src/Billing.Application/Domain/Client.cs"
+using Elarion.Abstractions;
+using Elarion.Sql;
+
+namespace Billing.Application.Domain;
+
+[SqlRecord("clients")]
+[SqlUnique("ux_clients_owner_email", typeof(ClientEmailTaken))]
+public sealed partial record Client {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string OwnerId { get; init; }
+    public required string Number { get; init; }
+    public required string Name { get; init; }
+    public required string Email { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+}
+
+[DeclaredError("clients.email_taken", ErrorKind.Conflict, Message = "A client with this email already exists.")]
+public sealed record ClientEmailTaken(string Email);
+```
+
+`[SqlUnique]` maps the constraint `ux_clients_owner_email` to a [declared error](/docs/concepts/results-and-errors#declared-errors-the-cases-of-the-result):
+an insert that violates it answers `ClientEmailTaken`, built from the row, as a case of its result, instead of
+throwing. The error's code and its `email` reach the operation's schema and the generated TypeScript client.
+
+```csharp title="src/Billing.Application/Domain/Invoice.cs"
+using Elarion.Sql;
+
+namespace Billing.Application.Domain;
+
+[SqlRecord("invoices")]
+public sealed partial record Invoice {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string OwnerId { get; init; }
+    public required Guid ClientId { get; init; }
+    public required string Number { get; init; }
+    public required long AmountCents { get; init; }
+    public required string Currency { get; init; }
+    public required InvoiceStatus Status { get; init; }   // stored by its name: 'Draft', 'Sent', …
+    public required DateOnly DueDate { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+    public DateTimeOffset? SentAt { get; init; }
+}
+
+public enum InvoiceStatus { Draft, Sent, Paid, Overdue, Cancelled }
+```
+
+For each record the generator emits, among others:
+
+- `Client.Select` and `Client.Table`, trusted fragments to splice into the SQL you write;
+- `Client.ByKey(id)` and the key statements on the session: `FindAsync`, `UpdateAsync`, `DeleteAsync`;
+- `Invoice.Set.Status(…)`, one typed assignment per column, for an update of single columns;
+- `InsertAsync(row)`, which answers the row as stored.
+
+Everything else is SQL you write, with interpolated values that become parameters. See
+[SQL mapping](/docs/capabilities/sql-mapping) for the whole surface.
+
+</Step>
+
+<Step>
+
 ### Plan the data access
 
-Handlers inject the concrete `BillingDbContext` directly — the database *is* application logic, accessed
-on its own terms, so there is [no repository layer](/docs/concepts/handlers#accessing-data) and no
-context interface. You abstract intent-only dependencies (sending email behind an `IEmailSender`); you do
-not abstract the database, because you depend on its specifics — constraints, indexes, raw SQL. The
-context itself, its `[EntityConfiguration]` classes, and the migrations all live in the application's
-shared `Persistence` layer; only provider registration (`UseNpgsql` plus the connection string) is the
-host's job.
+Handlers inject the scoped `ISqlSession` directly — the database *is* application logic, accessed on its own terms, so
+there is [no repository layer](/docs/concepts/handlers#accessing-data). You abstract intent-only dependencies
+(sending email behind an `IInvoiceEmailSender`); you do not abstract the database, because you depend on its specifics —
+constraints, indexes, the SQL you write. The schema and the records live in the application project; only the
+provider registration (`UsePostgreSql` and the connection string) is the host's job.
 
-You define `BillingDbContext` a couple of steps down. It carries `[GenerateDbSets]`, and the
-[EF Core generator](/docs/capabilities/entity-framework) emits a `DbSet<T>` for every
-`[EntityConfiguration]` entity straight onto that concrete class — `DbSet<Client> Clients` and
-`DbSet<Invoice> Invoices` after the next build.
+The session is the scope's unit of work: a command's statements run in one transaction that commits when its
+`Result` succeeds and rolls back otherwise, and the outbox and the audit trail write in the same transaction. There is
+no change tracker and no `SaveChanges`: a statement has run when its call returns.
 
-</Step>
-
-<Step>
-
-### Add entity configuration
-
-Configuration is part of the shared **data layer**, not feature-owned, and the generator discovers it
-wherever it lives. The `[EntityConfiguration]` attribute on each `IEntityTypeConfiguration<T>` is the single source of truth for
-an entity's participation — it drives both the generated `DbSet<T>` and the `Configure(...)` application,
-so a configured entity is a discovered entity (a plain `IEntityTypeConfiguration<T>` with no attribute is
-ignored). Because configuration is part of the shared data layer, it lives in a `Persistence` layer — a sibling of
-`Modules`, under no `[AppModule]` — not inside a module; see
-[solution structure](/docs/concepts/solution-structure). It references only the shared-kernel entity, so
-it never crosses a module boundary (ELMOD002 only inspects constructor/field/property surface, never the
-`Configure` body). The generator emits direct `ApplyConfiguration<T>` calls — no
-`ApplyConfigurationsFromAssembly` reflection.
-
-```csharp title="src/Billing.Application/Persistence/ClientConfiguration.cs"
-using Billing.Application.Domain;
-using Elarion.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Metadata.Builders;
-
-namespace Billing.Application.Persistence;
-
-[EntityConfiguration]
-public sealed class ClientConfiguration : IEntityTypeConfiguration<Client> {
-    public void Configure(EntityTypeBuilder<Client> builder) {
-        builder.HasKey(c => c.Id);
-        builder.HasIndex(c => new { c.OwnerId, c.Number }).IsUnique();
-        builder.Property(c => c.Name).HasMaxLength(200);
-        builder.Property(c => c.Email).HasMaxLength(320);
-    }
-}
-```
-
-```csharp title="src/Billing.Application/Persistence/InvoiceConfiguration.cs"
-using Billing.Application.Domain;
-using Elarion.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Metadata.Builders;
-
-namespace Billing.Application.Persistence;
-
-[EntityConfiguration]
-public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice> {
-    public void Configure(EntityTypeBuilder<Invoice> builder) {
-        builder.HasKey(i => i.Id);
-        builder.HasIndex(i => new { i.OwnerId, i.Number }).IsUnique();
-        builder.HasIndex(i => new { i.OwnerId, i.Status, i.DueDate });
-        builder.Property(i => i.Currency).HasMaxLength(3);
-        builder.Property(i => i.Status).HasConversion<string>();
-    }
-}
-```
-
-</Step>
-
-<Step>
-
-### Implement the concrete context in the persistence layer
-
-The concrete `BillingDbContext` lives in the application's persistence layer — the database is application
-logic, not an infrastructure detail — beside the configurations and migrations. Annotate it with
-`[GenerateDbSets]`: the generator emits the matching `DbSet` properties into this partial class and a
-`ConfigureElarion` call that applies every discovered configuration.
-
-```csharp title="src/Billing.Application/Persistence/BillingDbContext.cs"
-using Elarion.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore;
-
-namespace Billing.Application.Persistence;
-
-[GenerateDbSets]
-public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> options)
-    : DbContext(options) {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        base.OnModelCreating(modelBuilder);
-        ConfigureElarion(modelBuilder);   // generated
-    }
-}
-```
-
-<Callout type="info">
-  `[GenerateDbSets]` goes on the concrete context, the single declaration point for the model. The
-  generated `DbSet`s and `ConfigureElarion` are emitted onto this class, so handlers query it directly.
-</Callout>
+The records live in the shared-kernel `Domain` namespace, under no `[AppModule]`, because more than one module
+reads them: Core's credit policy sums invoices, and the send job reads the client of an invoice. A table only one
+module touches can keep its record inside that module, and a module that owns a schema of its own
+(`[AppModule("Invoicing", Schema = "invoicing")]`) brings its own migration scripts; see
+[Module migration streams](/docs/capabilities/migrations#module-migration-streams).
 
 </Step>
 
@@ -173,9 +163,8 @@ public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> 
 A module is a static partial class marked with `[AppModule]` at the root of a namespace. Everything
 under that namespace belongs to the module, and the generators register its handlers, services, and
 validation metadata for you — the host bootstrapper calls a generated `ConfigureDefaultServices`, behind the
-module's switch when the host makes it switchable, so there are no `Add{Module}…()` calls to write. A module declares only its JSON
-resolver and any extra, non-generated wiring in `ConfigureServices`. See
-[Conventions](/docs/reference/conventions).
+module's switch when the host makes it switchable, so there are no `Add{Module}…()` calls to write. A module declares
+only extra, non-generated wiring in `ConfigureServices`. See [Conventions](/docs/reference/conventions).
 
 **Core** is a foundation module: the host will not name it switchable, so it is always on. It owns always-on
 *domain* capabilities other modules build on — such as the account-standing (credit) policy you add next, which
@@ -220,49 +209,36 @@ and responses, and each module contributes its own.
 <Callout type="info">
   Because the host names Invoicing switchable, an operator can switch it off entirely with
   `"Modules": { "Invoicing": { "Enabled": false } }` — handlers, endpoints, JSON metadata, **and**
-  scheduled jobs disappear together. Setting it for Core makes the host refuse to start, by design.
+  scheduled jobs disappear together. Its tables stay: switching a module off never drops data. Setting it for Core
+  makes the host refuse to start, by design.
 </Callout>
 
 </Step>
 
 <Step>
 
-### Create the migration
+### Check the records against the schema
 
-With the model and context in place, generate the initial migration and apply it. The host is the
-startup project (it owns the connection string); the migration lands in the application's persistence layer beside `BillingDbContext`.
-
-The host needs to register `BillingDbContext` before EF tooling can find it. Add this to
-`Program.cs` for now (the [Host the API](/docs/tutorial/hosting) step fleshes the rest out):
-
-```csharp title="src/Billing.Api/Program.cs"
-using Billing.Application.Persistence;
-using Microsoft.EntityFrameworkCore;
-
-var builder = WebApplication.CreateSlimBuilder(args);
-
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
-    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection)));
-
-var app = builder.Build();
-app.Run();
-```
-
-Handlers inject `BillingDbContext` directly. The transaction boundary does not need the context at all: it
-goes through the `IUnitOfWork` seam, the SQL session that `UsePostgreSql` registers and the context enlists in.
+Once the host is wired ([Host the API](/docs/tutorial/hosting)), the application's command line writes a **schema
+snapshot**: it migrates a throwaway database with the plan and records every table, column and constraint, and every
+statement the application's SQL runs, in `elarion-sql-schema.json`.
 
 ```bash
-dotnet ef migrations add Initial \
-  --project src/Billing.Application \
-  --startup-project src/Billing.Api
+dotnet run --project src/Billing.Api -- db snapshot
 ```
 
-You do not run `dotnet ef database update` by hand: the host applies pending migrations on startup
-(`await db.Database.MigrateAsync()` in [Host the API](/docs/tutorial/hosting)), against the database the
-Aspire app host provisions. To scaffold migrations without launching the host, add a
-[design-time factory](https://learn.microsoft.com/ef/core/cli/dbcontext-creation#from-a-design-time-factory)
-that supplies `UseNpgsql(...)` — the runnable sample includes one.
+Point the application project at the file, and the build checks the records and the statements against it:
+
+```xml title="src/Billing.Application/Billing.Application.csproj"
+<PropertyGroup>
+  <ElarionSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../Billing.Api/elarion-sql-schema.json</ElarionSqlSchemaSnapshot>
+</PropertyGroup>
+```
+
+A property whose column the table does not have is now a build error (`ELSQL022`), and so is a `[SqlUnique]` naming a
+constraint of another table. A statement the snapshot has not described yet is a warning (`ELSQL041`) until the next
+`db snapshot`. Check the snapshot in, and run `db snapshot` again after each new script. See
+[The schema snapshot in the build](/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build).
 
 </Step>
 
@@ -270,8 +246,8 @@ that supplies `UseNpgsql(...)` — the runnable sample includes one.
 
 ## What you have so far
 
-- Two entities, each with an `[EntityConfiguration]`, and a `BillingDbContext` that handlers will query directly.
-- A `BillingDbContext` whose `DbSet`s and configuration calls are generated, not reflected.
+- A schema in one migration script, with the constraints that keep the data honest.
+- Two SQL records whose mappers and key statements are generated, not reflected.
 - Three modules — one core, two feature — each owning its own surface.
 
 <Cards>

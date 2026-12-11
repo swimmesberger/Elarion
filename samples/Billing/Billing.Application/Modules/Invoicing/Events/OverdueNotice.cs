@@ -1,7 +1,7 @@
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
+using Billing.Application.Domain;
 using Elarion.Abstractions.Messaging;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Events;
 
@@ -10,13 +10,11 @@ namespace Billing.Application.Modules.Invoicing.Events;
 /// event: both are handler-form consumers, and each is registered keyed by its own identity, so both run
 /// (ADR-0046). Before that fix, two handler-form consumers of one event silently collided.</summary>
 [ConsumeEvent]
-public sealed class OverdueNotice(BillingDbContext db, TimeProvider clock) : IHandler<InvoiceOverdue> {
+public sealed class OverdueNotice(ISqlSession db, TimeProvider clock) : IHandler<InvoiceOverdue> {
     public async ValueTask<Result> HandleAsync(InvoiceOverdue e, CancellationToken ct) {
-        var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == e.InvoiceId, ct);
-        if (invoice is null) return Result.Success();
-
-        invoice.OverdueNoticeSentAt = clock.GetUtcNow();
-        await db.SaveChangesAsync(ct);
+        // One column by key, without loading the row; a missing invoice changes nothing.
+        await db.UpdateAsync(
+            Invoice.ByKey(e.InvoiceId), [Invoice.Set.OverdueNoticeSentAt(clock.GetUtcNow())], ct);
         return Result.Success();
     }
 }
