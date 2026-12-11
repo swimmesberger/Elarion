@@ -26,6 +26,12 @@ using BenchmarkDotNet.Running;
 //   (/p:ElarionRuntimeAsync=false, which flows to every referenced Elarion project; see Directory.Build.targets, ADR-0092):
 //     ELARION_BENCH_RUNTIME_ASYNC=compare dotnet run --project tests/Elarion.Benchmarks -c Release -f net11.0 -- --filter "*HandlerPipeline*"
 //     # compare-short is a quicker pass (1 launch, 3 warmup and 10 measured iterations) for wide filters.
+//
+// End-to-end web throughput (not BenchmarkDotNet): three arms on Kestrel under concurrent load; see Web/WebLoadRunner.cs.
+//   dotnet run --project tests/Elarion.Benchmarks -c Release -- web-load
+if (args is ["web-load", .. var loadArgs])
+    return await Elarion.Benchmarks.Web.WebLoadRunner.RunAsync(loadArgs);
+
 IConfig config = DefaultConfig.Instance;
 if (Environment.GetEnvironmentVariable("ELARION_BENCH_DOTTRACE") is "1" or "true")
     config = config.AddDiagnoser(new DotTraceDiagnoser());
@@ -41,3 +47,4 @@ if (Environment.GetEnvironmentVariable("ELARION_BENCH_RUNTIME_ASYNC") is { } run
 }
 
 BenchmarkSwitcher.FromAssembly(typeof(Elarion.Benchmarks.Actors.ActorCallBenchmarks).Assembly).Run(args, config);
+return 0;

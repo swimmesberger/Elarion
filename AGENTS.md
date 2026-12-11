@@ -13,7 +13,8 @@ here or in a pattern rule, never in a router, a mirror or a pointer file.
 
 - `src/`: the packages. `Elarion.Abstractions` (contracts), `Elarion` (core), provider, protocol and host
   packages, the `*.Generators` projects bundled by them, and the npm packages (`src/elarion-*`).
-- `tests/`: `Elarion.Tests` (the one test project) and `Elarion.Benchmarks`.
+- `tests/`: `Elarion.Tests` (the one test project), `Elarion.Benchmarks`, and `Elarion.Benchmarks.WebApp`, the
+  idiomatic application its end-to-end web benchmark runs.
 - `samples/`: applications that show the intended use of the framework.
 - `docs/`: project knowledge beyond the code, and the content source of the documentation website. Two kinds
   of pages, told apart by extension: `.mdx` pages are published and describe shipped behavior; `.md` pages
@@ -60,7 +61,10 @@ Run `dotnet run --project tests/Elarion.Benchmarks -c Release` for relevant perf
 build compiles with runtime async (ADR-0092; `ElarionRuntimeAsync=false` opts out); when a change touches async hot paths,
 compare both models with `ELARION_BENCH_RUNTIME_ASYNC=compare` (see `tests/Elarion.Benchmarks/Program.cs`). Benchmark
 methods should await the call under test the way application code does: returning a `ValueTask` straight to
-BenchmarkDotNet's harness measures the harness's own continuation.
+BenchmarkDotNet's harness measures the harness's own continuation. A change on the request path of a web application
+(transport, pipeline, SQL tier) also runs the end-to-end web benchmark, which compares the idiomatic application with
+ASP.NET Core alone and with the same operations written by hand: `--filter "*WebEndToEnd*"` for one request at a time,
+`-- web-load` for throughput under concurrency (`tests/Elarion.Benchmarks/Web/`).
 When changing the TypeScript generator, generate from a representative `rpc-schema.json` and type-check
 `rpc-types.ts`, `rpc-schemas.ts`, and `rpc-client.ts` under `moduleResolution: NodeNext`.
 
