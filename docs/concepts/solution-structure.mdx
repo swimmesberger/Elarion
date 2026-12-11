@@ -1,73 +1,77 @@
 ---
 title: Solution structure
-description: Where entities, modules, and schema configuration belong relative to the module-boundary rule — keep entities in a shared-kernel namespace, treat configuration as part of the shared data layer (not feature-owned), and graduate to bounded contexts only when they earn their keep.
+description: Where SQL records, modules, and the schema belong relative to the module-boundary rule. Keep shared records in a shared-kernel namespace, treat the schema as part of the shared data layer (not feature-owned), and give a module its own schema only when it earns its keep.
 ---
 
 [Project structure](/docs/getting-started/project-structure) covers the mechanical layout the
 generators rely on. This page is the **decision behind that layout**: given that Elarion's
 module-boundary analyzer ([`ELMOD002`](/docs/concepts/cross-module-communication)) treats everything
-inside an `[AppModule]` as module-internal, where do shared things like entities go?
+inside an `[AppModule]` as module-internal, where do shared things like the records of your tables go?
+
+The page is written for the SQL tier, where a table's row is a [SQL record](/docs/capabilities/sql-mapping)
+(`[SqlRecord]`) and the schema is a set of [migration scripts](/docs/capabilities/migrations). An application on
+EF Core follows the same rules with entities, `[EntityConfiguration]` classes and a `DbContext`; the callouts
+say where it differs.
 
 ## The rule that drives everything
 
-The boundary analyzer treats every type declared inside a module as **module-internal** — reachable
+The boundary analyzer treats every type declared inside a module as **module-internal**, reachable
 from another module only through a [`[ModuleContract]`](/docs/concepts/cross-module-communication)
 interface. Depending on another module does **not** grant access to its internals; the dependency is derived from
 the contracts a module injects, and it only orders initialization.
 
-Concretely, the rule is **location-based**: any type declared *inside* module A — an entity, DTO,
-`[Service]`, handler, or `[EntityConfiguration]` — cannot be referenced from module B except through a
-`[ModuleContract]`. Types declared under **no** `[AppModule]` (the shared kernel and platform ports) are
-shareable, so every module may depend on them freely. **Entities live in that shared kernel** — that is what
-makes them shareable; an entity placed inside a module would become module-owned and flagged like any other
-internal type.
+Concretely, the rule is **location-based**: any type declared *inside* module A, whether a SQL record, DTO,
+`[Service]` or handler, cannot be referenced from module B except through a `[ModuleContract]`. Types declared
+under **no** `[AppModule]` (the shared kernel and platform ports) are shareable, so every module may depend on
+them freely. **Shared records live in that shared kernel**, and that is what makes them shareable; a record
+placed inside a module becomes module-owned and is flagged like any other internal type.
 
-That distinction — code is module-internal, data is shared — decides where entities go.
+That distinction (code is module-internal, data is shared) decides where records go.
 
 Said as a model: **a feature is a *plugin* over the application's shared data layer.** A feature composes
-the data layer (the entities + their configuration) and the host's platform capabilities into behavior; it
-may touch *any* entity, but it never depends on another feature except through a
+the data layer (the tables and their records) and the host's platform capabilities into behavior; it
+may touch *any* table, but it never depends on another feature except through a
 [`[ModuleContract]`](/docs/concepts/cross-module-communication). The dependency arrow points
-**feature → data layer**, never the reverse and never feature → feature. Touching many *entities* is
+**feature → data layer**, never the reverse and never feature → feature. Touching many *tables* is
 using the data layer; depending on another *feature* is the thing to avoid.
-[Why Elarion](/docs/why-elarion) develops this model — including what "platform" means (the host)
-versus the data layer — and what it implies for where the database and configuration belong.
+[Why Elarion](/docs/why-elarion) develops this model, including what "platform" means (the host)
+versus the data layer, and what it implies for where the database and its schema belong.
 
 ## Active modules vs. passive building blocks
 
-Everything in an Elarion application is one of two kinds, and this — **not** "core-ness" — is the axis that
+Everything in an Elarion application is one of two kinds, and this, **not** "core-ness", is the axis that
 decides where it lives:
 
 - **A module is *active*.** It is a self-registering unit of *behavior*: the generators discover its
   handlers, services, validation metadata, scheduled jobs, and event consumers and wire them as a gated unit, and it
   can expose transports (the operation wire / HTTP / MCP). It contributes DI registrations.
 - **A shared building block is *passive*.** It is referenced or *composed by* modules and the host; it
-  never self-registers behavior. Entities, value objects, `[EntityConfiguration]`, the `DbContext`, and
-  intent-only ports are all passive.
+  never self-registers behavior. SQL records, value objects, the migration scripts and intent-only ports are
+  all passive.
 
 The test is one question: **does it contribute behavior the framework should discover and wire as a gated
 unit?** Yes → a module. No (it is referenced, applied to something, or wired by the host) → a shared
 building block.
 
-They are not two flavors of "core," and they cannot be merged: entities **must** live *outside* modules
+They are not two flavors of "core," and they cannot be merged: shared records **must** live *outside* modules
 precisely *because* modules are boundaries. `ELMOD002` makes everything in a module module-internal, and
-shared data must not be boundaried (modules are *feature* separation, not *data* separation) — so it lives
+shared data must not be boundaried (modules are *feature* separation, not *data* separation), so it lives
 outside every module. The shared kernel exists **because** modules are boundaries; they are opposites.
 
 ### Where does it go?
 
 | If it is… | …it lives in | Example |
 | --- | --- | --- |
-| Pure data or a value — no behavior, no DI | the **shared kernel** (`Domain`) | a `Money` value type, the `Client` entity, an enum |
-| How the database is shaped or accessed | the **persistence** layer (`Persistence`) | `[EntityConfiguration]`, the `DbContext`, migrations |
-| An intent-only **mechanism** — you care only *what*, the impl is swappable, no domain data you query | a **port** (in the application) + adapter (`Infrastructure`), wired by the host | `IEmailSender`, `IBlobStore` |
-| **Behavior** — logic, a DI participant, perhaps endpoints | a **module** | a feature; the audit capability |
+| Pure data or a value: no behavior, no DI | the **shared kernel** (`Domain`) | a `Money` value type, the `Client` SQL record, an enum |
+| How the database is shaped | the application's **migration scripts** (`Migrations`), checked by the schema snapshot | `V1__create_schema.sql` |
+| An intent-only **mechanism**: you care only *what*, the impl is swappable, no domain data you query | a **port** (in the application) + adapter (`Infrastructure`), wired by the host | `IEmailSender`, `IBlobStore` |
+| **Behavior**: logic, a DI participant, perhaps endpoints | a **module** | a feature; the audit capability |
 | …used by one area, and the application can run without it | a module the host names **switchable** | `Invoicing` |
 | …a foundation every module assumes is present, always on | a **foundation module** (always on) | recording an audit event |
 
-A single capability often **spans** these — and that is the model working, not a smell. The audit trail is
-the worked example: the `AuditEntry` record is shared-kernel data, its `[EntityConfiguration]` is in
-`Persistence`, and the recording capability (a `[ModuleContract]` plus its implementation) is in the Core
+A single capability often **spans** these, and that is the model working, not a smell. An audit trail of your
+own is the worked example: the `AuditEntry` SQL record is shared-kernel data, its table is created by a script in
+`Migrations`, and the recording capability (a `[ModuleContract]` plus its implementation) is in the Core
 module.
 
 ### Port or module? (the email-vs-audit line)
@@ -76,141 +80,154 @@ Both a platform-capability **port** and a module **capability** are shared and i
 confuse. The split is the same *intent-vs-specifics* line that decides the data layer:
 
 - **A port** wraps a domain-blind **mechanism** you only invoke ("send this email") and could swap
-  (SMTP ↔ SES) without changing your application's meaning. It is *platform* — provided by the host, never
+  (SMTP ↔ SES) without changing your application's meaning. It is *platform*: provided by the host, never
   aware of your domain.
-- **A module capability** is domain-aware **behavior** — it has business meaning, owns or queries domain
+- **A module capability** is domain-aware **behavior**: it has business meaning, owns or queries domain
   data, and may expose endpoints. Recording an audit event and reading its history is domain behavior, so
   audit is a module capability (published cross-module as a `[ModuleContract]`), not a port.
 
-## Entities are shared kernel, not module-internal
+## Shared records are shared kernel, not module-internal
 
-**Do not put entities inside a module.** Domain entities cross-reference each other through foreign-key
-navigation properties, and handlers routinely query across aggregates — so a single module cannot own
-them, and a `[ModuleContract]` interface cannot model an EF relationship. Modules are *feature*
-separation, not *data* separation: every module reaches the whole database through the shared
-concrete `DbContext` by design (real data isolation would be a separate `DbContext`). The boundary analyzer
-is purely **location-based** — it flags any type placed *inside* a module, so keeping entities in the
-shared kernel (under no `[AppModule]`) is what keeps a cross-aggregate reference unflagged. (Reference other
-aggregates by id rather than by navigation property; see [the delete-the-module test](#the-delete-the-module-test)
-for why.) Keeping entities in one shared-kernel namespace gives shared data an obvious home; placing an entity
-inside a module instead deliberately makes it module-owned — the first step toward a bounded context.
+**Do not put a shared record inside a module.** Tables reference each other through foreign keys, and
+handlers routinely join across them, so a single module cannot own them, and a `[ModuleContract]` interface
+cannot model a join. Modules are *feature* separation, not *data* separation: every module reaches the whole
+database through the scoped [SQL session](/docs/capabilities/sql-mapping#transactions-unit-of-work) by design. The
+boundary analyzer is purely **location-based**: it flags any type placed *inside* a module, so keeping records
+in the shared kernel (under no `[AppModule]`) is what keeps a handler of one module reading another's table
+unflagged. Placing a record inside a module instead makes it module-owned, which is the first step toward a
+module that [owns its schema](#graduating-to-a-bounded-context).
 
-Keep entities and their enums in a **shared-kernel namespace under no `[AppModule]`** — for example
-`MyApp.Application.Domain` — that every module may depend on and that depends on no module.
+Keep records and their enums in a **shared-kernel namespace under no `[AppModule]`**, for example
+`MyApp.Application.Domain`, that every module may depend on and that depends on no module.
 
 ```text
 src/
   MyApp.Application/
-    Domain/                  ← shared kernel: entities + enums (NOT in any [AppModule])
-      Client.cs              (plain entity — no marker)
-      Invoice.cs             (plain entity; references Client by id, not a navigation)
-      InvoiceStatus.cs       (enum)
-    Persistence/             ← the database is application logic (under no [AppModule])
-      ClientConfiguration.cs   [EntityConfiguration] : IEntityTypeConfiguration<Client>
-      InvoiceConfiguration.cs  [EntityConfiguration] : IEntityTypeConfiguration<Invoice>
-      AppDbContext.cs          the concrete DbContext (+ design-time factory)
-      Migrations/ …            EF Core migrations
+    Domain/                  ← shared kernel: SQL records + enums (NOT in any [AppModule])
+      Client.cs              [SqlRecord("clients")]
+      Invoice.cs             [SqlRecord("invoices")]; references Client by id
+      InvoiceStatus.cs       (enum, stored by name)
+    Migrations/              ← the schema is application logic (embedded, under no [AppModule])
+      V1__create_schema.sql
+      V2__unique_client_email.sql
     Modules/
-      Clients/               ← vertical slice: handlers, services — behavior only
+      Clients/               ← vertical slice: handlers, services; behavior only
         ClientsModule.cs       [AppModule("Clients")]
         Handlers/ …
       Invoicing/
         InvoicingModule.cs     [AppModule("Invoicing")]
         Handlers/ …
   MyApp.Infrastructure/      ← intent-only mechanism adapters: IEmailSender (SMTP), external clients
-  MyApp.Api/                 ← host: builder.AddElarion(…), middleware, transport, UsePostgreSql + connection
+  MyApp.Api/                 ← host: builder.AddElarion(…), UsePostgreSql + connection, AddElarionMigrations
+    elarion-sql-schema.json    the schema snapshot, written by `db snapshot`
 ```
 
-## The persistence layer is application logic
+<Callout type="info">
+  **With EF Core instead**, the shared kernel holds entities, and a `Persistence` folder beside it holds the
+  `[EntityConfiguration]` classes, the concrete `DbContext` and the EF Core migrations. Reference other aggregates
+  by id there too: a navigation property between entities of two features creates an EF relationship that couples
+  them. See [Entity Framework Core](/docs/capabilities/entity-framework).
+</Callout>
 
-The application depends on the database's *specifics* — constraints are invariants, indexes serve specific
-queries, raw SQL and provider functions encode rules — so the database is application logic, not an
-infrastructure detail ([Why Elarion](/docs/why-elarion)). The whole persistence concern therefore
-lives in **one `Persistence` layer in the application**: the `[EntityConfiguration]` classes, the concrete
-`DbContext`, and the migrations. The only genuinely host concern is provider *registration* —
-`UseNpgsql(...)` and the connection string.
+## The schema is application logic
 
-`[EntityConfiguration]` is the single source of truth for an entity's participation: it drives both the
-generated `DbSet<T>` and the configuration application. The generator emits direct `ApplyConfiguration<T>`
-calls into a generated `ConfigureElarion(ModelBuilder)` on the context — no `ApplyConfigurationsFromAssembly`
-reflection. Because the configurations and the `DbContext` share an assembly, that emission is in-place and
-needs no cross-assembly manifest. Keep the layer flat while there is one `DbContext`; use one folder per
-`DbContext` once you [scope](#graduating-to-a-bounded-context).
+The application depends on the database's *specifics* (constraints are invariants, indexes serve specific
+queries, SQL and provider functions encode rules), so the database is application logic, not an
+infrastructure detail ([Why Elarion](/docs/why-elarion)). The schema therefore lives **in the application**:
+the SQL records in `Domain`, the versioned scripts that create and change the tables in `Migrations`, embedded in
+the application assembly. The only genuinely host concerns are the provider and the connection string
+(`UsePostgreSql(…)`), and naming the scripts to the migration plan
+(`AddElarionMigrations(m => m.AddScripts(typeof(CoreModule).Assembly, "MyApp.Application.Migrations."))`).
 
-A configuration never crosses the module boundary, for two reasons:
+The scripts are the single source of truth for the schema; the records follow them. The
+[schema snapshot](/docs/capabilities/sql-mapping#the-schema-snapshot-in-the-build) closes the loop: `db snapshot`
+migrates a throwaway database and records what the scripts built, and every build compares each `[SqlRecord]` and
+each interpolated statement with it. A record that no longer matches its table fails the build, not a request.
 
-1. It references only the shared-kernel entity (`Client`), never another module's internals.
-2. `ELMOD002` inspects only the **dependency surface** — constructor parameters, fields, and
-   properties — never a method body like `Configure`.
+A record and a script never cross the module boundary, for two reasons:
+
+1. A shared record lives under no `[AppModule]`, so referencing it is never a cross-module reference.
+2. `ELMOD002` inspects only the **dependency surface** (constructor parameters, fields, and
+   properties). The SQL text in a handler is checked only against the tables a module
+   [owns](/docs/concepts/modules#reading-across-modules) (`ELMOD020`, `ELMOD021`), and the application's own
+   tables belong to no module.
 
 <Callout type="info">
-  `Infrastructure` is **not** where the database lives. It holds only intent-only mechanism adapters — the
-  SMTP `IEmailSender`, external API clients — the things you depend on by intent ("send an email") and
+  `Infrastructure` is **not** where the database lives. It holds only intent-only mechanism adapters (the
+  SMTP `IEmailSender`, external API clients): the things you depend on by intent ("send an email") and
   could swap without changing your application's meaning. The database, which you depend on by specifics,
-  is application logic and stays in `Persistence`.
+  is application logic and stays in the application.
 </Callout>
 
 ## A separate `Domain` project is usually unnecessary
 
-For **one bounded context / one `DbContext`**, a shared-kernel *namespace* inside the application project
-is enough. A separate assembly only earns its keep when **multiple host projects share the code**. Until
-then, `MyApp.Application.Domain` (a namespace, not an assembly) avoids a project boundary you would only
-have to wire and reference.
+For **one application schema**, a shared-kernel *namespace* inside the application project is enough. A separate
+assembly only earns its keep when **multiple host projects share the code**. Until then,
+`MyApp.Application.Domain` (a namespace, not an assembly) avoids a project boundary you would only have to wire
+and reference.
 
 <Callout type="warn">
-  Whatever assembly declares `[EntityConfiguration]`/`[GenerateDbSets]` types must reference
-  **`Elarion.EntityFrameworkCore`** (whose bundled generator emits that assembly's configuration manifest),
-  not merely depend on a project that does. NuGet analyzer assets are not transitive. If you *do* split
-  entities and their configurations into their own project, that project needs the reference directly —
-  otherwise no manifest is emitted, the context resolves zero configurations, and no `DbSet`s are generated,
-  with no error. See
-  [Entity Framework Core → Setup](/docs/capabilities/entity-framework).
+  Whatever assembly declares `[SqlRecord]` types must reference **`Elarion.Sql`** (whose bundled generator emits
+  the mappers and the key statements), not merely depend on a project that does: NuGet analyzer assets are not
+  transitive. If you *do* split the records into their own project, that project needs the reference directly,
+  and the `ElarionSqlSchemaSnapshot` property that turns on the drift check goes into that project too. With EF
+  Core, the same holds for `Elarion.EntityFrameworkCore` and the assembly that declares
+  `[EntityConfiguration]`/`[GenerateDbSets]` types; see [Installation](/docs/getting-started/installation).
 </Callout>
 
 ## The delete-the-module test
 
 A module is meant to be a plugin: **delete its folder and every other module still compiles, untouched.**
-That holds because cross-module *code* goes through `[ModuleContract]`s (`ELMOD002` keeps it honest) and
-`[EntityConfiguration]` is discovered structurally, never referenced by name — so removing a feature
-removes its behavior cleanly. Two disciplines keep the test green:
+That holds because cross-module *code* goes through `[ModuleContract]`s (`ELMOD002` keeps it honest) and nothing
+registers a record or a table by naming a feature, so removing a feature removes its behavior cleanly. Two
+disciplines keep the test green:
 
-- **Reference other aggregates by ID, not by navigation property.** `Invoice.ClientId` (a `Guid`) leaves
-  the model untangled, so removing the `Clients` feature does not ripple into `Invoicing`. A cross-module
-  navigation creates an EF relationship that couples the two.
-- **Treat new data as shared.** A feature that adds an entity, index, or column *extends the shared data layer*;
-  that data lives in the shared persistence layer and does **not** vanish when the feature folder is deleted
-  — its removal is a deliberate migration step, because data is durable and shared. (How a plugin should own
-  new typed data while staying cleanly removable is an open design question.)
+- **Reference other tables by id.** `Invoice.ClientId` (a `Guid`) is all `Invoicing` knows of a client; a handler
+  that needs more reads the shared `clients` table. Removing the `Clients` feature then does not ripple into
+  `Invoicing`.
+- **Treat new data as shared.** A feature that adds a table, index, or column in the application's scripts
+  *extends the shared data layer*; that data does **not** vanish when the feature folder is deleted. Its removal
+  is a deliberate migration step, because data is durable and shared. A feature that should take its data with
+  it owns a schema instead (next section).
 
 ## Graduating to a bounded context
 
-The shared-kernel default is right until an aggregate cluster becomes a **genuinely separate bounded
-context with its own `DbContext` and schema** — real *data* separation, not just feature separation. At
-that point its entities become context-private (correctly, since nothing outside the context references
-them). The graduation is incremental, not a rewrite:
+The shared-kernel default is right until a cluster of tables becomes a **genuinely separate part with its own
+schema**: real *data* separation, not just feature separation. The graduation is incremental, not a rewrite:
 
 | Stage | Layout |
 | --- | --- |
-| One bounded context, one `DbContext` | Shared-kernel **namespace** + a shared `Persistence` layer in the application project |
-| Partition into separate `DbContext`s without splitting assemblies | **Scopes** — `[GenerateDbSets("ctx")]` / `[EntityConfiguration("ctx")]`, one `Persistence` folder per scope |
-| An aggregate becomes its own bounded context | A self-contained **`Context.Application` / `.Infrastructure` / `.Contract`** assembly group owning its entities, configs, and migrations |
+| One application schema | Shared-kernel **namespace** for the records + the application's `Migrations` scripts |
+| A module owns its data | `[AppModule("Payroll", Schema = "payroll")]`: its records and scripts move into the module, its scripts form a [migration stream](/docs/capabilities/migrations#module-migration-streams) of their own, and other modules read it only through a [read surface](/docs/concepts/modules#reading-across-modules) |
+| The module becomes its own assembly group | A **`Payroll` / `Payroll.Contract`** pair ([a module in several assemblies](/docs/concepts/modules#a-module-in-several-assemblies)), owning its records, scripts and contracts |
 
-The by-ID reference discipline above is what keeps each promotion cheap. A bounded context collaborates
-with the rest of the system only through a [`[ModuleContract]`](/docs/concepts/cross-module-communication)
-and integration events (the outbox) — exactly as modules already do — so promoting one is mostly moving
-files and splitting the schema, not a rewrite. The boundary it adds is enforced by the compiler (separate
-assemblies) rather than the analyzer, which is the heavier guarantee real data separation deserves.
+A module that owns its schema keeps its records private, publishes views for others to read (a write to another
+module's relation is `ELMOD021`), and leaves an orphaned stream rather than silently dropped data when it is
+removed ([When the composition changes](/docs/capabilities/migrations#when-the-composition-changes)). The by-id
+reference discipline above is what keeps each promotion cheap. A module that owns its data collaborates with the
+rest of the system only through a [`[ModuleContract]`](/docs/concepts/cross-module-communication), its read
+surface and integration events (the outbox), exactly as modules already do, so promoting one is mostly moving
+files and moving its tables into the new schema. The last stage adds a boundary enforced by the compiler
+(separate assemblies) rather than the analyzer, which is the heavier guarantee real data separation deserves.
+
+<Callout type="info">
+  **With EF Core**, the middle stage is a separate `DbContext` per scope (`[GenerateDbSets("ctx")]` /
+  `[EntityConfiguration("ctx")]`, one `Persistence` folder per scope), and a module's EF Core migrations join its
+  stream by their `DbContext`.
+</Callout>
 
 ## See also
 
-- [Why Elarion](/docs/why-elarion) — the principles behind this layout: features as plugins over the
-  shared data layer, and the database as application logic.
-- [Project structure](/docs/getting-started/project-structure) — the mechanical layout and the
+- [Why Elarion](/docs/why-elarion): the principles behind this layout, with features as plugins over the
+  shared data layer and the database as application logic.
+- [Project structure](/docs/getting-started/project-structure): the mechanical layout and the
   conventions the generators rely on.
-- [Cross-module communication](/docs/concepts/cross-module-communication) — `[ModuleContract]` and the
+- [Cross-module communication](/docs/concepts/cross-module-communication): `[ModuleContract]` and the
   `ELMOD002` analyzer in full.
-- [Entity Framework Core](/docs/capabilities/entity-framework) — `[EntityConfiguration]`, `[GenerateDbSets]`, and
-  configuration discovery.
+- [SQL mapping](/docs/capabilities/sql-mapping) and [Migrations](/docs/capabilities/migrations): SQL records, the
+  SQL session, the scripts and the schema snapshot.
 - The runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing)
-  app follows this layout — the shared SQL records (`[SqlRecord]`) in `Billing.Application.Domain`, the schema as
+  app follows this layout: the shared SQL records (`[SqlRecord]`) in `Billing.Application.Domain`, the schema as
   migration scripts in `Billing.Application/Migrations`, and the SMTP adapter in `Billing.Infrastructure`.
+  [`samples/TimeTracking`](https://github.com/swimmesberger/Elarion/tree/main/samples/TimeTracking) shows modules
+  that own their schemas and read each other through read surfaces.

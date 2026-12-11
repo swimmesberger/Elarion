@@ -1,24 +1,31 @@
 ---
 title: SQL mapping
-description: AOT-native SQL row mapping for EF-free hosts — explicit generated mappers, injection-safe SQL interpolation, no reflection, no silent fallback.
+description: The main data-access path — generated mappers over hand-written SQL, injection-safe interpolation, key statements, no reflection, no silent fallback, NativeAOT included.
 ---
 
-Elarion's persistence story is EF-model-first, and an EF application keeps EF Core — that default is
-not in question. The gap is the **EF-free host**: an app published NativeAOT on raw Npgsql still needs
-to turn `DbDataReader` rows into records and records into parameters, per row type, by hand.
-`Elarion.Sql` is that tier's access half
-([ADR-0058](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0058-aot-sql-row-mapping.md)),
-completing the pair with [migrations](/docs/capabilities/migrations) (ADR-0057, the schema
-half). It is chosen **by tier, not preference**:
+`Elarion.Sql` is how an Elarion application reads and writes its database: you write the SQL, and the
+generator writes the mapping between rows and records
+([ADR-0058](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0058-aot-sql-row-mapping.md)).
+It is the access half of the SQL tier; [migrations](/docs/capabilities/migrations) (ADR-0057) are the schema
+half. The [quickstart](/docs/getting-started/quickstart) and the [tutorial](/docs/tutorial) start on it, and
+it is the only tier a NativeAOT host can use. EF Core remains supported for the applications that need it:
 
 | Your app | Data access |
 | --- | --- |
-| Uses EF Core | EF Core — see [Entity Framework Core](/docs/capabilities/entity-framework) |
-| EF-free / NativeAOT | **`Elarion.Sql`** — generated mappers over hand-written SQL |
+| A new application, on the server or published NativeAOT | **`Elarion.Sql`**, generated mappers over hand-written SQL |
+| Already built on EF Core, or on ASP.NET Core Identity's EF stores | EF Core, see [Entity Framework Core](/docs/capabilities/entity-framework) |
 
-A runnable end-to-end host — NativeAOT publish, embedded migrations (TimescaleDB hypertable
-included), generated mappers, ~120–160 ms start to first response — is
-[`samples/EdgeTelemetry`](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry).
+Both can live in one application: a SQL session and an EF Core context share the request's transaction
+([Transactions](#transactions-unit-of-work)), and a migration plan runs SQL scripts and EF Core migrations
+together ([EF Core migrations as steps](/docs/capabilities/migrations#ef-core-migrations-as-steps)).
+
+Runnable hosts:
+[`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) (the tutorial's
+application, with key statements, declared errors for unique constraints and the schema snapshot),
+[`samples/TimeTracking`](https://github.com/swimmesberger/Elarion/tree/main/samples/TimeTracking) (modules that
+own their schema), and
+[`samples/EdgeTelemetry`](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry) (NativeAOT
+publish, embedded migrations with a TimescaleDB hypertable, ~120–160 ms from start to first response).
 
 The core property: **if it builds, it maps**. A `[SqlRecord]` type gets an explicit generated mapper;
 a type without one has no mapper to call. There is no reflection twin to fall back to — an unmapped
