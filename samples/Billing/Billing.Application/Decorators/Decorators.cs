@@ -21,8 +21,8 @@ public sealed class LoggingDecorator<TRequest, TResponse>(
 }
 
 // The transaction is a stage of the pipeline (ADR-0146), not a decorator the application lists: every command gets
-// one when the host registers a unit of work, here the SQL session of AddElarionPostgreSql, which BillingDbContext
-// joins through AddElarionDbContext. A command that needs none says [NoTransaction].
+// one when the host registers a unit of work, here the SQL session of UsePostgreSql, which the handlers inject. A
+// command that needs none says [NoTransaction].
 //
 // Validation is a stage too (ADR-0027): wire-shape rules are DataAnnotations on the request DTOs, and the generator
 // attaches Elarion.Pipeline.ValidationDecorator (over the IRequestValidator seam) for any handler whose request
