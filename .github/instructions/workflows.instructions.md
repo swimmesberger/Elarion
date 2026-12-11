@@ -24,6 +24,10 @@ the GitHub Release that triggers stable publishing. It uses a GitHub App intenti
 and trigger the downstream workflow; keep other workflow changes tokenless unless a registry requires
 credentials.
 
+npm keeps the trusted publisher per package, so a new or renamed npm package cannot publish by OIDC until it
+has been published once by hand: adding one to the `publish-npm` matrix needs the step in
+[`RELEASING.md`](../../RELEASING.md#one-time-setup-a-new-npm-package), not an npm token.
+
 ## The repository checks
 
 `check.yml` runs `make check` (the tools' tests and `tools/check_repo.py`) on every push and pull request;
