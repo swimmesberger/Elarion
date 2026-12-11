@@ -196,24 +196,32 @@ implementation of a required port, change capture for the audit trail, an altern
 
 ## Logging
 
-Npgsql logs every command it executes at `Information`, under its own categories (`Npgsql.Command` and the rest), not
-under `Microsoft.EntityFrameworkCore`. A host on PostgreSQL that keeps the default level `Information` therefore writes a
-line per statement, with or without EF Core. Raise Npgsql's level in `appsettings.json`, as the samples do:
+Npgsql logs every statement it runs at `Information`, under its own categories (`Npgsql.Command` and the rest), with
+its duration and text, as EF Core's command log does. `UsePostgreSql` hands it the host's logger factory and sets a
+default level for `Npgsql` that follows the environment:
+
+| Environment | Default level for `Npgsql` | What the log shows |
+| --- | --- | --- |
+| Development | `Information` | every statement, as EF Core's `Executed DbCommand` lines do |
+| any other | `Warning` | Npgsql's warnings and errors only, no line per statement |
+
+The default applies only while the application names no level for `Npgsql`. A level in `appsettings.json` or the
+environment (`Logging:LogLevel:Npgsql`), or `builder.Logging.AddFilter("Npgsql", …)`, wins wherever it is registered.
+A level for `Default` does not change it, because `Npgsql` is the more specific category:
 
 ```json
 {
   "Logging": {
     "LogLevel": {
-      "Default": "Information",
-      "Microsoft.AspNetCore": "Warning",
-      "Microsoft.EntityFrameworkCore": "Warning",
-      "Npgsql": "Warning"
+      "Npgsql": "Information"
     }
   }
 }
 ```
 
-Set `"Npgsql": "Information"` for a session where you want to see the statements again.
+Parameter values stay out of the log unless the data source enables them, which belongs in Development only:
+`UsePostgreSql(connectionString, db => { if (builder.Environment.IsDevelopment()) db.EnableParameterLogging(); })`.
+A host that builds its own `NpgsqlDataSource` and passes it in decides its logging itself; it gets no default.
 
 ## HTTPS and HTTP/2 in development
 

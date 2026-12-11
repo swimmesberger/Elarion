@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
@@ -72,6 +73,10 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
 
         var resolvedConnectionString = ApplySearchPath(connectionString, schema);
         services.TryAddSingleton<NpgsqlDataSource>(sp => BuildDataSource(sp, resolvedConnectionString, configure));
+        // The data source logs through the application's logger factory: a line per statement in Development, Npgsql's
+        // warnings elsewhere, unless the application names a level for "Npgsql" (NpgsqlLogLevelDefault).
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IConfigureOptions<LoggerFilterOptions>, NpgsqlLogLevelDefault>());
         // The database commands and the drift check (ADR-0150); a throwaway database is built the same way.
         services.TryAddSingleton<IMigrationDatabaseTools>(sp => new PostgreSqlMigrationDatabaseTools(
             sp.GetRequiredService<NpgsqlDataSource>(), resolvedConnectionString, configure));
