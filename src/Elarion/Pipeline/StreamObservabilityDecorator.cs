@@ -49,7 +49,7 @@ public sealed class StreamObservabilityDecorator<TRequest, TItem>(
             return;
         activity.SetTag("elarion.handler", handlerName);
         activity.SetTag("elarion.handler.request_type", typeof(TRequest).Name);
-        activity.SetTag("elarion.handler.pipeline", HandlerObservability.RenderPipeline(metadata.Pipeline));
+        activity.SetTag("elarion.handler.pipeline", HandlerObservability.PipelineTag(metadata.Pipeline));
     }
 
     private sealed class ObservedStream(

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Diagnostics;
 using Elarion.Abstractions.Pipeline;
@@ -35,7 +36,8 @@ namespace Elarion.Pipeline;
 /// <para>
 /// The stateless behavior lives in <see cref="HandlerObservability"/> as a static method, so it can be reused
 /// (e.g. by a future compile-time-composed handler) without allocating this wrapper. This wrapper only carries
-/// the per-request <c>inner</c> reference and the per-instance rendered-pipeline-tag cache.
+/// the per-request <c>inner</c> reference; the rendered pipeline tag is cached per handler (see
+/// <see cref="HandlerObservability.PipelineTag"/>), because this wrapper is built anew for every request.
 /// </para>
 /// </remarks>
 public sealed class ObservabilityDecorator<TRequest, TResponse>(
@@ -45,22 +47,12 @@ public sealed class ObservabilityDecorator<TRequest, TResponse>(
     IEnumerable<IHandlerContextEnricher> enrichers,
     ILoggerFactory? loggerFactory
 ) : IHandler<TRequest, TResponse> {
-    // The rendered pipeline tag is constant per HANDLER, so compute it lazily and reuse it — no per-request
-    // string work. Deliberately an instance field, not static: two handlers sharing TRequest/TResponse (e.g.
-    // two handler-form consumers of one event) share this closed generic type but have different metadata
-    // pipelines, and a static cache would report one handler's pipeline for the other. A concurrent first
-    // render is benign (same value per instance).
-    private string? _pipelineTag;
-
     /// <inheritdoc />
     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
-        // Render the pipeline tag only when a listener is attached — otherwise a string would be built on every
-        // handler call despite no span being started. The caller owns this per-instance cache; the static core
-        // stays pure. HasListeners rather than a cached name because two handlers sharing TRequest/TResponse share
-        // this closed generic. (A rare listener-attach race between here and the core's own HasListeners check just
-        // drops or wastes the tag on one call — benign.)
+        // Look the pipeline tag up only when a listener is attached; no span, no tag. (A rare listener-attach race
+        // between here and the core's own HasListeners check just drops or wastes the tag on one call — benign.)
         var pipelineTag = HandlerTelemetry.Source.HasListeners()
-            ? _pipelineTag ??= HandlerObservability.RenderPipeline(metadata.Pipeline)
+            ? HandlerObservability.PipelineTag(metadata.Pipeline)
             : null;
 
         return HandlerObservability.InvokeAsync(
@@ -163,12 +155,23 @@ internal static class HandlerObservability {
         }
     }
 
+    // The rendered tag of each resolved pipeline, keyed by the generator's cached step list: the decorators wrapping a
+    // handler are built anew for every request, so a cache on them would never hit. Two handlers that share a closed
+    // decorator type have their own step lists, and so their own tags. The weak key lets a discarded pipeline go.
+    private static readonly ConditionalWeakTable<IReadOnlyList<PipelineStep>, string> RenderedPipelines = new();
+
+    /// <summary>
+    /// The <c>elarion.handler.pipeline</c> value of <paramref name="pipeline"/>, rendered once per resolved pipeline.
+    /// </summary>
+    internal static string PipelineTag(IHandlerPipeline pipeline) {
+        var steps = pipeline.Steps;
+        return steps.Count == 0 ? "" : RenderedPipelines.GetValue(steps, static list => RenderPipeline(list));
+    }
+
     // Renders the resolved pipeline as a comma-separated list of decorator names in execution order, dropping the
     // "Decorator" suffix and the generic arity marker for readability (e.g. "Observability,Authorization,Transaction").
     // A conditionally-attached decorator (soft service / AppliesTo) is marked with a trailing "?".
-    internal static string RenderPipeline(IHandlerPipeline pipeline) {
-        var steps = pipeline.Steps;
-        if (steps.Count == 0) return "";
+    private static string RenderPipeline(IReadOnlyList<PipelineStep> steps) {
 
         var parts = new string[steps.Count];
         for (var i = 0; i < steps.Count; i++) {

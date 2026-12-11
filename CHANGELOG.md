@@ -823,6 +823,14 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A traced request allocates about 2 KB less** (`Elarion`). Two per-request costs found by profiling the end-to-end
+  web benchmark's idiomatic application. The `elarion.handler.pipeline` span tag was rendered again for every
+  request: its cache sat on the observability decorator, which is built anew for each request; it is now rendered
+  once per handler. And the claims-based current user built a lookup of every claim the first time a claim was read,
+  which the user enricher does on every traced request, and resolved roles through `FindAll` and LINQ; both now scan
+  the principal's claims. Claim checks keep their semantics (ordinal claim types and values, the claims of every
+  identity, distinct non-blank roles). Per request of that application: 1.7 KB less for a read by key, 2.1 KB less
+  for an insert or a versioned update, 1.9 KB less for a page of 20 rows.
 - **A request member's initializer is a default, also when it equals the CLR default** (`Elarion`, `Elarion.Schema`,
   ADR-0184). `bool StartRaising { get; set; } = false` and `Condition Condition { get; set; } = Condition.Strong` (the
   enum's first member) were exported as required, because an initializer equal to the CLR default is invisible on a
