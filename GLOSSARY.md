@@ -1017,6 +1017,14 @@ against it (`ELSQL037`–`ELSQL041`, ADR-0159). A paging call's statement is des
 call runs, its page read checked against the record the page reads (ADR-0168).
 _Avoid_: prepared query, checked query, typed query, query metadata
 
+**Declared query**:
+A hand-written SQL statement declared as plain SQL with `@name` placeholders in `[SqlQuery]` on a `static partial`
+method, kept in the handler that runs it, whose body the generator writes: its text fixed at build time, its
+parameters bound by type, its rows read into an existing SQL record. It is a fixed-text statement for the
+descriptions and their checks (ADR-0194, spec 0043). Not a repository method: no interface, no query derived from a
+name.
+_Avoid_: repository method, named query, compiled query, query method, generated query
+
 **Null order**:
 Where a term of a `SqlOrderBy` puts the column's NULLs: `SqlNullOrder.First` (`NULLS FIRST`), `Last` (`NULLS LAST`),
 or `Default`, the database's placement (PostgreSQL last when ascending, SQLite first). An explicit null order sorts
