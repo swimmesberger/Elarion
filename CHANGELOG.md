@@ -9,6 +9,15 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Declared queries: plain SQL on a `static partial` method** (`Elarion.Sql`, ADR-0194, spec 0043). A statement
+  whose text never changes was still composed on every call, its placeholders numbered and its values boxed through
+  the interpolation handler. `[SqlQuery("… WHERE customer_id = @customerId …")]` on a `static partial` method in the
+  handler now has the generator write the body: the text in both forms as constants (as written, and with `$n` for
+  PostgreSQL, numbered by first appearance), each parameter bound as a column of its type binds, a `null` typed, the
+  rows read by the record's mapper, in the session's transaction. A declared query is a described statement, checked
+  against the schema snapshot and for the tenant column like any fixed text. New diagnostics: `ELSQL069` (a
+  placeholder without a parameter or a parameter without a placeholder), `ELSQL070` (a method the generator cannot
+  write), `ELSQL071` (`$n` placeholders or two statements).
 - **`db status` compares every EF Core model with the schema snapshot** (`Elarion.Migrations`,
   `Elarion.Migrations.EntityFrameworkCore`, ADR-0192, spec 0023, FR-026). An application that moves from EF Core to the
   SQL tier one table at a time had two descriptions of the tables not yet moved, the scripts with their snapshot and the

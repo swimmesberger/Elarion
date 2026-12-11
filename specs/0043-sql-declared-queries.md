@@ -74,8 +74,8 @@ public sealed partial class ListOpenOrders(ISqlSession db) : IHandler<ListOpenOr
   parameter is not a SQL session, or that answers a type other than the supported ones, or that takes a parameter of
   a type the tier does not bind as one value, when the project builds, then it fails with `ELSQL070`, naming what is
   wrong.
-- Given SQL with a positional placeholder (`$1` or `?`) or with two statements, when the project builds, then it
-  fails with `ELSQL071`.
+- Given SQL with a positional placeholder (`$1`) or with two statements, when the project builds, then it fails with
+  `ELSQL071`.
 - Given a row type that is not a SQL record, when the project builds, then it fails with `ELSQL070`.
 
 ### The statement is checked against the schema (P1)
@@ -131,8 +131,9 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
   parameter, other than the session and the cancellation token, that no placeholder names.
 - **FR-015**: The build MUST report `ELSQL070` as an error for a `[SqlQuery]` method that breaks FR-002, FR-003,
   FR-004 or FR-006, naming the rule it breaks.
-- **FR-016**: The build MUST report `ELSQL071` as an error for SQL that holds a positional placeholder (`$n` or `?`)
-  outside a string, a quoted name or a comment, or more than one statement.
+- **FR-016**: The build MUST report `ELSQL071` as an error for SQL that holds a positional placeholder (`$n`)
+  outside a string, a quoted name or a comment, or more than one statement. A `?` is not reported: PostgreSQL's
+  `jsonb` operators `?`, `?|` and `?&` are written with it.
 - **FR-017**: A declared query MUST be a fixed-text statement for `db snapshot`, `db status` and the build checks
   `ELSQL037` to `ELSQL041`, with the row record its method answers as the record it reads.
 - **FR-018**: A declared query over the table of a `[SqlTenantScoped]` record that never names its tenant column MUST

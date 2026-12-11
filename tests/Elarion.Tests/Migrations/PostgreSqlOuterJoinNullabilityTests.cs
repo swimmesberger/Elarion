@@ -60,6 +60,8 @@ public sealed class PostgreSqlOuterJoinNullabilityTests {
         "SELECT '@p0', \"@p1\", E'\\'@p2', $q$ @p3 $q$, $$@p4$$ FROM t WHERE x=$6")]
     [InlineData("SELECT 1 -- @p0\nFROM t /* @p1 /* @p2 */ */ WHERE x = @p3", "SELECT 1 -- @p0\nFROM t /* @p1 /* @p2 */ */ WHERE x = $4")]
     [InlineData("SELECT a @> b, @pa, x@p0, @@p0, 'it''s @p0' FROM t", "SELECT a @> b, @pa, x@p0, @@p0, 'it''s @p0' FROM t")]
+    // A declared query is registered as its positional text (spec 0043, FR-017): planned as it is.
+    [InlineData("SELECT a FROM t WHERE x = $1 AND y = $2 OR z = $1", "SELECT a FROM t WHERE x = $1 AND y = $2 OR z = $1")]
     public void Parameters_AreWrittenAsPositionalPlaceholders_OutsideLiteralsAndComments(string text, string expected) {
         // Regression: the plan was asked for the text with @p0 as it is, which PostgreSQL refuses, so a statement with
         // a parameter never had its outer side marked.

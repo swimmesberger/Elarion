@@ -46,9 +46,15 @@ public static class SqlValueConversions {
         }
     }
 
+    /// <summary>
+    /// The value <paramref name="value"/> binds as, as an interpolated statement binds it: a registered conversion's
+    /// result, a <see cref="DateTimeOffset"/> as its UTC instant, any other value as it is. Called by generated code.
+    /// </summary>
+    /// <param name="value">The value.</param>
+    /// <exception cref="NotSupportedException">An enum has no SQL storage.</exception>
     // The static type is known: a registered type takes one static field read, a primitive none beyond the type
     // tests the JIT folds away.
-    internal static object? ToProvider<T>(T value) {
+    public static object? ToProvider<T>(T value) {
         if (SqlValueConversion<T>.ToProvider is { } convert) return value is null ? null : convert(value);
 
         if (value is null) return null;

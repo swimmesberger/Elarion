@@ -307,6 +307,63 @@ var page = await db.QueryAsync<Order>($"{Order.Select} {where} LIMIT {limit}", c
   `ELSQL042`; where it is trusted, suppress it on that member with a justification:
   `[SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The schema comes from configuration.")]`.
 
+### Declared queries
+
+A statement whose text never changes can be declared instead of composed: plain SQL with `@name` placeholders in
+`[SqlQuery]` on a `static partial` method, kept in the handler that runs it, whose body the generator writes
+([ADR-0194](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md)). It is the same SQL an interpolated statement holds, written once, with nothing to compose at run
+time:
+
+```csharp
+public sealed partial class ListOpenOrders(ISqlSession db)
+    : IHandler<ListOpenOrders.Query, Result<List<OrderRow>>> {
+    public sealed record Query(CustomerId CustomerId) : IQuery;
+
+    public async ValueTask<Result<List<OrderRow>>> HandleAsync(Query query, CancellationToken ct) {
+        return await OpenOrdersAsync(db, query.CustomerId, OrderStatus.Open, ct);
+    }
+
+    [SqlQuery("""
+        SELECT id, customer_id, status, total, created_at
+        FROM orders
+        WHERE customer_id = @customerId AND status = @status
+        ORDER BY created_at DESC
+        """)]
+    private static partial Task<List<OrderRow>> OpenOrdersAsync(
+        ISqlStatementSession db, CustomerId customerId, OrderStatus status, CancellationToken ct);
+}
+```
+
+- **The method.** `static partial` in a `partial` type, of any accessibility. Its first parameter is the session
+  (`ISqlStatementSession` or a type that implements it), its last may be a `CancellationToken`, and every other
+  parameter is one value: a scalar, an enum or a type with a
+  [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value), nullable or not. It answers `Task` or
+  `ValueTask` of `List<T>` (every row), `T?` (the one row, or `null`; more than one row throws
+  `InvalidOperationException`) or `int` (the rows changed), where `T` is a `[SqlRecord]` of the project or of a
+  referenced assembly. Anything else is `ELSQL070`.
+- **The placeholders.** `@name` binds the parameter spelled exactly so; a name used twice binds once. A placeholder
+  without a parameter, or a parameter no placeholder names, is `ELSQL069`. An `@` inside a string, a quoted name, a
+  comment or a dollar-quoted body is text. A `$1` the SQL numbers itself, or a second statement after a `;`, is
+  `ELSQL071`. A `?` is left alone: it is PostgreSQL's `jsonb` operator.
+- **Binding and reading.** Each value binds as a column of its type does in a generated binder: an enum as its
+  storage, a converted type through its converter, a `DateTimeOffset` as its UTC instant, a `null` with the type its
+  values have. The rows are read by the record's mapper. The query runs on the session's connection, in its
+  transaction.
+- **Per provider.** On PostgreSQL the command carries the text with `$1`, `$2` numbered by each name's first
+  appearance, computed when the project builds, and its parameters unnamed, so Npgsql sends it without parsing it and
+  prepares it like any statement the tier runs ([What the tier does per provider](#what-the-tier-does-per-provider)).
+  On any other provider it carries the text as written. [Listeners](#observability) see the text as written, with
+  the parameters named.
+- **Checked like any fixed text.** A declared query is a [described statement](#described-statements): `db snapshot`
+  describes it, as its positional text, and the build checks it against the description (`ELSQL037`–`ELSQL041`), with
+  the record the method answers as the record it reads. Over the table of a [tenant-scoped](#rows-per-tenant) record
+  it must name the tenant column (`ELSQL068`); a query meant for every tenant says so with
+  `[SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "…")]` on the method.
+
+Keep the method where it is used: in the handler, or in its module when two handlers run the same query. There is no
+interface to implement and no repository to inject; the method is the query. A query whose shape changes with the
+request (an optional filter, a sort a request names, an `IN` list) stays an interpolated statement.
+
 ### Array parameters
 
 Where SQL expects a single **array value** rather than a list — PostgreSQL's `= ANY(…)`, `<> ALL(…)`,

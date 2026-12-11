@@ -2,6 +2,7 @@
 
 ## 2026-12-11
 
+* **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) is implemented: declared queries on the SQL tier, with the decisions taken while building them (lexer in the generator, positional text described) in the plan of spec 0043; FR-016 no longer reports `?`, PostgreSQL's jsonb operator
 * **Creation**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md), a query is declared on a static partial method in plain SQL, with [spec 0043](../specs/0043-sql-declared-queries.md) and its [plan](../specs/0043-sql-declared-queries.plan.md) for the first step; the glossary gains Declared query
 * **Update**: [ADR-0193](decisions/0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md) adds that the generated binders follow their placeholders' order, that a null is typed as its column so prepared statements serve it, that interpolated statements number their own positional parameters, and that the rewrite cache starts over when full; the rejected alternative of generating positional statements is reworded as a later design
 * **Added**: [ADR-0193](decisions/0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md), the SQL tier runs each statement in its provider's fastest form (proposed), with the measurements behind it
