@@ -1310,6 +1310,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **An operation without a value starts on a host without the reflection fallback** (`Elarion.Abstractions`,
+  `Elarion.AspNetCore`). A handler answering `Result<Unit>` (or the non-generic `Result`) builds without a diagnostic,
+  but `MapElarion` threw `NotSupportedException` while mapping it, because mapping resolves the response type before
+  it decides to answer `204` and no JSON context described `Unit`. The framework's own JSON context now does, so the
+  operation answers `204` on the AOT-strict default as the [operation wire](https://elarion.wimmesberger.dev/docs/capabilities/transports/operations#answers-and-error-codes)
+  page says.
 - **`db status` and `db snapshot` note the snapshot's tables no EF Core context maps** (`Elarion.Migrations`,
   ADR-0192, spec 0023, FR-026). The page said a table only one side knows is a note, but only a model's table the
   snapshot lacks was. One `note` after the contexts now names the snapshot's tables that no context maps, in the
