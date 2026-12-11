@@ -1,9 +1,8 @@
 using Billing.Application.Domain;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Identity;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
@@ -16,18 +15,18 @@ namespace Billing.Application.Modules.Clients.Handlers;
 [Handler("clients.get")]
 [HttpEndpoint("clients/{id}")]
 [Cacheable(DurationSeconds = 120)]
-public sealed class GetClient(BillingDbContext db, ICurrentUser user)
+public sealed class GetClient(ISqlSession db, ICurrentUser user)
     : IHandler<GetClient.Query, Result<GetClient.Response, ClientNotFound>> {
     public sealed record Query(Guid Id) : IQuery;
 
     public sealed record Response(Guid Id, string Number, string Name, string Email);
 
     public async ValueTask<Result<Response, ClientNotFound>> HandleAsync(Query query, CancellationToken ct) {
-        var client = await db.Clients
-            .Where(c => c.OwnerId == user.UserId && c.Id == query.Id)
-            .Select(c => new Response(c.Id, c.Number, c.Name, c.Email))
-            .FirstOrDefaultAsync(ct);
+        // By key, with no SQL; a client of another account is as missing as one that does not exist.
+        var client = await db.FindAsync(Client.ByKey(query.Id), ct);
 
-        return client is null ? new ClientNotFound(query.Id) : client;
+        return client is null || client.OwnerId != user.UserId
+            ? new ClientNotFound(query.Id)
+            : new Response(client.Id, client.Number, client.Name, client.Email);
     }
 }

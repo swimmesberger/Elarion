@@ -397,16 +397,11 @@
           },
           "number": {
             "type": "string"
-          },
-          "sendJobId": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "required": [
           "invoiceId",
-          "number",
-          "sendJobId"
+          "number"
         ]
       },
       "module": "Invoicing",
@@ -569,13 +564,13 @@
       "params": {
         "type": "object",
         "properties": {
-          "jobId": {
+          "invoiceId": {
             "type": "string",
             "format": "uuid"
           }
         },
         "required": [
-          "jobId"
+          "invoiceId"
         ]
       },
       "result": {
@@ -584,30 +579,16 @@
           "status": {
             "type": "string"
           },
-          "attempt": {
-            "type": "integer"
-          },
-          "maxAttempts": {
-            "type": "integer"
-          },
-          "nextAttemptAt": {
+          "sentAt": {
             "type": [
               "string",
               "null"
             ],
             "format": "date-time"
-          },
-          "lastError": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
-          "status",
-          "attempt",
-          "maxAttempts"
+          "status"
         ]
       },
       "module": "Invoicing",
@@ -615,18 +596,18 @@
         "forbidden": {
           "kind": "forbidden"
         },
-        "invoices.send_job_not_tracked": {
+        "invoices.not_found": {
           "kind": "not_found",
           "data": {
             "type": "object",
             "properties": {
-              "jobId": {
+              "invoiceId": {
                 "type": "string",
                 "format": "uuid"
               }
             },
             "required": [
-              "jobId"
+              "invoiceId"
             ]
           }
         },

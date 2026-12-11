@@ -96,9 +96,10 @@ You compose framework capabilities onto your own types; you do not inherit frame
 **Why:** inheritance forces your type into the framework's hierarchy, and only one base class can win.
 Composition keeps your type yours and lets capabilities stack. It is a through-line, not a slogan:
 
-- Your `DbContext` is a plain `DbContext`. Entities are composed in through `[EntityConfiguration]` and
-  `[GenerateDbSets]` — with no repository or `IAppDbContext` in front of it — not by deriving a base context.
-- ASP.NET Core Identity is composed in with `[GenerateElarionIdentity<…>]`: the generator emits the Identity
+- A row is your own `partial` record. `[SqlRecord]` composes its mapper and its key statements onto it — no
+  base entity class, no repository in front of it.
+- With EF Core, your `DbContext` is a plain `DbContext`: entities are composed in through `[EntityConfiguration]` and
+  `[GenerateDbSets]`, and ASP.NET Core Identity through `[GenerateElarionIdentity<…>]`, which emits the Identity
   `DbSet`s and model configuration onto your context **instead of inheriting `IdentityDbContext`**.
 - Cross-cutting behavior wraps a handler through the [decorator pipeline](/docs/concepts/decorator-pipelines),
   not a handler base class.
@@ -109,12 +110,14 @@ the wiring onto *your* partial type, and nothing forces a base class. That is al
 [authorization](/docs/concepts/authorization) provider-neutral — handlers depend on the `ICurrentUser` claims
 abstraction, so the authentication provider composes underneath without the handler inheriting anything.
 
-→ [Authorization](/docs/concepts/authorization) · [Entity Framework Core](/docs/capabilities/entity-framework)
+→ [Authorization](/docs/concepts/authorization) · [SQL mapping](/docs/capabilities/sql-mapping) ·
+[Entity Framework Core](/docs/capabilities/entity-framework)
 
 ## The database is application logic, not an abstraction
 
-Handlers work **directly** against the concrete `DbContext` — its `DbSet`s, LINQ, raw SQL, and
-provider-specific functions. There is no repository layer, and no context interface in front of it.
+Handlers work **directly** against the database: the scoped SQL session, with SQL you write and rows the generator
+maps, or, in an application that keeps EF Core, the concrete `DbContext`. There is no repository layer, and no
+interface in front of either.
 
 **Why:** the rule for *what to hide behind an abstraction* is whether you depend on a dependency's
 **intent** or its **specifics**. Email is intent-only — you say "send this", and SMTP vs SES is
@@ -122,9 +125,10 @@ interchangeable — so it belongs behind a port (`IEmailSender`). The database i
 constraint *is* a business rule, an index exists for a specific query, and the SQL you write is
 provider-specific. You depend on its **specifics**, so wrapping it (a repository, or an `IAppDbContext`
 interface) only hides the model you are actually programming against — and forces a leaky escape hatch
-the moment you need raw SQL. So the database *is* your data access: handlers use the concrete `DbContext`.
-The framework wires the *connection* (`UseNpgsql` and the connection string are the host's job); what
-lives in the database is application logic and yours.
+the moment you need raw SQL. So the database *is* your data access, and its schema is SQL in versioned
+migration scripts. The framework wires the *connection* (`UsePostgreSql` and the connection string are the host's
+job), generates the mapping at build time and checks it against a snapshot of the schema; what lives in the
+database is application logic and yours.
 
 This line is **intent-vs-specifics, not database-vs-no-database** — so infrastructure may still own its own
 persisted state and stay infrastructure. A scheduler's tables, or Elarion's outbox table, are
@@ -132,7 +136,8 @@ persisted state and stay infrastructure. A scheduler's tables, or Elarion's outb
 and never queries them as domain. Your **domain model** is application logic; a mechanism's private
 bookkeeping is infrastructure, even when it shares the same database.
 
-→ [Entity Framework Core](/docs/capabilities/entity-framework) · [Handlers → Accessing data](/docs/concepts/handlers#accessing-data)
+→ [SQL mapping](/docs/capabilities/sql-mapping) · [Migrations](/docs/capabilities/migrations) ·
+[Handlers → Accessing data](/docs/concepts/handlers#accessing-data)
 
 ## Operations for internal APIs
 
@@ -196,7 +201,7 @@ principles above, viewed against idiomatic ASP.NET Core.
 | Discovery | Runtime reflection scanning for handlers, controllers, endpoint modules. | Compile-time source generation for deterministic startup, AOT friendliness, and inspectable code. |
 | Host responsibilities | The host often knows every feature and registers most feature services. | The host owns platform capabilities, middleware, auth, telemetry, database setup, and transports; modules own composition. |
 | Serialization metadata | Global JSON options plus reflection fallback. | The generators write each module's contract metadata, contributed along the module boundary; a context is written only for a shape they cannot describe. |
-| EF Core model wiring | Hand-written `DbSet<T>` and `ApplyConfigurationsFromAssembly(…)`. | Optional generator: `[GenerateDbSets]` on the concrete `DbContext`, explicit `[EntityConfiguration]` (single source of truth for DbSet + schema), optional scopes, and direct `ApplyConfiguration<T>` calls. Handlers use the concrete context — no interface. |
+| Data access | EF Core with hand-written `DbSet<T>` and `ApplyConfigurationsFromAssembly(…)`, or Dapper with reflection mapping. | Generated SQL tier: `[SqlRecord]` row mappers and key statements at build time, interpolated SQL that cannot be injected, one SQL session as the unit of work, and a build that checks records and statements against the schema snapshot. EF Core stays available: `[GenerateDbSets]` on the concrete `DbContext` joins the same unit of work. |
 | Background work | Individual `BackgroundService` loops own their timers, overlap, logging, and cancellation. | Source-generated scheduled jobs share one scheduler with typed invocation, explicit overlap, `TimeProvider`, and telemetry. |
 | Error model | Exceptions, `ProblemDetails`, action results, or ad-hoc DTOs. | Handlers return `Result<T>` with transport-agnostic `AppError`; the host maps errors per transport. |
 | Transport | HTTP REST is the default API. | HTTP endpoints, the operation wire, and MCP are parallel first-class optional transports over the same handlers; all three live outside the core package. |

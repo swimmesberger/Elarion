@@ -2,11 +2,10 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Billing.Application.Domain;
 using Billing.Application.Modules.Clients.Services;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
@@ -17,13 +16,15 @@ namespace Billing.Application.Modules.Clients.Handlers;
 /// (logging → transaction), so a bad request never opens a transaction. The handler scopes the row to the current
 /// user and is exposed as an operation and as an MCP tool. The <c>[Description]</c> attributes flow through to the
 /// MCP tool surface. The duplicate email is the declared error <see cref="ClientEmailTaken"/>, a case of the result
-/// (ADR-0170), so the generated client types it.</summary>
+/// (ADR-0170), so the generated client types it. The unique index decides it: the insert answers the error, mapped by
+/// <c>[SqlUnique]</c> on <see cref="Client"/> (ADR-0173), so two concurrent creates cannot both pass a check made
+/// before either inserted.</summary>
 [Handler("clients.create")]
 [HttpEndpoint("clients")]
 [Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the clients resource
 [Description("Creates a new client for the current account.")]
 public sealed class CreateClient(
-    BillingDbContext db,
+    ISqlSession db,
     ICurrentUser user,
     IClientNumberGenerator numbers,
     IAuditScope audit,
@@ -46,28 +47,27 @@ public sealed class CreateClient(
     public sealed record Response(Guid Id, string Number);
 
     public async ValueTask<Result<Response, ClientEmailTaken>> HandleAsync(Command command, CancellationToken ct) {
-        var exists = await db.Clients
-            .AnyAsync(c => c.OwnerId == user.UserId && c.Email == command.Email, ct);
-        if (exists) return new ClientEmailTaken(command.Email);
-
-        var client = new Client {
+        var inserted = await db.InsertAsync(new Client {
             Id = Guid.CreateVersion7(),
             OwnerId = user.UserId,
             Number = await numbers.NextAsync(user.UserId, ct),
             Name = command.Name,
             Email = command.Email,
             CreatedAt = clock.GetUtcNow()
+        }, ct);
+
+        return inserted switch {
+            Client client => Created(client),
+            ClientEmailTaken taken => taken, // ux_clients_owner_email; the savepoint keeps the transaction going
+            AppError error => error
         };
 
-        db.Clients.Add(client);
-        await db.SaveChangesAsync(ct);
-
-        // The framework audit trail captured this whole invocation automatically ([Auditable] above), under the
-        // operation's resource, clients; SetResourceId pins WHICH client, so the compliance record is queryable by
-        // resource. The record commits atomically with the transaction, and [Audited] on Client adds the created
-        // row's snapshot.
-        audit.SetResourceId(client.Id.ToString());
-
-        return new Response(client.Id, client.Number);
+        Response Created(Client client) {
+            // The framework audit trail captured this whole invocation automatically ([Auditable] above), under the
+            // operation's resource, clients; SetResourceId pins WHICH client, so the compliance record is queryable
+            // by resource. The record commits atomically with the transaction.
+            audit.SetResourceId(client.Id.ToString());
+            return new Response(client.Id, client.Number);
+        }
     }
 }

@@ -1,0 +1,809 @@
+{
+  "format": 2,
+  "provider": "postgresql",
+  "defaultSchema": "public",
+  "streams": [
+    {
+      "name": "Elarion.Actors",
+      "history": "elarion_actor_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "ActorSnapshotsTableMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Auditing",
+      "history": "elarion_audit_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "AuditLogTableMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Idempotency",
+      "history": "elarion_idempotency_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "IdempotencyKeysTableMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Outbox",
+      "history": "elarion_outbox_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "OutboxTableMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "OutboxTenantMigration"
+        }
+      ]
+    },
+    {
+      "name": null,
+      "history": "elarion_schema_history",
+      "steps": [
+        {
+          "kind": "sql",
+          "version": "20261209222642",
+          "name": "V20261209222642__create_schema.sql",
+          "checksum": "f632dbd2d951f668c97ec0ca5107f93854957a9de4f2decbbd051a003e50cf97"
+        },
+        {
+          "kind": "sql",
+          "version": "20261211090000",
+          "name": "V20261211090000__unique_client_email.sql",
+          "checksum": "ebe6a5e1584b38a1e4d628a337b0251fb8e41a86f7f959b758f630042f43c8f9"
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "schema": "public",
+      "name": "clients",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "owner_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "number",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "email",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueKeys": [
+        [
+          "owner_id",
+          "email"
+        ],
+        [
+          "owner_id",
+          "number"
+        ]
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "ix_clients_owner_id_number",
+          "columns": [
+            "owner_id",
+            "number"
+          ]
+        },
+        {
+          "name": "pk_clients",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "ux_clients_owner_email",
+          "columns": [
+            "owner_id",
+            "email"
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_actor_snapshots",
+      "stream": "Elarion.Actors",
+      "columns": [
+        {
+          "name": "actor_name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "actor_key",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "jsonb",
+          "nullable": false
+        },
+        {
+          "name": "updated_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "int8",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "actor_name",
+        "actor_key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_actor_snapshots",
+          "columns": [
+            "actor_name",
+            "actor_key"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_audit_log",
+      "stream": "Elarion.Auditing",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "occurred_at_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "action",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "module",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "user_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "resource_type",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "resource_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "parent_resource_type",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "parent_resource_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "outcome",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "error_kind",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "correlation_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "changes",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "details",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "PK_elarion_audit_log",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_idempotency_keys",
+      "stream": "Elarion.Idempotency",
+      "columns": [
+        {
+          "name": "operation",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "scope",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "owner",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "fingerprint",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "completed",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "is_failure",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "completed_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "expires_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "version",
+          "type": "int4",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "operation",
+        "scope",
+        "owner",
+        "key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_idempotency_keys",
+          "columns": [
+            "operation",
+            "scope",
+            "owner",
+            "key"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_outbox_messages",
+      "stream": "Elarion.Outbox",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "message_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "occurred_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "event_type",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "correlation_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "trace_parent",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "consumer_ids",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "target_role",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "attempts",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "processed_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "lock_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "locked_until_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_outbox_messages",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "invoices",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "owner_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "client_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "number",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "amount_cents",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "currency",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "due_date",
+          "type": "date",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "sent_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "overdue_notice_sent_at",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueKeys": [
+        [
+          "owner_id",
+          "number"
+        ]
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "ix_invoices_owner_id_number",
+          "columns": [
+            "owner_id",
+            "number"
+          ]
+        },
+        {
+          "name": "pk_invoices",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    }
+  ],
+  "statements": [
+    {
+      "text": "SELECT coalesce(sum(amount_cents), 0)::bigint FROM invoices\nWHERE client_id = @p0 AND status IN (@p1, @p2)",
+      "parameters": [
+        "uuid",
+        "text",
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "coalesce",
+          "type": "int8"
+        }
+      ]
+    },
+    {
+      "text": "SELECT count(*) FROM clients WHERE owner_id = @p0",
+      "parameters": [
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "count",
+          "type": "int8"
+        }
+      ]
+    },
+    {
+      "text": "SELECT count(*) FROM invoices WHERE owner_id = @p0",
+      "parameters": [
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "count",
+          "type": "int8"
+        }
+      ]
+    },
+    {
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at FROM invoices WHERE owner_id = @p0 ORDER BY created_at DESC",
+      "parameters": [
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "id"
+        },
+        {
+          "name": "owner_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "owner_id"
+        },
+        {
+          "name": "client_id",
+          "type": "uuid",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "client_id"
+        },
+        {
+          "name": "number",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "number"
+        },
+        {
+          "name": "amount_cents",
+          "type": "int8",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "amount_cents"
+        },
+        {
+          "name": "currency",
+          "type": "varchar",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "currency"
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "status"
+        },
+        {
+          "name": "due_date",
+          "type": "date",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "due_date"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "created_at"
+        },
+        {
+          "name": "sent_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "table": "public.invoices",
+          "column": "sent_at"
+        },
+        {
+          "name": "overdue_notice_sent_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "table": "public.invoices",
+          "column": "overdue_notice_sent_at"
+        }
+      ]
+    },
+    {
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at FROM invoices WHERE status = @p0 AND due_date < @p1 FOR UPDATE",
+      "parameters": [
+        "text",
+        "date"
+      ],
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "id"
+        },
+        {
+          "name": "owner_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "owner_id"
+        },
+        {
+          "name": "client_id",
+          "type": "uuid",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "client_id"
+        },
+        {
+          "name": "number",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "number"
+        },
+        {
+          "name": "amount_cents",
+          "type": "int8",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "amount_cents"
+        },
+        {
+          "name": "currency",
+          "type": "varchar",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "currency"
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "status"
+        },
+        {
+          "name": "due_date",
+          "type": "date",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "due_date"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "created_at"
+        },
+        {
+          "name": "sent_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "table": "public.invoices",
+          "column": "sent_at"
+        },
+        {
+          "name": "overdue_notice_sent_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "table": "public.invoices",
+          "column": "overdue_notice_sent_at"
+        }
+      ]
+    },
+    {
+      "text": "SELECT id, owner_id, number, name, email, created_at FROM clients WHERE owner_id = @p0 ORDER BY number",
+      "parameters": [
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "id"
+        },
+        {
+          "name": "owner_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "owner_id"
+        },
+        {
+          "name": "number",
+          "type": "text",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "number"
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "name"
+        },
+        {
+          "name": "email",
+          "type": "varchar",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "email"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "created_at"
+        }
+      ]
+    }
+  ]
+}

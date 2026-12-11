@@ -872,6 +872,14 @@ minor releases may include breaking changes.
   the principal's claims. Claim checks keep their semantics (ordinal claim types and values, the claims of every
   identity, distinct non-blank roles). Per request of that application: 1.7 KB less for a read by key, 2.1 KB less
   for an insert or a versioned update, 1.9 KB less for a page of 20 rows.
+- **Npgsql's statement log follows the environment** (`Elarion.Sql.PostgreSql`). Npgsql logs every statement at
+  `Information`, and `UsePostgreSql` hands it the host's logger factory, so a host left at the default level wrote a
+  line per statement in production unless its `appsettings.json` lowered `Npgsql`. The registration now sets a default
+  for the `Npgsql` category: `Information` in Development, where the statements are as useful as EF Core's command log,
+  and `Warning` elsewhere. A level the application names for `Npgsql`, in configuration or with `AddFilter`, still wins;
+  a host that passes in its own `NpgsqlDataSource` gets no default. To keep the statements outside Development, set
+  `Logging:LogLevel:Npgsql` to `Information`. See
+  [Logging](https://elarion.wimmesberger.dev/docs/capabilities/hosting#logging).
 - **A request member's initializer is a default, also when it equals the CLR default** (`Elarion`, `Elarion.Schema`,
   ADR-0184). `bool StartRaising { get; set; } = false` and `Condition Condition { get; set; } = Condition.Strong` (the
   enum's first member) were exported as required, because an initializer equal to the CLR default is invisible on a
@@ -1488,6 +1496,33 @@ minor releases may include breaking changes.
 - The EF Core and Identity packages move to 10.0.16, and `Elarion.AspNetCore.ProxyIdentity` references `Microsoft.Bcl.Cryptography` 10.0.16, the patched releases of [GHSA-47j5-f64q-w7xc](https://github.com/advisories/GHSA-47j5-f64q-w7xc) and [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). JwtBearer's IdentityModel still pulls the vulnerable `Microsoft.Bcl.Cryptography` 10.0.2, so the reference raises the floor for every application that uses the package; an application that uses JwtBearer directly needs the same reference.
 
 ### Documentation
+- **The Billing sample and the tutorial send the invoice email after the commit** (`samples/Billing`,
+  `docs/tutorial/background-work.mdx`, `docs/tutorial/frontend.mdx`). `CreateInvoice` enqueued the in-memory send job
+  inside its transaction, so the job could run before the invoice committed, find nothing and drop the email. It now
+  enqueues it on `IAfterCommit`. The response loses `sendJobId`, and `invoices.sendStatus` takes the invoice id and
+  answers from the invoice row (`status`, `sentAt`, `invoices.not_found`), which survives a restart.
+- **SQL mapping and Solution structure lead with the SQL tier** (`docs/capabilities/sql-mapping.mdx`,
+  `docs/concepts/solution-structure.mdx`). SQL mapping no longer presents itself as the EF-free alternative: it is
+  the main data-access path, with EF Core for applications already on it or on Identity's EF stores. Solution
+  structure places SQL records in the shared kernel and the schema in migration scripts, and its graduation path
+  is now a module that owns its schema and publishes read surfaces; the EF Core layout stays in callouts.
+- **The Billing sample runs on the SQL tier** (`samples/Billing`). Its `Client` and `Invoice` are `[SqlRecord]`s, its
+  handlers, jobs and consumers inject the SQL session, and the EF Core context, its configurations and the EF Core
+  packages are gone. The duplicate email is a unique index answered as `ClientEmailTaken` through `[SqlUnique]`, the
+  overdue job commits the status change and its events in a unit of work of its own, the schema scripts moved into
+  `Billing.Application/Migrations`, and the build checks the records against the checked-in schema snapshot. The
+  sample is again the compiled counterpart of the [tutorial](https://elarion.wimmesberger.dev/docs/tutorial).
+- **The quickstart and the tutorial start on the SQL tier** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`). The
+  [Quickstart](https://elarion.wimmesberger.dev/docs/getting-started/quickstart) writes its table as a migration script,
+  maps it with a `[SqlRecord]` and reads and writes it on the SQL session, against PostgreSQL, instead of an EF Core
+  context on the in-memory provider. The [Tutorial](https://elarion.wimmesberger.dev/docs/tutorial) builds Billing the
+  same way: one schema script, SQL records with key statements, the duplicate email answered by a unique constraint as
+  the declared error `ClientEmailTaken`, the jobs as single statements, and the schema snapshot checked in the build.
+  [Installation](https://elarion.wimmesberger.dev/docs/getting-started/installation) lists `Elarion.Sql`, the providers
+  and `Elarion.Migrations`; [Project structure](https://elarion.wimmesberger.dev/docs/getting-started/project-structure)
+  and [Why Elarion](https://elarion.wimmesberger.dev/docs/why-elarion) describe the SQL tier as the data access. EF Core
+  stays the path for an existing EF model and for ASP.NET Core Identity; each page points to
+  [Entity Framework Core](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework) in one paragraph.
 - The versions table on [Packages](https://elarion.wimmesberger.dev/docs/reference/packages#versions-an-application-pins) now has a row for every outside package Elarion's packages bring, directly or through another package, that an application may reference itself: among them the MCP SDK, `Microsoft.OpenApi`, OpenFeature, gRPC, the Azure SDK's core and MSAL, IdentityModel, Polly, Microsoft.FeatureManagement, the SQLite packages, Testcontainers, and JwtBearer, `Microsoft.AspNetCore.OpenApi`, `Microsoft.Extensions.Caching.Hybrid` and `Microsoft.Extensions.Resilience`, which ship outside the shared framework with a 10.x line that runs on .NET 11. The Microsoft.Extensions.AI row says that 10.11.0 also raises the OpenAI SDK, and with it `Azure.AI.OpenAI`'s, to 2.14.0. A test now also fails when a package Elarion brings is in neither the table, the shared framework, nor a reviewed list of packages left out.
 - The versions table on [Packages](https://elarion.wimmesberger.dev/docs/reference/packages#versions-an-application-pins) adds `Microsoft.Extensions.AI.Abstractions` 10.11.0, which `Elarion.AspNetCore.Mcp` brings through the MCP SDK: an application that pinned an older Microsoft.Extensions.AI ran a mixed set of its packages without a warning. A test now fails when a row names less than Elarion's own packages resolve.
 - [Packages](https://elarion.wimmesberger.dev/docs/reference/packages#versions-an-application-pins) lists the versions an application pins at least (EF Core and Identity 10.0.16, Npgsql 10.0.3, `Microsoft.Bcl.Cryptography` 10.0.16 beside JwtBearer): NuGet raises a lower pin to Elarion's without saying so. The hosting tutorial adds the `Microsoft.Bcl.Cryptography` reference beside JwtBearer.
