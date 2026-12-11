@@ -1,8 +1,7 @@
 using System.Security.Claims;
+using Billing.Application.Modules.Core;
 using Billing.Application.Modules.Invoicing.Services;
-using Billing.Application.Persistence;
 using Billing.Infrastructure.Email;
-using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -11,26 +10,24 @@ var builder = WebApplication.CreateSlimBuilder(args);
 // The slim builder leaves HTTPS out; the launch profile serves https://localhost, where Kestrel speaks HTTP/2.
 builder.WebHost.UseKestrelHttpsConfiguration();
 
-// The migration plan, applied before the host reports ready. The application's stream holds the EF Core model's schema
-// as a script, Migrations/V…__create_schema.sql, which 'dotnet run -- migration add create_schema --from-dbcontext
-// BillingDbContext' wrote from the model (ADR-0188); later changes are scripts of their own. The framework stores
-// written on the SQL session ship their tables as migration streams of their own (the outbox's, the audit trail's and
-// the actor snapshots', ADR-0145). Registered before AddElarion, so it starts before the outbox worker: hosted services
-// start in registration order.
-builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "Billing.Api.Migrations."));
+// The migration plan, applied before the host reports ready. The application's stream is the scripts the application
+// project embeds, Billing.Application/Migrations: the schema the SQL records map, one script per change. The framework
+// stores written on the SQL session ship their tables as migration streams of their own (the outbox's, the audit
+// trail's and the actor snapshots', ADR-0145). Registered before AddElarion, so it starts before the outbox worker:
+// hosted services start in registration order.
+builder.Services.AddElarionMigrations(
+    o => o.AddScripts(typeof(CoreModule).Assembly, "Billing.Application.Migrations."));
 
 // The composition entry (ADR-0152). The database is named once: PostgreSQL, whose scoped SQL session is the unit of work
 // of every request; the connection string is injected by the Aspire AppHost ("billing"), and the build-time schema tool
-// builds the host without it and never connects. BillingDbContext lives in the application's persistence layer and is
-// created on the session's connection and enlisted in its transaction, so the context, the session and the framework
-// stores commit together. Because the database is PostgreSQL and the packages are referenced, the entry also registers
+// builds the host without it and never connects. Handlers inject the session (ISqlSession), so their statements and the
+// framework stores commit together. Because the database is PostgreSQL and the packages are referenced, the entry also registers
 // what the composed modules use: the transactional outbox for integration events, the audit trail of the [Auditable]
 // handlers (CreateClient, CreateInvoice), the dunning actor's state snapshots, the handler cache with its PostgreSQL
 // second level, the resilience runtime and the generated policies, the validator, the scheduler, and every module's and
 // assembly's services. MCP and OpenAPI are served because their packages are referenced.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
-    .UseDbContext<BillingDbContext>((options, connection) => options.UseNpgsql(connection))
     .UseMcp(mcp => mcp.ServerName = "Billing")
     .UseOpenApi()
     // Who may call (ADR-0141): every handler requires a signed-in caller holding the permission named like its
@@ -38,9 +35,6 @@ builder.AddElarion(elarion => elarion
     // MCP and HTTP. Here every permission is granted to the admin role.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     .UseAuthorization(grants => grants.GrantAll("admin")));
-
-// Change capture adds the field-level changes of the context's [Audited] entities to the audit trail.
-builder.Services.AddElarionAuditChangeCapture<BillingDbContext>();
 
 // Infrastructure capability: the concrete email sender behind the module's port. (The account-standing
 // credit policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it self-registers.)
@@ -63,8 +57,8 @@ builder.Services.AddCors(o => o.AddPolicy(DevCorsPolicy, p =>
     p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 
 // Telemetry: every Elarion source and meter ("Elarion.*") plus the database signals (Npgsql command spans,
-// Npgsql + EF Core meters) and structured logs, so the Aspire dashboard shows the whole story over OTLP:
-// HTTP → handler span → EF/Npgsql span, metrics, and per-request log scopes.
+// Npgsql meters) and structured logs, so the Aspire dashboard shows the whole story over OTLP:
+// HTTP → handler span → Npgsql span, metrics, and per-request log scopes.
 builder.Logging.AddOpenTelemetry(logging => {
     logging.IncludeFormattedMessage = true;
     logging.IncludeScopes = true;
@@ -78,7 +72,7 @@ builder.Services.AddOpenTelemetry()
         .AddOtlpExporter())
     .WithMetrics(m => m
         .AddMeter("Elarion.*")
-        .AddMeter("Npgsql", "Microsoft.EntityFrameworkCore")
+        .AddMeter("Npgsql")
         .AddAspNetCoreInstrumentation()
         .AddOtlpExporter());
 

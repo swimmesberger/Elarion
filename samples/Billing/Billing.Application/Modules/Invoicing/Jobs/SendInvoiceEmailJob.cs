@@ -1,8 +1,7 @@
 using Billing.Application.Domain;
 using Billing.Application.Modules.Invoicing.Services;
-using Billing.Application.Persistence;
 using Elarion.Abstractions.Scheduling;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
 
@@ -15,17 +14,18 @@ public sealed record SendInvoiceEmailPayload {
 /// because deferred retry may run a fresh attempt after a transient failure.</summary>
 [ScheduledJob("invoicing.sendInvoiceEmail")]
 public sealed class SendInvoiceEmailJob(
-    BillingDbContext db,
+    ISqlSession db,
     IInvoiceEmailSender email,
     TimeProvider clock
 ) : IScheduledJob<SendInvoiceEmailPayload> {
     public async ValueTask ExecuteAsync(
         SendInvoiceEmailPayload payload, IScheduledJobContext context, CancellationToken ct) {
-        var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == payload.InvoiceId, ct);
+        var invoice = await db.FindAsync(Invoice.ByKey(payload.InvoiceId), ct);
         if (invoice is null ||
             invoice.Status != InvoiceStatus.Draft) return; // already sent, or rolled back — nothing to do
 
-        var client = await db.Clients.FirstAsync(c => c.Id == invoice.ClientId, ct);
+        var client = await db.FindAsync(Client.ByKey(invoice.ClientId), ct)
+                     ?? throw new InvalidOperationException($"Invoice {invoice.Number} has no client.");
         await email.SendAsync(new InvoiceEmail {
             To = client.Email,
             InvoiceNumber = invoice.Number,
@@ -33,8 +33,10 @@ public sealed class SendInvoiceEmailJob(
             Currency = invoice.Currency
         }, ct);
 
-        invoice.Status = InvoiceStatus.Sent;
-        invoice.SentAt = clock.GetUtcNow();
-        await db.SaveChangesAsync(ct);
+        // A job has no pipeline transaction: this update of two columns commits on its own.
+        await db.UpdateAsync(
+            Invoice.ByKey(invoice.Id),
+            [Invoice.Set.Status(InvoiceStatus.Sent), Invoice.Set.SentAt(clock.GetUtcNow())],
+            ct);
     }
 }

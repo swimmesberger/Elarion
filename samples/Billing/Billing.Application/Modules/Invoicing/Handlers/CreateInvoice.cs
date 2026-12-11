@@ -4,14 +4,13 @@ using Billing.Application.Domain;
 using Billing.Application.Modules.Core.Contracts;
 using Billing.Application.Modules.Invoicing.Events;
 using Billing.Application.Modules.Invoicing.Jobs;
-using Billing.Application.Persistence;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Scheduling;
-using Microsoft.EntityFrameworkCore;
+using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
@@ -30,7 +29,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 [Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the invoices resource
 [Description("Creates a draft invoice and sends it to the client in the background.")]
 public sealed class CreateInvoice(
-    BillingDbContext db,
+    ISqlSession db,
     ICurrentUser user,
     IJobScheduler scheduler,
     IIntegrationEventBus integrationEvents,
@@ -63,9 +62,8 @@ public sealed class CreateInvoice(
                 "A due date is required.",
                 new Dictionary<string, string[]> { ["dueDate"] = ["A due date is required."] });
 
-        var clientExists = await db.Clients
-            .AnyAsync(c => c.OwnerId == user.UserId && c.Id == command.ClientId, ct);
-        if (!clientExists) return new InvoiceClientNotFound(command.ClientId);
+        var client = await db.FindAsync(Client.ByKey(command.ClientId), ct);
+        if (client is null || client.OwnerId != user.UserId) return new InvoiceClientNotFound(command.ClientId);
 
         // Cross-module domain call (ADR-0002): ask the Core module's published account-standing policy whether
         // this customer may be invoiced, through its [ModuleContract] — not by reaching into Core's internals
@@ -75,8 +73,9 @@ public sealed class CreateInvoice(
             case AppError error: return error;
         }
 
-        var count = await db.Invoices.CountAsync(i => i.OwnerId == user.UserId, ct);
-        var invoice = new Invoice {
+        var count = await db.ExecuteScalarAsync<long>(
+            $"SELECT count(*) FROM {Invoice.Table} WHERE owner_id = {user.UserId}", ct);
+        var invoice = await db.InsertAsync(new Invoice {
             Id = Guid.CreateVersion7(),
             OwnerId = user.UserId,
             ClientId = command.ClientId,
@@ -86,12 +85,10 @@ public sealed class CreateInvoice(
             Status = InvoiceStatus.Draft,
             DueDate = command.DueDate,
             CreatedAt = clock.GetUtcNow()
-        };
+        }, ct);
 
-        db.Invoices.Add(invoice);
         // Record the integration event in the same unit of work — it commits with the invoice, or not at all.
         await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id), ct);
-        await db.SaveChangesAsync(ct);
 
         var handle = await scheduler.EnqueueAsync<SendInvoiceEmailJob, SendInvoiceEmailPayload>(
             new SendInvoiceEmailPayload { InvoiceId = invoice.Id },

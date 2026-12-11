@@ -11,15 +11,14 @@ real PostgreSQL database.
 
 | Project | Role |
 | --- | --- |
-| `Billing.Application` | The shared-kernel `Billing.Application.Domain` namespace (the `Client`/`Invoice` entities + enums, under no `[AppModule]`); the shared `Billing.Application.Persistence` layer — the database is application logic, so it holds each entity's `[EntityConfiguration]`, the concrete `BillingDbContext` (the framework stores — outbox, audit trail, actor snapshots — write on the SQL session and their tables come from the migration plan), whose schema is the first script of the application's migration stream, `Billing.Api/Migrations/V…__create_schema.sql`, written from the model with `dotnet run -- migration add create_schema --from-dbcontext BillingDbContext` (later changes are scripts of their own; an application that keeps EF Core migrations runs them as steps instead, as the [tutorial](../../docs/tutorial) shows); the `Core`, `Clients`, and `Invoicing` modules with their handlers, services, jobs, events, and resilience policy — including the Core module's `IAccountStanding` `[ModuleContract]` (a cross-module credit policy `Invoicing` consults before raising an invoice) and the framework **audit trail** (`[Auditable]` handlers, `Elarion.Auditing.PostgreSql`, and change capture for `[Audited]` entities from `Elarion.Auditing.EntityFrameworkCore`); the application's logging decorator; and the `[GenerateDbSets]`-annotated `BillingDbContext` (handlers inject it directly — no context interface). |
-| `Billing.Infrastructure` | Intent-only mechanism adapters only: the SMTP email sender behind the module's port. The database is **not** here — it is application logic and lives in `Billing.Application.Persistence`. |
-| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and the EF Core context and registers what the modules use (the operation wire + MCP, the scheduler/resilience/cache runtimes, the outbox, the audit trail), `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
+| `Billing.Application` | The shared-kernel `Billing.Application.Domain` namespace (the `Client`/`Invoice` SQL records + enums, under no `[AppModule]`), whose mappers and key statements the SQL generator writes; the application's migration stream in `Billing.Application/Migrations` — the database is application logic, so its schema lives here as scripts (the first, `V…__create_schema.sql`, was written from the EF Core model the sample used before; later changes are scripts of their own), and the build checks the records and statements against the schema snapshot `Billing.Api/elarion-sql-schema.json`; the `Core`, `Clients`, and `Invoicing` modules with their handlers, services, jobs, events, and resilience policy — including the Core module's `IAccountStanding` `[ModuleContract]` (a cross-module credit policy `Invoicing` consults before raising an invoice) and the framework **audit trail** (`[Auditable]` handlers, `Elarion.Auditing.PostgreSql`); and the application's logging decorator. Handlers inject the SQL session (`ISqlSession`) directly — no repository. |
+| `Billing.Infrastructure` | Intent-only mechanism adapters only: the SMTP email sender behind the module's port. The database is **not** here — it is application logic and lives in `Billing.Application`. |
+| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and registers what the modules use (the operation wire + MCP, the scheduler/resilience/cache runtimes, the outbox, the audit trail), the migration plan over the application's scripts, `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
 | `Billing.AppHost` | The .NET Aspire app host: provisions PostgreSQL, runs the API and the web frontend, and wires them together. |
 | `Billing.Web` | A Vite + React 19 + Tailwind v4 + shadcn/ui + TanStack Query/Router frontend that calls the API through the **generated** client (`rpc-schema.json` → `src/generated/`), structured as **frontend modules** with the ADR-0032 contribution model (see below). |
 
-Entities live in a shared-kernel **namespace** and the whole persistence layer (configuration and the
-`BillingDbContext`) in a shared `Persistence` namespace (both under no `[AppModule]`), not
-separate projects; the Core module publishes its credit policy as an `IAccountStanding`
+The SQL records live in a shared-kernel **namespace** (under no `[AppModule]`) and the schema scripts beside them, not
+in separate projects; the Core module publishes its credit policy as an `IAccountStanding`
 `[ModuleContract]` (a genuine cross-module domain call — distinct from the framework audit trail, which
 needs no contract), while `Infrastructure` holds only the intent-only SMTP adapter. See
 [Solution structure](../../docs/concepts/solution-structure.mdx) for the reasoning and
@@ -27,16 +26,14 @@ for when each would graduate to its own assembly.
 
 ## What it demonstrates
 
-- **Recommended structure** — shared-kernel entities reachable by every module without tripping
-  ELMOD002, with their `[EntityConfiguration]` schema in a shared `Persistence` layer (configuration is
-  part of the shared data layer, not feature-owned — the config drives the entity's `DbSet` and schema,
-  and there is no separate entity marker).
+- **Recommended structure** — shared-kernel SQL records reachable by every module without tripping
+  ELMOD002, with the schema as migration scripts in the same project (the database is part of the shared data
+  layer, not feature-owned).
 - **Cross-module contracts** — `Invoicing` consults Core's `IAccountStanding` `[ModuleContract]` (a credit
   policy) before raising an invoice, rather than reaching into Core or duplicating the rule (ADR-0002).
-- **Framework audit trail** — `[Auditable]` on `CreateClient`/`CreateInvoice` + `[Audited]` on the entities
-  (`Elarion.Auditing.PostgreSql` on the SQL session, change capture from `Elarion.Auditing.EntityFrameworkCore`)
-  records a compliance entry per invocation, committed atomically,
-  denials included, with automatic field capture — no hand-rolled logging. See the
+- **Framework audit trail** — `[Auditable]` on `CreateClient`/`CreateInvoice` (`Elarion.Auditing.PostgreSql` on
+  the SQL session) records a compliance entry per invocation, committed atomically, denials included — no
+  hand-rolled logging. See the
   [audit-trail concept doc](../../docs/concepts/auditing.mdx).
 - **Vertical-slice modules** — `Core` (always-on foundation, publishes the credit policy), `Clients`, and `Invoicing`,
   each auto-registered and feature-gated; no hand-written `Add{Module}…()` calls.
@@ -51,7 +48,15 @@ for when each would graduate to its own assembly.
   to the `admin` role in one line inside `AddElarion`, `UseAuthorization(grants => grants.GrantAll("admin"))`.
 - **Every transport from one definition** — `[Handler]` handlers map onto one shared `HandlerDispatcher`,
   with the operation wire **and** MCP as thin adapters over it (each surface chosen via the handler's `Transports` flag).
-- **Real persistence** — PostgreSQL via EF Core (snake_case tables), all provisioned by Aspire. The schema is a migration script written from the EF Core model (`migration add --from-dbcontext`, the way off `EnsureCreated`), applied with the framework stores' streams by the migration plan before the host reports ready; `dotnet run -- db status` and the other database commands run against the configured database.
+- **Real persistence on the SQL tier** — PostgreSQL, provisioned by Aspire, through `[SqlRecord]` SQL records and the
+  SQL session: key statements (`FindAsync`, `UpdateAsync` of single columns, `UpdateManyAsync`), SQL with
+  interpolated parameters, and a unique index answered as the declared error `ClientEmailTaken` (`[SqlUnique]`)
+  instead of a check before the insert. The overdue job opens a unit of work of its own, so the status change and
+  its `InvoiceOverdue` events commit together. The schema is migration scripts, applied with the framework stores'
+  streams by the migration plan before the host reports ready; `dotnet run -- db status`, `db snapshot` and the other
+  database commands run against the configured database. An application that keeps EF Core instead registers its
+  context with `UseDbContext<TContext>(…)` on the same session; see the
+  [Entity Framework Core](../../docs/capabilities/entity-framework.mdx) page.
 - **The full chain** — a C# handler becomes an operation at its own URL, an exported `rpc-schema.json`, a generated
   TypeScript client, and a typed React call, all driven by the same contract.
 - **Frontend modules with the contribution model (ADR-0032)** — the review-isolation property extended to

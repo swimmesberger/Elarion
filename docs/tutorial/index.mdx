@@ -84,6 +84,10 @@ application logic, not an infrastructure detail — see [Solution structure](/do
   modules without a central registration list.
 </Callout>
 
+The runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) is this
+application, compiled and tested in the repository, with a few additions the tutorial leaves out: OpenAPI, a
+per-client dunning actor, feature flags, and a PostgreSQL second level for the handler cache.
+
 ## Prerequisites
 
 - **.NET 11 SDK** or later (see [Installation](/docs/getting-started/installation)).
@@ -221,8 +225,7 @@ The skeleton is in place. Next, model the domain and define the modules that own
 <Callout type="info">
   **With EF Core instead.** An application that already has an EF Core model keeps its `DbContext`: handlers inject
   it, `UseDbContext<TContext>(…)` joins it to the same unit of work, and its EF migrations run as steps of the same
-  migration plan. The runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing)
-  is that variant of this application; [Entity Framework Core](/docs/capabilities/entity-framework) has the details.
+  migration plan. [Entity Framework Core](/docs/capabilities/entity-framework) has the details.
 </Callout>
 
 <Cards>
