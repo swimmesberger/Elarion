@@ -7,6 +7,12 @@ a shared-kernel domain namespace, feature modules that own their handlers **and*
 infrastructure for platform capabilities, and a thin host — orchestrated by **.NET Aspire** against a
 real PostgreSQL database.
 
+It is also the **template a new application starts from**: backend and frontend together, on the full module system. It
+composes a packaged module the way a module suite supplies one, a backend package and a UI package
+(`suite/time-tracking`), and its web app is built on Elarion's UI packages with its own shell, theme, labels and locale.
+[Start a new application from this sample](#start-a-new-application-from-this-sample) says what to copy, what to rename
+and how to regenerate.
+
 ## Layout
 
 | Project | Role |
@@ -15,6 +21,8 @@ real PostgreSQL database.
 | `Billing.Infrastructure` | Intent-only mechanism adapters only: the SMTP email sender behind the module's port. The database is **not** here — it is application logic and lives in `Billing.Application`. |
 | `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and registers what the modules use (the operation wire + MCP, the scheduler/resilience/cache runtimes, the outbox, the audit trail), the migration plan over the application's scripts, `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
 | `Billing.AppHost` | The .NET Aspire app host: provisions PostgreSQL, runs the API and the web frontend, and wires them together. |
+| `Billing.Tests` | Tests against a real PostgreSQL (Testcontainers): the host itself, composed through `WebApplicationFactory<Program>`, including the adoption of the packaged module (`TimeTrackingAdoptionTests`). |
+| `suite/time-tracking` | The packaged module **TimeTracking**, standing in for a module suite's repository: the contract and implementation projects, their install tests, the module-only `rpc-schema.json`, and the UI package `@acme/time-tracking`. It names no application. See [its README](suite/time-tracking/README.md). |
 | `Billing.Web` | A Vite + React 19 + Tailwind v4 + shadcn/ui + TanStack Query/Router frontend that calls the API through the **generated** client (`rpc-schema.json` → `src/generated/`), structured as **frontend modules** with the ADR-0032 contribution model (see below). |
 
 The SQL records live in a shared-kernel **namespace** (under no `[AppModule]`) and the schema scripts beside them, not
@@ -59,8 +67,34 @@ for when each would graduate to its own assembly.
   [Entity Framework Core](../../docs/capabilities/entity-framework.mdx) page.
 - **The full chain** — a C# handler becomes an operation at its own URL, an exported `rpc-schema.json`, a generated
   TypeScript client, and a typed React call, all driven by the same contract.
+- **A packaged module, adopted** — see [The packaged module](#the-packaged-module).
 - **Frontend modules with the contribution model (ADR-0032)** — the review-isolation property extended to
-  the web app; see the next section.
+  the web app; see [Frontend modules](#frontend-modules).
+- **One design system, the app's own look** — every page uses Elarion's UI packages (`DataTable`, `CommandForm`,
+  `ComboboxField`, `DateField`, `DurationField`, `Sheet`), and `src/index.css` gives the design tokens this app's values,
+  light and dark, by shadcn/ui's names; see [The web app's shell, theme and labels](#the-web-apps-shell-theme-and-labels).
+
+## The packaged module
+
+`suite/time-tracking` is a reusable time-tracking module: a person books a day, a duration and a note against a
+**booking target**, optionally on a task. The module does not know what a target is; the application says so through
+the module's `[RequiredPort]` `IBookingTargets`. Billing adopts it like any suite module:
+
+- **Backend, by reference alone** — `Billing.Api` references `Acme.TimeTracking`; the generated composition registers
+  its handlers, its migration stream (schema `time_tracking`) and its operations. `TimeTracking` joins the switchable
+  modules in `ElarionAssembly.cs`.
+- **The port, in the module that owns the targets** — Clients implements `IBookingTargets`
+  (`Modules/Clients/Services/ClientBookingTargets.cs`): a target is one of the caller's clients, searched with the same
+  declared query `clients.list` uses. Without it the host refuses to start.
+- **Its event, consumed by the module that cares** — every booking publishes `TimeBooked` through the outbox.
+  Invoicing consumes it (`Modules/Invoicing/Events/BookedTimeConsumer.cs`) into its own `booked_time` table, and
+  `invoices.unbilledTime` answers a client's unbilled minutes, which the invoice form shows. Creating an invoice bills
+  them: it marks the client's unbilled rows with the invoice, in the same unit of work (`BookedTime.BillAsync`). Invoicing
+  reads its own table, never the module's.
+- **The UI package, by dependency** — `Billing.Web` depends on `@acme/time-tracking`; the Vite plugin finds it by its
+  marker and adds its "Time" navigation item; `app.tsx` mounts its pages with one line, `...timeTracking(rootRoute)`.
+  The Clients module offers the package's `BookTimeSheet` on a client's row, shown only while TimeTracking is on and
+  the caller may book.
 
 ## Frontend modules
 
@@ -119,6 +153,19 @@ when starting a new app — is the vocabulary binding, the points, the shell, an
 
 The kernel's unit tests live with the package: `npm --prefix src/elarion-contributions test`.
 
+## The web app's shell, theme and labels
+
+- **The shell** — `src/platform/ShellRoot.tsx` implements the shell contract with `ShellProvider`: navigation through
+  this app's router, notifications through its toaster (`sonner`), confirmations through the UI package's dialog, the
+  labels, and the transport (`rpcUrl`). Module pages, the packaged module's included, ask the shell; none imports the
+  router, the toaster or the API's URL.
+- **The theme** — `src/index.css` imports `@swimmesberger/elarion-ui/theme.css` and sets this app's values for the
+  tokens, in `:root` and `.dark`; `main.tsx` follows the system's preference. A new application changes its look there
+  and nowhere else, never by overriding a component's classes.
+- **The labels and the locale** — `src/platform/labels.ts` creates the labels with this app's locale (`en-GB`) and time
+  zone (`Europe/Vienna`), merges the packaged module's `labels`, and overrides two of them: here time is booked on a
+  "Client". Dates, numbers and durations in every component follow the locale.
+
 ## Run it
 
 Requires a container runtime (Docker or Podman) for PostgreSQL and Node.js for the frontend. Install the
@@ -128,9 +175,20 @@ dashboard with traces and metrics:
 
 ```bash
 dotnet dev-certs https --trust                   # once per machine: the API serves https://localhost
-npm ci --prefix src/elarion-contributions        # builds the contribution package the web app links
+npm ci --prefix src/elarion-contributions        # builds the UI packages the web app links
+npm ci --prefix src/elarion-ui-headless
+npm ci --prefix src/elarion-ui
+npm ci --prefix samples/Billing/suite/time-tracking/web   # the packaged module's UI package
 npm install --prefix samples/Billing/Billing.Web
 dotnet run --project samples/Billing/Billing.AppHost
+```
+
+The web app's `dev` and `build` scripts build both UI module packages first (`npm run build:modules`). The tests need a
+container runtime as well:
+
+```bash
+dotnet test --project samples/Billing/Billing.Tests
+dotnet test --project samples/Billing/suite/time-tracking/tests/Acme.TimeTracking.Tests
 ```
 
 The API's launch profile serves `https://localhost:7100`, where Kestrel speaks HTTP/2, and `http://localhost:5000`.
@@ -154,20 +212,73 @@ details body whose `code` is the conflict's code. The MCP server is live at `/mc
 
 ## Regenerating the contract
 
-`rpc-schema.json` and the TypeScript client under `Billing.Web/src/generated/` are committed. Regenerate them
-when a handler's request/response shape changes:
+`rpc-schema.json`, the TypeScript client under `Billing.Web/src/generated/`, the packaged module's
+`suite/time-tracking/rpc-schema.json` and its client under `suite/time-tracking/web/src/generated/` are committed.
+Regenerate them when a handler's request/response shape changes:
 
 ```bash
-# 1. Re-export the schema from the built host
+# 1. Re-export the schemas from the built host: the whole application's, and the packaged module's alone
 dotnet build samples/Billing/Billing.Api
 dotnet run --project src/Elarion.AspNetCore.SchemaGeneration.Tool -- \
   --assembly samples/Billing/Billing.Api/bin/Debug/net11.0/Billing.Api.dll \
   --output samples/Billing/rpc-schema.json
+dotnet run --project src/Elarion.AspNetCore.SchemaGeneration.Tool -- \
+  --assembly samples/Billing/Billing.Api/bin/Debug/net11.0/Billing.Api.dll \
+  --output samples/Billing/suite/time-tracking/rpc-schema.json --module TimeTracking
 
-# 2. Regenerate the typed client
+# 2. Regenerate the typed clients
 npm --prefix samples/Billing/Billing.Web run gen:rpc
+npm --prefix samples/Billing/suite/time-tracking/web run gen:rpc
+```
+
+A migration script changes the schema the build checks the SQL records and statements against. Write the new snapshot
+from a scratch database on any PostgreSQL server (the command migrates a database of its own and drops it):
+
+```bash
+cd samples/Billing/Billing.Api
+ConnectionStrings__billing="Host=localhost;Username=postgres;Password=…;Database=billing" \
+  dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot
 ```
 
 > The tutorial wires this as a build-time step (`Elarion.AspNetCore.SchemaGeneration` on the host); the
 > sample commits the generated artifacts and regenerates on demand to keep the solution build fast and
 > Docker-free. See [Build the frontend](../../docs/tutorial/frontend.mdx).
+
+## Start a new application from this sample
+
+The sample is meant to be copied. Its pieces are the ones every Elarion application has: modules with handlers on the
+SQL tier, migrations and the schema snapshot, events and contracts between modules, a packaged module, a web app on
+Elarion's UI packages, the generated client, the Aspire app host, and authentication with a dev principal.
+
+1. **Copy** `samples/Billing` into a repository of its own, without `bin/`, `obj/`, `node_modules/`, `dist/` and the
+   folders under `generated/`. Replace the `../../src/…` project references and `file:` dependencies with the NuGet
+   packages `Elarion.*` and the npm packages `@swimmesberger/elarion-*`; [Packages](../../docs/reference/packages.mdx)
+   says which each project needs.
+2. **Rename**:
+
+   | What | Where | Becomes |
+   | --- | --- | --- |
+   | `Billing.*` projects, folders and namespaces, and `Projects.Billing_Api` | every project, `Billing.AppHost/AppHost.cs` | your application's name |
+   | the connection string and database `billing` | `Billing.AppHost/AppHost.cs`, `Billing.Api/Program.cs`, `Billing.Tests/BillingHost.cs` | your database's name |
+   | the label namespace `billing.*` | `Billing.Web/src/platform/labels.ts`, the module manifests | your application's |
+   | `billing-web`, `@billing-sample/help` | `Billing.Web/package.json`, `module-packages/help` | your package names |
+   | the title "Billing" | `Billing.Web/src/platform/AppShell.tsx`, `index.html` | your application's |
+
+3. **Replace the domain**: the Clients and Invoicing modules, their records in `Billing.Application/Domain`, their
+   pages under `Billing.Web/src/modules`, and the scripts in `Billing.Application/Migrations` are the example's. Keep
+   the shapes (a module per folder, a handler per operation, a script per schema change) and write your own; start the
+   migration stream with one `V…__create_schema.sql`. Keep or drop the Core module's `IAccountStanding` contract as an
+   example of a call between modules.
+4. **Choose your packaged modules**. To keep TimeTracking, implement `IBookingTargets` on whatever your time is booked
+   on and keep the consumer if a module of yours reacts to `TimeBooked`; in a real application, reference the suite's
+   published packages instead of `suite/`. To drop it, remove the `Acme.TimeTracking` reference from the API, the
+   contract reference from the application, `ClientBookingTargets`, `BookedTimeConsumer`, `GetUnbilledTime`,
+   `BookedTime` and its script, the billing line in `CreateInvoice`, `TimeTracking` from `SwitchableModules`, and in the web app the
+   `@acme/time-tracking` dependency, its `build:modules` step, its route line, its labels and the book-time row action.
+   Adding another packaged module is the same steps the other way round.
+5. **Make it yours**: set your token values in `Billing.Web/src/index.css`, your locale and time zone in
+   `src/platform/labels.ts`, and your identity provider's `Auth:Authority` and `Auth:Audience`. The dev principal in
+   `Program.cs` applies in Development only.
+6. **Regenerate** what is generated, in this order: the schema snapshot (`db snapshot`), the `rpc-schema.json` files,
+   then the clients (`npm run gen:rpc`), as [Regenerating the contract](#regenerating-the-contract) shows. Then build
+   and test: `dotnet build`, `dotnet test`, `npm run build` in the web app.

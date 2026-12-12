@@ -3,25 +3,49 @@
    tells Tailwind to scan the package's components for their classes. */
 @import "@swimmesberger/elarion-ui/theme.css";
 
-/* This app's look: its own values for the tokens. They are not in a layer, so they win over the package's. */
+/* This app's look: its own values for the tokens, light and dark. They are not in a layer, so they win over the
+   package's. Every component, the packaged modules' included, takes its colors from these: a new application changes
+   its look here and nowhere else, and never by overriding a component's classes. Dark applies under `.dark` on the
+   root element, which main.tsx sets from the system's preference. */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --radius: 0.5rem;
+  --background: oklch(0.99 0.003 250);
+  --foreground: oklch(0.2 0.02 255);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.2 0.02 255);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.2 0.02 255);
+  --primary: oklch(0.45 0.13 255);
+  --primary-foreground: oklch(0.98 0.01 255);
+  --secondary: oklch(0.95 0.015 250);
+  --secondary-foreground: oklch(0.28 0.05 255);
+  --muted: oklch(0.96 0.008 250);
+  --muted-foreground: oklch(0.52 0.025 255);
+  --accent: oklch(0.94 0.025 250);
+  --accent-foreground: oklch(0.28 0.06 255);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --border: oklch(0.91 0.012 250);
+  --input: oklch(0.91 0.012 250);
+  --ring: oklch(0.6 0.12 255);
+}
+
+.dark {
+  --background: oklch(0.17 0.02 255);
+  --foreground: oklch(0.96 0.008 250);
+  --card: oklch(0.21 0.025 255);
+  --card-foreground: oklch(0.96 0.008 250);
+  --popover: oklch(0.21 0.025 255);
+  --popover-foreground: oklch(0.96 0.008 250);
+  --primary: oklch(0.72 0.12 255);
+  --primary-foreground: oklch(0.18 0.03 255);
+  --secondary: oklch(0.27 0.03 255);
+  --secondary-foreground: oklch(0.96 0.008 250);
+  --muted: oklch(0.27 0.025 255);
+  --muted-foreground: oklch(0.7 0.02 255);
+  --accent: oklch(0.3 0.04 255);
+  --accent-foreground: oklch(0.96 0.008 250);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.6 0.1 255);
 }

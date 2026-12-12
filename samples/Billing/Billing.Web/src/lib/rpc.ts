@@ -20,8 +20,9 @@ export const rpc = createRpcApi({url: rpcUrl})
 
 /**
  * The generated client bound for the UI packages: lists, commands and gates read the method requirements,
- * request schemas, limits and invalidation rules from here. The Billing API has no paged lists, sort keys,
- * presets or decisions, so the generator emits none and this binding passes none.
+ * request schemas, limits and invalidation rules from here. The app's own modules have no paged lists, sort keys,
+ * presets or decisions, so this binding passes none. The packaged time-tracking module's pages do not use it: its UI
+ * package calls its own operations through its own client, over the shell's transport.
  */
 export const billing = defineElarionClient<RpcMethods>({
   call: client.call,

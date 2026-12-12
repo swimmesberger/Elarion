@@ -31,10 +31,10 @@ internal sealed class OutboxIntegrationEventBus(
 
         EventTelemetry.RecordPublish(typeof(TEvent).Name, EventPlane.Integration);
 
+        // An event nobody in this application consumes is announced to no one: nothing is written. A packaged module
+        // announces its events whether or not the application that composes it reacts to them (ADR-0195).
         var consumers = consumerCatalog.GetConsumerArray(typeof(TEvent));
-        if (consumers.Length == 0)
-            throw new InvalidOperationException(
-                $"Integration event '{typeof(TEvent)}' has no registered consumers and cannot be written to the outbox.");
+        if (consumers.Length == 0) return;
 
         var serializerOptions = options.SerializerOptions ?? jsonSerialization.Options;
         var payload = JsonSerializer.Serialize(@event, serializerOptions.GetTypeInfo(typeof(TEvent)));

@@ -1,0 +1,14 @@
+<Project>
+  <!-- This folder stands in for a module suite: a repository of its own that releases its packaged modules to NuGet and
+       npm. Inside the sample, its projects build from source with the rest of Elarion.slnx and inherit the samples'
+       settings. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))"/>
+
+  <PropertyGroup>
+    <!-- The schema snapshot a module's records and statements are checked against at build time. A packaged module
+         checks them against the snapshot of an application that composes it; a suite points this at the snapshot its
+         reference host writes. Here it is the composing application's: this folder is the only place that names it,
+         so the module's own folder stays free of it. -->
+    <SuiteSqlSchemaSnapshot>$(MSBuildThisFileDirectory)../Billing.Api/elarion-sql-schema.json</SuiteSqlSchemaSnapshot>
+  </PropertyGroup>
+</Project>

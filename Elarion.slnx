@@ -112,6 +112,9 @@
     <Project Path="samples/Billing/Billing.AppHost/Billing.AppHost.csproj"/>
     <Project Path="samples/Billing/Billing.Web/Billing.Web.csproj"/>
     <Project Path="samples/Billing/Billing.Tests/Billing.Tests.csproj"/>
+    <Project Path="samples/Billing/suite/time-tracking/src/Acme.TimeTracking.Contract/Acme.TimeTracking.Contract.csproj"/>
+    <Project Path="samples/Billing/suite/time-tracking/src/Acme.TimeTracking/Acme.TimeTracking.csproj"/>
+    <Project Path="samples/Billing/suite/time-tracking/tests/Acme.TimeTracking.Tests/Acme.TimeTracking.Tests.csproj"/>
     <Project Path="samples/EdgeTelemetry/EdgeTelemetry.Api/EdgeTelemetry.Api.csproj"/>
     <Project Path="samples/EdgeTelemetry/EdgeTelemetry.AppHost/EdgeTelemetry.AppHost.csproj"/>
     <Project Path="samples/EdgeTelemetry/EdgeTelemetry.Tests/EdgeTelemetry.Tests.csproj"/>
