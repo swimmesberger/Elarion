@@ -159,6 +159,53 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         diagnostic.GetMessage().Should().Contain(expected);
     }
 
+    [Theory]
+    [InlineData("Task<int>", "SELECT coalesce(count(*), 0)::integer FROM devices WHERE name = @id", "SELECT")]
+    [InlineData("ValueTask<int>", "select count(*) from devices where name = @id", "SELECT")]
+    [InlineData("Task<int>", "-- UPDATE devices\n/* DELETE */ ((SELECT count(*) FROM devices WHERE name = @id))", "SELECT")]
+    [InlineData("Task<int>", "WITH gone AS (DELETE FROM devices WHERE name = @id RETURNING device_id) SELECT count(*) FROM gone", "SELECT")]
+    [InlineData("Task<int>", "WITH RECURSIVE \"update\" AS MATERIALIZED (SELECT @id AS n) SELECT count(*) FROM \"update\"", "SELECT")]
+    [InlineData("Task<int>", "(WITH a AS (SELECT @id AS n) SELECT count(*) FROM a)", "SELECT")]
+    [InlineData("Task<int>", "VALUES (length(@id))", "VALUES")]
+    [InlineData("Task<int>", "TABLE devices ORDER BY @id", "TABLE")]
+    public void ADeclaredQueryOfRowsChanged_WhoseSqlReadsRows_IsELSQL074(string answer, string sql, string verb) {
+        var source = Handler(
+            $$"""
+              [SqlQuery("{{sql.Replace("\n", "\\n", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}}")]
+              private static partial {{answer}} CountAsync(ISqlStatementSession db, string id);
+              """);
+        var result = Generate(source, Snapshot());
+
+        // A statement that reads rows changes none: the provider would answer -1, never the value the SQL selects.
+        var diagnostic = result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSQL074").Which;
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage().Should().Contain("'ListDevices.CountAsync'").And.Contain($"is a {verb} that reads rows")
+            .And.Contain("ExecuteScalarAsync<T>");
+        source[diagnostic.Location.SourceSpan.Start..].Should().StartWith("SqlQuery(");
+        result.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith(".SqlQuery.g.cs", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("UPDATE devices SET notes = 'SELECT' WHERE device_id = @id")]
+    [InlineData("DELETE FROM devices WHERE device_id = @id RETURNING device_id")]
+    [InlineData("UPDATE devices SET name = @id RETURNING device_id, name")]
+    [InlineData("INSERT INTO devices (device_id, name) VALUES (@id, 'x') RETURNING device_id")]
+    [InlineData("MERGE INTO devices d USING (SELECT @id AS device_id) s ON d.device_id = s.device_id WHEN NOT MATCHED THEN INSERT (device_id, name) VALUES (s.device_id, 'x')")]
+    [InlineData("WITH src AS (SELECT @id AS device_id, 'x' AS name) REPLACE INTO devices (device_id, name) SELECT device_id, name FROM src")]
+    [InlineData("INSERT INTO devices (device_id, name) SELECT @id, name FROM devices LIMIT 1")]
+    [InlineData("-- SELECT\nWITH old AS (SELECT device_id FROM devices WHERE name = @id) DELETE FROM devices WHERE device_id IN (SELECT device_id FROM old)")]
+    [InlineData("UPDATE devices SET name = $$SELECT$$ || @id")]
+    public void ADeclaredQueryOfRowsChanged_WhoseStatementChangesRows_IsNotELSQL074(string sql) {
+        var result = Generate(Handler(
+            $$"""
+              [SqlQuery("{{sql.Replace("\n", "\\n", StringComparison.Ordinal)}}")]
+              private static partial Task<int> ChangeAsync(ISqlStatementSession db, string id);
+              """), Snapshot());
+
+        result.Diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        result.GeneratedTrees.Should().Contain(tree => tree.FilePath.EndsWith(".SqlQuery.g.cs", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void AnAtSignInAString_AQuotedName_AComment_OrADollarQuote_IsNoPlaceholder() {
         var (errors, generated) = Compile(Handler(

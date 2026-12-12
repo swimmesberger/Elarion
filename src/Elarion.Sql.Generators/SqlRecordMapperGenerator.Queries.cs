@@ -44,6 +44,15 @@ public sealed partial class SqlRecordMapperGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor QueryCountReadsRows = new(
+        "ELSQL074",
+        "A declared query answers the rows changed and its SQL reads rows",
+        "The declared query '{0}' answers int, the number of rows a statement changes, and its SQL is a {1} that reads "
+        + "rows, which changes none; answer List<T> or T? of a [SqlRecord], or read one value with ExecuteScalarAsync<T>",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
     private enum QueryResultKind {
         List,
         Single,
@@ -230,6 +239,11 @@ public sealed partial class SqlRecordMapperGenerator {
                         $"The parameter '{value}' of '{label}' is named by no placeholder of its SQL"));
         }
 
+        // An int counts the rows the statement changes; a statement that reads rows changes none, and the provider answers
+        // -1 for it. That is never the answer meant, so it is an error, not a run-time surprise (ADR-0196).
+        if (result == QueryResultKind.Count && resultProblem is null && lexed is { Problem: null, RowReadingVerb: { } verb })
+            diagnostics.Add(DiagnosticInfo.Create(QueryCountReadsRows, location, label, verb));
+
         // Optional filters fold into query variants (spec 0044), once the method and its text are sound.
         var fold = attribute.NamedArguments.FirstOrDefault(static a => a.Key == "FoldOptionalFilters").Value.Value is not false;
         var (guards, variants) = sql is not null && diagnostics.Count == 0
@@ -336,6 +350,9 @@ public sealed partial class SqlRecordMapperGenerator {
         public string CatalogText { get; set; } = "";
 
         public string? Problem { get; set; }
+
+        // SELECT, VALUES or TABLE when the main statement reads rows, else null (ELSQL074).
+        public string? RowReadingVerb { get; set; }
     }
 
     /// <summary>
@@ -343,12 +360,39 @@ public sealed partial class SqlRecordMapperGenerator {
     /// quotes and nested comments, the rules of the run-time rewrite (<c>SqlPositionalParameters</c>), whose tests run
     /// the same texts through both. A placeholder is <c>@name</c> not preceded by a name character; it becomes
     /// <c>$n</c>, numbered by the first appearance of its name, and <c>@p</c><i>n-1</i> in the catalog's text.
+    /// <para>
+    /// The same pass reads the main statement's verb: its first keyword, parentheses before it being a parenthesised
+    /// query, or after <c>WITH</c> the first verb outside the parentheses of the common table expressions
+    /// (<c>WITH gone AS (DELETE … RETURNING …) SELECT …</c> reads rows). <c>SELECT</c>, <c>VALUES</c> and <c>TABLE</c>
+    /// read rows; any other verb, one that changes rows among them, does not.
+    /// </para>
     /// </summary>
     private static LexedQuery LexDeclaredQuery(string sql) {
         var lexed = new LexedQuery();
         var positions = new Dictionary<string, int>(StringComparer.Ordinal);
         var builder = new StringBuilder(sql.Length);
         var catalog = new StringBuilder(sql.Length);
+        var verbRead = false;
+        var afterWith = false;
+        var depth = 0;
+
+        void ReadVerb(string word) {
+            if (afterWith && depth > 0) return;
+
+            var keyword = word.ToUpperInvariant();
+            if (keyword is "SELECT" or "VALUES" or "TABLE") {
+                lexed.RowReadingVerb = keyword;
+                verbRead = true;
+            }
+            else if (keyword == "WITH" && !afterWith) {
+                afterWith = true;
+            }
+            // After WITH, a name, AS or MATERIALIZED is not yet the verb; a verb that changes rows ends the reading.
+            else if (!afterWith || keyword is "INSERT" or "UPDATE" or "DELETE" or "MERGE" or "REPLACE") {
+                verbRead = true;
+            }
+        }
+
         var i = 0;
         while (i < sql.Length) {
             var c = sql[i];
@@ -382,6 +426,17 @@ public sealed partial class SqlRecordMapperGenerator {
                     return lexed;
                 }
 
+                end = i + 1;
+            }
+            else if (char.IsLetter(c) || c == '_') {
+                // A word: read whole, so a letter inside it is never taken for the start of another.
+                end = i + 1;
+                while (end < sql.Length && IsSqlNamePart(sql[end])) end++;
+                if (!verbRead && (i == 0 || !IsSqlNamePart(sql[i - 1]))) ReadVerb(sql.Substring(i, end - i));
+            }
+            else if (c == '(' || c == ')') {
+                // Before the first keyword, a parenthesised query; after WITH, the body of a common table expression.
+                if (afterWith) depth += c == '(' ? 1 : -1;
                 end = i + 1;
             }
             else if (c == '@' && (char.IsLetter(next) || next == '_') && (i == 0 || !IsSqlNamePart(sql[i - 1]))) {
