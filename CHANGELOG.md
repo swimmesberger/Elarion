@@ -9,6 +9,20 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A declared query answers what its statement returns: a single value, a plain row type, or nothing**
+  (`Elarion.Sql`, ADR-0197, spec 0047). A `[SqlQuery]` method answered only rows of a `[SqlRecord]` or `int`, the
+  rows changed, so a count, a sum or an id from `RETURNING` fell back to an interpolated `QueryValueAsync<T>`, and a
+  response type was copied out of a record written for the purpose. The generator now reads the statement's main verb:
+  a statement that returns rows (`SELECT`, `VALUES`, `TABLE`, `WITH … SELECT`, or a change with `RETURNING`) answers
+  `List<T>`, `T` (exactly one row; none or several throw) or `T?` (one or `null`), where `T` is a `[SqlRecord]`, a
+  single value (`long`, `bool`, an enum, a typed id; read exactly as `QueryValueAsync<T>` reads it, NULL `null` only
+  for a nullable answer) or a plain row type (any class, record or struct, built through its constructor and settable
+  properties, each member read from the column of its name or its snake_case); a statement that changes rows answers
+  `int`; and any statement may answer `Task` or `ValueTask` without a result, run for its effect. With a schema
+  snapshot the build checks the answer against the result columns: `ELSQL075` (a single value over other than one
+  column), `ELSQL076` (a type that cannot be read as a plain row type), `ELSQL077` (a column no member reads), and
+  `ELSQL038`–`ELSQL040` for each value. An enum or converted type that only a declared query reads or binds is now
+  registered with the assembly too.
 - **Optional filters of a declared query fold into query variants** (`Elarion.Sql`, ADR-0194, spec 0044). A search
   written `WHERE (@author IS NULL OR author = @author)` ran as one text: SQLite scanned the table on every call, and
   PostgreSQL, once a few calls left the filter out, kept a plan that scanned it for calls that set it too. The
@@ -850,6 +864,12 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: what a declared query answers follows what its statement returns** (`Elarion.Sql`, ADR-0197,
+  spec 0047). Three methods that built before answer differently or fail the build. `Task<int>` over a statement with
+  `RETURNING` answers the value returned, not the rows changed: count the rows in the SQL, or answer `List<T>`.
+  `Task<T>` of a `[SqlRecord]` without `?` throws `InvalidOperationException` when no row matches, where it answered
+  `null`: write `Task<T?>`. `ELSQL074` widens from an `int` over a `SELECT` to any answer the statement cannot give,
+  such as a `long` over an `UPDATE` without `RETURNING`: answer `int`, add `RETURNING`, or answer `Task`.
 - **BREAKING: one value is read with `QueryValueAsync<T>`, `QueryValueOrDefaultAsync<T>` and `QueryValuesAsync<T>`;
   `ExecuteScalarAsync<T>` is removed** (`Elarion.Sql`, ADR-0198, spec 0048). `ExecuteScalarAsync<T>` answered
   `default` whenever the provider's value was not already a `T`: `ExecuteScalarAsync<int>` over a PostgreSQL `count(*)`
@@ -1397,11 +1417,10 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
-- **A declared query that answers `int` from a `SELECT` fails the build** (`Elarion.Sql`, ADR-0196). `int` is the
-  number of rows a declared query's statement changes; written over a `SELECT` to read one value, the method built and
-  answered -1 on every call. Such a method is now the error `ELSQL074` at the declaration, decided from the SQL's main
-  verb (`SELECT`, `VALUES`, `TABLE`, `WITH … SELECT`); `INSERT`, `UPDATE`, `DELETE` and `MERGE`, with or without
-  `RETURNING`, are counted as before. Answer a `[SqlRecord]`, or read the value with `QueryValueAsync<T>`.
+- **A declared query that answers `int` from a `SELECT` answers the value selected** (`Elarion.Sql`, ADR-0196,
+  ADR-0197, spec 0047). `int` was only the number of rows a declared query's statement changed; written over a
+  `SELECT` to read one value, the method built and answered -1 on every call. It now answers the value the `SELECT`
+  returns, as any single value.
 - **An operation without a value starts on a host without the reflection fallback** (`Elarion.Abstractions`,
   `Elarion.AspNetCore`). A handler answering `Result<Unit>` (or the non-generic `Result`) builds without a diagnostic,
   but `MapElarion` threw `NotSupportedException` while mapping it, because mapping resolves the response type before

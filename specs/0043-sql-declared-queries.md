@@ -76,10 +76,11 @@ public sealed partial class ListOpenOrders(ISqlSession db) : IHandler<ListOpenOr
   wrong.
 - Given SQL with a positional placeholder (`$1`) or with two statements, when the project builds, then it fails with
   `ELSQL071`.
-- Given a row type that is not a SQL record, when the project builds, then it fails with `ELSQL070`.
+- Given a row type that is neither a SQL record, a single value nor a plain row type, when the project builds, then it
+  fails with `ELSQL070` or `ELSQL076` (spec 0047).
 - Given a declared query whose method answers `Task<int>` and whose SQL is a `SELECT` (or `VALUES`, or `WITH …
-  SELECT`), when the project builds, then it fails with `ELSQL074` at the attribute, pointing to a record answer or
-  `QueryValueAsync<T>`; an `UPDATE`, `DELETE`, `INSERT` or `MERGE`, with or without `RETURNING`, is not reported.
+  SELECT`), when the project builds, then it builds and answers the value selected (spec 0047); an `UPDATE`,
+  `DELETE`, `INSERT` or `MERGE` without `RETURNING` answers the rows changed.
 
 ### The statement is checked against the schema (P1)
 
@@ -117,7 +118,8 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - **FR-005**: The SQL MUST be the attribute's constant string, sent as written apart from its placeholders, each
   placeholder `@name` naming a parameter of the method by its exact spelling; a name MAY appear more than once.
 - **FR-006**: A `[SqlQuery]` method MUST answer `Task<List<T>>`, `ValueTask<List<T>>`, `Task<T?>`, `ValueTask<T?>`,
-  `Task<int>` or `ValueTask<int>`, where `T` is a SQL record of the compilation or of a referenced assembly.
+  `Task<int>` or `ValueTask<int>`, where `T` is a SQL record of the compilation or of a referenced assembly. Spec 0047
+  widens the answers (FR-002 to FR-005 there): `T`, a single value, a plain row type, and no result.
 - **FR-007**: A method answering a list MUST answer every row the statement reads, in its order, each read by `T`'s
   mapping.
 - **FR-008**: A method answering `T?` MUST answer the one row the statement reads, `null` when it reads none, and MUST
@@ -144,9 +146,10 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - **FR-019**: A declared query MUST work in an application published with NativeAOT, without trim or AOT warnings.
 - **FR-020**: Declared queries SHOULD be documented as kept in the handler that runs them, or in its module when
   several handlers run them, and not behind an interface.
-- **FR-021**: The build MUST report `ELSQL074` as an error for a method answering `int` whose main statement reads
-  rows: its first keyword outside strings, quoted names, comments and leading parentheses is `SELECT`, `VALUES` or
-  `TABLE`, or it is `WITH` and the first verb outside the common table expressions' parentheses is one of those.
+- **FR-021**: The build MUST report `ELSQL074` as an error for a method whose answer does not fit what its main
+  statement returns, as spec 0047 specifies (FR-001 to FR-006 there); an `int` over a statement that reads rows answers
+  the value it reads. (It read: `ELSQL074` for any `int` over a statement whose main verb is `SELECT`, `VALUES` or
+  `TABLE`.)
 
 ## Success criteria
 
@@ -182,4 +185,5 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
   runs in its provider's fastest form.
 - [ADR-0190](../docs/decisions/0190-the-sql-tier-scopes-rows-per-tenant.md): rows per tenant and `ELSQL068`.
 - [ADR-0196](../docs/decisions/0196-a-declared-query-that-reads-rows-cannot-answer-rows-changed.md): an `int` answer
-  from SQL that reads rows is `ELSQL074`; a scalar answer form is rejected for now.
+  from SQL that reads rows is `ELSQL074`; a scalar answer form is rejected for now. Superseded by
+  [ADR-0197](../docs/decisions/0197-a-declared-query-s-answer-follows-what-its-statement-returns.md) (spec 0047).
