@@ -52,7 +52,8 @@ How [spec 0021](0021-ui-packages.md) is built. The decisions are in
 
 ## CI
 
-`npm ci` runs a package's `prepare` (its build) for every `file:` dependency, so the matrix entry of
-`elarion-ui-headless` installs and builds `elarion-contributions` first, and that of `elarion-ui` also
-`elarion-ui-headless`. Published, the packages link nothing: the `file:` links are development dependencies, and
+The packages are members of the repository's npm workspace
+([ADR-0199](../docs/decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md)): CI installs
+once at the root and builds the members in the order of `workspaces`, `elarion-contributions` before
+`elarion-ui-headless` before `elarion-ui`; the publish matrix builds a package's linked packages before it. Published, the packages link nothing: the `file:` links are development dependencies, and
 the peers are pinned to `^<version>` of the release.

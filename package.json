@@ -1,0 +1,20 @@
+{
+  "name": "elarion-repository",
+  "private": true,
+  "description": "The npm workspace of this repository: Elarion's npm packages and the samples' web apps and UI packages, installed together so that each shared dependency resolves to one copy (ADR-0199). Not published.",
+  "workspaces": [
+    "src/elarion-client-generator",
+    "src/elarion-contributions",
+    "src/elarion-pwa",
+    "src/elarion-webpush",
+    "src/elarion-ui-headless",
+    "src/elarion-ui",
+    "samples/Billing/suite/time-tracking/web",
+    "samples/Billing/Billing.Web/module-packages/help",
+    "samples/Billing/Billing.Web"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "test": "npm test --workspaces --if-present"
+  }
+}

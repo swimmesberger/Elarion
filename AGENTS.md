@@ -12,7 +12,8 @@ here or in a pattern rule, never in a router, a mirror or a pointer file.
 ## Layout
 
 - `src/`: the packages. `Elarion.Abstractions` (contracts), `Elarion` (core), provider, protocol and host
-  packages, the `*.Generators` projects bundled by them, and the npm packages (`src/elarion-*`).
+  packages, the `*.Generators` projects bundled by them, and the npm packages (`src/elarion-*`), members of the
+  npm workspace the root `package.json` declares.
 - `tests/`: `Elarion.Tests` (the one test project), `Elarion.Benchmarks`, and `Elarion.Benchmarks.WebApp`, the
   idiomatic application its end-to-end web benchmark runs.
 - `samples/`: applications that show the intended use of the framework.
@@ -53,9 +54,13 @@ dotnet build Elarion.slnx --configuration Release
 dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release
 dotnet pack Elarion.slnx --configuration Release --no-build
 
-cd src/elarion-client-generator
-npm ci && npm run build && npm test && npm pack --dry-run
+npm ci && npm run build && npm test                  # at the repository root: the npm workspace
+npm pack --dry-run --workspace src/elarion-ui        # each npm package you changed
 ```
+
+The npm packages and the samples' web apps and UI packages are one npm workspace (root `package.json`, one
+`package-lock.json`, ADR-0199): install at the root, never in a member's folder, and add a new sample web app or UI
+package that links a package with `file:` to `workspaces`.
 
 Run `dotnet run --project tests/Elarion.Benchmarks -c Release` for relevant performance-sensitive changes. The `net11.0`
 build compiles with runtime async (ADR-0092; `ElarionRuntimeAsync=false` opts out); when a change touches async hot paths,

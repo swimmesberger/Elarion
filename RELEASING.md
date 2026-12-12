@@ -78,15 +78,16 @@ Before merging a change that adds or renames a package under `src/elarion-*`, or
 run, publish the package once by hand and let it trust the workflow. Use the account that owns the
 `@swimmesberger` scope (`npm login`), from a clean checkout:
 
-1. Build it the way `publish.yml` does: `npm ci` in every package it links (`matrix.linked`), then
-   `npm ci`, `npm run build` and `npm test` in the package itself.
+1. Build it the way `publish.yml` does: `npm ci` at the repository root (the packages are one npm workspace),
+   `npm run build` in every package it links (`matrix.linked`), then `npm run build` and `npm test` in the
+   package itself.
 2. Give it the version and tag the run would have used. On a push that is
-   `npm version <VersionPrefix>-preview.<run>.<attempt> --no-git-tag-version`, published with
+   `npm version <VersionPrefix>-preview.<run>.<attempt> --no-git-tag-version --no-workspaces-update`, published with
    `--tag preview`. Pin each `@swimmesberger/*` peer to `^<version>`, as the *Pin Elarion peers* step does.
    Publish the peer before the package that needs it.
 3. `npm publish --access public --tag preview`, then
    `npm trust github <name> --repo swimmesberger/Elarion --file publish.yml --allow-publish --yes`.
-4. Restore `package.json` and `package-lock.json`. Every later push publishes the package by OIDC.
+4. Restore `package.json` (and the root `package-lock.json`, if npm touched it). Every later push publishes the package by OIDC.
 
 A rename leaves the old package on npm: point its users to the new name with
 `npm deprecate <old-name> "Renamed to <new-name>"`.

@@ -9,7 +9,8 @@ description: Run the checks this repository defines (repository consistency, com
 2. Run the validation of what the branch changed, with the commands of the "Commands" section of `AGENTS.md`
    and no others:
    - `src/`, `tests/`, `samples/` or the build files: the .NET build and tests.
-   - an npm package under `src/elarion-*`: its `npm ci`, build, test and `npm pack --dry-run`.
+   - an npm package under `src/elarion-*` or a sample's web app: `npm ci`, `npm run build` and `npm test` at the
+     repository root (one npm workspace), and `npm pack --dry-run --workspace <folder>` for each changed package.
    - `docs/` or `website/`: the website build and `npm run check:links`.
    Nothing else changed: say that step 2 was not needed, and why.
 3. For every failing command, report the command and the last twenty lines of its output. Report a command

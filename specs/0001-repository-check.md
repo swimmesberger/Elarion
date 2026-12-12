@@ -68,6 +68,15 @@ Every convention of this repository (routers, mirrors, skills, the bundle, the p
 - Given an approved spec with a duplicated requirement number, when the check runs, then it names the spec and the number and fails.
 - Given a draft spec with an open clarification, when the check runs, then it does not fail on it.
 
+### npm workspace drift is reported (P2)
+
+- Given a package that the root npm lockfile resolves to two copies, and that a workspace member declares, when the check runs, then it names the lockfile, the package and its copies and fails.
+- Given a package that only a dependency of a member duplicates, when the check runs, then it does not fail on it.
+- Given a workspace member with a lockfile of its own, when the check runs, then it names that lockfile and fails.
+- Given a package outside the workspace that links a repository package with `file:`, when the check runs, then it names that package and fails.
+- Given a package outside the workspace that links a folder outside the repository with `file:`, when the check runs, then it does not fail on it.
+- Given a workspace without a lockfile at the root, when the check runs, then it names the missing lockfile and fails.
+
 ## Requirements
 
 The key words MUST, SHOULD and MAY are to be interpreted as described in RFC 2119 and RFC 8174.
@@ -88,6 +97,7 @@ The key words MUST, SHOULD and MAY are to be interpreted as described in RFC 211
 - FR-014: The check MUST verify that every folder of published pages is listed in the navigation file of its parent, and that every navigation entry that is not navigation syntax names a page or a folder.
 - FR-015: The check MUST fail when a decision record exists in `docs/adr/`.
 - FR-016: The check MUST verify, for every ADR in `docs/decisions/`, that its number is unique, that its heading carries the number of its file name, that its status line starts with a known status word which agrees with its frontmatter status, and that a superseded ADR names its successor.
+- FR-017: When the root `package.json` declares an npm workspace, the check MUST verify that every `package.json` that links a repository package with `file:` is a workspace member, that no member keeps a lockfile of its own, and that the root lockfile resolves every package a member declares as a dependency, development dependency or peer to one copy.
 
 ## Success criteria
 
@@ -102,4 +112,5 @@ Fixing findings automatically; checking the content or quality of pages; validat
 
 - [ADR-0097](../docs/decisions/0097-adopt-the-agentic-repository-layout.md): the layout this check keeps, and how the template's layout was adapted.
 - [ADR-0096](../docs/decisions/0096-the-repository-is-the-memory.md): the repository is the memory.
+- [ADR-0199](../docs/decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md): the npm workspace whose drift FR-017 reports.
 - The template's ADRs 0001, 0002, 0003, 0005 and 0007 hold the reasoning for the conventions taken over unchanged: <https://github.com/swimmesberger/agentic-repo-template/tree/main/docs/adr>.

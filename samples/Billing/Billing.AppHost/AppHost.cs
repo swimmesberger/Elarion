@@ -16,7 +16,8 @@ var api = builder.AddProject<Projects.Billing_Api>("api")
 
 // The Vite + React frontend. Aspire runs `npm run dev` and injects the API's https URL as VITE_API_URL, so the
 // generated client calls the operations over HTTP/2 (trust the development certificate once with
-// `dotnet dev-certs https --trust`). Run `npm install` in Billing.Web/ once beforehand.
+// `dotnet dev-certs https --trust`). Run `npm ci` and `npm run build` at the repository root once beforehand: the web app
+// is a member of the repository's npm workspace and links the framework's UI packages, which must be built.
 builder.AddViteApp("web", "../Billing.Web")
     .WithReference(api)
     .WithEnvironment("VITE_API_URL", api.GetEndpoint("https"))

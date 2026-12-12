@@ -20,7 +20,6 @@
 
   <ItemGroup>
     <None Include="package.json"/>
-    <None Include="package-lock.json"/>
     <None Include="tsconfig.json"/>
     <None Include="vitest.config.ts"/>
     <None Include="README.md"/>
@@ -31,11 +30,17 @@
     <None Include="tests/**/*.tsx"/>
   </ItemGroup>
 
-  <!-- Install dependencies once (clean, lockfile-based) when opted in and node_modules is absent. -->
-  <Target Name="RestoreJsUi"
-          Condition="'$(BuildJsClient)' == 'true' and !Exists('$(MSBuildProjectDirectory)/node_modules')">
-    <Message Importance="high" Text="elarion-ui: npm ci"/>
-    <Exec Command="npm ci" WorkingDirectory="$(MSBuildProjectDirectory)"/>
+  <!--
+    The package is a member of the repository's npm workspace (ADR-0199): its dependencies are installed once, at the
+    repository root, next to the one package-lock.json. Several projects of the solution would race on one install, so
+    this target asks for it instead of running it.
+  -->
+  <Target Name="RestoreJsUi" Condition="'$(BuildJsClient)' == 'true'">
+    <PropertyGroup>
+      <NpmWorkspaceRoot>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'package-lock.json'))</NpmWorkspaceRoot>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(NpmWorkspaceRoot)/node_modules')"
+           Text="Install the npm workspace first: run `npm ci` and `npm run build` at the repository root."/>
   </Target>
 
   <!-- Compile the TypeScript package (tsc) after the (no-op) .NET build when opted in. -->

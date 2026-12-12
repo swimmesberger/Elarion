@@ -64,6 +64,12 @@ FIXTURE = {
     "docs/concepts/index.mdx": MDX.format(title="Concepts"),
     "docs/concepts/handlers.mdx": MDX.format(title="Handlers"),
     "specs/0001-example.md": SPEC.format(status="stable"),
+    "package.json": '{"private": true, "workspaces": ["src/lib", "samples/app"]}\n',
+    "package-lock.json": '{"packages": {"": {}, "node_modules/lib": {"link": true}, "node_modules/react": {"version": "19.3.1"}, '
+                         '"node_modules/vite": {"version": "8.4.2"}, "node_modules/tslib": {"version": "2.9.1"}, '
+                         '"node_modules/vite/node_modules/tslib": {"version": "2.8.1"}}}\n',
+    "src/lib/package.json": '{"name": "lib", "peerDependencies": {"react": ">=19"}, "devDependencies": {"react": "^19.3.1"}}\n',
+    "samples/app/package.json": '{"name": "app", "dependencies": {"lib": "file:../../src/lib", "react": "^19.3.1", "vite": "^8.3.1"}}\n',
 }
 
 
@@ -225,6 +231,30 @@ class RepositoryCheck(unittest.TestCase):
         self.write("raw/web/page.md", "# Stored as received\n")
         self.write(".scratch/notes.md", "# Notes\n")
         self.assertEqual(check(self.root), [])
+
+    def test_a_package_that_the_lockfile_resolves_to_two_copies_is_reported(self):
+        self.edit("package-lock.json", '"node_modules/vite": {', '"samples/app/node_modules/react": {"version": "19.3.0"}, "node_modules/vite": {')
+        self.assertFinding("package-lock.json", "react", "2 copies", "samples/app/node_modules/react")
+
+    def test_a_package_that_only_a_dependency_duplicates_passes(self):
+        self.assertEqual(check(self.root), [])
+        self.assertIn("node_modules/vite/node_modules/tslib", (self.root / "package-lock.json").read_text(encoding="utf-8"))
+
+    def test_a_workspace_member_with_its_own_lockfile_is_reported(self):
+        self.write("samples/app/package-lock.json", '{"packages": {}}\n')
+        self.assertFinding("samples/app/package-lock.json", "workspace member")
+
+    def test_a_package_that_links_a_repository_package_outside_the_workspace_is_reported(self):
+        self.write("samples/other/package.json", '{"name": "other", "dependencies": {"lib": "file:../../src/lib"}}\n')
+        self.assertFinding("samples/other/package.json", "lib", "workspaces")
+
+    def test_a_package_outside_the_workspace_that_links_a_file_outside_the_repository_passes(self):
+        self.write("samples/other/package.json", '{"name": "other", "dependencies": {"vendor": "file:../../../vendor"}}\n')
+        self.assertEqual(check(self.root), [])
+
+    def test_a_workspace_without_a_root_lockfile_is_reported(self):
+        (self.root / "package-lock.json").unlink()
+        self.assertFinding("package-lock.json", "missing")
 
     def test_the_check_reports_every_finding_of_a_run(self):
         self.write("CLAUDE.md", "content\n")

@@ -22,6 +22,9 @@ Run from anywhere: python3 tools/check_repo.py [ROOT]
      in the `# ADR-NNNN:` heading, and the frontmatter `status` agrees with the `- Status:` line.
   9. Every spec has a status; every spec with `status: stable` (approved) has the required sections in order,
      unique FR and SC numbers and no open clarification.
+ 10. When the root package.json declares an npm workspace (ADR-0199): every package.json that links a repository
+     package with `file:` is a workspace member, no member keeps a package-lock.json of its own, and the root
+     package-lock.json resolves every package a member declares to one copy.
 
 Dependency, build-output, worktree, scratch and raw folders (SKIP below) are never entered.
 
@@ -323,8 +326,47 @@ class Checker:
             if "[NEEDS CLARIFICATION" in body:
                 self.fail(spec, "an approved spec has an open [NEEDS CLARIFICATION]; resolve it or set status: draft")
 
+    def inside(self, path: Path) -> bool:
+        return path.resolve().is_relative_to(self.root.resolve())
+
+    def workspace(self) -> None:
+        manifest = self.root / "package.json"
+        if not manifest.exists():
+            return
+        patterns = json.loads(manifest.read_text(encoding="utf-8")).get("workspaces") or []
+        members = {m.resolve() for pattern in patterns for m in self.root.glob(pattern) if (m / "package.json").exists()}
+        declared: set[str] = set()
+        for package in walk(self.root, "package.json"):
+            if package == manifest:
+                continue
+            fields = json.loads(package.read_text(encoding="utf-8"))
+            if package.parent.resolve() in members:
+                for key in ("dependencies", "devDependencies", "peerDependencies"):
+                    declared.update(fields.get(key) or {})
+                if (package.parent / "package-lock.json").exists():
+                    self.fail(package.parent / "package-lock.json", "a workspace member keeps no lockfile of its own; delete it and install at the repository root (`npm install`)")
+                continue
+            links = sorted(name for key in ("dependencies", "devDependencies")
+                           for name, spec in (fields.get(key) or {}).items()
+                           if str(spec).startswith("file:") and self.inside(package.parent / str(spec)[5:]))
+            if links:
+                self.fail(package, f"links {', '.join(links)} with file: outside the npm workspace; add its folder to `workspaces` in the root package.json, or it resolves its own copy of every shared dependency")
+        lock = self.root / "package-lock.json"
+        if not lock.exists():
+            if members:
+                self.fail(lock, "missing; the npm workspace has one lockfile, at the repository root (`npm install` there)")
+            return
+        copies: dict[str, list[str]] = {}
+        for path in json.loads(lock.read_text(encoding="utf-8")).get("packages", {}):
+            if "node_modules/" in path:
+                copies.setdefault(path.rsplit("node_modules/", 1)[1], []).append(path)
+        for name in sorted(declared):
+            if len(copies.get(name, [])) > 1:
+                self.fail(lock, f"resolves {name} to {len(copies[name])} copies ({', '.join(copies[name])}); align its version ranges in the workspace's package.json files so that one copy satisfies them all")
+
     def run(self) -> list[str]:
-        for step in (self.routers, self.mirrors, self.skills, self.mcp, self.bundle, self.site, self.decisions, self.specs):
+        for step in (self.routers, self.mirrors, self.skills, self.mcp, self.bundle, self.site, self.decisions, self.specs,
+                     self.workspace):
             step()
         return self.findings
 

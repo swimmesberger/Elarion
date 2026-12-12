@@ -1,8 +1,9 @@
 import {describe, expect, it, vi} from 'vitest'
 import {mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
-import {fileURLToPath, pathToFileURL} from 'node:url'
+import {pathToFileURL} from 'node:url'
 import ts from 'typescript'
 import {
   generateRpcClientFiles,
@@ -2998,7 +2999,8 @@ async function loadGeneratedClient(clientSource: string): Promise<GeneratedClien
 
 // Type-checks generated files as an ES module package under NodeNext with strict settings, plus `extraOptions`;
 // returns the formatted diagnostics, so an unused @ts-expect-error is reported as well. The package's own zod is
-// linked in, so a generated rpc-schemas.ts is checked against the real Zod types.
+// linked in, so a generated rpc-schemas.ts is checked against the real Zod types. It is found the way Node finds
+// it, because the repository's npm workspace hoists it above the package's own folder.
 function typeCheck(files: Record<string, string>, extraOptions: Record<string, unknown> = {}): string[] {
   const dir = mkdtempSync(join(tmpdir(), 'elarion-rpc-typecheck-'))
   writeFileSync(join(dir, 'package.json'), JSON.stringify({type: 'module'}), 'utf-8')
@@ -3007,7 +3009,8 @@ function typeCheck(files: Record<string, string>, extraOptions: Record<string, u
     writeFileSync(join(dir, name), source, 'utf-8')
   }
   mkdirSync(join(dir, 'node_modules'), {recursive: true})
-  symlinkSync(fileURLToPath(new URL('../node_modules/zod', import.meta.url)), join(dir, 'node_modules', 'zod'), 'dir')
+  const zod = dirname(createRequire(import.meta.url).resolve('zod/package.json'))
+  symlinkSync(zod, join(dir, 'node_modules', 'zod'), 'dir')
 
   const {options, errors} = ts.convertCompilerOptionsFromJson({
     target: 'ES2022',
