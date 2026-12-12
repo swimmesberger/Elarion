@@ -5,6 +5,7 @@ import {RouterProvider} from "@tanstack/react-router"
 import {Toaster} from "sonner"
 import {createContributionRegistry} from "@swimmesberger/elarion-contributions"
 import {ContributionProvider} from "@swimmesberger/elarion-contributions/react"
+import {moduleMounts} from "@swimmesberger/elarion-contributions/tanstack-router"
 import {loadCapabilities} from "@/platform/session"
 import {ShellRoot} from "@/platform/ShellRoot"
 import {manifests, router} from "./app"
@@ -20,8 +21,9 @@ prefersDark.addEventListener("change", applyColorScheme)
 
 // One snapshot per boot gates contributions (the registry), routes (the router context) and the bound
 // components (the shell) alike. Refreshing after login or a context change means fetching again and rebuilding all three.
+// The module mounts, read from the router, resolve a packaged module's navigation ("~/") to where app.tsx mounted it.
 const caps = await loadCapabilities()
-const registry = createContributionRegistry(manifests, caps)
+const registry = createContributionRegistry(manifests, caps, {mounts: moduleMounts(router)})
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

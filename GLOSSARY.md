@@ -1179,6 +1179,20 @@ the parent and the path, it hangs the module's routes where the application choo
 application registers them with one typed line (ADR-0165).
 _Avoid_: route plugin, route registration function, mount function, sub-router
 
+**Module mount**:
+The full path where the application hung a packaged UI module's routes, such as `/hours` after
+`...timeTracking(rootRoute, "hours")`. The route factory marks the route it hangs under the parent with
+`staticData: { elarion: { module: "<name>" } }`; `moduleMounts(router)` reads every module's mount from the created
+router, and the contribution registry resolves the module's module-relative paths against it (ADR-0201).
+_Avoid_: base path, module prefix, mount point (which names a filesystem), route base
+
+**Module-relative path**:
+A path in a contribution written relative to its module's routes: `~/` for the module's top route, `~/entries` below
+it. The registry resolves it against the module mount in the fields an extension point declares as paths
+(`defineExtensionPoint(id, { paths: ["to"] })`), so a packaged module's navigation follows where the application
+mounts it (ADR-0201).
+_Avoid_: relative path (the router's own `./`, `..`, resolved against the current page), module path, tilde path
+
 **Install test**:
 The check that a packaged module, composed alone into a reference host with a stub of every required port, migrates a
 fresh PostgreSQL database in its own stream, starts and passes its own tests. The module template creates one with

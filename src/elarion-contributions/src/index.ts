@@ -364,13 +364,36 @@ declare const SLOT_CONTEXT: unique symbol
 export interface ExtensionPoint<TItem, TContext = void> {
   /** Globally unique, stable id — convention `{owner}.{point}`, e.g. `"clients.rowActions"`. */
   readonly id: string
+  /**
+   * The payload fields that hold a path in the application (ADR-0201). The registry resolves a module-relative value
+   * of these fields (`"~/"`, `"~/entries"`) against where the application mounted the contributing module.
+   */
+  readonly paths?: ReadonlyArray<string>
   /** Phantom type markers only — nothing is ever stored under these keys. */
   readonly [CONTRIBUTION]?: TItem
   readonly [SLOT_CONTEXT]?: TContext
 }
 
-export function defineExtensionPoint<TItem, TContext = void>(id: string): ExtensionPoint<TItem, TContext> {
-  return {id}
+/** The payload fields of `TItem` that can hold a path: its string fields, optional or not. */
+export type PathField<TItem> = {
+  [K in keyof TItem]-?: K extends string ? (TItem[K] extends string | undefined ? K : never) : never
+}[keyof TItem]
+
+/** Options of {@link defineExtensionPoint}. */
+export interface ExtensionPointOptions<TItem> {
+  /**
+   * The payload fields that hold a path in the application, such as a navigation item's `to`. A contribution may write
+   * them relative to its module's routes (`"~/"`), and the registry resolves them against the module's mount
+   * (ADR-0201). Other fields reach the slot as written.
+   */
+  readonly paths?: ReadonlyArray<PathField<TItem>>
+}
+
+export function defineExtensionPoint<TItem, TContext = void>(
+  id: string,
+  options: ExtensionPointOptions<TItem> = {}
+): ExtensionPoint<TItem, TContext> {
+  return options.paths === undefined || options.paths.length === 0 ? {id} : {id, paths: [...options.paths]}
 }
 
 /** The payload type an extension point accepts — `ItemOf<typeof sidebarItems>`. */
@@ -451,6 +474,45 @@ export interface PackagedUiModule<TRouteFactory = unknown> {
   readonly routes: TRouteFactory
 }
 
+/**
+ * The module mounts: each module's name with the full path where the application mounted its routes (ADR-0201), such
+ * as `{ TimeTracking: "/hours" }`. With TanStack Router, `moduleMounts(router)` of the `/tanstack-router` entry reads
+ * them from the route tree; an application on another router builds the record itself.
+ */
+export type ModuleMounts = Readonly<Record<string, string>>
+
+/** Options of {@link createContributionRegistry} and {@link createContributionRegistryStore}. */
+export interface ContributionRegistryOptions {
+  /**
+   * Where the application mounted each module's routes, which module-relative paths (`"~/"`) resolve against. Without
+   * it, a module-relative path is an error.
+   */
+  readonly mounts?: ModuleMounts
+}
+
+// Whether a path is module-relative: `"~"`, or starting with `"~/"` (ADR-0201).
+function isModuleRelativePath(path: string): boolean {
+  return path === "~" || path.startsWith("~/")
+}
+
+/**
+ * Resolves a module-relative path against a module's mount: `"~"` and `"~/"` are the mount, `"~/entries"` the mount
+ * joined with `/entries`. Any other path is returned as it is.
+ *
+ * @example
+ * ```ts
+ * resolveModulePath("~/entries", "/hours") // "/hours/entries"
+ * resolveModulePath("/clients", "/hours")  // "/clients"
+ * ```
+ */
+export function resolveModulePath(path: string, mount: string): string {
+  if (!isModuleRelativePath(path)) return path
+  const base = mount.replace(/\/+$/, "")
+  const rest = path.slice(1).replace(/^\/+/, "")
+  if (rest === "") return base === "" ? "/" : base
+  return `${base}/${rest}`
+}
+
 /** The resolved, filtered, deterministically ordered view of every manifest against one snapshot. */
 export interface ContributionRegistry {
   get<TItem, TContext>(point: ExtensionPoint<TItem, TContext>): ReadonlyArray<Contribution<TItem>>
@@ -478,10 +540,11 @@ const EMPTY: ReadonlyArray<Contribution<unknown>> = []
  */
 export function createContributionRegistry<V extends Vocabulary = Vocabulary>(
   manifests: ReadonlyArray<ModuleManifest<V>>,
-  capabilities: CapabilityReader
+  capabilities: CapabilityReader,
+  options: ContributionRegistryOptions = {}
 ): ContributionRegistry {
   const byPoint = new Map<string, Array<{ item: Contribution<unknown>; module: string }>>()
-  for (const manifest of manifests) {
+  for (const manifest of resolveModulePaths(manifests, options.mounts)) {
     if (!evaluateWhen(manifest.when, capabilities)) continue
     for (const batch of manifest.contributes) {
       for (const item of batch.items) {
@@ -526,6 +589,47 @@ export function createContributionRegistry<V extends Vocabulary = Vocabulary>(
   }
 }
 
+// Every manifest with the module-relative paths of its contributions resolved against its module's mount (ADR-0201).
+// It runs before visibility is evaluated, so a module that is not mounted fails regardless of who is signed in. An item
+// without a module-relative path is kept as it is.
+function resolveModulePaths<V extends Vocabulary>(
+  manifests: ReadonlyArray<ModuleManifest<V>>,
+  mounts: ModuleMounts = {}
+): ReadonlyArray<ModuleManifest<V>> {
+  return manifests.map((manifest) => {
+    const mount = ownValue(mounts, manifest.name)
+    const contributes = manifest.contributes.map((batch) => {
+      const paths = batch.point.paths ?? []
+      if (paths.length === 0) return batch
+      const items = batch.items.map((item) => {
+        let resolved: Record<string, unknown> | undefined
+        for (const field of paths) {
+          const value = (item as Readonly<Record<string, unknown>>)[field]
+          if (typeof value !== "string" || !value.startsWith("~")) continue
+          const where = `The contribution "${item.id}" of module "${manifest.name}" on extension point ` +
+            `"${batch.point.id}" has the path "${value}" in "${field}"`
+          if (!isModuleRelativePath(value)) {
+            throw new Error(`${where}, which is neither absolute nor module-relative: write "~/${value.slice(1)}".`)
+          }
+          if (mount === undefined) {
+            throw new Error(
+              `${where}, relative to the module's routes, but the module is not mounted. Register its routes ` +
+              `(\`...routes(rootRoute)\`), mark the route its route factory hangs under the parent with ` +
+              `\`staticData: { elarion: { module: "${manifest.name}" } }\`, and pass ` +
+              `\`{ mounts: moduleMounts(router) }\` to the contribution registry.`
+            )
+          }
+          resolved ??= {...item}
+          resolved[field] = resolveModulePath(value, mount)
+        }
+        return resolved === undefined ? item : (resolved as Contribution<unknown, V>)
+      })
+      return {point: batch.point, items}
+    })
+    return {...manifest, contributes}
+  })
+}
+
 /**
  * A live view of the resolved registry: `current` is always the registry for the capability source's present
  * answers, and `subscribe` fires whenever that changes (ADR-0074).
@@ -558,7 +662,8 @@ export interface ContributionRegistryStore {
  */
 export function createContributionRegistryStore<V extends Vocabulary = Vocabulary>(
   manifests: ReadonlyArray<ModuleManifest<V>>,
-  source: CapabilitySource
+  source: CapabilitySource,
+  options: ContributionRegistryOptions = {}
 ): ContributionRegistryStore {
   const listeners = new Set<() => void>()
   let resolved: ContributionRegistry | undefined
@@ -570,7 +675,7 @@ export function createContributionRegistryStore<V extends Vocabulary = Vocabular
 
   return {
     get current() {
-      if (resolved === undefined) resolved = createContributionRegistry(manifests, source)
+      if (resolved === undefined) resolved = createContributionRegistry(manifests, source, options)
       return resolved
     },
     subscribe(listener) {
@@ -586,7 +691,10 @@ export function createContributionRegistryStore<V extends Vocabulary = Vocabular
 export interface ContributionKit<V extends Vocabulary> {
   defineModule(manifest: ModuleManifest<V>): ModuleManifest<V>
 
-  defineExtensionPoint<TItem, TContext = void>(id: string): ExtensionPoint<TItem, TContext>
+  defineExtensionPoint<TItem, TContext = void>(
+    id: string,
+    options?: ExtensionPointOptions<TItem>
+  ): ExtensionPoint<TItem, TContext>
 
   contribute<TItem, TContext>(
     point: ExtensionPoint<TItem, TContext>,

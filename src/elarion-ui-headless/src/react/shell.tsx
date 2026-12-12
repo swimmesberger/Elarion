@@ -227,7 +227,10 @@ export interface NavigationItem {
   /** Label key. */
   readonly label: string
   readonly icon?: ShellIcon
-  /** The path it goes to, absolute in the application. */
+  /**
+   * The path it goes to: absolute in the application, or relative to the contributing module's routes (`"~/"`,
+   * `"~/entries"`), which the registry resolves against where the application mounted them (ADR-0201).
+   */
   readonly to: string
   /** The id of the section it belongs to; none puts it at the top. */
   readonly section?: string
@@ -271,6 +274,7 @@ export interface SearchProvider {
 export interface QuickAction {
   readonly label: string
   readonly icon?: ShellIcon
+  /** The path it goes to, absolute or relative to the contributing module's routes (`"~/"`), as a navigation item's. */
   readonly to?: string
   readonly run?: () => void | Promise<void>
   /** A keyboard shortcut the shell may bind (`mod+k`). */
@@ -279,16 +283,16 @@ export interface QuickAction {
 
 /** The navigation's sections. */
 export const shellNavigationSections = defineExtensionPoint<NavigationSection>("elarion.shell.navigation-sections")
-/** The navigation's items. */
-export const shellNavigation = defineExtensionPoint<NavigationItem>("elarion.shell.navigation")
+/** The navigation's items. Their `to` is a path the registry resolves when a module writes it relative to its routes. */
+export const shellNavigation = defineExtensionPoint<NavigationItem>("elarion.shell.navigation", {paths: ["to"]})
 /** The settings page's sections. */
 export const shellSettingsSections = defineExtensionPoint<SettingsSection>("elarion.shell.settings-sections")
 /** The dashboard's widgets. */
 export const shellDashboardWidgets = defineExtensionPoint<DashboardWidget>("elarion.shell.dashboard-widgets")
 /** The search's providers. */
 export const shellSearchProviders = defineExtensionPoint<SearchProvider>("elarion.shell.search-providers")
-/** The quick actions. */
-export const shellQuickActions = defineExtensionPoint<QuickAction>("elarion.shell.quick-actions")
+/** The quick actions. Their `to` is a path, as a navigation item's. */
+export const shellQuickActions = defineExtensionPoint<QuickAction>("elarion.shell.quick-actions", {paths: ["to"]})
 
 /**
  * The navigation items a phone shows as tabs: the ranked ones, lowest rank first, at most `max`. The rest stay
