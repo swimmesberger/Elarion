@@ -232,6 +232,22 @@ The [generated client](/docs/capabilities/transports/typescript-client) of that 
 exports `rpcModule`. A packaged module's reference host uses it to ship the client its UI package calls. In code, set
 `OperationSchemaExportOptions.Module`.
 
+### From a host's services
+
+A module's reference host is a test project: neither the tool nor the target can run it. Export from the services of
+the built host instead; it need not start, so no database is needed:
+
+```csharp
+using var host = ReferenceHost.Compose("Host=unused").Build();
+var schema = OperationSchemaExporter.Generate(host.Services, new OperationSchemaExportOptions { Module = "TimeTracking" });
+```
+
+`Generate(IServiceProvider, …)` reads the dispatcher, the serializer options and the capability vocabulary from the
+services, as the tool does, and uses whatever the options set instead. The prefix is the one input it does not read:
+the tool takes it from the mapped ASP.NET endpoints, and a reference host maps none, so its client defaults to `/rpc`.
+The `elarion-module` template's schema test does this and writes the result to `web/rpc-schema.json`
+([ADR-0202](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0202-a-module-s-reference-host-exports-its-schema-in-a-test.md)).
+
 ## Properties
 
 | Property | Default | Purpose |

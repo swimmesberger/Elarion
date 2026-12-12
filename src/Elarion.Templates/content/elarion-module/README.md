@@ -9,7 +9,7 @@ package.
 | `src/Acme.Module` | the module: `[AppModule("TemplateModule")]`, its handlers, its table in the `template_module` schema and the migration stream of that schema (`Migrations/`) | its contract, `Elarion`, `Elarion.Sql` |
 | `tests/Acme.Module.Tests` | the module's reference host and its tests | the module, `Elarion.Testing.PostgreSql` |
 <!--#if (Ui) -->
-| `web` | the UI module: the marker `"elarion": { "module": "TemplateModule" }` in its `package.json`, by which an application's Vite plugin finds it, its manifest on the contribution kit, and its route factory `routes(parent, path?)` | `@swimmesberger/elarion-contributions`, `@tanstack/react-router`, `react` |
+| `web` | the UI module: the marker `"elarion": { "module": "TemplateModule" }` in its `package.json`, by which an application's Vite plugin finds it, its manifest on the contribution kit bound to its generated vocabulary, its route factory `routes(parent, path?)`, and its client, generated from `rpc-schema.json` | `@swimmesberger/elarion-contributions`, `@tanstack/react-router`, `react`, `zod` |
 <!--#endif -->
 
 ## What a host gives it
@@ -28,3 +28,20 @@ stub of every required port, migrates a fresh PostgreSQL in a container, starts 
 that need the database skip when no container runtime runs.
 
 Another module's contract may be referenced; another module's implementation may not (`ELMOD018`).
+<!--#if (Ui) -->
+
+## The UI package's client
+
+The UI package calls the module through a client generated from `web/rpc-schema.json`, the module's schema: its
+operations, `"module": "TemplateModule"` and its permissions. `SchemaTests` exports it from the reference host, without a
+database, and compares: a new module's first `dotnet test` writes the file; after an operation changes, the test
+rewrites it and fails once. `npm run build` (or `npm run typecheck`) in `web/` then generates the client into
+`web/src/generated` with `npm run gen:rpc` first: `rpc-client.ts`, `rpc-schemas.ts`, `rpc-types.ts` and
+`vocabulary.ts`, whose `ModuleVocabulary` the manifest's contribution kit is bound to, so a `when` clause naming a
+permission the module does not have fails to compile.
+
+```bash
+dotnet test
+cd web && npm install && npm run build
+```
+<!--#endif -->

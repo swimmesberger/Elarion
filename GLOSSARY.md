@@ -1197,6 +1197,13 @@ The install test's counterpart: the same reference host with one required port t
 sentence that names the module and the port.
 _Avoid_: negative install test, port check (which is the start check itself)
 
+**Schema test**:
+The test of a packaged module's reference host that exports the module's schema from the built, unstarted host and
+compares it with the file its UI package's client is generated from (`web/rpc-schema.json`): it writes a missing file,
+and rewrites and fails on one that differs. The module template creates it with the UI package (ADR-0202).
+_Avoid_: snapshot test (which says nothing of what is compared), drift check (the SQL tier's comparison with its schema
+snapshot)
+
 **Reference host**:
 A host that composes packaged modules with a stub of every required port, for their tests: the module suite's
 composes any set of its modules, and a module's own test project, with `ElarionBootstrapper` set, composes that module
@@ -1206,7 +1213,8 @@ _Avoid_: test host (any host a test starts), sample host, fake host
 **Module template**:
 The `dotnet new elarion-module` template of `Elarion.Templates`: a packaged module in the shape the framework checks,
 its contract assembly, its implementation with a schema and migration stream of its own, and a test project that is its
-reference host with the install test and the missing-port test, and optionally its UI package (ADR-0163).
+reference host with the install test and the missing-port test, and optionally its UI package with the schema test
+(ADR-0163, ADR-0202).
 _Avoid_: scaffold, starter, boilerplate, project template (which names the kind, not this one)
 
 **Composition document**:

@@ -68,7 +68,9 @@ jobs:
   module-template:
     # The elarion-module template (ADR-0163): the module it creates builds against the packages the .NET job packed and
     # passes its install test (composed alone with stub ports, a fresh PostgreSQL in a container, started) and its
-    # missing-port test; its UI package type-checks against the repository's contribution kit.
+    # missing-port test and its schema test, which writes the module's schema; its UI package generates its client from
+    # that schema with the repository's client generator and type-checks against the repository's contribution kit
+    # (spec 0051).
     name: Module template
     needs: dotnet
     runs-on: ubuntu-latest
@@ -126,15 +128,37 @@ jobs:
         working-directory: ${{ runner.temp }}/module
         run: dotnet test --configuration Release --output Detailed
 
-      - name: Type-check the UI package
+      - name: Check the schema test
+        working-directory: ${{ runner.temp }}/module
+        run: |
+          # The first run wrote the module's schema: its module, its two operations and their permissions.
+          jq -e '.module == "TimeTracking"
+            and ([.methods | keys[]] == ["timeTracking.addItem", "timeTracking.listItems"])
+            and ([.capabilities.permissions[].permission] == ["timeTracking.addItem", "timeTracking.listItems"])' \
+            web/rpc-schema.json
+          # A schema that no longer matches the operations fails the test once, which rewrites it; then it passes.
+          cp web/rpc-schema.json "${{ runner.temp }}/schema.json"
+          sed -i 's/timeTracking.listItems/timeTracking.listThings/' web/rpc-schema.json
+          if dotnet test --configuration Release --no-build -- --filter-class '*.SchemaTests'; then
+            echo "The schema test passed on a changed schema." && exit 1
+          fi
+          cmp web/rpc-schema.json "${{ runner.temp }}/schema.json"
+          dotnet test --configuration Release --no-build -- --filter-class '*.SchemaTests'
+
+      - name: Generate the client and type-check the UI package
         run: |
           # Packed, not linked: a linked package would bring its own copy of the router's and React's types.
-          npm ci --workspace src/elarion-contributions
-          npm pack --workspace src/elarion-contributions --pack-destination "${{ runner.temp }}"
+          npm ci --workspace src/elarion-contributions --workspace src/elarion-client-generator
+          npm pack --workspace src/elarion-contributions --workspace src/elarion-client-generator \
+            --pack-destination "${{ runner.temp }}"
           cd "${{ runner.temp }}/module/web"
+          # The install test step wrote rpc-schema.json; typecheck generates the client from it first.
+          test -f rpc-schema.json
           npm install --no-save --no-package-lock typescript@^6.0.3 @tanstack/react-router@^1.170.39 react@^19.3.0 \
-            @types/react@^19.3.0 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz
+            @types/react@^19.3.0 zod@^4.6.5 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz \
+            "${{ runner.temp }}"/swimmesberger-elarion-client-generator-*.tgz
           npm run typecheck
+          test -f src/generated/vocabulary.ts
 
   aot:
     name: NativeAOT sample

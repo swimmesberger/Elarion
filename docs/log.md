@@ -2,6 +2,7 @@
 
 ## 2026-12-12
 
+* **Decision**: [ADR-0202](decisions/0202-a-module-s-reference-host-exports-its-schema-in-a-test.md) proposes that a module's reference host exports its schema in a test, for the module template's UI package client of [spec 0051](../specs/0051-module-template-ui-client.md); [Packaged modules](packaged-modules.md) section 8.2 says how, and the glossary gains Schema test
 * **Update**: [GLOSSARY](../GLOSSARY.md) gains Capability vocabulary, the names a schema declares and the generator writes for an application (session-client.ts) or a module (vocabulary.ts, [ADR-0200](decisions/0200-a-module-schema-s-client-writes-its-vocabulary.md))
 * **Decision**: [ADR-0200](decisions/0200-a-module-schema-s-client-writes-its-vocabulary.md) proposes that the client generator writes a module schema's capability vocabulary to vocabulary.ts, amending ADR-0162 decision 6; [spec 0049](../specs/0049-module-client-vocabulary.md) says what it must do, and [Packaged modules](packaged-modules.md) section 8.2 binds a packaged UI module's contribution kit to it
 * **Decision**: [ADR-0199](decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md) proposes one npm workspace for the npm packages and the samples' web apps and UI packages, after a packaged UI module's route factory failed to type-check against a second copy of the router; spec 0001 gains FR-017, the check that keeps one copy

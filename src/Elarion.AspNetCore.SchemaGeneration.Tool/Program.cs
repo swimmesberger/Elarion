@@ -1,11 +1,5 @@
 using System.Text;
-using Elarion.Abstractions.Authorization;
-using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Dispatch;
-using Elarion.Abstractions.Features;
-using Elarion.Abstractions.Modules;
-using Elarion.Abstractions.Pipeline;
-using Elarion.Abstractions.Serialization;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -55,30 +49,17 @@ internal static class Program {
         var count = 0;
         await loader.RunAsync(options.ApplicationArguments, async host => {
             var services = host.Services;
-            var registry = services.GetService<HandlerDispatcher>()
-                           ?? throw new InvalidOperationException(
-                               "The application registered no HandlerDispatcher: compose it with builder.AddElarion().");
-            var jsonOptions = services.GetService<IElarionJsonSerialization>()?.Options;
-
-            // Capability vocabulary (ADR-0032): each optional, resolved from the app's own registrations. Absent, the
-            // schema carries no block for it.
+            // The vocabulary and the handler types are the host's (OperationSchemaExporter reads them from its
+            // services); the prefix is read here, where the ASP.NET endpoints are known (ADR-0161), and the module
+            // filter is the caller's (ADR-0162).
             var exportOptions = new OperationSchemaExportOptions {
-                ClientCapabilities = services.GetService<ClientCapabilityManifest>(),
-                FeatureFlags = services.GetService<IFeatureFlagCatalog>(),
-                PermissionCatalog = services.GetService<IPermissionCatalog>(),
-                ClientEventTopics = services.GetService<ClientEventTopicManifest>(),
-                // ADR-0100: the enabled modules' [ClientConstants], and each method's handler type, whose
-                // [RequestPreset] fields and sort map the export reads.
-                ClientConstants = services.GetService<IEnumerable<ModuleClientConstants>>()?.ToList(),
-                HandlerTypes = ResolveHandlerTypes(registry, services),
-                // ADR-0161: where the host mapped the operations, the generated client's default URL.
                 Prefix = OperationPrefix(services),
-                // ADR-0162: one module's operations and vocabulary, for the module's own client.
                 Module = options.Module
             };
 
-            var schemaJson = OperationSchemaExporter.Generate(registry, jsonOptions, exportOptions);
-            count = registry.RoutesFor(Elarion.Abstractions.HandlerTransports.Rpc)
+            var schemaJson = OperationSchemaExporter.Generate(services, exportOptions);
+            // Generate resolved the dispatcher already; it is a singleton, so this is the same instance.
+            count = services.GetRequiredService<HandlerDispatcher>().RoutesFor(Elarion.Abstractions.HandlerTransports.Rpc)
                 .Count(route => options.Module is null || route.Client?.Module == options.Module);
             await File.WriteAllTextAsync(outputPath, schemaJson, new UTF8Encoding(false));
         });
@@ -110,17 +91,5 @@ internal static class Program {
         }
 
         return null;
-    }
-
-    // Each handler registers its HandlerMetadata keyed by its request type; a hand-wired route has none.
-    private static Dictionary<Type, Type>? ResolveHandlerTypes(HandlerDispatcher registry, IServiceProvider services) {
-        if (services is not IKeyedServiceProvider keyed) return null;
-
-        var handlerTypes = new Dictionary<Type, Type>();
-        foreach (var route in registry.AllRoutes)
-            if (keyed.GetKeyedService(typeof(HandlerMetadata), route.RequestType) is HandlerMetadata metadata)
-                handlerTypes[route.RequestType] = metadata.HandlerType;
-
-        return handlerTypes;
     }
 }

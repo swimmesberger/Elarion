@@ -5,7 +5,8 @@ using Xunit;
 namespace Elarion.Tests.Templates;
 
 /// <summary>
-/// The <c>elarion-module</c> template (ADR-0163, spec 0035): instantiated from the repository's template folder with
+/// The <c>elarion-module</c> template (ADR-0163, spec 0035; its UI package's client, ADR-0202, spec 0051): instantiated
+/// from the repository's template folder with
 /// <c>dotnet new</c> in a hive of its own, it creates a packaged module named after the last segment of the name. That
 /// the module it creates builds against the packed Elarion packages and passes its install test needs those packages
 /// and a container runtime: the CI's <c>module-template</c> job packs, instantiates, builds and tests it.
@@ -81,18 +82,35 @@ public sealed class ModuleTemplateTests : IDisposable {
     public async Task WithUi_TheTemplate_AddsTheModulesUiPackage() {
         var module = await CreateAsync("Contoso.TimeTracking", "--ui", "--elarion-version", "9.9.9");
 
-        Files(module).Should().Contain(["web/package.json", "web/tsconfig.json", "web/src/index.ts", "web/src/routes.tsx"]);
+        Files(module).Should().Contain(["web/package.json", "web/tsconfig.json", "web/src/index.ts", "web/src/routes.tsx",
+            "tests/Contoso.TimeTracking.Tests/SchemaTests.cs"]);
+        // Nothing generated ships: the schema test writes the schema, the UI package's build the client (spec 0051).
+        Files(module).Should().NotContain(static file => file == "web/rpc-schema.json" || file.StartsWith("web/src/generated/", StringComparison.Ordinal));
         // The marker by which an application's Vite plugin finds the package (ADR-0165).
         Read(module, "web/package.json").Should().Contain("\"name\": \"@contoso/time-tracking\"")
-            .And.Contain("\"elarion\": {").And.Contain("\"module\": \"TimeTracking\"");
-        Read(module, "web/src/index.ts").Should().Contain("when: { module: \"TimeTracking\" }")
-            .And.Contain("\"timeTracking.addItem\"")
+            .And.Contain("\"elarion\": {").And.Contain("\"module\": \"TimeTracking\"")
+            // The client is generated from the module's schema before every build and type check (spec 0051).
+            .And.Contain("\"gen:rpc\": \"elarion-client-generator --schema rpc-schema.json --out src/generated")
+            .And.Contain("\"build\": \"npm run gen:rpc && tsc -p tsconfig.json\"")
+            .And.Contain("\"typecheck\": \"npm run gen:rpc && tsc --noEmit -p tsconfig.json\"")
+            .And.Contain("\"@swimmesberger/elarion-client-generator\": \"^9.9.9\"")
+            .And.Contain("\"zod\": \">=4\"");
+        // The kit is bound to the generated vocabulary; no capability name is written by hand.
+        Read(module, "web/src/index.ts").Should().Contain("createContributionKit<ModuleVocabulary>()")
+            .And.Contain("from \"./generated/vocabulary.js\"")
+            .And.Contain("when: { module: Modules.TimeTracking }")
+            .And.NotContain("\"timeTracking.addItem\"").And.NotContain("name: \"TimeTracking\"")
             .And.Contain("export const manifest")
             .And.Contain("export { routes } from \"./routes.js\"");
+        Read(module, "tests/Contoso.TimeTracking.Tests/Contoso.TimeTracking.Tests.csproj")
+            .Should().Contain("<PackageReference Include=\"Elarion.Schema\" Version=\"9.9.9\" />");
+        Read(module, "tests/Contoso.TimeTracking.Tests/SchemaTests.cs")
+            .Should().Contain("new OperationSchemaExportOptions { Module = \"TimeTracking\" }")
+            .And.Contain("\"rpc-schema.json\"");
         Read(module, "web/src/routes.tsx")
             .Should().Contain("export function routes<TParent extends AnyRoute, const TPath extends string = \"time-tracking\">")
             .And.Contain("routes satisfies RouteFactory");
-        Read(module, "README.md").Should().Contain("| `web` |");
+        Read(module, "README.md").Should().Contain("| `web` |").And.Contain("## The UI package's client");
         foreach (var file in Files(module))
             Read(module, file).Should().NotContainAny(Tokens, "the template replaces its tokens in {0}", file);
     }
@@ -101,8 +119,10 @@ public sealed class ModuleTemplateTests : IDisposable {
     public async Task WithoutUi_TheTemplate_AddsNoUiPackage() {
         var module = await CreateAsync("Inventory");
 
-        Files(module).Should().NotContain(static file => file.StartsWith("web/", StringComparison.Ordinal));
-        Read(module, "README.md").Should().NotContain("| `web` |");
+        Files(module).Should().NotContain(static file => file.StartsWith("web/", StringComparison.Ordinal))
+            .And.NotContain("tests/Inventory.Tests/SchemaTests.cs");
+        Read(module, "README.md").Should().NotContain("| `web` |").And.NotContain("rpc-schema.json");
+        Read(module, "tests/Inventory.Tests/Inventory.Tests.csproj").Should().NotContain("Elarion.Schema");
         Read(module, "src/Inventory/InventoryModule.cs")
             .Should().Contain("[AppModule(\"Inventory\", Schema = \"inventory\")]");
     }

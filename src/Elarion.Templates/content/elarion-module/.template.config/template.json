@@ -105,7 +105,7 @@
       "modifiers": [
         {
           "condition": "(!Ui)",
-          "exclude": [ "web/**" ]
+          "exclude": [ "web/**", "tests/Acme.Module.Tests/SchemaTests.cs" ]
         }
       ]
     }
