@@ -39,8 +39,10 @@ an application references the packages; inside the sample they build from source
 `web/package.json` carries the marker `"elarion": { "module": "TimeTracking" }`; the Vite plugin `elarionUiModules()`
 finds it among an application's dependencies and serves its manifest. It exports:
 
-- `manifest`: a navigation item to `/time`, shown while the backend module is on and the caller may list entries;
-- `routes(parent, path = "time")`: the route factory (ADR-0165), one line in the application's route tree;
+- `manifest`: a navigation item to `~/`, the module's routes wherever the application mounts them (ADR-0201), shown
+  while the backend module is on and the caller may list entries;
+- `routes(parent, path = "time")`: the route factory (ADR-0165), one line in the application's route tree; its top
+  route carries `staticData: { elarion: { module: "TimeTracking" } }`, by which the application finds the mount;
 - `labels`: its texts in the `timeTracking.*` namespace, for the application to merge and override;
 - `BookTimeSheet`: the sheet that books time, which an application's page may open for a target it shows.
 

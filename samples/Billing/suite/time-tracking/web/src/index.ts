@@ -22,8 +22,9 @@ export type PermissionName =
 
 const {defineModule, contribute} = createContributionKit<{ module: ModuleName; permission: PermissionName }>()
 
-// Switched off with the backend module; the navigation item shows to a caller who may list entries. Its target is the
-// module's default path: a manifest is static data and cannot follow a path the application passes to `routes`.
+// Switched off with the backend module; the navigation item shows to a caller who may list entries. Its target is
+// relative to the module's routes ("~/"): the application's registry resolves it against where the application mounted
+// them (ADR-0201), so `timeTracking(rootRoute, "hours")` moves the item with the pages.
 export const manifest = defineModule({
   name: "TimeTracking",
   when: {module: "TimeTracking"},
@@ -33,7 +34,7 @@ export const manifest = defineModule({
         id: "time-tracking.time",
         label: "timeTracking.nav.time",
         icon: Clock,
-        to: "/time",
+        to: "~/",
         order: 30,
         when: {permission: "timeTracking.listEntries"},
       },

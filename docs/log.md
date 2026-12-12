@@ -2,6 +2,8 @@
 
 ## 2026-12-12
 
+* **Update**: [ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md) notes that [ADR-0201](decisions/0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md) amends its consequence that a module's navigation names its default path.
+* **Decision**: [ADR-0201](decisions/0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md) and [spec 0050](../specs/0050-module-mounts.md): a packaged module's navigation resolves against where the application mounts its routes, amending [ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md), whose navigation named the module's default path.
 * **Update**: [Packaged modules](packaged-modules.md) section 12 lists the Billing sample's full-stack packaged module, the time-tracking module of [spec 0046](../specs/0046-billing-template-sample.md), and the outbox rule of [ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md)
 * **Decision**: [ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md) amends ADR-0062: an integration event without a consumer is published to no one, so a packaged module announces its events in every application; found while [spec 0046](../specs/0046-billing-template-sample.md) composed one into the Billing sample
 * **Update**: [ADR-0197](decisions/0197-a-declared-query-s-answer-follows-what-its-statement-returns.md) is accepted with [spec 0047](../specs/0047-sql-declared-query-answers.md) implemented, and supersedes [ADR-0196](decisions/0196-a-declared-query-that-reads-rows-cannot-answer-rows-changed.md): a declared query answers a single value or a plain row type, and an `int` over a `SELECT` answers the value selected

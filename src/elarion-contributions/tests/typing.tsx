@@ -175,3 +175,19 @@ export const sessionStoreDrivesTheRegistry = createContributionRegistryStore(
   manifests,
   generatedSessionStore
 )
+
+// ─── Path fields (spec 0050): an extension point names only string fields of its payload as paths ──────────────────
+interface PathItem {
+  readonly label: string
+  readonly to: string
+  readonly href?: string
+  readonly order: number
+  readonly run?: () => void
+}
+export const pathPoint = kit.defineExtensionPoint<PathItem>("platform.paths", { paths: ["to", "href"] })
+// @ts-expect-error a number field is not a path
+export const numberPath = kit.defineExtensionPoint<PathItem>("platform.paths", { paths: ["order"] })
+// @ts-expect-error a function field is not a path
+export const functionPath = kit.defineExtensionPoint<PathItem>("platform.paths", { paths: ["run"] })
+// @ts-expect-error a field the payload does not have
+export const unknownPath = kit.defineExtensionPoint<PathItem>("platform.paths", { paths: ["target"] })

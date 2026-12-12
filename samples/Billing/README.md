@@ -92,7 +92,9 @@ the module's `[RequiredPort]` `IBookingTargets`. Billing adopts it like any suit
   them: it marks the client's unbilled rows with the invoice, in the same unit of work (`BookedTime.BillAsync`). Invoicing
   reads its own table, never the module's.
 - **The UI package, by dependency** — `Billing.Web` depends on `@acme/time-tracking`; the Vite plugin finds it by its
-  marker and adds its "Time" navigation item; `app.tsx` mounts its pages with one line, `...timeTracking(rootRoute)`.
+  marker and adds its "Time" navigation item; `app.tsx` mounts its pages with one line, `...timeTracking(rootRoute)`,
+  and the item follows wherever that line mounts them (`main.tsx` hands `moduleMounts(router)` to the registry,
+  [ADR-0201](../../docs/decisions/0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md)).
   The Clients module offers the package's `BookTimeSheet` on a client's row, shown only while TimeTracking is on and
   the caller may book.
 
@@ -149,7 +151,8 @@ when starting a new app — is the vocabulary binding, the points, the shell, an
   "Help" }`; the Vite plugin `elarionUiModules()` (`@swimmesberger/elarion-contributions/vite`) finds it among the
   dependencies, serves its manifest through `virtual:elarion-ui-modules`, and adds it to Tailwind's sources.
   `app.tsx` registers its pages with one typed line, `...help(rootRoute)`, the module's route factory; inside, the
-  module links relative to its own routes and leaves through `ShellLink`.
+  module links relative to its own routes and leaves through `ShellLink`. Its navigation item's target is `~/`, the
+  module's own routes, which the registry resolves against where `app.tsx` mounted them.
 
 The kernel's unit tests live with the package: `npm --prefix src/elarion-contributions test`.
 

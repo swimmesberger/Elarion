@@ -71,6 +71,9 @@ Three more things follow from the package being outside the application:
 - The virtual module's imports are found by Vite's dependency scan only when the application also imports the
   package itself (the route line does); a module that contributes without pages is optimized on first load in
   development. Adding or removing a module needs a restart of the dev server.
+- *Amended by [ADR-0201](0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md):* a
+  module's navigation is written relative to its routes (`~/`) and follows where the application mounts them; the
+  consequence below holds only for a module that keeps an absolute path.
 - **A module's navigation items name its default path.** The manifest is static data, read before any route is
   registered, so it cannot follow a `path` the application passes or a parent with a path of its own. The `path`
   argument therefore moves the pages and not the module's own navigation item: use it to resolve a collision, and
