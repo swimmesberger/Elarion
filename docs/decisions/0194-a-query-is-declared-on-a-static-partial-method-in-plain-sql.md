@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0194: A query is declared on a static partial method in plain SQL"
-description: "Besides the interpolated statement, a hand-written query can be declared: plain SQL with @name placeholders in [SqlQuery] on a static partial method, kept in the handler that runs it, whose body the generator writes with the text fixed at build time in its provider's forms, parameters bound by type and rows read into an existing SQL record; it is described and checked like a fixed-text statement. Call-site interception, interpolation holes in the attribute, repository interfaces with derived queries, and .sql files are rejected."
+description: "Besides the interpolated statement, a hand-written query can be declared: plain SQL with @name placeholders in [SqlQuery] on a static partial method, kept in the handler that runs it, whose body the generator writes with the text fixed at build time in its provider's forms, parameters bound by type and rows read into an existing SQL record; it is described and checked like a fixed-text statement. An optional filter written (@p IS NULL OR …) is folded at build time into one query variant per combination of nulls. Call-site interception, interpolation holes in the attribute, repository interfaces with derived queries, .sql files, directives in comments and one text for every filter combination are rejected."
 status: draft
 ---
 # ADR-0194: A query is declared on a static partial method in plain SQL
 
 - Status: Proposed
-- Date: 2026-12-11
+- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6)
 - Related: [ADR-0193](0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md) (the provider forms a
   declared query is generated in), [ADR-0159](0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)
   (the descriptions it is checked against), [ADR-0058](0058-aot-sql-row-mapping.md) (no query DSL, SQL stays
@@ -39,7 +39,7 @@ A query can be declared as well as interpolated.
    values. The method answers a list of a SQL record, one record or `null`, or the number of rows changed.
 2. **Plain SQL with `@name` placeholders.** The attribute holds the SQL as the database takes it, a placeholder naming
    a parameter by its exact spelling. It reads, highlights and runs in a SQL console as written, and the text the
-   database receives is that text with the placeholders numbered. No interpolation holes and no generated fragments:
+   database receives is that text with the placeholders numbered, or a query variant of it (point 6). No interpolation holes and no generated fragments:
    the SELECT list is written out, and the descriptions of ADR-0159 check it against the record.
 3. **Placed where it is used.** A declared query lives in the handler that runs it, or in its module when several
    handlers share it. There is no interface to implement and no query derived from a name.
@@ -50,9 +50,17 @@ A query can be declared as well as interpolated.
 5. **Checked like a fixed-text statement.** A declared query is registered for `db snapshot`, described on PostgreSQL,
    and checked by `ELSQL037`–`ELSQL041` against the record it answers, and by `ELSQL068` for a tenant-scoped table. A
    method the generator cannot honor is a build error (`ELSQL069`–`ELSQL071`), never a run-time fallback.
+6. **Optional filters fold into query variants.** A parenthesised group `(@p IS NULL OR condition)`, `p` a nullable
+   parameter, is an optional filter. For every combination of its parameters being null or not (at most five
+   parameters, 32 variants), the generator writes a query variant with each filter replaced by `(TRUE)` or by its
+   condition, and the call runs the one that matches its bound values. `@p IS NULL` is never unknown, so the variant
+   means exactly what the declared SQL means; each variant is a fixed text, described, checked and planned on its own.
+   One text for every combination is planned badly: SQLite scans the table on every call, and PostgreSQL keeps a
+   full-scan generic plan once unfiltered calls made it look as cheap (spec 0044). Past five parameters the query
+   runs as one text with a warning (`ELSQL072`), and `FoldOptionalFilters = false` opts a query out.
 
-The first step covers one value per parameter and existing records as row types (spec 0043). Lists of values,
-optional filters, sorting, paging and row types written from the description extend the same declaration later; until
+The first step covers one value per parameter and existing records as row types (spec 0043); the second, optional
+filters (spec 0044). Lists of values, sorting, paging and row types written from the description extend the same declaration later; until
 then they stay on interpolated statements, which remain the tier's way to compose a statement at run time.
 
 ## Consequences
@@ -80,3 +88,14 @@ then they stay on interpolated statements, which remain the tier's way to compos
 - **`.sql` files with named statements (sqlc, SqlDelight).** Best for SQL tooling, but the query leaves the handler
   that runs it, and the generator gains a second input kind to keep incremental.
 - **A `const string` field named by the attribute.** One more hop for the reader, nothing gained.
+- **One text for every filter combination (`IS NULL OR` as written).** Correct and checked, but planned for no call in
+  particular (point 6). Forcing custom plans (`plan_cache_mode = force_custom_plan`) fixes PostgreSQL only, for the
+  whole session, at the cost of planning every statement, and does nothing for SQLite.
+- **Directives in comments (Doma's two-way SQL, `/*%if p*/ … /*%end*/`).** A second language inside the SQL, and the
+  text with the comments ignored is not always valid SQL (a chosen `ORDER BY`). Folding the guard the developer would
+  write anyway needs no new syntax.
+- **Fragments named in the SQL and given in attributes (`{author}` plus `[SqlWhen(nameof(author), "…")]`, the shape of
+  sqlx-conditional-queries).** The SQL is no longer SQL, the reader jumps between attributes, and it is the
+  interpolation hole rejected above.
+- **Predicates derived from nullable parameters named like columns.** It hides the SQL, like a derived query, and
+  covers equality only.

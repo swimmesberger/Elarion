@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Optional filters of a declared query fold into query variants** (`Elarion.Sql`, ADR-0194, spec 0044). A search
+  written `WHERE (@author IS NULL OR author = @author)` ran as one text: SQLite scanned the table on every call, and
+  PostgreSQL, once a few calls left the filter out, kept a plan that scanned it for calls that set it too. The
+  generator now writes one text per combination of the filtered parameters being null or not, each filter replaced by
+  `(TRUE)` or by its condition, and the call runs the one its values choose; each variant is planned with its index and
+  checked against the snapshot. The fold is exact under SQL's three-valued logic, and only the exact shape is folded.
+  New diagnostics: `ELSQL072` (filters over more than five parameters, run as one text), `ELSQL073` (a null test that
+  is not an optional filter). `[SqlQuery(sql, FoldOptionalFilters = false)]` keeps one text.
 - **Declared queries: plain SQL on a `static partial` method** (`Elarion.Sql`, ADR-0194, spec 0043). A statement
   whose text never changes was still composed on every call, its placeholders numbered and its values boxed through
   the interpolation handler. `[SqlQuery("… WHERE customer_id = @customerId …")]` on a `static partial` method in the

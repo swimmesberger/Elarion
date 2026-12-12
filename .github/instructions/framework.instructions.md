@@ -193,8 +193,10 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - A statement whose text never changes is a declared query (ADR-0194): plain SQL with `@name` placeholders in
   `[SqlQuery]` on a `static partial` method kept in the handler (or its module), never behind an interface or a
   repository. The generator fixes both texts at build time and binds each parameter as a binder binds a column of its
-  type; a declared query is a described statement like any fixed text. A query whose shape varies with the request
-  stays an interpolated statement.
+  type; a declared query is a described statement like any fixed text. An optional filter, `(@p IS NULL OR …)` over a
+  nullable parameter, folds into one query variant per combination at build time (spec 0044); keep the fold exact
+  (only that shape, never inside a string or comment) and every variant described. A query whose shape varies with the
+  request otherwise stays an interpolated statement.
 - The migration core is database-neutral and roll-forward only. A provider is a new package, not a dialect
   configuration flag; keep no-transaction behavior explicit and fail closed on an unresolved migration.
 

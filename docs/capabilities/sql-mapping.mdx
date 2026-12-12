@@ -366,7 +366,8 @@ public sealed partial class ListOpenOrders(ISqlSession db)
 - **The placeholders.** `@name` binds the parameter spelled exactly so; a name used twice binds once. A placeholder
   without a parameter, or a parameter no placeholder names, is `ELSQL069`. An `@` inside a string, a quoted name, a
   comment or a dollar-quoted body is text. A `$1` the SQL numbers itself, or a second statement after a `;`, is
-  `ELSQL071`. A `?` is left alone: it is PostgreSQL's `jsonb` operator.
+  `ELSQL071`. A `?` is left alone: it is PostgreSQL's `jsonb` operator. A group `(@p IS NULL OR …)` is an
+  [optional filter](#optional-filters).
 - **Binding and reading.** Each value binds as a column of its type does in a generated binder: an enum as its
   storage, a converted type through its converter, a `DateTimeOffset` as its UTC instant, a `null` with the type its
   values have. The rows are read by the record's mapper. The query runs on the session's connection, in its
@@ -385,11 +386,55 @@ public sealed partial class ListOpenOrders(ISqlSession db)
 Keep the method where it is used: in the handler, or in its module when two handlers run the same query. There is no
 interface to implement and no repository to inject; the method is the query.
 
-**Which form to write.** A query whose text is fixed is declared: its text is decided once, checked against the
-snapshot as written, bound without composing anything per call, and readable on its own. Interpolate when the shape
-changes with the request (an optional filter, a sort a request names, an `IN` list), when it answers a single value
-(`ExecuteScalarAsync`), or when it streams rows: this first step of declared queries answers rows and the rows
-changed only.
+#### Optional filters
+
+A filter the caller may leave out is written in plain SQL as a group that holds when its value is null:
+
+```csharp
+[SqlQuery("""
+    SELECT id, title, author, created_at FROM books
+    WHERE (@title IS NULL OR title ILIKE '%' || @title || '%')
+      AND (@author IS NULL OR author = @author)
+    ORDER BY created_at DESC, id
+    """)]
+private static partial Task<List<BookRow>> SearchAsync(
+    ISqlStatementSession db, string? title, string? author, CancellationToken ct);
+```
+
+Run as one text, such a query is planned for no call in particular: SQLite scans the whole table on every call, and
+PostgreSQL, once a few calls left every filter out, keeps a plan that scans the table for calls that set one too. So
+the generator folds each **optional filter** when the project builds
+([spec 0044](https://github.com/swimmesberger/Elarion/blob/main/specs/0044-sql-query-variants.md)): for every
+combination of its parameters being null or not it writes a **query variant**, the SQL with each filter replaced by
+`(TRUE)` or by its condition in parentheses, and the call runs the variant its values choose. A call with `author`
+set and `title` null runs `WHERE (TRUE) AND (author = @author)`, which the database plans with the index on
+`author`.
+
+- **Exact by construction.** `@p IS NULL` is true or false, never unknown, so the group equals `(TRUE)` where `p` is
+  null and its condition where it is not, wherever it stands: under `NOT`, in a `CASE`, a subquery, a common table
+  expression, or another filter's condition. Each variant answers the rows the SQL as written answers. A volatile
+  function in a condition (`nextval`, `random`) is not called where its filter folds to `(TRUE)`; neither database
+  promises to call it there anyway.
+- **One shape.** An optional filter is a parenthesised group whose first words are `@p IS NULL OR`, holding one
+  condition (no comma at its own level), with `p` a nullable parameter (`string?`, `int?`, a nullable enum or
+  converted type). Keywords in any case, comments between them. Nothing in a string, a quoted name, a dollar-quoted
+  body or a comment is folded. A null test written any other way (`@p::text IS NULL`, `NOT @p IS NULL`, the test
+  second, no parentheses) runs as written and is the information `ELSQL073`. The same parameter in several filters is
+  one choice.
+- **Chosen from the bound value.** A variant is chosen by whether each value is null as it is bound, after its
+  converter: the value the database tests.
+- **Checked per variant.** Each variant is a described statement: `db snapshot` describes it and the build checks it
+  (`ELSQL037`–`ELSQL041`, `ELSQL068`; a finding the variants share is reported once). A filter that holds a query's
+  only test of the tenant column leaves a variant without it, which is `ELSQL068`. Listeners see the variant that
+  runs.
+- **Limits.** At most five parameters with optional filters, 32 variants: more is the warning `ELSQL072`, and the query
+  runs as one text. `[SqlQuery(sql, FoldOptionalFilters = false)]` runs a query as one text on purpose.
+
+**Which form to write.** A query whose text is fixed, optional filters included, is declared: its text is decided
+once, checked against the snapshot as written, bound without composing anything per call, and readable on its own.
+Interpolate when the shape changes with the request beyond a filter (a sort a request names, an `IN` list, filters
+over more than five parameters), when it answers a single value (`ExecuteScalarAsync`), or when it streams rows:
+declared queries answer rows and the rows changed only.
 
 ### Array parameters
 
@@ -424,8 +469,9 @@ use `IN {collection}` there.
 
 ### Optional filters without a query DSL
 
-`SqlWhere` is the answer to the dominant call-site shape — a list with optional filters — without a
-query builder. Accumulate parenthesized predicate fragments; it renders `WHERE (a) AND (b)` or nothing,
+In a [declared query](#optional-filters), write an optional filter as `(@p IS NULL OR …)`: it is folded into a fixed
+text per combination when the project builds. In an interpolated statement, `SqlWhere` is the answer to the dominant
+call-site shape — a list with optional filters — without a query builder. Accumulate parenthesized predicate fragments; it renders `WHERE (a) AND (b)` or nothing,
 so `WHERE 1=1` disappears and the *same* accumulator drives a page query and its `count(*)`:
 
 ```csharp

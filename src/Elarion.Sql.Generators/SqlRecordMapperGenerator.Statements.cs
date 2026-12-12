@@ -165,17 +165,22 @@ public sealed partial class SqlRecordMapperGenerator {
 
         // A declared query is a fixed-text statement whose text is its attribute's (ADR-0194): checked, tenant-checked
         // and registered as one, with the record its method answers as the record it reads.
-        var resolvedQueries = queries.Where(static query => query.Emit).Select(static (query, _) => query.Site)
+        // A query with optional filters is one statement per query variant (spec 0044); a check the variants share is
+        // reported once.
+        var queryStatements = queries.Where(static query => query.Emit).Select(static (query, _) => query.Sites)
             .Combine(records).Combine(described.Combine(schema)).Combine(surfaces)
-            .Select(static (pair, _) =>
-                CheckTenant(
-                    Resolve(pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right),
-                    pair.Left.Left.Left, pair.Left.Left.Right))
+            .Select(static (pair, _) => pair.Left.Left.Left
+                .Select(site => CheckTenant(
+                    Resolve(site, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right),
+                    site, pair.Left.Left.Right))
+                .ToImmutableArray().ToEquatableArray())
             .WithTrackingName("SqlDeclaredQueriesChecked");
 
-        context.RegisterSourceOutput(resolvedQueries, static (spc, statement) => {
-            foreach (var diagnostic in statement.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+        context.RegisterSourceOutput(queryStatements, static (spc, statements) => {
+            foreach (var diagnostic in statements.SelectMany(static s => s.Diagnostics).Distinct())
+                spc.ReportDiagnostic(diagnostic.ToDiagnostic());
         });
+        var resolvedQueries = queryStatements.SelectMany(static (statements, _) => statements);
 
         // The statements of the row records over a tenant-scoped table (ELSQL068): their filter is the only one they get.
         var rowTenants = rowStatements.Combine(records)

@@ -1031,6 +1031,19 @@ descriptions and their checks (ADR-0194, spec 0043). Not a repository method: no
 name.
 _Avoid_: repository method, named query, compiled query, query method, generated query
 
+**Optional filter**:
+A parenthesised group `(@p IS NULL OR condition)` in a declared query's SQL, where `p` is a nullable parameter: it
+holds when `p` is null and applies the condition when it is not. The generator folds it into query variants (ADR-0194,
+spec 0044).
+_Avoid_: catch-all predicate, conditional SQL, dynamic filter, optional parameter
+
+**Query variant**:
+One of the fixed texts the generator writes for a declared query with optional filters: the declared SQL with each
+optional filter replaced by `(TRUE)` or by its condition, for one combination of their parameters being null or not.
+The call runs the variant that matches its bound values; each is described and checked like a fixed-text statement
+(ADR-0194, spec 0044).
+_Avoid_: query permutation, SQL template, dynamic SQL, plan variant
+
 **Null order**:
 Where a term of a `SqlOrderBy` puts the column's NULLs: `SqlNullOrder.First` (`NULLS FIRST`), `Last` (`NULLS LAST`),
 or `Default`, the database's placement (PostgreSQL last when ascending, SQLite first). An explicit null order sorts

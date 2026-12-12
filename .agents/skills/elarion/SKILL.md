@@ -542,9 +542,12 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `[SqlQuery("SELECT id, name FROM clients WHERE owner_id = @ownerId ORDER BY name")] private static partial
   Task<List<Client>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);`. Each `@name` binds
   the parameter of that name; it answers `List<T>`, `T?` (one row or none) or `int` (rows changed), and the build
-  checks the text against the snapshot like any statement (`ELSQL069`–`ELSQL071` for a wrong method or text). Write
-  the columns out; there is no `{T.Select}` in a declared query. Interpolate (`db.QueryAsync<T>($"… {value}")`) an
-  `IN` list, an optional filter, a sort a request names, a single value (`ExecuteScalarAsync`) or a stream.
+  checks the text against the snapshot like any statement (`ELSQL069`–`ELSQL071` for a wrong method or text). An
+  optional filter is declared too, as `(@author IS NULL OR author = @author)` with a nullable parameter: the generator
+  writes one text per combination, each planned with its index; don't interpolate it, and don't write it another way.
+  Write the columns out; there is no `{T.Select}` in a declared query. Interpolate (`db.QueryAsync<T>($"… {value}")`)
+  an `IN` list, a sort a request names, filters over more than five parameters, a single value (`ExecuteScalarAsync`)
+  or a stream.
 - **On the SQL tier, answer a unique violation as a declared error, never by catching the exception.** Map the
   constraint or unique index on the record, `[SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]`, where
   `ClientEmailTaken` is a `[DeclaredError]` whose members are named like the record's properties; then
