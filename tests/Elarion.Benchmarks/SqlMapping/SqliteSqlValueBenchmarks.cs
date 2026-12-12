@@ -5,7 +5,8 @@ using Microsoft.Data.Sqlite;
 namespace Elarion.Benchmarks.SqlMapping;
 
 // Reading one value from SQLite in memory, gating spec 0048, SC-002 on the second provider: QueryValueAsync must
-// allocate no more than the ExecuteScalarAsync<T> it replaced.
+// allocate no more than the ExecuteScalarAsync<T> it replaced; and spec 0047, SC-002: a declared query no more than
+// QueryValueAsync.
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*SqliteSqlValue*"
 [MemoryDiagnoser]
@@ -35,5 +36,10 @@ public class SqliteSqlValueBenchmarks {
     [Benchmark(Baseline = true)]
     public async Task<long> QueryValueAsync() {
         return await _db.QueryValueAsync<long>($"SELECT count(*) FROM value_rows WHERE quantity > {_threshold}");
+    }
+
+    [Benchmark]
+    public async Task<long> DeclaredQuery() {
+        return await SqlValueQueries.CountAboveAsync(_db, _threshold, CancellationToken.None);
     }
 }

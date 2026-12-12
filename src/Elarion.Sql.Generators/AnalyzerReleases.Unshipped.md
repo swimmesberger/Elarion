@@ -59,4 +59,7 @@
  ELSQL071 | Elarion.Sql | Error    | A declared query numbers its own placeholders or holds more than one statement
  ELSQL072 | Elarion.Sql | Warning  | A declared query has more optional filters than are folded
  ELSQL073 | Elarion.Sql | Info     | A null test of a parameter is not an optional filter
- ELSQL074 | Elarion.Sql | Error    | A declared query answers the rows changed (int) and its SQL reads rows (SELECT, VALUES, TABLE, WITH … SELECT)
+ ELSQL074 | Elarion.Sql | Error    | A declared query's answer does not fit what its statement returns: rows, the rows changed (int), or nothing
+ ELSQL075 | Elarion.Sql | Error    | A declared query's single value is read from a statement the snapshot describes with other than one result column
+ ELSQL076 | Elarion.Sql | Error    | A declared query's answer cannot be read as a plain row type
+ ELSQL077 | Elarion.Sql | Error    | A result column of a declared query is read into no member of its plain row type

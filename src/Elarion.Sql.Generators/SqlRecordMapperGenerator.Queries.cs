@@ -15,6 +15,10 @@ namespace Elarion.Sql.Generators;
 /// text with <c>$n</c> numbered by first appearance; the body binds each placeholder's parameter once, in that order,
 /// with the conversion an interpolated statement applies, and reads the rows by the record's mapping. A declared query
 /// is a fixed-text statement for the descriptions and their checks (ADR-0159) and for the tenant check (ADR-0190).
+/// <para>
+/// What it answers follows what its statement returns (ADR-0197, spec 0047): rows into a SQL record, a single value or a
+/// plain row type; the rows changed as <c>int</c>; or nothing.
+/// </para>
 /// </summary>
 public sealed partial class SqlRecordMapperGenerator {
     private const string SqlQueryAttributeName = "Elarion.Sql.SqlQueryAttribute";
@@ -44,20 +48,83 @@ public sealed partial class SqlRecordMapperGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    private static readonly DiagnosticDescriptor QueryCountReadsRows = new(
+    private static readonly DiagnosticDescriptor QueryAnswerMismatch = new(
         "ELSQL074",
-        "A declared query answers the rows changed and its SQL reads rows",
-        "The declared query '{0}' answers int, the number of rows a statement changes, and its SQL is a {1} that reads "
-        + "rows, which changes none; answer List<T> or T? of a [SqlRecord], or read one value with QueryValueAsync<T>",
+        "A declared query's answer does not fit what its statement returns",
+        "The declared query '{0}' answers {1}, and {2}",
         "Elarion.Sql",
         DiagnosticSeverity.Error,
         true);
 
-    private enum QueryResultKind {
-        List,
-        Single,
-        Count
+    private static readonly DiagnosticDescriptor QueryValueColumns = new(
+        "ELSQL075",
+        "A declared query's single value is not one result column",
+        "The declared query '{0}' answers one value of '{1}' a row, and the schema snapshot describes its statement with "
+        + "{2} result columns; select one column, or answer a [SqlRecord] or a plain row type",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor QueryRowTypeUnsupported = new(
+        "ELSQL076",
+        "A declared query's answer cannot be read as a plain row type",
+        "The declared query '{0}' reads its rows into '{1}', which {2}",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor QueryColumnUnread = new(
+        "ELSQL077",
+        "A result column of a declared query is read into no member",
+        "The declared query '{0}' reads its rows into '{1}', which has no member for the result column '{2}'; select "
+        + "only the columns it reads, or name the column after a member with AS",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
+    /// <summary>What a declared query's statement returns, read from its text (spec 0047, FR-001).</summary>
+    private enum QueryStatementKind {
+        ReturnsRows,
+        ChangesRows,
+        Neither
     }
+
+    /// <summary>What a declared query's method answers.</summary>
+    private enum QueryAnswerShape {
+        None,
+        RowsChanged,
+        Record,
+        Value,
+        PlainRow
+    }
+
+    /// <summary>How many rows the answer holds: <c>List&lt;T&gt;</c>, <c>T</c> or <c>T?</c>.</summary>
+    private enum QueryCardinality {
+        All,
+        ExactlyOne,
+        OneOrNone
+    }
+
+    /// <summary>
+    /// The answer: its shape, how many rows, and the type of a row as the generated body names it (a record, the type
+    /// argument of a single value's reader, a plain row type), with what reads it.
+    /// </summary>
+    private sealed record QueryAnswerModel(QueryAnswerShape Shape, QueryCardinality Cardinality, string ElementFqn, string Display) {
+        // A single value or a list element that may be NULL: a nullable value type, or a reference type annotated
+        // nullable or not annotated (FR-018).
+        public bool Nullable { get; init; }
+
+        // A single value, mapped as a column of its type is.
+        public ColumnModel? Value { get; init; }
+
+        public PlainRowModel? Row { get; init; }
+    }
+
+    /// <summary>A plain row type: whether it is built through its constructor, and its members in ordinal order.</summary>
+    private sealed record PlainRowModel(EquatableArray<PlainMemberModel> Members);
+
+    /// <summary>A member of a plain row type: a constructor parameter or an assigned property, and its column.</summary>
+    private sealed record PlainMemberModel(string Name, string Column, string TypeFqn, bool IsParameter, bool Nullable, ColumnModel Value);
 
     private enum QueryParameterRole {
         Session,
@@ -81,9 +148,8 @@ public sealed partial class SqlRecordMapperGenerator {
         string Accessibility,
         string Name,
         string ReturnTypeFqn,
-        QueryResultKind Result,
-        bool IsValueTask,
-        string? RecordFqn,
+        QueryAnswerModel Answer,
+        QueryStatementKind Kind,
         EquatableArray<QueryParameterModel> Parameters,
         string NamedText,
         string PositionalText,
@@ -97,11 +163,20 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public bool AcrossTenants { get; init; }
 
+        // The method as diagnostics name it: its type and its name.
+        public string Label { get; init; } = "";
+
         // The parameters an optional filter tests, in the method's order: bit i of a variant's mask is the i-th
         // (spec 0044). Empty when the query runs as one text.
         public EquatableArray<string> Guards { get; init; } = EquatableArray<string>.Empty;
 
         public EquatableArray<QueryVariantModel> Variants { get; init; } = EquatableArray<QueryVariantModel>.Empty;
+
+        // The conversions its parameters and answer use, registered with the assembly's (spec 0047), so a type only
+        // declared queries use binds and reads as a record's column of it does (spec 0048).
+        public EquatableArray<TypeRuleModel> TypeRules { get; init; } = EquatableArray<TypeRuleModel>.Empty;
+
+        public EquatableArray<TextEnumModel> TextEnums { get; init; } = EquatableArray<TextEnumModel>.Empty;
 
         // A warning or a note (ELSQL072, ELSQL073) does not stop the generator writing the method.
         public bool Emit => !Diagnostics.Any(static d => d.Severity == DiagnosticSeverity.Error);
@@ -118,9 +193,10 @@ public sealed partial class SqlRecordMapperGenerator {
         private StatementSiteModel Site(string text) {
             return new StatementSiteModel(
                 ImmutableArray.Create(new StatementPart(StatementPartKind.Literal, text, null, null, false)).ToEquatableArray(),
-                Result == QueryResultKind.Count ? null : RecordFqn, "", "", Location) {
+                Answer.Shape == QueryAnswerShape.Record ? Answer.ElementFqn : null, "", "", Location) {
                 ReaderNamespace = ReaderNamespace,
-                AcrossTenants = AcrossTenants
+                AcrossTenants = AcrossTenants,
+                Declared = new DeclaredSiteModel(Label, Kind, Answer)
             };
         }
     }
@@ -185,12 +261,12 @@ public sealed partial class SqlRecordMapperGenerator {
             types.Insert(0, new QueryTypeModel(keyword, name));
         }
 
-        // The answer: a list of a record, one record or null, or the rows changed.
-        var (result, isValueTask, record) = ReadQueryResult(method.ReturnType, out var resultProblem);
-        if (resultProblem is not null) Unsupported(resultProblem);
+        // The answer: nothing, the rows changed, or the rows read into a record, a single value or a plain row type.
+        var rules = TypeRules.Read(ctx.SemanticModel.Compilation);
+        var answer = ReadQueryAnswer(method, rules, label, location, diagnostics, out var answerProblem);
+        if (answerProblem is not null) Unsupported(answerProblem);
 
         // The parameters: the session first, the cancellation token last, one value each in between.
-        var rules = TypeRules.Read(ctx.SemanticModel.Compilation);
         var parameters = new List<QueryParameterModel>();
         for (var i = 0; i < method.Parameters.Length; i++) {
             var parameter = method.Parameters[i];
@@ -239,10 +315,18 @@ public sealed partial class SqlRecordMapperGenerator {
                         $"The parameter '{value}' of '{label}' is named by no placeholder of its SQL"));
         }
 
-        // An int counts the rows the statement changes; a statement that reads rows changes none, and the provider answers
-        // -1 for it. That is never the answer meant, so it is an error, not a run-time surprise (ADR-0196).
-        if (result == QueryResultKind.Count && resultProblem is null && lexed is { Problem: null, RowReadingVerb: { } verb })
-            diagnostics.Add(DiagnosticInfo.Create(QueryCountReadsRows, location, label, verb));
+        // The answer follows what the statement returns (ADR-0197): rows are read into the answer, the rows changed are an
+        // int, and any statement may answer nothing.
+        var kind = lexed is { Problem: null } ? lexed.Kind : QueryStatementKind.Neither;
+        if (answer is not null && answerProblem is null && lexed is { Problem: null }) {
+            if (FitAnswer(answer, lexed) is { } misfit)
+                diagnostics.Add(DiagnosticInfo.Create(QueryAnswerMismatch, location, label, answer.Display, misfit));
+            else if (answer is { Shape: QueryAnswerShape.Value, Cardinality: QueryCardinality.ExactlyOne }
+                     && kind == QueryStatementKind.ChangesRows)
+                answer = answer with { Shape = QueryAnswerShape.RowsChanged, Value = null };
+        }
+
+        answer ??= new QueryAnswerModel(QueryAnswerShape.None, QueryCardinality.All, "", "");
 
         // Optional filters fold into query variants (spec 0044), once the method and its text are sound.
         var fold = attribute.NamedArguments.FirstOrDefault(static a => a.Key == "FoldOptionalFilters").Value.Value is not false;
@@ -257,9 +341,8 @@ public sealed partial class SqlRecordMapperGenerator {
             AccessibilityText(syntax),
             method.Name,
             method.ReturnType.ToDisplayString(PropertyTypeFormat),
-            result,
-            isValueTask,
-            record,
+            answer,
+            kind,
             parameters.ToImmutableArray().ToEquatableArray(),
             sql ?? "",
             lexed?.PositionalText ?? "",
@@ -269,9 +352,12 @@ public sealed partial class SqlRecordMapperGenerator {
             location) {
             ReaderNamespace = enclosing is { IsGlobalNamespace: false } ? enclosing.ToDisplayString() : "",
             AcrossTenants = SuppressesTenantCheck(method),
+            Label = label,
             Provider = rules.Provider,
             Guards = guards,
-            Variants = variants
+            Variants = variants,
+            TypeRules = rules.UsedRules(),
+            TextEnums = rules.UsedTextEnums()
         };
     }
 
@@ -290,44 +376,243 @@ public sealed partial class SqlRecordMapperGenerator {
         return string.Join(" ", words);
     }
 
-    /// <summary>What the method answers: <c>Task</c> or <c>ValueTask</c> of a list of a record, a record or an int.</summary>
-    private static (QueryResultKind Result, bool IsValueTask, string? Record) ReadQueryResult(ITypeSymbol returnType,
-        out string? problem) {
+    /// <summary>
+    /// What the method answers (spec 0047): <c>Task</c> or <c>ValueTask</c> without a result, or of <c>List&lt;T&gt;</c>,
+    /// <c>T</c> or <c>T?</c>, where <c>T</c> is a SQL record, a single value (FR-008) or a plain row type (FR-009); an
+    /// <c>int</c> is a single value until the statement's kind makes it the rows changed. Null with
+    /// <paramref name="problem"/> for an answer of another shape (ELSQL070); a plain row type that cannot be read is
+    /// reported as ELSQL076.
+    /// </summary>
+    private static QueryAnswerModel? ReadQueryAnswer(IMethodSymbol method, TypeRules rules, string label,
+        LocationInfo location, ImmutableArray<DiagnosticInfo>.Builder diagnostics, out string? problem) {
         problem = null;
-        const string supported = "must answer Task or ValueTask of List<T>, T? or int, where T is a [SqlRecord]";
+        const string supported = "must answer Task or ValueTask, without a result or of List<T>, T or T?, where T is a "
+                                 + "[SqlRecord], a single value or a plain row type";
+        var returnType = method.ReturnType;
+        if (returnType is INamedTypeSymbol { IsGenericType: false } plain
+            && plain.ToDisplayString() is "System.Threading.Tasks.Task" or "System.Threading.Tasks.ValueTask")
+            return new QueryAnswerModel(QueryAnswerShape.None, QueryCardinality.All, "", "no result");
+
         if (returnType is not INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } task
             || task.ConstructedFrom.ToDisplayString() is not ("System.Threading.Tasks.Task<TResult>"
                 or "System.Threading.Tasks.ValueTask<TResult>")) {
             problem = supported;
-            return (QueryResultKind.List, false, null);
+            return null;
         }
 
-        var isValueTask = task.ConstructedFrom.Name == "ValueTask";
         var answer = task.TypeArguments[0];
-        if (answer.SpecialType == SpecialType.System_Int32) return (QueryResultKind.Count, isValueTask, null);
-
+        var display = answer.ToDisplayString();
+        var cardinality = IsNullableAnswer(answer) ? QueryCardinality.OneOrNone : QueryCardinality.ExactlyOne;
+        var element = answer;
         if (answer is INamedTypeSymbol { IsGenericType: true } list
             && list.ConstructedFrom.ToDisplayString() == "System.Collections.Generic.List<T>") {
-            if (list.TypeArguments[0] is INamedTypeSymbol element && IsSqlRecord(element))
-                return (QueryResultKind.List, isValueTask, element.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
-                    .ToDisplayString(Fqn));
-
-            problem = supported;
-            return (QueryResultKind.List, isValueTask, null);
+            cardinality = QueryCardinality.All;
+            element = list.TypeArguments[0];
         }
 
-        if (answer is INamedTypeSymbol single && IsSqlRecord(single)) {
-            if (single.IsValueType) {
-                problem = "answers one row of a struct record, which cannot be null; answer a List<T> instead";
-                return (QueryResultKind.Single, isValueTask, null);
+        // A row is never null: the element of a list of rows, and a row answered as one, is not nullable itself.
+        var row = element is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } wrapped
+            ? wrapped.TypeArguments[0]
+            : element.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        var rowFqn = row.ToDisplayString(Fqn);
+
+        if (row is INamedTypeSymbol named && IsSqlRecord(named)) {
+            if (cardinality == QueryCardinality.All && IsAnnotatedNullable(element)) {
+                problem = NullableRows(row);
+                return null;
             }
 
-            return (QueryResultKind.Single, isValueTask,
-                single.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(Fqn));
+            return new QueryAnswerModel(QueryAnswerShape.Record, cardinality, rowFqn, display) {
+                Nullable = row.IsValueType && cardinality == QueryCardinality.OneOrNone
+            };
         }
 
-        problem = supported;
-        return (QueryResultKind.List, isValueTask, null);
+        // A single value: the types a parameter may have, mapped as a column of that type (FR-008).
+        var ignored = ImmutableArray.CreateBuilder<DiagnosticInfo>();
+        var value = MapValue(element, "Value", "Value", "value", "Value", location, PropertyAttributes.None(), "",
+            rules, ignored, allowArray: false, allowJson: false);
+        if (value is not null && ignored.Count == 0)
+            return new QueryAnswerModel(QueryAnswerShape.Value, cardinality, ValueTypeArgument(value), display) {
+                Nullable = value.IsNullable,
+                Value = value
+            };
+
+        if (cardinality == QueryCardinality.All && IsAnnotatedNullable(element)
+            && row.TypeKind is TypeKind.Class or TypeKind.Struct && !IsCollection(row)) {
+            problem = NullableRows(row);
+            return null;
+        }
+
+        var plainRow = ReadPlainRow(row, method, rules, label, location, diagnostics);
+        if (plainRow is null) return null;
+
+        return new QueryAnswerModel(QueryAnswerShape.PlainRow, cardinality, rowFqn, display) {
+            Nullable = row.IsValueType && cardinality == QueryCardinality.OneOrNone,
+            Row = plainRow
+        };
+    }
+
+    // Written nullable: T? of a reference type, or Nullable<T>. A type in code without nullable annotations is not.
+    private static bool IsAnnotatedNullable(ITypeSymbol type) {
+        return type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
+               || type.NullableAnnotation == NullableAnnotation.Annotated;
+    }
+
+    private static string NullableRows(ITypeSymbol row) {
+        return "answers a list of rows of '" + row.ToDisplayString() + "' that may be null; a row is never null, answer List<"
+               + row.ToDisplayString() + ">";
+    }
+
+    /// <summary>
+    /// Whether an answer, or an element of one, may be null: a nullable value type, or a reference type annotated nullable
+    /// or not annotated at all (FR-018).
+    /// </summary>
+    private static bool IsNullableAnswer(ITypeSymbol type) {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }) return true;
+
+        return !type.IsValueType && type.NullableAnnotation != NullableAnnotation.NotAnnotated;
+    }
+
+    /// <summary>The type argument a value is read with: its type, nullable when NULL reads as null (FR-018).</summary>
+    private static string ValueTypeArgument(ColumnModel value) {
+        return value.IsNullable ? value.ValueTypeFqn + "?" : value.ValueTypeFqn;
+    }
+
+    private static bool IsCollection(ITypeSymbol type) {
+        return type.SpecialType != SpecialType.System_String
+               && type.AllInterfaces.Any(static i => i.SpecialType == SpecialType.System_Collections_IEnumerable);
+    }
+
+    /// <summary>
+    /// A plain row type (FR-009 to FR-013): its one public constructor, or its parameterless one among several, and the
+    /// public settable properties no parameter sets, each read as a single value from the column of its name or its
+    /// name in snake_case. Null, reported as ELSQL076, when the type cannot be read so.
+    /// </summary>
+    private static PlainRowModel? ReadPlainRow(ITypeSymbol type, IMethodSymbol method, TypeRules rules, string label,
+        LocationInfo location, ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
+        var display = type.ToDisplayString();
+
+        void Refuse(string reason) {
+            diagnostics.Add(DiagnosticInfo.Create(QueryRowTypeUnsupported, location, label, display, reason));
+        }
+
+        if (type is not INamedTypeSymbol named || named.TypeKind is not (TypeKind.Class or TypeKind.Struct)) {
+            Refuse("is neither a [SqlRecord], a single value nor a class, record or struct to read a row into");
+            return null;
+        }
+
+        if (named.IsAbstract) {
+            Refuse("is abstract");
+            return null;
+        }
+
+        if (named.IsTupleType) {
+            Refuse("is a tuple; declare a record whose members name the columns");
+            return null;
+        }
+
+        if (IsCollection(named)) {
+            Refuse("is a collection; answer List<T> of a row type or a single value");
+            return null;
+        }
+
+        var compilation = rules.Compilation;
+        if (!compilation.IsSymbolAccessibleWithin(named, method.ContainingType)) {
+            Refuse("is not accessible to the declared query");
+            return null;
+        }
+
+        var constructors = named.InstanceConstructors.Where(static c => c.DeclaredAccessibility == Accessibility.Public).ToList();
+        IMethodSymbol constructor;
+        if (constructors.Count == 1) {
+            constructor = constructors[0];
+        }
+        else if (constructors.FirstOrDefault(static c => c.Parameters.Length == 0) is { } parameterless) {
+            constructor = parameterless;
+        }
+        else {
+            Refuse(constructors.Count == 0
+                ? "has no public constructor"
+                : "has " + constructors.Count + " public constructors and none without parameters; keep one, or add a parameterless one");
+            return null;
+        }
+
+        var members = new List<PlainMemberModel>();
+        var failed = false;
+
+        void Add(string name, ITypeSymbol memberType, bool isParameter) {
+            var column = ToSnakeCase(name);
+            var ignored = ImmutableArray.CreateBuilder<DiagnosticInfo>();
+            var value = MapValue(memberType, name, name, column, name, location, PropertyAttributes.None(), "", rules,
+                ignored, allowArray: false, allowJson: false);
+            if (value is null || ignored.Count > 0) {
+                failed = true;
+                Refuse((isParameter ? "takes the constructor parameter '" : "has the property '") + name + "' of type '"
+                                 + memberType.ToDisplayString() + "', which is not a single value: a scalar, an enum or a type with a SQL converter");
+                return;
+            }
+
+            members.Add(new PlainMemberModel(name, column, ValueTypeArgument(value), isParameter, value.IsNullable, value));
+        }
+
+        foreach (var parameter in constructor.Parameters) Add(parameter.Name, parameter.Type, true);
+
+        // The public properties a row assigns: settable or init, not static, not an indexer, not set by a parameter; a
+        // property a derived type redeclares is read once.
+        var seen = new HashSet<string>(constructor.Parameters.Select(static p => p.Name), StringComparer.OrdinalIgnoreCase);
+        for (var current = named; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+            foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
+                // The most derived property of a name decides, settable or not: one that hides a settable base property
+                // with a get-only one is not assigned.
+                if (!property.IsStatic && !property.IsIndexer && property.DeclaredAccessibility == Accessibility.Public
+                    && seen.Add(property.Name) && property.SetMethod is { DeclaredAccessibility: Accessibility.Public })
+                    Add(property.Name, property.Type, false);
+
+        if (failed) return null;
+
+        if (members.Count == 0) {
+            Refuse("has no public constructor parameter or settable property to read a column into");
+            return null;
+        }
+
+        // Two members a column's name would both match (FR-013): UserId and User_Id both read 'user_id'.
+        for (var i = 0; i < members.Count; i++)
+        for (var j = i + 1; j < members.Count; j++)
+            if (MatchesMember(members[j].Name, members[i]) || MatchesMember(members[j].Column, members[i])) {
+                Refuse("has the members '" + members[i].Name + "' and '" + members[j].Name + "', which one column's name would both match");
+                return null;
+            }
+
+        return new PlainRowModel(members.ToImmutableArray().ToEquatableArray());
+    }
+
+    /// <summary>Whether a result column of <paramref name="name"/> is read into <paramref name="member"/> (FR-011).</summary>
+    private static bool MatchesMember(string name, PlainMemberModel member) {
+        return string.Equals(name, member.Name, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(name, member.Column, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Why the answer does not fit what the statement returns (FR-003 to FR-006), or null when it does: rows are read
+    /// into any answer, the rows changed only into an int, and any statement may answer nothing.
+    /// </summary>
+    private static string? FitAnswer(QueryAnswerModel answer, LexedQuery lexed) {
+        if (answer.Shape == QueryAnswerShape.None) return null;
+
+        var verb = lexed.Verb ?? "statement";
+        return lexed.Kind switch {
+            QueryStatementKind.ReturnsRows => null,
+            QueryStatementKind.ChangesRows when answer is { Shape: QueryAnswerShape.Value, Cardinality: QueryCardinality.ExactlyOne, ElementFqn: "int" } => null,
+            QueryStatementKind.ChangesRows =>
+                "its SQL is " + Article(verb) + " " + verb + " without RETURNING, which changes rows and returns none; answer int, "
+                + "the rows changed, or Task without a result, or return the rows with RETURNING",
+            _ => "its SQL is " + Article(verb) + " " + verb + ", which neither returns rows nor changes them; answer Task or "
+                 + "ValueTask without a result"
+        };
+
+        static string Article(string word) {
+            return word.Length > 0 && "AEIOU".IndexOf(char.ToUpperInvariant(word[0])) >= 0 ? "an" : "a";
+        }
     }
 
     /// <summary>
@@ -351,8 +636,10 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public string? Problem { get; set; }
 
-        // SELECT, VALUES or TABLE when the main statement reads rows, else null (ELSQL074).
-        public string? RowReadingVerb { get; set; }
+        // What the main statement returns (FR-001), and its verb as diagnostics name it.
+        public QueryStatementKind Kind { get; set; } = QueryStatementKind.Neither;
+
+        public string? Verb { get; set; }
     }
 
     /// <summary>
@@ -361,10 +648,12 @@ public sealed partial class SqlRecordMapperGenerator {
     /// the same texts through both. A placeholder is <c>@name</c> not preceded by a name character; it becomes
     /// <c>$n</c>, numbered by the first appearance of its name, and <c>@p</c><i>n-1</i> in the catalog's text.
     /// <para>
-    /// The same pass reads the main statement's verb: its first keyword, parentheses before it being a parenthesised
-    /// query, or after <c>WITH</c> the first verb outside the parentheses of the common table expressions
-    /// (<c>WITH gone AS (DELETE … RETURNING …) SELECT …</c> reads rows). <c>SELECT</c>, <c>VALUES</c> and <c>TABLE</c>
-    /// read rows; any other verb, one that changes rows among them, does not.
+    /// The same pass reads what the main statement returns (spec 0047, FR-001): its verb is its first keyword,
+    /// parentheses before it being a parenthesised query, or after <c>WITH</c> the first verb outside the parentheses of
+    /// the common table expressions (<c>WITH gone AS (DELETE … RETURNING …) SELECT …</c> returns rows). <c>SELECT</c>,
+    /// <c>VALUES</c> and <c>TABLE</c> return rows; <c>INSERT</c>, <c>UPDATE</c>, <c>DELETE</c>, <c>MERGE</c> and
+    /// <c>REPLACE</c> change rows, and return them with a <c>RETURNING</c> at the verb's own depth; any other verb does
+    /// neither.
     /// </para>
     /// </summary>
     private static LexedQuery LexDeclaredQuery(string sql) {
@@ -374,23 +663,37 @@ public sealed partial class SqlRecordMapperGenerator {
         var catalog = new StringBuilder(sql.Length);
         var verbRead = false;
         var afterWith = false;
+        var withDepth = 0;
+        var verbDepth = 0;
         var depth = 0;
 
-        void ReadVerb(string word) {
-            if (afterWith && depth > 0) return;
-
+        void ReadWord(string word) {
             var keyword = word.ToUpperInvariant();
-            if (keyword is "SELECT" or "VALUES" or "TABLE") {
-                lexed.RowReadingVerb = keyword;
-                verbRead = true;
+            if (verbRead) {
+                // A RETURNING of the main statement, not of a subquery or a common table expression.
+                if (lexed.Kind == QueryStatementKind.ChangesRows && depth == verbDepth && keyword == "RETURNING")
+                    lexed.Kind = QueryStatementKind.ReturnsRows;
+                return;
             }
-            else if (keyword == "WITH" && !afterWith) {
+
+            if (afterWith && depth > withDepth) return;
+
+            if (keyword == "WITH" && !afterWith) {
                 afterWith = true;
+                withDepth = depth;
+                return;
             }
-            // After WITH, a name, AS or MATERIALIZED is not yet the verb; a verb that changes rows ends the reading.
-            else if (!afterWith || keyword is "INSERT" or "UPDATE" or "DELETE" or "MERGE" or "REPLACE") {
-                verbRead = true;
-            }
+
+            var changes = keyword is "INSERT" or "UPDATE" or "DELETE" or "MERGE" or "REPLACE";
+            // After WITH, a name, AS, RECURSIVE or MATERIALIZED is not yet the verb.
+            if (afterWith && !changes && keyword is not ("SELECT" or "VALUES" or "TABLE")) return;
+
+            verbRead = true;
+            verbDepth = depth;
+            lexed.Verb = keyword;
+            lexed.Kind = keyword is "SELECT" or "VALUES" or "TABLE" ? QueryStatementKind.ReturnsRows
+                : changes ? QueryStatementKind.ChangesRows
+                : QueryStatementKind.Neither;
         }
 
         var i = 0;
@@ -432,11 +735,11 @@ public sealed partial class SqlRecordMapperGenerator {
                 // A word: read whole, so a letter inside it is never taken for the start of another.
                 end = i + 1;
                 while (end < sql.Length && IsSqlNamePart(sql[end])) end++;
-                if (!verbRead && (i == 0 || !IsSqlNamePart(sql[i - 1]))) ReadVerb(sql.Substring(i, end - i));
+                if (i == 0 || !IsSqlNamePart(sql[i - 1])) ReadWord(sql.Substring(i, end - i));
             }
             else if (c == '(' || c == ')') {
-                // Before the first keyword, a parenthesised query; after WITH, the body of a common table expression.
-                if (afterWith) depth += c == '(' ? 1 : -1;
+                // A parenthesised query, the body of a common table expression, a subquery or an argument list.
+                depth += c == '(' ? 1 : -1;
                 end = i + 1;
             }
             else if (c == '@' && (char.IsLetter(next) || next == '_') && (i == 0 || !IsSqlNamePart(sql[i - 1]))) {
@@ -553,6 +856,7 @@ public sealed partial class SqlRecordMapperGenerator {
         var body = query.Variants.Count > 0
             ? VariantQueryBody(query, accessibility, signature, session, cancellation)
             : QueryBody(query, accessibility, signature, session, cancellation);
+        AppendRowNames(body, query);
 
         foreach (var line in body.ToString().TrimEnd().Split('\n'))
             builder.Append(line.Length > 0 ? indent : "").AppendLine(line.TrimEnd('\r'));
@@ -562,7 +866,9 @@ public sealed partial class SqlRecordMapperGenerator {
 
         var hint = (query.Namespace.Length > 0 ? query.Namespace + "." : "")
                    + string.Join(".", query.Types.Select(static t => t.Name)) + "." + query.Name;
-        context.AddSource(Sanitize(hint) + ".SqlQuery.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
+        // A file per method, its parameter types in the name: overloads of one name are separate declared queries.
+        context.AddSource(Sanitize(hint) + "_" + ParameterTypesName(query) + ".SqlQuery.g.cs",
+            SourceText.From(builder.ToString(), Encoding.UTF8));
     }
 
     /// <summary>The body of a declared query that runs as one text.</summary>
@@ -611,7 +917,7 @@ public sealed partial class SqlRecordMapperGenerator {
         body.AppendLine($"                global::Elarion.Sql.SqlDeclaredQueries.Notify(__command, __named, __isPositional, [{names}]);");
         body.AppendLine($$"""
 
-                                      return await {{QueryRun(query, cancellation)}}.ConfigureAwait(false);
+                                      {{QueryReturn(query, cancellation)}}
                                   }
                               }
                               finally {
@@ -622,14 +928,85 @@ public sealed partial class SqlRecordMapperGenerator {
         return body;
     }
 
-    /// <summary>The call that runs the command and answers what the method answers.</summary>
-    private static string QueryRun(DeclaredQueryModel query, string cancellation) {
-        return query.Result switch {
-            QueryResultKind.List => $"global::Elarion.Sql.SqlDeclaredQueries.ReadAllAsync<{query.RecordFqn}>(__command, {cancellation})",
-            QueryResultKind.Single =>
-                $"global::Elarion.Sql.SqlDeclaredQueries.ReadSingleOrDefaultAsync<{query.RecordFqn}>(__command, {cancellation})",
-            _ => $"global::Elarion.Sql.SqlDeclaredQueries.ExecuteAsync(__command, {cancellation})"
+    /// <summary>The statement that runs the command and answers what the method answers (spec 0047).</summary>
+    private static string QueryReturn(DeclaredQueryModel query, string cancellation) {
+        const string queries = "global::Elarion.Sql.SqlDeclaredQueries.";
+        var answer = query.Answer;
+        var element = answer.ElementFqn;
+        var orDefault = answer.Cardinality == QueryCardinality.OneOrNone ? "true" : "false";
+        var call = answer.Shape switch {
+            QueryAnswerShape.None or QueryAnswerShape.RowsChanged => $"{queries}ExecuteAsync(__command, {cancellation})",
+            QueryAnswerShape.Record => answer.Cardinality switch {
+                QueryCardinality.All => $"{queries}ReadAllAsync<{element}>(__command, {cancellation})",
+                QueryCardinality.ExactlyOne => $"{queries}ReadOneAsync<{element}>(__command, {cancellation})",
+                _ when answer.Nullable => $"{queries}ReadOneOrNullAsync<{element}>(__command, {cancellation})",
+                _ => $"{queries}ReadSingleOrDefaultAsync<{element}>(__command, {cancellation})"
+            },
+            QueryAnswerShape.Value => answer.Cardinality == QueryCardinality.All
+                ? $"{queries}ReadValuesAsync<{element}>(__command, {(answer.Nullable ? "true" : "false")}, {cancellation})"
+                : $"{queries}ReadValueAsync<{element}>(__command, {orDefault}, {cancellation})",
+            _ => PlainRowCall(query, cancellation)
         };
+
+        if (answer.Shape == QueryAnswerShape.None) return $"await {call}.ConfigureAwait(false);";
+
+        // A value or a row answered as T is never null once read: the reader throws for no row and for NULL. One answered
+        // as T? may be; so may one whose type has no nullable annotations, which the method declares without '?'.
+        return answer.Cardinality != QueryCardinality.All && answer.Shape is not QueryAnswerShape.RowsChanged
+            ? $"return (await {call}.ConfigureAwait(false))!;"
+            : $"return await {call}.ConfigureAwait(false);";
+    }
+
+    /// <summary>
+    /// The call that reads a plain row type (FR-010 to FR-012): a static reader that builds one row from the ordinals of its
+    /// members' columns, which the helper resolves by name once per result.
+    /// </summary>
+    private static string PlainRowCall(DeclaredQueryModel query, string cancellation) {
+        var answer = query.Answer;
+        var members = answer.Row!.Members;
+        var read = new List<string>();
+        var initialized = new List<string>();
+        for (var i = 0; i < members.Count; i++) {
+            var member = members[i];
+            var value = $"global::Elarion.Sql.SqlDeclaredQueries.ReadColumn<{member.TypeFqn}>(__reader, __ordinals[{i}], "
+                        + (member.Nullable ? "true" : "false") + ")";
+            if (member.IsParameter) read.Add(value);
+            else initialized.Add(Escape(member.Name) + " = " + value);
+        }
+
+        var construct = new StringBuilder("new ").Append(answer.ElementFqn).Append('(').Append(string.Join(", ", read)).Append(')');
+        if (initialized.Count > 0) construct.Append(" { ").Append(string.Join(", ", initialized)).Append(" }");
+
+        // A struct answered as T? is read as Nullable<T>, whose default is null.
+        var row = answer.Nullable ? answer.ElementFqn + "?" : answer.ElementFqn;
+        var reader = $"static (__reader, __ordinals) => ({row}){construct}";
+        var names = RowNamesField(query);
+        return answer.Cardinality == QueryCardinality.All
+            ? $"global::Elarion.Sql.SqlDeclaredQueries.ReadRowsAsync<{row}>(__command, {reader}, {names}Members, {names}Columns, {cancellation})"
+            : $"global::Elarion.Sql.SqlDeclaredQueries.ReadRowAsync<{row}>(__command, {reader}, {names}Members, {names}Columns, "
+              + $"{(answer.Cardinality == QueryCardinality.OneOrNone ? "true" : "false")}, {cancellation})";
+    }
+
+    // The fields holding a plain row type's member names and their snake_case: one pair per declared query, named after
+    // the method and its parameter types, since its type may declare several and overload one name.
+    private static string RowNamesField(DeclaredQueryModel query) {
+        return "__" + query.Name + "_" + ParameterTypesName(query);
+    }
+
+    // The parameter types as one identifier, which tells overloads of one name apart.
+    private static string ParameterTypesName(DeclaredQueryModel query) {
+        return Sanitize(string.Join("_", query.Parameters.Select(static p =>
+            p.TypeFqn.Replace("global::", "").Replace("?", "Nullable").Replace("[]", "Array"))));
+    }
+
+    /// <summary>The fields <see cref="PlainRowCall"/> names, beside the method.</summary>
+    private static void AppendRowNames(StringBuilder body, DeclaredQueryModel query) {
+        if (query.Answer.Row is not { } row) return;
+
+        var names = RowNamesField(query);
+        body.AppendLine();
+        body.AppendLine($"private static readonly string[] {names}Members = [{string.Join(", ", row.Members.Select(static m => SourceLiterals.String(m.Name)))}];");
+        body.AppendLine($"private static readonly string[] {names}Columns = [{string.Join(", ", row.Members.Select(static m => SourceLiterals.String(m.Column)))}];");
     }
 
     /// <summary>The value a parameter binds, as an interpolated statement binds it.</summary>
@@ -661,7 +1038,7 @@ public sealed partial class SqlRecordMapperGenerator {
                               try {
                                   var __command = __Command(__connection, {{Escape(session)}}{{arguments}});
                                   await using (global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(__command, false)) {
-                                      return await {{QueryRun(query, cancellation)}}.ConfigureAwait(false);
+                                      {{QueryReturn(query, cancellation)}}
                                   }
                               }
                               finally {

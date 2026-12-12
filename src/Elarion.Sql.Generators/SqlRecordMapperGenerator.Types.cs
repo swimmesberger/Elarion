@@ -129,6 +129,7 @@ public sealed partial class SqlRecordMapperGenerator {
         private readonly Dictionary<string, TextEnumModel> _textEnums = new(StringComparer.Ordinal);
 
         private TypeRules(Compilation compilation) {
+            Compilation = compilation;
             ConverterInterface = compilation.GetTypeByMetadataName(SqlConverterInterfaceName);
             ValuesClass = "global::Elarion.Sql.Generated." + Sanitize(compilation.AssemblyName ?? "") + "SqlValues";
             foreach (var attribute in compilation.Assembly.GetAttributes())
@@ -155,6 +156,9 @@ public sealed partial class SqlRecordMapperGenerator {
                         break;
                 }
         }
+
+        // The compilation the rules were read from; never stored in a pipeline model.
+        public Compilation Compilation { get; }
 
         public INamedTypeSymbol? ConverterInterface { get; }
 

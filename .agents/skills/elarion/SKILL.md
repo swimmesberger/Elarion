@@ -541,13 +541,15 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   that runs it (never a repository), on a `static partial` method of the `partial` class:
   `[SqlQuery("SELECT id, name FROM clients WHERE owner_id = @ownerId ORDER BY name")] private static partial
   Task<List<Client>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);`. Each `@name` binds
-  the parameter of that name; it answers `List<T>`, `T?` (one row or none) or `int` (rows changed), and the build
-  checks the text against the snapshot like any statement (`ELSQL069`–`ELSQL071` for a wrong method or text). An
+  the parameter of that name. What it answers follows what the statement returns: rows as `List<T>`, `T` (exactly
+  one) or `T?` (one or none) of a SQL record, a single value (`Task<long>` over `SELECT count(*)`, `Task<OrderId>` over
+  `INSERT … RETURNING id`) or the handler's own response type, read by column name; the rows changed as `int`; or no
+  result (`Task`). Don't write a SQL record only to copy it into a response. The build checks the text and the answer
+  against the snapshot like any statement (`ELSQL069`–`ELSQL077`). An
   optional filter is declared too, as `(@author IS NULL OR author = @author)` with a nullable parameter: the generator
   writes one text per combination, each planned with its index; don't interpolate it, and don't write it another way.
   Write the columns out; there is no `{T.Select}` in a declared query. Interpolate (`db.QueryAsync<T>($"… {value}")`)
-  an `IN` list, a sort a request names, filters over more than five parameters, a single value (`QueryValueAsync`)
-  or a stream.
+  an `IN` list, a sort a request names, filters over more than five parameters, or a stream.
 - **On the SQL tier, answer a unique violation as a declared error, never by catching the exception.** Map the
   constraint or unique index on the record, `[SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]`, where
   `ClientEmailTaken` is a `[DeclaredError]` whose members are named like the record's properties; then
