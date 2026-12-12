@@ -1083,6 +1083,15 @@ table (`ELSQL032`–`ELSQL034`), and a [`[SqlForeignKey]`](#sqlforeignkey) colum
 | --- | --- | --- | --- |
 | `Prefix` | `string?` (init) | `null` | The prefix of the member columns, or `null` for the property's column name and `_`. `""` uses the members' own names. |
 
+### `[SqlQuery]`
+
+- **Package:** `Elarion.Sql` · **Applies to:** method
+- **Triggers:** declares a query on a `static partial` method ([ADR-0194](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md)): plain SQL with `@name` placeholders, whose body the generator writes. Each placeholder binds the method's parameter of that name with its type; the rows are read into the `[SqlRecord]` the method answers (`List<T>`, `T?`) or the rows changed are counted (`int`). On PostgreSQL the command runs the text with `$n` numbered at build time. A declared query is a described statement, checked against the schema snapshot (`ELSQL037`–`ELSQL041`) and for the tenant column (`ELSQL068`). A mismatch between placeholders and parameters is `ELSQL069`, a method the generator cannot write `ELSQL070`, a `$n` or a second statement `ELSQL071`. See [Declared queries](/docs/capabilities/sql-mapping#declared-queries).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `sql` | `string` (ctor) | — | The query, with `@name` placeholders. A constant: a raw string literal keeps it readable. |
+
 ### `[UseElarionSql]`
 
 - **Package:** `Elarion.Sql` · **Applies to:** assembly

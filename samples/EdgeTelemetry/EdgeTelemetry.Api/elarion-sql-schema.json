@@ -22,6 +22,11 @@
           "kind": "code",
           "version": "1",
           "name": "OutboxTableMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "OutboxTenantMigration"
         }
       ]
     },
@@ -286,6 +291,11 @@
         },
         {
           "name": "error",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
           "type": "text",
           "nullable": true
         }

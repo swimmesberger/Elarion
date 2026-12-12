@@ -289,7 +289,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
 
         // The fixed-text statements (ADR-0159): each checked against its description in the snapshot, and all of them
         // registered for 'db snapshot' to describe.
-        InitializeStatements(context, completed, schema, described, surfaces, rowStatements);
+        // The declared queries (ADR-0194): their bodies, and their texts as fixed-text statements.
+        var queries = InitializeDeclaredQueries(context);
+        InitializeStatements(context, completed, schema, described, surfaces, rowStatements, queries);
 
         // The tenant-scoped tables, for the row-level security policies db migrate keeps (ADR-0190).
         InitializeTenancy(context, completed);

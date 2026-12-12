@@ -545,10 +545,16 @@ public sealed partial class SqlRecordMapperGenerator {
     /// </summary>
     private static string? NullDbType(ColumnModel column) {
         if (!column.IsNullable || column.MemberName is not null) return null;
-        if (column.Kind is not (ColumnKind.Scalar or ColumnKind.Enum or ColumnKind.EnumText or ColumnKind.Converted))
+
+        return NullDbType(column.Kind, column.ReadTypeFqn);
+    }
+
+    /// <summary>The <see cref="System.Data.DbType"/> a null of a value of this kind and provider type is declared with.</summary>
+    private static string? NullDbType(ColumnKind kind, string readTypeFqn) {
+        if (kind is not (ColumnKind.Scalar or ColumnKind.Enum or ColumnKind.EnumText or ColumnKind.Converted))
             return null;
 
-        return column.ReadTypeFqn switch {
+        return readTypeFqn switch {
             "global::System.Guid" => "Guid",
             "string" => "String",
             "int" => "Int32",

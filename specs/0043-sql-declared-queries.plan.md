@@ -12,7 +12,25 @@ How [spec 0043](0043-sql-declared-queries.md) is built. The decision and its rej
 
 ## State
 
-Not started; the spec is approved (2026-12-11).
+Implemented (2026-12-11). Decisions taken in the implementation, revisable:
+
+- The build-time lexer lives in the generator alone (`LexDeclaredQuery`); the run-time rewrite
+  (`SqlPositionalParameters`) keeps its own, and the generator tests run the edge cases (strings, `E'…'`, quoted
+  names, dollar quotes, nested comments) through it. A linked source would have tied the generator's netstandard2.0
+  build to the runtime's, for a lexer of fifty lines.
+- The registered and checked text is the catalog text: the SQL with its placeholders written `@p0`, `@p1` by first
+  appearance, the form of every fixed-text statement. The describer derives a statement's parameters through Npgsql,
+  which takes `@pN` but refuses `$n` for a command with nothing bound (found when `db snapshot` ran over the samples,
+  so the first form, the positional text, was replaced), and an interpolated statement of the same SQL shares the
+  description.
+- The command takes its final form when it is created; listeners are notified after binding (`SqlDeclaredQueries.Notify`),
+  so they see the named text with named parameters, as the listener contract says. Without a listener the call is one
+  check.
+- A parameter is mapped by the same `MapValue` as a record's column, so it binds as a binder does; a text enum binds
+  through `SqlValueConversions.ToProvider<T>`, since the generated `ToText` of an enum exists only for the enums a
+  record maps.
+- Rows are read by name (the mapper's `Read`); reading by position stays open.
+- `?` is not reported by ELSQL071 (FR-016 amended): it is PostgreSQL's `jsonb` operator.
 
 ## Modules that change
 
@@ -36,11 +54,11 @@ Not started; the spec is approved (2026-12-11).
     order, values through the converter the generator already calls for record columns, a null typed as in the binders
     (`NullDbType`);
   - otherwise: the named text and `@name` parameter names (the SQLite form of ADR-0193).
-  Listeners are notified with the named text first (FR-012), as `SqlStatement.CreateCommandToRun` does. Rows are read
+  Listeners are notified after binding, with the named text and named parameters (FR-012). Rows are read
   with `T.SqlMapper.Read` by name for a list; reading by position is left to the descriptions (see Open points).
 - `SqlRecordMapperGenerator.Statements.cs`: a declared query joins the project's fixed-text statements, registered in
   `SqlDescribedStatements` by the module initializer and checked against the snapshot (FR-017). The text registered
-  is the named text, which `db snapshot` describes as it describes an interpolated statement today.
+  is the catalog text (`@pN`), which `db snapshot` describes like any other.
 - `SqlRecordMapperGenerator.Tenancy.cs`: the ELSQL068 check runs over a declared query's text and reads
   `[SuppressMessage]` on the method (FR-018).
 - `AnalyzerReleases.Unshipped.md`: `ELSQL069`, `ELSQL070`, `ELSQL071`.
@@ -61,14 +79,22 @@ Not started; the spec is approved (2026-12-11).
 
 ## Benchmarks
 
-`PostgreSqlSqlMappingBenchmarks` and the SQLite key benchmarks gain three rows for one read by key: the declared
-query, the same interpolated statement, and a hand-written provider command bound by position (SC-001). The
-end-to-end web benchmark's idiomatic application moves its fixed-text reads to declared queries once they ship.
+`PostgreSqlSqlKeyStatementBenchmarks` gains, in its Find and PartialUpdate categories, the declared query and a
+hand-written provider command bound by position (SC-001), beside the interpolated statement and the key statement.
+Measured on PostgreSQL 17 (2026-12-11, Apple M-series, `--filter "*SqlKeyStatement*"`), allocated per call:
+
+| Category | Interpolated | Key statement | Declared query | Provider command |
+| --- | --- | --- | --- | --- |
+| Find | 2.86 KB | 1.50 KB | 1.41 KB | 1.60 KB |
+| PartialUpdate | 2.52 KB | 1.84 KB | 1.33 KB | 1.66 KB |
+
+Times are within noise of one another (a round trip dominates). The declared query allocates less than the provider
+command, which builds generic `NpgsqlParameter<T>` instances where the generated body takes the provider's own. The
+end-to-end web benchmark's idiomatic application moves its fixed-text reads to declared queries in a later change.
 
 ## Open points
 
 - Reading by position: a declared query's SELECT list is the developer's, so its columns are in the record's order only
   when the developer writes them so. With a current description the generator knows the result columns and can emit an
   ordinal map at build time; without one it reads by name. Decide in the implementation, measure both.
-- The shared lexer: compiled into both `Elarion.Sql` and the generator as a linked source, or kept in the generator
-  only once the run-time rewrite retires. Either keeps one set of rules.
+- The lexer: kept in the generator (see State). Fold the two into one if the run-time rewrite grows a rule.

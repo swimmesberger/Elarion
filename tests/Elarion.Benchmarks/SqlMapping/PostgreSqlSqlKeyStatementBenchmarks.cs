@@ -12,7 +12,9 @@ namespace Elarion.Benchmarks.SqlMapping;
 // (Testcontainers; requires a Docker-compatible runtime). The gate (ADR-0058, plan 0010): the generated call
 // allocates no more than the hand-written one on the same session surface, and is within noise in time. The locked
 // find of spec 0024 runs on a second connection in a transaction held for the whole run, so the lock is re-taken on a
-// row of its own that the transaction already holds, and the other categories run outside it.
+// row of its own that the transaction already holds, and the other categories run outside it. The declared queries of
+// spec 0043 run in the Find and PartialUpdate categories, beside the provider command a developer writes by hand with
+// the parameter bound by position (SC-001: the declared query allocates no more than it).
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*SqlKeyStatement*"
 [MemoryDiagnoser]
@@ -87,6 +89,22 @@ public class PostgreSqlSqlKeyStatementBenchmarks {
         return await _db.FindAsync(BenchKeyRow.ByKey(_id));
     }
 
+    [Benchmark]
+    [BenchmarkCategory("Find")]
+    public async Task<BenchKeyRow?> FindDeclared() {
+        return await BenchKeyQueries.FindAsync(_db, _id, CancellationToken.None);
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("Find")]
+    public async Task<BenchKeyRow?> FindProviderCommand() {
+        // What a developer writes on the provider alone: the text with $1, the parameter unnamed, the record's mapper.
+        await using var command = new NpgsqlCommand("SELECT id, name, quantity, version FROM key_rows WHERE id = $1", _connection);
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = _id });
+        await using var reader = await command.ExecuteReaderAsync();
+        return await reader.ReadAsync() ? BenchKeyRow.SqlMapper.Read(reader) : null;
+    }
+
     [Benchmark(Baseline = true)]
     [BenchmarkCategory("FindLocked")]
     public async Task<BenchKeyRow?> FindLockedHandWritten() {
@@ -138,6 +156,22 @@ public class PostgreSqlSqlKeyStatementBenchmarks {
         return await _db.UpdateAsync(BenchKeyRow.ByKey(_id), BenchKeyRow.Set.Quantity(++_quantity));
     }
 
+    [Benchmark]
+    [BenchmarkCategory("PartialUpdate")]
+    public async Task<int> PartialUpdateDeclared() {
+        return await BenchKeyQueries.SetQuantityAsync(_db, _id, ++_quantity, CancellationToken.None);
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("PartialUpdate")]
+    public async Task<int> PartialUpdateProviderCommand() {
+        await using var command = new NpgsqlCommand(
+            "UPDATE key_rows SET quantity = $1, version = version + 1 WHERE id = $2", _connection);
+        command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = ++_quantity });
+        command.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = _id });
+        return await command.ExecuteNonQueryAsync();
+    }
+
     [Benchmark(Baseline = true)]
     [BenchmarkCategory("Delete")]
     public async Task<int> DeleteHandWritten() {
@@ -162,4 +196,13 @@ public sealed partial record BenchKeyRow {
     public int Quantity { get; init; }
 
     [SqlVersion] public int Version { get; init; }
+}
+
+/// <summary>The declared queries of the key statement benchmarks (spec 0043).</summary>
+public static partial class BenchKeyQueries {
+    [SqlQuery("SELECT id, name, quantity, version FROM key_rows WHERE id = @id")]
+    public static partial Task<BenchKeyRow?> FindAsync(ISqlStatementSession db, Guid id, CancellationToken ct);
+
+    [SqlQuery("UPDATE key_rows SET quantity = @quantity, version = version + 1 WHERE id = @id")]
+    public static partial Task<int> SetQuantityAsync(ISqlStatementSession db, Guid id, int quantity, CancellationToken ct);
 }

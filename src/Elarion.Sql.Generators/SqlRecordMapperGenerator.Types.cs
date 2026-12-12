@@ -38,6 +38,11 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public bool HasMappingAttribute { get; private set; }
 
+        /// <summary>No attribute: a value mapped by its type alone (a declared query's parameter).</summary>
+        public static PropertyAttributes None() {
+            return new PropertyAttributes();
+        }
+
         public static PropertyAttributes Read(IPropertySymbol property) {
             var result = new PropertyAttributes();
             foreach (var attribute in property.GetAttributes())

@@ -430,6 +430,29 @@ public sealed class SqlTenantRowsGeneratorTests {
             .And.Contain(m => m.Contains("'tasks'"));
     }
 
+    [Fact]
+    public void ADeclaredQueryOverTenantRows_WithoutTheTenantColumn_IsELSQL068_UnlessTheMethodSuppressesIt() {
+        var source = Record(Records + """
+
+            public static partial class Queries {
+                [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE name = @name")]
+                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> UnscopedAsync(ISqlStatementSession db, string name);
+
+                [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE name = @name AND tenant_id = @tenant")]
+                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> ScopedAsync(ISqlStatementSession db, string name, Guid tenant);
+
+                [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "every tenant")]
+                [SqlQuery("DELETE FROM projects WHERE name = @name")]
+                public static partial System.Threading.Tasks.Task<int> PurgeAsync(ISqlStatementSession db, string name);
+            }
+            """);
+        var result = Generate(source);
+
+        var warning = result.Diagnostics.Where(d => d.Id == "ELSQL068").Should().ContainSingle().Which;
+        warning.GetMessage().Should().Contain("'projects'");
+        source.Substring(warning.Location.SourceSpan.Start, warning.Location.SourceSpan.Length).Should().Contain("WHERE name = @name\")");
+    }
+
     private static string Record(string body) {
         return $$"""
                  #nullable enable
