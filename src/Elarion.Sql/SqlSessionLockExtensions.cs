@@ -116,7 +116,7 @@ public static class SqlSessionLockExtensions {
         var command = SqlSessionLocking.AdvisoryCommand(
             connection, session.CurrentTransaction!, SqlSessionLocking.TryAdvisoryLock, text);
         await using (command.ConfigureAwait(false)) {
-            return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+            return await command.RunScalarAsync(cancellationToken).ConfigureAwait(false) is true;
         }
     }
 
@@ -125,7 +125,7 @@ public static class SqlSessionLockExtensions {
         var command = SqlSessionLocking.AdvisoryCommand(
             connection, session.CurrentTransaction!, SqlSessionLocking.AdvisoryLock, text);
         await using (command.ConfigureAwait(false)) {
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 }

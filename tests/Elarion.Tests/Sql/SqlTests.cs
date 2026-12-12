@@ -287,6 +287,35 @@ public sealed class SqlTests {
     }
 
     [Fact]
+    public void ApplyTo_NamesSqliteParametersWithTheirPrefix_AndNpgsqlParametersBare() {
+        // Microsoft.Data.Sqlite finds "@p0" at once and tries each prefix for a bare "p0"; Npgsql strips a prefix.
+        var sql = new SqlStatement($"SELECT {1}, {"two"}");
+        using var sqlite = new SqliteCommand();
+        using var npgsql = new NpgsqlCommand();
+
+        sql.ApplyTo(sqlite);
+        sql.ApplyTo(npgsql);
+
+        sqlite.CommandText.Should().Be("SELECT @p0, @p1");
+        sqlite.Parameters.Cast<SqliteParameter>().Select(parameter => parameter.ParameterName)
+            .Should().Equal("@p0", "@p1");
+        npgsql.Parameters.Cast<NpgsqlParameter>().Select(parameter => parameter.ParameterName)
+            .Should().Equal("p0", "p1");
+    }
+
+    [Fact]
+    public async Task ApplyTo_PrefixedParameters_BindOnSqlite() {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        var sql = new SqlStatement($"SELECT {40} + {2}");
+        await using var command = connection.CreateCommand();
+
+        sql.ApplyTo(command);
+
+        (await command.ExecuteScalarAsync(TestContext.Current.CancellationToken)).Should().Be(42L);
+    }
+
+    [Fact]
     public void SqlArray_AppliedToAnNpgsqlCommand_BindsOneArrayParameter() {
         long[] ids = [4, 5];
         var sql = new SqlStatement($"SELECT 1 WHERE 4 = ANY({SqlArray.Of(ids)})");

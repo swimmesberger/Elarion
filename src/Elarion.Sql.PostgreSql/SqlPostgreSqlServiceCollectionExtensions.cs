@@ -29,7 +29,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     /// <summary>
     /// Registers a container-owned <see cref="NpgsqlDataSource"/> built from <paramref name="connectionString"/>
     /// (command logging wired from the container's logger factory, array type mappings enabled so
-    /// <see cref="SqlArray"/> parameters bind as PostgreSQL arrays) and, over it, the
+    /// <see cref="SqlArray"/> parameters bind as PostgreSQL arrays, and statements a connection runs often prepared on
+    /// the server, <c>Max Auto Prepare=64</c>, unless the connection string sets <c>Max Auto Prepare</c>) and, over it, the
     /// <see cref="ISqlDatabase"/> and the scoped session that is the unit of work (for the access tier), and the
     /// <see cref="IMigrationDatabaseFactory"/> (for migrations). Pair with the neutral
     /// <c>AddElarionMigrations(configure)</c>.
@@ -88,6 +89,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     internal static NpgsqlDataSource BuildDataSource(IServiceProvider services, string connectionString,
         Action<NpgsqlSlimDataSourceBuilder>? configure) {
         var builder = new NpgsqlSlimDataSourceBuilder(connectionString);
+        if (!SetsAutoPrepare(connectionString)) builder.ConnectionStringBuilder.MaxAutoPrepare = DefaultMaxAutoPrepare;
         builder.UseLoggerFactory(services.GetService<ILoggerFactory>());
         // The slim builder leaves array, range and network mappings out; SqlArray parameters (= ANY(@p0)) and
         // the array, range and inet columns of a [SqlRecord] need them (spec 0017).
@@ -96,6 +98,21 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         builder.EnableNetworkTypes();
         configure?.Invoke(builder);
         return builder.Build();
+    }
+
+    /// <summary>
+    /// How many statements each connection prepares on the server, when the connection string does not say
+    /// (<c>Max Auto Prepare</c>). Npgsql prepares a statement once it ran <c>Auto Prepare Min Usages</c> times (5) on a
+    /// connection; the server then skips parsing and planning it. The tier's statements are fixed texts, so the hot ones
+    /// are a small set: 64 holds them without letting a connection keep a plan for every statement it ever ran.
+    /// </summary>
+    internal const int DefaultMaxAutoPrepare = 64;
+
+    // Whether the connection string sets automatic preparation itself, to any value (0 turns it off, as behind a pooler
+    // that cannot keep prepared statements).
+    private static bool SetsAutoPrepare(string connectionString) {
+        var keys = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+        return keys.ContainsKey("Max Auto Prepare") || keys.ContainsKey("MaxAutoPrepare");
     }
 
     /// <summary>

@@ -63,7 +63,7 @@ public sealed class SqlTenantRowsSetting {
         try {
             var command = CreateCommand(connection, null, "");
             await using (command.ConfigureAwait(false)) {
-                await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                await command.RunNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (DbException) {

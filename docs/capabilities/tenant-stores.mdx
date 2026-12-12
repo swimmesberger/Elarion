@@ -277,7 +277,10 @@ A connection pool belongs to one database, so each tenant a node serves has a po
 connections, `PostgreSqlTenantStoreOptions.MaxPoolSize`), opened on the first request and closed when idle
 (`TenantStoreOptions.PoolIdleTimeout`, five minutes; idle connections after a minute). Ten nodes that each serve fifty
 tenants at once may hold two thousand connections: once a node serves hundreds of tenants at a time, put a pooler
-such as PgBouncer, in transaction mode, between the nodes and the server.
+such as PgBouncer, in transaction mode, between the nodes and the server. The tier prepares the statements a connection
+runs often on the server ([per provider](/docs/capabilities/sql-mapping#what-the-tier-does-per-provider)), so the pooler
+must keep prepared statements (PgBouncer 1.21 or later with `max_prepared_statements` above 0); otherwise add
+`Max Auto Prepare=0` to the connection string.
 
 The outbox's worker uses every tenant's pool once a second, so on each node that runs it every tenant keeps a connection
 open: a hundred tenants on three nodes are three hundred connections. To hold fewer, raise

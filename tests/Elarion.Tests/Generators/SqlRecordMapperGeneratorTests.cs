@@ -69,15 +69,61 @@ public sealed class SqlRecordMapperGeneratorTests {
         // Excluded members appear nowhere.
         source.Should().NotContain("Transient");
         source.Should().NotContain("HasNote");
-        // Stateless mapper: static Instance, parameter binding by column name.
+        // The tier's own statements list the columns in declaration order, and read them by position.
+        source.Should().Contain("Id = first + 0;");
+        source.Should().Contain("Note = first + 2;");
+        source.Should().Contain("public static readonly Ordinals InColumnOrder = new(0);");
+        source.Should().Contain(
+            "public global::Sample.Domain.Order ReadInColumnOrder(global::System.Data.Common.DbDataReader reader) => Read(reader, in Ordinals.InColumnOrder);");
+        // Stateless mapper: static Instance, parameter binding by column name, with the "@" where the provider binds it
+        // at once (Microsoft.Data.Sqlite).
         source.Should().Contain("public static OrderSqlMapper Instance { get; } = new OrderSqlMapper();");
-        source.Should().Contain("parameter.ParameterName = Columns.Quantity;");
+        source.Should().Contain("var prefixed = global::Elarion.Sql.SqlParameterPrefix.Applies(command);");
+        source.Should().Contain("parameter.ParameterName = prefixed ? \"@quantity\" : Columns.Quantity;");
+        source.Should().Contain("parameter.ParameterName = prefixed ? \"@note_text\" : Columns.Note;");
         source.Should().Contain(
             "parameter.Value = global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.ToText(row.Status);");
         source.Should().Contain(
             "parameter.Value = row.PreviousStatus is null ? (object)global::System.DBNull.Value : global::Elarion.Sql.Generated.SqlRecordMapperGeneratorTestsSqlValues.ToText(row.PreviousStatus.Value);");
         // Every instant binds as UTC.
         source.Should().Contain("parameter.Value = row.CreatedAt.ToUniversalTime();");
+    }
+
+    [Fact]
+    public void SqlRecord_ForPostgreSql_BindsTheBareNamesNpgsqlTakesAsWritten() {
+        var result = Generate(OrderSource, NpgsqlAssemblyAttribute);
+
+        NoErrors(result);
+        var source = GetGenerated(result, "Sample_Domain_Order.SqlMapper.g.cs");
+
+        // Npgsql strips a prefix from a parameter's name, which allocates; a PostgreSQL mapper asks nothing.
+        source.Should().Contain("parameter.ParameterName = Columns.Quantity;");
+        source.Should().NotContain("SqlParameterPrefix");
+    }
+
+    [Fact]
+    public void SqlRecord_DeclaresTheTypeOfANull_AsNpgsqlInfersItForAValue() {
+        var result = Generate(
+            """
+            namespace Sample.Domain {
+                [Elarion.Sql.SqlRecord]
+                public sealed partial record Shipment {
+                    [Elarion.Sql.SqlKey] public required System.Guid Id { get; init; }
+                    public System.Guid? ParentId { get; init; }
+                    public string? Note { get; init; }
+                    public System.DateTime? PlannedAt { get; init; }
+                }
+            }
+            """);
+
+        NoErrors(result);
+        var source = GetGenerated(result, "Sample_Domain_Shipment.SqlMapper.g.cs");
+
+        // A prepared statement is matched by its parameters' types; an untyped null would miss it.
+        source.Should().Contain("if (row.ParentId is null) parameter.DbType = global::System.Data.DbType.Guid;");
+        source.Should().Contain("if (row.Note is null) parameter.DbType = global::System.Data.DbType.String;");
+        // A DateTime's type depends on its kind, so its null stays untyped.
+        source.Should().NotContain("if (row.PlannedAt is null)");
     }
 
     [Fact]

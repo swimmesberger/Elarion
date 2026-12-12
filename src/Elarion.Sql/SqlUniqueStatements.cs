@@ -187,7 +187,7 @@ public static class SqlUniqueStatements {
                     parameter.ParameterName = "name";
                     parameter.Value = constraints[i];
                     command.Parameters.Add(parameter);
-                    var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                    var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                         .ConfigureAwait(false);
                     await using (reader.ConfigureAwait(false)) {
                         var position = 0;
@@ -224,7 +224,7 @@ public static class SqlUniqueStatements {
                 T.BindInsertParameters(command, row);
                 tenant?.Apply(command);
                 if (!returnsRow) {
-                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     return row;
                 }
 
