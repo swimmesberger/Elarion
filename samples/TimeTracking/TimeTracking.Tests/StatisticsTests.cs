@@ -137,9 +137,9 @@ public sealed class StatisticsTests(TimeTrackingHost host) : IClassFixture<TimeT
         // What the build checks in the SQL text it can read (ELMOD020, ELMOD025), the database enforces whatever the
         // text: Statistics's role reads TimeTracking's surface, not its table.
         using var code = ModuleCode.Enter(typeof(HoursByProject));
-        (await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM time_tracking.booked_hours", Ct))
+        (await session.QueryValueAsync<long>($"SELECT count(*) FROM time_tracking.booked_hours", Ct))
             .Should().BeGreaterThanOrEqualTo(0);
-        var privateRead = () => session.ExecuteScalarAsync<long>($"SELECT count(*) FROM time_tracking.time_entries", Ct);
+        var privateRead = () => session.QueryValueAsync<long>($"SELECT count(*) FROM time_tracking.time_entries", Ct);
         (await privateRead.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be("42501");
     }
 

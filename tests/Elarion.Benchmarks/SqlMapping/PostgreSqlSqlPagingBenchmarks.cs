@@ -81,7 +81,7 @@ public class PostgreSqlSqlPagingBenchmarks {
     [Benchmark(Baseline = true)]
     [BenchmarkCategory("Offset")]
     public async Task<OffsetPage<BenchPageRow>> OffsetHandWritten() {
-        var total = await _db.ExecuteScalarAsync<long>($"SELECT count(*) FROM page_rows");
+        var total = await _db.QueryValueAsync<long>($"SELECT count(*) FROM page_rows");
         var offset = (PageNumber - 1) * Size;
         var items = await _db.QueryAsync<BenchPageRow>(
             $"{BenchPageRow.Select} ORDER BY created_at DESC, id DESC LIMIT {Size} OFFSET {offset}");

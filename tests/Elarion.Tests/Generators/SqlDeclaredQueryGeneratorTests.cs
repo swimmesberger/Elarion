@@ -180,7 +180,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
         var diagnostic = result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSQL074").Which;
         diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
         diagnostic.GetMessage().Should().Contain("'ListDevices.CountAsync'").And.Contain($"is a {verb} that reads rows")
-            .And.Contain("ExecuteScalarAsync<T>");
+            .And.Contain("QueryValueAsync<T>");
         source[diagnostic.Location.SourceSpan.Start..].Should().StartWith("SqlQuery(");
         result.GeneratedTrees.Should().NotContain(tree => tree.FilePath.EndsWith(".SqlQuery.g.cs", StringComparison.Ordinal));
     }

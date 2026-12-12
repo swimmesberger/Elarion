@@ -95,7 +95,7 @@ internal sealed class AccountStanding(ISqlSession db) : IAccountStanding {
     private const long CreditLimitCents = 1_000_000;   // €10,000 per customer, for the sample
 
     public async ValueTask<Result> EnsureCanInvoiceAsync(Guid clientId, long amountCents, CancellationToken ct = default) {
-        var outstanding = await db.ExecuteScalarAsync<long>(
+        var outstanding = await db.QueryValueAsync<long>(
             $"""
              SELECT coalesce(sum(amount_cents), 0)::bigint FROM {Invoice.Table}
              WHERE client_id = {clientId} AND status IN ({InvoiceStatus.Sent}, {InvoiceStatus.Overdue})
@@ -153,8 +153,8 @@ app-owned *activity log*, when history is a queryable feature rather than a comp
 ### Add a module-owned service
 
 Clients get a human-friendly number like `C-000123`. A `[Service]` keeps that policy in one place. Its query is SQL
-with `Client.Table` spliced in and the owner as a parameter; `ExecuteScalarAsync` answers the first column of the
-first row.
+with `Client.Table` spliced in and the owner as a parameter; `QueryValueAsync<long>` reads the one value
+the statement returns.
 
 ```csharp title="src/Billing.Application/Modules/Clients/Services/ClientNumberGenerator.cs"
 using Billing.Application.Domain;
@@ -170,7 +170,7 @@ public interface IClientNumberGenerator {
 [Service(typeof(IClientNumberGenerator))]
 public sealed class ClientNumberGenerator(ISqlSession db) : IClientNumberGenerator {
     public async ValueTask<string> NextAsync(string ownerId, CancellationToken ct) {
-        var count = await db.ExecuteScalarAsync<long>(
+        var count = await db.QueryValueAsync<long>(
             $"SELECT count(*) FROM {Client.Table} WHERE owner_id = {ownerId}", ct);
         return $"C-{count + 1:D6}";
     }

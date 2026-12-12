@@ -78,9 +78,9 @@ public abstract class SqlMappedTypesTests {
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The tests pass the column names.")]
-    private async Task<object?> ColumnAsync(string column, TypedOrderId id) {
+    private async Task<T?> ColumnAsync<T>(string column, TypedOrderId id) {
         await using var session = NewSession();
-        return await session.ExecuteScalarAsync<object>(
+        return await session.QueryValueOrDefaultAsync<T>(
             new SqlStatement($"SELECT {SqlStatement.Verbatim(column)} FROM typed_orders WHERE id = {id}"), Ct);
     }
 
@@ -109,7 +109,7 @@ public abstract class SqlMappedTypesTests {
         found.Discount.Should().BeNull();
         found.ShipTo.Should().BeNull();
         found.Note.Should().BeNull();
-        (await ColumnAsync("ship_street", order.Id)).Should().Be(DBNull.Value);
+        (await ColumnAsync<string>("ship_street", order.Id)).Should().BeNull();
     }
 
     [Fact]
@@ -123,8 +123,8 @@ public abstract class SqlMappedTypesTests {
 
         (await LoadAsync(orders[0].Id)).Should().Be(orders[0]);
         (await LoadAsync(orders[1].Id)).Should().Be(orders[1]);
-        (await ColumnAsync("status", orders[0].Id)).Should().Be("Shipped");
-        (await ColumnAsync("code", orders[0].Id)).Should().Be("4321");
+        (await ColumnAsync<string>("status", orders[0].Id)).Should().Be("Shipped");
+        (await ColumnAsync<string>("code", orders[0].Id)).Should().Be("4321");
     }
 
     [Fact]
@@ -138,9 +138,9 @@ public abstract class SqlMappedTypesTests {
 
         (await LoadAsync(orders[0].Id)).Should().Be(orders[0]);
         (await LoadAsync(orders[1].Id)).Should().Be(orders[1]);
-        (await ColumnAsync("status", orders[0].Id)).Should().Be("Shipped");
-        (await ColumnAsync("code", orders[0].Id)).Should().Be("4321");
-        (await ColumnAsync("ship_street", orders[1].Id)).Should().Be(DBNull.Value);
+        (await ColumnAsync<string>("status", orders[0].Id)).Should().Be("Shipped");
+        (await ColumnAsync<string>("code", orders[0].Id)).Should().Be("4321");
+        (await ColumnAsync<string>("ship_street", orders[1].Id)).Should().BeNull();
     }
 
     [Fact]
@@ -180,14 +180,14 @@ public abstract class SqlMappedTypesTests {
         SkipUnlessAvailable();
         var order = await StoreAsync(FullOrder() with { Status = TypedOrderStatus.Canceled });
 
-        (await ColumnAsync("status", order.Id)).Should().Be("Cancelled", "an alias writes the first name of its value");
-        (await ColumnAsync("previous_status", order.Id)).Should().Be("Open");
-        Convert.ToInt64(await ColumnAsync("flags", order.Id)).Should().Be(3, "a [Flags] enum is stored as its number");
-        Convert.ToInt64(await ColumnAsync("priority", order.Id)).Should().Be(2, "its type declares a number");
-        (await ColumnAsync("escalation", order.Id)).Should().Be("Low", "the property declares text");
-        (await ColumnAsync("code", order.Id)).Should().Be("4321", "the property's converter reverses the digits");
-        (await ColumnAsync("customer", order.Id)).Should().Be("C-100");
-        (await ColumnAsync("ship_postcode", order.Id)).Should().Be("4020");
+        (await ColumnAsync<string>("status", order.Id)).Should().Be("Cancelled", "an alias writes the first name of its value");
+        (await ColumnAsync<string>("previous_status", order.Id)).Should().Be("Open");
+        (await ColumnAsync<int>("flags", order.Id)).Should().Be(3, "a [Flags] enum is stored as its number");
+        (await ColumnAsync<int>("priority", order.Id)).Should().Be(2, "its type declares a number");
+        (await ColumnAsync<string>("escalation", order.Id)).Should().Be("Low", "the property declares text");
+        (await ColumnAsync<string>("code", order.Id)).Should().Be("4321", "the property's converter reverses the digits");
+        (await ColumnAsync<string>("customer", order.Id)).Should().Be("C-100");
+        (await ColumnAsync<string>("ship_postcode", order.Id)).Should().Be("4020");
     }
 
     [Fact]
@@ -367,6 +367,164 @@ public abstract class SqlMappedTypesTests {
             $"SELECT * FROM typed_orders WHERE id IN {ids} AND status IN {statuses}", Ct);
 
         found.Select(static order => order.Id).Should().BeEquivalentTo(ids);
+    }
+
+    // ---- One value (spec 0048) ---------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task QueryValue_ReadsEachTypeAsTheRecordReadsItsColumn() {
+        // Spec 0048, FR-003: a converted id, a converted class, an enum by name and by number, dates and an instant.
+        SkipUnlessAvailable();
+        var order = await StoreAsync(FullOrder());
+        await using var session = NewSession();
+        (await session.QueryValueAsync<TypedOrderId>($"SELECT id FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(order.Id);
+        (await session.QueryValueAsync<CustomerCode>($"SELECT customer FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(new CustomerCode("C-100"));
+        (await session.QueryValueAsync<TypedOrderStatus>($"SELECT status FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(TypedOrderStatus.Shipped);
+        (await session.QueryValueAsync<TypedPriority>($"SELECT priority FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(TypedPriority.High);
+        (await session.QueryValueAsync<TypedOrderId?>($"SELECT id FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(order.Id);
+        (await session.QueryValueAsync<TypedOrderStatus?>(
+                $"SELECT previous_status FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(TypedOrderStatus.Open);
+        (await session.QueryValueAsync<DateOnly>($"SELECT due_on FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(new DateOnly(2026, 7, 1));
+        (await session.QueryValueAsync<TimeOnly>($"SELECT cut_off FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(new TimeOnly(16, 30));
+        var placedAt = await session.QueryValueAsync<DateTimeOffset>(
+            $"SELECT placed_at FROM typed_orders WHERE id = {order.Id}", Ct);
+        placedAt.Should().Be(order.PlacedAt);
+        placedAt.Offset.Should().Be(TimeSpan.Zero);
+        (await session.QueryValueAsync<int>($"SELECT version FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(1);
+        (await session.QueryValueAsync<long>($"SELECT count(*) FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().Be(1);
+    }
+
+    [Fact]
+    public async Task QueryValue_OfAValueTheProviderCannotRead_ThrowsNamingBothTypes() {
+        // Spec 0048, FR-004: never default.
+        SkipUnlessAvailable();
+        var order = await StoreAsync(FullOrder());
+        await using var session = NewSession();
+
+        var read = () => session.QueryValueAsync<Guid>($"SELECT customer FROM typed_orders WHERE id = {order.Id}", Ct);
+
+        (await read.Should().ThrowAsync<InvalidCastException>()).Which.Message.Should().Contain("customer")
+            .And.Contain("System.Guid");
+    }
+
+    [Fact]
+    public async Task QueryValue_OfOtherThanOneRowOrColumn_Throws() {
+        // Spec 0048, FR-006, FR-007.
+        SkipUnlessAvailable();
+        var first = await StoreAsync(FullOrder());
+        var second = await StoreAsync(SparseOrder());
+        await using var session = NewSession();
+
+        var none = () => session.QueryValueAsync<int>($"SELECT version FROM typed_orders WHERE id = {TypedOrderId.New()}", Ct);
+        var two = () => session.QueryValueAsync<int>($"SELECT version FROM typed_orders WHERE id IN ({first.Id}, {second.Id})", Ct);
+        var columns = () => session.QueryValueAsync<int>($"SELECT version, code FROM typed_orders WHERE id = {first.Id}", Ct);
+        var columnsOrDefault = () => session.QueryValueOrDefaultAsync<int>(
+            $"SELECT version, code FROM typed_orders WHERE id = {TypedOrderId.New()}", Ct);
+        var columnsOfRows = () => session.QueryValuesAsync<int>(
+            $"SELECT version, code FROM typed_orders WHERE id = {TypedOrderId.New()}", Ct);
+
+        (await none.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("no row");
+        (await two.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("more than one row");
+        (await columns.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("2 columns");
+        // The column count is checked before a row is read, so even a statement that returns no row is refused.
+        (await columnsOrDefault.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("2 columns");
+        (await columnsOfRows.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("2 columns");
+    }
+
+    [Fact]
+    public async Task QueryValue_OfNull_IsNullOnlyForANullableValueType() {
+        // Spec 0048, FR-007.
+        SkipUnlessAvailable();
+        var order = await StoreAsync(SparseOrder());
+        await using var session = NewSession();
+
+        (await session.QueryValueAsync<DateOnly?>($"SELECT delivered_on FROM typed_orders WHERE id = {order.Id}", Ct))
+            .Should().BeNull();
+        var value = () => session.QueryValueAsync<DateOnly>($"SELECT delivered_on FROM typed_orders WHERE id = {order.Id}", Ct);
+        var text = () => session.QueryValueAsync<string>($"SELECT ship_street FROM typed_orders WHERE id = {order.Id}", Ct);
+
+        (await value.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("delivered_on");
+        (await text.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("ship_street");
+    }
+
+    [Fact]
+    public async Task QueryValueOrDefault_OfNoRowOrNull_IsDefault_AndOfTwoRows_Throws() {
+        // Spec 0048, FR-008.
+        SkipUnlessAvailable();
+        var first = await StoreAsync(FullOrder());
+        var second = await StoreAsync(SparseOrder());
+        await using var session = NewSession();
+
+        (await session.QueryValueOrDefaultAsync<string>(
+            $"SELECT ship_street FROM typed_orders WHERE id = {TypedOrderId.New()}", Ct)).Should().BeNull();
+        (await session.QueryValueOrDefaultAsync<int>(
+            $"SELECT version FROM typed_orders WHERE id = {TypedOrderId.New()}", Ct)).Should().Be(0);
+        (await session.QueryValueOrDefaultAsync<string>(
+            $"SELECT ship_street FROM typed_orders WHERE id = {second.Id}", Ct)).Should().BeNull();
+        (await session.QueryValueOrDefaultAsync<string>(
+            $"SELECT ship_street FROM typed_orders WHERE id = {first.Id}", Ct)).Should().Be("Main Street 1");
+        var two = () => session.QueryValueOrDefaultAsync<int?>(
+            $"SELECT version FROM typed_orders WHERE id IN ({first.Id}, {second.Id})", Ct);
+
+        await two.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task QueryValues_ReadsEveryRowInOrder() {
+        // Spec 0048, FR-009.
+        SkipUnlessAvailable();
+        var first = await StoreAsync(FullOrder());
+        var second = await StoreAsync(SparseOrder());
+        await using var session = NewSession();
+
+        (await session.QueryValuesAsync<TypedOrderId>(
+                $"SELECT id FROM typed_orders WHERE id IN ({first.Id}, {second.Id}) ORDER BY customer", Ct))
+            .Should().Equal(first.Id, second.Id);
+        (await session.QueryValuesAsync<DateOnly?>(
+                $"SELECT delivered_on FROM typed_orders WHERE id IN ({first.Id}, {second.Id}) ORDER BY customer", Ct))
+            .Should().Equal(new DateOnly(2026, 7, 3), null);
+        (await session.QueryValuesAsync<int>($"SELECT version FROM typed_orders WHERE id = {TypedOrderId.New()}", Ct))
+            .Should().BeEmpty();
+        var nulls = () => session.QueryValuesAsync<DateOnly>(
+            $"SELECT delivered_on FROM typed_orders WHERE id IN ({first.Id}, {second.Id})", Ct);
+
+        await nulls.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task QueryValue_OfObjectOrAnEnumWithoutStorage_IsNotSupported() {
+        // Spec 0048, FR-005.
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+
+        var asObject = () => session.QueryValueAsync<object>($"SELECT 1", Ct);
+        var unmapped = () => session.QueryValueAsync<UnmappedShade>($"SELECT 1", Ct);
+        // Refused before the statement runs, so a missing row or a NULL does not let it through.
+        var noRow = () => session.QueryValueOrDefaultAsync<object>(
+            $"SELECT version FROM typed_orders WHERE id = {TypedOrderId.New()}", Ct);
+        var noRows = () => session.QueryValuesAsync<UnmappedShade?>(
+            $"SELECT version FROM typed_orders WHERE id = {TypedOrderId.New()}", Ct);
+
+        await asObject.Should().ThrowAsync<NotSupportedException>();
+        (await unmapped.Should().ThrowAsync<NotSupportedException>()).Which.Message.Should().Contain(nameof(UnmappedShade));
+        await noRow.Should().ThrowAsync<NotSupportedException>();
+        await noRows.Should().ThrowAsync<NotSupportedException>();
+    }
+
+    /// <summary>An enum no record, converter or <c>[SqlEnum]</c> gives a storage.</summary>
+    public enum UnmappedShade {
+        Light,
+        Dark
     }
 }
 

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Data.Common;
 using System.Runtime.CompilerServices;
 
 namespace Elarion.Sql;
@@ -6,7 +7,8 @@ namespace Elarion.Sql;
 /// <summary>
 /// The conversions an interpolated statement applies to a value before it binds it (spec 0017), so that
 /// <c>WHERE id = {orderId}</c> binds the <see cref="Guid"/> a converter makes of a typed id and
-/// <c>WHERE status = {OrderStatus.Shipped}</c> binds the enum as its column stores it. The generator registers them,
+/// <c>WHERE status = {OrderStatus.Shipped}</c> binds the enum as its column stores it, and the read that turns a
+/// column back into the value (spec 0048), as a record's mapper reads it. The generator registers them,
 /// once per assembly, from the records of the assembly, its <see cref="SqlConverterAttribute">[SqlConverter]</see>
 /// declarations and its enums that declare <see cref="SqlEnumAttribute">[SqlEnum]</see>, when the assembly is loaded;
 /// application code does not call this class.
@@ -30,14 +32,36 @@ public static class SqlValueConversions {
     private static readonly Lock Gate = new();
     private static Dictionary<Type, Func<object, object?>> _boxed = [];
 
-    /// <summary>Registers how a value of <typeparamref name="T"/> binds. Called by generated code.</summary>
+    /// <summary>Registers how a value of the reference type <typeparamref name="T"/> binds and reads. Called by generated code.</summary>
     /// <param name="toProvider">The value the provider binds for a non-null value.</param>
     /// <param name="toProviderArray">The array the provider binds for an array of values (<see cref="SqlArray"/>).</param>
-    public static void Register<T>(Func<T, object?> toProvider, Func<T[], Array> toProviderArray) where T : notnull {
+    /// <param name="read">The value of a non-NULL column, read as a record's mapper reads a column of the type.</param>
+    public static void Register<T>(Func<T, object?> toProvider, Func<T[], Array> toProviderArray,
+        Func<DbDataReader, int, T> read) where T : class {
+        RegisterCore(toProvider, toProviderArray, read);
+    }
+
+    /// <summary>
+    /// Registers how a value of the value type <typeparamref name="T"/> binds and reads, its nullable form reading
+    /// alike. Called by generated code.
+    /// </summary>
+    /// <param name="toProvider">The value the provider binds for a non-null value.</param>
+    /// <param name="toProviderArray">The array the provider binds for an array of values (<see cref="SqlArray"/>).</param>
+    /// <param name="read">The value of a non-NULL column, read as a record's mapper reads a column of the type.</param>
+    public static void RegisterValue<T>(Func<T, object?> toProvider, Func<T[], Array> toProviderArray,
+        Func<DbDataReader, int, T> read) where T : struct {
+        RegisterCore(toProvider, toProviderArray, read);
+        SqlValueConversion<T?>.Read = (reader, ordinal) => read(reader, ordinal);
+    }
+
+    private static void RegisterCore<T>(Func<T, object?> toProvider, Func<T[], Array> toProviderArray,
+        Func<DbDataReader, int, T> read) where T : notnull {
         ArgumentNullException.ThrowIfNull(toProvider);
         ArgumentNullException.ThrowIfNull(toProviderArray);
+        ArgumentNullException.ThrowIfNull(read);
         SqlValueConversion<T>.ToProvider = toProvider;
         SqlValueConversion<T>.ToProviderArray = toProviderArray;
+        SqlValueConversion<T>.Read = read;
         lock (Gate) {
             var boxed = new Dictionary<Type, Func<object, object?>>(_boxed) {
                 [typeof(T)] = value => toProvider((T)value)
@@ -105,7 +129,7 @@ public static class SqlValueConversions {
         return values;
     }
 
-    private static NotSupportedException UnregisteredEnum(Type type) {
+    internal static NotSupportedException UnregisteredEnum(Type type) {
         return new NotSupportedException(
             $"The enum '{type.FullName}' has no SQL storage: no [SqlRecord] of a loaded assembly maps it, it declares no "
             + "[SqlEnum], and no assembly declares a converter for it. Declare [SqlEnum(SqlEnumStorage.Text)] or "
@@ -118,4 +142,6 @@ internal static class SqlValueConversion<T> {
     internal static Func<T, object?>? ToProvider;
 
     internal static Func<T[], Array>? ToProviderArray;
+
+    internal static Func<DbDataReader, int, T>? Read;
 }

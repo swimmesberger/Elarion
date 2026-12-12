@@ -72,8 +72,8 @@ public abstract class SqlSessionUnitOfWorkOracleTests {
         long count = 0;
         foreach (var id in ids)
             count += table == "oracle_rows"
-                ? await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM oracle_rows WHERE id = {id}", Ct)
-                : await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM oracle_other_rows WHERE id = {id}", Ct);
+                ? await session.QueryValueAsync<long>($"SELECT count(*) FROM oracle_rows WHERE id = {id}", Ct)
+                : await session.QueryValueAsync<long>($"SELECT count(*) FROM oracle_other_rows WHERE id = {id}", Ct);
         return count;
     }
 

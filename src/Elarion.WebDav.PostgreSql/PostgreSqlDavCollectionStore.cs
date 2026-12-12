@@ -239,7 +239,7 @@ internal sealed class PostgreSqlDavCollectionStore(
     }
 
     private Task<string?> GetETagAsync(Guid collectionId, string name, CancellationToken cancellationToken) =>
-        session.ExecuteScalarAsync<string>(
+        session.QueryValueOrDefaultAsync<string>(
             $"SELECT etag FROM {DavObjectRow.Table} WHERE collection_id = {collectionId} AND name = {name}", cancellationToken);
 
     // Creates the collection row when it is missing, then takes its row lock and returns its counter. The lock is held to
@@ -253,7 +253,7 @@ internal sealed class PostgreSqlDavCollectionStore(
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
-        return await session.ExecuteScalarAsync<long>(
+        return await session.QueryValueAsync<long>(
                 $"SELECT sync_seq FROM {DavCollectionRow.Table} WHERE id = {address.Id} FOR UPDATE", cancellationToken)
             .ConfigureAwait(false);
     }

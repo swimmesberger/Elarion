@@ -285,7 +285,7 @@ public static class SqlPagingExtensions {
         ArgumentNullException.ThrowIfNull(sql);
         sql.EnsureBuilt();
         var statement = Wrap(sql, CountPrefix, CountSuffix, 0);
-        return await session.ExecuteScalarAsync<long>(statement, cancellationToken).ConfigureAwait(false);
+        return await session.QueryValueAsync<long>(statement, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="QueryCountAsync(ISqlStatementSession, SqlStatement, CancellationToken)"/>

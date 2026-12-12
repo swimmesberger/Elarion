@@ -79,7 +79,7 @@ public sealed partial class ListOpenOrders(ISqlSession db) : IHandler<ListOpenOr
 - Given a row type that is not a SQL record, when the project builds, then it fails with `ELSQL070`.
 - Given a declared query whose method answers `Task<int>` and whose SQL is a `SELECT` (or `VALUES`, or `WITH …
   SELECT`), when the project builds, then it fails with `ELSQL074` at the attribute, pointing to a record answer or
-  `ExecuteScalarAsync<T>`; an `UPDATE`, `DELETE`, `INSERT` or `MERGE`, with or without `RETURNING`, is not reported.
+  `QueryValueAsync<T>`; an `UPDATE`, `DELETE`, `INSERT` or `MERGE`, with or without `RETURNING`, is not reported.
 
 ### The statement is checked against the schema (P1)
 

@@ -298,7 +298,7 @@ public sealed class CreateInvoice(
             return standing.Error;
         }
 
-        var count = await db.ExecuteScalarAsync<long>(
+        var count = await db.QueryValueAsync<long>(
             $"SELECT count(*) FROM {Invoice.Table} WHERE owner_id = {user.UserId}", ct);
         var invoice = await db.InsertAsync(new Invoice {
             Id = Guid.CreateVersion7(),
