@@ -39,6 +39,29 @@ public sealed class ClaimsPrincipalCurrentUserTests {
     }
 
     [Fact]
+    public void ReadsClaimsOfEveryIdentity_ComparingTypesOrdinally_WithDistinctNonBlankRoles() {
+        using var provider = new ServiceCollection()
+            .AddElarionClaimsCurrentUser(o => o.RoleClaimType = "role")
+            .BuildServiceProvider();
+        var principal = new ClaimsPrincipal([
+            new ClaimsIdentity([new Claim("role", "admin"), new Claim("role", " "), new Claim("Permission", "x")], "a"),
+            new ClaimsIdentity([new Claim("role", "admin"), new Claim("role", "user"), new Claim("permission", "y")], "b")
+        ]);
+        var context = new DispatchScopeContext();
+        context.Set<ClaimsPrincipal>(principal);
+
+        using var scope = provider.CreateDispatchScope(context);
+        var user = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
+
+        user.Roles.Should().Equal("admin", "user");
+        user.IsInRole("user").Should().BeTrue();
+        user.IsInRole("Admin").Should().BeFalse();
+        user.GetClaimValues("permission").Should().Equal("y");
+        user.HasClaim("permission", "x").Should().BeFalse();
+        user.HasClaim("Permission", "x").Should().BeTrue();
+    }
+
+    [Fact]
     public void MapsConfiguredClaimTypesForUserIdAndRoles() {
         using var provider = new ServiceCollection()
             .AddElarionClaimsCurrentUser(o => {

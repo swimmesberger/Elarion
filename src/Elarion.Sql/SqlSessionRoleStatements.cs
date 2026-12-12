@@ -26,7 +26,7 @@ internal static class SqlSessionRoleStatements {
         await using (command.ConfigureAwait(false)) {
             command.Transaction = transaction;
             command.CommandText = statement;
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

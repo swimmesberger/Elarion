@@ -26,9 +26,14 @@ public sealed partial class SqlRecordMapperGenerator {
             // A tenant-scoped write reads its row back, so the row it answers carries the tenant it was stamped with.
             HasGenerated = model.Columns.Any(static column => column.IsGenerated) || model.Tenant is not null;
             TenantPredicate = TenantPredicate(model);
-            KeyPredicate = string.Join(" AND ", Keys.Select(static key => key.SqlName + " = @" + key.Parameter))
-                           + TenantPredicate;
-            if (Version is not null) VersionPredicate = Version.SqlName + " = @" + Version.Parameter;
+            var keys = string.Join(" AND ", Keys.Select(static key => key.SqlName + " = @" + key.Parameter));
+            KeyPredicate = keys + TenantPredicate;
+            if (Version is not null) {
+                VersionPredicate = Version.SqlName + " = @" + Version.Parameter;
+                // The tenant predicate ends the WHERE clause: the stamp binds its parameter last, so on PostgreSQL the
+                // command's parameters are already in the order of its placeholders (ADR-0193).
+                KeyAndVersionPredicate = keys + " AND " + VersionPredicate + TenantPredicate;
+            }
 
             if (Version is { IsGenerated: false })
                 Increment = Version.SqlName + " = " + Version.SqlName + " + 1";
@@ -59,6 +64,9 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public string? VersionPredicate { get; }
 
+        // The key, the version, then the tenant predicate; null without a version.
+        public string? KeyAndVersionPredicate { get; }
+
         // "version = version + 1" for a numeric version; null for none or one the database maintains.
         public string? Increment { get; }
 
@@ -85,6 +93,32 @@ public sealed partial class SqlRecordMapperGenerator {
 
             return string.Join(", ", assignments);
         }
+    }
+
+    /// <summary>
+    /// <paramref name="columns"/> in the order their parameters first appear in <paramref name="text"/>: an Npgsql command
+    /// is sent with positional parameters in that order, so a binder that follows it needs no reordering (ADR-0193). A
+    /// column the text never names (the tenant column a row's stamp only checks) follows the others.
+    /// </summary>
+    private static List<ColumnModel> InPlaceholderOrder(IEnumerable<ColumnModel> columns, string text) {
+        return [
+            .. columns.Select((column, index) => (Column: column, Index: index, At: PlaceholderAt(text, column.Parameter)))
+                .OrderBy(static entry => entry.At < 0 ? int.MaxValue : entry.At)
+                .ThenBy(static entry => entry.Index)
+                .Select(static entry => entry.Column)
+        ];
+    }
+
+    private static int PlaceholderAt(string text, string parameter) {
+        var token = "@" + parameter;
+        for (var at = text.IndexOf(token, StringComparison.Ordinal);
+             at >= 0;
+             at = text.IndexOf(token, at + 1, StringComparison.Ordinal)) {
+            var end = at + token.Length;
+            if (end == text.Length || !(char.IsLetterOrDigit(text[end]) || text[end] == '_')) return at;
+        }
+
+        return -1;
     }
 
     private static string AllColumns(SqlRecordModel model) {
@@ -129,12 +163,12 @@ public sealed partial class SqlRecordMapperGenerator {
 
         if (shape.Version is not null) {
             Constant("The delete of a row at the version it was read at.", "DeleteByKeyAndVersion",
-                $"{deleteByKey} AND {shape.VersionPredicate}");
+                $"DELETE FROM {table} WHERE {shape.KeyAndVersionPredicate}");
             if (shape.HasRowUpdate)
                 Constant("The whole-row update of a row at the version it was read at, reading the row back.",
                     "UpdateByKeyAndVersion",
-                    $"UPDATE {table} SET {shape.AssignmentList(shape.Assignable)} WHERE {shape.KeyPredicate} "
-                    + $"AND {shape.VersionPredicate}{shape.Returning}");
+                    $"UPDATE {table} SET {shape.AssignmentList(shape.Assignable)} WHERE {shape.KeyAndVersionPredicate}"
+                    + shape.Returning);
         }
         else if (shape.Assignable.Count > 0) {
             Constant("The whole-row overwrite by key, whatever was written since the row was read.", "OverwriteByKey",
@@ -165,7 +199,7 @@ public sealed partial class SqlRecordMapperGenerator {
             Constant("The partial update of a row at the version it was read at, after its assignments.",
                 "PartialUpdateByKeyAndVersionSuffix",
                 (shape.Increment is null ? "" : ", " + shape.Increment)
-                + $" WHERE {shape.KeyPredicate} AND {shape.VersionPredicate}{shape.Returning}");
+                + $" WHERE {shape.KeyAndVersionPredicate}{shape.Returning}");
 
         void Constant(string summary, string name, string text) {
             builder.AppendLine();
@@ -184,7 +218,10 @@ public sealed partial class SqlRecordMapperGenerator {
                                  public void BindUpdateParameters({{Command}} command, {{type}} row) {
                              """);
         EmitBindBody(builder,
-            [.. model.Columns.Where(static column => !column.IsGenerated || column.IsKey || column.IsVersion)],
+            InPlaceholderOrder(
+                model.Columns.Where(static column => !column.IsGenerated || column.IsKey || column.IsVersion),
+                "SET " + shape.AssignmentList(shape.Assignable) + " WHERE "
+                + (shape.KeyAndVersionPredicate ?? shape.KeyPredicate)),
             provider, "row");
         builder.AppendLine($$"""
                                  }
@@ -218,7 +255,9 @@ public sealed partial class SqlRecordMapperGenerator {
                                      /// <summary>Binds the key columns and the version of <paramref name="row"/>.</summary>
                                      public void BindKeyAndVersion({{Command}} command, {{type}} row) {
                                  """);
-            EmitBindBody(builder, [.. model.Columns.Where(static column => column.IsKey || column.IsVersion)],
+            EmitBindBody(builder,
+                InPlaceholderOrder(model.Columns.Where(static column => column.IsKey || column.IsVersion),
+                    shape.KeyAndVersionPredicate!),
                 provider, "row");
             builder.AppendLine("    }");
         }

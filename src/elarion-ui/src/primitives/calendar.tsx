@@ -1,4 +1,4 @@
-// Calendar: one month as a grid of days to pick from, in the shell's locale (spec 0043, FR-009). Its weeks start on
+// Calendar: one month as a grid of days to pick from, in the shell's locale (spec 0045, FR-009). Its weeks start on
 // the locale's first day; the keyboard moves by day (arrows left and right), week (up and down), month (Page Up and
 // Page Down) and to the week's ends (Home, End), and Enter picks. No date library: the month's layout and the names
 // come from the headless package over Intl.

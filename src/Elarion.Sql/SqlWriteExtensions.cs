@@ -43,19 +43,20 @@ internal static class SqlWriteExtensions {
                 if (T.InsertReturningCommandText is not { } returning) {
                     command.CommandText = T.InsertCommandText;
                     SqlCommandListeners.Notify(command);
-                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     return row;
                 }
 
                 command.CommandText = returning;
                 SqlCommandListeners.Notify(command);
-                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                         throw new InvalidOperationException("The insert returned no row.");
 
-                    return T.SqlMapper.Read(reader);
+                    // The generated INSERT … RETURNING lists the record's columns in declaration order.
+                    return T.SqlMapper.ReadInColumnOrder(reader);
                 }
             }
         }
@@ -164,7 +165,7 @@ internal static class SqlWriteExtensions {
             // The insert is one statement the caller chose to run per chunk: a listener counting repeated statements
             // hears it once, not once per chunk.
             if (first) SqlCommandListeners.Notify(command);
-            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -228,7 +229,7 @@ internal static class SqlWriteExtensions {
                     tenant?.Apply(command);
                     if (first) SqlCommandListeners.Notify(command);
                     first = false;
-                    written += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    written += await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -251,10 +252,10 @@ internal static class SqlWriteExtensions {
         this DbConnection connection, SqlStatement sql, DbTransaction transaction,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(transaction);
-        var command = sql.CreateCommand(connection);
+        var command = sql.CreateCommandToRun(connection);
         await using (command.ConfigureAwait(false)) {
             command.Transaction = transaction;
-            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

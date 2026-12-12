@@ -1,6 +1,6 @@
 // Lengths of time as people type them, and as a request carries them. A duration is held in whole minutes; a member
 // whose schema is a .NET TimeSpan carries it as TimeSpan text ("01:30:00", "1.02:00:00"), an integer member as the
-// number of minutes. Which one a member is follows from its schema (spec 0043, FR-012).
+// number of minutes. Which one a member is follows from its schema (spec 0045, FR-012).
 import {memberSchema, type StandardSchemaLike} from "./schema.js"
 
 /** Options of {@link parseDuration}. */

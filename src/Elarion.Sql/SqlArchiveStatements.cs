@@ -142,7 +142,7 @@ public static class SqlArchiveStatements {
             await using (command.ConfigureAwait(false)) {
                 T.BindKey(command, in key);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await TArchived.SqlMapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false);
@@ -173,7 +173,7 @@ public static class SqlArchiveStatements {
                 before.Value = archivedBefore.ToUniversalTime();
                 command.Parameters.Add(before);
                 tenant?.Apply(command);
-                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         finally {
@@ -304,7 +304,7 @@ public static class SqlArchiveStatements {
             prepare(command, state, step);
             tenant?.Apply(command);
             SqlCommandListeners.Notify(command);
-            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

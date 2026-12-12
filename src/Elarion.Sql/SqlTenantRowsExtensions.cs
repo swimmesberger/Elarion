@@ -139,7 +139,7 @@ public static class SqlTenantRowsExtensions {
             var command = SqlKeyStatements.CreateCommand(connection, session, commandText);
             await using (command.ConfigureAwait(false)) {
                 BindTenant(command, tenant);
-                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await T.SqlMapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false);
@@ -177,7 +177,7 @@ public static class SqlTenantRowsExtensions {
             var command = SqlKeyStatements.CreateCommand(connection, session, rows.DeleteCommandText);
             await using (command.ConfigureAwait(false)) {
                 BindTenant(command, tenant);
-                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         finally {

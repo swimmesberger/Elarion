@@ -146,6 +146,7 @@ internal sealed class SqlSession(
             var value = TenantValue();
             if (!string.Equals(value, _tenantSetting, StringComparison.Ordinal)) {
                 using var command = SqlTenantRowsSetting.CreateCommand(connection, CurrentTransaction, value);
+                SqlPositionalParameters.Apply(command);
                 command.ExecuteNonQuery();
                 _tenantSetting = value;
             }
@@ -163,6 +164,7 @@ internal sealed class SqlSession(
 
         if (tenantRows is not null && !string.IsNullOrEmpty(_tenantSetting)) {
             using var command = SqlTenantRowsSetting.CreateCommand(connection, null, "");
+            SqlPositionalParameters.Apply(command);
             command.ExecuteNonQuery();
             _tenantSetting = "";
         }
@@ -180,7 +182,7 @@ internal sealed class SqlSession(
 
         var command = SqlTenantRowsSetting.CreateCommand(connection, CurrentTransaction, value);
         await using (command.ConfigureAwait(false)) {
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
         _tenantSetting = value;
@@ -245,7 +247,7 @@ internal sealed class SqlSession(
         await using (command.ConfigureAwait(false)) {
             command.Transaction = CurrentTransaction;
             command.CommandText = role is null ? "SET LOCAL ROLE NONE" : "SET LOCAL ROLE " + role;
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await command.RunNonQueryAsync(ct).ConfigureAwait(false);
         }
     }
 
@@ -443,7 +445,7 @@ internal sealed class SqlSession(
         await using (command.ConfigureAwait(false)) {
             command.Transaction = transaction;
             command.CommandText = "SET LOCAL lock_timeout = " + milliseconds.ToString(CultureInfo.InvariantCulture);
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await command.RunNonQueryAsync(ct).ConfigureAwait(false);
         }
     }
 
@@ -453,7 +455,7 @@ internal sealed class SqlSession(
         await using (command.ConfigureAwait(false)) {
             command.Transaction = transaction;
             command.CommandText = "SELECT current_setting('lock_timeout')";
-            var value = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            var value = await command.RunScalarAsync(ct).ConfigureAwait(false);
             return value as string ?? "0";
         }
     }
@@ -470,7 +472,7 @@ internal sealed class SqlSession(
             parameter.ParameterName = "value";
             parameter.Value = value;
             command.Parameters.Add(parameter);
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await command.RunNonQueryAsync(ct).ConfigureAwait(false);
         }
     }
 

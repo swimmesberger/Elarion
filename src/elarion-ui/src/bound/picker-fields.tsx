@@ -1,4 +1,4 @@
-// The command form's picker fields (spec 0043): a combobox that searches a list method or filters fixed options, a
+// The command form's picker fields (spec 0045): a combobox that searches a list method or filters fixed options, a
 // date field in the shell's locale with a calendar, and a duration field that reads what people write. Each is a
 // FormField: its label, description, required mark and message come from there; text a control cannot read puts a
 // message on the field through the form's issues, which keeps the form from sending.

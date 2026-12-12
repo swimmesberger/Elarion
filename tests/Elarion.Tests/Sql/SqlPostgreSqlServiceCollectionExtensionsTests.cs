@@ -32,6 +32,22 @@ public sealed class SqlPostgreSqlServiceCollectionExtensionsTests {
         provider.GetRequiredService<ISqlDatabase>().GetDataSource().Should().BeSameAs(core);
     }
 
+    [Theory]
+    [InlineData("", 64)]
+    [InlineData(";Max Auto Prepare=0", 0)]
+    [InlineData(";maxautoprepare=10", 10)]
+    public void AddElarionPostgreSql_PreparesHotStatementsOnTheServer_UnlessTheConnectionStringSays(
+        string setting, int expected) {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(ConnectionString + setting);
+
+        using var provider = services.BuildServiceProvider();
+
+        var source = provider.GetRequiredService<NpgsqlDataSource>();
+        new NpgsqlConnectionStringBuilder(source.ConnectionString).MaxAutoPrepare.Should().Be(expected);
+    }
+
     [Fact]
     public async Task AddElarionPostgreSql_RegistersAResolvableSession() {
         var services = new ServiceCollection();

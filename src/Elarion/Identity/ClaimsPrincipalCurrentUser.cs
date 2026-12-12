@@ -9,9 +9,10 @@ namespace Elarion.Identity;
 /// console) seeds it with the caller's principal and handlers read it the same way.
 /// </summary>
 /// <remarks>
-/// Holds the principal set by <see cref="Initialize"/> and materializes the claims lookup and roles
-/// <b>lazily</b> on first access (then caches). Lazy materialization makes seeding a fresh instance per
-/// dispatch call free until a claim is read, and each instance parses at most once. Seed it through the
+/// Holds the principal set by <see cref="Initialize"/>. The roles are materialized <b>lazily</b> on first access (then
+/// cached); a claim check scans the principal's claims, which allocates nothing, instead of building a lookup of every
+/// claim: a request reads a handful of claim types, and a principal carries a handful of claims. Seeding a fresh
+/// instance per dispatch call is therefore free until a claim is read. Seed it through the
 /// dispatch-scope rail — capture the principal into a <c>DispatchScopeContext</c> at the transport boundary
 /// and the registered current-user initializer applies it — rather than calling <see cref="Initialize"/>
 /// directly (which is internal).
@@ -30,7 +31,6 @@ public sealed class ClaimsPrincipalCurrentUser(ClaimsCurrentUserOptions options)
     private static readonly ClaimsPrincipal AnonymousPrincipal = new(new ClaimsIdentity());
 
     private ClaimsPrincipal? _principal;
-    private ILookup<string, string>? _claims;
     private IReadOnlyList<string>? _roles;
 
     // When unseeded, expose an anonymous (unauthenticated, claim-less) principal so authorization and
@@ -53,46 +53,61 @@ public sealed class ClaimsPrincipalCurrentUser(ClaimsCurrentUserOptions options)
 
     /// <inheritdoc />
     public bool IsInRole(string role) {
-        return Roles.Contains(role, StringComparer.Ordinal);
+        var roles = Roles;
+        for (var i = 0; i < roles.Count; i++) {
+            if (string.Equals(roles[i], role, StringComparison.Ordinal)) return true;
+        }
+
+        return false;
     }
 
     /// <inheritdoc />
     public bool HasClaim(string type, string value) {
-        return Claims[type].Contains(value, StringComparer.Ordinal);
+        foreach (var claim in Principal.Claims) {
+            if (Matches(claim, type) && string.Equals(claim.Value, value, StringComparison.Ordinal)) return true;
+        }
+
+        return false;
     }
 
     /// <inheritdoc />
     public IEnumerable<string> GetClaimValues(string type) {
-        return Claims[type];
+        List<string>? values = null;
+        foreach (var claim in Principal.Claims) {
+            if (Matches(claim, type)) (values ??= []).Add(claim.Value);
+        }
+
+        return values ?? (IEnumerable<string>)[];
     }
 
     /// <summary>
-    /// Sets the principal this instance exposes. Claims and roles are materialized lazily on first access, so
-    /// this is cheap and is called once per dispatch scope by the current-user dispatch-scope initializer.
-    /// Re-seeding with a <b>different</b> principal drops the cached claims/roles so a reused scope (a
-    /// per-connection dispatch scope whose connection identity was promoted mid-connection) never exposes the
-    /// previous principal's materialized view; re-seeding the same instance stays free.
+    /// Sets the principal this instance exposes. Roles are materialized lazily on first access, so this is cheap and
+    /// is called once per dispatch scope by the current-user dispatch-scope initializer. Re-seeding with a
+    /// <b>different</b> principal drops the cached roles so a reused scope (a per-connection dispatch scope whose
+    /// connection identity was promoted mid-connection) never exposes the previous principal's roles; re-seeding the
+    /// same instance stays free.
     /// </summary>
     internal void Initialize(ClaimsPrincipal principal) {
         if (ReferenceEquals(_principal, principal)) return;
 
         _principal = principal;
-        _claims = null;
         _roles = null;
     }
 
-    private ILookup<string, string> Claims =>
-        _claims ??= Principal.Claims.ToLookup(claim => claim.Type, claim => claim.Value, StringComparer.Ordinal);
+    private static bool Matches(Claim claim, string type) => string.Equals(claim.Type, type, StringComparison.Ordinal);
 
     private IReadOnlyList<string> ResolveRoles() {
-        var claimRoles = Principal.FindAll(options.RoleClaimType)
-            .Select(claim => claim.Value)
-            .Where(role => !string.IsNullOrWhiteSpace(role))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
+        // A plain scan, not FindAll + LINQ: roles are read on every request that is authorized or traced.
+        List<string>? roles = null;
+        foreach (var claim in Principal.Claims) {
+            if (!Matches(claim, options.RoleClaimType) || string.IsNullOrWhiteSpace(claim.Value)) continue;
 
-        return claimRoles.Length > 0 || !IsAuthenticated
-            ? claimRoles
-            : options.DefaultRolesWhenAuthenticated.ToArray();
+            roles ??= [];
+            if (roles.IndexOf(claim.Value) < 0) roles.Add(claim.Value);
+        }
+
+        if (roles is not null) return roles.ToArray();
+
+        return IsAuthenticated ? options.DefaultRolesWhenAuthenticated.ToArray() : [];
     }
 }

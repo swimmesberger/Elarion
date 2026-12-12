@@ -111,7 +111,7 @@ public static class SqlManyStatements {
                 await using (command.ConfigureAwait(false)) {
                     statement.BindArrays(command, set);
                     tenant?.Apply(command);
-                    return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -123,7 +123,7 @@ public static class SqlManyStatements {
                     await using (command.ConfigureAwait(false)) {
                         T.BindUpdateParameters(command, row);
                         tenant?.Apply(command);
-                        written += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                        written += await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     }
                 }
 
@@ -165,7 +165,7 @@ public static class SqlManyStatements {
                     await using (command.ConfigureAwait(false)) {
                         statement.BindArrays(command, set);
                         tenant?.Apply(command);
-                        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                        var reader = await command.RunReaderAsync(cancellationToken).ConfigureAwait(false);
                         await using (reader.ConfigureAwait(false)) {
                             foreach (var row in await T.SqlMapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false))
                                 stored[T.KeyOf(row)] = row;
@@ -260,7 +260,7 @@ public static class SqlManyStatements {
                 if (arrays) statement.BindArrays(command, keys);
                 else keys.BindList(command, statement);
                 tenant?.Apply(command);
-                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         finally {
@@ -334,7 +334,7 @@ public static class SqlManyStatements {
         private async ValueTask SendAsync(string commandText, CancellationToken cancellationToken) {
             var command = CreateCommand(commandText);
             await using (command.ConfigureAwait(false)) {
-                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
         }
     }

@@ -585,7 +585,7 @@
       ]
     },
     {
-      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at FROM invoices WHERE owner_id = @p0 ORDER BY created_at DESC",
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at\nFROM invoices WHERE owner_id = @p0 ORDER BY created_at DESC",
       "parameters": [
         "text"
       ],
@@ -670,7 +670,7 @@
       ]
     },
     {
-      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at FROM invoices WHERE status = @p0 AND due_date < @p1 FOR UPDATE",
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at\nFROM invoices WHERE status = @p0 AND due_date < @p1 FOR UPDATE",
       "parameters": [
         "text",
         "date"
@@ -756,9 +756,8 @@
       ]
     },
     {
-      "text": "SELECT id, owner_id, number, name, email, created_at FROM clients WHERE owner_id = @p0\n  AND (lower(name) LIKE @p1 ESCAPE '\\' OR lower(number) LIKE @p2 ESCAPE '\\')\nORDER BY number",
+      "text": "SELECT id, owner_id, number, name, email, created_at FROM clients\nWHERE owner_id = @p0\n  AND ((lower(name) LIKE @p1 ESCAPE '\\' OR lower(number) LIKE @p1 ESCAPE '\\'))\nORDER BY number",
       "parameters": [
-        "text",
         "text",
         "text"
       ],
@@ -808,7 +807,7 @@
       ]
     },
     {
-      "text": "SELECT id, owner_id, number, name, email, created_at FROM clients WHERE owner_id = @p0 ORDER BY number",
+      "text": "SELECT id, owner_id, number, name, email, created_at FROM clients\nWHERE owner_id = @p0\n  AND (TRUE)\nORDER BY number",
       "parameters": [
         "text"
       ],

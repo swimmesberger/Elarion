@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0043: Combobox, date, duration and sheet components"
+title: "Spec 0045: Combobox, date, duration and sheet components"
 description: "Four additions to @swimmesberger/elarion-ui that a packaged module's forms need: a combobox field that searches a list method, a date field with a calendar, a duration field that reads what people type, and the sheet primitive that both pickers open in on a phone."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-12T12:00:00Z }
 status: stable
 ---
-# Spec 0043: Combobox, date, duration and sheet components
+# Spec 0045: Combobox, date, duration and sheet components
 
 This spec changes the UI packages of [spec 0021](0021-ui-packages.md). The baseline is the published
 [UI packages](../docs/concepts/frontend-modules/ui-packages.mdx) page: the command form's fields today are a text, a

@@ -12,7 +12,7 @@ namespace Billing.Application.Modules.Clients.Handlers;
 /// name or number starts with it, ignoring case: the invoice form's client picker searches with it as the person types.</summary>
 [Handler("clients.list")]
 [Cacheable(DurationSeconds = 60)]
-public sealed class ListClients(ISqlSession db, ICurrentUser user)
+public sealed partial class ListClients(ISqlSession db, ICurrentUser user)
     : IHandler<ListClients.Query, Result<ListClients.Response>> {
     /// <param name="Search">The start of a client's name or number; every client when omitted or blank.</param>
     public sealed record Query(string? Search = null) : IQuery;
@@ -22,17 +22,22 @@ public sealed class ListClients(ISqlSession db, ICurrentUser user)
     public sealed record Response(IReadOnlyList<Item> Clients);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var clients = string.IsNullOrWhiteSpace(query.Search)
-            ? await db.QueryAsync<Client>($"{Client.Select} WHERE owner_id = {user.UserId} ORDER BY number", ct)
-            : await db.QueryAsync<Client>(
-                $"""
-                 {Client.Select} WHERE owner_id = {user.UserId}
-                   AND (lower(name) LIKE {Prefix(query.Search)} ESCAPE '\' OR lower(number) LIKE {Prefix(query.Search)} ESCAPE '\')
-                 ORDER BY number
-                 """, ct);
+        var prefix = string.IsNullOrWhiteSpace(query.Search) ? null : Prefix(query.Search);
+        var clients = await OfOwnerAsync(db, user.UserId, prefix, ct);
 
         return new Response(clients.ConvertAll(c => new Item(c.Id, c.Number, c.Name, c.Email)));
     }
+
+    // A declared query (ADR-0194): the text is fixed when the project builds and checked against the schema snapshot.
+    // The search is an optional filter, so the generator writes one text without it and one with it (spec 0044).
+    [SqlQuery("""
+        SELECT id, owner_id, number, name, email, created_at FROM clients
+        WHERE owner_id = @ownerId
+          AND (@prefix IS NULL OR (lower(name) LIKE @prefix ESCAPE '\' OR lower(number) LIKE @prefix ESCAPE '\'))
+        ORDER BY number
+        """)]
+    private static partial Task<List<Client>> OfOwnerAsync(
+        ISqlStatementSession db, string ownerId, string? prefix, CancellationToken ct);
 
     // A LIKE pattern for "starts with": the text's own wildcards and the escape character match themselves.
     private static string Prefix(string search) =>

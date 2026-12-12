@@ -362,22 +362,24 @@ its columns. The surface is held like the rest of the public API:
 
 ### Reading it
 
-A reader writes SQL that names the surface, with a schema:
+A reader writes SQL that names the surface, with a schema, here as a [declared query](/docs/capabilities/sql-mapping#declared-queries):
 
 ```csharp title="Statistics/StatisticsModule.cs"
 [AppModule("Statistics", Schema = "statistics")]
 public static partial class StatisticsModule;
 
 [Handler("statistics.hoursByProject")]
-public sealed class HoursByProject(ISqlSession db) : IHandler<HoursByProject.Query, Result<HoursByProject.Response>> {
+public sealed partial class HoursByProject(ISqlSession db)
+    : IHandler<HoursByProject.Query, Result<HoursByProject.Response>> {
     public sealed record Query : IQuery;
     public sealed record Response(IReadOnlyList<ProjectHoursRow> Projects);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var rows = await db.QueryAsync<ProjectHoursRow>(
-            $"SELECT project, sum(hours) AS hours FROM time_tracking.booked_hours GROUP BY project ORDER BY project", ct);
-        return new Response(rows);
+        return new Response(await ByProjectAsync(db, ct));
     }
+
+    [SqlQuery("SELECT project, sum(hours) AS hours FROM time_tracking.booked_hours GROUP BY project ORDER BY project")]
+    private static partial Task<List<ProjectHoursRow>> ByProjectAsync(ISqlStatementSession db, CancellationToken ct);
 }
 
 [SqlRecord]

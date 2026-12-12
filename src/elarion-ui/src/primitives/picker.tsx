@@ -1,5 +1,5 @@
 // The surface a picker opens in: a popover beside its field, or on a phone a sheet at the bottom of the screen
-// (spec 0043, FR-014). The width that separates the two is Tailwind's `sm` breakpoint.
+// (spec 0045, FR-014). The width that separates the two is Tailwind's `sm` breakpoint.
 import {createContext, useContext, useSyncExternalStore, type ComponentProps, type ReactNode} from "react"
 import {cn} from "../lib/cn.js"
 import {Popover, PopoverContent, PopoverTrigger} from "./overlays.js"

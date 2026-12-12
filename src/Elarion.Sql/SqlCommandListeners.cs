@@ -34,6 +34,9 @@ public static class SqlCommandListeners {
         return new Subscription(listener);
     }
 
+    /// <summary>Whether any listener is added.</summary>
+    internal static bool Any => _listeners.Length > 0;
+
     /// <summary>Tells every listener about <paramref name="command"/>.</summary>
     internal static void Notify(DbCommand command) {
         var listeners = _listeners;

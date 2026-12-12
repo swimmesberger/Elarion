@@ -1023,6 +1023,27 @@ against it (`ELSQL037`–`ELSQL041`, ADR-0159). A paging call's statement is des
 call runs, its page read checked against the record the page reads (ADR-0168).
 _Avoid_: prepared query, checked query, typed query, query metadata
 
+**Declared query**:
+A hand-written SQL statement declared as plain SQL with `@name` placeholders in `[SqlQuery]` on a `static partial`
+method, kept in the handler that runs it, whose body the generator writes: its text fixed at build time, its
+parameters bound by type, its rows read into an existing SQL record. It is a fixed-text statement for the
+descriptions and their checks (ADR-0194, spec 0043). Not a repository method: no interface, no query derived from a
+name.
+_Avoid_: repository method, named query, compiled query, query method, generated query
+
+**Optional filter**:
+A parenthesised group `(@p IS NULL OR condition)` in a declared query's SQL, where `p` is a nullable parameter: it
+holds when `p` is null and applies the condition when it is not. The generator folds it into query variants (ADR-0194,
+spec 0044).
+_Avoid_: catch-all predicate, conditional SQL, dynamic filter, optional parameter
+
+**Query variant**:
+One of the fixed texts the generator writes for a declared query with optional filters: the declared SQL with each
+optional filter replaced by `(TRUE)` or by its condition, for one combination of their parameters being null or not.
+The call runs the variant that matches its bound values; each is described and checked like a fixed-text statement
+(ADR-0194, spec 0044).
+_Avoid_: query permutation, SQL template, dynamic SQL, plan variant
+
 **Null order**:
 Where a term of a `SqlOrderBy` puts the column's NULLs: `SqlNullOrder.First` (`NULLS FIRST`), `Last` (`NULLS LAST`),
 or `Default`, the database's placement (PostgreSQL last when ascending, SQLite first). An explicit null order sorts

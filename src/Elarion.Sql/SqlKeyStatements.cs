@@ -148,7 +148,7 @@ public static class SqlKeyStatements {
             await using (command.ConfigureAwait(false)) {
                 T.BindKey(command, in key);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
             }
         }
         finally {
@@ -176,7 +176,7 @@ public static class SqlKeyStatements {
             await using (command.ConfigureAwait(false)) {
                 T.BindKeyAndVersion(command, row);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                affected = await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
             if (affected > 0) return Result.Success();
@@ -260,7 +260,7 @@ public static class SqlKeyStatements {
                     return found ? Result<T>.Success(stored!) : NotFound();
                 }
 
-                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0
+                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0
                     ? Result<T>.Success(row)
                     : NotFound();
             }
@@ -294,7 +294,7 @@ public static class SqlKeyStatements {
                 T.BindInsertParameters(command, row);
                 SqlTenantRows.For<T>(session)?.Apply(command);
                 if (!returnsRow) {
-                    var affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    var affected = await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     // A tenant-scoped upsert updates only a row of its own tenant (ADR-0190): none is the key of another's.
                     if (affected == 0 && T.Tenant is not null) throw OtherTenantsKey<T>();
 
@@ -392,7 +392,7 @@ public static class SqlKeyStatements {
                 BindAssignments<T, TKey>(command, assignments);
                 T.BindKey(command, in key);
                 SqlTenantRows.For<T>(session)?.Apply(command);
-                return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+                return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
             }
         }
         finally {
@@ -519,7 +519,7 @@ public static class SqlKeyStatements {
                 else keys.BindList(command, statement);
                 SqlTenantRows.For<T>(session)?.Apply(command);
 
-                var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
                     return await T.SqlMapper.ReadAllAsync(reader, cancellationToken).ConfigureAwait(false);
@@ -567,12 +567,13 @@ public static class SqlKeyStatements {
     internal static async ValueTask<(bool Found, T? Row)> ReadSingleAsync<T>(
         DbCommand command, CancellationToken cancellationToken)
         where T : ISqlRecord<T> {
-        var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+        var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
             .ConfigureAwait(false);
         await using (reader.ConfigureAwait(false)) {
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return (false, default);
 
-            return (true, T.SqlMapper.Read(reader));
+            // Every caller runs a statement the record's generated code wrote: its columns come in declaration order.
+            return (true, T.SqlMapper.ReadInColumnOrder(reader));
         }
     }
 
@@ -585,7 +586,7 @@ public static class SqlKeyStatements {
         await using (command.ConfigureAwait(false)) {
             T.BindKey(command, in key);
             SqlTenantRows.For<T>(session)?.Apply(command);
-            var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            var value = await command.RunScalarAsync(cancellationToken).ConfigureAwait(false);
             return value is not null and not DBNull;
         }
     }

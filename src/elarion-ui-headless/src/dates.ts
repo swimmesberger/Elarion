@@ -1,6 +1,6 @@
 // Calendar dates as people type them and as a calendar lays them out. A date is a day, not an instant: it is held as
 // ISO 8601 text (`2026-12-31`), the form a .NET DateOnly takes on the wire, and computed in UTC so no time zone moves
-// it (spec 0043, FR-007 to FR-009).
+// it (spec 0045, FR-007 to FR-009).
 
 /** The parts of a numeric date, in the order a locale writes them. */
 export type DatePart = "day" | "month" | "year"

@@ -1,4 +1,4 @@
-// Combobox: a picker with a search input over a listbox of options (spec 0043, FR-006). The input follows the WAI-ARIA
+// Combobox: a picker with a search input over a listbox of options (spec 0045, FR-006). The input follows the WAI-ARIA
 // combobox pattern: the arrow keys, Home and End move the active option, Enter picks it, Escape closes the picker
 // without a change. The options are found in the list's markup, so they may come from any source.
 import {

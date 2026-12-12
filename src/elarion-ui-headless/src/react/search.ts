@@ -1,5 +1,5 @@
 // useListSearch: one filter of a list, set from what a person types, after a pause. A combobox over a list method
-// uses it: the list asks again with the search text in the member the method declares for it (spec 0043, FR-002).
+// uses it: the list asks again with the search text in the member the method declares for it (spec 0045, FR-002).
 import {useEffect, useRef, useState} from "react"
 import type {ListHandle} from "./list.js"
 

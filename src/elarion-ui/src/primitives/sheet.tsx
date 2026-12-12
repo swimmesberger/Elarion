@@ -1,5 +1,5 @@
 // Sheet: a panel at an edge of the screen, shadcn/ui's component API on Radix Dialog. Radix traps the focus, closes on
-// Escape and on a press outside, and returns the focus to the trigger (spec 0043, FR-015). The pickers open in a
+// Escape and on a press outside, and returns the focus to the trigger (spec 0045, FR-015). The pickers open in a
 // bottom sheet on a phone.
 import type {ComponentProps} from "react"
 import {Dialog as SheetPrimitive} from "radix-ui"

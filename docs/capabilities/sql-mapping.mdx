@@ -54,18 +54,33 @@ public sealed partial record Order {
 The generator emits `OrderSqlMapper : ISqlRowMapper<Order>` **and** makes `Order` self-mapping, so the
 query extensions resolve its mapper from the type — **no mapper argument**. In a handler, inject the
 scoped **`ISqlSession`** — the transaction-aware entry point (see
-[Transactions](#transactions-unit-of-work)); interpolated values become parameters, and `Order.Select`
-splices the generated `SELECT`-list with no `:raw`:
+[Transactions](#transactions-unit-of-work)). A query whose text is fixed is **declared** next to the handler: plain
+SQL with `@name` placeholders on a `static partial` method, whose body the generator writes, with the text fixed and
+checked when the project builds ([Declared queries](#declared-queries)):
 
 ```csharp
 [Handler]
-public sealed class ListOrders(ISqlSession db) {
+public sealed partial class ListOrders(ISqlSession db) {
     public async ValueTask<Result<List<Order>>> HandleAsync(ListOrdersQuery query, CancellationToken ct) {
-        List<Order> orders = await db.QueryAsync<Order>(
-            $"{Order.Select} WHERE status = {query.Status} AND customer_name IN {query.Names}", ct);
-        return orders;
+        return await OfCustomerAsync(db, query.CustomerName, query.Status, ct);
     }
+
+    [SqlQuery("""
+        SELECT id, customer_name, note, status, created_at FROM orders
+        WHERE customer_name = @customerName AND status = @status
+        ORDER BY created_at DESC
+        """)]
+    private static partial Task<List<Order>> OfCustomerAsync(
+        ISqlStatementSession db, string customerName, OrderStatus status, CancellationToken ct);
 }
+```
+
+A query whose shape depends on the request (an `IN` list, an optional filter, a sort the request names) is
+interpolated: the values become parameters, and `Order.Select` splices the generated `SELECT`-list with no `:raw`:
+
+```csharp
+List<Order> orders = await db.QueryAsync<Order>(
+    $"{Order.Select} WHERE status = {query.Status} AND customer_name IN {query.Names}", ct);
 ```
 
 The other read shapes take the same interpolated SQL on the same session:
@@ -94,8 +109,9 @@ Per `[SqlRecord]` type, a sealed `partial` `{Type}SqlMapper` **and** a self-mapp
 | Member | On | Purpose |
 | --- | --- | --- |
 | `Read` / `Read(reader, in Ordinals)` | mapper | One row → `T`. Ordinals resolve **by name once per result set**, then typed `GetFieldValue<T>` per row — no name lookups, no boxing, no per-column `await`. |
+| `ReadInColumnOrder(reader)` | mapper | One row → `T`, read **by position**: for a result whose columns are the record's in declaration order, as in every statement the generated code writes. The key statements and the insert read their rows this way, without the name lookup Microsoft.Data.Sqlite builds per result. Never for hand-written SQL. |
 | `ReadAll` / `ReadAllAsync` / `ReadAllStreamAsync` | mapper | All rows → `List<T>` (ordinals once), or an unbuffered `IAsyncEnumerable<T>` stream. |
-| `BindParameters(command, row)` | mapper | One typed `DbParameter` per column, named like the column. `null` → `DBNull`. |
+| `BindParameters(command, row)` | mapper | One typed `DbParameter` per column, named like the column; on Microsoft.Data.Sqlite with its `@` (`@customer_name`), which SQLite binds without first trying the bare name. `null` → `DBNull`. |
 | `TableName`, `Columns.*`, `Columns.All`, `Columns.AllParameters`, `Columns.AllAssignments`, `Insert`, `Select` | mapper | `const string`s for composing hand-written SQL, names [quoted where needed](#names-and-quoting) (`AllAssignments` = the `UPDATE … SET` list; `Insert`/`Select` are clause-free — pure column enumeration, compose as consts, never a predicate). |
 | `Instance` | mapper | The cached singleton. |
 | `Order.SqlMapper`, `Order.InsertCommandText` | **row** | The self-mapping contract (`ISqlRecord<Order>`) the query extensions resolve `T.SqlMapper` through. |
@@ -313,6 +329,113 @@ var page = await db.QueryAsync<Order>($"{Order.Select} {where} LIMIT {limit}", c
   `ELSQL042`; where it is trusted, suppress it on that member with a justification:
   `[SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The schema comes from configuration.")]`.
 
+### Declared queries
+
+A statement whose text never changes can be declared instead of composed: plain SQL with `@name` placeholders in
+`[SqlQuery]` on a `static partial` method, kept in the handler that runs it, whose body the generator writes
+([ADR-0194](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md)). It is the same SQL an interpolated statement holds, written once, with nothing to compose at run
+time:
+
+```csharp
+public sealed partial class ListOpenOrders(ISqlSession db)
+    : IHandler<ListOpenOrders.Query, Result<List<OrderRow>>> {
+    public sealed record Query(CustomerId CustomerId) : IQuery;
+
+    public async ValueTask<Result<List<OrderRow>>> HandleAsync(Query query, CancellationToken ct) {
+        return await OpenOrdersAsync(db, query.CustomerId, OrderStatus.Open, ct);
+    }
+
+    [SqlQuery("""
+        SELECT id, customer_id, status, total, created_at
+        FROM orders
+        WHERE customer_id = @customerId AND status = @status
+        ORDER BY created_at DESC
+        """)]
+    private static partial Task<List<OrderRow>> OpenOrdersAsync(
+        ISqlStatementSession db, CustomerId customerId, OrderStatus status, CancellationToken ct);
+}
+```
+
+- **The method.** `static partial` in a `partial` type, of any accessibility. Its first parameter is the session
+  (`ISqlStatementSession` or a type that implements it), its last may be a `CancellationToken`, and every other
+  parameter is one value: a scalar, an enum or a type with a
+  [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value), nullable or not. It answers `Task` or
+  `ValueTask` of `List<T>` (every row), `T?` (the one row, or `null`; more than one row throws
+  `InvalidOperationException`) or `int` (the rows changed), where `T` is a `[SqlRecord]` of the project or of a
+  referenced assembly. Anything else is `ELSQL070`.
+- **The placeholders.** `@name` binds the parameter spelled exactly so; a name used twice binds once. A placeholder
+  without a parameter, or a parameter no placeholder names, is `ELSQL069`. An `@` inside a string, a quoted name, a
+  comment or a dollar-quoted body is text. A `$1` the SQL numbers itself, or a second statement after a `;`, is
+  `ELSQL071`. A `?` is left alone: it is PostgreSQL's `jsonb` operator. A group `(@p IS NULL OR …)` is an
+  [optional filter](#optional-filters).
+- **Binding and reading.** Each value binds as a column of its type does in a generated binder: an enum as its
+  storage, a converted type through its converter, a `DateTimeOffset` as its UTC instant, a `null` with the type its
+  values have. The rows are read by the record's mapper. The query runs on the session's connection, in its
+  transaction.
+- **Per provider.** On PostgreSQL the command carries the text with `$1`, `$2` numbered by each name's first
+  appearance, computed when the project builds, and its parameters unnamed, so Npgsql sends it without parsing it and
+  prepares it like any statement the tier runs ([What the tier does per provider](#what-the-tier-does-per-provider)).
+  On any other provider it carries the text as written. [Listeners](#observability) see the text as written, with
+  the parameters named.
+- **Checked like any fixed text.** A declared query is a [described statement](#described-statements): `db snapshot`
+  describes it, its placeholders written `@p0`, `@p1` like an interpolated statement's, and the build checks it against the description (`ELSQL037`–`ELSQL041`), with
+  the record the method answers as the record it reads. Over the table of a [tenant-scoped](#rows-per-tenant) record
+  it must name the tenant column (`ELSQL068`); a query meant for every tenant says so with
+  `[SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "…")]` on the method.
+
+Keep the method where it is used: in the handler, or in its module when two handlers run the same query. There is no
+interface to implement and no repository to inject; the method is the query.
+
+#### Optional filters
+
+A filter the caller may leave out is written in plain SQL as a group that holds when its value is null:
+
+```csharp
+[SqlQuery("""
+    SELECT id, title, author, created_at FROM books
+    WHERE (@title IS NULL OR title ILIKE '%' || @title || '%')
+      AND (@author IS NULL OR author = @author)
+    ORDER BY created_at DESC, id
+    """)]
+private static partial Task<List<BookRow>> SearchAsync(
+    ISqlStatementSession db, string? title, string? author, CancellationToken ct);
+```
+
+Run as one text, such a query is planned for no call in particular: SQLite scans the whole table on every call, and
+PostgreSQL, once a few calls left every filter out, keeps a plan that scans the table for calls that set one too. So
+the generator folds each **optional filter** when the project builds
+([spec 0044](https://github.com/swimmesberger/Elarion/blob/main/specs/0044-sql-query-variants.md)): for every
+combination of its parameters being null or not it writes a **query variant**, the SQL with each filter replaced by
+`(TRUE)` or by its condition in parentheses, and the call runs the variant its values choose. A call with `author`
+set and `title` null runs `WHERE (TRUE) AND (author = @author)`, which the database plans with the index on
+`author`.
+
+- **Exact by construction.** `@p IS NULL` is true or false, never unknown, so the group equals `(TRUE)` where `p` is
+  null and its condition where it is not, wherever it stands: under `NOT`, in a `CASE`, a subquery, a common table
+  expression, or another filter's condition. Each variant answers the rows the SQL as written answers. A volatile
+  function in a condition (`nextval`, `random`) is not called where its filter folds to `(TRUE)`; neither database
+  promises to call it there anyway.
+- **One shape.** An optional filter is a parenthesised group whose first words are `@p IS NULL OR`, holding one
+  condition (no comma at its own level), with `p` a nullable parameter (`string?`, `int?`, a nullable enum or
+  converted type). Keywords in any case, comments between them. Nothing in a string, a quoted name, a dollar-quoted
+  body or a comment is folded. A null test written any other way (`@p::text IS NULL`, `NOT @p IS NULL`, the test
+  second, no parentheses) runs as written and is the information `ELSQL073`. The same parameter in several filters is
+  one choice.
+- **Chosen from the bound value.** A variant is chosen by whether each value is null as it is bound, after its
+  converter: the value the database tests.
+- **Checked per variant.** Each variant is a described statement: `db snapshot` describes it and the build checks it
+  (`ELSQL037`–`ELSQL041`, `ELSQL068`; a finding the variants share is reported once). A filter that holds a query's
+  only test of the tenant column leaves a variant without it, which is `ELSQL068`. Listeners see the variant that
+  runs.
+- **Limits.** At most five parameters with optional filters, 32 variants: more is the warning `ELSQL072`, and the query
+  runs as one text. `[SqlQuery(sql, FoldOptionalFilters = false)]` runs a query as one text on purpose.
+
+**Which form to write.** A query whose text is fixed, optional filters included, is declared: its text is decided
+once, checked against the snapshot as written, bound without composing anything per call, and readable on its own.
+Interpolate when the shape changes with the request beyond a filter (a sort a request names, an `IN` list, filters
+over more than five parameters), when it answers a single value (`ExecuteScalarAsync`), or when it streams rows:
+declared queries answer rows and the rows changed only.
+
 ### Array parameters
 
 Where SQL expects a single **array value** rather than a list — PostgreSQL's `= ANY(…)`, `<> ALL(…)`,
@@ -346,8 +469,9 @@ use `IN {collection}` there.
 
 ### Optional filters without a query DSL
 
-`SqlWhere` is the answer to the dominant call-site shape — a list with optional filters — without a
-query builder. Accumulate parenthesized predicate fragments; it renders `WHERE (a) AND (b)` or nothing,
+In a [declared query](#optional-filters), write an optional filter as `(@p IS NULL OR …)`: it is folded into a fixed
+text per combination when the project builds. In an interpolated statement, `SqlWhere` is the answer to the dominant
+call-site shape — a list with optional filters — without a query builder. Accumulate parenthesized predicate fragments; it renders `WHERE (a) AND (b)` or nothing,
 so `WHERE 1=1` disappears and the *same* accumulator drives a page query and its `count(*)`:
 
 ```csharp
@@ -1470,14 +1594,15 @@ Representative numbers (Apple M4 Pro, .NET 10, PostgreSQL 17 in a container; 202
 The key statements have their own gate (`--filter "*SqlKeyStatement*"`): each against the interpolated statement a
 handler would write in its place, on the same session. They bind the key through the generated binder instead of
 building a statement per call, so they allocate less and run within noise (Apple M4 Pro, .NET 11, PostgreSQL 17;
-2026-12):
+2026-12; the allocations measured again once both sides went to PostgreSQL with positional parameters, which took
+0.1 to 0.4 KB off each, the times from the run before):
 
 | Call | Hand-written | Key statement | Allocated (hand-written → key statement) |
 | --- | --- | --- | --- |
-| `FindAsync(Order.ByKey(id))` | 171.8 μs | 170.0 μs (0.99×) | 2.41 KB → 1.69 KB (0.70×) |
-| `UpdateAsync(row)` (version compared, row read back) | 195.1 μs | 192.2 μs (0.99×) | 3.47 KB → 2.52 KB (0.73×) |
-| `UpdateAsync(Order.ByKey(id), Order.Set.X(v))` | 177.0 μs | 184.4 μs (1.04×, within noise) | 2.28 KB → 2.06 KB (0.90×) |
-| `DeleteAsync(Order.ByKey(id))` | 170.1 μs | 166.7 μs (0.98×) | 1.77 KB → 1.26 KB (0.71×) |
+| `FindAsync(Order.ByKey(id))` | 171.8 μs | 170.0 μs (0.99×) | 2.23 KB → 1.50 KB (0.67×) |
+| `UpdateAsync(row)` (version compared, row read back) | 195.1 μs | 192.2 μs (0.99×) | 3.05 KB → 2.08 KB (0.68×) |
+| `UpdateAsync(Order.ByKey(id), Order.Set.X(v))` | 177.0 μs | 184.4 μs (1.04×, within noise) | 2.05 KB → 1.84 KB (0.90×) |
+| `DeleteAsync(Order.ByKey(id))` | 170.1 μs | 166.7 μs (0.98×) | 1.64 KB → 1.13 KB (0.69×) |
 
 [Related rows](#related-rows) have theirs (`--filter "*RelatedRows*"`): twenty parents with five children each,
 against `WHERE id = ANY({SqlArray.Of(ids)})` and, for the children, the same statement over `parent_id` grouped with
@@ -1489,6 +1614,30 @@ a shared container runtime, which ranged from 0.7 to 3 ms per call for both side
 | `FindManyAsync(Order.ByKeys(ids))` | 4.36 KB → 4.34 KB (0.99×) |
 | `FindManyAsync(keys, RowLockMode.NoKeyUpdate)` | 4.49 KB → 4.37 KB (0.97×) |
 | `FindChildrenAsync(OrderLine.ForeignKeys.Order, orders)` with `Of(order)` per order | 19.99 KB → 22.38 KB (1.12×): the per-parent lists the grouping keeps |
+
+### What the tier does per provider
+
+The tier runs each statement the way its provider runs it fastest
+([ADR-0193](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md)):
+
+- **PostgreSQL** prepares the statements a connection runs often on the server: `AddElarionPostgreSql` sets
+  `Max Auto Prepare=64` unless the connection string sets `Max Auto Prepare` itself. Npgsql prepares a statement once a
+  connection ran it five times (`Auto Prepare Min Usages`); the server then skips parsing and planning it, which saved
+  30 to 70 µs per execution of a read by key in a local measurement. A pooler in transaction mode must keep prepared
+  statements for this (PgBouncer 1.21 or later with `max_prepared_statements` above 0); behind one that cannot, set
+  `Max Auto Prepare=0`. A data source the host builds itself and passes to `AddElarionPostgreSql` keeps its own setting.
+  And every command the tier executes goes to Npgsql with positional parameters (`$1`, `$2`), which it sends without
+  parsing the text. An interpolated statement numbers its own values; any other command is rewritten from `@name` once
+  per text and the result kept. A statement still reads named wherever you see it (the generated constants,
+  `SqlStatement.Text`, an `ISqlCommandListener`), and only Npgsql's own log shows `$n`. A command the rewrite cannot
+  number exactly (two statements in one text, a text with its own `$1`) stays named, as Npgsql binds it otherwise.
+  Commands you build and execute yourself are untouched. The generated binders add their parameters in the order of
+  their placeholders, so the rewrite does not reorder them, and declare the type of a null (a `Guid?`, a `string?`),
+  so a statement prepared for a value also serves a null: Npgsql matches a prepared statement by its parameters'
+  types, and runs one whose null has no type unprepared.
+- **SQLite** gets parameter names with their `@` (`@customer_name`), which Microsoft.Data.Sqlite finds without first
+  trying the bare name, and the rows of the tier's own statements are read by position, without the dictionary of
+  column names Microsoft.Data.Sqlite builds for a lookup by name.
 
 ### Against EF Core
 

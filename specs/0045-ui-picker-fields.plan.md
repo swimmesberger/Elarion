@@ -1,13 +1,13 @@
 ---
 type: Plan
-title: "Plan 0043: Combobox, date, duration and sheet components"
-description: "How spec 0043 is built: parsing and search state in the headless package, the primitives and fields in the styled package on Radix alone, the Billing sample's invoice form, and where the tests sit."
+title: "Plan 0045: Combobox, date, duration and sheet components"
+description: "How spec 0045 is built: parsing and search state in the headless package, the primitives and fields in the styled package on Radix alone, the Billing sample's invoice form, and where the tests sit."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-12T12:00:00Z }
 status: stable
 ---
-# Plan 0043: Combobox, date, duration and sheet components
+# Plan 0045: Combobox, date, duration and sheet components
 
-Builds [spec 0043](0043-ui-picker-fields.md). It relies on [ADR-0112](../docs/decisions/0112-elarion-ships-ui-components.md)
+Builds [spec 0045](0045-ui-picker-fields.md). It relies on [ADR-0112](../docs/decisions/0112-elarion-ships-ui-components.md)
 and [ADR-0148](../docs/decisions/0148-ui-state-lives-in-the-headless-package.md) and creates no ADR: every choice
 below follows from those two, or is revisable without breaking a caller.
 
@@ -64,8 +64,9 @@ for both. The limit messages take `{min}` and `{max}` formatted by the shell. Th
 
 - `ListClients` takes an optional `Search` (a name or number prefix, matched case-insensitively, its own `%` and `_`
   matched as text) and keeps its existing order; the regenerated schema shows it as `search`. (`Query` is the
-  request record's own name, so a member cannot take it.) The new statement is described in the schema snapshot
-  (`db snapshot`).
+  request record's own name, so a member cannot take it.) The handler's declared query takes the prefix as an
+  optional filter, `(@prefix IS NULL OR …)`, so the generator writes one text without the search and one with it
+  ([spec 0044](0044-sql-query-variants.md)); both are described in the schema snapshot (`db snapshot`).
 - `InvoiceForm` replaces its `SelectField` over all clients with `ComboboxField` over `clients.list`, and the
   `TextField type="date"` with `DateField`.
 - The sample has no length of time to enter, so `DurationField` is covered by the package tests only. The
