@@ -850,6 +850,12 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **An integration event nobody consumes is published to no one** (`Elarion.Messaging.Outbox`, ADR-0195). The outbox
+  failed the publishing command with `InvalidOperationException` when the application registered no consumer of the
+  event's type, so a packaged module that announces an event broke every application that does not react to it, its
+  own reference host included. The publish now writes no row and the command goes on; a consumer without a stable id
+  still fails it. An application that relied on the exception to find a missing consumer finds it in that consumer's
+  tests.
 - **The SQL tier sends its commands to PostgreSQL with positional parameters** (`Elarion.Sql`). Npgsql parses and
   rewrites a text with named parameters on every execution, and sends one whose parameters are all unnamed as written:
   an interpolated statement the tier runs is now bound as `$1`, `$2` from its own numbering, and every other text the
