@@ -10,7 +10,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// sheet shows it beside the client picker. Requires <c>invoices.unbilledTime</c>, its own name (ADR-0141).
 /// </summary>
 [Handler("invoices.unbilledTime")]
-public sealed class GetUnbilledTime(ISqlSession db, ICurrentUser user)
+public sealed partial class GetUnbilledTime(ISqlSession db, ICurrentUser user)
     : IHandler<GetUnbilledTime.Query, Result<GetUnbilledTime.Response, InvoiceClientNotFound>> {
     public sealed record Query : IQuery {
         public required Guid ClientId { get; init; }
@@ -23,9 +23,11 @@ public sealed class GetUnbilledTime(ISqlSession db, ICurrentUser user)
         var client = await db.FindAsync(Client.ByKey(query.ClientId), ct);
         if (client is null || client.OwnerId != user.UserId) return new InvoiceClientNotFound(query.ClientId);
 
-        // One value, not rows: exactly one row of one column, read as an int because the statement casts it to integer.
-        var minutes = await db.QueryValueAsync<int>(
-            $"SELECT coalesce(sum(minutes), 0)::integer FROM {UnbilledTime.Table} WHERE client_id = {query.ClientId}", ct);
-        return new Response(minutes);
+        return new Response(await MinutesOfAsync(db, query.ClientId, ct));
     }
+
+    // The statement returns one row of one column, so the int is that value (spec 0047): the sum, cast to integer so
+    // it reads as an int. A client without unbilled time sums to 0, not NULL.
+    [SqlQuery("SELECT coalesce(sum(minutes), 0)::integer FROM unbilled_time WHERE client_id = @clientId")]
+    private static partial Task<int> MinutesOfAsync(ISqlStatementSession db, Guid clientId, CancellationToken ct);
 }
