@@ -88,17 +88,32 @@ public sealed partial class SqlRecordMapperGenerator {
 
         public bool AcrossTenants { get; init; }
 
-        public bool Emit => Diagnostics.Count == 0;
+        // The parameters an optional filter tests, in the method's order: bit i of a variant's mask is the i-th
+        // (spec 0044). Empty when the query runs as one text.
+        public EquatableArray<string> Guards { get; init; } = EquatableArray<string>.Empty;
 
-        // The site the descriptions and the tenant check see: the text in the form of every fixed-text statement, its
+        public EquatableArray<QueryVariantModel> Variants { get; init; } = EquatableArray<QueryVariantModel>.Empty;
+
+        // A warning or a note (ELSQL072, ELSQL073) does not stop the generator writing the method.
+        public bool Emit => !Diagnostics.Any(static d => d.Severity == DiagnosticSeverity.Error);
+
+        // The sites the descriptions and the tenant check see: the text in the form of every fixed-text statement, its
         // placeholders @p0, @p1 by first appearance, which the describer derives the parameters of and plans (an
-        // interpolated statement of the same SQL shares its description), and the record the method answers.
-        public StatementSiteModel Site => new(
-            ImmutableArray.Create(new StatementPart(StatementPartKind.Literal, CatalogText, null, null, false)).ToEquatableArray(),
-            Result == QueryResultKind.Count ? null : RecordFqn, "", "", Location) {
-            ReaderNamespace = ReaderNamespace,
-            AcrossTenants = AcrossTenants
-        };
+        // interpolated statement of the same SQL shares its description), and the record the method answers; one per
+        // query variant when the query has them.
+        public EquatableArray<StatementSiteModel> Sites => (Variants.Count == 0
+                ? ImmutableArray.Create(Site(CatalogText))
+                : Variants.Select(variant => Site(variant.CatalogText)).ToImmutableArray())
+            .ToEquatableArray();
+
+        private StatementSiteModel Site(string text) {
+            return new StatementSiteModel(
+                ImmutableArray.Create(new StatementPart(StatementPartKind.Literal, text, null, null, false)).ToEquatableArray(),
+                Result == QueryResultKind.Count ? null : RecordFqn, "", "", Location) {
+                ReaderNamespace = ReaderNamespace,
+                AcrossTenants = AcrossTenants
+            };
+        }
     }
 
     private static IncrementalValuesProvider<DeclaredQueryModel> InitializeDeclaredQueries(
@@ -215,6 +230,12 @@ public sealed partial class SqlRecordMapperGenerator {
                         $"The parameter '{value}' of '{label}' is named by no placeholder of its SQL"));
         }
 
+        // Optional filters fold into query variants (spec 0044), once the method and its text are sound.
+        var fold = attribute.NamedArguments.FirstOrDefault(static a => a.Key == "FoldOptionalFilters").Value.Value is not false;
+        var (guards, variants) = sql is not null && diagnostics.Count == 0
+            ? ReadQueryVariants(sql, parameters, fold, label, location, diagnostics)
+            : (EquatableArray<string>.Empty, EquatableArray<QueryVariantModel>.Empty);
+
         var enclosing = method.ContainingNamespace;
         return new DeclaredQueryModel(
             enclosing is { IsGlobalNamespace: false } ? enclosing.ToDisplayString() : "",
@@ -234,7 +255,9 @@ public sealed partial class SqlRecordMapperGenerator {
             location) {
             ReaderNamespace = enclosing is { IsGlobalNamespace: false } ? enclosing.ToDisplayString() : "",
             AcrossTenants = SuppressesTenantCheck(method),
-            Provider = rules.Provider
+            Provider = rules.Provider,
+            Guards = guards,
+            Variants = variants
         };
     }
 
@@ -472,6 +495,24 @@ public sealed partial class SqlRecordMapperGenerator {
 
         var signature = string.Join(", ", query.Parameters.Select(static p => (p.IsThis ? "this " : "") + p.TypeFqn + " " + Escape(p.Name)));
         var accessibility = query.Accessibility.Length > 0 ? query.Accessibility + " " : "";
+        var body = query.Variants.Count > 0
+            ? VariantQueryBody(query, accessibility, signature, session, cancellation)
+            : QueryBody(query, accessibility, signature, session, cancellation);
+
+        foreach (var line in body.ToString().TrimEnd().Split('\n'))
+            builder.Append(line.Length > 0 ? indent : "").AppendLine(line.TrimEnd('\r'));
+
+        for (var depth = query.Types.Count - 1; depth >= 0; depth--)
+            builder.AppendLine(new string(' ', depth * 4) + "}");
+
+        var hint = (query.Namespace.Length > 0 ? query.Namespace + "." : "")
+                   + string.Join(".", query.Types.Select(static t => t.Name)) + "." + query.Name;
+        context.AddSource(Sanitize(hint) + ".SqlQuery.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
+    }
+
+    /// <summary>The body of a declared query that runs as one text.</summary>
+    private static StringBuilder QueryBody(DeclaredQueryModel query, string accessibility, string signature,
+        string session, string cancellation) {
         var body = new StringBuilder();
         body.AppendLine($$"""
                           /// <summary>The declared query (ADR-0194), as its attribute writes it.</summary>
@@ -495,9 +536,7 @@ public sealed partial class SqlRecordMapperGenerator {
         foreach (var placeholder in query.Placeholders) {
             var parameter = query.Parameters.First(p => p.Role == QueryParameterRole.Value && p.Name == placeholder);
             var column = parameter.Column!;
-            var value = column.Kind == ColumnKind.EnumText
-                ? $"(object?)global::Elarion.Sql.SqlValueConversions.ToProvider<{parameter.TypeFqn}>({Escape(placeholder)}) ?? global::System.DBNull.Value"
-                : BindExpression(column, Escape(placeholder));
+            var value = QueryValue(query, parameter);
             body.AppendLine($$"""
 
                                       __parameter = __command.CreateParameter();
@@ -515,15 +554,9 @@ public sealed partial class SqlRecordMapperGenerator {
         var names = string.Join(", ", query.Placeholders.Select(static name => SourceLiterals.String(name)));
         body.AppendLine();
         body.AppendLine($"                global::Elarion.Sql.SqlDeclaredQueries.Notify(__command, __named, __isPositional, [{names}]);");
-        var run = query.Result switch {
-            QueryResultKind.List => $"global::Elarion.Sql.SqlDeclaredQueries.ReadAllAsync<{query.RecordFqn}>(__command, {cancellation})",
-            QueryResultKind.Single =>
-                $"global::Elarion.Sql.SqlDeclaredQueries.ReadSingleOrDefaultAsync<{query.RecordFqn}>(__command, {cancellation})",
-            _ => $"global::Elarion.Sql.SqlDeclaredQueries.ExecuteAsync(__command, {cancellation})"
-        };
         body.AppendLine($$"""
 
-                                      return await {{run}}.ConfigureAwait(false);
+                                      return await {{QueryRun(query, cancellation)}}.ConfigureAwait(false);
                                   }
                               }
                               finally {
@@ -531,16 +564,128 @@ public sealed partial class SqlRecordMapperGenerator {
                               }
                           }
                           """);
+        return body;
+    }
 
-        foreach (var line in body.ToString().TrimEnd().Split('\n'))
-            builder.Append(line.Length > 0 ? indent : "").AppendLine(line.TrimEnd('\r'));
+    /// <summary>The call that runs the command and answers what the method answers.</summary>
+    private static string QueryRun(DeclaredQueryModel query, string cancellation) {
+        return query.Result switch {
+            QueryResultKind.List => $"global::Elarion.Sql.SqlDeclaredQueries.ReadAllAsync<{query.RecordFqn}>(__command, {cancellation})",
+            QueryResultKind.Single =>
+                $"global::Elarion.Sql.SqlDeclaredQueries.ReadSingleOrDefaultAsync<{query.RecordFqn}>(__command, {cancellation})",
+            _ => $"global::Elarion.Sql.SqlDeclaredQueries.ExecuteAsync(__command, {cancellation})"
+        };
+    }
 
-        for (var depth = query.Types.Count - 1; depth >= 0; depth--)
-            builder.AppendLine(new string(' ', depth * 4) + "}");
+    /// <summary>The value a parameter binds, as an interpolated statement binds it.</summary>
+    private static string QueryValue(DeclaredQueryModel query, QueryParameterModel parameter) {
+        return parameter.Column!.Kind == ColumnKind.EnumText
+            ? $"(object?)global::Elarion.Sql.SqlValueConversions.ToProvider<{parameter.TypeFqn}>({Escape(parameter.Name)}) ?? global::System.DBNull.Value"
+            : BindExpression(parameter.Column, Escape(parameter.Name));
+    }
 
-        var hint = (query.Namespace.Length > 0 ? query.Namespace + "." : "")
-                   + string.Join(".", query.Types.Select(static t => t.Name)) + "." + query.Name;
-        context.AddSource(Sanitize(hint) + ".SqlQuery.g.cs", SourceText.From(builder.ToString(), Encoding.UTF8));
+    /// <summary>
+    /// The body of a declared query with optional filters (spec 0044). Each value is computed once, as it is bound; the
+    /// mask of those that are not null picks the variant's texts from constants, and the variant binds its own
+    /// placeholders in its own order through a static binder per parameter. Nothing is built or parsed per call.
+    /// </summary>
+    private static StringBuilder VariantQueryBody(DeclaredQueryModel query, string accessibility, string signature,
+        string session, string cancellation) {
+        var values = query.Parameters.Where(static p => p.Role == QueryParameterRole.Value).ToList();
+        var body = new StringBuilder();
+        var arguments = string.Join("", values.Select(static p => ", " + Escape(p.Name)));
+        var parameters = string.Join("", values.Select(static p => ", " + p.TypeFqn + " " + Escape(p.Name)));
+
+        // The async method holds only what the one-text body holds across its awaits; choosing the variant and binding
+        // run in a synchronous local function, so the values, the mask and the texts are not stored in its state machine.
+        body.AppendLine($$"""
+                          /// <summary>The declared query (ADR-0194), run as the query variant its values choose (spec 0044).</summary>
+                          {{accessibility}}static async partial {{query.ReturnTypeFqn}} {{query.Name}}({{signature}}) {
+                              var __connection = await {{Escape(session)}}.GetConnectionAsync({{cancellation}}).ConfigureAwait(false);
+                              var __wasClosed = await global::Elarion.Sql.SqlDeclaredQueries.OpenAsync(__connection, {{cancellation}}).ConfigureAwait(false);
+                              try {
+                                  var __command = __Command(__connection, {{Escape(session)}}{{arguments}});
+                                  await using (global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(__command, false)) {
+                                      return await {{QueryRun(query, cancellation)}}.ConfigureAwait(false);
+                                  }
+                              }
+                              finally {
+                                  if (__wasClosed) await __connection.CloseAsync().ConfigureAwait(false);
+                              }
+
+                              static global::System.Data.Common.DbCommand __Command(global::System.Data.Common.DbConnection __connection, global::Elarion.Sql.ISqlStatementSession __session{{parameters}}) {
+                          """);
+        for (var i = 0; i < values.Count; i++)
+            body.AppendLine($"        object? __value{i} = {QueryValue(query, values[i])};");
+
+        var bits = query.Guards.Select((guard, bit) =>
+            $"(__value{values.FindIndex(v => v.Name == guard)} is null or global::System.DBNull ? 0 : {1 << bit})");
+        body.AppendLine($"        var __variant = {string.Join(" | ", bits)};");
+        foreach (var (local, text) in new[] { ("__named", 0), ("__positional", 1) }) {
+            body.AppendLine($"        var {local} = __variant switch {{");
+            for (var v = 0; v < query.Variants.Count; v++) {
+                var variant = query.Variants[v];
+                var literal = SourceLiterals.String(text == 0 ? variant.NamedText : variant.PositionalText);
+                var label = v == query.Variants.Count - 1 ? "_" : variant.Mask.ToString(CultureInfo.InvariantCulture);
+                body.AppendLine($"            {label} => {literal},");
+            }
+
+            body.AppendLine("        };");
+        }
+
+        body.AppendLine("""
+                                var __command = global::Elarion.Sql.SqlDeclaredQueries.CreateCommand(
+                                    __connection, __session, __named, __positional, out var __isPositional);
+                                try {
+                                    switch (__variant) {
+                        """);
+        foreach (var variant in query.Variants) {
+            body.AppendLine($"                case {variant.Mask.ToString(CultureInfo.InvariantCulture)}:");
+            foreach (var placeholder in variant.Placeholders) {
+                var i = values.FindIndex(v => v.Name == placeholder);
+                body.AppendLine($"                    __command.Parameters.Add(__Bind{i}(__command, __isPositional, {Escape(placeholder)}, __value{i}));");
+            }
+
+            var names = string.Join(", ", variant.Placeholders.Select(static name => SourceLiterals.String(name)));
+            body.AppendLine($"                    global::Elarion.Sql.SqlDeclaredQueries.Notify(__command, __named, __isPositional, [{names}]);");
+            body.AppendLine("                    break;");
+        }
+
+        body.AppendLine("""
+                                    }
+
+                                    return __command;
+                                }
+                                catch {
+                                    __command.Dispose();
+                                    throw;
+                                }
+                            }
+                        """);
+
+        // A binder per parameter, as the one-text body binds each placeholder.
+        for (var i = 0; i < values.Count; i++) {
+            var parameter = values[i];
+            var column = parameter.Column!;
+            body.AppendLine();
+            body.AppendLine($$"""
+                                  static global::System.Data.Common.DbParameter __Bind{{i}}(global::System.Data.Common.DbCommand __into, bool __byPosition, {{parameter.TypeFqn}} __typed, object? __value) {
+                                      var __parameter = __into.CreateParameter();
+                                      if (!__byPosition) __parameter.ParameterName = {{SourceLiterals.String("@" + parameter.Name)}};
+                              """);
+            if (NpgsqlParameterType(column, query.Provider, "__npgsql") is { } assignment)
+                body.AppendLine($"        if (__parameter is global::Npgsql.NpgsqlParameter __npgsql) {assignment}");
+            else if (NullDbType(column) is { } dbType)
+                body.AppendLine($"        if (__typed is null) __parameter.DbType = global::System.Data.DbType.{dbType};");
+            body.AppendLine("""
+                                    __parameter.Value = __value;
+                                    return __parameter;
+                                }
+                            """);
+        }
+
+        body.AppendLine("}");
+        return body;
     }
 
     private static string Escape(string identifier) {

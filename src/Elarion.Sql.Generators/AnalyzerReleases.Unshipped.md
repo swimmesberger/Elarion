@@ -57,3 +57,5 @@
  ELSQL069 | Elarion.Sql | Error    | A declared query's placeholder names no parameter, or a parameter is named by no placeholder
  ELSQL070 | Elarion.Sql | Error    | The generator cannot write a declared query's method
  ELSQL071 | Elarion.Sql | Error    | A declared query numbers its own placeholders or holds more than one statement
+ ELSQL072 | Elarion.Sql | Warning  | A declared query has more optional filters than are folded
+ ELSQL073 | Elarion.Sql | Info     | A null test of a parameter is not an optional filter

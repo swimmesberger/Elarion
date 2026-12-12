@@ -453,6 +453,24 @@ public sealed class SqlTenantRowsGeneratorTests {
         source.Substring(warning.Location.SourceSpan.Start, warning.Location.SourceSpan.Length).Should().Contain("WHERE name = @name\")");
     }
 
+    [Fact]
+    public void AnOptionalFilterThatHoldsTheOnlyTenantTest_IsELSQL068_ForTheVariantWithoutIt() {
+        var source = Record(Records + """
+
+            public static partial class Queries {
+                [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE (@tenant IS NULL OR tenant_id = @tenant)")]
+                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> MaybeScopedAsync(ISqlStatementSession db, Guid? tenant);
+
+                [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE tenant_id = @tenant AND (@name IS NULL OR name = @name)")]
+                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> ScopedAsync(ISqlStatementSession db, Guid tenant, string? name);
+            }
+            """);
+        var result = Generate(source);
+
+        var warning = result.Diagnostics.Where(d => d.Id == "ELSQL068").Should().ContainSingle().Which;
+        source.Substring(warning.Location.SourceSpan.Start, warning.Location.SourceSpan.Length).Should().Contain("@tenant IS NULL OR");
+    }
+
     private static string Record(string body) {
         return $$"""
                  #nullable enable

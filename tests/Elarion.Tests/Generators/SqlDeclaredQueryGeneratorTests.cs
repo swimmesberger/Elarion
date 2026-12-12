@@ -12,7 +12,7 @@ namespace Elarion.Tests.Generators;
 /// Declared queries in the generator (spec 0043): the body written for a <c>[SqlQuery]</c> method, its text in both
 /// forms, ELSQL069 to ELSQL071, and the declared query as a fixed-text statement for the descriptions and their checks.
 /// </summary>
-public sealed class SqlDeclaredQueryGeneratorTests {
+public sealed partial class SqlDeclaredQueryGeneratorTests {
     private const string ScriptText = "CREATE TABLE devices (device_id text PRIMARY KEY);\n";
 
     private static readonly SchemaTable Devices = new() {
@@ -288,7 +288,13 @@ public sealed class SqlDeclaredQueryGeneratorTests {
         var generated = string.Join("\n", driver.GetRunResult().GeneratedTrees
             .Where(tree => tree.FilePath.EndsWith(".SqlQuery.g.cs", StringComparison.Ordinal))
             .Select(tree => tree.GetText().ToString()));
-        return ([.. output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)], generated.Replace("\r\n", "\n"));
+        // A consuming project may treat warnings as errors: the generated code raises none.
+        var generatedPaths = driver.GetRunResult().GeneratedTrees.Select(tree => tree.FilePath).ToHashSet();
+        return ([
+            .. output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error
+                                                  || (d.Severity == DiagnosticSeverity.Warning
+                                                      && generatedPaths.Contains(d.Location.SourceTree?.FilePath ?? "")))
+        ], generated.Replace("\r\n", "\n"));
     }
 
     private static GeneratorDriver Driver(SchemaSnapshot? snapshot) {

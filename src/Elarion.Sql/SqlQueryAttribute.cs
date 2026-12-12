@@ -22,6 +22,14 @@ namespace Elarion.Sql;
 /// placeholder names, is <c>ELSQL069</c>; a method the generator cannot implement is <c>ELSQL070</c>; positional
 /// placeholders or two statements are <c>ELSQL071</c>.
 /// </para>
+/// <para>
+/// An optional filter, a parenthesised group <c>(@p IS NULL OR condition)</c> where <c>p</c> is a nullable parameter, is
+/// folded when the project builds (spec 0044): for every combination of such parameters being null or not, the
+/// generator writes a query variant with each filter replaced by <c>(TRUE)</c> or by its condition, and the call runs
+/// the variant that matches its values. Each variant means what the declared SQL means and is described, checked and
+/// planned on its own. More than five such parameters is <c>ELSQL072</c> and runs the SQL as one text; a null test the
+/// generator does not fold is <c>ELSQL073</c>.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
@@ -41,4 +49,11 @@ namespace Elarion.Sql;
 public sealed class SqlQueryAttribute([StringSyntax("Sql")] string sql) : Attribute {
     /// <summary>The query, as the database takes it, with <c>@name</c> placeholders.</summary>
     public string Sql { get; } = sql;
+
+    /// <summary>
+    /// Whether optional filters, <c>(@p IS NULL OR condition)</c> with <c>p</c> a nullable parameter, are folded into a
+    /// query variant per combination of nulls (spec 0044). <see langword="true"/> by default; <see langword="false"/>
+    /// runs the SQL as one text, as written.
+    /// </summary>
+    public bool FoldOptionalFilters { get; set; } = true;
 }

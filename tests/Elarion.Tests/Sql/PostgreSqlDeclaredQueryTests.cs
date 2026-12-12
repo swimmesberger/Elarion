@@ -51,6 +51,57 @@ public sealed class PostgreSqlDeclaredQueryTests(PostgreSqlKeyStatementsFixture 
     }
 
     [Fact]
+    public async Task AFilteredCall_AfterUnfilteredCalls_ReadsThroughTheIndex_EvenOnTheGenericPlan() {
+        SkipUnlessAvailable();
+        // Spec 0044: one text for every filter combination ends on a generic plan that scans the table once unfiltered
+        // calls ran; the variant of a filtered call is its own prepared statement, and even its generic plan uses the
+        // index.
+        var bulk = "bulk" + Guid.CreateVersion7().ToString("N")[..8] + "_";
+        await using (var setup = fixture.DataSource.CreateCommand(
+                         $"""
+                          CREATE INDEX IF NOT EXISTS key_orders_customer ON key_orders (customer);
+                          INSERT INTO key_orders (id, customer, status, shipped_at, version)
+                          SELECT gen_random_uuid(), '{bulk}' || (g % 2000), 'Open', NULL, 1 FROM generate_series(1, 20000) g;
+                          ANALYZE key_orders;
+                          """))
+            await setup.ExecuteNonQueryAsync(Ct);
+
+        try {
+            var builder = new NpgsqlDataSourceBuilder(fixture.ConnectionString);
+            builder.ConnectionStringBuilder.MaxAutoPrepare = 8;
+            builder.ConnectionStringBuilder.AutoPrepareMinUsages = 2;
+            await using var dataSource = builder.Build();
+            await using var connection = await dataSource.OpenConnectionAsync(Ct);
+            var db = connection.AsSqlSession();
+            for (var run = 0; run < 6; run++) await KeyOrderSearches.FlatAsync(db, null, null, Ct);
+            for (var run = 0; run < 3; run++)
+                (await KeyOrderSearches.FlatAsync(db, bulk + "7", null, Ct)).Should().HaveCount(10);
+
+            string name;
+            await using (var find = new NpgsqlCommand(
+                             "SELECT name FROM pg_prepared_statements WHERE statement LIKE '%(customer = $1) AND (TRUE)%'",
+                             connection))
+                name = (string)(await find.ExecuteScalarAsync(Ct))!;
+
+            var plan = new List<string>();
+            await using (var explain = new NpgsqlCommand(
+                             $"SET plan_cache_mode = force_generic_plan; EXPLAIN EXECUTE \"{name}\"('{bulk}7'); RESET plan_cache_mode;",
+                             connection))
+            await using (var reader = await explain.ExecuteReaderAsync(Ct))
+                do {
+                    while (await reader.ReadAsync(Ct)) plan.Add(reader.GetString(0));
+                } while (await reader.NextResultAsync(Ct));
+
+            plan.Should().Contain(line => line.Contains("key_orders_customer", StringComparison.Ordinal),
+                string.Join("\n", plan));
+        }
+        finally {
+            await using var cleanup = fixture.DataSource.CreateCommand($"DELETE FROM key_orders WHERE customer LIKE '{bulk}%'");
+            await cleanup.ExecuteNonQueryAsync(Ct);
+        }
+    }
+
+    [Fact]
     public async Task ADeclaredQuery_IsDescribedByDbSnapshot_UnderItsCatalogText() {
         SkipUnlessAvailable();
         // The text the generator registers for KeyOrderQueries.OfCustomerAsync: its placeholders @p0, @p1 by first

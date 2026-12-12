@@ -14,7 +14,9 @@ namespace Elarion.Benchmarks.SqlMapping;
 // find of spec 0024 runs on a second connection in a transaction held for the whole run, so the lock is re-taken on a
 // row of its own that the transaction already holds, and the other categories run outside it. The declared queries of
 // spec 0043 run in the Find and PartialUpdate categories, beside the provider command a developer writes by hand with
-// the parameter bound by position (SC-001: the declared query allocates no more than it).
+// the parameter bound by position (SC-001: the declared query allocates no more than it). The Search category is
+// spec 0044: a search with two optional filters, one set, as query variants, as one text, and composed with SqlWhere,
+// against the same query declared without optional filters (SC-003: the variants allocate no more than it).
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*SqlKeyStatement*"
 [MemoryDiagnoser]
@@ -93,6 +95,35 @@ public class PostgreSqlSqlKeyStatementBenchmarks {
     [BenchmarkCategory("Find")]
     public async Task<BenchKeyRow?> FindDeclared() {
         return await BenchKeyQueries.FindAsync(_db, _id, CancellationToken.None);
+    }
+
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("Search")]
+    public async Task<List<BenchKeyRow>> SearchWithoutOptionalFilters() {
+        return await BenchKeyQueries.NamedAsync(_db, "row", CancellationToken.None);
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("Search")]
+    public async Task<List<BenchKeyRow>> SearchVariants() {
+        return await BenchKeyQueries.SearchAsync(_db, "row", null, CancellationToken.None);
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("Search")]
+    public async Task<List<BenchKeyRow>> SearchAsOneText() {
+        return await BenchKeyQueries.SearchAsWrittenAsync(_db, "row", null, CancellationToken.None);
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("Search")]
+    public async Task<List<BenchKeyRow>> SearchComposed() {
+        string? name = "row";
+        int? minQuantity = null;
+        var where = new SqlWhere();
+        if (name is not null) where.And($"name = {name}");
+        if (minQuantity is not null) where.And($"quantity >= {minQuantity}");
+        return await _db.QueryAsync<BenchKeyRow>($"{BenchKeyRow.Select} {where}");
     }
 
     [Benchmark]
@@ -205,4 +236,19 @@ public static partial class BenchKeyQueries {
 
     [SqlQuery("UPDATE key_rows SET quantity = @quantity, version = version + 1 WHERE id = @id")]
     public static partial Task<int> SetQuantityAsync(ISqlStatementSession db, Guid id, int quantity, CancellationToken ct);
+
+    // The search of spec 0044: two optional filters, and the same query without them.
+    private const string Search = """
+        SELECT id, name, quantity, version FROM key_rows
+        WHERE (@name IS NULL OR name = @name) AND (@minQuantity IS NULL OR quantity >= @minQuantity)
+        """;
+
+    [SqlQuery("SELECT id, name, quantity, version FROM key_rows WHERE name = @name")]
+    public static partial Task<List<BenchKeyRow>> NamedAsync(ISqlStatementSession db, string name, CancellationToken ct);
+
+    [SqlQuery(Search)]
+    public static partial Task<List<BenchKeyRow>> SearchAsync(ISqlStatementSession db, string? name, int? minQuantity, CancellationToken ct);
+
+    [SqlQuery(Search, FoldOptionalFilters = false)]
+    public static partial Task<List<BenchKeyRow>> SearchAsWrittenAsync(ISqlStatementSession db, string? name, int? minQuantity, CancellationToken ct);
 }
