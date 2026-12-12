@@ -321,18 +321,21 @@ The application's host adds the package:
   module name, permissions, flags, constants and presets.
 - The client takes its transport (base URL, credentials, headers, trace propagation) from the shell contract, so
   it calls whichever host it is composed into.
-- The module binds the contribution kit to its own vocabulary. The application's vocabulary, generated from the
-  composed host, contains the module's, so the application's registry evaluates the module's `when` clauses
-  against the same names. Whether the module's manifest type is assignable to the application's registry is to
-  be checked when this is built.
+- The module binds the contribution kit to its own vocabulary, which the generator writes to `vocabulary.ts` beside
+  the client of a module schema: `Modules`, `Permissions`, `Flags` and `Roles` with their literal unions, and
+  `ModuleVocabulary` ([ADR-0200](decisions/0200-a-module-schema-s-client-writes-its-vocabulary.md)). An axis the
+  module names nothing on is `never`, so a `when` clause naming a capability the module does not have, or no longer
+  has after a regeneration, fails the UI package's type check. The application's vocabulary, generated from the
+  composed host, contains the module's, so the application's registry evaluates the module's `when` clauses against
+  the same names.
 
 ```ts
 // modules/time-tracking/web/src/index.ts
 import { createContributionKit } from "@swimmesberger/elarion-contributions"
 import { shellNavigation } from "@swimmesberger/elarion-ui-headless/react"
-import { Modules, Permissions, type ModuleName, type PermissionName } from "./generated/session-client"
+import { Modules, Permissions, type ModuleVocabulary } from "./generated/vocabulary.js"
 
-const { defineModule, contribute } = createContributionKit<{ module: ModuleName; permission: PermissionName }>()
+const { defineModule, contribute } = createContributionKit<ModuleVocabulary>()
 
 export const manifest = defineModule({
   name: Modules.TimeTracking,
@@ -340,7 +343,7 @@ export const manifest = defineModule({
   contributes: [
     contribute(shellNavigation, [{
       id: "time-tracking.my-week", label: "nav.myWeek", icon: Clock, to: "/time", order: 40,
-      when: { permission: Permissions.timeEntries.read },
+      when: { permission: Permissions.timeTracking.listEntries },
     }]),
   ],
 })
@@ -355,7 +358,9 @@ export function routes<TParent extends AnyRoute, const TPath extends string = "t
 
 Built ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md)): the manifest joins the application's
 registry, typed with the default vocabulary every module's vocabulary is assignable to. The navigation item's target
-is the module's default path: a manifest is static data and cannot follow the path the application passes.
+is the module's default path: a manifest is static data and cannot follow the path the application passes. The
+vocabulary is generated ([spec 0049](../specs/0049-module-client-vocabulary.md)); the Billing sample's time-tracking
+UI package binds its kit to it.
 
 ### 8.3 Discovery and routes in the application
 

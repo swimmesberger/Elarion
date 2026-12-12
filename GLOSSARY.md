@@ -1123,6 +1123,13 @@ An entry a frontend module adds to a typed extension point (a sidebar item, an a
 interface; it is neither a route system nor a security model.
 _Avoid_: plugin, widget, slot content
 
+**Capability vocabulary**:
+The module, flag, permission and role names a schema declares, which the client generator writes as constants and
+literal unions so that a `when` clause and a capability check name only what the server knows: an application's in
+`session-client.ts`, a module's in `vocabulary.ts`, where its `ModuleVocabulary` binds a packaged UI module's
+contribution kit (ADR-0032, ADR-0200).
+_Avoid_: capability catalog, permission list, typed names
+
 **Bound component**:
 A styled component of `@swimmesberger/elarion-ui` whose behaviour follows from a framework contract: the data
 table over a list, the command form, the confirmation, decision and preview dialogs, the error state. It renders

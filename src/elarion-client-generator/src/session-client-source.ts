@@ -1,4 +1,5 @@
 import type {RpcSchemaCapabilities} from './schema.js'
+import {applicationVocabulary, vocabularySection} from './vocabulary-source.js'
 
 export interface GenerateSessionClientSourceOptions {
   generatedBy: string
@@ -7,87 +8,6 @@ export interface GenerateSessionClientSourceOptions {
   operationName: string
   /** The schema's capability vocabulary (ADR-0032); absent on older schemas — types then fall back to `string`. */
   capabilities?: RpcSchemaCapabilities
-}
-
-const q = (value: string): string => JSON.stringify(value)
-
-/**
- * Emits the typed vocabulary section: `Modules`/`Flags`/`Permissions`/`Roles` const objects (only those with
- * entries) plus the `ModuleName`/`FlagName`/`PermissionName`/`RoleName` aliases the accessors reference. With no
- * vocabulary every alias is `string`, so the emitted accessors keep their pre-vocabulary signatures.
- */
-function vocabularySection(capabilities: RpcSchemaCapabilities | undefined): string {
-  const moduleNames = Object.keys(capabilities?.modules ?? {}).sort()
-  const flagNames = [
-    ...new Set(Object.values(capabilities?.modules ?? {}).flatMap((m) => m.features ?? [])),
-  ].sort()
-  const permissions = [...(capabilities?.permissions ?? [])].sort((a, b) =>
-    a.permission < b.permission ? -1 : a.permission > b.permission ? 1 : 0
-  )
-  const roles = [...(capabilities?.roles ?? [])].sort()
-
-  const lines: string[] = []
-
-  if (moduleNames.length > 0) {
-    lines.push('/** Module names declared by the backend (enabled at schema-export time). */')
-    lines.push('export const Modules = {')
-    for (const name of moduleNames) lines.push(`  ${q(name)}: ${q(name)},`)
-    lines.push('} as const')
-    lines.push('export type ModuleName = (typeof Modules)[keyof typeof Modules]')
-  } else {
-    lines.push('/** No module vocabulary in the schema — any string is accepted. */')
-    lines.push('export type ModuleName = string')
-  }
-  lines.push('')
-
-  if (flagNames.length > 0) {
-    lines.push('/** Flag/variant names the backend exposes to the client (the union of every client-exposed flag declaration). */')
-    lines.push('export const Flags = {')
-    for (const name of flagNames) lines.push(`  ${q(name)}: ${q(name)},`)
-    lines.push('} as const')
-    lines.push('export type FlagName = (typeof Flags)[keyof typeof Flags]')
-  } else {
-    lines.push('/** No flag vocabulary in the schema — any string is accepted. */')
-    lines.push('export type FlagName = string')
-  }
-  lines.push('')
-
-  if (permissions.length > 0) {
-    const byResource = new Map<string, Array<{ verb: string; permission: string }>>()
-    for (const entry of permissions) {
-      const list = byResource.get(entry.resource) ?? []
-      list.push({verb: entry.verb, permission: entry.permission})
-      byResource.set(entry.resource, list)
-    }
-    lines.push('/** The declared permission catalog, nested by resource → verb (values are the composed claim strings). */')
-    lines.push('export const Permissions = {')
-    for (const [resource, entries] of [...byResource.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      lines.push(`  ${q(resource)}: {`)
-      for (const {verb, permission} of entries) lines.push(`    ${q(verb)}: ${q(permission)},`)
-      lines.push('  },')
-    }
-    lines.push('} as const')
-    lines.push(
-      `export type PermissionName = ${permissions.map((p) => q(p.permission)).join(' | ')}`
-    )
-  } else {
-    lines.push('/** No permission vocabulary in the schema — any string is accepted. */')
-    lines.push('export type PermissionName = string')
-  }
-  lines.push('')
-
-  if (roles.length > 0) {
-    lines.push('/** Role names declared by the backend ([RequireRole] across enabled modules). */')
-    lines.push('export const Roles = {')
-    for (const name of roles) lines.push(`  ${q(name)}: ${q(name)},`)
-    lines.push('} as const')
-    lines.push('export type RoleName = (typeof Roles)[keyof typeof Roles]')
-  } else {
-    lines.push('/** No role vocabulary in the schema — any string is accepted. */')
-    lines.push('export type RoleName = string')
-  }
-
-  return lines.join('\n')
 }
 
 /**
@@ -135,7 +55,7 @@ export interface ClientSnapshot {
   readonly sections?: Readonly<Record<string, unknown>>
 }
 
-${vocabularySection(capabilities)}
+${vocabularySection(applicationVocabulary(capabilities), 'application')}
 
 /** The reserved OpenFeature key namespaces and their typed builders. */
 export const Keys = {

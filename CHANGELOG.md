@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A module's client carries its capability vocabulary** (`@swimmesberger/elarion-client-generator`, ADR-0200, spec
+  0049). The client generated from a module schema (`--module`) had no vocabulary: the generator writes it only into
+  `session-client.ts`, for a schema with `elarion.session`, so a packaged UI module declared its module name and
+  permissions by hand, and a removed operation left a `when` clause that compiled and hid its item. The generator now
+  writes `vocabulary.ts` for a module schema: `Modules`, `Permissions`, `Flags` and `Roles` with `ModuleName`,
+  `PermissionName`, `FlagName` and `RoleName` (an axis the module names nothing on is `never`), and `ModuleVocabulary`
+  for `createContributionKit<ModuleVocabulary>()`. Rename it with `--vocabulary <file>`. A host schema's output is
+  unchanged.
 - **A declared query answers what its statement returns: a single value, a plain row type, or nothing**
   (`Elarion.Sql`, ADR-0197, spec 0047). A `[SqlQuery]` method answered only rows of a `[SqlRecord]` or `int`, the
   rows changed, so a count, a sum or an id from `RETURNING` fell back to an interpolated `QueryValueAsync<T>`, and a

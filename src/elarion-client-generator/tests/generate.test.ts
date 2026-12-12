@@ -2562,6 +2562,184 @@ describe('RPC client generator', () => {
     })).toEqual([])
   })
 
+  // Spec 0049: a module's client carries its capability vocabulary (ADR-0200). Each test is named after the spec's story
+  // and the number of its acceptance scenario.
+  it('spec 0049, bind the kit 1: writes vocabulary.ts for a module schema: its module, its permissions by resource and verb, and their union', async () => {
+    const generated = generateRpcClientFiles(timeTrackingModuleSchema(), {generatedBy: 'test', sourceLabel: 'module.json'})
+
+    expect(generated.vocabularyFileName).toBe('vocabulary.ts')
+    const source = generated.vocabularySource as string
+    expect(source).toContain('// Source: module.json\n// Module: TimeTracking\n')
+    expect(source).toContain('export const Modules = {\n  "TimeTracking": "TimeTracking",\n} as const')
+    expect(source).toContain('export type ModuleName = (typeof Modules)[keyof typeof Modules]')
+    expect(source).toContain(
+      'export const Permissions = {\n  "timeTracking": {\n    "book": "timeTracking.book",\n'
+      + '    "listEntries": "timeTracking.listEntries",\n  },\n} as const'
+    )
+    expect(source).toContain('export type PermissionName = "timeTracking.book" | "timeTracking.listEntries"')
+    expect(source).toContain('export interface ModuleVocabulary {')
+    // FR-007: self-contained.
+    expect(source).not.toContain('import ')
+
+    const vocabulary = await importGeneratedSource<{
+      Modules: Record<string, string>
+      Permissions: Record<string, Record<string, string>>
+    }>(source, 'vocabulary.mjs')
+    expect(vocabulary.Modules).toEqual({TimeTracking: 'TimeTracking'})
+    expect(vocabulary.Permissions.timeTracking.listEntries).toBe('timeTracking.listEntries')
+  })
+
+  it('spec 0049, bind the kit 2: rejects a when clause naming a permission or module outside the module vocabulary under NodeNext', () => {
+    const generated = generateRpcClientFiles(timeTrackingModuleSchema())
+    expect(typeCheck({
+      ...contributionKitStub(),
+      'vocabulary.ts': generated.vocabularySource as string,
+      'manifest.ts': [
+        "import { createContributionKit } from '@swimmesberger/elarion-contributions'",
+        "import { Modules, Permissions, type ModuleVocabulary } from './vocabulary.js'",
+        '',
+        'const { defineModule } = createContributionKit<ModuleVocabulary>()',
+        'export const ok = defineModule({ name: "TimeTracking", when: { module: Modules.TimeTracking, permission: Permissions.timeTracking.listEntries } })',
+        "export const literal = defineModule({ name: 'TimeTracking', when: { module: 'TimeTracking', permission: 'timeTracking.book' } })",
+        '// @ts-expect-error -- a misspelled permission',
+        "export const typo = defineModule({ name: 'TimeTracking', when: { permission: 'timeTracking.listEntrys' } })",
+        '// @ts-expect-error -- another module',
+        "export const foreign = defineModule({ name: 'TimeTracking', when: { module: 'Invoicing' } })",
+        '',
+      ].join('\n'),
+    })).toEqual([])
+  })
+
+  it('spec 0049, bind the kit 3: fails to compile a when clause whose operation was removed and the client generated again', () => {
+    const schema = timeTrackingModuleSchema()
+    delete schema.methods['timeTracking.listEntries']
+    schema.capabilities!.permissions = schema.capabilities!.permissions!.filter((p) => p.verb !== 'listEntries')
+    const generated = generateRpcClientFiles(schema)
+
+    const diagnostics = typeCheck({
+      ...contributionKitStub(),
+      'vocabulary.ts': generated.vocabularySource as string,
+      'manifest.ts': [
+        "import { createContributionKit } from '@swimmesberger/elarion-contributions'",
+        "import { Permissions, type ModuleVocabulary } from './vocabulary.js'",
+        'const { defineModule } = createContributionKit<ModuleVocabulary>()',
+        'export const stale = defineModule({ name: "TimeTracking", when: { permission: Permissions.timeTracking.listEntries } })',
+        "export const staleLiteral = defineModule({ name: 'TimeTracking', when: { permission: 'timeTracking.listEntries' } })",
+        '',
+      ].join('\n'),
+    })
+    expect(diagnostics).toHaveLength(2)
+    expect(diagnostics[0]).toMatch(/^manifest\.ts:4: Property 'listEntries' does not exist/)
+    expect(diagnostics[1]).toMatch(/^manifest\.ts:5: /)
+  })
+
+  it('spec 0049, flags and roles 1: writes the flags the module exposes and the roles its operations require', () => {
+    const schema = timeTrackingModuleSchema()
+    schema.capabilities!.modules = {TimeTracking: {features: ['timeTracking.rounding', 'timeTracking.approval']}}
+    schema.capabilities!.roles = ['approver']
+    const source = generateRpcClientFiles(schema).vocabularySource as string
+
+    expect(source).toContain(
+      'export const Flags = {\n  "timeTracking.approval": "timeTracking.approval",\n'
+      + '  "timeTracking.rounding": "timeTracking.rounding",\n} as const'
+    )
+    expect(source).toContain('export type FlagName = (typeof Flags)[keyof typeof Flags]')
+    expect(source).toContain('export const Roles = {\n  "approver": "approver",\n} as const')
+    expect(source).toContain('export type RoleName = (typeof Roles)[keyof typeof Roles]')
+  })
+
+  it('spec 0049, flags and roles 2: types the flag and role of a module that declares none as never, so a when clause naming one fails', () => {
+    const generated = generateRpcClientFiles(timeTrackingModuleSchema())
+    const source = generated.vocabularySource as string
+
+    expect(source).toContain('export type FlagName = never')
+    expect(source).toContain('export type RoleName = never')
+    expect(source).not.toContain('export const Flags')
+    expect(source).not.toContain('export const Roles')
+    expect(typeCheck({
+      ...contributionKitStub(),
+      'vocabulary.ts': source,
+      'manifest.ts': [
+        "import { createContributionKit } from '@swimmesberger/elarion-contributions'",
+        "import type { ModuleVocabulary } from './vocabulary.js'",
+        'const { defineModule } = createContributionKit<ModuleVocabulary>()',
+        '// @ts-expect-error -- the module exposes no flag',
+        "export const flag = defineModule({ name: 'TimeTracking', when: { flag: 'timeTracking.rounding' } })",
+        '// @ts-expect-error -- the module requires no role',
+        "export const role = defineModule({ name: 'TimeTracking', when: { role: 'approver' } })",
+        '',
+      ].join('\n'),
+    })).toEqual([])
+  })
+
+  it('spec 0049, FR-005: types a module schema without a permission as never and still names the module', () => {
+    const schema = timeTrackingModuleSchema()
+    delete schema.capabilities
+    const source = generateRpcClientFiles(schema).vocabularySource as string
+
+    expect(source).toContain('"TimeTracking": "TimeTracking",')
+    expect(source).toContain('export type PermissionName = never')
+    expect(source).not.toContain('export const Permissions')
+  })
+
+  it('spec 0049, unchanged 1: writes no vocabulary for a host schema, and the Billing application\'s client as committed', () => {
+    for (const schema of [rpcClientTestSchema(), sessionSchema()]) {
+      const generated = generateRpcClientFiles(schema)
+      expect(generated.vocabularyFileName).toBeUndefined()
+      expect(generated.vocabularySource).toBeUndefined()
+    }
+
+    const billing = generateFromCommittedSample('Billing.Web', 'Billing sample (rpc-schema.json)')
+    expect(billing.generated.vocabularySource).toBeUndefined()
+    expect(billing.generated.sessionClientSource).toBe(billing.committed('session-client.ts'))
+    expect(billing.generated.typesSource).toBe(billing.committed('rpc-types.ts'))
+    expect(billing.generated.schemasSource).toBe(billing.committed('rpc-schemas.ts'))
+    expect(billing.generated.clientSource).toBe(billing.committed('rpc-client.ts'))
+  })
+
+  it('spec 0049, unchanged 2: leaves the core files of a module schema as committed, beside its vocabulary', () => {
+    const timeTracking = generateFromCommittedSample('suite/time-tracking/web', 'TimeTracking module (rpc-schema.json)')
+    expect(timeTracking.generated.typesSource).toBe(timeTracking.committed('rpc-types.ts'))
+    expect(timeTracking.generated.schemasSource).toBe(timeTracking.committed('rpc-schemas.ts'))
+    expect(timeTracking.generated.clientSource).toBe(timeTracking.committed('rpc-client.ts'))
+    expect(timeTracking.generated.vocabularySource).toBe(timeTracking.committed('vocabulary.ts'))
+  })
+
+  it('spec 0049, joins the application 1: a manifest bound to ModuleVocabulary joins a registry of the default vocabulary', () => {
+    const generated = generateRpcClientFiles(timeTrackingModuleSchema())
+    expect(typeCheck({
+      ...contributionKitStub(),
+      'vocabulary.ts': generated.vocabularySource as string,
+      'manifest.ts': [
+        "import { createContributionKit, createRouteGuards, type ModuleManifest } from '@swimmesberger/elarion-contributions'",
+        "import { Modules, Permissions, type ModuleVocabulary } from './vocabulary.js'",
+        'const { defineModule } = createContributionKit<ModuleVocabulary>()',
+        'export const guards = createRouteGuards<ModuleVocabulary>()',
+        'const manifest = defineModule({ name: Modules.TimeTracking, when: { permission: Permissions.timeTracking.book } })',
+        'export const registry: readonly ModuleManifest[] = [manifest]',
+        '',
+      ].join('\n'),
+    })).toEqual([])
+  })
+
+  it('FR-007 type-checks every file generated from a module schema under NodeNext, with ts imports too', () => {
+    const generated = generateRpcClientFiles(timeTrackingModuleSchema(), {importExtension: 'ts', vocabularyFileName: 'caps.ts'})
+    expect(generated.vocabularyFileName).toBe('caps.ts')
+    expect(typeCheck({
+      'rpc-types.ts': generated.typesSource,
+      'rpc-schemas.ts': generated.schemasSource,
+      'rpc-client.ts': generated.clientSource,
+      'caps.ts': generated.vocabularySource as string,
+      'usage.ts': [
+        "import { rpcModule } from './rpc-client.ts'",
+        "import { Modules, type ModuleName } from './caps.ts'",
+        'export const same: ModuleName = rpcModule',
+        'export const name: typeof rpcModule = Modules.TimeTracking',
+        '',
+      ].join('\n'),
+    }, {allowImportingTsExtensions: true})).toEqual([])
+  })
+
   it('exposes params validation issues as field errors keyed like the server', async () => {
     const generated = generateRpcClientFiles(rpcClientTestSchema())
     const clientModule = await loadGeneratedClient(generated.clientSource)
@@ -2646,8 +2824,65 @@ function sessionSchema(): RpcSchema {
   }
 }
 
+// A module schema as the export writes it for `--module TimeTracking`: two operations, each requiring its permission.
+function timeTrackingModuleSchema(): RpcSchema {
+  const operation = (permission: string) => ({
+    module: 'TimeTracking',
+    params: {type: 'object'},
+    result: {type: 'object'},
+    requires: {authenticated: true, permissions: [permission]},
+  })
+  return {
+    prefix: '/rpc',
+    module: 'TimeTracking',
+    methods: {
+      'timeTracking.listEntries': {...operation('timeTracking.listEntries'), readOnly: true},
+      'timeTracking.book': operation('timeTracking.book'),
+    },
+    capabilities: {
+      modules: {TimeTracking: {features: []}},
+      permissions: [
+        {permission: 'timeTracking.listEntries', resource: 'timeTracking', verb: 'listEntries'},
+        {permission: 'timeTracking.book', resource: 'timeTracking', verb: 'book'},
+      ],
+    },
+  }
+}
+
+// The vocabulary constraint and the when-clause axes of @swimmesberger/elarion-contributions, as declarations: the
+// generator's tests do not depend on that package, so this stand-in repeats its types (`Vocabulary`, `Axis`,
+// `WhenClause`, the manifest's `name` and `when`, `createRouteGuards`); the Billing sample's UI package checks the generated vocabulary against the real one.
+function contributionKitStub(): Record<string, string> {
+  return {
+    'node_modules/@swimmesberger/elarion-contributions/package.json': JSON.stringify({
+      name: '@swimmesberger/elarion-contributions',
+      type: 'module',
+      exports: {'.': {types: './index.d.ts'}},
+    }),
+    'node_modules/@swimmesberger/elarion-contributions/index.d.ts': [
+      'export interface Vocabulary { module?: string; permission?: string; flag?: string; role?: string }',
+      'type Axis<V extends Vocabulary, K extends keyof Vocabulary> = Extract<V[K], string>',
+      'export interface WhenClause<V extends Vocabulary = Vocabulary> {',
+      '  readonly module?: Axis<V, "module">',
+      '  readonly permission?: Axis<V, "permission">',
+      '  readonly flag?: Axis<V, "flag">',
+      '  readonly role?: Axis<V, "role">',
+      '}',
+      'export interface ModuleManifest<V extends Vocabulary = Vocabulary> { readonly name: string; readonly when?: WhenClause<V> }',
+      'export declare function createContributionKit<V extends Vocabulary>(): { defineModule(manifest: ModuleManifest<V>): ModuleManifest<V> }',
+      'export declare function createRouteGuards<V extends Vocabulary>(): { redirectUnless(when: WhenClause<V>): void }',
+      '',
+    ].join('\n'),
+  }
+}
+
 async function loadGeneratedSessionClient(source: string): Promise<SessionClientModule> {
-  const dir = mkdtempSync(join(tmpdir(), 'elarion-session-client-'))
+  return await importGeneratedSource<SessionClientModule>(source, 'session-client.mjs')
+}
+
+// Transpiles one self-contained generated file (it imports nothing) and imports it.
+async function importGeneratedSource<T>(source: string, fileName: string): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'elarion-generated-'))
   const jsSource = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.ES2022,
@@ -2655,8 +2890,19 @@ async function loadGeneratedSessionClient(source: string): Promise<SessionClient
     },
   }).outputText
 
-  writeFileSync(join(dir, 'session-client.mjs'), jsSource, 'utf-8')
-  return await import(pathToFileURL(join(dir, 'session-client.mjs')).href) as SessionClientModule
+  writeFileSync(join(dir, fileName), jsSource, 'utf-8')
+  return await import(pathToFileURL(join(dir, fileName)).href) as T
+}
+
+// Generates a Billing sample package's client from the schema its gen:rpc script reads (the package's parent folder's
+// rpc-schema.json), with the source label it passes, beside the files committed in the package's src/generated.
+function generateFromCommittedSample(packageDir: string, sourceLabel: string) {
+  const root = new URL(`../../../samples/Billing/${packageDir}/`, import.meta.url)
+  const schema = JSON.parse(readFileSync(new URL('../rpc-schema.json', root), 'utf-8')) as RpcSchema
+  return {
+    generated: generateRpcClientFiles(schema, {sourceLabel}),
+    committed: (fileName: string): string => readFileSync(new URL(`src/generated/${fileName}`, root), 'utf-8'),
+  }
 }
 
 function invalidationTestSchema(): RpcSchema {

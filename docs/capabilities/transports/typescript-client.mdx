@@ -24,6 +24,7 @@ It always emits the three core files, plus conditional outputs when the schema c
 | `rpc-client.ts` | Typed fetch client, one request per call, with typed errors read from problem details. |
 | `session-client.ts` | Client-capability snapshot client and OpenFeature provider — emitted **only** when the schema exposes the `elarion.session` operation (rename it with `--session-client <file>`). |
 | `events-client.ts` | Topic-typed [client-event subscription client](#client-event-subscriptions) — emitted **only** when the schema declares client-event topics. |
+| `vocabulary.ts` | A module's capability vocabulary and `ModuleVocabulary` — emitted **only** for a [schema exported for one module](#one-modules-client) (rename it with `--vocabulary <file>`). |
 
 An opt-in [`start-adapter.ts`](#tanstack-start) joins them under `--framework tanstack-start`. A schema
 that declares neither session nor events produces byte-identical output to before — the conditional
@@ -146,9 +147,33 @@ exported as `rpcPrefix`), else `/rpc`. Set `url` for a reverse proxy that adds a
 There is no batch: send the calls you need, in parallel when they are independent (`Promise.all`); over HTTP/2 they
 share one connection (see [HTTPS and HTTP/2 in development](/docs/capabilities/transports/operations#https-and-http2-in-development)).
 
+### One module's client
+
 A schema exported for one module (`--module`, see
 [Schema generation](/docs/capabilities/transports/schema-generation#one-modules-schema)) holds that module's operations
 and vocabulary only; its client is the generator run over it, and exports the module's name as `rpcModule`.
+
+The generator also writes the module's capability vocabulary to `vocabulary.ts`: `Modules` and `ModuleName`,
+`Permissions` (nested by resource and verb) and `PermissionName`, `Flags` and `FlagName`, `Roles` and `RoleName`, named
+as in `session-client.ts`, and `ModuleVocabulary`, the four together. A packaged UI module binds its contribution kit
+to it, so a `when` clause naming a capability the module does not have fails to compile:
+
+```ts
+import { createContributionKit } from '@swimmesberger/elarion-contributions'
+import { Modules, Permissions, type ModuleVocabulary } from './generated/vocabulary.js'
+
+const { defineModule } = createContributionKit<ModuleVocabulary>()
+
+export const manifest = defineModule({
+  name: Modules.TimeTracking,
+  when: { module: Modules.TimeTracking },
+  contributes: [/* … when: { permission: Permissions.timeTracking.listEntries } … */],
+})
+```
+
+Unlike the session client, an axis the module names nothing on is `never`, not `string`: a module without flags has
+no flag a `when` clause may name. The file imports nothing. A schema of a whole host gets no `vocabulary.ts`; its
+vocabulary is in `session-client.ts`.
 
 ## File payloads map to native `File`
 
