@@ -20,11 +20,16 @@ You need the **.NET 11 SDK** (see [`global.json`](global.json) for the exact ver
 ([ADR-0136](docs/decisions/0136-runtime-packages-target-the-current-dotnet-release-only.md)), so no other runtime
 is needed and the build CI packs is the build its tests ran.
 
-Two failures come from the machine rather than the change:
+Three failures come from the machine rather than the change:
 
 - *A compatible .NET SDK was not found* — another `dotnet` install is first on `PATH`. List the installs with
   `which -a dotnet` (each has its own `--list-sdks`), then point `DOTNET_ROOT` and `PATH` at the one that has the
   SDK `global.json` pins.
+- `OperationSchemaGenerationToolTests` running for minutes and then failing with *MSB4216: Could not run the
+  "CheckForImplicitPackageReferenceOverrides" task because MSBuild could not create or connect to a task host* — the
+  same cause, when only `DOTNET_ROOT` points at the right install. These tests build a fixture application with the
+  `dotnet` that comes first on `PATH`, so the rest of the suite passes while they fail. Put the install that has the
+  pinned SDK first on `PATH` as well, and run that class again.
 - A website build that fails with *Can't resolve '@vercel/turbopack-next/internal/font/google/font'* — an earlier
   build ran without network access (a sandbox, a dropped connection), could not download the Google fonts, and
   left that failure in the build cache. Delete `website/.next` and build again with network access.
