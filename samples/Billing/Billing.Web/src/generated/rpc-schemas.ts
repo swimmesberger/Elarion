@@ -12,7 +12,9 @@ export const rpcParamsSchemas = {
   "clients.get": z.object({
     id: z.string().uuid(),
   }),
-  "clients.list": z.unknown(),
+  "clients.list": z.object({
+    search: z.string().nullish().optional(),
+  }),
   "elarion.session": z.unknown(),
   "invoices.clientDunning": z.object({
     clientId: z.string().uuid(),

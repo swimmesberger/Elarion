@@ -14,6 +14,7 @@ import {
   useCommand,
   useCommandForm,
   useList,
+  useListSearch,
   useShell,
   type Shell,
 } from "../src/react/index.js"
@@ -270,3 +271,35 @@ describe("useCommandForm", () => {
     expect(result.current.values).toEqual({number: "", amountCents: 0})
   })
 })
+
+describe("useListSearch", () => {
+  it("sets one filter after typing pauses, from the first page, and says when more rows match", async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true})
+    try {
+      const {client, calls} = fakeClient()
+      const {wrapper} = harness()
+      const {result} = renderHook(() => {
+        const list = useList(client, "invoices.list", {initial: {page: 2}})
+        return {list, search: useListSearch(list, "query", {delayMs: 200})}
+      }, {wrapper})
+      await waitFor(() => expect(result.current.list.isPending).toBe(false))
+      act(() => result.current.search.setText("a"))
+      act(() => result.current.search.setText("ac"))
+      expect(result.current.search.isSearching).toBe(true)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(250)
+      })
+      await waitFor(() => expect(calls.at(-1)?.params).toMatchObject({query: "ac", page: 1}))
+      expect(calls.filter((call) => (call.params as { query?: string }).query === "a")).toHaveLength(0)
+      await waitFor(() => expect(result.current.search.hasMore).toBe(true))
+      act(() => result.current.search.setText(""))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(250)
+      })
+      await waitFor(() => expect(result.current.list.state.filters).toEqual({}))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+

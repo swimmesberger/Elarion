@@ -26,6 +26,16 @@ minor releases may include breaking changes.
   against the schema snapshot and for the tenant column like any fixed text. New diagnostics: `ELSQL069` (a
   placeholder without a parameter or a parameter without a placeholder), `ELSQL070` (a method the generator cannot
   write), `ELSQL071` (`$n` placeholders or two statements).
+- **Combobox, date, duration and sheet components** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`,
+  spec 0045). `ComboboxField` picks one record by searching a list method as the person types (the params member
+  `search` names), or by filtering fixed `options`; it says when more match than it shows. `DateField` shows and reads a
+  calendar date in the shell's locale and sends ISO text, with a calendar whose weeks start on the locale's first day
+  and which the keyboard drives. `DurationField` reads `1:30`, `1.5`, `1,5`, `1.5h`, `90m` and `1h 30m`, shows `h:mm`,
+  and sends whole minutes or `TimeSpan` text by the member's type in the request schema. Text a field cannot read keeps
+  the form from sending. `Sheet` is the edge panel the pickers open in below the `sm` breakpoint. The headless package
+  gains `parseDuration`, `formatDuration`, `parseLocalDate`, `weekStart`, `calendarMonth`, `useListSearch`, and on the
+  form `setIssue` and `schema`. No new runtime dependency. See
+  [Pickers](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#pickers).
 - **`db status` compares every EF Core model with the schema snapshot** (`Elarion.Migrations`,
   `Elarion.Migrations.EntityFrameworkCore`, ADR-0192, spec 0023, FR-026). An application that moves from EF Core to the
   SQL tier one table at a time had two descriptions of the tables not yet moved, the scripts with their snapshot and the

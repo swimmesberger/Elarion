@@ -166,3 +166,27 @@ describe("labels", () => {
     expect(labels.formatDate("2026-12-06")).toBe("Dec 6, 2026")
   })
 })
+
+describe("control issues", () => {
+  it("shows a control's message like a client message and keeps the form from validating", async () => {
+    const form = createForm({initialValues: {dueDate: undefined as string | undefined}})
+    form.setIssue("dueDate", "Enter a date like 31.12.2026.")
+    form.touch("dueDate")
+    await Promise.resolve()
+    expect(visibleClientError(form.getSnapshot(), "dueDate")).toBe("Enter a date like 31.12.2026.")
+    expect(await form.validate()).toBe(false)
+    form.setIssue("dueDate", undefined)
+    expect(await form.validate()).toBe(true)
+  })
+
+  it("puts a control's message before the schema's for the same field", async () => {
+    const form = createForm({initialValues: {name: ""}, schema: z.object({name: z.string().min(1, "Required")})})
+    form.setIssue("name", "Not a name")
+    expect(await form.validate()).toBe(false)
+    expect(form.getSnapshot().errors.name).toEqual(["Not a name", "Required"])
+    form.reset()
+    expect(await form.validate()).toBe(false)
+    expect(form.getSnapshot().errors.name).toEqual(["Required"])
+  })
+})
+

@@ -1,6 +1,7 @@
 // @swimmesberger/elarion-ui-headless/react: the hooks over the headless state on TanStack Query, and the shell
 // contract (ADR-0112).
 export {useList, type ListHandle, type UseListOptions} from "./list.js"
+export {useListSearch, type ListSearchHandle, type UseListSearchOptions} from "./search.js"
 export {
   useCommand,
   useCommandForm,

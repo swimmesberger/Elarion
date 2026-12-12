@@ -38,6 +38,13 @@ export interface Form<V> {
   validate(): Promise<boolean>
   /** Back to the initial values, or to `values`. */
   reset(values?: V): void
+  /** The request schema the form validates against. */
+  readonly schema: StandardSchemaLike | undefined
+  /**
+   * Puts a message on a field that its control found (text that is no date) or takes it away with `undefined`. It
+   * shows like a client validation message and keeps the form from validating until it is taken away.
+   */
+  setIssue(path: string, message: string | undefined): void
 }
 
 /** Creates a form's store. */
@@ -58,13 +65,30 @@ export function createForm<V>(options: FormOptions<V>): Form<V> {
     for (const listener of [...listeners]) listener()
   }
 
+  // Messages from the controls, by path; they come before the schema's messages for the same field.
+  const issues = new Map<string, string>()
+  let schemaErrors: FieldErrors = {}
+  const merged = (errors: FieldErrors): FieldErrors => {
+    if (issues.size === 0) return errors
+    const all: Record<string, readonly string[]> = {...errors}
+    for (const [path, message] of issues) all[path] = [message, ...(errors[path] ?? [])]
+    return all
+  }
+
   async function runValidation(): Promise<FieldErrors> {
-    if (options.schema === undefined) return {}
+    if (options.schema === undefined) {
+      const errors = merged({})
+      set({errors})
+      return errors
+    }
     const token = ++validation
     const errors = await validateWithSchema(options.schema, snapshot.values)
     // A later change started a newer validation; its result wins.
-    if (token === validation) set({errors})
-    return errors
+    if (token === validation) {
+      schemaErrors = errors
+      set({errors: merged(errors)})
+    }
+    return merged(errors)
   }
 
   return {
@@ -91,7 +115,16 @@ export function createForm<V>(options: FormOptions<V>): Form<V> {
     },
     reset(values) {
       validation++
+      issues.clear()
+      schemaErrors = {}
       set({values: values ?? options.initialValues, touched: new Set(), errors: {}, submitted: false})
+    },
+    schema: options.schema,
+    setIssue(path, message) {
+      if (message === undefined ? !issues.has(path) : issues.get(path) === message) return
+      if (message === undefined) issues.delete(path)
+      else issues.set(path, message)
+      set({errors: merged(schemaErrors)})
     },
   }
 }

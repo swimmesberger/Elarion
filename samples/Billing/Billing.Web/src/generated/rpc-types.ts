@@ -45,7 +45,9 @@ export interface RpcMethods {
     }
   }
   "clients.list": {
-    params: unknown
+    params: {
+    search?: string | null | undefined
+  }
     result: {
     clients: {
       id: string

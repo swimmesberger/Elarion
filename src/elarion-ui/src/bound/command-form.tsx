@@ -9,7 +9,8 @@ import {Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectVa
 
 const FormContext = createContext<CommandFormHandle<unknown> | null>(null)
 
-function useFormHandle(): CommandFormHandle<unknown> {
+/** The form a field is inside; a field outside a `CommandForm` throws. */
+export function useFormHandle(): CommandFormHandle<unknown> {
   const form = useContext(FormContext)
   if (form === null) throw new Error("A form field must be inside a <CommandForm>.")
   return form
