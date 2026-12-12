@@ -299,9 +299,15 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
         var registration = completed.Collect().WithTrackingName("SqlMapperRegistration");
         var assemblyName =
             context.CompilationProvider.Select(static (compilation, _) => compilation.AssemblyName ?? "");
+        // The conversions declared queries use, registered with the records' (spec 0047), so a value read or bound only
+        // by a declared query converts as a record's column of its type does.
+        var queryRules = queries
+            .Select(static (query, _) => new QueryRulesModel(query.TypeRules, query.TextEnums))
+            .Collect()
+            .WithTrackingName("SqlDeclaredQueryRules");
         context.RegisterSourceOutput(
-            registration.Combine(assemblyRules).Combine(declaredEnums).Combine(assemblyName), static (spc, pair) => {
-                var ((models, assembly), enums) = pair.Left;
+            registration.Combine(assemblyRules).Combine(declaredEnums).Combine(queryRules).Combine(assemblyName), static (spc, pair) => {
+                var (((models, assembly), enums), queryRules) = pair.Left;
                 foreach (var diagnostic in assembly.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
 
                 foreach (var declared in enums)
@@ -309,9 +315,12 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
                     spc.ReportDiagnostic(diagnostic.ToDiagnostic());
 
                 EmitRegistration(spc, models, pair.Right);
-                EmitValues(spc, models, assembly, enums, pair.Right);
+                EmitValues(spc, models, assembly, enums, queryRules, pair.Right);
             });
     }
+
+    /// <summary>The conversions one declared query uses.</summary>
+    private sealed record QueryRulesModel(EquatableArray<TypeRuleModel> Rules, EquatableArray<TextEnumModel> TextEnums);
 
     private enum SqlProviderKind {
         Portable,

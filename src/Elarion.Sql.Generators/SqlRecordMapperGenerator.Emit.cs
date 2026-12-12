@@ -680,7 +680,7 @@ public sealed partial class SqlRecordMapperGenerator {
     /// </summary>
     private static void EmitValues(
         SourceProductionContext context, ImmutableArray<SqlRecordModel?> models, AssemblyConvertersModel assembly,
-        ImmutableArray<DeclaredEnumModel?> enums, string assemblyName) {
+        ImmutableArray<DeclaredEnumModel?> enums, ImmutableArray<QueryRulesModel> queries, string assemblyName) {
         var valid = models.Where(static model => model is { Emit: true }).Select(static model => model!).ToList();
         var rules = new SortedDictionary<string, TypeRuleModel>(StringComparer.Ordinal);
         foreach (var rule in assembly.Rules) rules[rule.TypeFqn] = rule;
@@ -689,7 +689,7 @@ public sealed partial class SqlRecordMapperGenerator {
             if (declared!.Rule is { } rule && !rules.ContainsKey(rule.TypeFqn))
                 rules.Add(rule.TypeFqn, rule);
 
-        foreach (var rule in valid.SelectMany(static model => model.TypeRules))
+        foreach (var rule in valid.SelectMany(static model => model.TypeRules).Concat(queries.SelectMany(static query => query.Rules)))
             if (!rules.ContainsKey(rule.TypeFqn))
                 rules.Add(rule.TypeFqn, rule);
 
@@ -698,7 +698,7 @@ public sealed partial class SqlRecordMapperGenerator {
             if (declared!.Text is { } text && !textEnums.ContainsKey(text.TypeFqn))
                 textEnums.Add(text.TypeFqn, text);
 
-        foreach (var textEnum in valid.SelectMany(static model => model.TextEnums))
+        foreach (var textEnum in valid.SelectMany(static model => model.TextEnums).Concat(queries.SelectMany(static query => query.TextEnums)))
             if (!textEnums.ContainsKey(textEnum.TypeFqn))
                 textEnums.Add(textEnum.TypeFqn, textEnum);
 

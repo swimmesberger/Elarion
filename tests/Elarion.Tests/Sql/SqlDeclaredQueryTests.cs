@@ -10,7 +10,7 @@ namespace Elarion.Tests.SqlMapping;
 /// The acceptance scenarios of spec 0043 (declared queries) that run, against every supported database by a derived
 /// class: the rows of a list, one row or none, the rows changed, the session's transaction, and what listeners see.
 /// </summary>
-public abstract class SqlDeclaredQueryTests {
+public abstract partial class SqlDeclaredQueryTests {
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     protected abstract bool IsAvailable { get; }
@@ -29,7 +29,7 @@ public abstract class SqlDeclaredQueryTests {
         return await session.InsertAsync(new KeyOrder { Id = Guid.CreateVersion7(), Customer = customer, Status = status }, Ct);
     }
 
-    private static string Customer() {
+    private protected static string Customer() {
         return "c" + Guid.CreateVersion7().ToString("N");
     }
 

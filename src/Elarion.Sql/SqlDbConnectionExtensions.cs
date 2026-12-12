@@ -149,24 +149,7 @@ internal static class SqlDbConnectionExtensions {
                 var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
-                    SqlValueReader.EnsureOneColumn(reader);
-                    if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) {
-                        if (required)
-                            throw new InvalidOperationException(
-                                "The query returned no row but a single value was expected; read with "
-                                + "QueryValueOrDefaultAsync when the row may be missing.");
-
-                        return default;
-                    }
-
-                    var value = required
-                        ? SqlValueReader.ReadRequired<T>(reader, 0)
-                        : SqlValueReader.ReadOrDefault<T>(reader, 0);
-                    if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                        throw new InvalidOperationException(
-                            "The query returned more than one row but a single value was expected.");
-
-                    return value;
+                    return await SqlValueReader.ReadOneAsync<T>(reader, !required, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
@@ -188,12 +171,7 @@ internal static class SqlDbConnectionExtensions {
                 var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
-                    SqlValueReader.EnsureOneColumn(reader);
-                    var values = new List<T>();
-                    while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                        values.Add(SqlValueReader.ReadRequired<T>(reader, 0));
-
-                    return values;
+                    return await SqlValueReader.ReadAllAsync<T>(reader, false, cancellationToken).ConfigureAwait(false);
                 }
             }
         }

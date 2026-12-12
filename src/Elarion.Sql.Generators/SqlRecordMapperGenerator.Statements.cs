@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 using Elarion.Generators;
 using Microsoft.CodeAnalysis;
@@ -110,7 +111,13 @@ public sealed partial class SqlRecordMapperGenerator {
 
         // Whether the member the call is in suppresses ELSQL068 (ADR-0190).
         public bool AcrossTenants { get; init; }
+
+        // The declared query the site is, whose answer is checked against the description (spec 0047).
+        public DeclaredSiteModel? Declared { get; init; }
     }
+
+    /// <summary>A declared query's method as diagnostics name it, what its statement returns, and what it answers.</summary>
+    private sealed record DeclaredSiteModel(string Label, QueryStatementKind Kind, QueryAnswerModel Answer);
 
     /// <summary>
     /// What the snapshot says about statements: whether to register them, whether to check them, and how; whether a read
@@ -591,11 +598,98 @@ public sealed partial class SqlRecordMapperGenerator {
         if (description.ErrorCode is not null) {
             diagnostics.Add(DiagnosticInfo.Create(StatementRefused, site.Location, description.ErrorCode, description.ErrorMessage ?? ""));
         }
-        else if (site.RecordFqn is not null && records.FirstOrDefault(r => r.TypeFqn == site.RecordFqn) is { } read) {
+        else if (site.Declared is { } declared && CheckDeclaredKind(declared, description, site.Location, diagnostics)) {
+            if (declared.Answer.Shape == QueryAnswerShape.Value)
+                CheckValue(declared, description, snapshot, site.Location, diagnostics);
+            else if (declared.Answer.Row is { } row)
+                CheckRow(declared, row, description, snapshot, site.Location, diagnostics);
+            else if (site.RecordFqn is not null && records.FirstOrDefault(r => r.TypeFqn == site.RecordFqn) is { } answered)
+                CheckResult(answered, description, snapshot, site.Location, diagnostics);
+        }
+        else if (site.Declared is null && site.RecordFqn is not null && records.FirstOrDefault(r => r.TypeFqn == site.RecordFqn) is { } read) {
             CheckResult(read, description, snapshot, site.Location, diagnostics);
         }
 
         return new ResolvedStatement(text, diagnostics.ToImmutableArray().ToEquatableArray()) { ReadSurface = surface };
+    }
+
+    /// <summary>
+    /// Whether a declared query's answer agrees with the described result (FR-007): a statement read as returning rows
+    /// has result columns, and one read as changing rows or as neither has none, unless the method answers nothing.
+    /// </summary>
+    private static bool CheckDeclaredKind(DeclaredSiteModel declared, StatementDescriptionModel description,
+        LocationInfo location, List<DiagnosticInfo> diagnostics) {
+        var answer = declared.Answer;
+        if (answer.Shape == QueryAnswerShape.None) return false;
+
+        var returnsRows = declared.Kind == QueryStatementKind.ReturnsRows;
+        if (returnsRows == description.Columns.Count > 0) return true;
+
+        diagnostics.Add(DiagnosticInfo.Create(QueryAnswerMismatch, location, declared.Label, answer.Display, returnsRows
+            ? "the schema snapshot describes its statement with no result column; answer Task without a result"
+            : "the schema snapshot describes its statement with result columns, which it reads as returning none; "
+              + "answer Task without a result, or write the SQL so it returns the rows"));
+        return false;
+    }
+
+    /// <summary>A declared query's single value against its one result column (FR-015).</summary>
+    private static void CheckValue(DeclaredSiteModel declared, StatementDescriptionModel description, SchemaModel schema,
+        LocationInfo location, List<DiagnosticInfo> diagnostics) {
+        var value = declared.Answer.Value!;
+        var shown = value.ValueTypeFqn.Replace("global::", "");
+        if (description.Columns.Count != 1) {
+            diagnostics.Add(DiagnosticInfo.Create(QueryValueColumns, location, declared.Label, shown,
+                description.Columns.Count.ToString(CultureInfo.InvariantCulture)));
+            return;
+        }
+
+        var (type, method) = SplitLabel(declared.Label);
+        CheckColumn(type, method, value, value.IsNullable, description.Columns[0], schema, location, diagnostics);
+    }
+
+    /// <summary>A declared query's plain row type against the result (FR-014): every member and every column matched.</summary>
+    private static void CheckRow(DeclaredSiteModel declared, PlainRowModel row, StatementDescriptionModel description,
+        SchemaModel schema, LocationInfo location, List<DiagnosticInfo> diagnostics) {
+        var type = declared.Answer.ElementFqn.Replace("global::", "");
+        foreach (var member in row.Members) {
+            var matching = description.Columns.Where(c => MatchesMember(c.Name, member)).ToList();
+            if (matching.Count == 0) {
+                diagnostics.Add(DiagnosticInfo.Create(ResultColumnMissing, location, type, member.Name, member.Column));
+                continue;
+            }
+
+            if (matching.Count > 1) {
+                diagnostics.Add(DiagnosticInfo.Create(QueryRowTypeUnsupported, location, declared.Label, type,
+                    "has the member '" + member.Name + "', which the result columns '" + matching[0].Name + "' and '"
+                    + matching[1].Name + "' both match; name one of them after another member with AS"));
+                continue;
+            }
+
+            var result = matching[0];
+
+            CheckColumn(type, member.Name, member.Value, member.Nullable, result, schema, location, diagnostics);
+        }
+
+        foreach (var column in description.Columns)
+            if (!row.Members.Any(member => MatchesMember(column.Name, member)))
+                diagnostics.Add(DiagnosticInfo.Create(QueryColumnUnread, location, declared.Label, type, column.Name));
+    }
+
+    /// <summary>One result column against the value read from it: of a type it holds, and not NULL when the value cannot be.</summary>
+    private static void CheckColumn(string owner, string label, ColumnModel value, bool nullable, ResultColumnModel result,
+        SchemaModel schema, LocationInfo location, List<DiagnosticInfo> diagnostics) {
+        if (!Holds(schema, value, result.Type))
+            diagnostics.Add(DiagnosticInfo.Create(ResultColumnTypeMismatch, location, owner, label,
+                value.ValueTypeFqn.Replace("global::", ""), result.Name, result.Type));
+
+        if (!nullable && result.Nullable == true)
+            diagnostics.Add(DiagnosticInfo.Create(ResultColumnNullable, location, owner, label, result.Name,
+                result.Table ?? "", result.Column ?? ""));
+    }
+
+    private static (string Type, string Method) SplitLabel(string label) {
+        var dot = label.LastIndexOf('.');
+        return dot < 0 ? ("", label) : (label.Substring(0, dot), label.Substring(dot + 1));
     }
 
     /// <summary>Every column the record maps against the statement's result: present, of a type it holds, and not NULL when the property cannot be.</summary>

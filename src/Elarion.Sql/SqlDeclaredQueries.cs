@@ -95,6 +95,168 @@ public static class SqlDeclaredQueries {
         }
     }
 
+    /// <summary>The one row the command reads (spec 0047, FR-017).</summary>
+    /// <param name="command">The bound command.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="InvalidOperationException">The command reads no row, or more than one.</exception>
+    public static async Task<T> ReadOneAsync<T>(DbCommand command, CancellationToken cancellationToken)
+        where T : ISqlRecord<T> {
+        var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false)) {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                throw new InvalidOperationException(
+                    "The query returned no row but a single row was expected; answer a nullable type when the row may be missing.");
+
+            var result = T.SqlMapper.Read(reader);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                throw new InvalidOperationException("The query returned more than one row but a single row was expected.");
+
+            return result;
+        }
+    }
+
+    /// <summary>The one row the command reads into a struct record, or null when it reads none (spec 0047).</summary>
+    /// <param name="command">The bound command.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="InvalidOperationException">The command reads more than one row.</exception>
+    public static async Task<T?> ReadOneOrNullAsync<T>(DbCommand command, CancellationToken cancellationToken)
+        where T : struct, ISqlRecord<T> {
+        var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false)) {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return null;
+
+            var result = T.SqlMapper.Read(reader);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                throw new InvalidOperationException("The query returned more than one row but a single row was expected.");
+
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// The single value the command reads (spec 0047), as <c>QueryValueAsync</c> reads it, or with
+    /// <paramref name="orDefault"/> as <c>QueryValueOrDefaultAsync</c> does.
+    /// </summary>
+    /// <param name="command">The bound command.</param>
+    /// <param name="orDefault">Whether no row and NULL answer <see langword="default"/>.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    public static async Task<T?> ReadValueAsync<T>(DbCommand command, bool orDefault, CancellationToken cancellationToken) {
+        var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false)) {
+            return await SqlValueReader.ReadOneAsync<T>(reader, orDefault, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The single value of every row the command reads (spec 0047), as <c>QueryValuesAsync</c> reads them.</summary>
+    /// <param name="command">The bound command.</param>
+    /// <param name="nullable">Whether NULL is <see langword="default"/>: the element type is annotated nullable.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    public static async Task<List<T>> ReadValuesAsync<T>(DbCommand command, bool nullable, CancellationToken cancellationToken) {
+        var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false)) {
+            return await SqlValueReader.ReadAllAsync<T>(reader, nullable, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Every row the command reads into the plain row type <typeparamref name="T"/> (spec 0047), by the reader the
+    /// generator writes for it.
+    /// </summary>
+    /// <param name="command">The bound command.</param>
+    /// <param name="read">Reads one row, given the ordinal of each member's column.</param>
+    /// <param name="members">The members, in the order of <paramref name="read"/>'s ordinals.</param>
+    /// <param name="columns">Each member's name in snake_case, which its column may also be named.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="InvalidOperationException">A member has no column, or a column no member.</exception>
+    public static async Task<List<T>> ReadRowsAsync<T>(DbCommand command, Func<DbDataReader, int[], T> read,
+        string[] members, string[] columns, CancellationToken cancellationToken) {
+        var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false)) {
+            var ordinals = Ordinals(reader, typeof(T), members, columns);
+            var rows = new List<T>();
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) rows.Add(read(reader, ordinals));
+
+            return rows;
+        }
+    }
+
+    /// <summary>
+    /// The one row the command reads into the plain row type <typeparamref name="T"/> (spec 0047); with
+    /// <paramref name="orDefault"/>, <see langword="default"/> when it reads none.
+    /// </summary>
+    /// <param name="command">The bound command.</param>
+    /// <param name="read">Reads one row, given the ordinal of each member's column.</param>
+    /// <param name="members">The members, in the order of <paramref name="read"/>'s ordinals.</param>
+    /// <param name="columns">Each member's name in snake_case, which its column may also be named.</param>
+    /// <param name="orDefault">Whether no row answers <see langword="default"/>.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="InvalidOperationException">A member has no column, a column no member, no row refused, or more than one.</exception>
+    public static async Task<T?> ReadRowAsync<T>(DbCommand command, Func<DbDataReader, int[], T> read,
+        string[] members, string[] columns, bool orDefault, CancellationToken cancellationToken) {
+        var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleResult, cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false)) {
+            var ordinals = Ordinals(reader, typeof(T), members, columns);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) {
+                if (orDefault) return default;
+
+                throw new InvalidOperationException(
+                    "The query returned no row but a single row was expected; answer a nullable type when the row may be missing.");
+            }
+
+            var row = read(reader, ordinals);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                throw new InvalidOperationException("The query returned more than one row but a single row was expected.");
+
+            return row;
+        }
+    }
+
+    /// <summary>
+    /// A column of a plain row (spec 0047), read as <c>QueryValueAsync</c> reads a value: NULL is
+    /// <see langword="default"/> when <paramref name="nullable"/>, and otherwise throws unless the type is a nullable
+    /// value type.
+    /// </summary>
+    /// <param name="reader">The reader, on a row.</param>
+    /// <param name="ordinal">The column.</param>
+    /// <param name="nullable">Whether the member is annotated nullable.</param>
+    public static T ReadColumn<T>(DbDataReader reader, int ordinal, bool nullable) {
+        return SqlValueReader.ReadColumn<T>(reader, ordinal, nullable);
+    }
+
+    // Each member's column, matched by the member's name or its snake_case, ignoring case; strict both ways (FR-011,
+    // FR-012, FR-016), before any row is read.
+    private static int[] Ordinals(DbDataReader reader, Type type, string[] members, string[] columns) {
+        var ordinals = new int[members.Length];
+        Array.Fill(ordinals, -1);
+        for (var i = 0; i < reader.FieldCount; i++) {
+            var name = reader.GetName(i);
+            var member = -1;
+            for (var m = 0; m < members.Length && member < 0; m++)
+                if (string.Equals(name, members[m], StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, columns[m], StringComparison.OrdinalIgnoreCase))
+                    member = m;
+
+            if (member < 0)
+                throw new InvalidOperationException(
+                    $"The query's result column '{name}' is read into no member of '{type}'; select only the columns it "
+                    + "reads, or name the column after a member with AS.");
+            if (ordinals[member] >= 0)
+                throw new InvalidOperationException(
+                    $"The query's result columns '{reader.GetName(ordinals[member])}' and '{name}' are both read into "
+                    + $"'{type}.{members[member]}'.");
+
+            ordinals[member] = i;
+        }
+
+        for (var m = 0; m < members.Length; m++)
+            if (ordinals[m] < 0)
+                throw new InvalidOperationException(
+                    $"The query's result has no column '{columns[m]}' for '{type}.{members[m]}'; select the column, or "
+                    + "name it after the member with AS.");
+
+        return ordinals;
+    }
+
     /// <summary>Executes the command; answers the number of rows it changed.</summary>
     /// <param name="command">The bound command.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
