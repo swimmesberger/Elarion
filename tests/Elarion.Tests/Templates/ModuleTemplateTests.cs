@@ -88,10 +88,13 @@ public sealed class ModuleTemplateTests : IDisposable {
         Read(module, "web/src/index.ts").Should().Contain("when: { module: \"TimeTracking\" }")
             .And.Contain("\"timeTracking.addItem\"")
             .And.Contain("export const manifest")
-            .And.Contain("export { routes } from \"./routes.js\"");
+            .And.Contain("export { routes } from \"./routes.js\"")
+            .And.Contain("navigation to \"~/\"");
         Read(module, "web/src/routes.tsx")
             .Should().Contain("export function routes<TParent extends AnyRoute, const TPath extends string = \"time-tracking\">")
-            .And.Contain("routes satisfies RouteFactory");
+            .And.Contain("routes satisfies RouteFactory")
+            // The top route carries the module's name, so the application's navigation follows the mount (spec 0050, FR-012).
+            .And.Contain("staticData: { elarion: { module: \"TimeTracking\" } }");
         Read(module, "README.md").Should().Contain("| `web` |");
         foreach (var file in Files(module))
             Read(module, file).Should().NotContainAny(Tokens, "the template replaces its tokens in {0}", file);

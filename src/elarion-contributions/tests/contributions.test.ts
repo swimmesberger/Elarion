@@ -9,6 +9,7 @@ import {
   defineExtensionPoint,
   defineModule,
   evaluateWhen,
+  resolveModulePath,
   type CapabilityReader,
 } from "../src/index.js"
 
@@ -380,5 +381,126 @@ describe("createStaticCapabilities", () => {
     expect(off.get(point)).toHaveLength(0)
     const on = createContributionRegistry([manifest], createStaticCapabilities({flags: ["beta"]}))
     expect(on.get(point)).toHaveLength(1)
+  })
+})
+
+describe("module-relative paths (spec 0050)", () => {
+  interface NavItem {
+    readonly label: string
+    readonly to: string
+  }
+
+  const navigation = defineExtensionPoint<NavItem>("test.navigation", {paths: ["to"]})
+  const unmarked = defineExtensionPoint<NavItem>("test.unmarked")
+  const all = createStaticCapabilities()
+
+  function timeTracking(...items: Array<NavItem & { id: string; when?: { module?: string } }>) {
+    return defineModule({name: "TimeTracking", contributes: [contribute(navigation, items)]})
+  }
+
+  it("given `to: \"~/\"` and the module mounted at /hours, its to is /hours (FR-001)", () => {
+    const registry = createContributionRegistry([timeTracking({id: "time", label: "Time", to: "~/"})], all, {
+      mounts: {TimeTracking: "/hours"},
+    })
+    expect(registry.get(navigation).map((item) => item.to)).toEqual(["/hours"])
+  })
+
+  it("given `to: \"~/entries\"` and the module mounted at /hours, its to is /hours/entries (FR-001)", () => {
+    const registry = createContributionRegistry([timeTracking({id: "entries", label: "Entries", to: "~/entries"})], all, {
+      mounts: {TimeTracking: "/hours"},
+    })
+    expect(registry.get(navigation)[0]?.to).toBe("/hours/entries")
+  })
+
+  it("joins with one slash, whatever the mount (FR-001)", () => {
+    expect(resolveModulePath("~", "/hours")).toBe("/hours")
+    expect(resolveModulePath("~/", "/hours/")).toBe("/hours")
+    expect(resolveModulePath("~/entries", "/hours/")).toBe("/hours/entries")
+    expect(resolveModulePath("~/", "/")).toBe("/")
+    expect(resolveModulePath("~/entries", "/")).toBe("/entries")
+  })
+
+  it("given the application's own item with `to: \"/clients\"`, its to stays /clients (FR-002)", () => {
+    const clients = defineModule({
+      name: "Clients",
+      contributes: [contribute(navigation, [{id: "clients", label: "Clients", to: "/clients"}])],
+    })
+    const registry = createContributionRegistry([clients], all, {mounts: {}})
+    expect(registry.get(navigation)[0]?.to).toBe("/clients")
+    expect(resolveModulePath("/clients", "/hours")).toBe("/clients")
+    expect(resolveModulePath("./entries", "/hours")).toBe("./entries")
+  })
+
+  it("given a point with paths [\"to\"], `to: \"~/\"` is resolved and `label: \"~/x\"` left as written (FR-004)", () => {
+    const registry = createContributionRegistry([timeTracking({id: "time", label: "~/x", to: "~/"})], all, {
+      mounts: {TimeTracking: "/hours"},
+    })
+    expect(registry.get(navigation)[0]).toMatchObject({label: "~/x", to: "/hours"})
+  })
+
+  it("given a point without paths, a field starting with ~ is left as written (FR-004)", () => {
+    const manifest = defineModule({
+      name: "TimeTracking",
+      contributes: [contribute(unmarked, [{id: "time", label: "Time", to: "~/"}])],
+    })
+    expect(unmarked.paths).toBeUndefined()
+    expect(createContributionRegistry([manifest], all).get(unmarked)[0]?.to).toBe("~/")
+  })
+
+  it("given a module whose routes are not registered, the registry fails naming the contribution, the module and the fix (FR-006)", () => {
+    const manifests = [timeTracking({id: "time-tracking.time", label: "Time", to: "~/"})]
+    expect(() => createContributionRegistry(manifests, all, {mounts: {Help: "/help"}})).toThrow(
+      /"time-tracking\.time" of module "TimeTracking" on extension point "test\.navigation".*not mounted.*moduleMounts\(router\)/
+    )
+  })
+
+  it("given a registry built without mounts, it fails the same way (FR-006)", () => {
+    expect(() => createContributionRegistry([timeTracking({id: "time", label: "Time", to: "~/"})], all)).toThrow(
+      /module "TimeTracking".*not mounted/
+    )
+  })
+
+  it("given an item its when clause hides, the registry fails all the same (FR-006)", () => {
+    const hidden = timeTracking({id: "time", label: "Time", to: "~/", when: {module: "TimeTracking"}})
+    expect(() => createContributionRegistry([hidden], capabilities({}))).toThrow(/not mounted/)
+  })
+
+  it("given a manifest its when clause hides, the registry fails all the same (FR-006)", () => {
+    const manifest = defineModule({
+      name: "TimeTracking",
+      when: {module: "TimeTracking"},
+      contributes: [contribute(navigation, [{id: "time", label: "Time", to: "~/"}])],
+    })
+    expect(() => createContributionRegistry([manifest], capabilities({}))).toThrow(/not mounted/)
+  })
+
+  it("given a path starting with ~ but not ~/, the registry fails (FR-014)", () => {
+    expect(() =>
+      createContributionRegistry([timeTracking({id: "time", label: "Time", to: "~entries"})], all, {
+        mounts: {TimeTracking: "/hours"},
+      })
+    ).toThrow(/"~entries" in "to", which is neither absolute nor module-relative: write "~\/entries"/)
+  })
+
+  it("given no mounts and no module-relative path, items resolve as before (FR-013)", () => {
+    const item = {id: "clients", label: "Clients", to: "/clients"}
+    const manifest = defineModule({name: "Clients", contributes: [contribute(navigation, [item])]})
+    expect(createContributionRegistry([manifest], all).get(navigation)[0]).toBe(item)
+  })
+
+  it("keeps the manifest a module wrote unchanged", () => {
+    const item = {id: "time", label: "Time", to: "~/"}
+    createContributionRegistry([timeTracking(item)], all, {mounts: {TimeTracking: "/hours"}})
+    expect(item.to).toBe("~/")
+  })
+
+  it("forwards the mounts on every rebuild of the store (FR-005)", () => {
+    const caps = createCapabilityStore(createStaticCapabilities())
+    const store = createContributionRegistryStore([timeTracking({id: "time", label: "Time", to: "~/"})], caps, {
+      mounts: {TimeTracking: "/hours"},
+    })
+    expect(store.current.get(navigation)[0]?.to).toBe("/hours")
+    caps.set(createStaticCapabilities({modules: ["TimeTracking"]}))
+    expect(store.current.get(navigation)[0]?.to).toBe("/hours")
   })
 })

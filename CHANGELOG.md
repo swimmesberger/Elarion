@@ -9,6 +9,21 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A packaged UI module's navigation follows where the application mounts it** (`@swimmesberger/elarion-contributions`,
+  `@swimmesberger/elarion-ui-headless`, ADR-0201, spec 0050). A module's manifest named its default path, so an
+  application that passed another path or parent to the route factory (`timeTracking(rootRoute, "hours")`) got a
+  navigation item that led nowhere, with no error. A contribution may now write a path relative to its module's routes,
+  `to: "~/"` or `"~/entries"`; `defineExtensionPoint(id, { paths: ["to"] })` declares which payload fields are paths
+  (`shellNavigation` and `shellQuickActions` declare `to`); a route factory marks its top route with
+  `staticData: { elarion: { module: "<name>" } }`, typed by the `/tanstack-router` entry; `moduleMounts(router)` reads
+  each module's mount from the created router; and `createContributionRegistry` and `createContributionRegistryStore`
+  take `{ mounts }` and resolve every module-relative path against its module's mount. A module-relative path of a
+  module that is not mounted fails the registry with a sentence naming the module and the fix, and a module mounted
+  twice fails `moduleMounts`; a path that starts with `~` without being module-relative (`"~entries"`) fails too.
+  `resolveModulePath(path, mount)` does the same join for a search provider that builds links into its module's pages.
+  Applications and modules with absolute paths are unchanged; to adopt it, mark the
+  route factory's top route, write `to: "~/"`, and pass `{ mounts: moduleMounts(router) }` where the registry is built.
+  `dotnet new elarion-module --ui` marks the top route of the module it creates.
 - **A declared query answers what its statement returns: a single value, a plain row type, or nothing**
   (`Elarion.Sql`, ADR-0197, spec 0047). A `[SqlQuery]` method answered only rows of a `[SqlRecord]` or `int`, the
   rows changed, so a count, a sum or an id from `RETURNING` fell back to an interpolated `QueryValueAsync<T>`, and a
