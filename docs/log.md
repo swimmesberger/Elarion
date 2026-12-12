@@ -2,6 +2,7 @@
 
 ## 2026-12-12
 
+* **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) records who owns the table and column names a declared query writes literally (the migration scripts), what a rename does, and why the column list is not generated
 * **Decision**: [ADR-0199](decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md) proposes one npm workspace for the npm packages and the samples' web apps and UI packages, after a packaged UI module's route factory failed to type-check against a second copy of the router; spec 0001 gains FR-017, the check that keeps one copy
 * **Update**: [Packaged modules](packaged-modules.md) section 12 lists the Billing sample's full-stack packaged module, the time-tracking module of [spec 0046](../specs/0046-billing-template-sample.md), and the outbox rule of [ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md)
 * **Decision**: [ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md) amends ADR-0062: an integration event without a consumer is published to no one, so a packaged module announces its events in every application; found while [spec 0046](../specs/0046-billing-template-sample.md) composed one into the Billing sample
