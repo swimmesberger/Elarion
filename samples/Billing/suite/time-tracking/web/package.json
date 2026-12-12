@@ -19,6 +19,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run typecheck",
     "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"TimeTracking module (rpc-schema.json)\""
   },
   "peerDependencies": {
@@ -36,14 +37,14 @@
     "@swimmesberger/elarion-contributions": "file:../../../../../src/elarion-contributions",
     "@swimmesberger/elarion-ui": "file:../../../../../src/elarion-ui",
     "@swimmesberger/elarion-ui-headless": "file:../../../../../src/elarion-ui-headless",
-    "@tanstack/react-query": "5.103.2",
-    "@tanstack/react-router": "1.170.39",
-    "@types/react": "19.3.0",
-    "@types/react-dom": "19.3.0",
-    "lucide-react": "1.48.0",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "typescript": "6.0.3",
-    "zod": "4.6.5"
+    "@tanstack/react-query": "^5.108.6",
+    "@tanstack/react-router": "^1.171.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^6.0.3",
+    "zod": "^4.6.7"
   }
 }

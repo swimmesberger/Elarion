@@ -13,6 +13,7 @@ status: draft
 - One function per convention: routers, pattern mirrors, links, skills, MCP file, bundle, published pages, decision records, specs. Each appends findings that start with the file path (FR-003).
 - Files are found with a walk that prunes the skipped folder names before entering them (FR-011): a recursive glob would read `website/node_modules` and every `bin/` and `obj/` first.
 - The navigation file of a folder of published pages is the website's `meta.json`; its `pages` array is read as JSON. Entries that are navigation syntax (`...`, `---Separator---`, `[Text](url)`) name no file, and `!name` is the website's own syntax for a page kept out of the navigation (FR-013, FR-014).
+- The npm workspace check reads the root `package.json` and `package-lock.json` as JSON. A package's copies are the lockfile's `packages` keys that end in `node_modules/<name>`; only names a member declares are compared, so a second copy of a package no member declares is not reported (FR-017). Members are the folders the `workspaces` patterns match; every other `package.json` outside the skipped folders is only checked for `file:` links.
 - The template's code is kept as it is where Elarion does not differ, so a later version of the template's checker can be compared file to file; what Elarion adds is in `site` and `decisions`.
 - Frontmatter is parsed with a minimal reader for the YAML subset the repository uses (scalars, flow maps kept as strings, dash lists), so no YAML library is needed.
 

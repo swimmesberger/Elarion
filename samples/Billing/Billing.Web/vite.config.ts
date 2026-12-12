@@ -10,7 +10,7 @@ export default defineConfig({
   // sources in src/index.css.
   plugins: [elarionUiModules(), react(), tailwindcss()],
   resolve: {
-    alias: {"@": path.resolve(__dirname, "./src")},
+    alias: {"@": path.resolve(import.meta.dirname, "./src")},
     // Hook-using libraries must resolve to this app's single React instance, and the UI packages to its one
     // QueryClient context and one contributions package. This matters beyond the symlinked file: install used
     // here: Vite's dep optimizer has pre-bundled a second React for published installs of

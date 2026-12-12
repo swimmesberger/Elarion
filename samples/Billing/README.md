@@ -122,8 +122,8 @@ src/
 The contribution machinery itself (`defineExtensionPoint`, `defineModule`, `contribute`, the `when`
 evaluator, the registry, and the React `<ExtensionSlot>` bindings) is imported from
 [`@swimmesberger/elarion-contributions`](../../src/elarion-contributions) — consumed here as a local
-`file:` dependency, so build it once (`npm ci` in `src/elarion-contributions`, which builds via its
-`prepare` script) before the web app's first build. What stays app-owned — and is meant to be copied
+`file:` dependency within the repository's npm workspace, so build it once (`npm ci` and `npm run build` at the
+repository root, see [Run it](#run-it)) before the web app's first build. What stays app-owned — and is meant to be copied
 when starting a new app — is the vocabulary binding, the points, the shell, and the route composition.
 
 - **Adding a module is creating its folder** — `app.tsx` discovers `modules/*/index.ts` with
@@ -151,7 +151,7 @@ when starting a new app — is the vocabulary binding, the points, the shell, an
   `app.tsx` registers its pages with one typed line, `...help(rootRoute)`, the module's route factory; inside, the
   module links relative to its own routes and leaves through `ShellLink`.
 
-The kernel's unit tests live with the package: `npm --prefix src/elarion-contributions test`.
+The kernel's unit tests live with the package: `npm test --workspace src/elarion-contributions`, at the repository root.
 
 ## The web app's shell, theme and labels
 
@@ -168,20 +168,23 @@ The kernel's unit tests live with the package: `npm --prefix src/elarion-contrib
 
 ## Run it
 
-Requires a container runtime (Docker or Podman) for PostgreSQL and Node.js for the frontend. Install the
+Requires a container runtime (Docker or Podman) for PostgreSQL and Node.js for the frontend. Install and build the
 web dependencies once, then run the Aspire app host — it provisions the database, creates the schema,
 starts the API and the Vite dev server (injecting the API's https URL as `VITE_API_URL`), and opens the Aspire
 dashboard with traces and metrics:
 
 ```bash
 dotnet dev-certs https --trust                   # once per machine: the API serves https://localhost
-npm ci --prefix src/elarion-contributions        # builds the UI packages the web app links
-npm ci --prefix src/elarion-ui-headless
-npm ci --prefix src/elarion-ui
-npm ci --prefix samples/Billing/suite/time-tracking/web   # the packaged module's UI package
-npm install --prefix samples/Billing/Billing.Web
+npm ci                                           # at the repository root: the npm workspace
+npm run build                                    # the UI packages the web app links, then the web app
 dotnet run --project samples/Billing/Billing.AppHost
 ```
+
+`Billing.Web`, its help package and the TimeTracking UI package are members of the repository's npm workspace, with
+Elarion's npm packages: one install at the root, one `package-lock.json`, and one copy of React, the router, TanStack
+Query, Zod and their types for all of them
+([ADR-0199](../../docs/decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md)). An
+application outside this repository installs the published packages and gets one copy the same way.
 
 The web app's `dev` and `build` scripts build both UI module packages first (`npm run build:modules`). The tests need a
 container runtime as well:

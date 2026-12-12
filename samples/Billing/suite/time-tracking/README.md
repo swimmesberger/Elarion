@@ -52,13 +52,16 @@ the router, TanStack Query, `lucide-react`, `zod` and the Elarion UI packages ar
 
 ```bash
 dotnet test --project samples/Billing/suite/time-tracking/tests/Acme.TimeTracking.Tests   # needs a container runtime
-npm ci --prefix samples/Billing/suite/time-tracking/web
-npm --prefix samples/Billing/suite/time-tracking/web run build
+npm ci                                                        # at the repository root: the npm workspace
+npm run build                                                 # the Elarion packages first, then this one
+npm run build --workspace samples/Billing/suite/time-tracking/web   # later, this package alone
 ```
 
-The UI package's dev dependencies pin the versions of the application's web app. TypeScript treats two copies of a
-package's types as one only when their versions match, so a mismatch shows up as "two different types with this name
-exist" in the route factory. A published package has no such copies: the application installs its peers once.
+The UI package is a member of the repository's npm workspace, with the application's web app and Elarion's npm
+packages, so all of them resolve one copy of React, the router and their types. TypeScript treats two copies of a
+package's types as one only when their versions match, so a second copy shows up as "two different types with this
+name exist" in the route factory; `make check` fails when the workspace's lockfile holds one. A published package has
+no such copies: the application installs its peers once.
 
 After a change to an operation, regenerate the module's schema and client:
 

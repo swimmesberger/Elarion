@@ -176,8 +176,7 @@ jobs:
           - src/elarion-webpush
           - src/elarion-ui-headless
           - src/elarion-ui
-        # A package that links repository packages (`file:` development dependencies) needs them installed first:
-        # `npm ci` runs a linked package's `prepare` (its build), which needs that package's own dependencies.
+        # A package that links repository packages (`file:` development dependencies) needs them built first.
         include:
           - package: src/elarion-ui-headless
             linked: src/elarion-contributions
@@ -251,20 +250,21 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: ${{ matrix.package }}/package-lock.json
 
-      - name: Install the linked packages
+      # The npm packages are members of the repository's npm workspace (ADR-0199): one install at the root.
+      - name: Install
+        working-directory: .
+        run: npm ci
+
+      - name: Build the linked packages
         if: matrix.linked
         working-directory: .
         env:
           LINKED: ${{ matrix.linked }}
         run: |
           for dir in $LINKED; do
-            (cd "$dir" && npm ci)
+            npm run build --workspace "$dir"
           done
-
-      - name: Install
-        run: npm ci
 
       - name: Build
         run: npm run build
@@ -273,7 +273,9 @@ jobs:
         run: npm test
 
       - name: Set package version
-        run: npm version "${{ steps.version.outputs.version }}" --no-git-tag-version --allow-same-version
+        # --no-workspaces-update: change this package.json only. Without it npm updates the workspace's lockfile for the
+        # new version and looks that version up in the registry, where it does not exist yet.
+        run: npm version "${{ steps.version.outputs.version }}" --no-git-tag-version --allow-same-version --no-workspaces-update
 
       # Elarion packages that are peers of each other are released together: a peer is pinned to this release.
       - name: Pin Elarion peers to this version

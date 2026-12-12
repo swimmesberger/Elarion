@@ -38,8 +38,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "test": "npm run typecheck && vitest run",
-    "prepack": "npm run build",
-    "prepare": "npm run build"
+    "prepack": "npm run build"
   },
   "repository": {
     "type": "git",
@@ -79,12 +78,12 @@
   },
   "devDependencies": {
     "@angular/core": "^22.2.0",
-    "@tanstack/react-router": "^1.170.39",
+    "@tanstack/react-router": "^1.171.0",
     "@types/node": "^25.9.8",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "rxjs": "^7.8.2",
     "typescript": "^6.0.3",
     "vite": "^8.3.1",
-    "vitest": "^5.0.2"
+    "vitest": "^5.1.2"
   }
 }
