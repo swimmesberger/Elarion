@@ -1,0 +1,50 @@
+{
+  "name": "@acme/time-tracking",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The UI package of the TimeTracking packaged module: its manifest, route factory, pages, book-time sheet, labels and its own generated client, on Elarion's UI packages.",
+  "type": "module",
+  "elarion": {
+    "module": "TimeTracking"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run typecheck",
+    "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"TimeTracking module (rpc-schema.json)\""
+  },
+  "peerDependencies": {
+    "@swimmesberger/elarion-contributions": ">=0.1.0",
+    "@swimmesberger/elarion-ui": ">=0.1.0",
+    "@swimmesberger/elarion-ui-headless": ">=0.1.0",
+    "@tanstack/react-query": ">=5",
+    "@tanstack/react-router": ">=1",
+    "lucide-react": ">=1",
+    "react": ">=19",
+    "zod": ">=4"
+  },
+  "devDependencies": {
+    "@swimmesberger/elarion-client-generator": "file:../../../../../src/elarion-client-generator",
+    "@swimmesberger/elarion-contributions": "file:../../../../../src/elarion-contributions",
+    "@swimmesberger/elarion-ui": "file:../../../../../src/elarion-ui",
+    "@swimmesberger/elarion-ui-headless": "file:../../../../../src/elarion-ui-headless",
+    "@tanstack/react-query": "^5.108.6",
+    "@tanstack/react-router": "^1.171.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^6.0.3",
+    "zod": "^4.6.7"
+  }
+}

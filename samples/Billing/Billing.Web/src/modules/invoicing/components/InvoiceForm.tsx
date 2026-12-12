@@ -2,7 +2,15 @@
 // come from the UI packages: the generated request schema validates the values and marks the required fields,
 // and a validation error from the server lands on its field.
 import {useEffect, useState} from "react"
-import {useCommand, useCommandForm, useList, type FieldBinding} from "@swimmesberger/elarion-ui-headless/react"
+import {useQuery} from "@tanstack/react-query"
+import {formatDuration} from "@swimmesberger/elarion-ui-headless"
+import {
+  useCommand,
+  useCommandForm,
+  useLabels,
+  useList,
+  type FieldBinding,
+} from "@swimmesberger/elarion-ui-headless/react"
 import {ComboboxField, CommandForm, DateField, FormField, Input, TextField, type FieldControl} from "@swimmesberger/elarion-ui"
 import type {RpcMethods} from "@/generated/rpc-types"
 import {billing} from "@/lib/rpc"
@@ -34,7 +42,25 @@ export function InvoiceForm({clientId, onCreated}: {
         <TextField name="currency" label="Currency" autoComplete="off"/>
       </div>
       <DateField name="dueDate" label="Due date"/>
+      <UnbilledTime clientId={form.values.clientId}/>
     </CommandForm>
+  )
+}
+
+// The time booked on the client that no invoice covers yet: Invoicing keeps it from the time-tracking module's
+// TimeBooked events, so it reads its own table, not the module's.
+function UnbilledTime({clientId}: { readonly clientId: string }) {
+  const labels = useLabels()
+  const unbilled = useQuery({
+    queryKey: ["invoices.unbilledTime", {clientId}],
+    queryFn: ({signal}) => billing.call("invoices.unbilledTime", {clientId}, {signal}),
+    enabled: clientId !== "",
+  })
+  if (unbilled.data === undefined || unbilled.data.minutes === 0) return null
+  return (
+    <p className="text-sm text-muted-foreground">
+      {labels.t("billing.invoices.unbilled", {duration: formatDuration(unbilled.data.minutes)})}
+    </p>
   )
 }
 

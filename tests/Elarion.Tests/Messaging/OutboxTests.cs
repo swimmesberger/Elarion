@@ -106,16 +106,15 @@ public sealed class OutboxIntegrationEventBusTests {
     }
 
     [Fact]
-    public async Task PublishAsync_WithoutRegisteredConsumer_FailsBeforePersisting() {
+    public async Task PublishAsync_WithoutRegisteredConsumer_WritesNothing() {
+        // A packaged module announces its events in every application, whether or not one consumes them (ADR-0195).
         var store = new FakeOutboxStore();
         var bus = new OutboxIntegrationEventBus(
             store, Catalog(), EmptyProvider.Instance,
             new OutboxOptions(), OutboxTestJson.Instance, TimeProvider.System);
 
-        var act = async () => await bus.PublishAsync(
-            new OutboxTestEvent(7, "alice"), TestContext.Current.CancellationToken);
+        await bus.PublishAsync(new OutboxTestEvent(7, "alice"), TestContext.Current.CancellationToken);
 
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no registered consumers*");
         store.Appended.Should().BeEmpty();
     }
 

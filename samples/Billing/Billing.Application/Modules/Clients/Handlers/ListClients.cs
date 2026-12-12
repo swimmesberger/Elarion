@@ -29,17 +29,18 @@ public sealed partial class ListClients(ISqlSession db, ICurrentUser user)
     }
 
     // A declared query (ADR-0194): the text is fixed when the project builds and checked against the schema snapshot.
-    // The search is an optional filter, so the generator writes one text without it and one with it (spec 0044).
+    // The search is an optional filter, so the generator writes one text without it and one with it (spec 0044). The
+    // module's booking targets (ClientBookingTargets) search with it too, so it is the module's, not this handler's.
     [SqlQuery("""
         SELECT id, owner_id, number, name, email, created_at FROM clients
         WHERE owner_id = @ownerId
           AND (@prefix IS NULL OR (lower(name) LIKE @prefix ESCAPE '\' OR lower(number) LIKE @prefix ESCAPE '\'))
         ORDER BY number
         """)]
-    private static partial Task<List<Client>> OfOwnerAsync(
+    internal static partial Task<List<Client>> OfOwnerAsync(
         ISqlStatementSession db, string ownerId, string? prefix, CancellationToken ct);
 
     // A LIKE pattern for "starts with": the text's own wildcards and the escape character match themselves.
-    private static string Prefix(string search) =>
+    internal static string Prefix(string search) =>
         search.Trim().ToLowerInvariant().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
 }

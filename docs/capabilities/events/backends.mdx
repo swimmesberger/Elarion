@@ -210,8 +210,13 @@ batch at full poll frequency — head-of-line blocking is avoided and retries ba
 to `TimeSpan.Zero` to retry on the next poll instead.
 
 **Unresolvable groups are parked, not dropped.** A missing `ConsumerId`, incompatible event-type
-rename, or null payload parks only that target group. New publishes fail immediately when no consumer is
-registered, so malformed fan-out is caught before the row is written.
+rename, or null payload parks only that target group.
+
+**An event nobody consumes writes nothing.** When the application registers no consumer of a published event's type,
+the publish writes no row and the command goes on: the event is announced to no one. A packaged module announces its
+events whether or not the application that composes it reacts to them
+([ADR-0195](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md)).
+A consumer without a stable id still fails the publish.
 
 ### Where the worker runs
 

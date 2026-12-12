@@ -25,6 +25,10 @@
          resolver generator, which turns the DataAnnotations on handler request DTOs into per-module
          IValidatableInfoResolvers wired through each module's ConfigureDefaultServices. -->
     <ProjectReference Include="..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
+    <!-- The contract of the TimeTracking packaged module, never its implementation (ELMOD018): Clients implements its
+         required port IBookingTargets, and Invoicing consumes its integration event TimeBooked. From a module suite this
+         is a NuGet package; the host references the implementation. -->
+    <ProjectReference Include="..\suite\time-tracking\src\Acme.TimeTracking.Contract\Acme.TimeTracking.Contract.csproj"/>
   </ItemGroup>
 
   <!-- Building from source, the generators are referenced as analyzers (consuming Elarion from NuGet they ship bundled

@@ -44,13 +44,22 @@ dotnet build Elarion.slnx --configuration Release
 dotnet test --project tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release
 dotnet pack Elarion.slnx --configuration Release --no-build
 
-# npm packages — run in both src/elarion-client-generator and src/elarion-contributions
-cd src/elarion-client-generator
+# npm packages and the samples' web apps — at the repository root
 npm ci
 npm run build
 npm test
-npm pack --dry-run
+npm pack --dry-run --workspace src/elarion-ui   # each package under src/elarion-* you changed
 ```
+
+The npm packages under `src/elarion-*` and the samples' web apps and UI packages are one npm workspace
+([ADR-0199](docs/decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md)): the root
+`package.json` lists them, and there is one `package-lock.json`, at the root. Install there, never in a member's
+folder, so that each dependency they share (React, the router, TanStack Query, Zod and their types) resolves to one
+copy; two copies of a type make TypeScript reject a value of one where the other is expected. `npm run build` builds
+the members in the order the root `package.json` lists them, a package after the packages it links. To work on
+one package, address it from the root: `npm test --workspace src/elarion-ui`. A new sample web app or UI package
+that links a package with `file:` joins the `workspaces` list; `make check` fails until it does, and when the
+lockfile resolves a shared dependency to two copies.
 
 When changing the TypeScript generator, also generate from a representative `rpc-schema.json` and
 type-check the emitted `rpc-types.ts`, `rpc-schemas.ts`, and `rpc-client.ts` under
@@ -62,7 +71,8 @@ type-check the emitted `rpc-types.ts`, `rpc-schemas.ts`, and `rpc-client.ts` und
 
 The repository's own layout is checked separately from the framework: that every `AGENTS.md` has its
 `CLAUDE.md` router, every pattern rule its mirror, every page under `docs/` its frontmatter and its index or
-`meta.json` entry, every ADR a status that agrees with its frontmatter, and every spec its sections.
+`meta.json` entry, every ADR a status that agrees with its frontmatter, and every spec its sections, and that the npm workspace
+keeps one copy of each shared dependency.
 
 ```bash
 make check            # the tools' tests and tools/check_repo.py; offline, a second

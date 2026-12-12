@@ -545,6 +545,7 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | Reading across modules: read surfaces, derived read dependencies, optional sources, the drift check over another module's surface | shipped: `[ReadSurface]`, `[OptionalSource]`, `[ExternalSchema]`, `ELMOD020`–`ELMOD027`, `ELSQL043`–`ELSQL045` ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md), [spec 0039](../specs/0039-module-read-surfaces.md)) |
 | Module boundaries held by the database | shipped on PostgreSQL, opt-in: `EnforceModuleBoundaries()`, a role per module ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)) |
 | Composition changes between deployments | shipped: orphaned streams reported, `db drop-stream`, a downgrade refused ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md)) |
+| A full-stack packaged module composed by an application | shipped as a sample: the Billing sample composes `suite/time-tracking`, a backend package with a required port and an integration event, and a UI package with its own client, route factory, labels and sheet ([spec 0046](../specs/0046-billing-template-sample.md)). An event the composing application does not consume is published to no one ([ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md)) |
 | Shared kernel, reference host and shell | the suite's; not built |
 
 ## 13. The steps ahead, in order

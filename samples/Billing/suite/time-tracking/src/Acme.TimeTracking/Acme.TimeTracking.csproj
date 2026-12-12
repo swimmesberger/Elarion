@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The TimeTracking packaged module: its handlers, its data in the time_tracking schema and that schema's migrations. A host references this assembly to compose the module; other modules reference its contract.</Description>
+  </PropertyGroup>
+
+  <!-- The module references its contract, Elarion core, one persistence tier (the SQL session) and the outbox its booking
+       publishes to, and the validation that enforces the DataAnnotations on its requests; never another module's
+       implementation (ELMOD018). From NuGet these are the packages Elarion, Elarion.Sql, Elarion.Messaging.Outbox and
+       Elarion.Validation, which bring their generators with them. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Acme.TimeTracking.Contract\Acme.TimeTracking.Contract.csproj"/>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
+  </ItemGroup>
+
+  <!-- Building from source, the generators are referenced as analyzers; from NuGet they ship inside their packages. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <!-- The module's migration scripts, embedded under its namespace (Acme.TimeTracking.Migrations.*): its migration stream,
+       with its own version sequence and its own history in its schema (ADR-0143). A host registers none of them. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations/**/*.sql"/>
+  </ItemGroup>
+
+  <!-- The build checks the module's records and statements against the schema snapshot of an application that composes
+       it; the suite's Directory.Build.props names which. -->
+  <PropertyGroup>
+    <ElarionSqlSchemaSnapshot>$(SuiteSqlSchemaSnapshot)</ElarionSqlSchemaSnapshot>
+  </PropertyGroup>
+
+</Project>

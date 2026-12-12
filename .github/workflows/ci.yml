@@ -129,7 +129,8 @@ jobs:
       - name: Type-check the UI package
         run: |
           # Packed, not linked: a linked package would bring its own copy of the router's and React's types.
-          (cd src/elarion-contributions && npm ci && npm pack --pack-destination "${{ runner.temp }}")
+          npm ci --workspace src/elarion-contributions
+          npm pack --workspace src/elarion-contributions --pack-destination "${{ runner.temp }}"
           cd "${{ runner.temp }}/module/web"
           npm install --no-save --no-package-lock typescript@^6.0.3 @tanstack/react-router@^1.170.39 react@^19.3.0 \
             @types/react@^19.3.0 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz
@@ -180,33 +181,11 @@ jobs:
         run: samples/Notebook/aot-smoke.sh artifacts/notebook/Notebook.Api
 
   npm:
-    name: npm (${{ matrix.package }})
+    name: npm
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
-
-    strategy:
-      fail-fast: false
-      matrix:
-        package:
-          - src/elarion-client-generator
-          - src/elarion-contributions
-          - src/elarion-pwa
-          - src/elarion-webpush
-          - src/elarion-ui-headless
-          - src/elarion-ui
-        # A package that links repository packages (`file:` development dependencies) needs them installed first:
-        # `npm ci` runs a linked package's `prepare` (its build), which needs that package's own dependencies.
-        include:
-          - package: src/elarion-ui-headless
-            linked: src/elarion-contributions
-          - package: src/elarion-ui
-            linked: src/elarion-contributions src/elarion-ui-headless
-
-    defaults:
-      run:
-        working-directory: ${{ matrix.package }}
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -216,26 +195,22 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: ${{ matrix.package }}/package-lock.json
 
-      - name: Install the linked packages
-        if: matrix.linked
-        working-directory: .
-        env:
-          LINKED: ${{ matrix.linked }}
-        run: |
-          for dir in $LINKED; do
-            (cd "$dir" && npm ci)
-          done
-
+      # The npm packages and the samples' web apps and UI packages are one npm workspace (ADR-0199): one install at
+      # the root, one copy of every dependency they share. `tools/check_repo.py` (check.yml) keeps it that way.
       - name: Install
         run: npm ci
 
       - name: Build
+        # Every member, in the order of `workspaces` in the root package.json: a package after the packages it
+        # links, the Billing sample's web app last, so a package change that breaks the sample fails here.
         run: npm run build
 
       - name: Test
         run: npm test
 
       - name: Verify package contents
-        run: npm pack --dry-run
+        run: |
+          for dir in src/elarion-*/; do
+            npm pack --dry-run --workspace "$dir"
+          done

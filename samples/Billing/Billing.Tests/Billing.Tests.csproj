@@ -11,8 +11,12 @@
     <PackageReference Include="Microsoft.Extensions.Logging"/>
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing"/>
     <PackageReference Include="Microsoft.Data.Sqlite"/>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing"/>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Billing.Application/Billing.Application.csproj"/>
+    <!-- The whole application, the packaged module included, started against PostgreSQL (BillingHost). -->
+    <ProjectReference Include="../Billing.Api/Billing.Api.csproj"/>
+    <ProjectReference Include="../../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>
   </ItemGroup>
 </Project>
