@@ -2,6 +2,7 @@
 
 ## 2026-12-12
 
+* **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) records who owns the table and column names a declared query writes literally (the migration scripts), what a rename does, and why the column list is not generated
 * **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) point 6 is implemented by spec 0044: optional filters of a declared query fold into query variants
 * **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) amended while Proposed: optional filters in declared queries fold into query variants at build time (spec 0044), with the measurements that motivate it and the rejected syntaxes
 

@@ -7,7 +7,7 @@ status: draft
 # ADR-0194: A query is declared on a static partial method in plain SQL
 
 - Status: Proposed
-- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6)
+- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6; table and column names)
 - Related: [ADR-0193](0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md) (the provider forms a
   declared query is generated in), [ADR-0159](0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)
   (the descriptions it is checked against), [ADR-0058](0058-aot-sql-row-mapping.md) (no query DSL, SQL stays
@@ -73,6 +73,18 @@ then they stay on interpolated statements, which remain the tier's way to compos
 - The SQL is a string to the C# compiler: a renamed parameter is caught by `ELSQL069`, not by the IDE's rename.
 - The run-time rewrite of ADR-0193 and the build-time lexer share one set of rules, so a declared query and a composed
   command are numbered alike.
+- A declared query names its table and columns literally. The names are owned by the migration scripts: the SQL tier
+  is database-first, a `[SqlRecord]` follows the scripts (by snake_case or `[SqlColumn]`), and no migration is
+  generated from a record; the EF Core tier is the code-first option. The schema snapshot that `db snapshot` writes
+  from the scripts connects the two. A rename is therefore a migration (`ALTER TABLE invoices RENAME COLUMN sent_at TO
+  issued_at`), then `db snapshot`, and the build lists every use of the old name: the record no longer matches its
+  table (`ELSQL021`–`ELSQL026`), and PostgreSQL refuses each declared query and fixed-text statement that names it
+  (`ELSQL037` with its SQLSTATE, `ELSQL038` when a mapped column is no longer read). The cost is that a rename edits
+  every query naming the column, as SQL written by hand always has; the build finds each one, the IDE's rename does
+  not reach into the string. Generating the column list instead (`{Invoice.Select}`) is the interpolation-holes
+  alternative below. The check needs a snapshot that describes statements, which PostgreSQL gives: an application on
+  SQLite alone has its records checked against its tables, but a misspelled column in a declared query fails only
+  when the query runs, so a test that runs the query is its check.
 
 ## Rejected alternatives
 
@@ -82,7 +94,9 @@ then they stay on interpolated statements, which remain the tier's way to compos
   the generator's model, which an edit anywhere in the file invalidates.
 - **Interpolation holes in the attribute (`{customerId}`, `{Order.Select}`).** It keeps the interpolated syntax, so a
   statement moves between the two by copying, but the text is then neither C# the compiler checks nor SQL an editor or
-  console accepts, and the generated fragments hide the column list the reviewer should read.
+  console accepts, and the generated fragments hide the column list the reviewer should read. It would spare a rename
+  the edit of each query, but the snapshot check already finds every query a rename breaks, so the indirection buys
+  less than the readable column list costs. An interpolated statement keeps `{Invoice.Select}` for whoever prefers it.
 - **Repository interfaces and queries derived from method names (Spring Data, Micronaut Data).** An interface per
   table is the repository layer Elarion avoids, and a derived query hides its SQL.
 - **`.sql` files with named statements (sqlc, SqlDelight).** Best for SQL tooling, but the query leaves the handler
