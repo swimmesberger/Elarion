@@ -77,6 +77,9 @@ public sealed partial class ListOpenOrders(ISqlSession db) : IHandler<ListOpenOr
 - Given SQL with a positional placeholder (`$1`) or with two statements, when the project builds, then it fails with
   `ELSQL071`.
 - Given a row type that is not a SQL record, when the project builds, then it fails with `ELSQL070`.
+- Given a declared query whose method answers `Task<int>` and whose SQL is a `SELECT` (or `VALUES`, or `WITH …
+  SELECT`), when the project builds, then it fails with `ELSQL074` at the attribute, pointing to a record answer or
+  `ExecuteScalarAsync<T>`; an `UPDATE`, `DELETE`, `INSERT` or `MERGE`, with or without `RETURNING`, is not reported.
 
 ### The statement is checked against the schema (P1)
 
@@ -141,6 +144,9 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - **FR-019**: A declared query MUST work in an application published with NativeAOT, without trim or AOT warnings.
 - **FR-020**: Declared queries SHOULD be documented as kept in the handler that runs them, or in its module when
   several handlers run them, and not behind an interface.
+- **FR-021**: The build MUST report `ELSQL074` as an error for a method answering `int` whose main statement reads
+  rows: its first keyword outside strings, quoted names, comments and leading parentheses is `SELECT`, `VALUES` or
+  `TABLE`, or it is `WITH` and the first verb outside the common table expressions' parentheses is one of those.
 
 ## Success criteria
 
@@ -175,3 +181,5 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - [ADR-0193](../docs/decisions/0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md): each statement
   runs in its provider's fastest form.
 - [ADR-0190](../docs/decisions/0190-the-sql-tier-scopes-rows-per-tenant.md): rows per tenant and `ELSQL068`.
+- [ADR-0196](../docs/decisions/0196-a-declared-query-that-reads-rows-cannot-answer-rows-changed.md): an `int` answer
+  from SQL that reads rows is `ELSQL074`; a scalar answer form is rejected for now.

@@ -362,7 +362,9 @@ public sealed partial class ListOpenOrders(ISqlSession db)
   [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value), nullable or not. It answers `Task` or
   `ValueTask` of `List<T>` (every row), `T?` (the one row, or `null`; more than one row throws
   `InvalidOperationException`) or `int` (the rows changed), where `T` is a `[SqlRecord]` of the project or of a
-  referenced assembly. Anything else is `ELSQL070`.
+  referenced assembly. Anything else is `ELSQL070`. `int` is never one value the SQL selects: a `SELECT`, `VALUES`,
+  `TABLE`, parenthesised query or `WITH … SELECT` changes no row, so answering `int` from it is `ELSQL074`; read one value with
+  `ExecuteScalarAsync<T>`, or into a record of one column.
 - **The placeholders.** `@name` binds the parameter spelled exactly so; a name used twice binds once. A placeholder
   without a parameter, or a parameter no placeholder names, is `ELSQL069`. An `@` inside a string, a quoted name, a
   comment or a dollar-quoted body is text. A `$1` the SQL numbers itself, or a second statement after a `;`, is

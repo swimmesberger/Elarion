@@ -1385,6 +1385,11 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A declared query that answers `int` from a `SELECT` fails the build** (`Elarion.Sql`, ADR-0196). `int` is the
+  number of rows a declared query's statement changes; written over a `SELECT` to read one value, the method built and
+  answered -1 on every call. Such a method is now the error `ELSQL074` at the declaration, decided from the SQL's main
+  verb (`SELECT`, `VALUES`, `TABLE`, `WITH … SELECT`); `INSERT`, `UPDATE`, `DELETE` and `MERGE`, with or without
+  `RETURNING`, are counted as before. Answer a `[SqlRecord]`, or read the value with `ExecuteScalarAsync<T>`.
 - **An operation without a value starts on a host without the reflection fallback** (`Elarion.Abstractions`,
   `Elarion.AspNetCore`). A handler answering `Result<Unit>` (or the non-generic `Result`) builds without a diagnostic,
   but `MapElarion` threw `NotSupportedException` while mapping it, because mapping resolves the response type before
