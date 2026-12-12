@@ -84,6 +84,31 @@ export {
   TabsList,
   TabsTrigger,
 } from "./primitives/display.js"
+export {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetOverlay,
+  SheetPortal,
+  SheetTitle,
+  SheetTrigger,
+  sheetVariants,
+} from "./primitives/sheet.js"
+export {Calendar, type CalendarProps} from "./primitives/calendar.js"
+export {Picker, PickerContent, PickerTrigger, usePickerSurface, type PickerSurface} from "./primitives/picker.js"
+export {
+  Combobox,
+  ComboboxContent,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxMessage,
+  ComboboxTrigger,
+  type ComboboxProps,
+} from "./primitives/combobox.js"
 export {defineColumns, type CellContext, type Column, type ColumnBuilder, type ColumnOptions} from "./bound/columns.js"
 export {DataTable, Pager, PresetChips, type DataTableProps, type RowAction} from "./bound/data-table.js"
 export {
@@ -100,5 +125,15 @@ export {
   type FormFieldProps,
   type SelectOption,
 } from "./bound/command-form.js"
+export {
+  ComboboxField,
+  DateField,
+  DurationField,
+  type ComboboxFieldProps,
+  type DateFieldProps,
+  type DurationFieldProps,
+  type ListComboboxProps,
+  type StaticComboboxProps,
+} from "./bound/picker-fields.js"
 export {ConfirmDialog, DecisionDialog, PreviewDialog, useConfirmDialog, type DecisionItem} from "./bound/dialogs.js"
 export {EmptyState, ErrorState, PageHeader} from "./bound/states.js"

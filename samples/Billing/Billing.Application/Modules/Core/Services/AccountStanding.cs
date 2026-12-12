@@ -18,7 +18,7 @@ internal sealed class AccountStanding(ISqlSession db) : IAccountStanding {
 
     public async ValueTask<Result<Unit, CreditLimitExceeded>> EnsureCanInvoiceAsync(Guid clientId, long amountCents,
         CancellationToken ct = default) {
-        var outstanding = await db.ExecuteScalarAsync<long>(
+        var outstanding = await db.QueryValueAsync<long>(
             $"""
              SELECT coalesce(sum(amount_cents), 0)::bigint FROM {Invoice.Table}
              WHERE client_id = {clientId} AND status IN ({InvoiceStatus.Sent}, {InvoiceStatus.Overdue})

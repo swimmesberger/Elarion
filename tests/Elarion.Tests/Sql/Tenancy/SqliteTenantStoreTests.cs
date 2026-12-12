@@ -127,7 +127,7 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         foreach (var tenant in new[] { null, "acme" }) {
             await using var scope = host.Enter(tenant);
             var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
-            var count = await catalog.ExecuteScalarAsync<long>($"SELECT COUNT(*) FROM elarion_tenants", Ct);
+            var count = await catalog.QueryValueAsync<long>($"SELECT COUNT(*) FROM elarion_tenants", Ct);
 
             count.Should().Be(1);
             catalog.Should().NotBeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());

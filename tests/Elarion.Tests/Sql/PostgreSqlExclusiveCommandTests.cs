@@ -120,9 +120,9 @@ public sealed class PostgreSqlExclusiveCommandTests(PostgreSqlKeyStatementsFixtu
         await using var free = NewSession();
         IUnitOfWork freeUnit = free;
         await using var freeScope = await freeUnit.BeginAsync(UnitOfWorkOptions.Default, Ct);
-        var before = await free.ExecuteScalarAsync<string>($"SELECT current_setting('lock_timeout')", Ct);
+        var before = await free.QueryValueAsync<string>($"SELECT current_setting('lock_timeout')", Ct);
         await freeUnit.AdvisoryLockAsync(["settlement:" + Guid.CreateVersion7()], TimeSpan.FromMilliseconds(200), Ct);
-        (await free.ExecuteScalarAsync<string>($"SELECT current_setting('lock_timeout')", Ct)).Should().Be(before);
+        (await free.QueryValueAsync<string>($"SELECT current_setting('lock_timeout')", Ct)).Should().Be(before);
     }
 
     /// <summary>Adds one to two counters, each read and then written, as a transfer changes two accounts.</summary>

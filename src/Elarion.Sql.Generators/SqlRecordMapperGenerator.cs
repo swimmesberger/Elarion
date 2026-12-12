@@ -418,7 +418,12 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
     /// How the assembly stores a type in an interpolated statement: the conversion registered for it when the
     /// assembly loads. Kind is Converted, Enum or EnumText.
     /// </summary>
-    private sealed record TypeRuleModel(string TypeFqn, ColumnKind Kind, string ProviderFqn, string? ConverterFqn);
+    /// <summary>
+    /// How a type binds and reads in a hand-written statement. A value type registers with <c>RegisterValue</c>, which
+    /// also reads its nullable form (spec 0048).
+    /// </summary>
+    private sealed record TypeRuleModel(
+        string TypeFqn, ColumnKind Kind, string ProviderFqn, string? ConverterFqn, bool IsValueType);
 
     /// <summary>An enum stored as text somewhere in the assembly: its members, first name of each value first.</summary>
     private sealed record TextEnumModel(

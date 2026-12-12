@@ -2,13 +2,10 @@
 // come from the UI packages: the generated request schema validates the values and marks the required fields,
 // and a validation error from the server lands on its field.
 import {useEffect, useState} from "react"
-import {useCommand, useCommandForm, type FieldBinding} from "@swimmesberger/elarion-ui-headless/react"
-import {CommandForm, FormField, Input, SelectField, TextField, type FieldControl} from "@swimmesberger/elarion-ui"
+import {useCommand, useCommandForm, useList, type FieldBinding} from "@swimmesberger/elarion-ui-headless/react"
+import {ComboboxField, CommandForm, DateField, FormField, Input, TextField, type FieldControl} from "@swimmesberger/elarion-ui"
 import type {RpcMethods} from "@/generated/rpc-types"
 import {billing} from "@/lib/rpc"
-// Cross-module data access goes through the Clients module's public entry (its published hook), never through
-// its internals.
-import {useClients} from "@/modules/clients"
 
 export type CreatedInvoice = RpcMethods["invoices.create"]["result"]
 
@@ -36,18 +33,31 @@ export function InvoiceForm({clientId, onCreated}: {
         <AmountField/>
         <TextField name="currency" label="Currency" autoComplete="off"/>
       </div>
-      <TextField name="dueDate" label="Due date" type="date"/>
+      <DateField name="dueDate" label="Due date"/>
     </CommandForm>
   )
 }
 
+type ClientRow = RpcMethods["clients.list"]["result"]["clients"][number]
+
+// The client picker searches clients.list as the person types: the operation is the Clients module's public
+// surface, so the invoicing module reads it without reaching into the module's internals.
 function ClientField() {
-  const clients = useClients()
-  const options = (clients.data?.clients ?? []).map((client) => ({
-    value: client.id,
-    label: `${client.number} · ${client.name}`,
-  }))
-  return <SelectField name="clientId" label="Client" options={options} placeholder="Select a client…"/>
+  const clients = useList(billing, "clients.list", {paging: "none", rows: (result) => result.clients})
+  return (
+    <ComboboxField
+      name="clientId"
+      label="Client"
+      list={clients}
+      search="search"
+      option={clientOption}
+      placeholder="Select a client…"
+    />
+  )
+}
+
+function clientOption(client: ClientRow) {
+  return {value: client.id, label: `${client.number} · ${client.name}`}
 }
 
 // The API takes the amount in cents; a person types it in the currency's units. The field keeps the typed text

@@ -546,7 +546,7 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   optional filter is declared too, as `(@author IS NULL OR author = @author)` with a nullable parameter: the generator
   writes one text per combination, each planned with its index; don't interpolate it, and don't write it another way.
   Write the columns out; there is no `{T.Select}` in a declared query. Interpolate (`db.QueryAsync<T>($"… {value}")`)
-  an `IN` list, a sort a request names, filters over more than five parameters, a single value (`ExecuteScalarAsync`)
+  an `IN` list, a sort a request names, filters over more than five parameters, a single value (`QueryValueAsync`)
   or a stream.
 - **On the SQL tier, answer a unique violation as a declared error, never by catching the exception.** Map the
   constraint or unique index on the record, `[SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]`, where

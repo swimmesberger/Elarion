@@ -205,7 +205,7 @@ public sealed class StoreScope(StoreHost kind, AsyncServiceScope scope) : IAsync
 
     /// <summary>The value of the <c>lock_timeout</c> setting on the session's connection, in its transaction.</summary>
     public async Task<string> CurrentLockTimeoutAsync(CancellationToken ct) {
-        return (await Session.ExecuteScalarAsync<string>($"SELECT current_setting('lock_timeout')", ct))!;
+        return (await Session.QueryValueAsync<string>($"SELECT current_setting('lock_timeout')", ct))!;
     }
 
     public ValueTask DisposeAsync() {

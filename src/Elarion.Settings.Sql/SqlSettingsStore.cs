@@ -1,4 +1,3 @@
-using System.Globalization;
 using Elarion.Sql;
 
 namespace Elarion.Settings.Sql;
@@ -156,9 +155,9 @@ internal sealed class SqlSettingsStore(
 
     private async Task<int?> UnconditionalUpdateAsync(string kind, string owner, string key, string? value,
         string? protection, DateTimeOffset now, CancellationToken cancellationToken) {
-        // RETURNING (PostgreSQL, SQLite 3.35+) reads back the version this statement wrote, atomically. The scalar is
-        // an int on PostgreSQL and a long on SQLite.
-        var version = await session.ExecuteScalarAsync<object>(
+        // RETURNING (PostgreSQL, SQLite 3.35+) reads back the version this statement wrote, atomically; no row means
+        // the setting is missing.
+        return await session.QueryValueOrDefaultAsync<int?>(
                 $"""
                  UPDATE {SettingRow.Table}
                  SET value = {value}, protection = {protection}, updated_on_utc = {now}, version = version + 1
@@ -167,7 +166,6 @@ internal sealed class SqlSettingsStore(
                  """,
                 cancellationToken)
             .ConfigureAwait(false);
-        return version is null ? null : Convert.ToInt32(version, CultureInfo.InvariantCulture);
     }
 
     private ValueTask NotifyAsync(SettingsScope scope, string key, CancellationToken cancellationToken) {

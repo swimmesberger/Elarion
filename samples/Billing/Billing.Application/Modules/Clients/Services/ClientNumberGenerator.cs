@@ -11,7 +11,7 @@ public interface IClientNumberGenerator {
 [Service(typeof(IClientNumberGenerator))]
 public sealed class ClientNumberGenerator(ISqlSession db) : IClientNumberGenerator {
     public async ValueTask<string> NextAsync(string ownerId, CancellationToken ct) {
-        var count = await db.ExecuteScalarAsync<long>(
+        var count = await db.QueryValueAsync<long>(
             $"SELECT count(*) FROM {Client.Table} WHERE owner_id = {ownerId}", ct);
         return $"C-{count + 1:D6}";
     }

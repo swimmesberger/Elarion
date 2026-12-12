@@ -236,11 +236,11 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         while (true) {
             await using (var scope = host.Services.CreateAsyncScope()) {
                 var db = scope.ServiceProvider.GetRequiredService<ISqlSession>();
-                var queued = await db.ExecuteScalarAsync<string>(
+                var queued = await db.QueryValueOrDefaultAsync<string>(
                     $"SELECT name FROM device_provisioning WHERE device_id = {deviceId}", Ct);
                 if (queued is not null) {
                     queued.Should().Be(name);
-                    (await db.ExecuteScalarAsync<long>(
+                    (await db.QueryValueAsync<long>(
                             $"SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NOT NULL", Ct))
                         .Should().BeGreaterThanOrEqualTo(1);
                     return;

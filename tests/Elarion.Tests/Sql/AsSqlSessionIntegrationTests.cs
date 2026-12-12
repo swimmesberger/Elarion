@@ -83,7 +83,7 @@ public sealed class AsSqlSessionIntegrationTests(PostgreSqlSqlSessionFixture fix
         }
 
         // The caller still owns a live connection.
-        var count = await connection.AsSqlSession().ExecuteScalarAsync<long>(
+        var count = await connection.AsSqlSession().QueryValueAsync<long>(
             $"SELECT count(*) FROM sql_widgets", Ct);
         count.Should().BeGreaterThanOrEqualTo(0);
     }

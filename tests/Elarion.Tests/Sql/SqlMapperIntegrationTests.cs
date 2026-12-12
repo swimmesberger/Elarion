@@ -136,7 +136,7 @@ public sealed class SqlMapperIntegrationTests(PostgreSqlSqlMapperFixture fixture
 
         var matched = await db.QueryAsync(
             Mapper, $"{SqlItem.Select} WHERE sequence = ANY({SqlArray.Of(sequences)})", Ct);
-        var excluded = await db.ExecuteScalarAsync<long>(
+        var excluded = await db.QueryValueAsync<long>(
             $"SELECT count(*) FROM sql_items WHERE sequence <> ALL({SqlArray.Of(sequences)})", Ct);
 
         matched.Select(i => i.Sequence).Should().BeEquivalentTo(sequences);
@@ -152,8 +152,8 @@ public sealed class SqlMapperIntegrationTests(PostgreSqlSqlMapperFixture fixture
 
         await using var connection = fixture.CreateConnection();
         var db = connection.AsSqlSession();
-        var any = await db.ExecuteScalarAsync<long>($"SELECT count(*) FROM sql_items WHERE id = ANY({none})", Ct);
-        var all = await db.ExecuteScalarAsync<long>($"SELECT count(*) FROM sql_items WHERE id <> ALL({none})", Ct);
+        var any = await db.QueryValueAsync<long>($"SELECT count(*) FROM sql_items WHERE id = ANY({none})", Ct);
+        var all = await db.QueryValueAsync<long>($"SELECT count(*) FROM sql_items WHERE id <> ALL({none})", Ct);
 
         any.Should().Be(0);
         all.Should().Be(items.Count);
@@ -197,7 +197,7 @@ public sealed class SqlMapperIntegrationTests(PostgreSqlSqlMapperFixture fixture
 
         await using var connection = fixture.CreateConnection();
         var db = connection.AsSqlSession();
-        var count = await db.ExecuteScalarAsync<long>(
+        var count = await db.QueryValueAsync<long>(
             new SqlStatement($"SELECT count(*) FROM sql_items {active}"), Ct);
         var read = await db.QueryAsync(
             Mapper, new SqlStatement($"{SqlItem.Select} {active} ORDER BY id"), Ct);

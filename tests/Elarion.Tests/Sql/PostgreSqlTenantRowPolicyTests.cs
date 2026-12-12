@@ -211,7 +211,7 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL068",
         Justification = "Deliberately without the tenant predicate: the policy is what scopes it.")]
     private static async Task<long> UnscopedCountAsync(ISqlSession session) {
-        return await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM tenant_projects", Ct);
+        return await session.QueryValueAsync<long>($"SELECT count(*) FROM tenant_projects", Ct);
     }
 
     private async Task<List<(LogLevel, EventId, string)>> LoginCheckAsync(string connectionString) {

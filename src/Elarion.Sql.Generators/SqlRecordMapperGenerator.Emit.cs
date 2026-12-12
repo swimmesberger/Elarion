@@ -726,8 +726,16 @@ public sealed partial class SqlRecordMapperGenerator {
                 ColumnKind.EnumText => "ToText(value)",
                 _ => $"({rule.ProviderFqn})value"
             };
+            // The read a record's mapper makes of a column of the type (spec 0048).
+            var stored = $"reader.GetFieldValue<{rule.ProviderFqn}>(ordinal)";
+            var read = rule.Kind switch {
+                ColumnKind.Converted => $"{rule.ConverterFqn}.FromProvider({stored})",
+                ColumnKind.EnumText => $"{textEnums[rule.TypeFqn].FromTextMethod}({stored})",
+                _ => $"({rule.TypeFqn}){stored}"
+            };
+            var register = rule.IsValueType ? "RegisterValue" : "Register";
             builder.AppendLine(
-                $"        global::Elarion.Sql.SqlValueConversions.Register<{rule.TypeFqn}>(static value => {convert}, static values => global::System.Array.ConvertAll(values, static value => {convert}));");
+                $"        global::Elarion.Sql.SqlValueConversions.{register}<{rule.TypeFqn}>(static value => {convert}, static values => global::System.Array.ConvertAll(values, static value => {convert}), static (reader, ordinal) => {read});");
         }
 
         builder.AppendLine("    }");

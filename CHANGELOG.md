@@ -26,6 +26,16 @@ minor releases may include breaking changes.
   against the schema snapshot and for the tenant column like any fixed text. New diagnostics: `ELSQL069` (a
   placeholder without a parameter or a parameter without a placeholder), `ELSQL070` (a method the generator cannot
   write), `ELSQL071` (`$n` placeholders or two statements).
+- **Combobox, date, duration and sheet components** (`@swimmesberger/elarion-ui`, `@swimmesberger/elarion-ui-headless`,
+  spec 0045). `ComboboxField` picks one record by searching a list method as the person types (the params member
+  `search` names), or by filtering fixed `options`; it says when more match than it shows. `DateField` shows and reads a
+  calendar date in the shell's locale and sends ISO text, with a calendar whose weeks start on the locale's first day
+  and which the keyboard drives. `DurationField` reads `1:30`, `1.5`, `1,5`, `1.5h`, `90m` and `1h 30m`, shows `h:mm`,
+  and sends whole minutes or `TimeSpan` text by the member's type in the request schema. Text a field cannot read keeps
+  the form from sending. `Sheet` is the edge panel the pickers open in below the `sm` breakpoint. The headless package
+  gains `parseDuration`, `formatDuration`, `parseLocalDate`, `weekStart`, `calendarMonth`, `useListSearch`, and on the
+  form `setIssue` and `schema`. No new runtime dependency. See
+  [Pickers](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/ui-packages#pickers).
 - **`db status` compares every EF Core model with the schema snapshot** (`Elarion.Migrations`,
   `Elarion.Migrations.EntityFrameworkCore`, ADR-0192, spec 0023, FR-026). An application that moves from EF Core to the
   SQL tier one table at a time had two descriptions of the tables not yet moved, the scripts with their snapshot and the
@@ -840,6 +850,18 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: one value is read with `QueryValueAsync<T>`, `QueryValueOrDefaultAsync<T>` and `QueryValuesAsync<T>`;
+  `ExecuteScalarAsync<T>` is removed** (`Elarion.Sql`, ADR-0198, spec 0048). `ExecuteScalarAsync<T>` answered
+  `default` whenever the provider's value was not already a `T`: `ExecuteScalarAsync<int>` over a PostgreSQL `count(*)`
+  answered 0, on SQLite an `int`, `DateOnly` or `Guid` was always `default`, a typed id or an enum stored by name never
+  read, and extra rows and columns were ignored. The three methods read a column as a SQL record's property of the
+  type reads it (converters, enum storage, the provider's typed read) and throw on a value of another
+  type, naming both. `QueryValueAsync<T>` reads exactly one row of one column and throws on NULL unless `T` is a
+  nullable value type; `QueryValueOrDefaultAsync<T>` answers `default` for no row or NULL; `QueryValuesAsync<T>`
+  reads every row. Replace a count or an aggregate with `QueryValueAsync<long>` (`long?` when it may be NULL), a lookup
+  that may find nothing with `QueryValueOrDefaultAsync<T>`, and read a column as the type it holds: on PostgreSQL an
+  `integer` reads as `int` and a `bigint` as `long`. `SqlValueConversions.Register<T>` takes the read as a third
+  argument, and a value type registers with `RegisterValue<T>`; generated code calls them.
 - **The SQL tier sends its commands to PostgreSQL with positional parameters** (`Elarion.Sql`). Npgsql parses and
   rewrites a text with named parameters on every execution, and sends one whose parameters are all unnamed as written:
   an interpolated statement the tier runs is now bound as `$1`, `$2` from its own numbering, and every other text the
@@ -1375,6 +1397,11 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A declared query that answers `int` from a `SELECT` fails the build** (`Elarion.Sql`, ADR-0196). `int` is the
+  number of rows a declared query's statement changes; written over a `SELECT` to read one value, the method built and
+  answered -1 on every call. Such a method is now the error `ELSQL074` at the declaration, decided from the SQL's main
+  verb (`SELECT`, `VALUES`, `TABLE`, `WITH … SELECT`); `INSERT`, `UPDATE`, `DELETE` and `MERGE`, with or without
+  `RETURNING`, are counted as before. Answer a `[SqlRecord]`, or read the value with `QueryValueAsync<T>`.
 - **An operation without a value starts on a host without the reflection fallback** (`Elarion.Abstractions`,
   `Elarion.AspNetCore`). A handler answering `Result<Unit>` (or the non-generic `Result`) builds without a diagnostic,
   but `MapElarion` threw `NotSupportedException` while mapping it, because mapping resolves the response type before

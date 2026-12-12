@@ -1,4 +1,3 @@
-using System.Globalization;
 using AwesomeAssertions;
 using Elarion.Settings;
 using Elarion.Sql;
@@ -26,11 +25,10 @@ public abstract class SqlSettingsStoreTestBase(ISettingsStoreFixture fixture) {
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The tests pass the column names.")]
-    private static async Task<object?> ColumnAsync(StoreHostView host, string column, SettingsScope scope, string key) {
+    private static async Task<T?> ColumnAsync<T>(StoreHostView host, string column, SettingsScope scope, string key) {
         await using var verify = host.CreateScope();
-        var value = await verify.Session.ExecuteScalarAsync<object>(
+        return await verify.Session.QueryValueOrDefaultAsync<T>(
             $"SELECT {SqlStatement.Verbatim(column)} FROM elarion_settings WHERE kind = {scope.Kind} AND key = {key}", Ct);
-        return value is DBNull ? null : value;
     }
 
     [Theory]
@@ -142,7 +140,7 @@ public abstract class SqlSettingsStoreTestBase(ISettingsStoreFixture fixture) {
 
         await store.SetAsync(SettingsScope.Global, key, "v", null, cancellationToken: Ct);
 
-        (await ColumnAsync(host, "owner", SettingsScope.Global, key)).Should().Be(string.Empty);
+        (await ColumnAsync<string>(host, "owner", SettingsScope.Global, key)).Should().Be(string.Empty);
     }
 
     [Theory]
@@ -193,8 +191,8 @@ public abstract class SqlSettingsStoreTestBase(ISettingsStoreFixture fixture) {
 
         await store.SetAsync(SettingsScope.Global, key, null, null, cancellationToken: Ct);
 
-        (await ColumnAsync(host, "value", SettingsScope.Global, key)).Should().BeNull();
-        Convert.ToInt32(await ColumnAsync(host, "version", SettingsScope.Global, key), CultureInfo.InvariantCulture)
+        (await ColumnAsync<string>(host, "value", SettingsScope.Global, key)).Should().BeNull();
+        (await ColumnAsync<int>(host, "version", SettingsScope.Global, key))
             .Should().Be(1);
         (await store.GetAsync(SettingsScope.Global, key, Ct)).Should().NotBeNull();
     }

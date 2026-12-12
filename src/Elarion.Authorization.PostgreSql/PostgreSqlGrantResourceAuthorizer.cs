@@ -40,7 +40,7 @@ internal sealed class PostgreSqlGrantResourceAuthorizer(ISqlSession session, ISe
         var userId = user.UserId;
         var roles = SqlArray.Of(user.Roles);
 
-        return await session.ExecuteScalarAsync<bool>(
+        return await session.QueryValueAsync<bool>(
                 $"""
                  SELECT EXISTS (
                      SELECT 1 FROM {ResourceGrantRow.Table}

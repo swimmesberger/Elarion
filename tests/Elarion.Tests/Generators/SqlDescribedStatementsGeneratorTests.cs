@@ -80,7 +80,13 @@ public sealed class SqlDescribedStatementsGeneratorTests {
                      """, ct);
 
             public static Task<long> Count(ISqlSession db, string name, CancellationToken ct) =>
-                db.ExecuteScalarAsync<long>($"SELECT count(*) FROM devices " + $"WHERE name = {name}", ct);
+                db.QueryValueAsync<long>($"SELECT count(*) FROM devices " + $"WHERE name = {name}", ct);
+
+            public static Task<string?> NameOf(ISqlSession db, string id, CancellationToken ct) =>
+                db.QueryValueOrDefaultAsync<string>($"SELECT name FROM devices WHERE device_id = {id}", ct);
+
+            public static Task<List<string>> Names(ISqlSession db, CancellationToken ct) =>
+                db.QueryValuesAsync<string>($"SELECT name FROM devices ORDER BY name", ct);
 
             public static Task<List<Device>> WithMapper(ISqlSession db, CancellationToken ct) =>
                 db.QueryAsync(DeviceSqlMapper.Instance, $"{Device.Select}{SqlStatement.Empty}", ct);
@@ -92,6 +98,8 @@ public sealed class SqlDescribedStatementsGeneratorTests {
             "SELECT device_id, name, notes FROM devices\nWHERE device_id IN (@p0) OR device_id = ANY(@p1)\n"
             + "ORDER BY name DESC, devices.device_id\nLIMIT @p2");
         catalog.Should().Contain("SELECT count(*) FROM devices WHERE name = @p0");
+        catalog.Should().Contain("SELECT name FROM devices WHERE device_id = @p0");
+        catalog.Should().Contain("SELECT name FROM devices ORDER BY name");
         catalog.Should().Contain("SELECT device_id, name, notes FROM devices");
     }
 

@@ -3,6 +3,8 @@
 ## 2026-12-12
 
 * **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) records who owns the table and column names a declared query writes literally (the migration scripts), what a rename does, and why the column list is not generated
+* **Decision**: [ADR-0198](decisions/0198-an-interpolated-statement-reads-one-value-as-a-record-reads-a-column.md) proposes replacing `ExecuteScalarAsync<T>` with `QueryValueAsync<T>`, `QueryValueOrDefaultAsync<T>` and `QueryValuesAsync<T>`, read as a record reads a column; spec 0048 says what they must do
+* **Decision**: [ADR-0196](decisions/0196-a-declared-query-that-reads-rows-cannot-answer-rows-changed.md) makes a declared query that answers `int` from SQL that reads rows the build error `ELSQL074`, after a sample's `SELECT sum(…)` answered -1; spec 0043 gains FR-021
 * **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) point 6 is implemented by spec 0044: optional filters of a declared query fold into query variants
 * **Update**: [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) amended while Proposed: optional filters in declared queries fold into query variants at build time (spec 0044), with the measurements that motivate it and the rejected syntaxes
 

@@ -241,7 +241,7 @@ internal sealed class PostgreSqlBlobStore(
         ValidateBlobRef(blobRef);
 
         return await session
-            .ExecuteScalarAsync<bool>(
+            .QueryValueAsync<bool>(
                 $"SELECT EXISTS (SELECT 1 FROM {StoredBlob.Table} WHERE id = {blobRef.Value})",
                 cancellationToken)
             .ConfigureAwait(false);
@@ -422,7 +422,7 @@ internal sealed class PostgreSqlBlobStore(
         var createdAt = timeProvider.GetUtcNow();
         var newId = Guid.CreateVersion7().ToString();
 
-        var id = await session.ExecuteScalarAsync<string>(
+        var id = await session.QueryValueOrDefaultAsync<string>(
                 $"""
                  INSERT INTO {StoredBlob.Table} AS blob
                      (id, container, name, content_type, size, created_at, state, expires_at, owner_id, content_sha256)

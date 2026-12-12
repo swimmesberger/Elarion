@@ -80,7 +80,7 @@ public abstract class SqlWritesTests {
         await using var session = NewSession();
         var count = 0;
         foreach (var value in values)
-            count += (int)await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM {table} WHERE {column} = {value}", Ct);
+            count += (int)await session.QueryValueAsync<long>($"SELECT count(*) FROM {table} WHERE {column} = {value}", Ct);
         return count;
     }
 
@@ -373,7 +373,7 @@ public abstract class SqlWritesTests {
     }
 
     private static async Task<long> CountInSessionAsync(SqlSession session, string pattern) {
-        return await session.ExecuteScalarAsync<long>(
+        return await session.QueryValueAsync<long>(
             $"SELECT count(*) FROM {WriteCopy.Table} WHERE name LIKE {pattern}", Ct);
     }
 
