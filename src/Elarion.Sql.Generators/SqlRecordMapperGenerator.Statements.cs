@@ -67,7 +67,7 @@ public sealed partial class SqlRecordMapperGenerator {
     // The query and execute methods of the SQL tier whose interpolated statement is described, and their types.
     private static readonly string[] ExecuteMethodNames = [
         "QueryAsync", "QueryFirstOrDefaultAsync", "QuerySingleOrDefaultAsync", "QueryUnbufferedAsync", "ExecuteAsync",
-        "ExecuteScalarAsync", PageOffsetMethod, PageKeysetMethod, PageCountMethod
+        "QueryValueAsync", "QueryValueOrDefaultAsync", "QueryValuesAsync", PageOffsetMethod, PageKeysetMethod, PageCountMethod
     ];
 
     private static readonly string[] ExecuteTypeNames = [

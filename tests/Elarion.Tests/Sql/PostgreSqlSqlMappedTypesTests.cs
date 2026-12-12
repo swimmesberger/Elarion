@@ -123,6 +123,18 @@ public sealed class PostgreSqlSqlMappedTypesTests(PostgreSqlSqlMappedTypesFixtur
         return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource));
     }
 
+    [Fact]
+    public async Task QueryValue_OfABigintAsInt_ThrowsNamingBothTypes() {
+        // Spec 0048, FR-004: count(*) is a bigint; read as int it fails instead of answering 0.
+        Assert.SkipUnless(IsAvailable, SkipReason);
+        await using var session = NewSession();
+
+        var read = () => session.QueryValueAsync<int>($"SELECT count(*) FROM typed_orders", Ct);
+
+        (await read.Should().ThrowAsync<InvalidCastException>()).Which.Message.Should().Contain("bigint")
+            .And.Contain("System.Int32");
+    }
+
     private static TypedPostgresRow FullRow() {
         return new TypedPostgresRow {
             Id = TypedOrderId.New(),
@@ -154,9 +166,9 @@ public sealed class PostgreSqlSqlMappedTypesTests(PostgreSqlSqlMappedTypesFixtur
         });
         found!.Scores.Should().BeOfType<List<int>>();
         found.Instants[0].Offset.Should().Be(TimeSpan.Zero);
-        (await session.ExecuteScalarAsync<string>($"SELECT mood::text FROM typed_postgres_rows WHERE id = {row.Id}", Ct))
+        (await session.QueryValueAsync<string>($"SELECT mood::text FROM typed_postgres_rows WHERE id = {row.Id}", Ct))
             .Should().Be("Busy");
-        (await session.ExecuteScalarAsync<string>(
+        (await session.QueryValueAsync<string>(
                 $"SELECT statuses[2] FROM typed_postgres_rows WHERE id = {row.Id}", Ct))
             .Should().Be("Cancelled");
     }

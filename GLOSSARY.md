@@ -696,7 +696,7 @@ _Avoid_: setter, patch, column update, set clause
 A pair of static methods, `ISqlConverter<TValue, TProvider>`, that the generated code of the SQL tier calls to store
 a type the application owns (a strongly typed id, a value object of one value) as a column type and to read it back.
 Declared on a property, once for an assembly, or by the type itself; a hand-written statement binds the same
-conversion (ADR-0144).
+conversion, and reads a single value of the type through it (ADR-0144, ADR-0198).
 _Avoid_: value converter, type handler (EF Core's and Dapper's registered services)
 
 **Flattened value object**:

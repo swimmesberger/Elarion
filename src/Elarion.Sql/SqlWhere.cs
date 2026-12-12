@@ -20,7 +20,7 @@ namespace Elarion.Sql;
 /// where.And($"device_id = {deviceId}");
 /// if (metric is not null) where.And($"metric = {metric}");
 /// var rows  = await db.QueryAsync&lt;Reading&gt;($"{Reading.Select} {where} ORDER BY recorded_at DESC", ct);
-/// var total = await db.ExecuteScalarAsync&lt;long&gt;($"SELECT count(*) FROM {Reading.Table} {where}", ct);
+/// var total = await db.QueryValueAsync&lt;long&gt;($"SELECT count(*) FROM {Reading.Table} {where}", ct);
 /// </code>
 /// </example>
 public sealed class SqlWhere {

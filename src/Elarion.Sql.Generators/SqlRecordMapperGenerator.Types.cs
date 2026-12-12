@@ -236,14 +236,14 @@ public sealed partial class SqlRecordMapperGenerator {
 
         var fqn = enumType.ToDisplayString(Fqn);
         if (DeclaredEnumStorage(enumType) != 0)
-            return new DeclaredEnumModel(new TypeRuleModel(fqn, ColumnKind.Enum, TryMapScalar(underlying)!, null), null, default);
+            return new DeclaredEnumModel(new TypeRuleModel(fqn, ColumnKind.Enum, TryMapScalar(underlying)!, null, true), null, default);
 
         if (IsFlags(enumType))
             return new DeclaredEnumModel(null, null, ImmutableArray.Create(DiagnosticInfo.Create(
                 InvalidEnumStorage, LocationInfo.From(enumType), enumType.ToDisplayString(),
                 "a [Flags] enum cannot be stored as text, since its combinations have no single name")).ToEquatableArray());
 
-        return new DeclaredEnumModel(new TypeRuleModel(fqn, ColumnKind.EnumText, "string", null), TextEnum(enumType), default);
+        return new DeclaredEnumModel(new TypeRuleModel(fqn, ColumnKind.EnumText, "string", null, true), TextEnum(enumType), default);
     }
 
     private static IEnumerable<ConverterInfo> ConvertersOf(INamedTypeSymbol converter, INamedTypeSymbol? converterInterface) {
@@ -451,8 +451,8 @@ public sealed partial class SqlRecordMapperGenerator {
             if (typeAsText || asText) text = rules.UseTextEnum(enumType);
 
             rules.Use(typeAsText
-                ? new TypeRuleModel(fqn, ColumnKind.EnumText, "string", null)
-                : new TypeRuleModel(fqn, ColumnKind.Enum, underlyingRead, null));
+                ? new TypeRuleModel(fqn, ColumnKind.EnumText, "string", null, true)
+                : new TypeRuleModel(fqn, ColumnKind.Enum, underlyingRead, null, true));
 
             return asText
                 ? new ResolvedValue(ColumnKind.EnumText, "string") {
@@ -478,7 +478,8 @@ public sealed partial class SqlRecordMapperGenerator {
 
             var converterFqn = info.Converter.ToDisplayString(Fqn);
             if (register)
-                rules.Use(new TypeRuleModel(type.ToDisplayString(Fqn), ColumnKind.Converted, provider, converterFqn));
+                rules.Use(new TypeRuleModel(
+                    type.ToDisplayString(Fqn), ColumnKind.Converted, provider, converterFqn, type.IsValueType));
 
             return new ResolvedValue(ColumnKind.Converted, provider) {
                 ConverterFqn = converterFqn,
@@ -704,7 +705,8 @@ public sealed partial class SqlRecordMapperGenerator {
                         + "' and '" + converter.ToDisplayString() + "')"));
                 else {
                     seen.Add(valueFqn, converter.ToDisplayString());
-                    rules.Add(new TypeRuleModel(valueFqn, ColumnKind.Converted, provider, info.Converter.ToDisplayString(Fqn)));
+                    rules.Add(new TypeRuleModel(
+                        valueFqn, ColumnKind.Converted, provider, info.Converter.ToDisplayString(Fqn), info.Value.IsValueType));
                 }
             }
         }

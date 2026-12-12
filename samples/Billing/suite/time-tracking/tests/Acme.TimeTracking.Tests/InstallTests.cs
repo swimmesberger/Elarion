@@ -53,7 +53,7 @@ public sealed class InstallTests(ReferenceHost host) : IClassFixture<ReferenceHo
 
         var booked = await scope.SendAsync<BookTimeCommand, TimeEntry>(
             new BookTimeCommand { TargetId = "t-2", Day = Monday, Minutes = 30 }, Ct);
-        var recorded = await scope.GetRequiredService<ISqlSession>().ExecuteScalarAsync<long>(
+        var recorded = await scope.GetRequiredService<ISqlSession>().QueryValueAsync<long>(
             $"SELECT count(*) FROM elarion_outbox_messages", Ct);
 
         Assert.True(booked.IsSuccess);

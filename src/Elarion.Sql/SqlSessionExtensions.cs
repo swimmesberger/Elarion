@@ -248,20 +248,81 @@ public static class SqlSessionExtensions {
     }
 
     /// <summary>
-    /// Executes the statement and returns the first column of the first row, or
-    /// <see langword="default"/> when the result is empty or <see cref="DBNull"/>.
+    /// Runs the query and reads its single value: the one column of its one row, read as a SQL record's property of
+    /// type <typeparamref name="T"/> reads its column (spec 0048). For a count, an aggregate or a lookup that must
+    /// find its row.
     /// </summary>
-    public static async Task<TResult?> ExecuteScalarAsync<TResult>(
+    /// <param name="session">The session.</param>
+    /// <param name="sql">The query.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The query returns no row, more than one row or other than one column, or NULL when <typeparamref name="T"/> is
+    /// not a nullable value type.
+    /// </exception>
+    /// <exception cref="InvalidCastException">The provider cannot read the column as <typeparamref name="T"/>.</exception>
+    /// <exception cref="NotSupportedException"><typeparamref name="T"/> is <see cref="object"/>, or an enum without a storage.</exception>
+    public static async Task<T> QueryValueAsync<T>(
         this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await connection.ExecuteScalarAsync<TResult>(sql, cancellationToken).ConfigureAwait(false);
+        return (await connection.QueryValueAsync<T>(sql, true, cancellationToken).ConfigureAwait(false))!;
     }
 
-    /// <inheritdoc cref="ExecuteScalarAsync{TResult}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
-    public static Task<TResult?> ExecuteScalarAsync<TResult>(
+    /// <inheritdoc cref="QueryValueAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
+    public static Task<T> QueryValueAsync<T>(
         this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
-        return session.ExecuteScalarAsync<TResult>(new SqlStatement(sql), cancellationToken);
+        return session.QueryValueAsync<T>(new SqlStatement(sql), cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs the query and reads its single value, or <see langword="default"/> when it returns no row or NULL: the one
+    /// column of at most one row, read as a SQL record's property of type <typeparamref name="T"/> reads its column
+    /// (spec 0048). For a lookup whose row or value may be missing.
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="sql">The query.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="InvalidOperationException">The query returns more than one row, or other than one column.</exception>
+    /// <exception cref="InvalidCastException">The provider cannot read the column as <typeparamref name="T"/>.</exception>
+    /// <exception cref="NotSupportedException"><typeparamref name="T"/> is <see cref="object"/>, or an enum without a storage.</exception>
+    public static async Task<T?> QueryValueOrDefaultAsync<T>(
+        this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(session);
+        sql.EnsureBuilt();
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.QueryValueAsync<T>(sql, false, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc cref="QueryValueOrDefaultAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
+    public static Task<T?> QueryValueOrDefaultAsync<T>(
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
+        return session.QueryValueOrDefaultAsync<T>(new SqlStatement(sql), cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs the query and reads the one column of every row, in order, each as <see cref="QueryValueAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
+    /// reads it (spec 0048): an empty list when there is no row.
+    /// </summary>
+    /// <param name="session">The session.</param>
+    /// <param name="sql">The query.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The query returns other than one column, or NULL when <typeparamref name="T"/> is not a nullable value type.
+    /// </exception>
+    /// <exception cref="InvalidCastException">The provider cannot read the column as <typeparamref name="T"/>.</exception>
+    /// <exception cref="NotSupportedException"><typeparamref name="T"/> is <see cref="object"/>, or an enum without a storage.</exception>
+    public static async Task<List<T>> QueryValuesAsync<T>(
+        this ISqlStatementSession session, SqlStatement sql, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(session);
+        sql.EnsureBuilt();
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.QueryValuesAsync<T>(sql, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc cref="QueryValuesAsync{T}(ISqlStatementSession, SqlStatement, CancellationToken)"/>
+    public static Task<List<T>> QueryValuesAsync<T>(
+        this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
+        return session.QueryValuesAsync<T>(new SqlStatement(sql), cancellationToken);
     }
 }

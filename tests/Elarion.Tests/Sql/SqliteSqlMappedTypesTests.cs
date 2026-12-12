@@ -74,7 +74,7 @@ public sealed class SqliteSqlMappedTypesTests : SqlMappedTypesTests, IDisposable
         var second = await session.InsertAsync(SparseOrder() with { PlacedAt = late }, Ct);
         TypedOrderId[] ids = [first.Id, second.Id];
 
-        var text = await session.ExecuteScalarAsync<string>(
+        var text = await session.QueryValueAsync<string>(
             $"SELECT placed_at FROM typed_orders WHERE id = {first.Id}", Ct);
         var ordered = await session.QueryAsync<TypedOrder>(
             $"SELECT * FROM typed_orders WHERE id IN {ids} ORDER BY placed_at", Ct);

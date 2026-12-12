@@ -276,7 +276,7 @@ public abstract class SchemaCommandScenarios : IDisposable {
 
         public async Task SeedAsync(IServiceProvider services, CancellationToken cancellationToken) {
             var session = services.GetRequiredService<ISqlSession>();
-            if (await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM mig_settings WHERE key = 'demo'", cancellationToken) == 0)
+            if (await session.QueryValueAsync<long>($"SELECT count(*) FROM mig_settings WHERE key = 'demo'", cancellationToken) == 0)
                 await session.ExecuteAsync($"INSERT INTO mig_settings (key) VALUES ('demo')", cancellationToken);
         }
     }

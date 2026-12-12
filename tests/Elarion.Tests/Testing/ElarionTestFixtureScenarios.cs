@@ -55,7 +55,7 @@ public abstract class ElarionTestFixtureScenarios {
                 await handler.CommitAsync(TestToken);
             }
 
-            (await scope.GetRequiredService<ISqlSession>().ExecuteScalarAsync<long>($"SELECT count(*) FROM orders", TestToken))
+            (await scope.GetRequiredService<ISqlSession>().QueryValueAsync<long>($"SELECT count(*) FROM orders", TestToken))
                 .Should().Be(1, "the scope sees its own writes");
         }
 
@@ -112,7 +112,7 @@ public abstract class ElarionTestFixtureScenarios {
 
         await using var scope = await host.BeginScopeAsync(cancellationToken: TestToken);
 
-        (await scope.GetRequiredService<ISqlSession>().ExecuteScalarAsync<long>($"SELECT count(*) FROM orders", TestToken))
+        (await scope.GetRequiredService<ISqlSession>().QueryValueAsync<long>($"SELECT count(*) FROM orders", TestToken))
             .Should().Be(0);
     }
 
@@ -157,15 +157,15 @@ public abstract class ElarionTestFixtureScenarios {
         await using (var scope = await host.BeginScopeAsync(cancellationToken: TestToken)) {
             var session = scope.GetRequiredService<ISqlSession>();
             foreach (var code in new[] { "open", "open", "open", "open", "open", "open" })
-                await session.ExecuteScalarAsync<string>($"SELECT label FROM statuses WHERE code = {code}", TestToken);
-            await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM orders", TestToken);
+                await session.QueryValueOrDefaultAsync<string>($"SELECT label FROM statuses WHERE code = {code}", TestToken);
+            await session.QueryValueAsync<long>($"SELECT count(*) FROM orders", TestToken);
         }
 
         // The same statement on a connection to another database is not the fixture's.
         await using (var connection = CreateConnection(elsewhere.Database.ConnectionString)) {
             await connection.OpenAsync(TestToken);
             var session = connection.AsSqlSession();
-            for (var i = 0; i < 6; i++) await session.ExecuteScalarAsync<long>($"SELECT {i}", TestToken);
+            for (var i = 0; i < 6; i++) await session.QueryValueAsync<int>($"SELECT {i}", TestToken);
         }
 
         var repeated = host.Statements.Repeated();

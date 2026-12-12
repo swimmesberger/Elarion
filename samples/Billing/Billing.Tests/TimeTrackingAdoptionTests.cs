@@ -65,7 +65,7 @@ public sealed class TimeTrackingAdoptionTests(BillingHost host) : IClassFixture<
         var booked = await scope.SendAsync<BookTimeCommand, TimeEntry>(
             new BookTimeCommand { TargetId = acme.ToString(), Day = Monday, Minutes = 90, Note = "Kick-off" }, Ct);
         var listed = await scope.SendAsync<ListTimeEntriesQuery, OffsetPage<TimeEntry>>(new ListTimeEntriesQuery(), Ct);
-        var announced = await scope.GetRequiredService<ISqlSession>().ExecuteScalarAsync<long>(
+        var announced = await scope.GetRequiredService<ISqlSession>().QueryValueAsync<long>(
             $"SELECT count(*) FROM elarion_outbox_messages WHERE event_type = {typeof(TimeBooked).FullName}", Ct);
 
         booked.IsSuccess.Should().BeTrue();

@@ -850,6 +850,18 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: one value is read with `QueryValueAsync<T>`, `QueryValueOrDefaultAsync<T>` and `QueryValuesAsync<T>`;
+  `ExecuteScalarAsync<T>` is removed** (`Elarion.Sql`, ADR-0198, spec 0048). `ExecuteScalarAsync<T>` answered
+  `default` whenever the provider's value was not already a `T`: `ExecuteScalarAsync<int>` over a PostgreSQL `count(*)`
+  answered 0, on SQLite an `int`, `DateOnly` or `Guid` was always `default`, a typed id or an enum stored by name never
+  read, and extra rows and columns were ignored. The three methods read a column as a SQL record's property of the
+  type reads it (converters, enum storage, the provider's typed read) and throw on a value of another
+  type, naming both. `QueryValueAsync<T>` reads exactly one row of one column and throws on NULL unless `T` is a
+  nullable value type; `QueryValueOrDefaultAsync<T>` answers `default` for no row or NULL; `QueryValuesAsync<T>`
+  reads every row. Replace a count or an aggregate with `QueryValueAsync<long>` (`long?` when it may be NULL), a lookup
+  that may find nothing with `QueryValueOrDefaultAsync<T>`, and read a column as the type it holds: on PostgreSQL an
+  `integer` reads as `int` and a `bigint` as `long`. `SqlValueConversions.Register<T>` takes the read as a third
+  argument, and a value type registers with `RegisterValue<T>`; generated code calls them.
 - **An integration event nobody consumes is published to no one** (`Elarion.Messaging.Outbox`, ADR-0195). The outbox
   failed the publishing command with `InvalidOperationException` when the application registered no consumer of the
   event's type, so a packaged module that announces an event broke every application that does not react to it, its
@@ -1391,6 +1403,11 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A declared query that answers `int` from a `SELECT` fails the build** (`Elarion.Sql`, ADR-0196). `int` is the
+  number of rows a declared query's statement changes; written over a `SELECT` to read one value, the method built and
+  answered -1 on every call. Such a method is now the error `ELSQL074` at the declaration, decided from the SQL's main
+  verb (`SELECT`, `VALUES`, `TABLE`, `WITH … SELECT`); `INSERT`, `UPDATE`, `DELETE` and `MERGE`, with or without
+  `RETURNING`, are counted as before. Answer a `[SqlRecord]`, or read the value with `QueryValueAsync<T>`.
 - **An operation without a value starts on a host without the reflection fallback** (`Elarion.Abstractions`,
   `Elarion.AspNetCore`). A handler answering `Result<Unit>` (or the non-generic `Result`) builds without a diagnostic,
   but `MapElarion` threw `NotSupportedException` while mapping it, because mapping resolves the response type before

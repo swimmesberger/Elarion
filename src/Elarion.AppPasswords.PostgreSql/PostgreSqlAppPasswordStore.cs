@@ -34,7 +34,7 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
                 cancellationToken)
             .ConfigureAwait(false);
 
-        var held = await transaction.ExecuteScalarAsync<long>(
+        var held = await transaction.QueryValueAsync<long>(
                 $"SELECT count(*) FROM {AppPasswordRow.Table} WHERE user_id = {record.UserId}", cancellationToken)
             .ConfigureAwait(false);
         if (held >= maxPerUser) return false; // disposing the transaction rolls it back

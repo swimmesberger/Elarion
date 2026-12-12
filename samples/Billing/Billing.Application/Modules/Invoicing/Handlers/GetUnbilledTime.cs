@@ -23,8 +23,8 @@ public sealed class GetUnbilledTime(ISqlSession db, ICurrentUser user)
         var client = await db.FindAsync(Client.ByKey(query.ClientId), ct);
         if (client is null || client.OwnerId != user.UserId) return new InvoiceClientNotFound(query.ClientId);
 
-        // One value, not rows: a scalar statement. (A declared query answers rows, or the number of rows it changed.)
-        var minutes = await db.ExecuteScalarAsync<int>(
+        // One value, not rows: exactly one row of one column, read as an int because the statement casts it to integer.
+        var minutes = await db.QueryValueAsync<int>(
             $"SELECT coalesce(sum(minutes), 0)::integer FROM {UnbilledTime.Table} WHERE client_id = {query.ClientId}", ct);
         return new Response(minutes);
     }

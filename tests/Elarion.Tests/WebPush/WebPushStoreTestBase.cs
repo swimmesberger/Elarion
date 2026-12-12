@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using AwesomeAssertions;
 using Elarion.Abstractions.Pipeline;
@@ -489,7 +488,7 @@ public abstract class WebPushStoreTestBase(IWebPushStoreFixture fixture) {
     }
 
     private static async Task<long> CountAsync(ISqlSession session, SqlStatement sql) {
-        return Convert.ToInt64(await session.ExecuteScalarAsync<object>(sql, TestToken), CultureInfo.InvariantCulture);
+        return await session.QueryValueAsync<long>(sql, TestToken);
     }
 
     private static ISettingValueProtector NewProtector() {

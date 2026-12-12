@@ -183,6 +183,6 @@ public sealed class SqlUnitOfWorkIntegrationTests(PostgreSqlSqlSessionFixture fi
     }
 
     private static Task<string?> CurrentLockTimeoutAsync(ISqlSession session) {
-        return session.ExecuteScalarAsync<string>($"SELECT current_setting('lock_timeout')", Ct);
+        return session.QueryValueOrDefaultAsync<string>($"SELECT current_setting('lock_timeout')", Ct);
     }
 }
