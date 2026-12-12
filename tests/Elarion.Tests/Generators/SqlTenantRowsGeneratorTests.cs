@@ -131,6 +131,25 @@ public sealed class SqlTenantRowsGeneratorTests {
     }
 
     [Fact]
+    public void AVersionedStatement_EndsWithTheTenantPredicate_AndItsBinderFollowsThePlaceholders() {
+        // The stamp binds the tenant last, so on PostgreSQL the parameters arrive in placeholder order (ADR-0193).
+        var tasks = Generated(Generate(Record(Records)), "Sample_Domain_TaskRow.SqlMapper.g.cs");
+
+        tasks.Should().Contain(
+            "UpdateByKeyAndVersion = \"UPDATE tasks SET project_id = @project_id, title = @title, version = version + 1 WHERE id = @id AND version = @version AND tenant_id = @elarion_tenant RETURNING");
+        tasks.Should().Contain(
+            "DeleteByKeyAndVersion = \"DELETE FROM tasks WHERE id = @id AND version = @version AND tenant_id = @elarion_tenant\"");
+        tasks.Should().Contain(
+            "PartialUpdateByKeyAndVersionSuffix = \", version = version + 1 WHERE id = @id AND version = @version AND tenant_id = @elarion_tenant RETURNING");
+
+        var update = tasks[tasks.IndexOf("public void BindUpdateParameters", StringComparison.Ordinal)..];
+        update = update[..update.IndexOf("    }", StringComparison.Ordinal)];
+        string[] order = ["Columns.ProjectId;", "Columns.Title;", "Columns.Id;", "Columns.Version;", "Columns.TenantId;"];
+        order.Select(name => update.IndexOf("ParameterName = " + name, StringComparison.Ordinal)).Should()
+            .BeInAscendingOrder().And.NotContain(-1);
+    }
+
+    [Fact]
     public void TheTenantScopedTables_AreRegistered_AndAnUnscopedRecordIsUnchanged() {
         var result = Generate(Record(Records));
 
@@ -409,6 +428,29 @@ public sealed class SqlTenantRowsGeneratorTests {
         warnings.Should().OnlyContain(d => d.Severity == DiagnosticSeverity.Warning);
         warnings.Select(d => d.GetMessage()).Should().Contain(m => m.Contains("'projects'"))
             .And.Contain(m => m.Contains("'tasks'"));
+    }
+
+    [Fact]
+    public void ADeclaredQueryOverTenantRows_WithoutTheTenantColumn_IsELSQL068_UnlessTheMethodSuppressesIt() {
+        var source = Record(Records + """
+
+            public static partial class Queries {
+                [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE name = @name")]
+                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> UnscopedAsync(ISqlStatementSession db, string name);
+
+                [SqlQuery("SELECT id, tenant_id, name FROM projects WHERE name = @name AND tenant_id = @tenant")]
+                public static partial System.Threading.Tasks.Task<System.Collections.Generic.List<Project>> ScopedAsync(ISqlStatementSession db, string name, Guid tenant);
+
+                [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "every tenant")]
+                [SqlQuery("DELETE FROM projects WHERE name = @name")]
+                public static partial System.Threading.Tasks.Task<int> PurgeAsync(ISqlStatementSession db, string name);
+            }
+            """);
+        var result = Generate(source);
+
+        var warning = result.Diagnostics.Where(d => d.Id == "ELSQL068").Should().ContainSingle().Which;
+        warning.GetMessage().Should().Contain("'projects'");
+        source.Substring(warning.Location.SourceSpan.Start, warning.Location.SourceSpan.Length).Should().Contain("WHERE name = @name\")");
     }
 
     private static string Record(string body) {

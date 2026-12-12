@@ -128,6 +128,29 @@ public sealed class ObservabilityDecoratorTests {
             Equals(activity.GetTag("elarion.handler.pipeline"), "Observability,Transaction?"));
     }
 
+    [Fact]
+    public async Task HandleAsync_RendersAHandlersPipelineTagOnce_AcrossTheRequestsThatBuildItsDecorator() {
+        using var activities = new ActivityCollector(HandlerTelemetry.ActivitySourceName);
+        // The generator caches a handler's step list and builds a new decorator for every request; the tag must not be
+        // rendered again for each of them.
+        IReadOnlyList<PipelineStep> steps = [
+            new PipelineStep(typeof(ObservabilityDecorator<,>), false),
+            new PipelineStep(typeof(AuthorizationDecorator<,>), false)
+        ];
+        var metadata = new HandlerMetadata(typeof(SuccessHandler), typeof(Request), typeof(Result<int>), () => steps);
+
+        await Decorate(new SuccessHandler(), "PerRequest", metadata).HandleAsync(new Request(), TestContext.Current.CancellationToken);
+        await Decorate(new SuccessHandler(), "PerRequest", metadata).HandleAsync(new Request(), TestContext.Current.CancellationToken);
+
+        var tags = activities.Activities
+            .Where(activity => Equals(activity.GetTag("elarion.handler"), "PerRequest"))
+            .Select(activity => activity.GetTagItem("elarion.handler.pipeline"))
+            .ToList();
+        tags.Should().HaveCount(2);
+        tags[0].Should().Be("Observability,Authorization");
+        tags[1].Should().BeSameAs(tags[0]);
+    }
+
     private sealed record Request;
 
     private sealed class SuccessHandler : IHandler<Request, Result<int>> {

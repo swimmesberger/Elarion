@@ -336,8 +336,10 @@ public sealed class GetClient(ISqlSession db, ICurrentUser user)
 }
 ```
 
-`ListClients` is the read the frontend's table calls: SQL you write, with the generated `Client.Select` list spliced
-in and the owner as a parameter. It is cached under the same `clients` resource, so `CreateClient`, a command on
+`ListClients` is the read the frontend's table calls: SQL you write, declared next to the handler with `[SqlQuery]`.
+The generator writes the method's body, binds `@ownerId` to the parameter of that name, reads the rows into `Client`,
+and checks the query against the schema snapshot when the project builds
+([declared queries](/docs/capabilities/sql-mapping#declared-queries)). It is cached under the same `clients` resource, so `CreateClient`, a command on
 `clients`, clears it the moment a client is added.
 
 ```csharp title="src/Billing.Application/Modules/Clients/Handlers/ListClients.cs"
@@ -351,18 +353,20 @@ namespace Billing.Application.Modules.Clients.Handlers;
 
 [Cacheable(DurationSeconds = 60)]
 [Handler("clients.list")]
-public sealed class ListClients(ISqlSession db, ICurrentUser user)
+public sealed partial class ListClients(ISqlSession db, ICurrentUser user)
     : IHandler<ListClients.Query, Result<ListClients.Response>> {
     public sealed record Query : IQuery;
     public sealed record Item(Guid Id, string Number, string Name, string Email);
     public sealed record Response(IReadOnlyList<Item> Clients);
 
     public async ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) {
-        var clients = await db.QueryAsync<Client>(
-            $"{Client.Select} WHERE owner_id = {user.UserId} ORDER BY number", ct);
+        var clients = await OfOwnerAsync(db, user.UserId, ct);
 
         return new Response(clients.ConvertAll(c => new Item(c.Id, c.Number, c.Name, c.Email)));
     }
+
+    [SqlQuery("SELECT id, owner_id, number, name, email, created_at FROM clients WHERE owner_id = @ownerId ORDER BY number")]
+    private static partial Task<List<Client>> OfOwnerAsync(ISqlStatementSession db, string ownerId, CancellationToken ct);
 }
 ```
 

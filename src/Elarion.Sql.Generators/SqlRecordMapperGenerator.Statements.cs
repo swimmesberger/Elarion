@@ -138,7 +138,8 @@ public sealed partial class SqlRecordMapperGenerator {
     private static void InitializeStatements(IncrementalGeneratorInitializationContext context,
         IncrementalValuesProvider<SqlRecordModel?> completed, IncrementalValueProvider<SchemaInput> schema,
         IncrementalValueProvider<StatementsInput> described, IncrementalValueProvider<ReadSurfaceInput> surfaces,
-        IncrementalValueProvider<EquatableArray<RowStatementModel>> rowStatements) {
+        IncrementalValueProvider<EquatableArray<RowStatementModel>> rowStatements,
+        IncrementalValuesProvider<DeclaredQueryModel> queries) {
         var sites = context.SyntaxProvider
             .CreateSyntaxProvider(
                 static (node, _) => IsStatementCall(node),
@@ -162,6 +163,20 @@ public sealed partial class SqlRecordMapperGenerator {
             foreach (var diagnostic in statement.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
         });
 
+        // A declared query is a fixed-text statement whose text is its attribute's (ADR-0194): checked, tenant-checked
+        // and registered as one, with the record its method answers as the record it reads.
+        var resolvedQueries = queries.Where(static query => query.Emit).Select(static (query, _) => query.Site)
+            .Combine(records).Combine(described.Combine(schema)).Combine(surfaces)
+            .Select(static (pair, _) =>
+                CheckTenant(
+                    Resolve(pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right.Left, pair.Left.Right.Right, pair.Right),
+                    pair.Left.Left.Left, pair.Left.Left.Right))
+            .WithTrackingName("SqlDeclaredQueriesChecked");
+
+        context.RegisterSourceOutput(resolvedQueries, static (spc, statement) => {
+            foreach (var diagnostic in statement.Diagnostics) spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+        });
+
         // The statements of the row records over a tenant-scoped table (ELSQL068): their filter is the only one they get.
         var rowTenants = rowStatements.Combine(records)
             .Select(static (pair, _) => CheckRowStatementTenants(pair.Left, pair.Right))
@@ -175,7 +190,8 @@ public sealed partial class SqlRecordMapperGenerator {
             .Select(static (models, _) => models
                 .Where(static model => model is { Emit: true, FromSchema: false, ReadSurface: not null })
                 .Select(static model => model!.ReadSurface!.Relation))
-            .Combine(resolved.Collect()
+            .Combine(resolved.Collect().Combine(resolvedQueries.Collect())
+                .Select(static (pair, _) => pair.Left.Concat(pair.Right))
                 .Select(static (statements, _) => statements.Where(static s => s.ReadSurface is not null)
                     .Select(static s => s.ReadSurface!.Relation)))
             .Select(static (pair, _) => pair.Left.Concat(pair.Right).Distinct(StringComparer.Ordinal)
@@ -186,8 +202,9 @@ public sealed partial class SqlRecordMapperGenerator {
             static (spc, pair) => ReportSurfaceReadsWithoutSnapshot(spc, pair.Left, pair.Right));
 
         // The statements of the row records from a statement are registered with the others (ADR-0176).
-        var catalog = resolved.Collect().Combine(rowStatements)
-            .Select(static (pair, _) => pair.Left.Select(static s => s.Text).Concat(pair.Right.Select(static r => r.Text))
+        var catalog = resolved.Collect().Combine(resolvedQueries.Collect()).Combine(rowStatements)
+            .Select(static (pair, _) => pair.Left.Left.Concat(pair.Left.Right).Select(static s => s.Text)
+                .Concat(pair.Right.Select(static r => r.Text))
                 .OfType<string>()
                 .Distinct(StringComparer.Ordinal).OrderBy(static text => text, StringComparer.Ordinal)
                 .ToImmutableArray().ToEquatableArray())
