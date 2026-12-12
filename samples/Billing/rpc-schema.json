@@ -180,7 +180,16 @@
     },
     "clients.list": {
       "params": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
       },
       "result": {
         "type": "object",

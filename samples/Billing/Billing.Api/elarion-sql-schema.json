@@ -756,6 +756,58 @@
       ]
     },
     {
+      "text": "SELECT id, owner_id, number, name, email, created_at FROM clients WHERE owner_id = @p0\n  AND (lower(name) LIKE @p1 ESCAPE '\\' OR lower(number) LIKE @p2 ESCAPE '\\')\nORDER BY number",
+      "parameters": [
+        "text",
+        "text",
+        "text"
+      ],
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "id"
+        },
+        {
+          "name": "owner_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "owner_id"
+        },
+        {
+          "name": "number",
+          "type": "text",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "number"
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "name"
+        },
+        {
+          "name": "email",
+          "type": "varchar",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "email"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "created_at"
+        }
+      ]
+    },
+    {
       "text": "SELECT id, owner_id, number, name, email, created_at FROM clients WHERE owner_id = @p0 ORDER BY number",
       "parameters": [
         "text"

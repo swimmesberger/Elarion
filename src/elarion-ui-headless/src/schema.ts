@@ -66,7 +66,8 @@ interface ShapedSchema {
   readonly shape?: Readonly<Record<string, unknown>> | (() => Readonly<Record<string, unknown>>)
 }
 
-interface ParsingSchema {
+/** A schema that answers `safeParse`, as Zod's do. */
+export interface ParsingSchema {
   safeParse(value: unknown): { readonly success: boolean }
 }
 
@@ -105,6 +106,33 @@ function shapeOf(schema: unknown): Readonly<Record<string, unknown>> | undefined
 
 function isParsing(value: unknown): value is ParsingSchema {
   return typeof value === "object" && value !== null && typeof (value as ParsingSchema).safeParse === "function"
+}
+
+/**
+ * The schema of the member at `path` (`dueDate`, `address.street`) of an object schema, as far as it answers
+ * `safeParse`; undefined when the schema has no such member or exposes no shape. Optional and nullable wrappers on
+ * the way are looked through.
+ */
+export function memberSchema(schema: unknown, path: string): ParsingSchema | undefined {
+  let current: unknown = schema
+  for (const segment of parsePath(path)) {
+    if (typeof segment === "number") return undefined
+    const shape = shapeOf(unwrap(current))
+    current = shape?.[segment]
+    if (current === undefined) return undefined
+  }
+  return isParsing(current) ? current : undefined
+}
+
+// Zod's optional, nullable and default wrappers hold the inner schema; the shape is read from it.
+function unwrap(schema: unknown): unknown {
+  let current = schema
+  for (let depth = 0; depth < 4 && shapeOf(current) === undefined; depth++) {
+    const inner = (current as { unwrap?: () => unknown } | null | undefined)?.unwrap
+    if (typeof inner !== "function") break
+    current = inner.call(current)
+  }
+  return current
 }
 
 /** Reads the value at a path in the server's notation (`a.b`, `items[1].name`). */

@@ -217,8 +217,45 @@ function CreateClient({ onCreated }) {
   form was submitted, and nothing is sent while one is invalid.
 - A server validation error puts each message on the field its member path names; messages for the whole request
   appear above the buttons. Typing in a field clears its server message.
-- `TextField`, `TextareaField`, `NumberField` and `SelectField` cover the common controls; `FormField` renders any
-  other control with the field's label, message and ARIA wiring.
+- `TextField`, `TextareaField`, `NumberField` and `SelectField` cover the common controls; `ComboboxField`,
+  `DateField` and `DurationField` the pickers below; `FormField` renders any other control with the field's label,
+  message and ARIA wiring.
+
+### Pickers
+
+`ComboboxField` picks one record among many. Over a list method it sends the typed text in the params member that
+`search` names once typing pauses, and shows the rows as options. When more match than the first page holds, it says
+so, and a failed search shows the error by its kind with a retry. With `options` instead of a list it filters them
+locally, ignoring case and accents. `selected` gives the label of an initial value that is not among the loaded
+options; an optional member gets a clear button.
+
+```tsx
+const clients = useList(api, "clients.list", { paging: "none", rows: (result) => result.clients })
+
+<ComboboxField name="clientId" label="Client" list={clients} search="search"
+  option={(client) => ({ value: client.id, label: client.name })} />
+```
+
+`DateField` shows a calendar date in the shell's locale (`31.12.2026` under `de`, `12/31/2026` under `en-US`) and
+keeps the ISO text (`2026-12-31`) the server reads. It reads a date typed in the locale's numeric order or as ISO
+text, and its calendar starts the week on the locale's first day. In the calendar the arrow keys move by day and
+week, Page Up and Page Down by month, Home and End to the ends of the week, and Enter picks. `min` and `max` limit
+the dates.
+
+`DurationField` reads a length of time as people write it: `1:30`, `1.5` (or `1,5` under a locale with a decimal
+comma), `1.5h`, `90m`, `1h 30m`. A number without a unit counts hours, or minutes with `bare="minutes"`. It rounds to
+whole minutes and shows the value as `1:30`. It sends whole minutes to an integer member and `TimeSpan` text
+(`01:30:00`) to a `TimeSpan` member, decided from the request schema. `min` and `max` are minutes; a negative
+duration is refused unless `min` is below zero.
+
+Text a date or duration field cannot read, or a value outside its limits, puts a message on the field and keeps the
+form from sending, also when the member is optional. Below Tailwind's `sm` breakpoint the combobox and the calendar
+open in a sheet at the bottom of the screen instead of a popover.
+
+`Sheet` is the panel at an edge of the screen (`side`: `top`, `right`, `bottom`, `left`) that the pickers open in on
+a phone; a module uses it for panels of its own. The parsing is in the headless package for an application's own
+controls: `parseDuration`, `formatDuration`, `parseLocalDate`, `weekStart`, `calendarMonth`, and `useListSearch` for
+the search state.
 
 ### Decisions and previews
 
