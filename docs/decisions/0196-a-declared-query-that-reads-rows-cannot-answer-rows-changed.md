@@ -2,11 +2,15 @@
 type: Architecture Decision Record
 title: "ADR-0196: A declared query that reads rows cannot answer the rows changed"
 description: "A declared query whose method answers int counts the rows its statement changes; when its SQL is a statement that reads rows (SELECT, VALUES, TABLE, or WITH … SELECT), the provider answers -1, so the build fails with ELSQL074, decided from the SQL's main verb by the generator's lexer, and points to a record answer or ExecuteScalarAsync<T>. A scalar answer form, an int that changes meaning with the verb, a check against the schema snapshot's description and a warning are rejected."
-status: draft
+status: deprecated
+superseded_by: 0197
 ---
 # ADR-0196: A declared query that reads rows cannot answer the rows changed
 
-- Status: Proposed
+> Superseded by [ADR-0197](0197-a-declared-query-s-answer-follows-what-its-statement-returns.md): a declared query's
+> answer follows what its statement returns, so an `int` over a `SELECT` answers the value selected.
+
+- Status: Superseded by [ADR-0197](0197-a-declared-query-s-answer-follows-what-its-statement-returns.md)
 - Date: 2026-12-12
 - Related: [ADR-0194](0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) (declared queries, their
   answers and `ELSQL069`–`ELSQL071`), [ADR-0159](0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)

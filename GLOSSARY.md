@@ -1026,10 +1026,23 @@ _Avoid_: prepared query, checked query, typed query, query metadata
 **Declared query**:
 A hand-written SQL statement declared as plain SQL with `@name` placeholders in `[SqlQuery]` on a `static partial`
 method, kept in the handler that runs it, whose body the generator writes: its text fixed at build time, its
-parameters bound by type, its rows read into an existing SQL record. It is a fixed-text statement for the
-descriptions and their checks (ADR-0194, spec 0043). Not a repository method: no interface, no query derived from a
+parameters bound by type, and what it answers following what its statement returns: rows read into a SQL record, a
+single value or a plain row type, the rows changed as `int`, or nothing. It is a fixed-text statement for the
+descriptions and their checks (ADR-0194, ADR-0197, spec 0043, spec 0047). Not a repository method: no interface, no query derived from a
 name.
 _Avoid_: repository method, named query, compiled query, query method, generated query
+
+**Single value**:
+The answer of a declared query that reads one result column: a scalar the tier maps, an enum or a type with a SQL
+converter, nullable or not, read as a SQL record's property of that type is read; from one row, or one per row in a
+list (spec 0047, ADR-0197).
+_Avoid_: scalar result, scalar query, projection
+
+**Plain row type**:
+A class, record or struct a declared query reads its rows into that is neither a SQL record nor a single value: a
+handler's response type, from any assembly, with no attribute. Its members match the result columns by name or
+snake_case, strictly both ways, and its reader is generated into the declared query's method (spec 0047, ADR-0197).
+_Avoid_: DTO, projection, POJO, view model
 
 **Optional filter**:
 A parenthesised group `(@p IS NULL OR condition)` in a declared query's SQL, where `p` is a nullable parameter: it

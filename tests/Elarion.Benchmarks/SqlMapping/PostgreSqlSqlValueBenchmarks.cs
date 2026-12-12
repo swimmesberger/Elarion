@@ -8,7 +8,8 @@ namespace Elarion.Benchmarks.SqlMapping;
 
 // Reading one value against real PostgreSQL (Testcontainers; requires a Docker-compatible runtime), gating spec 0048,
 // SC-002: QueryValueAsync reads through a data reader and must allocate no more than the ExecuteScalar path it
-// replaced, written here by hand as ExecuteScalarAsync<T> ran it.
+// replaced, written here by hand as ExecuteScalarAsync<T> ran it. Spec 0047, SC-002: the same value read through a
+// declared query must allocate no more than QueryValueAsync.
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*SqlValue*"
 [MemoryDiagnoser]
@@ -54,8 +55,19 @@ public class PostgreSqlSqlValueBenchmarks {
     }
 
     [Benchmark]
+    public async Task<long> DeclaredQuery() {
+        return await SqlValueQueries.CountAboveAsync(_db, _threshold, CancellationToken.None);
+    }
+
+    [Benchmark]
     public async Task<long> Dapper() {
         return await _connection.ExecuteScalarAsync<long>(
             "SELECT count(*) FROM value_rows WHERE quantity > @threshold", new { threshold = _threshold });
     }
+}
+
+/// <summary>The value the benchmarks read, as a declared query answers it (spec 0047).</summary>
+public static partial class SqlValueQueries {
+    [SqlQuery("SELECT count(*) FROM value_rows WHERE quantity > @threshold")]
+    public static partial Task<long> CountAboveAsync(ISqlStatementSession db, int threshold, CancellationToken ct);
 }

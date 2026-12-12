@@ -361,11 +361,7 @@ public sealed partial class ListOpenOrders(ISqlSession db)
   (`ISqlStatementSession` or a type that implements it), its last may be a `CancellationToken`, and every other
   parameter is one value: a scalar, an enum or a type with a
   [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value), nullable or not. It answers `Task` or
-  `ValueTask` of `List<T>` (every row), `T?` (the one row, or `null`; more than one row throws
-  `InvalidOperationException`) or `int` (the rows changed), where `T` is a `[SqlRecord]` of the project or of a
-  referenced assembly. Anything else is `ELSQL070`. `int` is never one value the SQL selects: a `SELECT`, `VALUES`,
-  `TABLE`, parenthesised query or `WITH … SELECT` changes no row, so answering `int` from it is `ELSQL074`; read one value with
-  `QueryValueAsync<T>`, or into a record of one column.
+  `ValueTask`; what of follows what its statement returns ([What a declared query answers](#what-a-declared-query-answers)).
 - **The placeholders.** `@name` binds the parameter spelled exactly so; a name used twice binds once. A placeholder
   without a parameter, or a parameter no placeholder names, is `ELSQL069`. An `@` inside a string, a quoted name, a
   comment or a dollar-quoted body is text. A `$1` the SQL numbers itself, or a second statement after a `;`, is
@@ -373,8 +369,7 @@ public sealed partial class ListOpenOrders(ISqlSession db)
   [optional filter](#optional-filters).
 - **Binding and reading.** Each value binds as a column of its type does in a generated binder: an enum as its
   storage, a converted type through its converter, a `DateTimeOffset` as its UTC instant, a `null` with the type its
-  values have. The rows are read by the record's mapper. The query runs on the session's connection, in its
-  transaction.
+  values have. The query runs on the session's connection, in its transaction.
 - **Per provider.** On PostgreSQL the command carries the text with `$1`, `$2` numbered by each name's first
   appearance, computed when the project builds, and its parameters unnamed, so Npgsql sends it without parsing it and
   prepares it like any statement the tier runs ([What the tier does per provider](#what-the-tier-does-per-provider)).
@@ -382,12 +377,65 @@ public sealed partial class ListOpenOrders(ISqlSession db)
   the parameters named.
 - **Checked like any fixed text.** A declared query is a [described statement](#described-statements): `db snapshot`
   describes it, its placeholders written `@p0`, `@p1` like an interpolated statement's, and the build checks it against the description (`ELSQL037`–`ELSQL041`), with
-  the record the method answers as the record it reads. Over the table of a [tenant-scoped](#rows-per-tenant) record
+  what the method answers as what it reads (`ELSQL074`–`ELSQL077`). Over the table of a [tenant-scoped](#rows-per-tenant) record
   it must name the tenant column (`ELSQL068`); a query meant for every tenant says so with
   `[SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "…")]` on the method.
 
 Keep the method where it is used: in the handler, or in its module when two handlers run the same query. There is no
 interface to implement and no repository to inject; the method is the query.
+
+#### What a declared query answers
+
+What the method answers follows what its statement returns, as in Micronaut Data and Room ([spec 0047](https://github.com/swimmesberger/Elarion/blob/main/specs/0047-sql-declared-query-answers.md),
+[ADR-0197](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0197-a-declared-query-s-answer-follows-what-its-statement-returns.md)). The generator reads the statement's main verb when the project builds:
+
+| The statement | It is | The method may answer |
+| --- | --- | --- |
+| `SELECT`, `VALUES`, `TABLE`, `WITH … SELECT`, or `INSERT`, `UPDATE`, `DELETE`, `MERGE` with `RETURNING` | returns rows | `List<T>` (every row, in order), `T` (exactly one row) or `T?` (one row or `null`); or no result |
+| `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `REPLACE` without `RETURNING` | changes rows | `int`, the rows changed; or no result |
+| anything else (`CALL`, `SET`, `CREATE`, …) | neither | no result |
+
+An answer the statement cannot give is `ELSQL074`: a `long` over an `UPDATE` without `RETURNING`, a list over a
+`CALL`. A method answering `Task` or `ValueTask` without a result runs any statement for its effect:
+`SELECT pg_advisory_xact_lock(@key)`. `T` (not `T?`) throws `InvalidOperationException` when the statement returns no
+row; `T` and `T?` throw when it returns more than one. The `T` of rows is one of three:
+
+- **A `[SqlRecord]`**, of the project or of a referenced assembly, read by its mapper.
+- **A single value**: a type a parameter may have (a scalar, an enum, a type with a converter, or a nullable one),
+  read from the one column of each row exactly as [`QueryValueAsync<T>`](#one-value) reads it, through its converter
+  or the enum's storage, a `DateTimeOffset` as stored. NULL is `null` when the answer is nullable (`long?`,
+  `string?`, a reference type in code without nullable annotations), and throws otherwise. A statement of other than
+  one column throws before any row is answered.
+- **A plain row type**: any class, record or struct the query can see, of the project or another assembly, with no
+  attribute and not `partial`, such as a handler's response. It is built through its one public constructor, or its
+  public parameterless one when it has several, and every other public property with `set` or `init` is assigned.
+  Each constructor parameter and property is a single value, read from the column of its name or its name in
+  snake_case, case ignored (`CustomerName` reads `customer_name`); the SQL renames a column with `AS`. Every member
+  needs its column and every column a member: a mismatch throws before any row is answered. A type that cannot be
+  built so is `ELSQL076`, naming why. Nested value objects, arrays and JSON members are not read.
+
+```csharp
+public sealed record InvoiceSummary(Guid Id, string Customer, decimal Total);
+
+[SqlQuery("SELECT coalesce(sum(minutes), 0)::integer FROM unbilled_time WHERE client_id = @clientId")]
+private static partial Task<int> MinutesOfAsync(ISqlStatementSession db, ClientId clientId, CancellationToken ct);
+
+[SqlQuery("INSERT INTO orders (customer_id, total) VALUES (@customerId, @total) RETURNING id")]
+private static partial Task<OrderId> CreateAsync(ISqlStatementSession db, CustomerId customerId, decimal total, CancellationToken ct);
+
+[SqlQuery("""
+    SELECT i.id, c.name AS customer, i.total FROM invoices i JOIN customers c ON c.id = i.customer_id
+    WHERE i.customer_id = @customerId ORDER BY i.issued_on DESC
+    """)]
+private static partial Task<List<InvoiceSummary>> SummariesAsync(ISqlStatementSession db, CustomerId customerId, CancellationToken ct);
+```
+
+With a current [schema snapshot](#described-statements), the build checks the answer against the statement's result
+columns: a single value needs exactly one (`ELSQL075`), a plain row type a column for each member (`ELSQL038`) and a
+member for each column (`ELSQL077`), and each value a column of a type that holds it (`ELSQL039`: `sum()` of an
+`integer` is `bigint`, which `int` does not hold) and not NULL unless it is nullable (`ELSQL040`). A statement read as
+returning rows that the description gives no column, or the other way round, is `ELSQL074`. Query variants answer as
+the declared query does.
 
 #### Optional filters
 
@@ -436,8 +484,7 @@ set and `title` null runs `WHERE (TRUE) AND (author = @author)`, which the datab
 **Which form to write.** A query whose text is fixed, optional filters included, is declared: its text is decided
 once, checked against the snapshot as written, bound without composing anything per call, and readable on its own.
 Interpolate when the shape changes with the request beyond a filter (a sort a request names, an `IN` list, filters
-over more than five parameters), when it answers a single value (`QueryValueAsync`), or when it streams rows:
-declared queries answer rows and the rows changed only.
+over more than five parameters), or when it streams rows.
 
 ### Array parameters
 
@@ -641,7 +688,9 @@ List<OrderId> due = await db.QueryValuesAsync<OrderId>($"SELECT id FROM {Order.T
 The run time cannot see whether `string` was written `string?`, so the method's name says whether a value may be
 missing: `QueryValueAsync<string>` throws on NULL, `QueryValueOrDefaultAsync<string>` answers `null`.
 `QueryValuesAsync<T>` reads each row as `QueryValueAsync<T>` does: a column that may hold NULL is read as a nullable
-value type, or filtered with `WHERE … IS NOT NULL` for a reference type.
+value type, or filtered with `WHERE … IS NOT NULL` for a reference type. A query whose text is fixed answers a single
+value declared, read the same way, with its nullability taken from the annotation
+([What a declared query answers](#what-a-declared-query-answers)).
 
 ### Insert many rows
 
