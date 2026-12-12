@@ -127,6 +127,14 @@ export interface RpcApi {
     readonly "create": RpcEndpoint<"invoices.create">
     readonly "list": RpcEndpoint<"invoices.list">
     readonly "sendStatus": RpcEndpoint<"invoices.sendStatus">
+    readonly "unbilledTime": RpcEndpoint<"invoices.unbilledTime">
+  }
+  readonly "timeTracking": {
+    readonly "addTask": RpcEndpoint<"timeTracking.addTask">
+    readonly "book": RpcEndpoint<"timeTracking.book">
+    readonly "listEntries": RpcEndpoint<"timeTracking.listEntries">
+    readonly "listTasks": RpcEndpoint<"timeTracking.listTasks">
+    readonly "searchTargets": RpcEndpoint<"timeTracking.searchTargets">
   }
 }
 
@@ -147,6 +155,12 @@ const rpcMethodNames = [
   "invoices.create",
   "invoices.list",
   "invoices.sendStatus",
+  "invoices.unbilledTime",
+  "timeTracking.addTask",
+  "timeTracking.book",
+  "timeTracking.listEntries",
+  "timeTracking.listTasks",
+  "timeTracking.searchTargets",
 ] as const satisfies readonly RpcMethod[]
 
 const rpcIdempotentMethods: ReadonlySet<RpcMethod> = new Set([])
@@ -208,6 +222,12 @@ export const rpcMethodInfo: { readonly [M in RpcMethod]: RpcMethodInfo } = {
   "invoices.create": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.create"],"roles":[],"serverChecks":false},"tags":{}},
   "invoices.list": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.list"],"roles":[],"serverChecks":false},"tags":{}},
   "invoices.sendStatus": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.sendStatus"],"roles":[],"serverChecks":false},"tags":{}},
+  "invoices.unbilledTime": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["invoices.unbilledTime"],"roles":[],"serverChecks":false},"tags":{}},
+  "timeTracking.addTask": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.addTask"],"roles":[],"serverChecks":false},"tags":{}},
+  "timeTracking.book": {"readOnly":false,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.book"],"roles":[],"serverChecks":false},"tags":{}},
+  "timeTracking.listEntries": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.listEntries"],"roles":[],"serverChecks":false},"tags":{}},
+  "timeTracking.listTasks": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.listTasks"],"roles":[],"serverChecks":false},"tags":{}},
+  "timeTracking.searchTargets": {"readOnly":true,"idempotent":false,"requires":{"anonymous":false,"authenticated":true,"permissions":["timeTracking.searchTargets"],"roles":[],"serverChecks":false},"tags":{}},
 }
 
 /**
@@ -215,7 +235,7 @@ export const rpcMethodInfo: { readonly [M in RpcMethod]: RpcMethodInfo } = {
  * [Reads], a command writes the ones it declares with [Writes], and either has its name's prefix up to the last dot
  * unless it opted out.
  */
-export type RpcResource = "clients" | "elarion" | "invoices"
+export type RpcResource = "clients" | "elarion" | "invoices" | "timeTracking"
 
 /** What each method reads (a query) or writes (any other method). */
 export const rpcMethodResources: { readonly [M in RpcMethod]: readonly RpcResource[] } = {
@@ -227,9 +247,15 @@ export const rpcMethodResources: { readonly [M in RpcMethod]: readonly RpcResour
   "invoices.create": ["invoices"],
   "invoices.list": ["invoices"],
   "invoices.sendStatus": ["invoices"],
+  "invoices.unbilledTime": ["invoices"],
+  "timeTracking.addTask": ["timeTracking"],
+  "timeTracking.book": ["timeTracking"],
+  "timeTracking.listEntries": ["timeTracking"],
+  "timeTracking.listTasks": ["timeTracking"],
+  "timeTracking.searchTargets": ["timeTracking"],
 }
 
-const rpcInvalidations: Partial<Record<RpcMethod, readonly RpcMethod[]>> = {"clients.create":["clients.get","clients.list"],"invoices.create":["invoices.clientDunning","invoices.list","invoices.sendStatus"]}
+const rpcInvalidations: Partial<Record<RpcMethod, readonly RpcMethod[]>> = {"clients.create":["clients.get","clients.list"],"invoices.create":["invoices.clientDunning","invoices.list","invoices.sendStatus","invoices.unbilledTime"],"timeTracking.addTask":["timeTracking.listEntries","timeTracking.listTasks","timeTracking.searchTargets"],"timeTracking.book":["timeTracking.listEntries","timeTracking.listTasks","timeTracking.searchTargets"]}
 
 /**
  * The queries a successful call of `method` makes stale: every query that reads a resource the method writes. Empty
@@ -266,7 +292,7 @@ export function invalidationKeys(method: RpcMethod, options: RpcInvalidationOpti
 
 // The error codes each method declares (ADR-0080), with the kind each fails with: an error's kind is read here
 // first, because the HTTP status alone does not tell it (409 answers a conflict and a decision alike).
-const rpcErrorKinds: Partial<Record<RpcMethod, Readonly<Record<string, RpcErrorKind>>>> = {"clients.create":{"clients.email_taken":"conflict","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"clients.get":{"clients.not_found":"not_found","forbidden":"forbidden","unauthorized":"unauthorized"},"clients.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.clientDunning":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.create":{"accounts.credit_limit_exceeded":"business_rule","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"invoices.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.sendStatus":{"forbidden":"forbidden","invoices.not_found":"not_found","unauthorized":"unauthorized"}}
+const rpcErrorKinds: Partial<Record<RpcMethod, Readonly<Record<string, RpcErrorKind>>>> = {"clients.create":{"clients.email_taken":"conflict","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"clients.get":{"clients.not_found":"not_found","forbidden":"forbidden","unauthorized":"unauthorized"},"clients.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.clientDunning":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.create":{"accounts.credit_limit_exceeded":"business_rule","concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized","validation":"validation"},"invoices.list":{"forbidden":"forbidden","unauthorized":"unauthorized"},"invoices.sendStatus":{"forbidden":"forbidden","invoices.not_found":"not_found","unauthorized":"unauthorized"},"invoices.unbilledTime":{"forbidden":"forbidden","invoices.client_not_found":"not_found","unauthorized":"unauthorized"},"timeTracking.addTask":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","time_tracking.target_unknown":"not_found","time_tracking.task_name_taken":"conflict","unauthorized":"unauthorized","validation":"validation"},"timeTracking.book":{"concurrency.conflict":"conflict","concurrency.contended":"conflict","concurrency.locked":"conflict","forbidden":"forbidden","time_tracking.target_unknown":"not_found","time_tracking.task_unknown":"not_found","unauthorized":"unauthorized","validation":"validation"},"timeTracking.listEntries":{"forbidden":"forbidden","paging.sort_key_unknown":"validation","unauthorized":"unauthorized"},"timeTracking.listTasks":{"forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"},"timeTracking.searchTargets":{"forbidden":"forbidden","unauthorized":"unauthorized","validation":"validation"}}
 
 /** True when `error` is an RpcError carrying one of the error codes `method` declares. */
 export function isRpcMethodError<M extends RpcMethod>(method: M, error: unknown): error is RpcMethodError<M> {

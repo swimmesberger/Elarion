@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- The test project is the module's reference host: it composes the module alone, so it gets the generated
+         bootstrapper and its AddElarion, which a test project does not get by default. -->
+    <ElarionBootstrapper>true</ElarionBootstrapper>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Acme.TimeTracking\Acme.TimeTracking.csproj"/>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Testing.PostgreSql\Elarion.Testing.PostgreSql.csproj"/>
+    <PackageReference Include="xunit.v3.mtp-v2"/>
+    <!-- The generic host the reference host builds. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+  </ItemGroup>
+
+  <!-- Building from source, the generator that writes the reference host's bootstrapper is referenced as an analyzer. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+</Project>

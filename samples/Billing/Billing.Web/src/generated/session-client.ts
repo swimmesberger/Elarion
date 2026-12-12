@@ -34,6 +34,7 @@ export const Modules = {
   "Clients": "Clients",
   "Core": "Core",
   "Invoicing": "Invoicing",
+  "TimeTracking": "TimeTracking",
 } as const
 export type ModuleName = (typeof Modules)[keyof typeof Modules]
 
@@ -56,9 +57,17 @@ export const Permissions = {
     "create": "invoices.create",
     "list": "invoices.list",
     "sendStatus": "invoices.sendStatus",
+    "unbilledTime": "invoices.unbilledTime",
+  },
+  "timeTracking": {
+    "addTask": "timeTracking.addTask",
+    "book": "timeTracking.book",
+    "listEntries": "timeTracking.listEntries",
+    "listTasks": "timeTracking.listTasks",
+    "searchTargets": "timeTracking.searchTargets",
   },
 } as const
-export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "invoices.clientDunning" | "invoices.create" | "invoices.list" | "invoices.sendStatus"
+export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "invoices.clientDunning" | "invoices.create" | "invoices.list" | "invoices.sendStatus" | "invoices.unbilledTime" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string

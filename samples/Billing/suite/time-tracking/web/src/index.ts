@@ -1,0 +1,42 @@
+// The public entry of the TimeTracking UI package: its manifest, its route factory, its labels and its UI entry, the
+// book-time sheet another module's page may open. Nothing else is exported; `exports` in package.json blocks deep
+// imports. An application finds it among its dependencies by the marker in package.json
+// ("elarion": { "module": "TimeTracking" }) with the Vite plugin of @swimmesberger/elarion-contributions/vite.
+import {Clock} from "lucide-react"
+import {createContributionKit} from "@swimmesberger/elarion-contributions"
+import {shellNavigation} from "@swimmesberger/elarion-ui-headless/react"
+
+export {routes} from "./routes.js"
+export {labels, type TimeTrackingLabel} from "./labels.js"
+export {BookTimeSheet, type BookTimeSheetProps, type BookingTargetRef} from "./BookTimeSheet.js"
+
+// The module's vocabulary: its name and the permissions its operations require, named like the operations
+// (ADR-0141). The application's vocabulary, generated from the host that composes the module, contains them.
+export type ModuleName = "TimeTracking"
+export type PermissionName =
+  | "timeTracking.addTask"
+  | "timeTracking.book"
+  | "timeTracking.listEntries"
+  | "timeTracking.listTasks"
+  | "timeTracking.searchTargets"
+
+const {defineModule, contribute} = createContributionKit<{ module: ModuleName; permission: PermissionName }>()
+
+// Switched off with the backend module; the navigation item shows to a caller who may list entries. Its target is the
+// module's default path: a manifest is static data and cannot follow a path the application passes to `routes`.
+export const manifest = defineModule({
+  name: "TimeTracking",
+  when: {module: "TimeTracking"},
+  contributes: [
+    contribute(shellNavigation, [
+      {
+        id: "time-tracking.time",
+        label: "timeTracking.nav.time",
+        icon: Clock,
+        to: "/time",
+        order: 30,
+        when: {permission: "timeTracking.listEntries"},
+      },
+    ]),
+  ],
+})

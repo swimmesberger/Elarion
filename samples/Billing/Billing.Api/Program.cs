@@ -109,3 +109,6 @@ app.MapElarion().RequireAuthorization();
 
 await app.RunAsync();
 return 0;
+
+/// <summary>The host's entry point, public so a test starts the application with <c>WebApplicationFactory</c>.</summary>
+public partial class Program;

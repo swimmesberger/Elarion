@@ -9,6 +9,7 @@
 // AnyRouter instead — the tradeoff is documented in the frontend-modules concept doc.)
 import {createRoute, createRouter} from "@tanstack/react-router"
 import {routes as help} from "@billing-sample/help"
+import {routes as timeTracking} from "@acme/time-tracking"
 import type {ModuleManifest} from "@swimmesberger/elarion-contributions"
 import {uiModules} from "virtual:elarion-ui-modules"
 import clients from "@/modules/clients"
@@ -38,7 +39,7 @@ const indexRoute = createRoute({
   component: HomePage,
 })
 
-const routeTree = rootRoute.addChildren([indexRoute, ...clients.routes, ...invoicing.routes, ...help(rootRoute)])
+const routeTree = rootRoute.addChildren([indexRoute, ...clients.routes, ...invoicing.routes, ...help(rootRoute), ...timeTracking(rootRoute)])
 
 export const router = createRouter({
   routeTree,

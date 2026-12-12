@@ -29,6 +29,32 @@ export const rpcParamsSchemas = {
   "invoices.sendStatus": z.object({
     invoiceId: z.string().uuid(),
   }),
+  "invoices.unbilledTime": z.object({
+    clientId: z.string().uuid(),
+  }),
+  "timeTracking.addTask": z.object({
+    targetId: z.string().max(200),
+    name: z.string().min(1).max(100),
+  }),
+  "timeTracking.book": z.object({
+    targetId: z.string().max(200),
+    day: z.string(),
+    minutes: z.number().int().gte(1).lte(1440),
+    taskId: z.number().int().nullish().optional(),
+    note: z.string().max(500).nullish().optional(),
+  }),
+  "timeTracking.listEntries": z.object({
+    targetId: z.string().nullish().optional(),
+    page: z.number().int().optional(),
+    size: z.number().int().optional(),
+    sort: z.string().nullish().optional(),
+  }),
+  "timeTracking.listTasks": z.object({
+    targetId: z.string().max(200),
+  }),
+  "timeTracking.searchTargets": z.object({
+    search: z.string().max(200).nullish().optional(),
+  }),
 } as const
 
 export type RpcParamsSchemas = typeof rpcParamsSchemas
@@ -88,6 +114,52 @@ export const rpcResultSchemas = {
     status: z.string(),
     sentAt: z.string().nullish().optional(),
   }),
+  "invoices.unbilledTime": z.object({
+    minutes: z.number().int(),
+  }),
+  "timeTracking.addTask": z.object({
+    id: z.number().int(),
+    targetId: z.string(),
+    name: z.string(),
+  }),
+  "timeTracking.book": z.object({
+    id: z.number().int(),
+    targetId: z.string(),
+    targetName: z.string(),
+    taskId: z.number().int().nullish().optional(),
+    taskName: z.string().nullish().optional(),
+    day: z.string(),
+    minutes: z.number().int(),
+    note: z.string().nullish().optional(),
+  }),
+  "timeTracking.listEntries": z.object({
+    items: z.array(z.object({
+      id: z.number().int(),
+      targetId: z.string(),
+      targetName: z.string(),
+      taskId: z.number().int().nullish().optional(),
+      taskName: z.string().nullish().optional(),
+      day: z.string(),
+      minutes: z.number().int(),
+      note: z.string().nullish().optional(),
+    })),
+    total: z.number().int(),
+    hasNext: z.boolean(),
+    hasPrevious: z.boolean(),
+  }),
+  "timeTracking.listTasks": z.object({
+    tasks: z.array(z.object({
+      id: z.number().int(),
+      targetId: z.string(),
+      name: z.string(),
+    })),
+  }),
+  "timeTracking.searchTargets": z.object({
+    targets: z.array(z.object({
+      id: z.string(),
+      name: z.string(),
+    })),
+  }),
 } as const
 
 export type RpcResultSchemas = typeof rpcResultSchemas
@@ -126,6 +198,47 @@ export const rpcErrorDataSchemas = {
       invoiceId: z.string().uuid(),
     }),
   },
+  "invoices.unbilledTime": {
+    "invoices.client_not_found": z.object({
+      clientId: z.string().uuid(),
+    }),
+  },
+  "timeTracking.addTask": {
+    "time_tracking.target_unknown": z.object({
+      targetId: z.string(),
+    }),
+    "time_tracking.task_name_taken": z.object({
+      name: z.string(),
+    }),
+    "validation": z.object({
+      errors: z.array(z.string()),
+      fieldErrors: z.unknown().optional(),
+    }),
+  },
+  "timeTracking.book": {
+    "time_tracking.target_unknown": z.object({
+      targetId: z.string(),
+    }),
+    "time_tracking.task_unknown": z.object({
+      taskId: z.number().int(),
+    }),
+    "validation": z.object({
+      errors: z.array(z.string()),
+      fieldErrors: z.unknown().optional(),
+    }),
+  },
+  "timeTracking.listTasks": {
+    "validation": z.object({
+      errors: z.array(z.string()),
+      fieldErrors: z.unknown().optional(),
+    }),
+  },
+  "timeTracking.searchTargets": {
+    "validation": z.object({
+      errors: z.array(z.string()),
+      fieldErrors: z.unknown().optional(),
+    }),
+  },
 } as const
 
 export type RpcErrorDataSchemas = typeof rpcErrorDataSchemas
@@ -153,6 +266,37 @@ export const rpcLimits = {
     currency: {
       minLength: 3,
       maxLength: 3,
+    },
+  },
+  "timeTracking.addTask": {
+    targetId: {
+      maxLength: 200,
+    },
+    name: {
+      minLength: 1,
+      maxLength: 100,
+    },
+  },
+  "timeTracking.book": {
+    targetId: {
+      maxLength: 200,
+    },
+    minutes: {
+      minimum: 1,
+      maximum: 1440,
+    },
+    note: {
+      maxLength: 500,
+    },
+  },
+  "timeTracking.listTasks": {
+    targetId: {
+      maxLength: 200,
+    },
+  },
+  "timeTracking.searchTargets": {
+    search: {
+      maxLength: 200,
     },
   },
 } as const
@@ -213,3 +357,38 @@ export function rpcLimitsOf<M extends keyof RpcMethods & string>(
   return Object.fromEntries(Object.entries(node).filter(([key, value]) =>
     rpcMemberLimitKeys.has(key) && (typeof value !== 'object' || Array.isArray(value)))) as RpcMemberLimits
 }
+
+/**
+ * The sort keys each method's handler allows (its sort map), in declaration order. A bare key sorts in the key's
+ * `direction`; `+key` forces ascending and `-key` descending. `default` marks the key used when none is sent.
+ * Several keys combine comma-separated, left to right (`+city,-name`), up to the sort map's level cap.
+ */
+export const rpcSortKeys = {
+  "timeTracking.listEntries": [
+    {
+      key: "day",
+      direction: "descending",
+      default: true,
+    },
+    {
+      key: "target",
+      direction: "ascending",
+      default: false,
+    },
+    {
+      key: "minutes",
+      direction: "ascending",
+      default: false,
+    },
+  ],
+} as const
+
+export type RpcSortKeys = typeof rpcSortKeys
+
+/**
+ * How many keys one sort may combine for each method in `rpcSortKeys` (its sort map's level cap). A sort with more
+ * keys is refused, so a sort picker stops offering keys at this count.
+ */
+export const rpcMaxSortLevels = {
+  "timeTracking.listEntries": 3,
+} as const

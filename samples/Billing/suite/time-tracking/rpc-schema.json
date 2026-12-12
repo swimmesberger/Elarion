@@ -1,0 +1,631 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "TimeTracking",
+  "methods": {
+    "timeTracking.addTask": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "targetId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "targetId",
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "targetId",
+          "name"
+        ]
+      },
+      "module": "TimeTracking",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "time_tracking.target_unknown": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "targetId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "targetId"
+            ]
+          }
+        },
+        "time_tracking.task_name_taken": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "timeTracking.addTask"
+        ]
+      }
+    },
+    "timeTracking.book": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "targetId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440
+          },
+          "taskId": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "targetId",
+          "day",
+          "minutes"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "targetName": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "taskName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "minutes": {
+            "type": "integer"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "targetId",
+          "targetName",
+          "day",
+          "minutes"
+        ]
+      },
+      "module": "TimeTracking",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "time_tracking.target_unknown": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "targetId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "targetId"
+            ]
+          }
+        },
+        "time_tracking.task_unknown": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "taskId": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "taskId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "timeTracking.book"
+        ]
+      }
+    },
+    "timeTracking.listEntries": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "targetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "targetId": {
+                  "type": "string"
+                },
+                "targetName": {
+                  "type": "string"
+                },
+                "taskId": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "taskName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "day": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "minutes": {
+                  "type": "integer"
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "targetId",
+                "targetName",
+                "day",
+                "minutes"
+              ]
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "TimeTracking",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "paging.sort_key_unknown": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "timeTracking.listEntries"
+        ]
+      },
+      "readOnly": true,
+      "sortKeys": [
+        {
+          "key": "day",
+          "direction": "descending",
+          "default": true
+        },
+        {
+          "key": "target",
+          "direction": "ascending"
+        },
+        {
+          "key": "minutes",
+          "direction": "ascending"
+        }
+      ],
+      "maxSortLevels": 3
+    },
+    "timeTracking.listTasks": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "targetId": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "targetId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "targetId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "targetId",
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "tasks"
+        ]
+      },
+      "module": "TimeTracking",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "timeTracking.listTasks"
+        ]
+      },
+      "readOnly": true
+    },
+    "timeTracking.searchTargets": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "maxLength": 200
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "targets"
+        ]
+      },
+      "module": "TimeTracking",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "timeTracking.searchTargets"
+        ]
+      },
+      "readOnly": true
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "TimeTracking": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "timeTracking.addTask",
+        "resource": "timeTracking",
+        "verb": "addTask"
+      },
+      {
+        "permission": "timeTracking.book",
+        "resource": "timeTracking",
+        "verb": "book"
+      },
+      {
+        "permission": "timeTracking.listEntries",
+        "resource": "timeTracking",
+        "verb": "listEntries"
+      },
+      {
+        "permission": "timeTracking.listTasks",
+        "resource": "timeTracking",
+        "verb": "listTasks"
+      },
+      {
+        "permission": "timeTracking.searchTargets",
+        "resource": "timeTracking",
+        "verb": "searchTargets"
+      }
+    ]
+  }
+}

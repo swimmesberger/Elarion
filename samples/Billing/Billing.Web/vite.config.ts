@@ -5,8 +5,8 @@ import react from "@vitejs/plugin-react"
 import {defineConfig} from "vite"
 
 export default defineConfig({
-  // elarionUiModules finds the packaged UI modules among the dependencies (here @billing-sample/help, by the
-  // "elarion" marker in its package.json), serves them as virtual:elarion-ui-modules, and adds them to Tailwind's
+  // elarionUiModules finds the packaged UI modules among the dependencies (here @billing-sample/help and
+  // @acme/time-tracking, by the "elarion" marker in their package.json), serves them as virtual:elarion-ui-modules, and adds them to Tailwind's
   // sources in src/index.css.
   plugins: [elarionUiModules(), react(), tailwindcss()],
   resolve: {
@@ -23,7 +23,9 @@ export default defineConfig({
       "@tanstack/react-query",
       "@swimmesberger/elarion-contributions",
       "@swimmesberger/elarion-ui-headless",
+      "@swimmesberger/elarion-ui",
       "lucide-react",
+      "zod",
     ],
   },
   optimizeDeps: {

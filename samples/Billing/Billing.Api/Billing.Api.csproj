@@ -19,6 +19,9 @@
     <ProjectReference Include="..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
     <ProjectReference Include="..\Billing.Application\Billing.Application.csproj"/>
     <ProjectReference Include="..\Billing.Infrastructure\Billing.Infrastructure.csproj"/>
+    <!-- A packaged module, composed by reference alone: its handlers, its migration stream (schema time_tracking) and its
+         JSON metadata come with it through the generated AddElarion. From a module suite this is a NuGet package. -->
+    <ProjectReference Include="..\suite\time-tracking\src\Acme.TimeTracking\Acme.TimeTracking.csproj"/>
   </ItemGroup>
 
   <!-- The host runs the Elarion generator, which emits the bootstrapper and builder.AddElarion(…) in an application

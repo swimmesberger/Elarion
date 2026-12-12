@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The contract of the TimeTracking packaged module: every type that crosses its boundary. Applications and other modules reference this assembly, never the implementation.</Description>
+  </PropertyGroup>
+
+  <!-- A contract assembly references Elarion.Abstractions and nothing else: it holds types only, and the host's
+       generators read [assembly: ModuleContracts] from its metadata (ADR-0140). From NuGet this is the package
+       Elarion.Abstractions. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+  </ItemGroup>
+
+</Project>
