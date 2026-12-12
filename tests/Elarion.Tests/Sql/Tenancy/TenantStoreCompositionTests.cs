@@ -62,7 +62,7 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
                 .ExecuteAsync($"INSERT INTO contacts (id, name) VALUES ({"wile"}, {"Wile"})", Ct);
             var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
 
-            (await catalog.ExecuteScalarAsync<long>($"SELECT COUNT(*) FROM elarion_tenants", Ct)).Should().Be(1);
+            (await catalog.QueryValueAsync<long>($"SELECT COUNT(*) FROM elarion_tenants", Ct)).Should().Be(1);
             (await scope.ServiceProvider.GetRequiredService<ISqlSession>().GetConnectionAsync(Ct)).DataSource
                 .Should().EndWith(Path.Combine(Path.GetFileName(_directory), "acme.db"));
         }
@@ -230,8 +230,8 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         keys.PublicKey.Should().NotBeNullOrEmpty();
         await using (var scope = host.Services.CreateAsyncScope()) {
             var catalog = scope.ServiceProvider.GetRequiredService<ISqlCatalogSession>();
-            (await catalog.ExecuteScalarAsync<long>($"SELECT COUNT(*) FROM elarion_vapid_keys", Ct)).Should().Be(1);
-            (await catalog.ExecuteScalarAsync<long>(
+            (await catalog.QueryValueAsync<long>($"SELECT COUNT(*) FROM elarion_vapid_keys", Ct)).Should().Be(1);
+            (await catalog.QueryValueAsync<long>(
                     $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'elarion_push_subscriptions'", Ct))
                 .Should().Be(0, "a subscription is a user's, and so a tenant's");
         }
@@ -239,10 +239,10 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         await using (var scope = host.Services.CreateAsyncScope()) {
             using var _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope("acme");
             var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
-            (await session.ExecuteScalarAsync<long>(
+            (await session.QueryValueAsync<long>(
                     $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'elarion_push_subscriptions'", Ct))
                 .Should().Be(1);
-            (await session.ExecuteScalarAsync<long>(
+            (await session.QueryValueAsync<long>(
                     $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'elarion_vapid_keys'", Ct))
                 .Should().Be(0, "the key pair is the application's, not the tenant's");
         }

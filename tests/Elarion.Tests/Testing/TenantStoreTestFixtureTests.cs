@@ -67,7 +67,7 @@ public abstract class TenantStoreTestFixtureScenarios {
                 await handler.CommitAsync(Ct);
             }
 
-            (await scope.GetRequiredService<ISqlSession>().ExecuteScalarAsync<long>($"SELECT count(*) FROM contacts", Ct))
+            (await scope.GetRequiredService<ISqlSession>().QueryValueAsync<long>($"SELECT count(*) FROM contacts", Ct))
                 .Should().Be(2, "the scope sees its own writes");
         }
 

@@ -177,7 +177,7 @@ public abstract class SqlQuotedNamesTests {
             + $"{QuotedMember.SqlColumns.Role}, {QuotedMember.SqlColumns.Rank} FROM {QuotedMember.Table} "
             + $"WHERE {QuotedMember.SqlColumns.WorkspaceId.Qualified} = {workspace} "
             + $"{SqlOrderBy.Descending(QuotedMember.SqlColumns.Rank)}", Ct);
-        var count = await session.ExecuteScalarAsync<long>(
+        var count = await session.QueryValueAsync<long>(
             $"SELECT count(*) FROM {QuotedMember.Table} WHERE {QuotedMember.SqlColumns.Role} = {"owner"} "
             + $"AND {QuotedMember.SqlColumns.WorkspaceId} = {workspace}", Ct);
 

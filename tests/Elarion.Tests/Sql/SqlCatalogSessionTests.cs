@@ -92,7 +92,7 @@ public sealed class SqlCatalogSessionTests : IDisposable {
         }
 
         await using (var session = await catalog.OpenSessionAsync(Ct))
-            (await session.ExecuteScalarAsync<long>($"SELECT count(*) FROM marks", Ct)).Should().Be(1L);
+            (await session.QueryValueAsync<long>($"SELECT count(*) FROM marks", Ct)).Should().Be(1L);
 
         (await CountAsync(_data)).Should().Be(0);
     }

@@ -166,7 +166,7 @@ public sealed class SqlReadSurfaceDriftGeneratorTests {
 
             public static class BillingQueries {
                 public static Task<long> Open(ISqlSession db, string status, CancellationToken ct) =>
-                    db.ExecuteScalarAsync<long>($"SELECT count(*) FROM billing.invoices WHERE status = {status}", ct);
+                    db.QueryValueAsync<long>($"SELECT count(*) FROM billing.invoices WHERE status = {status}", ct);
             }
             """;
         var other = Reporting.Replace("FROM billing.invoices WHERE id", "FROM audit.entries WHERE id");

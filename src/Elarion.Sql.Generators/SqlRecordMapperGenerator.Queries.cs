@@ -48,7 +48,7 @@ public sealed partial class SqlRecordMapperGenerator {
         "ELSQL074",
         "A declared query answers the rows changed and its SQL reads rows",
         "The declared query '{0}' answers int, the number of rows a statement changes, and its SQL is a {1} that reads "
-        + "rows, which changes none; answer List<T> or T? of a [SqlRecord], or read one value with ExecuteScalarAsync<T>",
+        + "rows, which changes none; answer List<T> or T? of a [SqlRecord], or read one value with QueryValueAsync<T>",
         "Elarion.Sql",
         DiagnosticSeverity.Error,
         true);

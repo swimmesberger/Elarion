@@ -96,7 +96,7 @@ command/transaction/`BindParameters` ceremony:
 Order stored = await db.InsertAsync(order, ct);                    // one row, returned as stored
 await db.InsertManyAsync(orders, " ON CONFLICT DO NOTHING", ct);   // one statement per 5,000 rows
 await db.CopyInAsync(imported, ct);                                // binary COPY on PostgreSQL
-long open = await db.ExecuteScalarAsync<long>($"SELECT count(*) FROM {Order.Table} WHERE status = {OrderStatus.Open}", ct);
+long open = await db.QueryValueAsync<long>($"SELECT count(*) FROM {Order.Table} WHERE status = {OrderStatus.Open}", ct);
 ```
 
 Mark the key with `[SqlKey]` and a row is loaded, saved and deleted without a statement — see
@@ -298,7 +298,8 @@ An enum that no record and no `[SqlEnum]` of a loaded assembly maps is refused w
 (`NotSupportedException`): PostgreSQL binds no CLR enum, and SQLite would compare its number with a column that may
 hold its name. Declare `[SqlEnum]` on an enum that only hand-written statements use. A type that converts itself
 binds converted once its assembly maps it in a record or declares its converter. Two assemblies that register one
-type must agree; the one loaded last wins.
+type must agree; the one loaded last wins. The same registration reads the type back in a
+[single value](#one-value).
 
 ## Safe SQL interpolation
 
@@ -364,7 +365,7 @@ public sealed partial class ListOpenOrders(ISqlSession db)
   `InvalidOperationException`) or `int` (the rows changed), where `T` is a `[SqlRecord]` of the project or of a
   referenced assembly. Anything else is `ELSQL070`. `int` is never one value the SQL selects: a `SELECT`, `VALUES`,
   `TABLE`, parenthesised query or `WITH … SELECT` changes no row, so answering `int` from it is `ELSQL074`; read one value with
-  `ExecuteScalarAsync<T>`, or into a record of one column.
+  `QueryValueAsync<T>`, or into a record of one column.
 - **The placeholders.** `@name` binds the parameter spelled exactly so; a name used twice binds once. A placeholder
   without a parameter, or a parameter no placeholder names, is `ELSQL069`. An `@` inside a string, a quoted name, a
   comment or a dollar-quoted body is text. A `$1` the SQL numbers itself, or a second statement after a `;`, is
@@ -435,7 +436,7 @@ set and `title` null runs `WHERE (TRUE) AND (author = @author)`, which the datab
 **Which form to write.** A query whose text is fixed, optional filters included, is declared: its text is decided
 once, checked against the snapshot as written, bound without composing anything per call, and readable on its own.
 Interpolate when the shape changes with the request beyond a filter (a sort a request names, an `IN` list, filters
-over more than five parameters), when it answers a single value (`ExecuteScalarAsync`), or when it streams rows:
+over more than five parameters), when it answers a single value (`QueryValueAsync`), or when it streams rows:
 declared queries answer rows and the rows changed only.
 
 ### Array parameters
@@ -483,7 +484,7 @@ if (status is not null) where.And($"status = {status}");
 if (since is not null)  where.And($"created_at >= {since}");
 
 var page  = await db.QueryAsync<Order>($"{Order.Select} {where} ORDER BY created_at DESC LIMIT {take}", ct);
-var total = await db.ExecuteScalarAsync<long>($"SELECT count(*) FROM {Order.Table} {where}", ct);
+var total = await db.QueryValueAsync<long>($"SELECT count(*) FROM {Order.Table} {where}", ct);
 ```
 
 Each predicate's interpolated values become parameters — the obvious thing to type is the safe thing.
@@ -609,11 +610,38 @@ decorator.
 | `QueryFirstOrDefaultAsync<T>($"…")` | first row or `default` |
 | `QuerySingleOrDefaultAsync<T>($"…")` | single row or `default`; **throws** on more than one |
 | `QueryUnbufferedAsync<T>($"…")` | `IAsyncEnumerable<T>` — unbuffered streaming for large exports |
-| `ExecuteAsync($"…")` / `ExecuteScalarAsync<T>($"…")` | affected rows / first scalar |
+| `QueryValueAsync<T>($"…")` | the single value: one column of exactly one row; **throws** on no row, more rows or columns, and on NULL unless `T` is a nullable value type — [One value](#one-value) |
+| `QueryValueOrDefaultAsync<T>($"…")` | the single value, or `default` for no row or NULL; **throws** on more than one row |
+| `QueryValuesAsync<T>($"…")` | one column of every row → `List<T>` |
+| `ExecuteAsync($"…")` | affected rows |
 | `InsertAsync(row)` | one full-row insert → the row as stored (`[SqlGenerated]` columns read back with `RETURNING`) |
 | `InsertManyAsync(rows, sqlSuffix?)`, `InsertManyAsync(rows, ct)` | insert of many rows, one statement per chunk on PostgreSQL, all or none (`sqlSuffix` appends `ON CONFLICT …`) → affected rows — [Insert many rows](#insert-many-rows) |
 | `CopyInAsync(rows)` | binary `COPY` on PostgreSQL, one statement in the session's transaction; the batched insert elsewhere → rows written — [Copy many rows](#copy-many-rows) |
 | `FindAsync`, `UpdateAsync`, `DeleteAsync`, `OverwriteAsync`, `UpsertAsync` | the key statements of a record with `[SqlKey]` — [Rows by key](#rows-by-key) |
+
+### One value
+
+`QueryValueAsync<T>`, `QueryValueOrDefaultAsync<T>` and `QueryValuesAsync<T>` read one column as a SQL record's
+property of type `T` reads it ([Mapped types](#mapped-types)): a typed id through its converter, an enum by its stored
+name or number, any other type by the provider's typed read. A value is never
+silently `default`: one the provider cannot read as `T` throws `InvalidCastException` naming the column's type and
+`T`, so read a column as the type it holds. On PostgreSQL that is exact: `count(*)` and `sum()` of an integer are
+`bigint`, read as `long`; an `integer` column reads as `int`. `object`, and an enum no record, converter or
+`[SqlEnum]` gives a storage, throw `NotSupportedException`
+([spec 0048](https://github.com/swimmesberger/Elarion/blob/main/specs/0048-sql-query-values.md),
+[ADR-0198](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0198-an-interpolated-statement-reads-one-value-as-a-record-reads-a-column.md)).
+
+```csharp
+long open = await db.QueryValueAsync<long>($"SELECT count(*) FROM {Order.Table} WHERE status = {OrderStatus.Open}", ct);
+long? largest = await db.QueryValueAsync<long?>($"SELECT max(total_cents) FROM {Order.Table}", ct); // NULL when empty
+string? etag = await db.QueryValueOrDefaultAsync<string>($"SELECT etag FROM {Order.Table} WHERE id = {id}", ct);
+List<OrderId> due = await db.QueryValuesAsync<OrderId>($"SELECT id FROM {Order.Table} WHERE due_on < {today}", ct);
+```
+
+The run time cannot see whether `string` was written `string?`, so the method's name says whether a value may be
+missing: `QueryValueAsync<string>` throws on NULL, `QueryValueOrDefaultAsync<string>` answers `null`.
+`QueryValuesAsync<T>` reads each row as `QueryValueAsync<T>` does: a column that may hold NULL is read as a nullable
+value type, or filtered with `WHERE … IS NOT NULL` for a reference type.
 
 ### Insert many rows
 
@@ -1304,8 +1332,8 @@ every statement against its description:
 | The statement is not in the snapshot (new or changed since `db snapshot`) | `ELSQL041` (warning) |
 
 Only a **fixed-text statement** is described: an interpolated string passed directly to `QueryAsync`,
-`QueryFirstOrDefaultAsync`, `QuerySingleOrDefaultAsync`, `QueryUnbufferedAsync`, `ExecuteAsync` or
-`ExecuteScalarAsync`, or to one of the paging calls `QueryOffsetPageAsync`, `QueryKeysetPageAsync` and
+`QueryFirstOrDefaultAsync`, `QuerySingleOrDefaultAsync`, `QueryUnbufferedAsync`, `QueryValueAsync`,
+`QueryValueOrDefaultAsync`, `QueryValuesAsync` or `ExecuteAsync`, or to one of the paging calls `QueryOffsetPageAsync`, `QueryKeysetPageAsync` and
 `QueryCountAsync` (described as the derived-table read the call runs, see [Described pages](#pages)), whose holes are
 values, collections, `SqlArray`, a record's `Table`, `Select` and column tokens, `Verbatim` of a constant, or
 `SqlStatement.Empty`. Its text is the same on every call, so the build knows it:

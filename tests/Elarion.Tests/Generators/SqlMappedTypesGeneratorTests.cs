@@ -149,9 +149,9 @@ public sealed class SqlMappedTypesGeneratorTests {
 
         mapper.Should().Contain("Status = (global::Sample.Domain.Status)reader.GetFieldValue<int>(ordinals.Status)");
         mapper.Should().Contain("parameter.Value = (int)row.Status;");
-        values.Should().Contain("Register<global::Sample.Domain.Status>(static value => (int)value");
+        values.Should().Contain("RegisterValue<global::Sample.Domain.Status>(static value => (int)value");
         // The enum that declares text, and the property that does, keep it.
-        values.Should().Contain("Register<global::Sample.Domain.Channel>(static value => ToText(value)");
+        values.Should().Contain("RegisterValue<global::Sample.Domain.Channel>(static value => ToText(value)");
         mapper.Should().Contain(
             "Escalation = global::Elarion.Sql.Generated.SqlMappedTypesGeneratorTestsSqlValues.SampleDomainPriorityFromText(");
     }
@@ -163,21 +163,39 @@ public sealed class SqlMappedTypesGeneratorTests {
         source.Should().Contain("internal static class SqlMappedTypesGeneratorTestsSqlValues");
         source.Should().Contain("[global::System.Runtime.CompilerServices.ModuleInitializer]");
         source.Should().Contain(
-            "Register<global::Sample.Domain.OrderId>(static value => global::Sample.Domain.OrderId.ToProvider(value)");
+            "RegisterValue<global::Sample.Domain.OrderId>(static value => global::Sample.Domain.OrderId.ToProvider(value)");
         source.Should().Contain(
             "Register<global::Sample.Domain.CustomerCode>(static value => global::Sample.Domain.CustomerCodeConverter.ToProvider(value)");
-        source.Should().Contain("Register<global::Sample.Domain.Status>(static value => ToText(value)");
-        source.Should().Contain("Register<global::Sample.Domain.Marks>(static value => (int)value");
+        source.Should().Contain("RegisterValue<global::Sample.Domain.Status>(static value => ToText(value)");
+        source.Should().Contain("RegisterValue<global::Sample.Domain.Marks>(static value => (int)value");
         // The type's rule, not the one property's override.
-        source.Should().Contain("Register<global::Sample.Domain.Priority>(static value => (int)value");
+        source.Should().Contain("RegisterValue<global::Sample.Domain.Priority>(static value => (int)value");
         // An enum no record maps registers by its own [SqlEnum].
-        source.Should().Contain("Register<global::Sample.Domain.Channel>(static value => ToText(value)");
+        source.Should().Contain("RegisterValue<global::Sample.Domain.Channel>(static value => ToText(value)");
         // A converter a property declares changes that column only.
-        source.Should().NotContain("Register<decimal>");
+        source.Should().NotContain("Register<decimal>").And.NotContain("RegisterValue<decimal>");
         // An alias is read, and the first name of its value written.
         source.Should().Contain("\"Shut\" => global::Sample.Domain.Status.Shut,");
         source.Should().NotContain("global::Sample.Domain.Status.Shut => \"Shut\"");
         source.Should().Contain("global::Sample.Domain.Status.Closed => \"Closed\",");
+    }
+
+    [Fact]
+    public void ValuesClass_RegistersTheReadARecordMakesOfEachType() {
+        // Spec 0048, FR-003: a single value of the type reads as a record's column of the type does.
+        var source = GetGenerated(Generate(Records, NpgsqlAssemblyAttribute), "ElarionSqlValues.g.cs");
+
+        source.Should().Contain(
+            "static (reader, ordinal) => global::Sample.Domain.OrderId.FromProvider(reader.GetFieldValue<global::System.Guid>(ordinal))");
+        source.Should().Contain(
+            "static (reader, ordinal) => global::Sample.Domain.CustomerCodeConverter.FromProvider(reader.GetFieldValue<string>(ordinal))");
+        source.Should().Contain(
+            "static (reader, ordinal) => SampleDomainStatusFromText(reader.GetFieldValue<string>(ordinal))");
+        source.Should().Contain(
+            "static (reader, ordinal) => (global::Sample.Domain.Priority)reader.GetFieldValue<int>(ordinal)");
+        // A reference type registers with Register, a value type with RegisterValue, which also reads its nullable form.
+        source.Should().Contain("SqlValueConversions.Register<global::Sample.Domain.CustomerCode>(");
+        source.Should().Contain("SqlValueConversions.RegisterValue<global::Sample.Domain.OrderId>(");
     }
 
     [Fact]

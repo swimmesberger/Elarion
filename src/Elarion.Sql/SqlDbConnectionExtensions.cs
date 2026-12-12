@@ -130,26 +130,71 @@ internal static class SqlDbConnectionExtensions {
         }
     }
 
-    /// <summary>
-    /// Executes the statement and returns the first column of the first row, or
-    /// <see langword="default"/> when the result is empty or <see cref="DBNull"/>.
-    /// </summary>
-    public static Task<TResult?> ExecuteScalarAsync<TResult>(
-        this DbConnection connection, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
-        return connection.ExecuteScalarAsync<TResult>(new SqlStatement(sql), cancellationToken);
-    }
+    // ---- One value (spec 0048) ---------------------------------------------------------------------
 
-    /// <inheritdoc cref="ExecuteScalarAsync{TResult}(DbConnection, SqlInterpolatedStringHandler, CancellationToken)"/>
-    public static async Task<TResult?> ExecuteScalarAsync<TResult>(
-        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken = default) {
+    /// <summary>
+    /// Runs the query and reads the one column of its one row as <typeparamref name="T"/> (spec 0048). With
+    /// <paramref name="required"/>, no row throws and NULL throws unless <typeparamref name="T"/> is a nullable value
+    /// type; without it, both answer <see langword="default"/>. More than one row or column throws.
+    /// </summary>
+    public static async Task<T?> QueryValueAsync<T>(
+        this DbConnection connection, SqlStatement sql, bool required, CancellationToken cancellationToken) {
+        SqlValueReader.EnsureReadable<T>();
         var wasClosed = connection.State == ConnectionState.Closed;
         if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         try {
             var command = sql.CreateCommandToRun(connection);
             await using (command.ConfigureAwait(false)) {
-                var value = await command.RunScalarAsync(cancellationToken).ConfigureAwait(false);
-                return value is TResult result ? result : default;
+                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                    .ConfigureAwait(false);
+                await using (reader.ConfigureAwait(false)) {
+                    SqlValueReader.EnsureOneColumn(reader);
+                    if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) {
+                        if (required)
+                            throw new InvalidOperationException(
+                                "The query returned no row but a single value was expected; read with "
+                                + "QueryValueOrDefaultAsync when the row may be missing.");
+
+                        return default;
+                    }
+
+                    var value = required
+                        ? SqlValueReader.ReadRequired<T>(reader, 0)
+                        : SqlValueReader.ReadOrDefault<T>(reader, 0);
+                    if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                        throw new InvalidOperationException(
+                            "The query returned more than one row but a single value was expected.");
+
+                    return value;
+                }
+            }
+        }
+        finally {
+            if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Runs the query and reads the one column of every row as <typeparamref name="T"/> (spec 0048).</summary>
+    public static async Task<List<T>> QueryValuesAsync<T>(
+        this DbConnection connection, SqlStatement sql, CancellationToken cancellationToken) {
+        SqlValueReader.EnsureReadable<T>();
+        var wasClosed = connection.State == ConnectionState.Closed;
+        if (wasClosed) await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        try {
+            var command = sql.CreateCommandToRun(connection);
+            await using (command.ConfigureAwait(false)) {
+                var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
+                    .ConfigureAwait(false);
+                await using (reader.ConfigureAwait(false)) {
+                    SqlValueReader.EnsureOneColumn(reader);
+                    var values = new List<T>();
+                    while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                        values.Add(SqlValueReader.ReadRequired<T>(reader, 0));
+
+                    return values;
+                }
             }
         }
         finally {

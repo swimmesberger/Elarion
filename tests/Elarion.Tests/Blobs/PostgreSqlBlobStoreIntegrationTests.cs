@@ -218,7 +218,7 @@ public sealed class PostgreSqlBlobStoreIntegrationTests(PostgreSqlBlobStoreFixtu
             (await scope.Get<IBlobLifecycle>().CommitAsync(blobRef, Ct)).Should().BeTrue();
 
             // Within the transaction the flip is already visible, and the row is write-locked until it ends.
-            (await scope.Session.ExecuteScalarAsync<int>(
+            (await scope.Session.QueryValueAsync<int>(
                     $"SELECT state FROM stored_blobs WHERE id = {blobRef.Value}", Ct))
                 .Should().Be((int)BlobLifecycleState.Committed);
             await transaction.CommitAsync(Ct);
