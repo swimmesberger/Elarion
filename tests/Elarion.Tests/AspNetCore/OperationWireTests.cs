@@ -84,6 +84,30 @@ public sealed class OperationWireTests {
         (await response.Content.ReadAsByteArrayAsync(Ct)).Should().BeEmpty();
     }
 
+    // Regression: an operation without a value mapped on a host without the reflection fallback, the default. Unit had no
+    // JSON metadata there, so MapElarionOperations threw while mapping and the host never started.
+    [Fact]
+    public async Task AnOperationWithoutAValue_Answers204WithoutReflection() {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.ConfigureElarionJson(static o => o.TypeInfoResolvers.Add(OperationWireJsonContext.Default));
+        builder.Services.AddSingleton(new HandlerDispatcher()
+            .MapDelegate<ThingCommand, ResultUnit>("things.remove",
+                static (_, _, _) => ValueTask.FromResult(Result<ResultUnit>.Success(ResultUnit.Value)), HandlerTransports.Rpc)
+            .Freeze());
+        builder.Services.AddElarionOperations();
+        await using var app = builder.Build();
+        app.MapElarionOperations("/rpc");
+        await app.StartAsync(Ct);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+
+        using var response = await client.SendAsync(Json(HttpMethod.Post, "/rpc/things.remove", """{ "name": "ada" }"""), Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await app.StopAsync(Ct);
+    }
+
     [Fact]
     public async Task NoBody_CountsAsAnEmptyObject() {
         await using var host = await OperationHost.StartAsync();
@@ -475,3 +499,6 @@ public sealed class OperationWireTests {
         }
     }
 }
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(OperationWireTests.ThingCommand))]
+internal sealed partial class OperationWireJsonContext : System.Text.Json.Serialization.JsonSerializerContext;

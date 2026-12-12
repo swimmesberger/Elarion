@@ -24,7 +24,9 @@ namespace Elarion.Abstractions.Serialization;
 /// stay in the app's own context. <see cref="ElarionFile"/> is here for the same reason on the response side: a
 /// transport serializes a handler's success value by its runtime type, and a handler whose response <b>is</b>
 /// <see cref="ElarionFile"/> gives the STJ generator no app DTO to reach it from (its metadata delegates to
-/// <see cref="ElarionFileJsonConverter"/>, the canonical base64 envelope). When the framework introduces another
+/// <see cref="ElarionFileJsonConverter"/>, the canonical base64 envelope). <see cref="Results.Unit"/>, the response of
+/// an operation without a value, is here because a transport resolves a route's response type when it maps the route,
+/// before it decides to answer <c>204</c> without writing it, and no app context lists it. When the framework introduces another
 /// type in this category, add a <c>[JsonSerializable]</c> for it here — the seeding logic and this type's name do
 /// not change. Kept camelCase / string-enum to match the transport envelopes.
 /// </remarks>
@@ -37,6 +39,7 @@ namespace Elarion.Abstractions.Serialization;
 [JsonSerializable(typeof(Idempotency.StoredResult))]
 [JsonSerializable(typeof(AppError))]
 [JsonSerializable(typeof(ElarionFile))]
+[JsonSerializable(typeof(Results.Unit))]
 [JsonSerializable(typeof(UploadedFile))]
 [JsonSerializable(typeof(UploadTooLargeData))]
 [JsonSerializable(typeof(UploadContentTypeData))]

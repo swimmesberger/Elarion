@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The idiomatic Elarion application the end-to-end web benchmark measures (tests/Elarion.Benchmarks, Web/): one
+       module of CRUD operations on the SQL tier, served on the operation wire, behind JWT bearer authentication, the
+       per-operation permission check, DataAnnotations validation, the session's unit of work, migrations at start and
+       OpenTelemetry tracing and metrics. It is an application of its own, so the generators build it as they build a
+       consumer's host; the benchmark project references it and starts it in process. Run on its own, it serves the same
+       app for an external load generator; see Program.cs. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <WarnOnPackingNonPackableProject>false</WarnOnPackingNonPackableProject>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <!-- The module's records are declared without a schema snapshot: the benchmark keeps no snapshot to maintain. -->
+    <NoWarn>$(NoWarn);ELSQL064</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Elarion/Elarion.csproj"/>
+    <ProjectReference Include="../../src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Sql/Elarion.Sql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Sql.Sqlite/Elarion.Sql.Sqlite.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Migrations/Elarion.Migrations.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Validation/Elarion.Validation.csproj"/>
+  </ItemGroup>
+
+  <!-- Building from source, the generators are referenced as analyzers; from NuGet they ship inside their packages. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Elarion.Generators/Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="../../src/Elarion.Sql.Generators/Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer"/>
+    <!-- Security floor for IdentityModel's transitive Microsoft.Bcl.Cryptography (GHSA-jhxf-6qff-p2jg). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography"/>
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting"/>
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Catalog/Migrations/**/*.sql"/>
+  </ItemGroup>
+
+  <!-- A package consumer gets these from the packages' buildTransitive folders; from source they are imported. -->
+  <Import Project="../../src/Elarion/buildTransitive/Elarion.targets"/>
+  <Import Project="../../src/Elarion.Sql/buildTransitive/Elarion.Sql.targets"/>
+
+</Project>
