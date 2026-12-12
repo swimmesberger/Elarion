@@ -75,6 +75,8 @@ Invoicing learns of booked time without calling the packaged module.
 - Given a booked entry against a client, when the integration event `TimeBooked` is delivered, then Invoicing records
   the time as unbilled for that client.
 - Given the invoice sheet for a client with unbilled time, then it shows the client's unbilled hours.
+- Given a client with unbilled time, when an invoice is created for the client, then the time is billed and no longer
+  unbilled, and time booked afterwards is unbilled until the next invoice.
 
 ### Use a packaged module's UI entry from the application's own module (P2)
 
@@ -124,7 +126,8 @@ A developer copies the sample to start their application.
 - **FR-008**: The Billing host MUST compose the packaged module by a project reference alone, and the Clients module
   MUST implement its required port.
 - **FR-009**: Invoicing MUST consume `TimeBooked` and record the time as unbilled for the target's client, and an
-  operation of Invoicing MUST return a client's unbilled minutes.
+  operation of Invoicing MUST return a client's unbilled minutes. Creating an invoice MUST bill the client's unbilled
+  time in the same unit of work, and a redelivered event of billed time MUST NOT make it unbilled again.
 - **FR-010**: The packaged module's test project MUST hold an install test and a missing-port test against a
   reference host that composes the module alone.
 - **FR-011**: The packaged module's records and statements MUST be checked against a schema snapshot at build time,
@@ -167,7 +170,8 @@ A developer copies the sample to start their application.
 ## Out of scope
 
 - A module suite repository, publishing the packaged module to NuGet or npm, and the suite's reference shell.
-- Billing time into an invoice's lines; unbilled time is shown, not invoiced.
+- Billing time into an invoice's lines or its amount: an invoice marks the time it bills, and the amount stays what the
+  person enters.
 - A person directory port: the person is the caller, so booking for someone else is not offered.
 - Timers, approvals, locking past weeks and reports over time entries.
 - More than one locale, and the suite test that every label exists in every locale.

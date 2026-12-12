@@ -27,7 +27,10 @@ public sealed partial class GetUnbilledTime(ISqlSession db, ICurrentUser user)
     }
 
     // The statement returns one row of one column, so the int is that value (spec 0047): the sum, cast to integer so
-    // it reads as an int. A client without unbilled time sums to 0, not NULL.
-    [SqlQuery("SELECT coalesce(sum(minutes), 0)::integer FROM unbilled_time WHERE client_id = @clientId")]
+    // it reads as an int. A client without unbilled time sums to 0, not NULL. Time an invoice billed is not counted.
+    [SqlQuery("""
+        SELECT coalesce(sum(minutes), 0)::integer FROM booked_time
+        WHERE client_id = @clientId AND invoice_id IS NULL
+        """)]
     private static partial Task<int> MinutesOfAsync(ISqlStatementSession db, Guid clientId, CancellationToken ct);
 }

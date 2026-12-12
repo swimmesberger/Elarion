@@ -84,13 +84,56 @@
         {
           "kind": "sql",
           "version": "20261212120000",
-          "name": "V20261212120000__unbilled_time.sql",
-          "checksum": "3825d33b45461e7a957d7079f68e6810894bce7c87d4a810120dbffbd5e1afe0"
+          "name": "V20261212120000__booked_time.sql",
+          "checksum": "35fac2a90485a37066c4e45fb496220a8e02ddf008bb266521c36c9ddd456f19"
         }
       ]
     }
   ],
   "tables": [
+    {
+      "schema": "public",
+      "name": "booked_time",
+      "columns": [
+        {
+          "name": "entry_id",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "client_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "day",
+          "type": "date",
+          "nullable": false
+        },
+        {
+          "name": "minutes",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "invoice_id",
+          "type": "uuid",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "entry_id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "booked_time_pkey",
+          "columns": [
+            "entry_id"
+          ],
+          "primary": true
+        }
+      ]
+    },
     {
       "schema": "public",
       "name": "clients",
@@ -564,44 +607,6 @@
       ]
     },
     {
-      "schema": "public",
-      "name": "unbilled_time",
-      "columns": [
-        {
-          "name": "entry_id",
-          "type": "int8",
-          "nullable": false
-        },
-        {
-          "name": "client_id",
-          "type": "uuid",
-          "nullable": false
-        },
-        {
-          "name": "day",
-          "type": "date",
-          "nullable": false
-        },
-        {
-          "name": "minutes",
-          "type": "int4",
-          "nullable": false
-        }
-      ],
-      "primaryKey": [
-        "entry_id"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "unbilled_time_pkey",
-          "columns": [
-            "entry_id"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
       "schema": "time_tracking",
       "name": "entries",
       "stream": "TimeTracking",
@@ -775,7 +780,7 @@
   ],
   "statements": [
     {
-      "text": "INSERT INTO unbilled_time (entry_id, client_id, day, minutes)\nVALUES (@p0, @p1, @p2, @p3)\nON CONFLICT (entry_id) DO NOTHING",
+      "text": "INSERT INTO booked_time (entry_id, client_id, day, minutes)\nVALUES (@p0, @p1, @p2, @p3)\nON CONFLICT (entry_id) DO NOTHING",
       "parameters": [
         "int8",
         "uuid",
@@ -955,7 +960,7 @@
       ]
     },
     {
-      "text": "SELECT coalesce(sum(minutes), 0)::integer FROM unbilled_time WHERE client_id = @p0",
+      "text": "SELECT coalesce(sum(minutes), 0)::integer FROM booked_time\nWHERE client_id = @p0 AND invoice_id IS NULL",
       "parameters": [
         "uuid"
       ],
@@ -1289,6 +1294,13 @@
           "table": "time_tracking.tasks",
           "column": "name"
         }
+      ]
+    },
+    {
+      "text": "UPDATE booked_time SET invoice_id = @p0 WHERE client_id = @p1 AND invoice_id IS NULL",
+      "parameters": [
+        "uuid",
+        "uuid"
       ]
     }
   ]

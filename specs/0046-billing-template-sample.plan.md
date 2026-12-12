@@ -64,8 +64,10 @@ at booking so the list needs no port call per row.
 - Clients: `ClientBookingTargets : IBookingTargets` as an internal `[Service]` in the Clients module, a search over
   the clients' names that reuses the declared query behind `clients.list`'s `Search` filter, and a lookup by Guid. `Billing.Application` references `Acme.TimeTracking.Contract`
   only (ELMOD018 keeps it from the implementation).
-- Invoicing: a consumer of `TimeBooked` inserts into `unbilled_time(client_id, entry_id unique, minutes)` (idempotent on
-  the entry id); query `invoices.unbilledTime(ClientId)` sums it. The table goes into the application stream as a new
+- Invoicing: a consumer of `TimeBooked` inserts into `booked_time(entry_id key, client_id, day, minutes, invoice_id null)`
+  (idempotent on the entry id, also after billing); query `invoices.unbilledTime(ClientId)` sums the rows without an
+  invoice, and `invoices.create` sets the invoice on the client's unbilled rows with a declared query that answers the
+  rows changed, in its unit of work. The table goes into the application stream as a new
   script, and the snapshot `Billing.Api/elarion-sql-schema.json` is refreshed.
 - `Billing.Tests`: a test of the consumer (idempotent, ignores a target that is no Guid) and of the port implementation,
   in the style of the existing tests.

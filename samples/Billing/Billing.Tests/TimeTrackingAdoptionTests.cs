@@ -14,7 +14,8 @@ namespace Billing.Tests;
 /// <summary>
 /// The application's side of the TimeTracking packaged module (spec 0046): the Clients module supplies the clients as
 /// booking targets through the module's required port, a booking against a client is announced through the outbox
-/// because Invoicing consumes it, and Invoicing keeps the booked time as the client's unbilled time. Against real
+/// because Invoicing consumes it, and Invoicing keeps the booked time as the client's unbilled time until an invoice
+/// bills it. Against real
 /// PostgreSQL; the tests skip without a container runtime.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -91,6 +92,30 @@ public sealed class TimeTrackingAdoptionTests(BillingHost host) : IClassFixture<
     }
 
     [Fact]
+    public async Task AnInvoice_BillsTheClientsUnbilledTime_OnceAndOnlyThatClients() {
+        host.SkipWhenUnavailable();
+        await using var scope = await host.BeginScopeAsync(BillingHost.Admin, Ct);
+        var acme = await CreateClientAsync(scope, "Acme Corporation", "acme@example.com");
+        var brick = await CreateClientAsync(scope, "Brick Works", "brick@example.com");
+        var consumer = ActivatorUtilities.CreateInstance<BookedTimeConsumer>(scope.Services);
+        await consumer.HandleAsync(new TimeBooked(51, "test-admin", acme.ToString(), Monday, 90), Ct);
+        await consumer.HandleAsync(new TimeBooked(52, "test-admin", brick.ToString(), Monday, 45), Ct);
+
+        await CreateInvoiceAsync(scope, acme);
+        var afterInvoice = await UnbilledMinutesAsync(scope, acme);
+        // A redelivered event of billed time writes nothing, so it is not unbilled again.
+        await consumer.HandleAsync(new TimeBooked(51, "test-admin", acme.ToString(), Monday, 90), Ct);
+        await consumer.HandleAsync(new TimeBooked(53, "test-admin", acme.ToString(), Monday, 15), Ct);
+        var afterMoreTime = await UnbilledMinutesAsync(scope, acme);
+        await CreateInvoiceAsync(scope, acme);
+
+        afterInvoice.Should().Be(0);
+        afterMoreTime.Should().Be(15);
+        (await UnbilledMinutesAsync(scope, acme)).Should().Be(0);
+        (await UnbilledMinutesAsync(scope, brick)).Should().Be(45);
+    }
+
+    [Fact]
     public async Task ATargetThatIsNoClientId_IsIgnoredByInvoicing() {
         host.SkipWhenUnavailable();
         await using var scope = await host.BeginScopeAsync(BillingHost.Admin, Ct);
@@ -99,6 +124,19 @@ public sealed class TimeTrackingAdoptionTests(BillingHost host) : IClassFixture<
         var handled = await consumer.HandleAsync(new TimeBooked(43, "test-admin", "project-7", Monday, 30), Ct);
 
         handled.IsSuccess.Should().BeTrue();
+    }
+
+    private static async Task CreateInvoiceAsync(Elarion.Testing.Sql.ElarionTestScope scope, Guid clientId) {
+        var created = await scope.SendAsync<CreateInvoice.Command, CreateInvoice.Response>(
+            new CreateInvoice.Command { ClientId = clientId, AmountCents = 1999, Currency = "EUR", DueDate = Monday.AddDays(30) },
+            Ct);
+        created.IsSuccess.Should().BeTrue();
+    }
+
+    private static async Task<int> UnbilledMinutesAsync(Elarion.Testing.Sql.ElarionTestScope scope, Guid clientId) {
+        var unbilled = await scope.SendAsync<GetUnbilledTime.Query, GetUnbilledTime.Response>(
+            new GetUnbilledTime.Query { ClientId = clientId }, Ct);
+        return unbilled.Value.Minutes;
     }
 
     private static async Task<Guid> CreateClientAsync(Elarion.Testing.Sql.ElarionTestScope scope, string name,

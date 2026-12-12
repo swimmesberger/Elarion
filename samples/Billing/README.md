@@ -87,9 +87,10 @@ the module's `[RequiredPort]` `IBookingTargets`. Billing adopts it like any suit
   (`Modules/Clients/Services/ClientBookingTargets.cs`): a target is one of the caller's clients, searched with the same
   declared query `clients.list` uses. Without it the host refuses to start.
 - **Its event, consumed by the module that cares** — every booking publishes `TimeBooked` through the outbox.
-  Invoicing consumes it (`Modules/Invoicing/Events/BookedTimeConsumer.cs`) into its own `unbilled_time` table, and
-  `invoices.unbilledTime` answers a client's unbilled minutes, which the invoice form shows. Invoicing reads its own
-  table, never the module's.
+  Invoicing consumes it (`Modules/Invoicing/Events/BookedTimeConsumer.cs`) into its own `booked_time` table, and
+  `invoices.unbilledTime` answers a client's unbilled minutes, which the invoice form shows. Creating an invoice bills
+  them: it marks the client's unbilled rows with the invoice, in the same unit of work (`BookedTime.BillAsync`). Invoicing
+  reads its own table, never the module's.
 - **The UI package, by dependency** — `Billing.Web` depends on `@acme/time-tracking`; the Vite plugin finds it by its
   marker and adds its "Time" navigation item; `app.tsx` mounts its pages with one line, `...timeTracking(rootRoute)`.
   The Clients module offers the package's `BookTimeSheet` on a client's row, shown only while TimeTracking is on and
@@ -272,7 +273,7 @@ Elarion's UI packages, the generated client, the Aspire app host, and authentica
    on and keep the consumer if a module of yours reacts to `TimeBooked`; in a real application, reference the suite's
    published packages instead of `suite/`. To drop it, remove the `Acme.TimeTracking` reference from the API, the
    contract reference from the application, `ClientBookingTargets`, `BookedTimeConsumer`, `GetUnbilledTime`,
-   `UnbilledTime` and its script, `TimeTracking` from `SwitchableModules`, and in the web app the
+   `BookedTime` and its script, the billing line in `CreateInvoice`, `TimeTracking` from `SwitchableModules`, and in the web app the
    `@acme/time-tracking` dependency, its `build:modules` step, its route line, its labels and the book-time row action.
    Adding another packaged module is the same steps the other way round.
 5. **Make it yours**: set your token values in `Billing.Web/src/index.css`, your locale and time zone in

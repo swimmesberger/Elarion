@@ -90,6 +90,10 @@ public sealed class CreateInvoice(
             CreatedAt = clock.GetUtcNow()
         }, ct);
 
+        // The client's unbilled time is billed by this invoice, in the same unit of work: a second invoice does not bill
+        // it again, and a failed one bills nothing.
+        await BookedTime.BillAsync(db, invoice.Id, command.ClientId, ct);
+
         // Record the integration event in the same unit of work — it commits with the invoice, or not at all.
         await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id), ct);
 
