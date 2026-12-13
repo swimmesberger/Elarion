@@ -511,6 +511,23 @@ tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the datab
 join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
 
+**Protected column**:
+A column that only ever holds a payload encrypted at rest, never a plaintext: on both tiers a property of type
+`ProtectedValue`, stored as text. The application protects and unprotects through the column protector; neither tier
+encrypts or decrypts (ADR-0206, spec 0056).
+_Avoid_: encrypted column, secret column, [Protected] property
+
+**Protected value**:
+`ProtectedValue`, the stored payload of a protected column, scheme and ciphertext. No member answers the plaintext,
+and it prints and serializes as nothing.
+_Avoid_: ciphertext (it carries the scheme too), encrypted string
+
+**Column protector**:
+`IColumnProtector`, which protects a plaintext into a protected value for a purpose and unprotects one back, saying
+whether to write it again under the current key. `Elarion.DataProtection` implements it over the Data Protection key
+ring secret settings use, under a root purpose of its own.
+_Avoid_: column encryptor, cipher, setting value protector (the settings seam)
+
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,
 when a property is marked `[SqlKey]`, its key statements, at build time and without reflection (ADR-0058, ADR-0137).

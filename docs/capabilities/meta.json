@@ -29,6 +29,7 @@
     "archive-restore",
     "migrations",
     "sql-mapping",
+    "protected-columns",
     "testing",
     "postgres-extensions",
     "time-series",

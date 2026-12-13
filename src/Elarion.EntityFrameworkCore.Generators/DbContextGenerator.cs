@@ -131,13 +131,24 @@ public sealed class DbContextGenerator : IIncrementalGenerator {
     private static ReferencedData ReadManifest(MetadataReference reference, CancellationToken ct) {
         var configs = ImmutableArray.CreateBuilder<ConfigInfo>();
 
-        foreach (var (key, value) in EntityConfigurationManifest.ReadEntries(reference, ct)) {
+        var entries = EntityConfigurationManifest.ReadEntries(reference, ct);
+
+        // An entity's protected columns are an entry of their own (spec 0056), read first so the configurations below
+        // carry them.
+        var protectedProperties = new Dictionary<string, EquatableArray<string>>(StringComparer.Ordinal);
+        foreach (var (key, value) in entries)
+            if (key == EntityConfigurationManifest.ProtectedPropertiesKey &&
+                EntityConfigurationManifest.TryDecodeProtectedProperties(value, out var entityName, out var properties))
+                protectedProperties[entityName] = properties.ToEquatableArray();
+
+        foreach (var (key, value) in entries) {
             if (key != EntityConfigurationManifest.ConfigKey) continue;
 
             if (EntityConfigurationManifest.TryDecodeConfig(value, out var fullName, out var ns, out var scopes,
                     out var entities)) {
                 var entityInfos = entities
-                    .Select(static e => new ConfiguredEntityInfo(e.Name, e.FullName, e.Namespace))
+                    .Select(e => new ConfiguredEntityInfo(e.Name, e.FullName, e.Namespace,
+                        protectedProperties.TryGetValue(e.FullName, out var names) ? names : EquatableArray<string>.Empty))
                     .ToImmutableArray();
                 configs.Add(new ConfigInfo(fullName, ns, entityInfos, scopes.ToImmutableArray()));
             }
@@ -185,7 +196,7 @@ public sealed class DbContextGenerator : IIncrementalGenerator {
         foreach (var config in activeConfigs)
         foreach (var entity in config.Entities)
             if (seen.Add(entity.FullName))
-                entities.Add(new EntityInfo(entity.Name, entity.FullName, entity.Namespace));
+                entities.Add(new EntityInfo(entity.Name, entity.FullName, entity.Namespace, entity.ProtectedProperties));
 
         entities.Sort(static (a, b) => string.Compare(a.Name, b.Name, StringComparison.Ordinal));
         return entities.ToImmutable();
@@ -284,6 +295,22 @@ public sealed class DbContextGenerator : IIncrementalGenerator {
         // resource grants, …) compose onto one context without colliding on the single legacy seam above.
         foreach (var hook in target.ModelHooks.AsImmutableArray)
             sb.AppendLine(string.Format("        {0}(modelBuilder);", hook));
+
+        // Each protected column (spec 0056) maps to text through ProtectedValueConverter, after the configurations so a
+        // conversion one of them declared wins. Without it EF Core would take the class-typed property for a navigation.
+        var protectedColumns = entities
+            .OrderBy(static e => e.FullName, StringComparer.Ordinal)
+            .SelectMany(static e => e.ProtectedProperties.AsImmutableArray.Select(p => (Entity: e.FullName, Property: p)))
+            .ToList();
+        if (protectedColumns.Count > 0) {
+            sb.AppendLine();
+            sb.AppendLine("        // Protected columns: a ProtectedValue property is stored as its payload's text.");
+            foreach (var (entity, property) in protectedColumns)
+                sb.AppendLine(string.Format(
+                    "        global::Elarion.EntityFrameworkCore.ProtectedValueConverter.Configure(modelBuilder.Entity<global::{0}>(), {1});",
+                    entity,
+                    SymbolDisplay.FormatLiteral(property, true)));
+        }
 
         if (!entities.IsEmpty) {
             sb.AppendLine();
@@ -442,7 +469,8 @@ public sealed class DbContextGenerator : IIncrementalGenerator {
     private readonly record struct EntityInfo(
         string Name,
         string FullName,
-        string Namespace);
+        string Namespace,
+        EquatableArray<string> ProtectedProperties);
 
     private readonly record struct ReferencedData(EquatableArray<ConfigInfo> Configs);
 }

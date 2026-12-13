@@ -155,7 +155,8 @@ When the service provider is built, before the container's own validation, the c
 
 - a host that names no database (`UsePostgreSql`, `UseSqlite`, their tenant-store forms, or `UseInMemory`);
 - a capability a composed module uses without its provider: a handler that validates its request, caches its
-  results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction;
+  results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction, and a
+  type that injects `IColumnProtector` ([protected columns](/docs/capabilities/protected-columns));
 - a [required port](/docs/concepts/cross-module-communication#required-ports-and-extension-points) of a composed
   module without exactly one implementation.
 

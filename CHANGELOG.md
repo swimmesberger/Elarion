@@ -33,6 +33,17 @@ minor releases may include breaking changes.
   and `Find()` the base URL or `null`. Unset, building a URL fails with a sentence naming `PublicBaseUrl`, except in a
   request in the Development environment, which supplies the request's scheme, host and path base. A malformed value
   refuses the start. An application with a domain per tenant registers its own `IPublicBaseUrl`.
+- **Protected columns** (`Elarion.Abstractions`, `Elarion.DataProtection`, `Elarion.EntityFrameworkCore`, `Elarion.Sql`,
+  ADR-0206, spec 0056). A module that kept a secret per row (an upstream's API key, a refresh token) stored it as
+  plaintext or wrote its own encryption. A property of type `ProtectedValue` is now a protected column on both tiers:
+  the generated `ConfigureElarion` of a `[GenerateDbSets]` context maps it to text with no configuration
+  (`ProtectedValueConverter` for an entity configured by hand), and the SQL generator maps and binds it like a
+  converted type (`ELSQL013` refuses it as a key). The application protects and unprotects through `IColumnProtector`
+  with a purpose that names the column and the row; the new `Elarion.DataProtection` package implements it over the
+  Data Protection key ring secret settings use, under a purpose of its own, and answers whether a value under a retired
+  or revoked key needs writing again. A host composed with `AddElarion` refuses to start when a composed module's type
+  injects `IColumnProtector` and none is registered (`ElarionCapability.ProtectedColumns`), and, outside Development,
+  when the key ring is not persisted.
 - **The module template's UI package generates its client** (`Elarion.Templates`, `Elarion.Schema`, ADR-0202, spec
   0051). A module created with `dotnet new elarion-module --ui` wrote its module name and permissions by hand and had
   no client: a module's reference host is a test project, which the schema tool cannot run. Its test project now has a

@@ -26,6 +26,8 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
     private const string SqlConverterAttributeName = "Elarion.Sql.SqlConverterAttribute";
     private const string SqlEmbeddedAttributeName = "Elarion.Sql.SqlEmbeddedAttribute";
     private const string SqlConverterInterfaceName = "Elarion.Sql.ISqlConverter`2";
+    private const string ProtectedValueConverterName = "Elarion.Sql.ProtectedValueSqlConverter";
+    private const string ProtectedValueName = "Elarion.Abstractions.Protection.ProtectedValue";
     private const string ProviderAttributeName = "Elarion.Sql.UseElarionSqlAttribute";
     private const string SqlArchiveAttributeName = "Elarion.Sql.SqlArchiveAttribute";
 
@@ -817,6 +819,9 @@ public sealed partial class SqlRecordMapperGenerator : IIncrementalGenerator {
             var reason = declaredNullable ? "nullable"
                 : column.Kind == ColumnKind.Json ? "marked [SqlJson]"
                 : column.Kind == ColumnKind.Array ? "an array"
+                // Two protections of one plaintext differ, so a protected column identifies no row (spec 0056).
+                : property.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).TrimEnd('?')
+                  == "global::" + ProtectedValueName ? "a protected column (ProtectedValue)"
                 : null;
             if (reason is not null)
                 keyDiagnostics.Add(DiagnosticInfo.Create(

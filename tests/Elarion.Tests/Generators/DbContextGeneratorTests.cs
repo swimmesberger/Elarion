@@ -802,6 +802,62 @@ public sealed class DbContextGeneratorTests {
             "public DbSet<global::Sample.Domain.Category> Categories => Set<global::Sample.Domain.Category>();");
     }
 
+    // Spec 0056, FR-010: every ProtectedValue property of a discovered entity, declared or inherited, is configured as a
+    // protected column after the configurations; other properties are not.
+    [Fact]
+    public void GenerateDbSets_ConfiguresEachProtectedValueProperty() {
+        var source = CreateSource(
+            """
+            namespace Sample.Domain {
+                public abstract class Credentialed {
+                    public Elarion.Abstractions.Protection.ProtectedValue? Inherited { get; set; }
+                }
+
+                public sealed class Upstream : Credentialed {
+                    public System.Guid Id { get; set; }
+                    public string Name { get; set; } = "";
+                    public Elarion.Abstractions.Protection.ProtectedValue? Secret { get; set; }
+                    public Elarion.Abstractions.Protection.ProtectedValue Refresh { get; set; } = null!;
+                    private Elarion.Abstractions.Protection.ProtectedValue? Hidden { get; set; }
+                }
+
+                public sealed class Plain {
+                    public System.Guid Id { get; set; }
+                }
+            }
+
+            namespace Sample.Infrastructure {
+                [Elarion.EntityFrameworkCore.GenerateDbSets]
+                public sealed partial class AppDbContext : Microsoft.EntityFrameworkCore.DbContext {
+                }
+
+                [Elarion.EntityFrameworkCore.EntityConfiguration]
+                public sealed class UpstreamConfiguration
+                    : Microsoft.EntityFrameworkCore.IEntityTypeConfiguration<Sample.Domain.Upstream> {
+                    public void Configure(Microsoft.EntityFrameworkCore.EntityTypeBuilder<Sample.Domain.Upstream> builder) {
+                    }
+                }
+
+                [Elarion.EntityFrameworkCore.EntityConfiguration]
+                public sealed class PlainConfiguration
+                    : Microsoft.EntityFrameworkCore.IEntityTypeConfiguration<Sample.Domain.Plain> {
+                    public void Configure(Microsoft.EntityFrameworkCore.EntityTypeBuilder<Sample.Domain.Plain> builder) {
+                    }
+                }
+            }
+            """);
+
+        var generated = GetGeneratedSource(Generate(source), "AppDbContext.DbSets.g.cs");
+
+        const string configure = "global::Elarion.EntityFrameworkCore.ProtectedValueConverter.Configure(";
+        generated.Should().Contain(configure + "modelBuilder.Entity<global::Sample.Domain.Upstream>(), \"Inherited\");");
+        generated.Should().Contain(configure + "modelBuilder.Entity<global::Sample.Domain.Upstream>(), \"Refresh\");");
+        generated.Should().Contain(configure + "modelBuilder.Entity<global::Sample.Domain.Upstream>(), \"Secret\");");
+        generated.Should().NotContain("\"Hidden\"").And.NotContain("\"Name\"");
+        generated.IndexOf(configure, StringComparison.Ordinal).Should()
+            .BeGreaterThan(generated.IndexOf("OnEntitiesConfigured(modelBuilder);", StringComparison.Ordinal));
+    }
+
     private static GeneratorDriverRunResult Generate(string source) {
         var result = GenerateAllowingDiagnostics(source);
 

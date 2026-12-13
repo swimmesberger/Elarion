@@ -41,8 +41,10 @@ internal sealed class ElarionStartCheck(
             var list = group.ToList();
             var first = list[0];
             var more = list.Count > 1 ? $" (and {list.Count - 1} more)" : string.Empty;
+            // A protected column's use names the type that injects the protector, a handler or a service.
+            var kind = group.Key == ElarionCapability.ProtectedColumns ? "Type" : "Handler";
             gaps.Add(
-                $"Handler {first.Handler} of module {first.Module}{more} {ElarionComposition.Describe(group.Key)}, "
+                $"{kind} {first.Handler} of module {first.Module}{more} {ElarionComposition.Describe(group.Key)}, "
                 + $"and no {provider.Service.Name} is registered: {provider.Remedy}.");
         }
 
