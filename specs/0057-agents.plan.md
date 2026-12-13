@@ -1,0 +1,79 @@
+---
+type: Plan
+title: "Plan for spec 0057: agents that run the application's operations for the signed-in user"
+description: "How agents are built: HandlerTransports.Agent and the tool metadata in the generator, the session store contract in Abstractions, the SDK-free Elarion.Agents (definitions, catalogue, invoker, approvals, the Agents module, the base-directory store), the Copilot runtime adapter, the PostgreSQL store, and where the tests sit."
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-13T16:00:00Z }
+status: draft
+---
+# Plan for spec 0057: agents that run the application's operations for the signed-in user
+
+Builds [spec 0057](0057-agents.md) as decided in
+[ADR-0207](../docs/decisions/0207-an-agent-runs-the-application-s-operations-for-the-signed-in-user.md).
+
+## Packages and types
+
+- **`Elarion.Abstractions`**
+  - `HandlerTransports.Agent = 8`; `All` becomes `Rpc | Mcp | Connection | Agent` (FR-001).
+  - `Elarion.Abstractions.Agents`: `IAgentSessionStore` (sessions and their files), `AgentSession` (id, owner, tenant,
+    agent, title, created), `AgentSessionFile` (path, directory or file, length, modified, content when read).
+- **`Elarion.Generators`**: the model reads the `Agent` flag (default when absent: all four); the transports
+  expression names it; the manifest encodes it as one more field (an older manifest decodes without it as off). The
+  tool metadata table (`RpcMcpMethodMetadata[]`) covers entries on MCP or on agents and carries `Transports`.
+- **`Elarion.JsonRpc`**: `RpcMcpMethodMetadata.Transports` (default `Mcp`); `RpcToolCallOptions` (context, idempotency
+  key, telemetry system) and an `RpcToolInvoker.InvokeAsync` overload taking it (FR-005). The idempotency key from the
+  options wins over `_meta`.
+- **`Elarion.AspNetCore.Mcp`**: lists only metadata entries whose `Transports` include `Mcp`.
+- **`Elarion` core, `Auditing/AuditScope`**: `SetCallDetail(name, value)`, details kept for the scope and copied into
+  every record it builds (FR-006).
+- **`Elarion.Agents`** (depends on `Elarion` and `Elarion.JsonRpc`; runs the Elarion generator on itself):
+  - Options and definitions: `AgentsOptions` (model endpoint, MCP servers, models and their limits, approval timeout,
+    base prompt, model-list cache), `ModelEndpointOptions`, `RemoteMcpServerOptions`, `AgentHeaderContext` and the
+    header callbacks (FR-015), `AgentDefinition` and `AgentDefinitionBuilder` (instructions, tool selection by module,
+    tag and name with exclusions, MCP tools, skill folders, model) (FR-002, FR-016, FR-017).
+  - `UseAgents(…)` on `IElarionBuilder`; `AgentsPackageDefaults` registers the services when the package is referenced.
+  - `AgentToolCatalog`: the tools of an agent from `HandlerDispatcher.RoutesFor(Agent)`, the route's client metadata
+    (module, tags), `IRpcMcpMetadataSource` (description, parameter descriptions) and `RpcMcpInputSchema`.
+  - `AgentToolInvoker`: the call through `RpcToolInvoker` with the principal, the session id and tool-call id in a
+    `DispatchScopeContext`, and the error JSON (FR-003, FR-004); `AgentCallScopeInitializer` sets the audit call details.
+  - `IAgentApprovalPolicy` / `DefaultAgentApprovalPolicy`, `AgentApprovalMode`; `AgentApprovalBroker` (pending
+    approvals per session and tool call, timeout, drop on abort) (FR-007, FR-008).
+  - `IAgentRuntime` and `AgentTurn` (the seam a runtime adapter implements; the turn carries the definition, the tools,
+    the prompt, the resolved model, headers and MCP servers, a sink for items, and the tool callback that applies the
+    approval policy) (FR-011, FR-012).
+  - `AgentTurnItem` and its cases, the streamed wire contract.
+  - `AgentSessions`: create, list, delete, run a turn, answer an approval; every call checks owner and tenant (FR-010).
+  - `AgentModelCatalog`: the endpoint's `GET /v1/models`, cached, and limit resolution (FR-019).
+  - `AgentPrompt.DefaultBaseText` (FR-018).
+  - `FileSystemAgentSessionStore`, the default store over a base directory.
+  - The `Agents` module: `agents.sessions.create`, `agents.sessions.list`, `agents.sessions.delete`,
+    `agents.models.list`, `agents.approvals.answer` and the stream handler `agents.turn`.
+- **`Elarion.Agents.Copilot`** (the only package that references `Microsoft.Copilot.SDK`): `CopilotAgentRuntime`
+  (one client, sessions created or resumed with everything re-supplied, events mapped to items, abort on a consumer
+  that goes away, the supervisor that replaces a lost client) (FR-013, FR-014); `AgentSessionFsProvider` over
+  `IAgentSessionStore`; `CopilotAgentOptions` (connection, runtime path, base directory); `buildTransitive` targets
+  for the licence and `ElarionAgentsSpawnedOnly` (FR-020); package defaults.
+- **`Elarion.Agents.PostgreSql`**: `PostgreSqlAgentSessionStore` over two tables in the `elarion` schema, its migration
+  stream, package defaults.
+
+## Data
+
+A session is a row (id, owner, tenant, agent, title, created) plus the runtime's files for it, keyed by session and
+relative path. The runtime writes `events.jsonl` (appended per event), `workspace.yaml` and checkpoints; nothing in
+them is a credential (the spike checked). The file-system store keeps `sessions/<id>/session.json` and
+`sessions/<id>/files/<path>`; the PostgreSQL store keeps `elarion.agent_sessions` and `elarion.agent_session_files`.
+
+## Tests
+
+In `Elarion.Tests`, folder `Agents/`:
+
+- Without the runtime: the catalogue (selection, opt-out, no selection), the invoker (permitted, forbidden,
+  validation, per-turn caller, idempotency key, audit details), the approval broker and policy (allow, deny, timeout,
+  abort, preview first, decision), ownership through `AgentSessions` with a scripted `IAgentRuntime`, the
+  file-system store, the model catalogue against the fake endpoint, the MCP server listing only MCP entries.
+- With the runtime (skipped when no runtime is found): against the fake model endpoint and fake MCP server ported from
+  the spike, the scenarios of the spike: tool calls as the turn's user, approvals, streaming and usage, crash and
+  resume, two users on one runtime, resume from the store on a fresh client, MCP tool selection and headers, skills.
+- The PostgreSQL store: Testcontainers, skipped without Docker.
+
+The test project sets `CopilotSkipCliDownload=true` unless `ElarionAgentsRuntimeTests=true`, so a build without
+network passes; the runtime tests find the runtime through `COPILOT_CLI_PATH` or the output's `runtimes` folder.
