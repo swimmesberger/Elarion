@@ -112,8 +112,8 @@ public sealed record AnswerAgentApproval : ICommand {
     [Required, StringLength(64)]
     public required string SessionId { get; init; }
 
-    /// <summary>The tool call the approval is for.</summary>
-    [Required, StringLength(200)]
+    /// <summary>The tool call the approval is for, its id exactly as the turn's item gave it (it can be long).</summary>
+    [Required, StringLength(8192)]
     public required string ToolCallId { get; init; }
 
     /// <summary>Whether the user approves the call.</summary>

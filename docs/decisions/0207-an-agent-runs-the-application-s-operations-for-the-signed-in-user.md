@@ -73,12 +73,18 @@ takes them as given. Ten choices followed from them.
 
 Two rules come with them. The model endpoint and each remote MCP server take static headers from configuration plus a
 callback that receives the turn's principal and the session id, so an application adds a per-user header without
-Elarion knowing its name. An operation an agent runs records the session id and the tool-call id as audit details
-(`agent.session_id`, `agent.tool_call_id`): the audit scope gains *call details*, set once for a dispatch scope and
+Elarion knowing its name. An operation an agent runs records the session id and the call as audit details
+(`agent.session_id`, `agent.tool_call_key`): the audit scope gains *call details*, set once for a dispatch scope and
 kept on every record built in it, rather than two new `AuditRecord` members and columns.
 
+A tool-call id is opaque and can be several hundred characters long, because a model endpoint may pack state it needs
+back into it. Elarion hands it back to the runtime exactly as it came. What it derives from the id, the idempotency key
+and the audit detail, is a bounded *call key* instead: `agent-` and the SHA-256 of the session id and the tool-call id.
+That key fits every store, and differs between two sessions that reuse an id. Rejected: the raw id as the key, which
+overflows a store's key column, and a truncated id, which can collide.
+
 The agent's own operations (`agents.sessions.create`, `agents.sessions.list`, `agents.sessions.delete`,
-`agents.models.list`, `agents.approvals.answer`, and the streamed turn `agents.turn`) are a module, `Agents`, in
+`agents.models.list`, `agents.approvals.answer`, and the streamed turn `RunAgentTurn`) are a module, `Agents`, in
 `Elarion.Agents`: a host that references the package composes it, and its handlers run in the pipeline like any
 other. The turn is an `IStreamHandler`, which the host maps over SSE.
 

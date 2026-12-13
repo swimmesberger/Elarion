@@ -38,6 +38,9 @@ public sealed record AgentModel {
 
     /// <summary>Its limits, or <see langword="null"/> for the runtime's defaults.</summary>
     public AgentModelLimits? Limits { get; init; }
+
+    /// <summary>Whether the model can call tools, when the endpoint says; <see langword="null"/> when it does not.</summary>
+    public bool? SupportsTools { get; init; }
 }
 
 /// <summary>The model endpoint, as a turn reaches it: URL, key and every header for this session.</summary>

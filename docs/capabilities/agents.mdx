@@ -101,10 +101,15 @@ A model's limits (its context window and its largest answer) come from the first
 
 1. `AgentsOptions.Models["<name>"]`, the application's configuration;
 2. the endpoint's `GET /v1/models` (`context_length`, `max_input_tokens`, `max_output_tokens`, `max_tokens`), cached
-   for `ModelListCacheDuration` (one minute);
+   for `ModelListCacheDuration` (one minute). The entry for `auto` carries the limits of whatever model answers it;
 3. the agent runtime's own defaults.
 
-`agents.models.list` lists the endpoint's models with these limits.
+Supply the limits whenever they are known: for a model the runtime does not know, which `auto` always is, the
+runtime falls back to small defaults of its own (an 8,192-token answer).
+
+`agents.models.list` lists the endpoint's models with these limits. A model the endpoint marks `"supports_tools":
+false` cannot use the application's operations: it is not listed, and opening a session with an agent on it is
+refused (`agents.model_without_tools`). A model without the member is offered.
 
 The runtime's system prompt is replaced by Elarion's base text and the agent's instructions. The base text tells the
 model that it acts for the signed-in user, that its tools run with that user's rights, that a failed call answers
@@ -129,7 +134,8 @@ agents
         .Skill("skills/research"));               // a folder of skills, each a subfolder with a SKILL.md
 ```
 
-An agent is offered only the remote MCP tools it names. Only an agent that names a skill folder is offered the
+An agent is offered only the remote MCP tools it names. The runtime speaks both MCP revisions: a server that answers
+`server/discover` is used without the `initialize` handshake, and one that does not is opened with it. Only an agent that names a skill folder is offered the
 runtime's skill tool; a relative folder is under the content root. No other tool of the runtime is offered.
 
 ## Sessions
@@ -142,7 +148,7 @@ A **session** is one conversation of one user with one agent. The packaged Agent
 | `agents.sessions.list` | The user's sessions, newest first, and the agents they may open. |
 | `agents.sessions.delete` | Deletes a session, its state, and the runtime's copy of it. |
 | `agents.approvals.answer` | Approves or declines a pending call. |
-| `agents.models.list` | The endpoint's models and their limits. |
+| `agents.models.list` | The endpoint's models an agent can use, and their limits. |
 
 They run on the operation wire and over connections, for an authenticated user. A session belongs to the user and
 tenant that opened it: for anyone else it is not found (`agents.session_not_found`), whether they read, continue or
@@ -153,8 +159,15 @@ The streamed turn, `RunAgentTurn`, takes the session and the user's message and 
 and exactly one end: `ended` with the reply, or `failed` with a code. A second turn on a session whose turn still runs
 is refused (`agents.turn_running`).
 
-An operation an agent runs records `agent.session_id` and `agent.tool_call_id` in its audit record's details, and the
-tool call id is its idempotency key, so a call the runtime repeats does not run twice.
+A model may make several tool calls in one message; each runs, and asks, on its own, so two approvals can be open at
+once.
+
+A tool-call id is opaque and can be several hundred characters long: a model endpoint may pack state it needs back
+into it. Elarion keeps it exact in the turn's items and in `agents.approvals.answer`, and hands it back to the runtime
+unchanged. What it derives from the id is bounded: the call's key, `AgentCall.KeyFor(sessionId, toolCallId)`, is
+`agent-` and the SHA-256 of the session id and the tool-call id. An operation an agent runs records `agent.session_id`
+and `agent.tool_call_key` in its audit record's details, and the call's key is its idempotency key, so a call the
+runtime repeats does not run twice.
 
 ### Where sessions are stored
 

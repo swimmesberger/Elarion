@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Agents;
+using Elarion.Tests.Agents.Fakes;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -245,17 +246,68 @@ public sealed class AgentSessionTests {
     }
 
     [Fact]
+    public async Task Two_calls_open_at_once_each_wait_for_their_own_approval() {
+        await using var host = AgentTestHost.Create();
+        var session = await OpenAsync(host, Ed);
+        var asked = new List<AgentApprovalRequested>();
+
+        var items = await RunAsync(host, Ed, session,
+            """both notes_create {"title":"First"} && notes_create {"title":"Second"}""", async approval => {
+                asked.Add(approval);
+                // Both ask before either is answered: the second would never ask if the first blocked it.
+                if (asked.Count < 2)
+                    return;
+                await AnswerAsync(host, Ed, session, asked[1].ToolCallId, true);
+                await AnswerAsync(host, Ed, session, asked[0].ToolCallId, false, "one is enough");
+            }).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        asked.Select(static a => a.ToolCallId).Should().BeEquivalentTo(["call-1a", "call-1b"]);
+        host.Notes.Notes.Select(static n => n.Title).Should().Equal("Second");
+        items.OfType<AgentToolCallFinished>().Select(static f => (f.ToolCallId, f.Succeeded)).Should()
+            .BeEquivalentTo([("call-1a", false), ("call-1b", true)]);
+        items.Count(static i => i.EndsTurn).Should().Be(1);
+        items.Last().Should().BeOfType<AgentTurnEnded>();
+    }
+
+    [Fact]
     public void The_model_list_reads_the_limits_an_endpoint_publishes() {
         using var document = JsonDocument.Parse("""
             {"data":[
-              {"id":"a","display_name":"A","context_length":200000,"max_tokens":8192},
+              {"id":"a","display_name":"A","context_length":200000,"max_tokens":8192,"supports_tools":true},
               {"id":"b","max_input_tokens":100000,"max_output_tokens":4096},
-              {"id":"c"}]}
+              {"id":"c","supports_tools":false},
+              {"id":"d","context_length":64000,"max_output_tokens":16000,"max_tokens":1}]}
             """);
         AgentModelCatalog.Parse(document.RootElement).Should().BeEquivalentTo([
-            new AgentModelInfo { Name = "a", DisplayName = "A", Limits = new AgentModelLimits { ContextTokens = 200000, MaxOutputTokens = 8192 } },
+            new AgentModelInfo {
+                Name = "a", DisplayName = "A", Limits = new AgentModelLimits { ContextTokens = 200000, MaxOutputTokens = 8192 },
+                SupportsTools = true
+            },
             new AgentModelInfo { Name = "b", Limits = new AgentModelLimits { ContextTokens = 100000, MaxOutputTokens = 4096 } },
-            new AgentModelInfo { Name = "c" }
+            new AgentModelInfo { Name = "c", SupportsTools = false },
+            new AgentModelInfo { Name = "d", Limits = new AgentModelLimits { ContextTokens = 64000, MaxOutputTokens = 16000 } }
         ]);
+    }
+
+    [Fact]
+    public async Task A_model_that_cannot_call_tools_is_not_offered_and_a_session_on_it_is_refused() {
+        await using var fakes = await FakeAgentServices.StartAsync();
+        await using var host = AgentTestHost.Create(agents => agents
+                .Agent("writer", agent => agent.Instructions("Write.").Module("Notes").Model("text-only")),
+            endpoint: fakes.BaseUrl);
+        var ct = TestContext.Current.CancellationToken;
+
+        var offered = await host.Get<AgentModelCatalog>().ListAsync(ct);
+        offered.Select(static m => m.Name).Should().Contain(["auto", "fast"]).And.NotContain("text-only");
+        offered.Single(static m => m.Name == "auto").Limits.Should()
+            .Be(new AgentModelLimits { ContextTokens = 150000, MaxOutputTokens = 4096 }, "the configured limits win");
+        offered.Single(static m => m.Name == "fast").SupportsTools.Should().BeNull("absent means offered");
+
+        await using var scope = host.As(Ed);
+        var sessions = scope.ServiceProvider.GetRequiredService<AgentSessions>();
+        var refused = await sessions.CreateAsync("writer", null, ct);
+        refused.Error!.Code.Should().Be(AgentSessions.ModelWithoutTools);
+        refused.Error.Message.Should().Contain("text-only");
+        (await sessions.CreateAsync("assistant", null, ct)).IsSuccess.Should().BeTrue();
     }
 }

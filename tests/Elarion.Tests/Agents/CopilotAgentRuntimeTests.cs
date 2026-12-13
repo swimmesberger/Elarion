@@ -157,7 +157,30 @@ public sealed class CopilotAgentRuntimeTests {
         EndText(declined).Should().Contain("approval.declined").And.Contain("not now");
         EndText(approved).Should().Contain("approved");
         rig.Host.Notes.Notes.Select(static n => n.Title).Should().Equal("approved");
-        rig.Host.Notes.Calls.Single().IdempotencyKey.Should().StartWith("toolu_", "the runtime's tool call id is the key");
+        var finished = approved.OfType<AgentToolCallFinished>().Single();
+        rig.Host.Notes.Calls.Single().IdempotencyKey.Should().Be(AgentCall.KeyFor(session, finished.ToolCallId),
+            "the call's key, from the runtime's tool call id, is the idempotency key");
+    }
+
+    [Fact]
+    public async Task Two_calls_in_one_message_each_ask_and_run_with_the_endpoints_long_ids_intact() {
+        await using var rig = await Rig.StartAsync();
+        rig.Fakes.Model.LongToolUseIds = true;
+        var session = await rig.Host.OpenAsync(Ed);
+
+        var items = await rig.Host.RunAsync(Ed, session,
+            """both notes_create {"title":"First"} && notes_create {"title":"Second"}""",
+            approval => rig.Host.AnswerAsync(Ed, session, approval.ToolCallId, true));
+
+        var asked = items.OfType<AgentApprovalRequested>().Select(static a => a.ToolCallId).ToList();
+        asked.Should().HaveCount(2).And.OnlyContain(static id => id.Length > 400, "the id reaches the user unshortened");
+        items.OfType<AgentToolCallFinished>().Should().HaveCount(2).And.OnlyContain(static f => f.Succeeded);
+        rig.Host.Notes.Notes.Select(static n => n.Title).Should().BeEquivalentTo(["First", "Second"]);
+        rig.Host.Notes.Calls.Select(static c => c.IdempotencyKey).Should()
+            .BeEquivalentTo(asked.Select(id => AgentCall.KeyFor(session, id)), "each call's key is bounded and its own");
+        EndText(items).Should().Contain("\"title\":\"First\"").And.Contain("\"title\":\"Second\"",
+            "the model got both results back");
+        rig.Host.Notes.Notes.Select(static n => n.Id).Should().OnlyHaveUniqueItems();
     }
 
     [Fact]
@@ -229,8 +252,10 @@ public sealed class CopilotAgentRuntimeTests {
         }
     }
 
-    [Fact]
-    public async Task A_remote_mcp_servers_tools_are_offered_as_the_agent_chooses_and_ask_before_they_run() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_remote_mcp_servers_tools_are_offered_as_the_agent_chooses_and_ask_before_they_run(bool discovery) {
         await using var rig = await Rig.StartAsync((agents, fakes) => agents
             .McpServer("remote", server => {
                 server.Url = fakes.McpUrl;
@@ -238,6 +263,7 @@ public sealed class CopilotAgentRuntimeTests {
                 server.SessionHeaders = context => new Dictionary<string, string> { ["x-user"] = context.User.FindFirst("sub")!.Value };
             })
             .Agent("researcher", agent => agent.Instructions("Research.").Operations("notes.list").McpTools("remote", "web_search")));
+        rig.Fakes.Mcp.Discovery = discovery;
         var session = await rig.Host.OpenAsync(Ed, "researcher");
 
         var items = await rig.Host.RunAsync(Ed, session, """call remote-web_search {"query":"elarion"}""",
@@ -248,8 +274,16 @@ public sealed class CopilotAgentRuntimeTests {
         EndText(items).Should().Contain("results for elarion");
         rig.Fakes.Model.Requests.First(static r => r.Path == "/v1/messages").ToolNames
             .Should().BeEquivalentTo("notes_list", "remote-web_search");
-        rig.Fakes.Mcp.Requests.Where(static r => r.RpcMethod == "tools/call").Should().ContainSingle()
-            .Which.Headers.Should().Contain("x-app", "notes").And.Contain("x-user", "ed");
+        var call = rig.Fakes.Mcp.Requests.Where(static r => r.RpcMethod == "tools/call").Should().ContainSingle().Subject;
+        call.Headers.Should().Contain("x-app", "notes").And.Contain("x-user", "ed");
+        var opened = rig.Fakes.Mcp.Requests.Select(static r => r.RpcMethod).ToList();
+        if (discovery) {
+            opened.Should().Contain("server/discover").And.NotContain("notifications/initialized");
+            call.Headers.Should().Contain("mcp-protocol-version", FakeMcpServer.DiscoveryRevision)
+                .And.Contain("mcp-method", "tools/call");
+        }
+        else
+            opened.Should().Contain("initialize");
     }
 
     [Fact]

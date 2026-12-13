@@ -43,7 +43,11 @@ public sealed record PurgeNotes : ICommand;
 
 /// <summary>What the Notes handlers saw: every call with its user, idempotency key and audit record.</summary>
 public sealed class NotesState {
+    private int _lastId;
+
     public ConcurrentQueue<Note> Notes { get; } = new();
+
+    public int NextId() => Interlocked.Increment(ref _lastId);
 
     public ConcurrentQueue<(string Operation, string User, string? IdempotencyKey, AuditRecord? Audit)> Calls { get; } = new();
 
@@ -78,7 +82,7 @@ internal sealed class CreateNoteHandler(NotesState state, ICurrentUser user, Cap
         audit.Begin("notes.create", "Notes", user.UserId, "note");
         var record = audit.BuildRecord(AuditOutcome.Succeeded, null);
         audit.End();
-        var note = new Note(state.Notes.Count + 1, command.Title, user.UserId);
+        var note = new Note(state.NextId(), command.Title, user.UserId);
         state.Notes.Enqueue(note);
         state.Calls.Enqueue(("notes.create", user.UserId, seed.Key, record));
         return ValueTask.FromResult<Result<Note>>(note);
@@ -134,6 +138,18 @@ public sealed class ScriptedRuntime : IAgentRuntime {
 
             if (line == "throw")
                 throw new InvalidOperationException("scripted failure");
+
+            if (line.StartsWith("both ", StringComparison.Ordinal)) {
+                // Two calls the model made in one message, open at once, as models do.
+                var calls = line["both ".Length..].Split(" && ");
+                var replies = await Task.WhenAll(calls.Select((call, index) => {
+                    var callParts = call.Split(' ', 2);
+                    var callArguments = JsonDocument.Parse(callParts.Length > 1 ? callParts[1] : "{}").RootElement;
+                    return turn.CallToolAsync(callParts[0], callArguments, $"call-{step}{(char)('a' + index)}", ct);
+                }));
+                last = string.Join(" | ", replies.Select(static r => r.Text));
+                continue;
+            }
 
             var parts = line.Split(' ', 3);
             using var arguments = JsonDocument.Parse(parts.Length > 2 ? parts[2] : "{}");

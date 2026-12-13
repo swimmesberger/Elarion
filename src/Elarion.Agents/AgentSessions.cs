@@ -40,6 +40,9 @@ public sealed class AgentSessions(
     /// <summary>The error code of an approval that does not wait (answered, expired, or its turn ended).</summary>
     public const string ApprovalNotFound = "agents.approval_not_found";
 
+    /// <summary>The code of a session refused because its agent's model cannot call tools.</summary>
+    public const string ModelWithoutTools = "agents.model_without_tools";
+
     /// <summary>The agents the application defines.</summary>
     public IReadOnlyCollection<AgentDefinition> Agents => options.Agents.Values;
 
@@ -50,8 +53,10 @@ public sealed class AgentSessions(
     public async ValueTask<Result<AgentSession>> CreateAsync(string agent, string? title, CancellationToken ct) {
         if (!user.IsAuthenticated)
             return AppError.Unauthorized("Sign in to use an agent.");
-        if (!options.Agents.ContainsKey(agent))
+        if (!options.Agents.TryGetValue(agent, out var definition))
             return AppError.NotFound($"There is no agent named '{agent}'.", AgentNotFound);
+        if (await RefuseModelAsync(definition, ct).ConfigureAwait(false) is { } refused)
+            return refused;
 
         var session = new AgentSession {
             // Unguessable: the id is a capability the owner check backs, never the only gate (csharp.instructions).
@@ -141,7 +146,22 @@ public sealed class AgentSessions(
             return AppError.Conflict("The session's previous turn still runs.", TurnRunning);
 
         var turn = await PrepareAsync(session, agent, message, ct).ConfigureAwait(false);
+        if (turn.Turn.Model.SupportsTools is false)
+            return ModelRefusal(turn.Turn.Model.Name);
         return Result<IAsyncEnumerable<AgentTurnItem>>.Success(Stream(turn.Turn, turn.Items, sessionId));
+    }
+
+    // A model the endpoint says cannot call tools cannot run an agent, whose every tool would go unused: the user learns
+    // it when opening the session, not from a reply that ignores their request. An endpoint that does not say is trusted.
+    private async ValueTask<AppError?> RefuseModelAsync(AgentDefinition agent, CancellationToken ct) {
+        var model = await models.ResolveAsync(agent.Model ?? options.DefaultModel, ct).ConfigureAwait(false);
+        return model.SupportsTools is false ? ModelRefusal(model.Name) : null;
+    }
+
+    private static AppError ModelRefusal(string model) {
+        return AppError.BusinessRule(
+            $"The agent's model '{model}' cannot call tools, so it cannot use the application's operations.",
+            ModelWithoutTools);
     }
 
     private async ValueTask<(AgentTurn Turn, Channel<AgentTurnItem> Items)> PrepareAsync(AgentSession session,

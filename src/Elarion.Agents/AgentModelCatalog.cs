@@ -14,6 +14,12 @@ public sealed record AgentModelInfo {
 
     /// <summary>Its limits, or <see langword="null"/> when neither the configuration nor the endpoint says.</summary>
     public AgentModelLimits? Limits { get; init; }
+
+    /// <summary>
+    /// Whether the model can call tools, as the endpoint's <c>supports_tools</c> says; <see langword="null"/> when it
+    /// does not say. A model that cannot is not offered to agents.
+    /// </summary>
+    public bool? SupportsTools { get; init; }
 }
 
 /// <summary>
@@ -43,14 +49,14 @@ public sealed class AgentModelCatalog : IDisposable {
     }
 
     /// <summary>
-    /// Lists the endpoint's models, with the configured ones it does not list; the endpoint's list is empty when it
-    /// cannot be read.
+    /// Lists the endpoint's models an agent can use, with the configured ones it does not list; a model the endpoint
+    /// says cannot call tools is left out, and the endpoint's list is empty when it cannot be read.
     /// </summary>
     /// <param name="ct">A cancellation token.</param>
     public async ValueTask<IReadOnlyList<AgentModelInfo>> ListAsync(CancellationToken ct) {
         var endpoint = await ReadEndpointAsync(ct).ConfigureAwait(false);
         var models = new List<AgentModelInfo>();
-        foreach (var model in endpoint)
+        foreach (var model in endpoint.Where(static model => model.SupportsTools is not false))
             models.Add(_options.Models.TryGetValue(model.Name, out var configured) ? model with { Limits = configured } : model);
         foreach (var (name, limits) in _options.Models)
             if (!endpoint.Any(model => string.Equals(model.Name, name, StringComparison.Ordinal)))
@@ -66,12 +72,13 @@ public sealed class AgentModelCatalog : IDisposable {
     /// <param name="ct">A cancellation token.</param>
     public async ValueTask<AgentModel> ResolveAsync(string name, CancellationToken ct) {
         ArgumentException.ThrowIfNullOrEmpty(name);
-        if (_options.Models.TryGetValue(name, out var configured))
-            return new AgentModel { Name = name, Limits = configured };
-
+        // The endpoint is read even for a configured model: only it says whether the model can call tools.
         var endpoint = await ReadEndpointAsync(ct).ConfigureAwait(false);
         var listed = endpoint.FirstOrDefault(model => string.Equals(model.Name, name, StringComparison.Ordinal));
-        return new AgentModel { Name = name, Limits = listed?.Limits };
+        return new AgentModel {
+            Name = name, Limits = _options.Models.TryGetValue(name, out var configured) ? configured : listed?.Limits,
+            SupportsTools = listed?.SupportsTools
+        };
     }
 
     private async ValueTask<IReadOnlyList<AgentModelInfo>> ReadEndpointAsync(CancellationToken ct) {
@@ -120,8 +127,10 @@ public sealed class AgentModelCatalog : IDisposable {
         return Parse(document.RootElement);
     }
 
-    // The Anthropic Models API: { "data": [ { "id", "display_name", … } ] }. An endpoint that publishes limits adds them
-    // to an entry under one of the names other endpoints use; any of them is read.
+    // The Models API: { "data": [ { "id", "display_name", … } ] }. An endpoint that publishes limits adds them to an
+    // entry under one of the names other endpoints use, any of them read, and may say whether the model calls tools
+    // (supports_tools); each is absent when the endpoint does not know. The entry of "auto" carries the limits of
+    // whatever model answers it.
     internal static IReadOnlyList<AgentModelInfo> Parse(JsonElement root) {
         if (!root.TryGetProperty("data", out var data) || data.ValueKind is not JsonValueKind.Array)
             return [];
@@ -138,7 +147,10 @@ public sealed class AgentModelCatalog : IDisposable {
                 DisplayName = entry.TryGetProperty("display_name", out var display) && display.ValueKind is JsonValueKind.String
                     ? display.GetString()
                     : null,
-                Limits = context is null && output is null ? null : new AgentModelLimits { ContextTokens = context, MaxOutputTokens = output }
+                Limits = context is null && output is null ? null : new AgentModelLimits { ContextTokens = context, MaxOutputTokens = output },
+                SupportsTools = entry.TryGetProperty("supports_tools", out var tools) && tools.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? tools.GetBoolean()
+                    : null
             });
         }
 

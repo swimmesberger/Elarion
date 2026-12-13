@@ -78,8 +78,9 @@ opened it, and it survives a crash of the agent runtime and, with the database s
 - **FR-003**: An operation an agent calls MUST run through the handler pipeline in a fresh scope as the turn's user.
 - **FR-004**: A failed operation MUST reach the model as JSON with an `error` member carrying the code, the message and
   the error's data (validation field errors included); an unexpected exception MUST NOT reveal its message.
-- **FR-005**: The tool-call id MUST be the idempotency key of an `[Idempotent]` operation an agent calls.
-- **FR-006**: An operation an agent runs MUST record the agent session id and the tool-call id on its audit record.
+- **FR-005**: A bounded key derived from the session id and the tool-call id MUST be the idempotency key of an
+  `[Idempotent]` operation an agent calls.
+- **FR-006**: An operation an agent runs MUST record the agent session id and that key on its audit record.
 - **FR-007**: The default approval policy MUST run a query without asking, ask before a command, preview a previewable
   command before asking and commit it with the preview's fingerprint; the policy MUST be replaceable.
 - **FR-008**: A pending approval MUST end when answered, when its turn is aborted, or when its timeout (default ten
@@ -101,10 +102,16 @@ opened it, and it survives a crash of the agent runtime and, with the database s
 - **FR-018**: The system prompt MUST be Elarion's base text followed by the agent's instructions; the base text MUST be
   replaceable.
 - **FR-019**: A model's limits MUST come from configuration when configured, otherwise from the endpoint's model list
-  when it carries them; the model list MUST be read at run time, and the default model MUST be `auto`.
+  when it carries them; the model list MUST be read at run time, and the default model MUST be `auto`. A model the
+  endpoint marks as not supporting tools MUST NOT be offered, and a session on it MUST be refused; a model the endpoint
+  says nothing about MUST be offered.
 - **FR-020**: `Elarion.Agents.Copilot` MUST place the runtime's licence next to the runtime in build and publish
   output, and SHOULD offer an opt-in property that leaves out the in-process library.
 - **FR-021**: Tests that need the runtime MUST be skipped, not failed, when the runtime is absent.
+- **FR-022**: Several tool calls a model makes in one message MUST each be approved and run on their own, with their
+  approvals open at once.
+- **FR-023**: A tool-call id MUST reach the user and go back to the runtime exactly as the runtime gave it, whatever its
+  length; anything Elarion derives from it MUST be bounded.
 
 ## Success criteria
 

@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Elarion.Abstractions;
@@ -16,11 +18,33 @@ public sealed record AgentCall {
     /// <summary>The agent session the call belongs to.</summary>
     public required string SessionId { get; init; }
 
-    /// <summary>The runtime's id of the tool call; the idempotency key of an <c>[Idempotent]</c> operation.</summary>
+    /// <summary>
+    /// The runtime's id of the tool call, exactly as the runtime gave it. It is opaque and may be long: a model endpoint
+    /// can pack state it needs back into it, so it is never shortened or rewritten.
+    /// </summary>
     public required string ToolCallId { get; init; }
 
     /// <summary>The agent's name.</summary>
     public required string Agent { get; init; }
+
+    /// <summary>
+    /// The call's key: bounded, derived from <see cref="SessionId"/> and <see cref="ToolCallId"/> (see
+    /// <see cref="KeyFor"/>). It is the idempotency key of an <c>[Idempotent]</c> operation and the call's audit detail.
+    /// </summary>
+    public string Key => KeyFor(SessionId, ToolCallId);
+
+    /// <summary>
+    /// The key of a tool call: <c>agent-</c> and the lower-case hex SHA-256 of the session id, a line feed and the tool
+    /// call id (70 characters), so a key fits every store whatever the id's length, and two sessions that reuse an id
+    /// get different keys.
+    /// </summary>
+    /// <param name="sessionId">The agent session's id.</param>
+    /// <param name="toolCallId">The runtime's id of the tool call.</param>
+    public static string KeyFor(string sessionId, string toolCallId) {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        ArgumentNullException.ThrowIfNull(toolCallId);
+        return "agent-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sessionId + "\n" + toolCallId)));
+    }
 }
 
 /// <summary>The outcome of an agent's tool call, as the model reads it.</summary>
@@ -60,8 +84,8 @@ public sealed class AgentToolInvoker(
     /// <summary>The audit detail that names the agent session of a call.</summary>
     public const string SessionIdDetail = "agent.session_id";
 
-    /// <summary>The audit detail that names the tool call.</summary>
-    public const string ToolCallIdDetail = "agent.tool_call_id";
+    /// <summary>The audit detail that names the tool call, by its <see cref="AgentCall.Key"/>.</summary>
+    public const string ToolCallKeyDetail = "agent.tool_call_key";
 
     /// <summary>Runs the operation and answers what the model reads.</summary>
     /// <param name="tool">The tool.</param>
@@ -80,7 +104,7 @@ public sealed class AgentToolInvoker(
         context.Set(call);
         var result = await RpcToolInvoker.InvokeAsync(dispatcher, HandlerTransports.Agent, tool.Operation, arguments,
             services, json.Options,
-            new RpcToolCallOptions { Context = context, IdempotencyKey = call.ToolCallId, TelemetrySystem = "agent" },
+            new RpcToolCallOptions { Context = context, IdempotencyKey = call.Key, TelemetrySystem = "agent" },
             ct).ConfigureAwait(false);
 
         if (!result.IsError) {
@@ -120,7 +144,7 @@ internal sealed class AgentCallScopeInitializer : IDispatchScopeInitializer {
 
         if (callScope.GetService<AuditScope>() is { } audit) {
             audit.SetCallDetail(AgentToolInvoker.SessionIdDetail, call.SessionId);
-            audit.SetCallDetail(AgentToolInvoker.ToolCallIdDetail, call.ToolCallId);
+            audit.SetCallDetail(AgentToolInvoker.ToolCallKeyDetail, call.Key);
         }
     }
 }

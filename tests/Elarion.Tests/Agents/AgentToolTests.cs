@@ -112,7 +112,7 @@ public sealed class AgentToolTests {
     }
 
     [Fact]
-    public async Task The_tool_call_id_is_the_idempotency_key_and_both_ids_are_on_the_audit_record() {
+    public async Task The_calls_key_is_the_idempotency_key_and_the_session_and_call_are_on_the_audit_record() {
         await using var host = AgentTestHost.Create();
         var invoker = host.Services.GetRequiredService<AgentToolInvoker>();
         var tool = host.Services.GetRequiredService<AgentToolCatalog>().For(Assistant).Single(static t => t.Name == "notes_create");
@@ -121,9 +121,21 @@ public sealed class AgentToolTests {
             new AgentCall { SessionId = "s1", ToolCallId = "toolu_42", Agent = "assistant" }, TestContext.Current.CancellationToken);
 
         var call = host.Notes.Calls.Should().ContainSingle().Subject;
-        call.IdempotencyKey.Should().Be("toolu_42");
+        var key = AgentCall.KeyFor("s1", "toolu_42");
+        call.IdempotencyKey.Should().Be(key);
         call.Audit!.Details.Should().Contain(AgentToolInvoker.SessionIdDetail, "s1")
-            .And.Contain(AgentToolInvoker.ToolCallIdDetail, "toolu_42");
+            .And.Contain(AgentToolInvoker.ToolCallKeyDetail, key);
+    }
+
+    [Fact]
+    public void A_calls_key_is_bounded_whatever_the_ids_length_and_differs_between_sessions() {
+        // An endpoint may pack state into the id: hundreds of characters of [A-Za-z0-9_-].
+        var longId = "toolu_" + string.Concat(Enumerable.Repeat("Ab0_-", 200));
+
+        AgentCall.KeyFor("s1", longId).Should().HaveLength(70).And.StartWith("agent-").And.MatchRegex("^agent-[0-9a-f]{64}$");
+        AgentCall.KeyFor("s1", longId).Should().Be(AgentCall.KeyFor("s1", longId));
+        AgentCall.KeyFor("s1", "toolu_001").Should().NotBe(AgentCall.KeyFor("s2", "toolu_001"));
+        new AgentCall { SessionId = "s1", ToolCallId = longId, Agent = "a" }.ToolCallId.Should().Be(longId);
     }
 
     [Fact]

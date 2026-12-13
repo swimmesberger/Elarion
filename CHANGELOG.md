@@ -25,8 +25,11 @@ minor releases may include breaking changes.
   `RunAgentTurn`, a stream handler the host maps over SSE. Sessions belong to their user and tenant; another user's
   session is not found. Session state goes through `IAgentSessionStore` (`Elarion.Abstractions.Agents`); the default
   keeps it under `AgentsOptions.SessionDirectory` on one node. An operation an agent runs records `agent.session_id`
-  and `agent.tool_call_id` in its audit record's details (`AuditScope.SetCallDetail`), and the tool call id is its
-  idempotency key (`RpcToolCallOptions.IdempotencyKey`). The MCP server leaves out an operation only agents may call.
+  and `agent.tool_call_key` in its audit record's details (`AuditScope.SetCallDetail`). The call's key,
+  `AgentCall.KeyFor`, is a bounded hash of the session and tool-call ids, and is its idempotency key
+  (`RpcToolCallOptions.IdempotencyKey`): a tool-call id can be hundreds of characters long, and is kept exact
+  everywhere else. `agents.models.list` leaves out a model the endpoint marks `supports_tools: false`, and a session on
+  one is refused (`agents.model_without_tools`). Tool calls a model makes in one message each ask and run on their own. The MCP server leaves out an operation only agents may call.
   An agent runtime is a separate package; a host with agents and no runtime refuses to start.
 - **Agent runtime** (new `Elarion.Agents.Copilot`, ADR-0207). The agent runtime over `Microsoft.Copilot.SDK` (pinned to
   2.0.12; the package follows the SDK's releases): one runtime per host, shared by every user's sessions, started on

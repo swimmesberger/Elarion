@@ -37,6 +37,7 @@ public sealed record LoggedRequest(
 /// <item>the last user text says <c>call &lt;tool&gt; &lt;json&gt;</c>: a <c>tool_use</c> of that tool with that input;</item>
 /// <item>it says <c>slow &lt;n&gt;</c>: <c>n</c> text chunks, 250 ms apart;</item>
 /// <item>it says <c>history?</c>: how many messages the request carried;</item>
+/// <item>it says <c>both &lt;tool&gt; &lt;json&gt; &amp;&amp; &lt;tool&gt; &lt;json&gt;</c>: two <c>tool_use</c> blocks in one message;</item>
 /// <item>anything else: a short text answer.</item>
 /// </list>
 /// </summary>
@@ -56,11 +57,12 @@ public sealed partial class FakeModelEndpoint {
         app.MapGet("/v1/models", (HttpContext context) => {
             Log(context, null, "models list");
             var models = new JsonArray {
-                Model("auto", "Auto (the endpoint decides)", 200_000, 8192),
-                Model("fast", "Fast")
+                Model("auto", "Auto (the endpoint decides)", 200_000, 8192, true),
+                Model("fast", "Fast"),
+                Model("text-only", "Text only", 32_000, 2048, false)
             };
             return Results.Text(new JsonObject {
-                ["data"] = models, ["has_more"] = false, ["first_id"] = "auto", ["last_id"] = "fast"
+                ["data"] = models, ["has_more"] = false, ["first_id"] = "auto", ["last_id"] = "text-only"
             }.ToJsonString(), "application/json");
         });
 
@@ -94,14 +96,16 @@ public sealed partial class FakeModelEndpoint {
         });
     }
 
-    private static JsonObject Model(string id, string name, int? context = null, int? output = null) {
+    private static JsonObject Model(string id, string name, int? context = null, int? output = null, bool? tools = null) {
         var model = new JsonObject {
             ["type"] = "model", ["id"] = id, ["display_name"] = name, ["created_at"] = "2026-12-01T00:00:00Z"
         };
         if (context is { } contextLength)
             model["context_length"] = contextLength;
-        if (output is { } maxTokens)
-            model["max_tokens"] = maxTokens;
+        if (output is { } maxOutput)
+            model["max_output_tokens"] = maxOutput;
+        if (tools is { } supportsTools)
+            model["supports_tools"] = supportsTools;
         return model;
     }
 
@@ -154,8 +158,12 @@ public sealed partial class FakeModelEndpoint {
         public override string Describe() => Chunks > 1 ? $"text in {Chunks} chunks" : $"text: {Truncate(Text, 1200)}";
     }
 
-    private sealed record ToolUseReply(string Tool, JsonObject Input) : Reply {
-        public override string Describe() => $"tool_use {Tool} {Input.ToJsonString()}";
+    private sealed record ToolUseReply(IReadOnlyList<(string Tool, JsonObject Input)> Calls) : Reply {
+        public ToolUseReply(string tool, JsonObject input) : this([(tool, input)]) {
+        }
+
+        public override string Describe() =>
+            string.Join(" ", Calls.Select(static call => $"tool_use {call.Tool} {call.Input.ToJsonString()}"));
     }
 
     private Reply Script(JsonObject body) {
@@ -172,6 +180,19 @@ public sealed partial class FakeModelEndpoint {
         }
 
         var text = UserText(last);
+        if (BothDirective().Match(text) is { Success: true } both) {
+            var offered = (body["tools"] as JsonArray ?? []).Select(static t => t?["name"]?.GetValue<string>()).ToHashSet();
+            var calls = new List<(string, JsonObject)>();
+            foreach (var part in both.Groups["calls"].Value.Split(" && ")) {
+                var pieces = part.Trim().Split(' ', 2);
+                if (!offered.Contains(pieces[0]))
+                    return new TextReply($"I was not offered a tool named {pieces[0]}.");
+                calls.Add((pieces[0], JsonNode.Parse(pieces.Length > 1 ? pieces[1] : "{}") as JsonObject ?? []));
+            }
+
+            return new ToolUseReply(calls);
+        }
+
         if (CallDirective().Match(text) is { Success: true } call) {
             var tools = body["tools"] as JsonArray ?? [];
             var tool = call.Groups["tool"].Value;
@@ -209,6 +230,10 @@ public sealed partial class FakeModelEndpoint {
     [GeneratedRegex(@"call (?<tool>[A-Za-z0-9_\-]+) (?<input>\{[^\n]*\})")]
     private static partial Regex CallDirective();
 
+    // The runtime may wrap the user's text, so a directive is found anywhere in it, on a line of its own.
+    [GeneratedRegex(@"(?m)^both (?<calls>[^\n]+)$")]
+    private static partial Regex BothDirective();
+
     [GeneratedRegex(@"slow (?<n>\d+)")]
     private static partial Regex SlowDirective();
 
@@ -232,22 +257,23 @@ public sealed partial class FakeModelEndpoint {
             string stopReason;
             switch (reply) {
                 case ToolUseReply toolUse: {
-                    var id = $"toolu_{Interlocked.Increment(ref _toolUseIds):D3}";
-                    await SendAsync(context, "content_block_start", new JsonObject {
-                        ["type"] = "content_block_start", ["index"] = 0,
-                        ["content_block"] = new JsonObject {
-                            ["type"] = "tool_use", ["id"] = id, ["name"] = toolUse.Tool, ["input"] = new JsonObject()
-                        }
-                    }, ct);
-                    await SendAsync(context, "content_block_delta", new JsonObject {
-                        ["type"] = "content_block_delta", ["index"] = 0,
-                        ["delta"] = new JsonObject {
-                            ["type"] = "input_json_delta", ["partial_json"] = toolUse.Input.ToJsonString()
-                        }
-                    }, ct);
-                    await SendAsync(context, "content_block_stop", new JsonObject {
-                        ["type"] = "content_block_stop", ["index"] = 0
-                    }, ct);
+                    for (var index = 0; index < toolUse.Calls.Count; index++) {
+                        var (tool, input) = toolUse.Calls[index];
+                        await SendAsync(context, "content_block_start", new JsonObject {
+                            ["type"] = "content_block_start", ["index"] = index,
+                            ["content_block"] = new JsonObject {
+                                ["type"] = "tool_use", ["id"] = NextToolUseId(), ["name"] = tool, ["input"] = new JsonObject()
+                            }
+                        }, ct);
+                        await SendAsync(context, "content_block_delta", new JsonObject {
+                            ["type"] = "content_block_delta", ["index"] = index,
+                            ["delta"] = new JsonObject { ["type"] = "input_json_delta", ["partial_json"] = input.ToJsonString() }
+                        }, ct);
+                        await SendAsync(context, "content_block_stop", new JsonObject {
+                            ["type"] = "content_block_stop", ["index"] = index
+                        }, ct);
+                    }
+
                     stopReason = "tool_use";
                     break;
                 }
@@ -291,6 +317,17 @@ public sealed partial class FakeModelEndpoint {
         }
     }
 
+    /// <summary>
+    /// When set, the tool-use ids are long, as an endpoint makes them when it packs state of its own into an id: several
+    /// hundred characters of <c>[A-Za-z0-9_-]</c>.
+    /// </summary>
+    public bool LongToolUseIds { get; set; }
+
+    private string NextToolUseId() {
+        var id = $"toolu_{Interlocked.Increment(ref _toolUseIds):D3}";
+        return LongToolUseIds ? id + "_" + string.Concat(Enumerable.Repeat("Zm9vYmFy-c3RhdGU_", 30)) : id;
+    }
+
     private static async Task SendAsync(HttpContext context, string eventName, JsonObject data, CancellationToken ct) {
         await context.Response.WriteAsync($"event: {eventName}\ndata: {data.ToJsonString()}\n\n", ct);
         await context.Response.Body.FlushAsync(ct);
@@ -298,12 +335,11 @@ public sealed partial class FakeModelEndpoint {
 
     private async Task WriteMessageAsync(HttpContext context, JsonObject body, Reply reply) {
         var content = reply switch {
-            ToolUseReply toolUse => new JsonArray {
-                new JsonObject {
-                    ["type"] = "tool_use", ["id"] = $"toolu_{Interlocked.Increment(ref _toolUseIds):D3}",
-                    ["name"] = toolUse.Tool, ["input"] = toolUse.Input.DeepClone()
-                }
-            },
+            ToolUseReply toolUse => new JsonArray([
+                .. toolUse.Calls.Select(call => (JsonNode)new JsonObject {
+                    ["type"] = "tool_use", ["id"] = NextToolUseId(), ["name"] = call.Tool, ["input"] = call.Input.DeepClone()
+                })
+            ]),
             TextReply text => new JsonArray { new JsonObject { ["type"] = "text", ["text"] = text.Text } },
             _ => throw new InvalidOperationException("Unknown reply.")
         };
