@@ -10,7 +10,7 @@ status: draft
 - Date: 2026-12-13
 - Related: [ADR-0017](0017-dependency-light-core.md), [ADR-0034](0034-abstractions-holds-contracts-not-implementations.md),
   [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md), [ADR-0045](0045-handler-action-audit-trail.md),
-  [spec 0057](../../specs/0057-agents.md)
+  [spec 0058](../../specs/0058-agents.md)
 
 ## Context
 
@@ -109,7 +109,7 @@ other. The turn is an `IStreamHandler`, which the host maps over SSE.
   the runtime's open session are in the node's memory; the store only lets another node resume a session once the first
   is gone. Elarion has no cross-node signal a server-side waiter can use (each PostgreSQL package that listens runs its
   own `LISTEN` loop, and client events reach clients), and this change does not add one. Relaying an answer to the
-  turn's node and a turn lease in the store are follow-ups (spec 0057's plan); with them the limit would shrink to the
+  turn's node and a turn lease in the store are follow-ups (spec 0058's plan); with them the limit would shrink to the
   open runtime session, which a lease's generation would also settle.
 - Tests that need the runtime are skipped when it is absent, so a build without network still passes.
 

@@ -1,13 +1,13 @@
 ---
 type: Plan
-title: "Plan for spec 0057: agents that run the application's operations for the signed-in user"
+title: "Plan for spec 0058: agents that run the application's operations for the signed-in user"
 description: "How agents are built: HandlerTransports.Agent and the tool metadata in the generator, the session store contract in Abstractions, the SDK-free Elarion.Agents (definitions, catalogue, invoker, approvals, the Agents module, the base-directory store), the Copilot runtime adapter, the PostgreSQL store, and where the tests sit."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-13T16:00:00Z }
 status: draft
 ---
-# Plan for spec 0057: agents that run the application's operations for the signed-in user
+# Plan for spec 0058: agents that run the application's operations for the signed-in user
 
-Builds [spec 0057](0057-agents.md) as decided in
+Builds [spec 0058](0058-agents.md) as decided in
 [ADR-0207](../docs/decisions/0207-an-agent-runs-the-application-s-operations-for-the-signed-in-user.md).
 
 ## Packages and types

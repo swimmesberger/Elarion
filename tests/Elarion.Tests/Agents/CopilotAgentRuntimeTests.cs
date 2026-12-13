@@ -12,7 +12,7 @@ using Xunit;
 namespace Elarion.Tests.Agents;
 
 /// <summary>
-/// Spec 0057 against the real agent runtime and the fake model endpoint (ADR-0207). The runtime is not in the test
+/// Spec 0058 against the real agent runtime and the fake model endpoint (ADR-0207). The runtime is not in the test
 /// output by default (its download is large): build with <c>-p:ElarionAgentsRuntimeTests=true</c>, or set
 /// <c>COPILOT_CLI_PATH</c> to a runtime, to run these tests; without one they are skipped.
 /// </summary>

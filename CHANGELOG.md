@@ -17,7 +17,7 @@ minor releases may include breaking changes.
   only, a request described by a hand-written `JsonSerializerContext` does not have its initializers observed: a
   non-nullable member whose only default is an initializer is listed as required.
 - **Agents** (`Elarion.Abstractions`, `Elarion`, `Elarion.JsonRpc`, `Elarion.AspNetCore.Mcp`, new `Elarion.Agents`,
-  ADR-0207, spec 0057). An application can offer the signed-in user an agent: a model behind a model endpoint that
+  ADR-0207, spec 0058). An application can offer the signed-in user an agent: a model behind a model endpoint that
   calls the application's own operations as that user, through the same pipeline as every other transport, so
   authorization, validation, tenancy, idempotency and audit apply unchanged. `HandlerTransports.Agent` is a new
   transport, included in `All`; a handler opts out with `Transports = HandlerTransports.All & ~HandlerTransports.Agent`,

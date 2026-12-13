@@ -1,15 +1,15 @@
 ---
 type: Specification
-title: "Spec 0057: agents that run the application's operations for the signed-in user"
+title: "Spec 0058: agents that run the application's operations for the signed-in user"
 description: "An application defines agents (instructions, the operations they may call, remote MCP tools, skills, a model) over a configured model endpoint; a signed-in user opens sessions with them, each turn streams text, tool calls, approvals and usage, every operation runs with that user's rights, and sessions belong to their user and survive a runtime crash and a move to another node."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-13T16:00:00Z }
 status: draft
 ---
-# Spec 0057: agents that run the application's operations for the signed-in user
+# Spec 0058: agents that run the application's operations for the signed-in user
 
 The decision and its rejected alternatives are in
 [ADR-0207](../docs/decisions/0207-an-agent-runs-the-application-s-operations-for-the-signed-in-user.md). How it is
-built is in the [plan](0057-agents.plan.md).
+built is in the [plan](0058-agents.plan.md).
 
 ## Intent
 

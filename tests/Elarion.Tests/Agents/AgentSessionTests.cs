@@ -9,7 +9,7 @@ using Xunit;
 namespace Elarion.Tests.Agents;
 
 /// <summary>
-/// Spec 0057, "Approve what the agent does" and "Own and continue sessions": turns through <see cref="AgentSessions"/>
+/// Spec 0058, "Approve what the agent does" and "Own and continue sessions": turns through <see cref="AgentSessions"/>
 /// with a scripted runtime.
 /// </summary>
 public sealed class AgentSessionTests {

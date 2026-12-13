@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Elarion.Tests.Agents;
 
-/// <summary>Spec 0057, "Call the application's operations as the signed-in user": the catalogue and the invoker.</summary>
+/// <summary>Spec 0058, "Call the application's operations as the signed-in user": the catalogue and the invoker.</summary>
 public sealed class AgentToolTests {
     private static readonly AgentDefinition Assistant = new() {
         Name = "assistant", Tools = new AgentToolSelection { Modules = ["Notes"] }
