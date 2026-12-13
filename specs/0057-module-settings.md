@@ -39,6 +39,8 @@ one (naming the configuration keys and environment variables that pin them), and
   then it refuses to start, and the message lists, with the composition's other gaps:
   `Module AiGateway declares settings, and the settings subsystem is not registered: call AddElarionSettings (Elarion.Settings), and AddElarionSqlSettings (Elarion.Settings.Sql) to keep them in the database.`
 - Given a host whose modules declare no settings, then no such gap is reported.
+- Given a module that declares settings, when its host requirements are listed (spec 0055), then the list names the
+  settings subsystem, provided or not as the host registers it.
 
 ### An admin form applies several settings (P1)
 
@@ -78,6 +80,9 @@ one (naming the configuration keys and environment variables that pin them), and
 - **FR-010**: `SettingChangesApplied` MUST name the keys written and the keys left unchanged.
 - **FR-011**: The module template's README and the published settings and packaged-module pages MUST say that a
   module's settings are internal, come with the module, and need `AddElarionSettings` on the host.
+- **FR-012**: `ElarionHostRequirements` MUST list, for a module that is switched on and declares at least one
+  setting, the settings subsystem as a host requirement of kind `Settings`, with the remedy of FR-005's sentence, and
+  the start check MUST read FR-005's gap from that requirement.
 
 ## Success criteria
 

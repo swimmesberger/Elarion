@@ -31,6 +31,11 @@ Spec: [0057-module-settings.md](0057-module-settings.md).
   `ElarionStartCheck.CompositionGaps` lists, for each module with a `ModuleSettingDefinitions` holding at least one
   definition, the spec's sentence when no `SettingsSubsystem` is registered. Checked on the service collection, like
   ports, so the refusal comes before the container's own validation.
+- FR-012: `ElarionHostRequirements.All` (spec 0055) adds a requirement of a third kind, `Settings`, per such module,
+  with `SettingsSubsystem` as its service, and the start check reads the gap from it, as it does ports and capabilities.
+  So the module template's README block lists the subsystem for a module that declares settings. A capability
+  (`ElarionCapability.Settings`) was rejected: a capability is used by handlers and names them, and settings are
+  declared by the module, not used by a handler. The composition document's `capabilities` list is unchanged.
 
 ## `ApplyAsync` (FR-006 to FR-010)
 

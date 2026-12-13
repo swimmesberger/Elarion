@@ -159,7 +159,9 @@ When the service provider is built, before the container's own validation, the c
   results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction, and a
   type that injects `IColumnProtector` ([protected columns](/docs/capabilities/protected-columns));
 - a [required port](/docs/concepts/cross-module-communication#required-ports-and-extension-points) of a composed
-  module without exactly one implementation.
+  module without exactly one implementation;
+- a composed module that declares [settings](/docs/concepts/settings#a-modules-settings) without the settings
+  subsystem (`AddElarionSettings`).
 
 A composed module that reads the [read surface](/docs/concepts/modules#reading-across-modules) of a module the host
 does not compose is refused earlier, by the host's build (`ELMOD024`): the composition is fixed at build time.
@@ -191,8 +193,9 @@ same at start.
 
 What the composition refuses for a module can be read before a host starts:
 `ElarionHostRequirements.Of(builder.Services, "TimeTracking")` lists, from the registrations after `AddElarion`
-without building a provider, the module's **host requirements**: each required port, and the provider of each
-capability its handlers use, with the handlers, the remedy above and whether the registrations provide it. The start
+without building a provider, the module's **host requirements**: each required port, the provider of each
+capability its handlers use, with the handlers, and the settings subsystem when the module declares settings, each with
+the remedy above and whether the registrations provide it. The start
 check refuses exactly the requirements it reports as not provided
 ([spec 0055](https://github.com/swimmesberger/Elarion/blob/main/specs/0055-module-web-host.md)). A transaction needs
 the database, which every host names, and a feature gate's flag comes from the module that declares it, so neither is

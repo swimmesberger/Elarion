@@ -7,7 +7,8 @@ using Xunit;
 
 namespace Elarion.Tests.Hosting;
 
-/// <summary>Spec 0057: a composed module that declares settings needs the host's settings subsystem.</summary>
+/// <summary>Spec 0057: a composed module that declares settings needs the host's settings subsystem, and lists it among its
+/// host requirements (spec 0055).</summary>
 public sealed class ModuleSettingsStartCheckTests {
     private static readonly SettingDefinition<string> Currency =
         new("billing:currency", new SettingDefinitionOptions(), "EUR");
@@ -47,6 +48,36 @@ public sealed class ModuleSettingsStartCheckTests {
         var act = () => builder.Build().Dispose();
 
         act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void AModuleWithSettings_ListsTheSubsystem_AsAHostRequirement() {
+        var without = Builder();
+        without.Services.AddSingleton(new ModuleSettingDefinitions("Billing", [Currency]));
+        Compose(without);
+        var with = Builder();
+        with.Services.AddSingleton(new ModuleSettingDefinitions("Billing", [Currency]));
+        with.Services.AddElarionSettings();
+        Compose(with);
+
+        ElarionHostRequirements.Of(without.Services, "Billing").Should().ContainSingle().Which.Should().BeEquivalentTo(new {
+            Module = "Billing", Kind = ElarionHostRequirementKind.Settings, Service = typeof(SettingsSubsystem),
+            Reason = "declares settings",
+            Remedy = "call AddElarionSettings (Elarion.Settings), and AddElarionSqlSettings (Elarion.Settings.Sql) to keep "
+                     + "them in the database",
+            IsProvided = false
+        });
+        ElarionHostRequirements.Of(with.Services, "Billing").Should().ContainSingle()
+            .Which.IsProvided.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AModuleWithoutSettings_ListsNoSettingsRequirement() {
+        var builder = Builder();
+        builder.Services.AddSingleton(new ModuleSettingDefinitions("Billing", []));
+        Compose(builder);
+
+        ElarionHostRequirements.Of(builder.Services, "Billing").Should().BeEmpty();
     }
 
     private static HostApplicationBuilder Builder() {
