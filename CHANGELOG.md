@@ -9,6 +9,20 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.EntityFrameworkCore.Identity`, `Elarion.Testing`,
+  ADR-0204, spec 0053). A packaged module knew people only by id: Elarion answered a principal's roles and claims, not
+  its name or its groups, so every module that shows people declared a required port of its own for them, and one that
+  asked for groups one person at a time asked once per row. `IPeopleDirectory` (`Elarion.Abstractions.Identity`)
+  answers, for many string ids in one call and in the scope's tenant, the display names of people
+  (`FindPeopleAsync`) and groups (`FindGroupsAsync`) and the groups of each person (`GroupsOfAsync`); an unknown id is
+  absent, and `FindPersonAsync`, `FindGroupAsync` and `GroupsOfAsync(string)` are single-id extensions. It is a
+  **shared port**: a `[RequiredPort]` declared in an assembly that belongs to no module is now required by every module
+  that injects it through a constructor, so a host that composes such a module and registers no directory refuses to
+  start, `Module Budgets requires IPeopleDirectory, and no implementation is registered.`, and the composition
+  document lists it under the module. Elarion registers none by default.
+  `AddElarionIdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>(name?)` registers one over the Identity tables
+  (users are people, named by user name or a selector; roles are groups), and `InMemoryPeopleDirectory` is one a
+  module's tests fill by hand.
 - **The application's public base URL** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`, ADR-0205, spec 0054).
   A module knew its own path but not the address clients reach the application at, so one that shows a client's base
   URL, puts a link in a mail or registers an OAuth redirect URI or a webhook read it from the current request: wrong

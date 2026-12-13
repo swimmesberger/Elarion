@@ -47,7 +47,7 @@ internal static class PortDiscovery {
     /// <summary>The manifest key; its value is <c>Module|R|global::Type</c> or <c>Module|E|global::Type</c>.</summary>
     public const string ManifestKey = "Elarion.Manifest.Port.v1";
 
-    private const string RequiredPortAttribute = "Elarion.Abstractions.Modules.RequiredPortAttribute";
+    internal const string RequiredPortAttribute = "Elarion.Abstractions.Modules.RequiredPortAttribute";
     private const string ExtensionPointAttribute = "Elarion.Abstractions.Modules.ExtensionPointAttribute";
 
     private static readonly DiagnosticDescriptor PortInNoModule = new(
@@ -79,16 +79,21 @@ internal static class PortDiscovery {
         bool IsPublic,
         LocationInfo Location);
 
-    /// <summary>The ports declared in the current compilation, sorted, with their diagnostics.</summary>
+    /// <summary>
+    /// The ports of the current compilation's modules, sorted, with their diagnostics: the ports they declare, and the
+    /// shared ports they inject (ADR-0204).
+    /// </summary>
     public static IncrementalValueProvider<Result> Collect(IncrementalGeneratorInitializationContext context) {
         var required = Candidates(context, RequiredPortAttribute, true);
         var extension = Candidates(context, ExtensionPointAttribute, false);
+        var modules = ModuleProviders.CollectModules(context);
         return required
             .Combine(extension)
-            .Combine(ModuleProviders.CollectModules(context))
+            .Combine(modules)
             .Combine(ModuleProviders.AssemblyModule(context))
+            .Combine(ModuleDependencyDiscovery.CollectSharedPorts(context, modules))
             .Select(static (source, _) => {
-                var (((requiredPorts, extensionPoints), modules), assemblyModule) = source;
+                var ((((requiredPorts, extensionPoints), modules), assemblyModule), sharedPorts) = source;
                 var ports = new List<Port>();
                 var diagnostics = new List<DiagnosticInfo>();
                 foreach (var candidate in requiredPorts.Concat(extensionPoints)) {
@@ -106,8 +111,10 @@ internal static class PortDiscovery {
                         ports.Add(new Port(module, candidate.IsRequired, candidate.TypeFqn));
                 }
 
+                ports.AddRange(sharedPorts);
                 return new Result(
                     ports
+                        .Distinct()
                         .OrderBy(static p => p.Module, StringComparer.Ordinal)
                         .ThenBy(static p => p.TypeFqn, StringComparer.Ordinal)
                         .ToEquatableArray(),
