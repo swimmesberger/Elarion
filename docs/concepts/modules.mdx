@@ -648,6 +648,104 @@ which module handlers, endpoints, JSON metadata, scheduled jobs, and event consu
 platform registers capability providers up front, and unused providers stay dormant until a feature
 resolves the corresponding application port.
 
+## Composed at build time, not at run time
+
+Elarion's modules cut an application into parts that teams own, as OSGi bundles, Jakarta EE deployments,
+microservices and module federation do. They differ in **when** the parts are put together and **what runs
+separately** afterwards:
+
+- **Elarion composes at build time, into one deployment.** Every module, whether a folder in the application, an
+  assembly of its own or a [packaged module](#a-packaged-module-from-the-template) from NuGet and npm, is a reference
+  of the application. The generators read the referenced assemblies and emit one bootstrapper for the one host; the
+  `elarionUiModules()` Vite plugin imports each UI module statically into the one web build. The result is one host
+  process, one web bundle and the one PostgreSQL the application already runs: a modular monolith.
+- **The other models compose at run time.** A running framework, container or browser loads parts that were built,
+  and usually deployed, on their own, and the parts find each other while the application runs.
+
+The modules are not isolated from each other at run time: they share one process and one memory. Elarion moves their
+isolation to the build instead. A module reaches another only through its
+[contracts](/docs/concepts/cross-module-communication), the boundary analyzer reports any other reference (`ELMOD002`),
+the [start check](#the-start-check) refuses a composition whose dependencies are switched off, and on PostgreSQL the
+database can [refuse reads of another module's tables](#enforced-by-the-database).
+
+### On the backend: OSGi, application servers and microservices
+
+- **OSGi** installs, starts, updates and stops bundles inside a running JVM. Each bundle has its own class loader and
+  declares the packages it imports and exports with versions; bundles publish services in a registry where they appear
+  and disappear while the application runs, so every consumer must cope with a service that is gone. The bundles
+  share one process.
+- **A Jakarta EE application server** runs first, and applications (WAR and EAR archives) are deployed into it and
+  redeployed on their own. The server provides transactions, dependency injection and persistence to them, and gives
+  each deployment its own class loader. The deployments share one process.
+- **Microservices** run each part in a process of its own, usually with a database of its own, deployed on its own
+  schedule and called over the network. They are the only one of these models with **process isolation**: a part that
+  crashes, leaks memory or is overloaded does not take the others with it, and each part scales, and may be written,
+  on its own.
+
+| | Elarion modules | OSGi | Jakarta EE application server | Microservices |
+| --- | --- | --- | --- | --- |
+| Composed | At build time, from the application's references | At run time, by the OSGi framework | At deployment, by the server | At run time, over the network |
+| Unit of deployment | The application | A bundle | An application archive | A service |
+| Process | One | One, shared by the bundles | One, shared by the deployments | One per service |
+| Isolation between parts | At build time: contracts, analyzers, database roles | Class loaders | Class loaders | Processes and the network |
+| Calls between parts | In-process method calls through a module's contract | In-process, through a dynamic service registry | In-process, or remote through the server | Network calls that can fail, time out or be retried |
+| Contract between parts | Checked by the compiler, one version in the build | Resolved by the framework at run time, with version ranges | Resolved by the server at deployment | Versioned APIs, checked when they are called |
+| Data | One PostgreSQL, a schema per module | Not prescribed | Data sources the server provides | Usually a database per service, consistent eventually |
+| A part is missing or broken | The build fails, or the start check refuses to start | The bundle does not resolve; its services stay away | The deployment fails | The service is unavailable; callers degrade |
+| Turning a part off | Configuration [switches a module off](#switching-a-module-off) at start | Stop the bundle | Undeploy the archive | Scale the service to zero |
+
+### In the browser: module federation
+
+Module federation (webpack's Module Federation and its successors for Rspack and Vite) is the frontend's run-time
+model. Each part (a *remote*) is built on its own, deployed to its own URL, and publishes an entry file. The
+application that hosts them fetches that entry in the browser, loads the remote's code from there, and negotiates
+shared libraries such as React with it at run time, so a remote can ship a new version without the host being rebuilt.
+The backends behind the remotes are usually microservices.
+
+| | Elarion UI modules | Module federation |
+| --- | --- | --- |
+| Composed | At build time, from the application's dependencies | At run time, in the browser, from URLs |
+| Deployed | With the application, as one unit | Each remote on its own |
+| Adding or updating a module | Add or bump the dependency, rebuild, redeploy the application | Deploy the remote; the host loads the new code |
+| Contract between parts | Checked by the compiler: the generated vocabulary of `when` clauses, typed route factories | Checked at run time; host and remote can disagree after either deploys |
+| Shared libraries | One copy, resolved at install time (React, the router and Elarion's packages are peers) | Negotiated at run time per shared scope; version mismatches surface in the browser |
+| A part is missing or broken | The build fails | The remote fails to load; the host needs a fallback |
+
+### What only looks like run-time composition
+
+- **Lazy components.** A frontend manifest's lazy component references
+  ([frontend modules](/docs/concepts/frontend-modules)) are code splitting within the one build: the chunk is loaded on
+  first use, but it was built and deployed with everything else.
+- **Packaged modules.** A packaged module is versioned and released on its own, from its module suite, but an
+  application only gets a new version by updating its reference and redeploying. Release is independent; deployment
+  is not.
+- **Switchable modules.** Switching a module off leaves it out of the running application, but its code is in the
+  build; configuration chooses among what was composed and adds nothing.
+
+### Why build time
+
+At the 1–10-node scale Elarion targets, one team or a few ship one application, and run-time composition costs more
+than it gives:
+
+- **Contracts are checked once, by the compiler.** Every module runs in the version it was built and tested with;
+  there is no version skew between parts in production and no part that fails to resolve after a deployment.
+- **Startup is generated, not discovered.** The bootstrapper is ordinary code the generators wrote, so startup is
+  deterministic and stays trimmable and NativeAOT-friendly; nothing scans for assemblies or loads one at run time
+  ([source generation](/docs/concepts/source-generation)).
+- **Calls between modules are method calls.** There is no network hop, serialization, partial failure or distributed
+  transaction between two modules, and one PostgreSQL holds every module's data.
+- **One thing to deploy and operate**, with the nodes of one application behind one load balancer.
+
+What the application gives up is what process isolation and independent deployment buy: a module cannot be deployed,
+scaled or restarted on its own, and a module that exhausts memory or the thread pool affects the others. An
+application that needs that for one module moves the module out of the process: its consumers depend only on its
+`[ModuleContract]`, so the module's own host serves it and the consumers get a client implementing the same contract
+([cross-module communication](/docs/concepts/cross-module-communication#why-not-just-call-the-handler-ihandlersenderihandler)).
+An application whose teams must deploy their frontends on their own schedule replaces the frontend composition with
+module federation. Elarion's composition does not grow toward either: no run-time plugin loading, no module
+federation, no service per module
+([ADR-0032](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0032-frontend-contribution-model.md#non-goals)).
+
 <Cards>
   <Card title="Hosting" href="/docs/capabilities/hosting">
     How the host composes modules and calls the generated bootstrapper.
