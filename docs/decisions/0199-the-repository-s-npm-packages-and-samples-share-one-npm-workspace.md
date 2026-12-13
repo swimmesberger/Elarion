@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0199: The repository's npm packages and samples share one npm workspace"
 description: "The npm packages under src/elarion-* and the samples' web apps and UI packages are the members of one npm workspace declared by a root package.json, with one package-lock.json at the root, so every dependency they share resolves to one copy; tools/check_repo.py fails when a member keeps its own lockfile, when a package links a repository package with file: from outside the workspace, or when the lockfile holds two copies of a package a member declares. Per-package installs with aligned versions and a check, exact pins in each sample, and pnpm are rejected."
-status: draft
+status: stable
 ---
 # ADR-0199: The repository's npm packages and samples share one npm workspace
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
 - Related: [ADR-0112](0112-elarion-ships-ui-components.md) (the UI packages), [ADR-0165](0165-ui-module-discovery-and-route-factories.md)
   (packaged UI modules and their route factories), [spec 0001](../../specs/0001-repository-check.md) (FR-017),

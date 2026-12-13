@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0200: A module schema's client writes its capability vocabulary to vocabulary.ts"
 description: "The TypeScript client generator writes vocabulary.ts for a schema exported for one module: the module's name, permissions, flags and roles as constants and literal unions, an axis the module names nothing on typed never, and ModuleVocabulary for createContributionKit, so a packaged UI module's when clauses are checked against the capabilities the module has; a host schema's output is unchanged."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-12T23:30:00Z }
-status: draft
+status: stable
 ---
 # ADR-0200: A module schema's client writes its capability vocabulary to vocabulary.ts
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
 - Amends: [ADR-0162](0162-an-operation-belongs-to-one-module.md), decision 6, "Nothing new is generated"
 - Related: [ADR-0032](0032-frontend-contribution-model.md) (the typed capability vocabulary),

@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-13
+
+* **Update**: accepted [ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md), [ADR-0199](decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md), [ADR-0200](decisions/0200-a-module-schema-s-client-writes-its-vocabulary.md) and [ADR-0202](decisions/0202-a-module-s-reference-host-exports-its-schema-in-a-test.md), now that the changes they decide are on main
+
 ## 2026-12-12
 
 * **Decision**: [ADR-0202](decisions/0202-a-module-s-reference-host-exports-its-schema-in-a-test.md) proposes that a module's reference host exports its schema in a test, for the module template's UI package client of [spec 0051](../specs/0051-module-template-ui-client.md); [Packaged modules](packaged-modules.md) section 8.2 says how, and the glossary gains Schema test
