@@ -79,6 +79,24 @@ public sealed class JsonContextCoverageAnalyzerTests {
     }
 
     [Fact]
+    public async Task ASettingsValueTypeTheGeneratorDoesNotDescribe_IsNotReported() {
+        // The module's metadata takes its settings' value types when it can describe them; one it cannot may come from
+        // the host's context, as before, so it is no build error.
+        var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + Module +
+            """
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Window(int From, int To);
+
+                [Elarion.Abstractions.Settings.SettingDefinitions]
+                internal static class ClientsSettings {
+                    public static Elarion.Abstractions.Settings.SettingDefinition<Window> Quiet { get; } = null!;
+                }
+            }
+            """);
+
+        diagnostics.Should().NotContain(d => d.Id == "ELRPC016");
+    }
+
+    [Fact]
     public async Task AModuleWithoutAContext_IsReported_WithNoContextToAddTo() {
         var diagnostics = await AnalyzeAsync(Usings + "namespace Sample {\n" + Module + GetClient + "}");
 

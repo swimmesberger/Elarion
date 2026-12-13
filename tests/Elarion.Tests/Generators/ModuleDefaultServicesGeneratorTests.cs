@@ -288,6 +288,47 @@ public sealed class ModuleDefaultServicesGeneratorTests {
         filler.Should().NotContain("JsonContext.Default");
     }
 
+    [Fact]
+    public void Metadata_DescribesTheValueTypesOfTheModulesSettings() {
+        // A module whose only serialized types are its settings' values: the settings manager writes each value as
+        // JSON, so they are roots of the module's metadata like its handlers' requests (gap: a bool? setting failed to
+        // save until the module declared a context of its own).
+        const string source =
+            """
+            namespace Sample.Modules {
+                [Elarion.Abstractions.Modules.AppModule("Gateway")]
+                public static class GatewayModule { }
+
+                public enum Mode { Off, On }
+
+                public sealed record Window(int From, int To);
+
+                [Elarion.Abstractions.Settings.SettingDefinitions]
+                internal static class GatewaySettings {
+                    public static Elarion.Abstractions.Settings.SettingDefinition<bool?> Enabled { get; } = null!;
+                    public static Elarion.Abstractions.Settings.SettingDefinition<int?> TimeoutSeconds { get; } = null!;
+                    public static Elarion.Abstractions.Settings.SettingDefinition<string> TimeZone { get; } = null!;
+                    public static readonly Elarion.Abstractions.Settings.SettingDefinition<Mode> DefaultMode = null!;
+                    public static Elarion.Abstractions.Settings.SettingDefinition<Window> Quiet { get; } = null!;
+                }
+
+                // Not a settings container: its definitions are no roots.
+                internal static class Elsewhere {
+                    public static Elarion.Abstractions.Settings.SettingDefinition<System.DateOnly> Ignored { get; } = null!;
+                }
+            }
+            """;
+
+        var metadata = Run(source).GeneratedTrees.Select(tree => tree.GetText().ToString())
+            .Should().ContainSingle(text => text.Contains("class GatewayModuleElarionJsonMetadata")).Subject;
+
+        foreach (var type in new[] {
+                     "bool?", "int?", "string", "global::Sample.Modules.Mode", "global::Sample.Modules.Window",
+                 })
+            metadata.Should().Contain($"if (type == typeof({type}))");
+        metadata.Should().NotContain("typeof(global::System.DateOnly)");
+    }
+
     [Theory]
     [InlineData("ModuleDefaultsModules")]
     [InlineData("ModuleDefaultsJsonFillers")]
