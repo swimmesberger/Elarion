@@ -1,0 +1,192 @@
+using Elarion.Abstractions.Hosting;
+using Elarion.Modules;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Elarion.Hosting;
+
+/// <summary>What a host requirement is: a required port, or the provider of a capability a module's handlers use.</summary>
+public enum ElarionHostRequirementKind {
+    /// <summary>A <c>[RequiredPort]</c> of the module: exactly one implementation (ADR-0153).</summary>
+    RequiredPort,
+
+    /// <summary>The provider of a capability the module's handlers use, such as the audit trail of an <c>[Auditable]</c> handler (ADR-0152).</summary>
+    Capability
+}
+
+/// <summary>
+/// A service a composed module needs from every host that composes it (spec 0055): one of its required ports, or the
+/// provider of a capability its handlers use. Listed by <see cref="ElarionHostRequirements"/>, from the registrations
+/// the start check refuses on.
+/// </summary>
+public sealed record ElarionHostRequirement {
+    /// <summary>The module that needs the service.</summary>
+    public required string Module { get; init; }
+
+    /// <summary>Whether it is a required port or a capability's provider.</summary>
+    public required ElarionHostRequirementKind Kind { get; init; }
+
+    /// <summary>The capability, for a <see cref="ElarionHostRequirementKind.Capability"/>; otherwise <see langword="null"/>.</summary>
+    public ElarionCapability? Capability { get; init; }
+
+    /// <summary>The service the host registers: the port's interface, or the capability's provider.</summary>
+    public required Type Service { get; init; }
+
+    /// <summary>The module's handlers that use the capability, in registration order; empty for a required port.</summary>
+    public IReadOnlyList<string> Handlers { get; init; } = [];
+
+    /// <summary>Why the module needs it: <c>required port</c>, or the capability's handlers (<c>[Auditable] handlers: AddItem, RemoveItem</c>).</summary>
+    public required string Reason { get; init; }
+
+    /// <summary>What the host does to provide it, as the start check says it (<c>reference Elarion.Auditing.PostgreSql</c>).</summary>
+    public required string Remedy { get; init; }
+
+    /// <summary>What the host's registrations give the service: the names of its implementations.</summary>
+    public required IReadOnlyList<string> Implementations { get; init; }
+
+    /// <summary>
+    /// Whether the registrations provide it: exactly one implementation of a required port, at least one provider of a
+    /// capability. A host refuses to start while a requirement of a module that is switched on is not provided.
+    /// </summary>
+    public required bool IsProvided { get; init; }
+}
+
+/// <summary>
+/// The host requirements of the composed modules (spec 0055): every required port, and the provider of every capability
+/// their handlers use, read from the host's registrations without building a provider. The start check refuses the
+/// requirements that are not provided, so a list written from it before start says what the host will refuse.
+/// </summary>
+/// <example>
+/// <code>
+/// var builder = ReferenceHost.Compose("Host=unused");     // builder.AddElarion(…) called, not built
+/// foreach (var requirement in ElarionHostRequirements.Of(builder.Services, "TimeTracking"))
+///     Console.WriteLine($"{requirement.Service.Name} ({requirement.Reason}): {requirement.Remedy}.");
+/// // IOwnerDirectory (required port): register exactly one implementation.
+/// // IAuditTrail ([Auditable] handlers: AddItem): reference Elarion.Auditing.PostgreSql.
+/// </code>
+/// </example>
+public static class ElarionHostRequirements {
+    private const string PortRemedy = "register exactly one implementation";
+
+    /// <summary>
+    /// The host requirements of <paramref name="module"/>: its required ports by interface name, then the providers of
+    /// its capabilities by capability. A module that is switched off, or not composed, has none.
+    /// </summary>
+    /// <param name="services">The host's registrations, after <c>AddElarion</c>.</param>
+    /// <param name="module">The module's name.</param>
+    public static IReadOnlyList<ElarionHostRequirement> Of(IServiceCollection services, string module) {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(module);
+        return Listed(services)
+            .Where(requirement => string.Equals(requirement.Module, module, StringComparison.Ordinal))
+            .ToList();
+    }
+
+    /// <summary>The host requirements of every composed module that is switched on, by module, then as <see cref="Of(IServiceCollection, string)"/> orders them.</summary>
+    /// <param name="services">The host's registrations, after <c>AddElarion</c>.</param>
+    public static IReadOnlyList<ElarionHostRequirement> Of(IServiceCollection services) {
+        ArgumentNullException.ThrowIfNull(services);
+        return Listed(services)
+            .OrderBy(static requirement => requirement.Module, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    // The listed requirements, sorted for a document: a module's ports, then its capabilities. The capabilities whose
+    // provider is not the host's to choose are left out: a transaction needs the database the host names (a requirement
+    // of every host), and a feature gate's flag is declared by a module, so it is listed only when no module declares it.
+    private static IEnumerable<ElarionHostRequirement> Listed(IServiceCollection services) {
+        return All(services)
+            .Where(static requirement => requirement.Capability switch {
+                ElarionCapability.Transactions => false,
+                ElarionCapability.FeatureFlags => !requirement.IsProvided,
+                _ => true
+            })
+            .OrderBy(static requirement => requirement.Kind)
+            .ThenBy(static requirement => requirement.Kind == ElarionHostRequirementKind.RequiredPort
+                ? requirement.Service.Name
+                : requirement.Capability.ToString(), StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Every requirement the start check checks, in registration order: the required ports, then the capabilities in
+    /// the order a module first used them, each with its handlers in registration order.
+    /// </summary>
+    internal static List<ElarionHostRequirement> All(IServiceCollection services) {
+        var requirements = new List<ElarionHostRequirement>();
+        var ports = services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<ElarionPort>()
+            .Where(static port => port.IsRequired)
+            .Distinct();
+        foreach (var port in ports) {
+            var implementations = services
+                .Where(descriptor => descriptor.ServiceType == port.Type && !descriptor.IsKeyedService)
+                .Select(DescribeImplementation)
+                .ToList();
+            requirements.Add(new ElarionHostRequirement {
+                Module = port.Module,
+                Kind = ElarionHostRequirementKind.RequiredPort,
+                Service = port.Type,
+                Reason = "required port",
+                Remedy = PortRemedy,
+                Implementations = implementations,
+                IsProvided = implementations.Count == 1
+            });
+        }
+
+        var uses = services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<ElarionCapabilityUse>()
+            .GroupBy(static use => (use.Capability, use.Module));
+        foreach (var group in uses) {
+            if (ElarionComposition.ProviderOf(group.Key.Capability) is not { } provider)
+                continue;
+
+            var handlers = group.Select(static use => use.Handler).Distinct(StringComparer.Ordinal).ToList();
+            var implementations = services
+                .Where(descriptor => !descriptor.IsKeyedService && Provides(descriptor, provider.Service))
+                .Select(DescribeImplementation)
+                .ToList();
+            requirements.Add(new ElarionHostRequirement {
+                Module = group.Key.Module,
+                Kind = ElarionHostRequirementKind.Capability,
+                Capability = group.Key.Capability,
+                Service = provider.Service,
+                Handlers = handlers,
+                Reason = $"{HandlersThat(group.Key.Capability)}: {string.Join(", ", handlers)}",
+                Remedy = provider.Remedy,
+                Implementations = implementations,
+                IsProvided = implementations.Count > 0
+            });
+        }
+
+        return requirements;
+    }
+
+    internal static string DescribeImplementation(ServiceDescriptor descriptor) {
+        return (descriptor as ModuleContractServiceDescriptor)?.Implementation.Name
+               ?? descriptor.ImplementationType?.Name
+               ?? descriptor.ImplementationInstance?.GetType().Name
+               ?? "a factory";
+    }
+
+    // An open generic registration provides every constructed form of its service.
+    private static bool Provides(ServiceDescriptor descriptor, Type service) {
+        return descriptor.ServiceType == service
+               || (service.IsConstructedGenericType && descriptor.ServiceType == service.GetGenericTypeDefinition());
+    }
+
+    private static string HandlersThat(ElarionCapability capability) {
+        return capability switch {
+            ElarionCapability.Validation => "handlers that validate their request",
+            ElarionCapability.Caching => "handlers that cache their results",
+            ElarionCapability.Resilience => "[Resilient] handlers",
+            ElarionCapability.Idempotency => "idempotent handlers",
+            ElarionCapability.Auditing => "[Auditable] handlers",
+            ElarionCapability.FeatureFlags => "handlers behind a feature gate",
+            ElarionCapability.Transactions => "handlers that run in a transaction",
+            _ => $"handlers that use {capability}"
+        };
+    }
+}

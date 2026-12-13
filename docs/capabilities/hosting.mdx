@@ -186,6 +186,27 @@ Three rules hold for every default, and the checks enforce them:
 A host that sets another container factory replaces the one that checks at build; the start check then says the
 same at start.
 
+### A module's host requirements
+
+What the composition refuses for a module can be read before a host starts:
+`ElarionHostRequirements.Of(builder.Services, "TimeTracking")` lists, from the registrations after `AddElarion`
+without building a provider, the module's **host requirements**: each required port, and the provider of each
+capability its handlers use, with the handlers, the remedy above and whether the registrations provide it. The start
+check refuses exactly the requirements it reports as not provided
+([spec 0055](https://github.com/swimmesberger/Elarion/blob/main/specs/0055-module-web-host.md)). A transaction needs
+the database, which every host names, and a feature gate's flag comes from the module that declares it, so neither is
+listed unless it is missing.
+
+```csharp
+foreach (var requirement in ElarionHostRequirements.Of(builder.Services, "TimeTracking"))
+    Console.WriteLine($"{requirement.Service.Name} ({requirement.Reason}): {requirement.Remedy}.");
+// IWorkerDirectory (required port): register exactly one implementation.
+// IAuditTrail ([Auditable] handlers: RecordTime): reference Elarion.Auditing.PostgreSql.
+```
+
+A packaged module's [requirements test](/docs/concepts/modules#a-packaged-module-from-the-template) writes this list
+into its README, and the [composition document](#the-composition-document) lists each module's capabilities.
+
 ## Migrations and other host calls
 
 Migrations stay a host call. Register `AddElarionMigrations()` before `AddElarion`, so the migration plan starts before
@@ -274,6 +295,9 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "extensionPoints": [
         { "type": "TimeTracking.Contract.ITimeEntryRule", "contributions": ["Payroll.NoBlockBeyondADay"] }
       ],
+      "capabilities": [
+        { "capability": "Transactions", "service": "Elarion.Abstractions.Pipeline.IUnitOfWork", "handlers": ["RecordTime"], "provided": true }
+      ],
       "operations": ["timeTracking.exportCsv", "timeTracking.record"],
       "permissions": ["timeTracking.exportCsv", "timeTracking.record"],
       "roles": [],
@@ -301,6 +325,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "readSurface": [],
       "requiredPorts": [],
       "extensionPoints": [],
+      "capabilities": [],
       "operations": ["statistics.earnings", "statistics.hoursByPerson", "statistics.hoursByProject"],
       "permissions": ["statistics.earnings", "statistics.hoursByPerson", "statistics.hoursByProject"],
       "roles": [],
@@ -325,6 +350,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 | `schema` | The schema it owns, whose migration stream it brings, or `null` |
 | `requiredPorts` | Each required port and the types registered for it: exactly one when the host starts; a factory registration is shown as `a factory`; a module's `[Service]` registered under a module contract, resolved through its generated [contract forwarder](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know), is shown by its type |
 | `extensionPoints` | Each extension point and its contributions, any number |
+| `capabilities` | Each capability the module's handlers use whose provider the host registers, the provider's service, the handlers, and whether the host's registrations provide it; the start check refuses the host when one is `false` ([host requirements](#a-modules-host-requirements)) |
 | `operations` | The names of its operations on the [operation wire](/docs/capabilities/transports/operations), each served at `{prefix}/{operation}`; an operation off the wire (MCP or a connection only) is not listed |
 | `permissions`, `roles`, `flags` | What the module declares in the permission catalog and its feature flags |
 | `jobs` | The scheduled jobs of the host |

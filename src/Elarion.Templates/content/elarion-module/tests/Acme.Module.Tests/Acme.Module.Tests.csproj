@@ -22,7 +22,9 @@
     <PackageReference Include="Elarion.Schema" Version="0.0.0-elarion" />
 <!--#endif -->
     <PackageReference Include="Elarion.Testing.PostgreSql" Version="0.0.0-elarion" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+    <!-- The reference host is a web host served in memory, so the tests call the module's routes over HTTP; it brings
+         Elarion.AspNetCore, by which the bootstrapper maps the module's [HttpEndpoint] and MapEndpoints routes. -->
+    <PackageReference Include="Elarion.Testing.AspNetCore" Version="0.0.0-elarion" />
     <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.3" />
   </ItemGroup>
 

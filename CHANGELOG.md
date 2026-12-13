@@ -44,6 +44,20 @@ minor releases may include breaking changes.
   or revoked key needs writing again. A host composed with `AddElarion` refuses to start when a composed module's type
   injects `IColumnProtector` and none is registered (`ElarionCapability.ProtectedColumns`), and, outside Development,
   when the key ring is not persisted.
+- **A packaged module's HTTP routes are tested in its reference host, and what a host must give it is listed before
+  start** (`Elarion.Testing.AspNetCore`, `Elarion`, `Elarion.Templates`, spec 0055). The module template's reference
+  host had no HTTP, so a module's `[HttpEndpoint]` and `MapEndpoints` routes went untested; and an `[Auditable]`
+  handler made an audit trail a host requirement that only the start check named. The new package's
+  `ElarionWebTestFixture` serves a host the test composes on a `WebApplicationBuilder` in memory, with every Elarion
+  route mapped; `CreateClient(user)` calls it as that user, whatever authentication the host has, and makes the next
+  test scope start from a reset. `ElarionHostRequirements.Of(services, module)` lists a module's required ports and the
+  providers of the capabilities its handlers use, from the registrations before a provider is built; the start check
+  now refuses from the same list, with the same sentences. The composition document lists each module's
+  `"capabilities"` and whether the host provides them. A module created with `dotnet new elarion-module` gets the web
+  fixture as its reference host (its test project references `Elarion.Testing.AspNetCore` in place of
+  `Microsoft.Extensions.Hosting`), an install test over HTTP, and a requirements test that writes the list into its
+  README between `<!-- elarion:host-requirements -->` markers. A module made from an earlier template keeps working;
+  to adopt the change, take the template's `ReferenceHost.cs`, `RequirementsTests.cs` and README block.
 - **The module template's UI package generates its client** (`Elarion.Templates`, `Elarion.Schema`, ADR-0202, spec
   0051). A module created with `dotnet new elarion-module --ui` wrote its module name and permissions by hand and had
   no client: a module's reference host is a test project, which the schema tool cannot run. Its test project now has a

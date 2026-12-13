@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Test support for an Elarion web host a test composes (spec 0055): ElarionWebTestFixture, the Elarion.Testing.Sql fixture of a host on a WebApplicationBuilder, served in memory through ASP.NET's TestServer with every Elarion route mapped, whose HTTP clients call it as a given caller. For a packaged module's reference host and any host without an entry point; an application with a Program keeps WebApplicationFactory.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Testing.Sql\Elarion.Testing.Sql.csproj"/>
+    <ProjectReference Include="..\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>

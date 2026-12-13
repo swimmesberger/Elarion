@@ -24,49 +24,32 @@ internal sealed class ElarionStartCheck(
         if (database is null)
             gaps.Add("The host names no database: call UsePostgreSql, UseSqlite or UseInMemory in AddElarion.");
 
-        // A capability without its provider is said once, naming the first handler that uses it. A missing unit of
-        // work is the database check's to say when the host named no database.
-        var uses = services
-            .Where(static descriptor => !descriptor.IsKeyedService)
-            .Select(static descriptor => descriptor.ImplementationInstance)
-            .OfType<ElarionCapabilityUse>()
-            .GroupBy(static use => use.Capability);
-        foreach (var group in uses) {
-            if (ElarionComposition.ProviderOf(group.Key) is not { } provider || IsRegistered(services, provider.Service))
-                continue;
-
+        // The host requirements the registrations do not provide (spec 0055): what ElarionHostRequirements lists is
+        // what the host refuses. A capability without its provider is said once, naming the first handler that uses it;
+        // a missing unit of work is the database check's to say when the host named no database. A required port is
+        // said per module.
+        var requirements = ElarionHostRequirements.All(services);
+        var capabilities = requirements
+            .Where(static r => r is { Kind: ElarionHostRequirementKind.Capability, IsProvided: false })
+            .GroupBy(static r => r.Capability!.Value);
+        foreach (var group in capabilities) {
             if (group.Key == ElarionCapability.Transactions && database is null)
                 continue;
 
-            var list = group.ToList();
-            var first = list[0];
-            var more = list.Count > 1 ? $" (and {list.Count - 1} more)" : string.Empty;
+            var first = group.First();
+            var more = group.Sum(static r => r.Handlers.Count) - 1;
             // A protected column's use names the type that injects the protector, a handler or a service.
             var kind = group.Key == ElarionCapability.ProtectedColumns ? "Type" : "Handler";
             gaps.Add(
-                $"{kind} {first.Handler} of module {first.Module}{more} {ElarionComposition.Describe(group.Key)}, "
-                + $"and no {provider.Service.Name} is registered: {provider.Remedy}.");
+                $"{kind} {first.Handlers[0]} of module {first.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} "
+                + $"{ElarionComposition.Describe(group.Key)}, and no {first.Service.Name} is registered: {first.Remedy}.");
         }
 
-        // A required port needs exactly one implementation; an extension point takes any number, none included.
-        var ports = services
-            .Where(static descriptor => !descriptor.IsKeyedService)
-            .Select(static descriptor => descriptor.ImplementationInstance)
-            .OfType<ElarionPort>()
-            .Where(static port => port.IsRequired)
-            .Distinct();
-        foreach (var port in ports) {
-            var implementations = services
-                .Where(descriptor => descriptor.ServiceType == port.Type && !descriptor.IsKeyedService)
-                .Select(DescribeImplementation)
-                .ToList();
-            if (implementations.Count == 0)
-                gaps.Add($"Module {port.Module} requires {port.Type.Name}, and no implementation is registered.");
-            else if (implementations.Count > 1)
-                gaps.Add(
-                    $"Module {port.Module} requires exactly one {port.Type.Name}, and {implementations.Count} "
-                    + $"implementations are registered: {string.Join(", ", implementations)}.");
-        }
+        foreach (var port in requirements.Where(static r => r is { Kind: ElarionHostRequirementKind.RequiredPort, IsProvided: false }))
+            gaps.Add(port.Implementations.Count == 0
+                ? $"Module {port.Module} requires {port.Service.Name}, and no implementation is registered."
+                : $"Module {port.Module} requires exactly one {port.Service.Name}, and {port.Implementations.Count} "
+                  + $"implementations are registered: {string.Join(", ", port.Implementations)}.");
 
         return gaps;
     }
@@ -101,20 +84,6 @@ internal sealed class ElarionStartCheck(
 
     public Task StopAsync(CancellationToken cancellationToken) {
         return Task.CompletedTask;
-    }
-
-    private static bool IsRegistered(IServiceCollection services, Type service) {
-        return services.Any(descriptor => !descriptor.IsKeyedService
-                                          && (descriptor.ServiceType == service
-                                              || (service.IsConstructedGenericType
-                                                  && descriptor.ServiceType == service.GetGenericTypeDefinition())));
-    }
-
-    private static string DescribeImplementation(ServiceDescriptor descriptor) {
-        return (descriptor as ModuleContractServiceDescriptor)?.Implementation.Name
-               ?? descriptor.ImplementationType?.Name
-               ?? descriptor.ImplementationInstance?.GetType().Name
-               ?? "a factory";
     }
 }
 

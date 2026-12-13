@@ -1,0 +1,138 @@
+using AwesomeAssertions;
+using Elarion.Abstractions.Auditing;
+using Elarion.Abstractions.Hosting;
+using Elarion.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Xunit;
+
+namespace Elarion.Tests.Hosting;
+
+/// <summary>
+/// A composed module's host requirements (spec 0055, FR-009, FR-010): its required ports and the providers of the
+/// capabilities its handlers use, read from the host's registrations before a provider is built, and the same list the
+/// start check refuses on.
+/// </summary>
+public sealed class ElarionHostRequirementsTests {
+    public interface IWorkerDirectory;
+
+    public interface IClock;
+
+    private sealed class StaffDirectory : IWorkerDirectory;
+
+    private sealed class Trail : IAuditTrail {
+        public ValueTask<AuditRecordDurability> RecordAsync(Func<AuditRecord> buildRecord, CancellationToken cancellationToken) {
+            throw new NotSupportedException();
+        }
+
+        public ValueTask RecordDetachedAsync(AuditRecord record, CancellationToken cancellationToken) {
+            throw new NotSupportedException();
+        }
+    }
+
+    [Fact]
+    public void AModulesRequirements_AreItsPorts_ThenItsCapabilities_InOrder() {
+        var builder = Compose(elarion => {
+            Use(elarion, ElarionCapability.Auditing, "RemoveItem");
+            Use(elarion, ElarionCapability.Auditing, "AddItem");
+            Use(elarion, ElarionCapability.Caching, "ListItems");
+            elarion.RequirePort("Items", typeof(IWorkerDirectory));
+            elarion.RequirePort("Items", typeof(IClock));
+        });
+
+        var requirements = ElarionHostRequirements.Of(builder.Services, "Items");
+
+        requirements.Select(static r => r.Service.Name).Should().Equal("IClock", "IWorkerDirectory", "IAuditTrail", "IHandlerCache");
+        requirements[0].Should().BeEquivalentTo(new {
+            Module = "Items", Kind = ElarionHostRequirementKind.RequiredPort, Reason = "required port",
+            Remedy = "register exactly one implementation", IsProvided = false
+        });
+        requirements[2].Should().BeEquivalentTo(new {
+            Kind = ElarionHostRequirementKind.Capability, Capability = ElarionCapability.Auditing,
+            Handlers = new[] { "RemoveItem", "AddItem" }, Reason = "[Auditable] handlers: RemoveItem, AddItem",
+            Remedy = "reference Elarion.Auditing.PostgreSql", IsProvided = false
+        });
+    }
+
+    [Fact]
+    public void ARequirementTheHostRegisters_IsProvided_NamingItsImplementation() {
+        var builder = Compose(elarion => {
+            Use(elarion, ElarionCapability.Auditing, "AddItem");
+            elarion.RequirePort("Items", typeof(IWorkerDirectory));
+        });
+        builder.Services.AddSingleton<IWorkerDirectory, StaffDirectory>();
+        builder.Services.AddSingleton<IAuditTrail, Trail>();
+
+        var requirements = ElarionHostRequirements.Of(builder.Services, "Items");
+
+        requirements.Should().AllSatisfy(static r => r.IsProvided.Should().BeTrue());
+        requirements.Select(static r => r.Implementations.Single()).Should().Equal("StaffDirectory", "Trail");
+        builder.Build().Dispose();
+    }
+
+    [Fact]
+    public void ARequiredPortWithTwoImplementations_IsNotProvided() {
+        var builder = Compose(elarion => elarion.RequirePort("Items", typeof(IWorkerDirectory)));
+        builder.Services.AddSingleton<IWorkerDirectory, StaffDirectory>();
+        builder.Services.AddSingleton<IWorkerDirectory, StaffDirectory>();
+
+        ElarionHostRequirements.Of(builder.Services, "Items").Single().IsProvided.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TheDatabaseAndADeclaredFlag_AreNotListed_AnUndeclaredFlagIs() {
+        var builder = Compose(elarion => {
+            Use(elarion, ElarionCapability.Transactions, "AddItem");
+            Use(elarion, ElarionCapability.FeatureFlags, "AddItem");
+        });
+
+        ElarionHostRequirements.Of(builder.Services, "Items").Select(static r => r.Capability)
+            .Should().Equal(ElarionCapability.FeatureFlags);
+    }
+
+    [Fact]
+    public void AnotherModulesRequirements_AreNotListed_AndAllModulesAreListedByModule() {
+        var builder = Compose(elarion => {
+            elarion.RequirePort("Payroll", typeof(IClock));
+            elarion.RequirePort("Items", typeof(IWorkerDirectory));
+        });
+
+        ElarionHostRequirements.Of(builder.Services, "Items").Should().ContainSingle()
+            .Which.Service.Should().Be<IWorkerDirectory>();
+        ElarionHostRequirements.Of(builder.Services, "Nobody").Should().BeEmpty();
+        ElarionHostRequirements.Of(builder.Services).Select(static r => r.Module).Should().Equal("Items", "Payroll");
+    }
+
+    [Fact]
+    public void TheStartCheck_RefusesWhatTheListSaysIsNotProvided() {
+        var builder = Compose(elarion => {
+            Use(elarion, ElarionCapability.Auditing, "AddItem");
+            Use(elarion, ElarionCapability.Auditing, "RemoveItem");
+            elarion.RequirePort("Items", typeof(IWorkerDirectory));
+        });
+        var missing = ElarionHostRequirements.Of(builder.Services, "Items").Where(static r => !r.IsProvided).ToList();
+
+        var act = () => builder.Build();
+
+        missing.Should().HaveCount(2);
+        var message = act.Should().Throw<InvalidOperationException>().Which.Message;
+        message.Should().Contain(
+            "Handler AddItem of module Items (and 1 more) is [Auditable], and no IAuditTrail is registered: reference Elarion.Auditing.PostgreSql.");
+        message.Should().Contain("Module Items requires IWorkerDirectory, and no implementation is registered.");
+    }
+
+    // What a module's generated registration records for a handler that uses a capability.
+    private static void Use(IElarionBuilder elarion, ElarionCapability capability, string handler) {
+        elarion.Services.AddSingleton(new ElarionCapabilityUse { Capability = capability, Module = "Items", Handler = handler });
+    }
+
+    private static HostApplicationBuilder Compose(Action<IElarionBuilder> compose) {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
+            EnvironmentName = Environments.Production
+        });
+        builder.Services.AddLogging();
+        ElarionComposition.Compose(builder, static elarion => elarion.UseInMemory(), compose, static (services, validate) =>
+            services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
+        return builder;
+    }
+}
