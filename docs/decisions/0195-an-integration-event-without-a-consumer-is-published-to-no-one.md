@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0195: An integration event without a consumer is published to no one"
 description: "The outbox writes nothing and returns when the application registers no consumer of a published integration event, instead of failing the publishing command, so a packaged module can announce its events in every application that composes it."
-status: draft
+status: stable
 ---
 # ADR-0195: An integration event without a consumer is published to no one
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
 - Amends: [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md), "Publishing fails before persistence when the
   event has no registered consumer"

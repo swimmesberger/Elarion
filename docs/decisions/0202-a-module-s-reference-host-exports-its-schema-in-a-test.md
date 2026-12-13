@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0202: A module's reference host exports its schema in a test"
 description: "A packaged module's reference host is a test project, which the schema tool cannot run; the module template's schema test builds the reference host without starting it, exports the module's schema through a new OperationSchemaExporter overload over the host's services, writes web/rpc-schema.json when it is missing and rewrites it and fails when it differs; the UI package generates its client from it before it builds, and the template ships nothing generated."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-13T01:30:00Z }
-status: draft
+status: stable
 ---
 # ADR-0202: A module's reference host exports its schema in a test
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-13
 - Related: [ADR-0162](0162-an-operation-belongs-to-one-module.md) (the module schema),
   [ADR-0163](0163-module-tooling.md) (the module template, whose UI package waited for its client),
