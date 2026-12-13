@@ -1004,8 +1004,8 @@ framework on purpose; such edges are warnings (`ELMOD028`, `ELMOD029`, the start
 _Avoid_: module sandbox, module isolation, tenant boundary (a different line)
 
 **Module code**:
-The handler, stream handler, event consumer, scheduled job, actor, connection handler, migration step, hosted service
-or contract implementation that runs now (`ModuleCode.Current`), whose module's role the SQL session takes on for its
+The handler, stream handler, event consumer, scheduled job, actor, connection handler, migration step, hosted service,
+route a module maps itself, or contract implementation that runs now (`ModuleCode.Current`), whose module's role the SQL session takes on for its
 statements while the host enforces module boundaries; with none, the session takes on the application's role (ADR-0172,
 ADR-0181).
 _Avoid_: current module, module context, ambient module
