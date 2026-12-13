@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+* **Update**: [ADR-0205](decisions/0205-the-application-s-public-base-url.md) is accepted with [spec 0054](../specs/0054-public-base-url.md) implemented: `IPublicBaseUrl` and `PublicBaseUrl`, the tus `Location` header and the cross-origin protection follow it
+* **Decision**: [ADR-0205](decisions/0205-the-application-s-public-base-url.md) proposes the application's public base URL, a scoped seam with a configured default that fails closed outside Development, for modules that build absolute URLs; [spec 0054](../specs/0054-public-base-url.md) says what it must do; the glossary gains Public base URL
 * **Update**: accepted [ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md), [ADR-0199](decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md), [ADR-0200](decisions/0200-a-module-schema-s-client-writes-its-vocabulary.md) and [ADR-0202](decisions/0202-a-module-s-reference-host-exports-its-schema-in-a-test.md), now that the changes they decide are on main
 
 ## 2026-12-12

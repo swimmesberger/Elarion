@@ -28,7 +28,7 @@ public static class CalDavAppPasswordScopeExtensions {
 /// <example>
 /// <code>
 /// var feed = await appPasswords.CreateAsync(user.UserId, "Outlook", AppPasswordScope.CalendarFeed(address), ct);
-/// Uri url = links.FeedUrl(new Uri("https://app.example.com"), feed.Value);   // https://app.example.com/dav/feeds/elap_….ics
+/// Uri url = links.FeedUrl(publicBaseUrl.GetRequired(), feed.Value);   // https://app.example.com/dav/feeds/elap_….ics
 /// </code>
 /// </example>
 public sealed class CalDavLinks(IOptions<WebDavOptions> options) {
@@ -42,7 +42,7 @@ public sealed class CalDavLinks(IOptions<WebDavOptions> options) {
     }
 
     /// <summary>The absolute URL of the feed of <paramref name="feed"/> on the application at <paramref name="origin"/>.</summary>
-    /// <param name="origin">The application's public origin and path base, such as <c>https://app.example.com</c>.</param>
+    /// <param name="origin">The application's public base URL, such as <c>https://app.example.com</c>: <c>IPublicBaseUrl.GetRequired()</c>.</param>
     /// <param name="feed">The feed token, as <c>IAppPasswords.CreateAsync</c> returned it.</param>
     public Uri FeedUrl(Uri origin, AppPasswordIssued feed) {
         ArgumentNullException.ThrowIfNull(origin);

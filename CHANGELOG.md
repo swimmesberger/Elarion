@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The application's public base URL** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`, ADR-0205, spec 0054).
+  A module knew its own path but not the address clients reach the application at, so one that shows a client's base
+  URL, puts a link in a mail or registers an OAuth redirect URI or a webhook read it from the current request: wrong
+  behind a proxy without forwarded headers, missing in a scheduled job, and, for a link sent to someone else, whatever
+  `Host` the caller wrote. A host now states it once as the configuration value `PublicBaseUrl` (such as
+  `https://example.com/suite`), and a module asks the scoped seam `IPublicBaseUrl` (`Elarion.Abstractions.Hosting`):
+  `ToAbsoluteUrl("/ai-gateway/v1")` gives the absolute URL of an application-relative path, `GetRequired()` the base URL
+  and `Find()` the base URL or `null`. Unset, building a URL fails with a sentence naming `PublicBaseUrl`, except in a
+  request in the Development environment, which supplies the request's scheme, host and path base. A malformed value
+  refuses the start. An application with a domain per tenant registers its own `IPublicBaseUrl`.
 - **The module template's UI package generates its client** (`Elarion.Templates`, `Elarion.Schema`, ADR-0202, spec
   0051). A module created with `dotnet new elarion-module --ui` wrote its module name and permissions by hand and had
   no client: a module's reference host is a test project, which the schema tool cannot run. Its test project now has a
@@ -895,6 +905,11 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Upload `Location` headers and the cross-origin protection follow the public base URL** (`Elarion.Blobs.Tus`,
+  `Elarion.AspNetCore`, spec 0054). The tus endpoints start their `Location` header with `IPublicBaseUrl` when the host
+  knows one, and build it from the request as before when it does not. The cross-origin protection treats the public
+  base URL's origin as the request's own, so a host behind a proxy without forwarded headers that sets `PublicBaseUrl`
+  no longer needs to repeat its origin in `AllowedOrigins` for browsers without Fetch Metadata.
 - **BREAKING: what a declared query answers follows what its statement returns** (`Elarion.Sql`, ADR-0197,
   spec 0047). Three methods that built before answer differently or fail the build. `Task<int>` over a statement with
   `RETURNING` answers the value returned, not the rows changed: count the rows in the SQL, or answer `List<T>`.
