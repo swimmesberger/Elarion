@@ -1,6 +1,6 @@
 ---
 title: Packaged UI modules
-description: A module's UI shipped as an npm package, found among the application's dependencies by its package.json marker with the elarionUiModules Vite plugin, its classes added to Tailwind's sources, and its pages mounted with one typed line through its route factory.
+description: A module's UI shipped as an npm package, found among the application's dependencies by its package.json marker with the elarionUiModules Vite plugin, its classes added to Tailwind's sources, its pages mounted with one typed line through its route factory, and its navigation following where the application mounts them.
 ---
 
 An application's own frontend modules live in its folder and are found by a glob over `./modules/*`. A **packaged UI
@@ -14,7 +14,7 @@ the way its host finds the module's backend, from what it references, at build t
 | The marker, `"elarion": { "module": "<name>" }` | the UI package's `package.json` |
 | The Vite plugin `elarionUiModules()` | `@swimmesberger/elarion-contributions/vite` |
 | The virtual module `virtual:elarion-ui-modules` and its types | served by the plugin; types in `@swimmesberger/elarion-contributions/vite-client` |
-| `RouteFactory`, the type of a module's `routes` | `@swimmesberger/elarion-contributions/tanstack-router` |
+| `RouteFactory`, the type of a module's `routes`, and `moduleMounts(router)` | `@swimmesberger/elarion-contributions/tanstack-router` |
 
 ## The UI package
 
@@ -109,7 +109,11 @@ export function routes<TParent extends AnyRoute, const TPath extends string = "t
   parent: TParent,
   path: TPath = "time-tracking" as TPath
 ) {
-  const module = createRoute({ getParentRoute: () => parent, path })
+  const module = createRoute({
+    getParentRoute: () => parent,
+    path,
+    staticData: { elarion: { module: "TimeTracking" } },
+  })
   const week = createRoute({
     getParentRoute: () => module,
     path: "/",
@@ -143,9 +147,47 @@ A factory typed `(parent: AnyRoute, path?: string)` runs the same, but its full 
 the application's `Link to` then accepts any string. Keep both generic parameters.
 </Callout>
 
-**The module's navigation names its default path.** Its manifest is static data, read before any route is
-registered, so its navigation items point at `/time-tracking` whatever the application passes. Pass a path to resolve
-a collision between modules, and keep the default where the module's own navigation must lead.
+The top route carries the module's name in `staticData` (the same `elarion.module` as the package's marker). The
+`/tanstack-router` entry types that field on every route; it is how the application finds where it mounted the module,
+so the module's navigation can follow.
+
+## Navigation that follows the mount
+
+The application says where a module's pages hang only in its route line, and the module's manifest is data written
+before that line runs. So the module writes its navigation target relative to its own routes, and the registry
+resolves it against the route tree
+([ADR-0201](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md)):
+
+```ts title="@acme/time-tracking: src/index.ts"
+contribute(shellNavigation, [
+  { id: "time-tracking.week", label: "timeTracking.nav.week", icon: Clock, to: "~/", order: 30 },
+])
+```
+
+```ts title="src/main.tsx"
+import { moduleMounts } from "@swimmesberger/elarion-contributions/tanstack-router"
+
+const registry = createContributionRegistry(manifests, caps, { mounts: moduleMounts(router) })
+// or: createContributionRegistryStore(manifests, capabilityStore, { mounts: moduleMounts(router) })
+```
+
+- **`~/` is the module's top route**, `~/entries` a path below it. A path that does not start with `~` is absolute in
+  the application and stays as written; the application's own modules keep theirs. Any other value starting with `~`
+  (`"~entries"`) is an error.
+- **`moduleMounts(router)`** reads the created router and returns each marked module's full path, for example
+  `{ TimeTracking: "/time-tracking" }`, or `{ TimeTracking: "/admin/hours" }` after
+  `...timeTracking(adminRoute, "hours")`. A module marked on two routes (its factory called twice) is an error naming
+  both paths. An application on another router passes its own record of module names and paths.
+- **Only declared path fields are resolved.** An extension point names the fields of its payload that are paths,
+  `defineExtensionPoint<NavigationItem>(id, { paths: ["to"] })`, checked against the payload's string fields. The shell
+  contract declares `to` on `shellNavigation` and `shellQuickActions`; every other field reaches the slot as written.
+- **A module that is not mounted fails the registry**, with a sentence naming the contribution, the module and the fix,
+  instead of a navigation item that leads nowhere. It fails whether or not the item is visible to the current caller,
+  and also when the registry gets no `mounts`.
+
+`resolveModulePath(path, mount)` from the package's main entry does the same join, for a search provider that builds
+links into its module's pages at run time: search results are computed, not contributed, so the registry does not
+resolve them.
 
 An application that prefers registering every discovered module without a line each can compose
 `uiModules.flatMap((module) => module.routes(rootRoute))`; those routes are typed `AnyRoute`, with the cost described
@@ -166,4 +208,5 @@ under [the composition root](/docs/concepts/frontend-modules/react#the-compositi
 The [Billing sample's web app](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing/Billing.Web) composes
 `@billing-sample/help` from `module-packages/help`, a `file:` dependency built like a published package: the plugin
 finds it by its marker, its navigation item comes from `virtual:elarion-ui-modules`, and `app.tsx` mounts it with
-`...help(rootRoute)`.
+`...help(rootRoute)`. It also composes the time-tracking module of `suite/time-tracking`, and `main.tsx` builds the
+registry with `moduleMounts(router)`, so both modules' navigation items follow their route lines.

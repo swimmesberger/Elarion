@@ -101,7 +101,8 @@ public sealed class ModuleTemplateTests : IDisposable {
             .And.Contain("when: { module: Modules.TimeTracking }")
             .And.NotContain("\"timeTracking.addItem\"").And.NotContain("name: \"TimeTracking\"")
             .And.Contain("export const manifest")
-            .And.Contain("export { routes } from \"./routes.js\"");
+            .And.Contain("export { routes } from \"./routes.js\"")
+            .And.Contain("navigation to \"~/\"");
         Read(module, "tests/Contoso.TimeTracking.Tests/Contoso.TimeTracking.Tests.csproj")
             .Should().Contain("<PackageReference Include=\"Elarion.Schema\" Version=\"9.9.9\" />");
         Read(module, "tests/Contoso.TimeTracking.Tests/SchemaTests.cs")
@@ -109,7 +110,11 @@ public sealed class ModuleTemplateTests : IDisposable {
             .And.Contain("\"rpc-schema.json\"");
         Read(module, "web/src/routes.tsx")
             .Should().Contain("export function routes<TParent extends AnyRoute, const TPath extends string = \"time-tracking\">")
-            .And.Contain("routes satisfies RouteFactory");
+            .And.Contain("routes satisfies RouteFactory")
+            // The top route carries the module's name, so the application's navigation follows the mount (spec 0050,
+            // FR-012); named through the generated vocabulary (spec 0051, FR-006).
+            .And.Contain("staticData: { elarion: { module: Modules.TimeTracking } }")
+            .And.Contain("from \"./generated/vocabulary.js\"");
         Read(module, "README.md").Should().Contain("| `web` |").And.Contain("## The UI package's client");
         foreach (var file in Files(module))
             Read(module, file).Should().NotContainAny(Tokens, "the template replaces its tokens in {0}", file);
