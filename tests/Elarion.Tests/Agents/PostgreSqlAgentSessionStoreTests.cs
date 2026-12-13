@@ -52,6 +52,18 @@ public sealed class PostgreSqlAgentSessionStoreTests(PostgreSqlAgentSessionStore
         (await other.ListAsync("ed", "t1", Ct)).Select(static s => s.Id).Should().Contain(id);
         (await other.GetFileAsync(id, "a/b.txt", Ct))!.Content.Should().Be("hello");
     }
+
+    [Fact]
+    public async Task On_two_nodes_over_PostgreSQL_an_approval_is_answered_only_on_the_node_running_the_turn() {
+        var host = await fixture.GetHostAsync(StoreHost.Sql);
+        await using var peer = fixture.CreatePeer(host);
+        var first = host.Services.GetRequiredService<IAgentSessionStore>();
+        var second = peer.Services.GetRequiredService<IAgentSessionStore>();
+        await using var a = AgentTestHost.Create(services: s => s.AddSingleton(first));
+        await using var b = AgentTestHost.Create(services: s => s.AddSingleton(second));
+
+        await AgentTwoNodeTests.AssertTurnStaysOnItsNodeAsync(a, b);
+    }
 }
 
 public sealed class PostgreSqlAgentSessionStoreFixture : PostgreSqlStoreFixture {

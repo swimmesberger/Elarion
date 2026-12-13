@@ -45,7 +45,9 @@ minor releases may include breaking changes.
 - **Agent sessions on PostgreSQL** (new `Elarion.Agents.PostgreSql`, ADR-0207). The durable `IAgentSessionStore` on the
   SQL session: sessions and their ownership record in `elarion_agent_sessions`, the runtime's session state in
   `elarion_agent_session_files`, from a migration stream of its own (`Elarion.Agents`), so a session resumes on any node.
-  A host that references the package and names a PostgreSQL database gets it in place of the file-system store.
+  A host that references the package and names a PostgreSQL database gets it in place of the file-system store. With
+  more than one node, a session's turns and the answers to its approvals must reach the same node: route by session, or
+  run agents on one node.
 - **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.EntityFrameworkCore.Identity`, `Elarion.Testing`,
   ADR-0204, spec 0053). A packaged module knew people only by id: Elarion answered a principal's roles and claims, not
   its name or its groups, so every module that shows people declared a required port of its own for them, and one that

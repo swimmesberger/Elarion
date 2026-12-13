@@ -182,6 +182,20 @@ Sessions, their owners and the runtime's session state go through `IAgentSession
 The runtime's state is written to the store as the turn streams, so a new runtime, on this node or another, resumes
 the session from the store alone.
 
+### More than one node
+
+With more than one node, a session's turns and the answers to its approvals must reach the same node: route by session, or run agents on one node. The store makes a session's history available on every node, but three things stay with the node that
+runs its turns:
+
+- A turn's approvals wait on that node. `agents.approvals.answer` on another node finds nothing to answer and returns
+  `agents.approval_not_found`, and the approval then times out as if no one were there.
+- The guard that refuses a second turn while one runs (`agents.turn_running`) is per node, so two nodes can run turns of
+  one session at once against the same stored state.
+- A node keeps the runtime's session open between turns. A turn that ran on another node in between is not in it.
+
+A session moves safely when the node that ran it is gone: the next node resumes it from the store. Route sticky by
+session id (a header or a path segment the load balancer hashes), or run agents on one node.
+
 ## The agent runtime
 
 `Elarion.Agents.Copilot` runs one runtime per host, shared by every user's sessions, started on the first turn.

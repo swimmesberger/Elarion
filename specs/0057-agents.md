@@ -56,6 +56,8 @@ opened it, and it survives a crash of the agent runtime and, with the database s
   turn continues the same conversation on a new runtime.
 - Given the database store, when a fresh runtime on another node continues a session, then it resumes from the store
   alone.
+- Given two nodes over the database store, when the answer to an approval reaches the node that does not run the turn,
+  then it is refused with `agents.approval_not_found` and a message that names that cause.
 - Given a turn whose consumer goes away, then the turn is aborted.
 
 ### Configure the model endpoint and remote tools (P2)
@@ -128,6 +130,8 @@ opened it, and it survives a crash of the agent runtime and, with the database s
 - An EF-tier session store.
 - Compile-time tool schemas, and a transport-neutral name for the tool invoker and schema builder.
 - A runtime other than the Copilot runtime.
+- One session's turns on several nodes: the turn, its approvals and the runtime's open session stay on one node, and the
+  deployment routes a session to it. The relay and the turn lease that would lift this are follow-ups in the plan.
 - Running the model inside the application, and any model provider other than an endpoint that speaks the
   Anthropic Messages API.
 

@@ -71,6 +71,21 @@ them is a credential (the spike checked). The file-system store keeps `<SessionD
 `elarion_agent_session_files`, a directory a row of its own and each row with its parent's path, the files going with
 their session (`ON DELETE CASCADE`).
 
+## Follow-ups
+
+More than one node (found in review; the limit is documented on the agents page and in ADR-0207):
+
+- **Relay an approval's answer to the turn's node.** The broker records a pending approval in the store (session, call
+  key, node); `agents.approvals.answer` on another node writes the answer and signals the turn's node, which completes
+  its waiter. PostgreSQL: a row plus `NOTIFY` on a channel of the package, with a poll as the fallback after a lost
+  `LISTEN` connection. Needs a cross-node signal Elarion lacks for server-side waiters: share one `LISTEN` loop in
+  `Elarion.Sql.PostgreSql` rather than add a third copy.
+- **A turn lease in the store.** `IAgentSessionStore` gains a per-session turn lease (holder, expiry, generation): taken
+  when a turn starts, renewed while it runs (a turn may wait ten minutes for an approval), released at its end, expired
+  after a crash. A second node is refused with `agents.turn_running`. The file-system store keeps it in process.
+- **A stale open session.** The runtime compares the lease's generation with the one its open session last saw, and
+  resumes from the store when another node ran a turn in between.
+
 ## Tests
 
 In `Elarion.Tests`, folder `Agents/`:
@@ -83,6 +98,9 @@ In `Elarion.Tests`, folder `Agents/`:
   the spike, the scenarios of the spike: tool calls as the turn's user, approvals, streaming and usage, crash and
   resume, two users on one runtime, resume from the store on a fresh client, MCP tool selection and headers, skills.
 - The PostgreSQL store: Testcontainers, skipped without Docker.
+- Two nodes over one store, over shared files and over PostgreSQL: the answer on the wrong node is refused with a
+  message that says so, and the second node does not see the running turn (the documented limit, pinned so the
+  follow-ups flip it).
 
 The test project sets `CopilotSkipCliDownload=true` unless `ElarionAgentsRuntimeTests=true`, so a build without
 network passes; the runtime tests find the runtime through `COPILOT_CLI_PATH` or the output's `runtimes` folder.

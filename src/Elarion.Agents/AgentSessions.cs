@@ -120,7 +120,10 @@ public sealed class AgentSessions(
         var answer = new AgentApprovalAnswer(approve ? AgentApprovalOutcome.Approved : AgentApprovalOutcome.Declined, reason);
         return host.Approvals.TryAnswer(sessionId, toolCallId, answer)
             ? Unit.Value
-            : AppError.NotFound("No approval waits for that tool call.", ApprovalNotFound);
+            : AppError.NotFound(
+                "No approval waits for that tool call on this node: it was answered, it timed out, its turn ended, or " +
+                "the turn runs on another node. A session's turns and the answers to its approvals must reach the " +
+                "same node.", ApprovalNotFound);
     }
 
     /// <summary>
