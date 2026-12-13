@@ -1,0 +1,44 @@
+<Project>
+
+  <!--
+    Elarion.Agents.Copilot (ADR-0207): what an application that ships the agent runtime gets on top of the SDK's own
+    targets, which download the runtime at build time and copy it to runtimes/<rid>/native in the build and publish
+    output.
+
+    - The runtime's licence. The GitHub Copilot CLI License lets an application redistribute the runtime only with a
+      copy of the licence; the SDK's targets leave LICENSE.md out of the output, so these targets put it next to the
+      runtime (runtimes/<rid>/native/LICENSE.md), in the build output, the publish output and every project that
+      references the application's project.
+
+    - ElarionAgentsSpawnedOnly (off by default). The runtime's library is copied twice: as runtime.node, which the
+      spawned runtime process loads, and as libcopilot_runtime.so / libcopilot_runtime.dylib / copilot_runtime.dll,
+      which only an in-process connection loads (about 190 MB on linux-x64). An application that runs the runtime as a
+      spawned process (the default) or over TCP sets it to true and leaves the second copy out.
+  -->
+
+  <Target Name="_ElarionAgentsRegisterRuntimeLicense"
+          AfterTargets="_RegisterCopilotCliForCopyCore"
+          Condition="'$(_CopilotCacheDir)' != '' And '$(_CopilotRid)' != ''">
+    <ItemGroup>
+      <ContentWithTargetPath Include="$(_CopilotCacheDir)\LICENSE.md"
+                             TargetPath="runtimes\$(_CopilotRid)\native\LICENSE.md"
+                             CopyToOutputDirectory="PreserveNewest"
+                             CopyToPublishDirectory="PreserveNewest"
+                             Condition="Exists('$(_CopilotCacheDir)\LICENSE.md')" />
+      <ContentWithTargetPath Remove="@(ContentWithTargetPath)"
+                             Condition="'$(ElarionAgentsSpawnedOnly)' == 'true' And '%(ContentWithTargetPath.TargetPath)' == 'runtimes\$(_CopilotRid)\native\$(_CopilotRuntimeLib)'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_ElarionAgentsCopyRuntimeLicense"
+          AfterTargets="_CopyCopilotCliToOutputCore"
+          Condition="'$(_CopilotCacheDir)' != '' And '$(_CopilotRid)' != ''">
+    <Copy SourceFiles="$(_CopilotCacheDir)\LICENSE.md"
+          DestinationFiles="$(OutDir)runtimes\$(_CopilotRid)\native\LICENSE.md"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(_CopilotCacheDir)\LICENSE.md')" />
+    <Delete Files="$(OutDir)runtimes\$(_CopilotRid)\native\$(_CopilotRuntimeLib)"
+            Condition="'$(ElarionAgentsSpawnedOnly)' == 'true'" />
+  </Target>
+
+</Project>

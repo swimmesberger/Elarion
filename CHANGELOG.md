@@ -28,6 +28,17 @@ minor releases may include breaking changes.
   and `agent.tool_call_id` in its audit record's details (`AuditScope.SetCallDetail`), and the tool call id is its
   idempotency key (`RpcToolCallOptions.IdempotencyKey`). The MCP server leaves out an operation only agents may call.
   An agent runtime is a separate package; a host with agents and no runtime refuses to start.
+- **Agent runtime** (new `Elarion.Agents.Copilot`, ADR-0207). The agent runtime over `Microsoft.Copilot.SDK` (pinned to
+  2.0.12; the package follows the SDK's releases): one runtime per host, shared by every user's sessions, started on
+  the first turn as a child process Elarion supervises (`UseCopilotAgentRuntime`; in-process and TCP are options). A
+  lost runtime fails the open turns with `agent.runtime_lost`, and the next turn starts a new one that resumes the
+  session from the agent session store, where the runtime's session state goes. The model endpoint is the runtime's
+  only provider; the system prompt is Elarion's base text and the agent's instructions; only an agent with skill
+  folders gets the skill tool. The runtime (about 430 MB per platform) is downloaded at build time and redistributed
+  under the GitHub Copilot CLI License: the package puts its `LICENSE.md` next to it in the build and publish output.
+  `ElarionAgentsSpawnedOnly=true` leaves out the in-process library (about 190 MB) when the runtime is spawned.
+  The SDK needs `Microsoft.Extensions.AI.Abstractions` 11.0.1: an application that references the package and pins
+  Microsoft.Extensions.AI itself pins at least that (see the package page's pinned versions).
 - **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.EntityFrameworkCore.Identity`, `Elarion.Testing`,
   ADR-0204, spec 0053). A packaged module knew people only by id: Elarion answered a principal's roles and claims, not
   its name or its groups, so every module that shows people declared a required port of its own for them, and one that

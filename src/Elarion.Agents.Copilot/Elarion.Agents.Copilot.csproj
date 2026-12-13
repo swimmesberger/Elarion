@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The agent runtime of Elarion's agents (ADR-0207) over Microsoft.Copilot.SDK: a supervised runtime process per host, the turn's tools as the application's operations, approvals in Elarion, and session state in the application's agent session store. The application redistributes the runtime under the GitHub Copilot CLI License; see the agents page of the documentation.</Description>
+    <!-- Not AOT-compatible: neither is Elarion.Agents yet (tool schemas are reflected at run time, ADR-0207). -->
+    <!-- The named provider, its headers and the permission decisions are experimental in the SDK (MCPSDK001); the
+         package uses them on purpose and pins the SDK to one version (Directory.Packages.props). -->
+    <NoWarn>$(NoWarn);MCPSDK001</NoWarn>
+    <!-- The library itself ships no runtime: an application that references the package downloads it at build time,
+         through the SDK's build targets, which flow to it (PrivateAssets="none" below). -->
+    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Agents\Elarion.Agents.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- PrivateAssets="none": the SDK's build targets (the runtime's download and copy) must reach the application. -->
+    <PackageReference Include="Microsoft.Copilot.SDK" PrivateAssets="none"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="buildTransitive/Elarion.Agents.Copilot.targets" Pack="true" PackagePath="buildTransitive/"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+</Project>
