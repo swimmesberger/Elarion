@@ -220,6 +220,8 @@ public static class ElarionHostRequirements {
             ElarionCapability.Auditing => "[Auditable] handlers",
             ElarionCapability.FeatureFlags => "handlers behind a feature gate",
             ElarionCapability.Transactions => "handlers that run in a transaction",
+            // A protected column's users are the types that inject the protector, a handler or a service (a DbContext).
+            ElarionCapability.ProtectedColumns => "types that protect columns",
             _ => $"handlers that use {capability}"
         };
     }

@@ -619,8 +619,10 @@ deactivation, as the module of the actor type; a connection, as the module of it
 and what it does outside a handler), each connection observer as its own; a code migration step, as the module of its
 stream, so a session it resolves from `context.Services` creates objects its stream's role owns; a module's hosted
 service (a `[Service]` that is an `IHostedService` or a `BackgroundService`), from its start to its stop, with its loop
-and the work it starts (a `Task.Run`, a timer); and a call through another module's contract, whose generated forwarder
-enters the implementation's module. The SQL session takes on that
+and the work it starts (a `Task.Run`, a timer); a route the module maps in its `MapEndpoints` hook, for the whole
+request (the generated mapping marks it with `ModuleCodeMetadata` and `MapElarion` applies it; the host's middleware,
+authorization included, and the routes a host maps with `[ModuleEndpoints]` stay the application's); and a call through
+another module's contract, whose generated forwarder enters the implementation's module. The SQL session takes on that
 module's role before each statement: inside a transaction with `SET LOCAL ROLE`, so a rollback to a savepoint takes it
 back and a nested unit of work of another module puts the caller's role back when it commits; outside a transaction
 with `SET ROLE`, reset before the connection goes back to the pool. A one-shot session or transaction opened from

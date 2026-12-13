@@ -121,6 +121,17 @@ public sealed class ElarionHostRequirementsTests {
         message.Should().Contain("Module Items requires IWorkerDirectory, and no implementation is registered.");
     }
 
+    [Fact]
+    public void ProtectedColumns_AreNamedByTheTypesThatProtectThem_NotAsHandlers() {
+        var builder = Compose(elarion => {
+            Use(elarion, ElarionCapability.ProtectedColumns, "GatewayDbContext");
+            Use(elarion, ElarionCapability.ProtectedColumns, "UpstreamSecrets");
+        });
+
+        ElarionHostRequirements.Of(builder.Services, "Items").Should().ContainSingle()
+            .Which.Reason.Should().Be("types that protect columns: GatewayDbContext, UpstreamSecrets");
+    }
+
     // What a module's generated registration records for a handler that uses a capability.
     private static void Use(IElarionBuilder elarion, ElarionCapability capability, string handler) {
         elarion.Services.AddSingleton(new ElarionCapabilityUse { Capability = capability, Module = "Items", Handler = handler });

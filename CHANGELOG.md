@@ -1532,6 +1532,16 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A route a module maps itself runs as the module's code** (`Elarion.AspNetCore`, `Elarion.Generators`, ADR-0172). With
+  `EnforceModuleBoundaries`, a route a module mapped in its `MapEndpoints` hook ran its statements under the
+  application's role, so it could not read the module's own tables (`42501`) unless it entered `ModuleCode` by hand. The
+  generated mapping now puts `ModuleCodeMetadata` on those routes, and `MapElarion` runs each of them as the module's
+  code for the whole request when the host enforces module boundaries; a host that does not gets no wrapper. The host's
+  middleware, authorization included, and the routes a host maps with `[ModuleEndpoints]` still run as the
+  application. Remove a hand-written `ModuleCode.Enter` from such a route; it is harmless if left.
+- **The host requirements name the types that protect columns** (`Elarion`). A module whose types inject
+  `IColumnProtector` was listed as "handlers that use ProtectedColumns: …"; it now reads "types that protect columns:
+  …", in the requirements list and the module template's README block.
 - **A declared query that answers `int` from a `SELECT` answers the value selected** (`Elarion.Sql`, ADR-0196,
   ADR-0197, spec 0047). `int` was only the number of rows a declared query's statement changed; written over a
   `SELECT` to read one value, the method built and answered -1 on every call. It now answers the value the `SELECT`
