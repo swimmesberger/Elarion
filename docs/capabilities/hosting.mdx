@@ -79,6 +79,7 @@ A host written before the composition entry called `builder.Services.AddElarion(
 | `UseSqliteTenantStores(catalogConnectionString, directory, configure)` | `Elarion.Sql.Sqlite` | The same, on SQLite: a file per tenant in `directory`. |
 | `UseInMemory()` | `Elarion` | No database: a unit of work that commits nothing and an idempotency store in process memory. |
 | `UseDbContext<T>((options, connection) => …)` | `Elarion.EntityFrameworkCore.UnitOfWork` | An EF Core context created on the session's connection and enlisted in its transaction. Name the database first. |
+| `UseDbContextProvider((options, connection) => …)` | `Elarion.EntityFrameworkCore.UnitOfWork` | The EF Core provider of every context registered without one: `UseDbContext<T>()` and the packaged modules' `AddElarionDbContext<T>()` ([The host's provider](/docs/capabilities/entity-framework#the-hosts-provider)). Name the database first; a host that composes such a context without it does not start. |
 | `UseCurrentUser(user => …)` | `Elarion` | How the current user is read from the caller's claims. |
 | `UseAuthorization(grants => …)` | `Elarion` | Who holds which permission ([Authorization](/docs/concepts/authorization)). Without it the host grants nothing and, when an operation requires a permission, warns at start. |
 | `UseMcp(mcp => …)` | `Elarion.AspNetCore.Mcp` | The MCP server's options; its name defaults to the application's. |

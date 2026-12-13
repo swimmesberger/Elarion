@@ -58,6 +58,17 @@ minor releases may include breaking changes.
   `Microsoft.Extensions.Hosting`), an install test over HTTP, and a requirements test that writes the list into its
   README between `<!-- elarion:host-requirements -->` markers. A module made from an earlier template keeps working;
   to adopt the change, take the template's `ReferenceHost.cs`, `RequirementsTests.cs` and README block.
+- **A module's EF Core context takes its provider from the host** (`Elarion.EntityFrameworkCore.UnitOfWork`,
+  ADR-0203, spec 0052). A packaged module registered its context with
+  `AddElarionDbContext<T>((options, connection) => options.UseNpgsql(connection))`, so it chose the database's EF Core
+  provider, referenced its package, and could not be composed by a host on SQLite. The host now names the provider
+  once, after its database, with `UseDbContextProvider((options, connection) => options.UseNpgsql(connection))`
+  (`AddElarionDbContextProvider` on a service collection), and a module registers its context with
+  `AddElarionDbContext<T>()`, or `AddElarionDbContext<T>(options => options.UseSnakeCaseNamingConvention())` for
+  options that do not depend on the database; `UseDbContext<T>()` does the same for the application's own context.
+  On SQLite such a context names a table in a schema `{schema}_{name}`, as a module's SQLite scripts do (ADR-0143). A
+  host that composes such a context without a provider refuses to start, naming the context. Registrations with a
+  provider delegate are unchanged: the host's provider is not applied to them.
 - **The module template's UI package generates its client** (`Elarion.Templates`, `Elarion.Schema`, ADR-0202, spec
   0051). A module created with `dotnet new elarion-module --ui` wrote its module name and permissions by hand and had
   no client: a module's reference host is a test project, which the schema tool cannot run. Its test project now has a
