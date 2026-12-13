@@ -184,6 +184,27 @@ schema from the built host, without a database
 package's `build` and `typecheck` generate its client from it. `--elarion-version` picks the version of the Elarion
 packages; it defaults to the version of the template package.
 
+### A packaged module's EF Core context
+
+The template's module keeps its data on the SQL tier. A packaged module that keeps it in an EF Core context registers
+the context without choosing a provider, and references `Elarion.EntityFrameworkCore.UnitOfWork` but no EF Core
+provider package:
+
+```csharp
+public static void ConfigureServices(IServiceCollection services) {
+    services.AddElarionDbContext<TimeTrackingDbContext>(options => options.UseSnakeCaseNamingConvention());
+}
+```
+
+The host names the provider once, after its database, with
+`UseDbContextProvider((options, connection) => options.UseNpgsql(connection))` (or `options.UseSqlite(connection)`), and a
+host that forgets it refuses to start with a sentence that names the context. The context's naming convention stays
+the module's, because the names are those of its migrations; on SQLite a table in the module's schema is named
+`time_tracking_entries`, as its SQLite scripts name it ([The host's provider](/docs/capabilities/entity-framework#the-hosts-provider),
+[ADR-0203](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0203-a-module-s-ef-core-context-takes-its-provider-from-the-host.md)).
+The context composes on either database; the module's migration scripts are still written in one dialect, and a
+stream does not yet choose between scripts per database.
+
 ## Switching a module off
 
 A module is **always on** unless the host names it as switchable, on the host's assembly (the one that gets the

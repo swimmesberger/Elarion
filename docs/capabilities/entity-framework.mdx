@@ -243,6 +243,40 @@ the transaction the session has open, and the session saves the context's change
 contexts, scoped as above or not, share the connection and the transaction. On SQLite it is the same with
 `AddElarionSqlite` and `options.UseSqlite(connection)`; there is no separate EF Core package for SQLite.
 
+### The host's provider
+
+A host can name the EF Core provider once, beside its database, and register its contexts without choosing one. This
+is how a [packaged module](/docs/concepts/modules#a-packaged-modules-ef-core-context) registers its context: the
+module names no provider, so it composes on whichever database the host names
+([ADR-0203](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0203-a-module-s-ef-core-context-takes-its-provider-from-the-host.md)).
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
+    .UseDbContextProvider((options, connection) => options.UseNpgsql(connection))
+    .UseDbContext<AppDbContext>(options => options.UseSnakeCaseNamingConvention()));
+```
+
+`UseDbContextProvider` comes after the database and once; on a service collection it is
+`AddElarionDbContextProvider`. A context registered with `UseDbContext<T>()` or `AddElarionDbContext<T>()` is created
+with the host's delegate over the session's connection, then with its own delegate, which takes options that do not
+depend on the database, such as a naming convention. It enlists in the session like any other context. Put the
+provider options every such context shares (a plugin, a command timeout) in the host's delegate, and a naming
+convention on the context: a module's names are those of its migrations, so the host's convention must not rename them.
+
+- **On SQLite, a schema becomes a prefix.** SQLite has no schemas, and EF Core's SQLite provider leaves a schema out of
+  the SQL it writes, so a context that maps `time_tracking.entries` would read `entries`. A context that takes the
+  host's provider maps every table and view in a schema to `{schema}_{name}` instead, `time_tracking_entries`, the name
+  a module's SQLite scripts give it ([module migration streams](/docs/capabilities/migrations#module-migration-streams)).
+  On PostgreSQL the schemas stay as the model declares them.
+- **A context with a provider delegate of its own keeps it.** The host's provider is not applied to
+  `UseDbContext<T>((options, connection) => …)`, and its names are EF Core's own. Keep that overload for a context
+  meant for one database, or one that needs provider options only it uses. An application that moves a SQLite context
+  with schemas in its model to the host's provider gets the prefix, so its tables need the new names.
+- **A host that forgets the provider does not start.** A host that composes a context needing the host's provider
+  without `UseDbContextProvider` refuses to start with a sentence that names the context; outside the composition
+  entry, resolving the context throws.
+
 ## Multiple contexts with scopes
 
 For multiple contexts, use string-constant scopes — on each `[EntityConfiguration]` and on each

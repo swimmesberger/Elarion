@@ -23,7 +23,8 @@ public static class DbContextServiceCollectionExtensions {
     /// <paramref name="configure"/> chooses the EF Core provider over the session's connection
     /// (<c>(options, connection) =&gt; options.UseNpgsql(connection)</c>); the database itself is the one the host
     /// registered for the session (<c>AddElarionPostgreSql</c>, <c>AddElarionSqlite</c>,
-    /// <c>AddElarionSqlDatabase</c>), and resolving the context without one fails with a message that says so.
+    /// <c>AddElarionSqlDatabase</c>), and resolving the context without one fails with a message that says so. The
+    /// context chooses its own provider: the host's (<see cref="AddElarionDbContextProvider"/>) is not applied to it.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -53,6 +54,80 @@ public static class DbContextServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
 
+        return Register<TContext>(services, (_, options, connection) => configure(options, connection));
+    }
+
+    /// <summary>
+    /// Registers <typeparamref name="TContext"/> as a scoped context on the scope's SQL session, created with the EF Core
+    /// provider the host named (<c>UseDbContextProvider</c>, <see cref="AddElarionDbContextProvider"/>) over the
+    /// session's connection and then with <paramref name="configure"/>. This is how a packaged module registers its
+    /// context: the module names no provider and composes on whichever database the host names (ADR-0203).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The context enlists in the session as the overload with a provider delegate describes. <paramref name="configure"/>
+    /// is for options that do not depend on the database, such as a naming convention: a module's names are those of
+    /// its own migrations, so the host's provider brings no naming convention to them.
+    /// </para>
+    /// <para>
+    /// SQLite has no schemas: on SQLite, every table and view the model places in a schema gets the name
+    /// <c>{schema}_{name}</c>, the name a module's SQLite scripts give it (ADR-0143). On PostgreSQL the model's schemas
+    /// stay as declared. Resolving the context when the host named no provider throws; a host composed through
+    /// <c>AddElarion</c> refuses to start instead, naming the context.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// // In a module's ConfigureServices:
+    /// services.AddElarionDbContext&lt;TimeTrackingDbContext&gt;(options =&gt; options.UseSnakeCaseNamingConvention());
+    /// </code>
+    /// </example>
+    public static IServiceCollection AddElarionDbContext<
+        [DynamicallyAccessedMembers(ContextMembers)] TContext>(
+        this IServiceCollection services,
+        Action<DbContextOptionsBuilder>? configure = null)
+        where TContext : DbContext {
+        ArgumentNullException.ThrowIfNull(services);
+
+        Register<TContext>(services, (sp, options, connection) => {
+            var provider = sp.GetService<HostDbContextProvider>()
+                           ?? throw new InvalidOperationException(
+                               $"{typeof(TContext).Name} takes its EF Core provider from the host, and none is named: " +
+                               "call AddElarionDbContextProvider((options, connection) => options.UseNpgsql(connection)), " +
+                               "or UseDbContextProvider in AddElarion.");
+            provider.Configure(options, connection);
+            configure?.Invoke(options);
+            ((IDbContextOptionsBuilderInfrastructure)options).AddOrUpdateExtension(HostProviderOptionsExtension.Instance);
+        });
+        services.AddSingleton(new HostProvidedDbContext(typeof(TContext)));
+        return services;
+    }
+
+    /// <summary>
+    /// Names the EF Core provider of every context registered without one (<c>AddElarionDbContext&lt;T&gt;()</c>), for
+    /// example <c>(options, connection) =&gt; options.UseNpgsql(connection)</c>: the delegate chooses the provider over
+    /// the session's connection, with the provider options every such context shares. A host names it once; in the
+    /// composition entry, call <c>UseDbContextProvider</c>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The provider is named already.</exception>
+    public static IServiceCollection AddElarionDbContextProvider(
+        this IServiceCollection services,
+        Action<DbContextOptionsBuilder, DbConnection> configure) {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        if (services.Any(static descriptor => descriptor.ServiceType == typeof(HostDbContextProvider)))
+            throw new InvalidOperationException(
+                "The host names its EF Core provider twice; name it once, with UseDbContextProvider in AddElarion.");
+
+        services.AddSingleton(new HostDbContextProvider(configure));
+        return services;
+    }
+
+    private static IServiceCollection Register<
+        [DynamicallyAccessedMembers(ContextMembers)] TContext>(
+        IServiceCollection services,
+        Action<IServiceProvider, DbContextOptionsBuilder, DbConnection> configure)
+        where TContext : DbContext {
         if (services.Any(descriptor => descriptor.ServiceType == typeof(TContext)))
             throw new InvalidOperationException(
                 $"{typeof(TContext).Name} is registered already. Register a context once, with AddElarionDbContext " +
@@ -70,7 +145,7 @@ public static class DbContextServiceCollectionExtensions {
 
         services.AddDbContext<TContext>((sp, options) => {
             var enlistment = Enlistment(sp);
-            configure(options, enlistment.Connection);
+            configure(sp, options, enlistment.Connection);
             options.AddInterceptors(sp.GetRequiredService<SessionTransactionReplay>());
             // A host that enforces module boundaries (ADR-0172): the context's commands run under the role of the
             // module code that runs them, as the session's own statements do.
