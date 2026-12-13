@@ -32,7 +32,13 @@ public enum ElarionCapability {
     Scheduling,
 
     /// <summary>A module has an operation on the operation wire: the routes <c>MapElarionOperations</c> maps in a web host.</summary>
-    Rpc
+    Rpc,
+
+    /// <summary>
+    /// A type of a module injects <c>IColumnProtector</c> to protect a column (spec 0056): an <c>IColumnProtector</c>
+    /// (Elarion.DataProtection). The use names the type in <see cref="ElarionCapabilityUse.Handler"/>.
+    /// </summary>
+    ProtectedColumns
 }
 
 /// <summary>
@@ -47,6 +53,9 @@ public sealed record ElarionCapabilityUse {
     /// <summary>The module the handler belongs to.</summary>
     public required string Module { get; init; }
 
-    /// <summary>The handler's class name.</summary>
+    /// <summary>
+    /// The handler's class name; for <see cref="ElarionCapability.ProtectedColumns"/>, the name of the type that injects the
+    /// protector, a handler or a service.
+    /// </summary>
     public required string Handler { get; init; }
 }

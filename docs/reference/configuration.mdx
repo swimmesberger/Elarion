@@ -24,6 +24,23 @@ A module the host names in `[assembly: SwitchableModules]` is enabled by default
 
 See [Modules](/docs/concepts/modules).
 
+## Public base URL
+
+Read by every `AddElarion` host: the absolute URL clients reach the application at, which `IPublicBaseUrl` answers and
+from which modules build absolute URLs.
+
+```json
+{
+  "PublicBaseUrl": "https://example.com/suite"
+}
+```
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `PublicBaseUrl` | unset: building an absolute URL fails, except in a request in the Development environment, which supplies the request's own | The scheme, host, port and path base clients reach the application at. An absolute `http` or `https` URL without user information, query or fragment, or the host refuses to start. |
+
+See [Hosting › The public base URL](/docs/capabilities/hosting#the-public-base-url).
+
 ## Build properties
 
 MSBuild properties the `Elarion` package makes visible to its generator (`buildTransitive/Elarion.targets`), set in a

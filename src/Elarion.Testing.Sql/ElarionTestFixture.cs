@@ -158,6 +158,14 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     }
 
     /// <summary>
+    /// Records that the current test commits, as <see cref="ResetAsync"/> does without resetting: the next test scope
+    /// starts from a reset. The web fixture calls it when it hands out an HTTP client, whose requests commit.
+    /// </summary>
+    internal void MarkCommitted() {
+        _committed = true;
+    }
+
+    /// <summary>
     /// Opens a test scope: a scope of the host whose SQL session began a transaction that is rolled back when the scope
     /// is disposed. <paramref name="user"/> is the caller the scope's handlers see (the scope is seeded like a
     /// transport's); without one the caller is anonymous. A test that committed before this one is cleaned up first.

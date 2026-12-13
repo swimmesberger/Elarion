@@ -38,6 +38,7 @@ internal static class ModuleDefaultsEmitter {
     public const string AddFeatureFlagsMethod = "AddFeatureFlags";
     public const string AddJsonTypeInfoResolverMethod = "AddJsonTypeInfoResolver";
     public const string AddClientConstantsMethod = "AddClientConstants";
+    public const string AddProtectedColumnsMethod = "AddProtectedColumns";
 
     public const string ServiceCollectionFqn =
         "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
@@ -61,7 +62,8 @@ internal static class ModuleDefaultsEmitter {
         AddClientEventsMethod,
         AddFeatureFlagsMethod,
         AddJsonTypeInfoResolverMethod,
-        AddClientConstantsMethod
+        AddClientConstantsMethod,
+        AddProtectedColumnsMethod
     ];
 
     public static string SiblingClassName(string moduleTypeName) {

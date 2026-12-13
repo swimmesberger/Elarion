@@ -63,12 +63,34 @@ internal static class EntityConfigurationDiscovery {
                 builder.Add(new ConfiguredEntityInfo(
                     entity.Name,
                     fullName,
-                    entity.ContainingNamespace.ToDisplayString()));
+                    entity.ContainingNamespace.ToDisplayString(),
+                    ProtectedProperties(entity)));
         }
 
         // Order independently of AllInterfaces iteration so the emitted output is byte-identical.
         builder.Sort(static (a, b) => string.Compare(a.FullName, b.FullName, StringComparison.Ordinal));
         return builder.ToImmutable();
+    }
+
+    /// <summary>The metadata name of the protected column's value type (spec 0056).</summary>
+    public const string ProtectedValueName = "Elarion.Abstractions.Protection.ProtectedValue";
+
+    // The public instance properties of type ProtectedValue, declared or inherited, sorted: the columns the generated
+    // ConfigureElarion maps through ProtectedValueConverter (spec 0056). A derived property hides a base one of the
+    // same name, so each name is taken once.
+    private static EquatableArray<string> ProtectedProperties(INamedTypeSymbol entity) {
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var type = entity; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+            foreach (var member in type.GetMembers())
+                if (member is IPropertySymbol { IsStatic: false, IsIndexer: false, DeclaredAccessibility: Accessibility.Public }
+                        property &&
+                    seen.Add(property.Name) &&
+                    property.Type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                    == "global::" + ProtectedValueName)
+                    names.Add(property.Name);
+
+        return names.ToEquatableArray();
     }
 
     public static ImmutableArray<string> GetScopes(ImmutableArray<AttributeData> attributes) {
@@ -108,7 +130,9 @@ internal static class EntityConfigurationDiscovery {
 internal readonly record struct ConfiguredEntityInfo(
     string Name,
     string FullName,
-    string Namespace);
+    string Namespace,
+    // The entity's ProtectedValue properties (spec 0056), sorted; empty for most entities.
+    EquatableArray<string> ProtectedProperties);
 
 internal readonly record struct ConfigInfo(
     string FullName,

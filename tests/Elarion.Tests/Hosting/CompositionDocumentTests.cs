@@ -136,6 +136,30 @@ public sealed class CompositionDocumentTests : IDisposable {
     }
 
     [Fact]
+    public void TheDocument_SaysWhichCapabilitiesAModuleUses_AndWhetherTheHostProvidesThem() {
+        var builder = Builder();
+        foreach (var (capability, handler) in new[] {
+                     (ElarionCapability.Auditing, "RecordTime"), (ElarionCapability.Auditing, "ExportCsv"),
+                     (ElarionCapability.Validation, "RecordTime")
+                 })
+            builder.Services.AddSingleton(new ElarionCapabilityUse { Capability = capability, Module = "TimeTracking", Handler = handler });
+        builder.Services.AddSingleton<Elarion.Abstractions.Validation.IRequestValidator>(static _ => null!);
+        Compose(builder);
+
+        using var document = Document(builder);
+
+        var modules = document.RootElement.GetProperty("modules");
+        var capabilities = modules[0].GetProperty("capabilities").EnumerateArray().ToList();
+        capabilities.Select(static c => c.GetProperty("capability").GetString()).Should().Equal("Auditing", "Validation");
+        capabilities[0].GetProperty("service").GetString().Should().Be("Elarion.Abstractions.Auditing.IAuditTrail");
+        capabilities[0].GetProperty("handlers").EnumerateArray().Select(static h => h.GetString())
+            .Should().Equal("ExportCsv", "RecordTime");
+        capabilities[0].GetProperty("provided").GetBoolean().Should().BeFalse();
+        capabilities[1].GetProperty("provided").GetBoolean().Should().BeTrue();
+        modules[1].GetProperty("capabilities").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
     public void AModuleConfigurationSwitchesOff_IsListedAsOff_WithWhatTheBuildKnows() {
         var builder = Builder();
         builder.Configuration.AddInMemoryCollection([new("Modules:TimeTracking:Enabled", "false")]);

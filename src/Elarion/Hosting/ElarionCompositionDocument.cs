@@ -14,8 +14,8 @@ namespace Elarion.Hosting;
 /// application's <c>composition</c> command (<c>dotnet run -- composition</c>, or <c>./MyApp composition</c> on the
 /// published application) as <c>elarion-composition.json</c>: the application, the database kind it names, every
 /// composed module with its assemblies and versions, dependencies, switch, schema, required ports and who implements
-/// them, extension points and their contributions, operations on the wire, permissions and flags, and the scheduled
-/// jobs.
+/// them, extension points and their contributions, the capabilities its handlers use and whether the host provides
+/// them, operations on the wire, permissions and flags, and the scheduled jobs.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -113,6 +113,22 @@ public static class ElarionCompositionDocument {
         json.WriteStartArray("extensionPoints");
         foreach (var point in module.ExtensionPoints.OrderBy(Display, StringComparer.Ordinal))
             WritePort(json, point, "contributions", services);
+        json.WriteEndArray();
+
+        // The providers the module's handlers need from the host (spec 0055), as the start check reads them.
+        json.WriteStartArray("capabilities");
+        foreach (var requirement in ElarionHostRequirements.All(services)
+                     .Where(r => r.Kind == ElarionHostRequirementKind.Capability
+                                 && string.Equals(r.Module, module.Name, StringComparison.Ordinal))
+                     .OrderBy(static r => r.Capability.ToString(), StringComparer.Ordinal)) {
+            json.WriteStartObject();
+            json.WriteString("capability", requirement.Capability.ToString());
+            json.WriteString("service", Display(requirement.Service));
+            WriteStrings(json, "handlers", requirement.Handlers);
+            json.WriteBoolean("provided", requirement.IsProvided);
+            json.WriteEndObject();
+        }
+
         json.WriteEndArray();
 
         WriteStrings(json, "operations", module.Operations);

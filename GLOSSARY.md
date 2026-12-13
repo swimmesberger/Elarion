@@ -127,6 +127,18 @@ required port with none or with several, and names the module and the port (ADR-
 _Avoid_: dependency (which names a module dependency), host service, required service, driven port (outside a
 translation)
 
+**Shared port**:
+A required port that belongs to no module: a `[RequiredPort]` interface declared in an assembly that is no module's,
+such as `IPeopleDirectory` in `Elarion.Abstractions`. Every module that injects it requires it, and the host is
+checked for it as for a module's own port (ADR-0204).
+_Avoid_: framework service, global port, host service
+**Host requirement**:
+A service a composed module needs from every host that composes it: one of its required ports, or the provider of a
+capability its handlers use, such as the audit trail of an `[Auditable]` handler. `ElarionHostRequirements` lists a
+module's host requirements from the host's registrations before start, and the start check refuses the host while one
+is not provided (spec 0055).
+_Avoid_: prerequisite, host dependency, module dependency (which is another module)
+
 **Extension point**:
 A typed place that a module or the shell owns and other modules contribute to, any number, none included. On the
 backend a public interface marked `[ExtensionPoint]` that the owner consumes as `IEnumerable<T>` (ADR-0153); on the
@@ -184,6 +196,13 @@ _Avoid_: foundation capability (which is a foundation module), infrastructure se
 **Host**:
 The executable that composes modules and packages, authenticates the caller and binds transports to a wire.
 _Avoid_: app (ambiguous), server, startup project
+
+**Public base URL**:
+The absolute URL clients reach the application at: scheme, host, port and path base. A module combines it with an
+application-relative path to build an absolute URL, through `IPublicBaseUrl`; the host states it as `PublicBaseUrl`
+(ADR-0205).
+_Avoid_: public origin (an origin has no path), external URL, site URL, base address, instance address (a node's own
+internal address)
 
 **Composition entry**:
 The one generated `builder.AddElarion(elarion => …)` call through which a host composes Elarion: its modules, the
@@ -381,6 +400,12 @@ queries. It lets a resource rule list the principals a record is visible to, and
 principal the host builds at sign-in.
 _Avoid_: user directory, permission holders, role store
 
+**People directory**:
+`IPeopleDirectory`, the host's answers about the people and groups a module knows by id: their display names, and
+the groups each person is in, for many ids in one call, in the scope's tenant. A person is any principal the host
+names, a service account included; an id the host does not know is left out. A shared port (ADR-0204).
+_Avoid_: user directory, principal directory (the roles and claims as queries), member directory, address book
+
 **Client capability**:
 The read-only projection of modules, flags and grants a frontend receives to adapt its user interface. It
 hides and adapts; it never enforces.
@@ -491,6 +516,23 @@ The scoped `ISqlSession` of a request scope: it owns the scope's one connection 
 tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the database registers it. Statements on it
 join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
+
+**Protected column**:
+A column that only ever holds a payload encrypted at rest, never a plaintext: on both tiers a property of type
+`ProtectedValue`, stored as text. The application protects and unprotects through the column protector; neither tier
+encrypts or decrypts (ADR-0206, spec 0056).
+_Avoid_: encrypted column, secret column, [Protected] property
+
+**Protected value**:
+`ProtectedValue`, the stored payload of a protected column, scheme and ciphertext. No member answers the plaintext,
+and it prints and serializes as nothing.
+_Avoid_: ciphertext (it carries the scheme too), encrypted string
+
+**Column protector**:
+`IColumnProtector`, which protects a plaintext into a protected value for a purpose and unprotects one back, saying
+whether to write it again under the current key. `Elarion.DataProtection` implements it over the Data Protection key
+ring secret settings use, under a root purpose of its own.
+_Avoid_: column encryptor, cipher, setting value protector (the settings seam)
 
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,
@@ -759,6 +801,12 @@ migrated, shared by the tests of a class, with a clean state per test — a test
 code commits (ADR-0154).
 _Avoid_: test host (the application's host inside it), test harness, database fixture, test server (which supplies
 the databases)
+
+**Web test fixture**:
+`ElarionWebTestFixture` in `Elarion.Testing.AspNetCore`: the test fixture of a host the test composes on a
+`WebApplicationBuilder`, served in memory with every Elarion route mapped, whose HTTP clients call it as a given caller.
+A packaged module's reference host is one (spec 0055).
+_Avoid_: test server (which supplies the databases), web application factory (ASP.NET's, over an entry point)
 
 **Test database**:
 A database a test fixture leases from a test server (`PostgreSqlTestServer`, `SqliteTestServer`) for as long as it
@@ -1202,9 +1250,16 @@ _Avoid_: relative path (the router's own `./`, `..`, resolved against the curren
 
 **Install test**:
 The check that a packaged module, composed alone into a reference host with a stub of every required port, migrates a
-fresh PostgreSQL database in its own stream, starts and passes its own tests. The module template creates one with
-every module (ADR-0163).
+fresh PostgreSQL database in its own stream, starts and passes its own tests, through its handlers and over HTTP. The
+module template creates one with every module (ADR-0163, spec 0055).
 _Avoid_: move test, smoke test, integration test (which is broader)
+
+**Requirements test**:
+The test of a packaged module's reference host that writes the module's host requirements into its `README.md`,
+between the markers `<!-- elarion:host-requirements -->` and `<!-- /elarion:host-requirements -->`, from the composed,
+unbuilt host: it rewrites a block that differs and fails once. The module template creates it with every module
+(spec 0055).
+_Avoid_: README test, documentation test
 
 **Missing-port test**:
 The install test's counterpart: the same reference host with one required port taken away refuses to start, with one
@@ -1221,21 +1276,21 @@ snapshot)
 **Reference host**:
 A host that composes packaged modules with a stub of every required port, for their tests: the module suite's
 composes any set of its modules, and a module's own test project, with `ElarionBootstrapper` set, composes that module
-alone.
+alone, as a web test fixture.
 _Avoid_: test host (any host a test starts), sample host, fake host
 
 **Module template**:
 The `dotnet new elarion-module` template of `Elarion.Templates`: a packaged module in the shape the framework checks,
 its contract assembly, its implementation with a schema and migration stream of its own, and a test project that is its
-reference host with the install test and the missing-port test, and optionally its UI package with the schema test
-(ADR-0163, ADR-0202).
+reference host with the install test, the missing-port test and the requirements test, and optionally its UI package
+with the schema test (ADR-0163, ADR-0202, spec 0055).
 _Avoid_: scaffold, starter, boilerplate, project template (which names the kind, not this one)
 
 **Composition document**:
 The file `elarion-composition.json` an application writes with `dotnet run -- composition`: what its host composes, for
 the tool that deploys it. The modules in order with their assemblies and versions, dependencies, switch, schema,
-required ports and their implementations, extension points and their contributions, permissions and flags, and the
-host's scheduled jobs. An output of the build, never committed (ADR-0163).
+required ports and their implementations, extension points and their contributions, the capabilities their handlers
+use and whether the host provides them, permissions and flags, and the host's scheduled jobs. An output of the build, never committed (ADR-0163).
 _Avoid_: manifest (which is the Elarion manifest an assembly carries), deployment descriptor, composition file,
 lock file
 

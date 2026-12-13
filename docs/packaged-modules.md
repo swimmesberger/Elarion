@@ -194,7 +194,9 @@ application cannot reference that application's entities, and the module's table
   as an integration event.
 - Tenancy and identity come from the framework: the module uses ambient tenant scoping and the current user like
   any other module, so one package works in a single-tenant and a multi-tenant host. It never models tenants or
-  users of its own.
+  users of its own. The names of the people and groups it stored by id, and each person's groups, come from the
+  framework's people directory (`IPeopleDirectory`, [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md)),
+  which the host implements once for every module.
 - **Presence changes visibility, never data.** Disabling a module hides it and keeps its data. Removing its
   packages leaves its schema untouched, reported as an orphaned stream; dropping the schema is a deliberate step of
   an operator (`db drop-stream`), and a module composed again resumes from its history. A database migrated by a newer
@@ -288,6 +290,10 @@ The application's host adds the package:
   the application's model into the module's. At start the host checks the required ports of every composed
   module and refuses to start with one sentence per gap:
   `Module TimeTracking requires IWorkerDirectory, and no implementation is registered.` Built: [ADR-0153](decisions/0153-required-ports-and-extension-points.md).
+- **Host requirements, listed before start.** A module needs more from a host than its required ports: the provider of
+  every capability its handlers use, an audit trail for an `[Auditable]` handler, for example. `ElarionHostRequirements`
+  lists both from the host's registrations, the start check refuses from the same list, and the module's requirements
+  test writes it into the module's README. Built: [spec 0055](../specs/0055-module-web-host.md).
 - **Operation names.** A packaged module's JSON-RPC methods and HTTP routes start with its module name
   (`timeTracking.entries.list`; `/time-tracking/…` through `ConfigureEndpointGroup`), so modules written apart
   cannot collide. The composition test holds it (section 10).
@@ -503,8 +509,10 @@ Rules nobody checks drift. Each check names no module, so a new module is covere
 | Tokens | a UI module uses semantic colour classes only, never the palette | lint |
 | Labels | every declared permission, error code and setting has a label | a suite test |
 
-The module template ([ADR-0163](decisions/0163-module-tooling.md)) creates each module with its install test and its
-missing-port test: its test project is the module's own reference host, which composes the module alone.
+The module template ([ADR-0163](decisions/0163-module-tooling.md)) creates each module with its install test, its
+missing-port test and its requirements test: its test project is the module's own reference host, which composes the
+module alone and serves it in memory as a web host, so the install test calls its routes over HTTP too
+([spec 0055](../specs/0055-module-web-host.md)).
 
 The install test replaces the field system's move test (copy a module's folder into a clone and build), which
 there remains a thought experiment about boundaries. Here the move is real, made by a package reference, so the
@@ -560,12 +568,13 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | Headless state and hooks for framework contracts | shipped: `@swimmesberger/elarion-ui-headless` ([ADR-0112](decisions/0112-elarion-ships-ui-components.md), [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md), [spec 0021](../specs/0021-ui-packages.md)) |
 | Styled components, `theme.css`, the shell contract | shipped: `@swimmesberger/elarion-ui`, and the shell contract in the headless package's `/react`; the Billing sample runs on them |
 | Composition document | shipped: `dotnet run -- composition` writes `elarion-composition.json` ([ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md)) |
-| A template that creates a packaged module | shipped: `Elarion.Templates`, `dotnet new elarion-module`, with the install test and the missing-port test ([ADR-0163](decisions/0163-module-tooling.md)) |
+| A template that creates a packaged module | shipped: `Elarion.Templates`, `dotnet new elarion-module`, with the install test (through the handlers and over HTTP), the missing-port test and the requirements test ([ADR-0163](decisions/0163-module-tooling.md), [spec 0055](../specs/0055-module-web-host.md)) |
 | A build warning for a reference to another module's implementation | shipped: `ELMOD018` ([ADR-0163](decisions/0163-module-tooling.md)) |
 | Reading across modules: read surfaces, derived read dependencies, optional sources, the drift check over another module's surface | shipped: `[ReadSurface]`, `[OptionalSource]`, `[ExternalSchema]`, `ELMOD020`–`ELMOD027`, `ELSQL043`–`ELSQL045` ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md), [spec 0039](../specs/0039-module-read-surfaces.md)) |
 | Module boundaries held by the database | shipped on PostgreSQL, opt-in: `EnforceModuleBoundaries()`, a role per module ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)) |
 | Composition changes between deployments | shipped: orphaned streams reported, `db drop-stream`, a downgrade refused ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md)) |
 | A full-stack packaged module composed by an application | shipped as a sample: the Billing sample composes `suite/time-tracking`, a backend package with a required port and an integration event, and a UI package with its own client, route factory, labels and sheet ([spec 0046](../specs/0046-billing-template-sample.md)). An event the composing application does not consume is published to no one ([ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md)) |
+| Names and groups of the people a module stores by id | shipped: `IPeopleDirectory`, a shared port every module that injects it requires, with a directory over the Identity tables and an in-memory one for tests ([ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md), [spec 0053](../specs/0053-people-directory.md)) |
 | Shared kernel, reference host and shell | the suite's; not built |
 
 ## 13. The steps ahead, in order
@@ -625,8 +634,10 @@ Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 n
   tree (section 8.3).
 - Whether an application overrides labels in its shell at run time or by merging bundles at build time.
 - How the suite models people: a required port per module (`IWorkerDirectory`), or an upstream contacts module
-  most modules depend on. Recommended: required ports until two modules need the same people, then the upstream
-  module.
+  most modules depend on. Answered for names and groups by
+  [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md): the framework's people
+  directory, which the host implements once. What a module needs beyond names and groups (a worker's contract, a
+  picker that searches people) stays a required port of its own.
 - Whether integration events between packaged modules need the outbox's target groups
   ([ADR-0062](decisions/0062-role-affine-routing-and-outbox-delivery.md)) or the default fan-out suffices.
 - Whether a module's README is generated from its contract: its required ports, extension points, settings and
