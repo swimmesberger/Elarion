@@ -288,6 +288,10 @@ The application's host adds the package:
   the application's model into the module's. At start the host checks the required ports of every composed
   module and refuses to start with one sentence per gap:
   `Module TimeTracking requires IWorkerDirectory, and no implementation is registered.` Built: [ADR-0153](decisions/0153-required-ports-and-extension-points.md).
+- **Host requirements, listed before start.** A module needs more from a host than its required ports: the provider of
+  every capability its handlers use, an audit trail for an `[Auditable]` handler, for example. `ElarionHostRequirements`
+  lists both from the host's registrations, the start check refuses from the same list, and the module's requirements
+  test writes it into the module's README. Built: [spec 0055](../specs/0055-module-web-host.md).
 - **Operation names.** A packaged module's JSON-RPC methods and HTTP routes start with its module name
   (`timeTracking.entries.list`; `/time-tracking/…` through `ConfigureEndpointGroup`), so modules written apart
   cannot collide. The composition test holds it (section 10).
@@ -503,8 +507,10 @@ Rules nobody checks drift. Each check names no module, so a new module is covere
 | Tokens | a UI module uses semantic colour classes only, never the palette | lint |
 | Labels | every declared permission, error code and setting has a label | a suite test |
 
-The module template ([ADR-0163](decisions/0163-module-tooling.md)) creates each module with its install test and its
-missing-port test: its test project is the module's own reference host, which composes the module alone.
+The module template ([ADR-0163](decisions/0163-module-tooling.md)) creates each module with its install test, its
+missing-port test and its requirements test: its test project is the module's own reference host, which composes the
+module alone and serves it in memory as a web host, so the install test calls its routes over HTTP too
+([spec 0055](../specs/0055-module-web-host.md)).
 
 The install test replaces the field system's move test (copy a module's folder into a clone and build), which
 there remains a thought experiment about boundaries. Here the move is real, made by a package reference, so the
@@ -560,7 +566,7 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | Headless state and hooks for framework contracts | shipped: `@swimmesberger/elarion-ui-headless` ([ADR-0112](decisions/0112-elarion-ships-ui-components.md), [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md), [spec 0021](../specs/0021-ui-packages.md)) |
 | Styled components, `theme.css`, the shell contract | shipped: `@swimmesberger/elarion-ui`, and the shell contract in the headless package's `/react`; the Billing sample runs on them |
 | Composition document | shipped: `dotnet run -- composition` writes `elarion-composition.json` ([ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md)) |
-| A template that creates a packaged module | shipped: `Elarion.Templates`, `dotnet new elarion-module`, with the install test and the missing-port test ([ADR-0163](decisions/0163-module-tooling.md)) |
+| A template that creates a packaged module | shipped: `Elarion.Templates`, `dotnet new elarion-module`, with the install test (through the handlers and over HTTP), the missing-port test and the requirements test ([ADR-0163](decisions/0163-module-tooling.md), [spec 0055](../specs/0055-module-web-host.md)) |
 | A build warning for a reference to another module's implementation | shipped: `ELMOD018` ([ADR-0163](decisions/0163-module-tooling.md)) |
 | Reading across modules: read surfaces, derived read dependencies, optional sources, the drift check over another module's surface | shipped: `[ReadSurface]`, `[OptionalSource]`, `[ExternalSchema]`, `ELMOD020`–`ELMOD027`, `ELSQL043`–`ELSQL045` ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md), [spec 0039](../specs/0039-module-read-surfaces.md)) |
 | Module boundaries held by the database | shipped on PostgreSQL, opt-in: `EnforceModuleBoundaries()`, a role per module ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)) |

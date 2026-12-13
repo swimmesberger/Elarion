@@ -15,6 +15,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- The web fixture marks the fixture committed when it hands out an HTTP client (spec 0055, FR-005). -->
+    <InternalsVisibleTo Include="Elarion.Testing.AspNetCore"/>
   </ItemGroup>
 
 </Project>

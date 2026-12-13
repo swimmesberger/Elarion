@@ -7,24 +7,37 @@ package.
 |---|---|---|
 | `src/Acme.Module.Contract` | every type that crosses the module's boundary: requests and responses, the required port `IOwnerDirectory`, the extension point `IItemRule` | `Elarion.Abstractions` |
 | `src/Acme.Module` | the module: `[AppModule("TemplateModule")]`, its handlers, its table in the `template_module` schema and the migration stream of that schema (`Migrations/`) | its contract, `Elarion`, `Elarion.Sql` |
-| `tests/Acme.Module.Tests` | the module's reference host and its tests | the module, `Elarion.Testing.PostgreSql` |
+| `tests/Acme.Module.Tests` | the module's reference host and its tests | the module, `Elarion.Testing.PostgreSql`, `Elarion.Testing.AspNetCore` |
 <!--#if (Ui) -->
 | `web` | the UI module: the marker `"elarion": { "module": "TemplateModule" }` in its `package.json`, by which an application's Vite plugin finds it, its manifest on the contribution kit bound to its generated vocabulary, its route factory `routes(parent, path?)`, and its client, generated from `rpc-schema.json` | `@swimmesberger/elarion-contributions`, `@tanstack/react-router`, `react`, `zod` |
 <!--#endif -->
 
 ## What a host gives it
 
-- **Required port** `IOwnerDirectory`: exactly one implementation. A host without it does not start, and says which
-  module requires which port.
+A host that composes the module provides what this list names, or it does not start, and says which module needs what.
+The requirements test writes the list from the reference host's composition (`tests/Acme.Module.Tests/RequirementsTests.cs`):
+a required port, or a capability one of the module's handlers uses, such as `[Auditable]`, which needs an audit trail.
+When the module's code changes what it needs, the test rewrites the list and fails once; commit the README.
+
+<!-- elarion:host-requirements -->
+- **IOwnerDirectory** (required port): register exactly one implementation.
+<!-- /elarion:host-requirements -->
+
+It also offers:
+
 - **Extension point** `IItemRule`: any number of contributions, none included.
 - **Permissions** `templateModule.addItem` and `templateModule.listItems`, named like the operations.
 - **Schema** `template_module`, with its own migration history; the host's migration plan runs it.
+- **Routes** `POST /template-module/items` and `GET /template-module/items/{owner}`, which a web host maps with
+  `app.MapElarion()`.
 
 ## The install test
 
 `dotnet test` composes the module alone into its reference host (`tests/Acme.Module.Tests/ReferenceHost.cs`) with a
-stub of every required port, migrates a fresh PostgreSQL in a container, starts the host and runs the module's tests
-(`InstallTests`). `MissingPortTests` takes the required port away and expects the host to refuse to start. The tests
+stub of every required port, migrates a fresh PostgreSQL in a container, starts the host, served in memory as a web
+host, and runs the module's tests (`InstallTests`): through its handlers in a test scope that is rolled back, and over
+HTTP with a client that calls as a given user (`host.CreateClient(ReferenceHost.Admin)`). `MissingPortTests` takes the
+required port away and expects the host to refuse to start. `RequirementsTests` keeps the list above current. The tests
 that need the database skip when no container runtime runs.
 
 Another module's contract may be referenced; another module's implementation may not (`ELMOD018`).

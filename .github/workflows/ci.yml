@@ -67,8 +67,9 @@ jobs:
 
   module-template:
     # The elarion-module template (ADR-0163): the module it creates builds against the packages the .NET job packed and
-    # passes its install test (composed alone with stub ports, a fresh PostgreSQL in a container, started) and its
-    # missing-port test and its schema test, which writes the module's schema; its UI package generates its client from
+    # passes its install test (composed alone with stub ports, a fresh PostgreSQL in a container, started as a web host
+    # in memory, called through its handlers and over HTTP; spec 0055), its missing-port test, its requirements test,
+    # which lists what a host gives the module in its README, and its schema test, which writes the module's schema; its UI package generates its client from
     # that schema with the repository's client generator and type-checks against the repository's contribution kit
     # (spec 0051).
     name: Module template
