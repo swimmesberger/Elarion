@@ -12,6 +12,9 @@ This follows the framework's boundary rule: `Elarion.Abstractions` owns the abst
 the transport-neutral claims-based default, and `Elarion.AspNetCore` owns the HTTP integration that fills
 it in.
 
+`ICurrentUser` describes the caller only. To name *other* people a module stored by id, or to learn their groups,
+inject the [people directory](/docs/capabilities/people-directory).
+
 ## The abstraction
 
 ```csharp

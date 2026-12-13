@@ -5,6 +5,7 @@ using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Validation;
 using Elarion.Authorization;
@@ -14,6 +15,7 @@ using Elarion.Idempotency;
 using Elarion.Pipeline;
 using Elarion.Scheduling;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
 namespace Elarion.Hosting;
@@ -128,8 +130,16 @@ public static class ElarionComposition {
         services.AddElarionAuthorization();
         services.AddElarionIdempotency();
         services.TryAddTimeProvider();
+        services.TryAddPublicBaseUrl();
+        elarion.CheckAtStart(ConfiguredPublicBaseUrl.StartCheck);
         if (elarion.Uses(ElarionCapability.Scheduling))
             services.AddElarionScheduler(elarion.Configuration);
+    }
+
+    // Scoped, so an application's replacement may read the scope's tenant (ADR-0205); the configured value is read once.
+    private static void TryAddPublicBaseUrl(this IServiceCollection services) {
+        services.TryAddSingleton<ConfiguredPublicBaseUrl>();
+        services.TryAddScoped<IPublicBaseUrl>(static sp => sp.GetRequiredService<ConfiguredPublicBaseUrl>());
     }
 
     private static void TryAddTimeProvider(this IServiceCollection services) {
@@ -170,6 +180,8 @@ public static class ElarionComposition {
             ElarionCapability.FeatureFlags => (typeof(IFeatureFlagService), "declare the flag in a composed module"),
             ElarionCapability.Transactions => (typeof(IUnitOfWork),
                 "name the database with UsePostgreSql, UseSqlite or UseInMemory"),
+            ElarionCapability.ProtectedColumns => (typeof(IColumnProtector),
+                "reference Elarion.DataProtection, or register an IColumnProtector"),
             _ => null
         };
     }
@@ -183,6 +195,7 @@ public static class ElarionComposition {
             ElarionCapability.Auditing => "is [Auditable]",
             ElarionCapability.FeatureFlags => "is behind a feature gate",
             ElarionCapability.Transactions => "runs in a transaction",
+            ElarionCapability.ProtectedColumns => "protects columns",
             _ => "uses " + capability
         };
     }

@@ -63,6 +63,7 @@
     <Project Path="src/Elarion.Sql.Tenancy/Elarion.Sql.Tenancy.csproj"/>
     <Project Path="src/Elarion.Spreadsheets/Elarion.Spreadsheets.csproj"/>
     <Project Path="src/Elarion.Spreadsheets.Generators/Elarion.Spreadsheets.Generators.csproj"/>
+    <Project Path="src/Elarion.DataProtection/Elarion.DataProtection.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore/Elarion.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.BulkOperations/Elarion.EntityFrameworkCore.BulkOperations.csproj"/>
     <Project Path="src/Elarion.EntityFrameworkCore.Design/Elarion.EntityFrameworkCore.Design.csproj"/>

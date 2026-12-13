@@ -108,6 +108,13 @@ public sealed class RoleSeeder(IPermissionCatalog catalog, RoleManager<Applicati
 }
 ```
 
+## Names and groups for modules
+
+`AddElarionIdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>()` registers the
+[people directory](/docs/capabilities/people-directory) over the Identity tables: users are people, named by their user
+name or a selector, and roles are their groups. A module that shows people or gives something to a group then needs
+nothing else from the host.
+
 ## See also
 
 - [Authorization](/docs/concepts/authorization) — the attributes and the provider-neutral decision path.

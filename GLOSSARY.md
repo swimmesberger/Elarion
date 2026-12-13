@@ -127,6 +127,11 @@ required port with none or with several, and names the module and the port (ADR-
 _Avoid_: dependency (which names a module dependency), host service, required service, driven port (outside a
 translation)
 
+**Shared port**:
+A required port that belongs to no module: a `[RequiredPort]` interface declared in an assembly that is no module's,
+such as `IPeopleDirectory` in `Elarion.Abstractions`. Every module that injects it requires it, and the host is
+checked for it as for a module's own port (ADR-0204).
+_Avoid_: framework service, global port, host service
 **Host requirement**:
 A service a composed module needs from every host that composes it: one of its required ports, or the provider of a
 capability its handlers use, such as the audit trail of an `[Auditable]` handler. `ElarionHostRequirements` lists a
@@ -191,6 +196,13 @@ _Avoid_: foundation capability (which is a foundation module), infrastructure se
 **Host**:
 The executable that composes modules and packages, authenticates the caller and binds transports to a wire.
 _Avoid_: app (ambiguous), server, startup project
+
+**Public base URL**:
+The absolute URL clients reach the application at: scheme, host, port and path base. A module combines it with an
+application-relative path to build an absolute URL, through `IPublicBaseUrl`; the host states it as `PublicBaseUrl`
+(ADR-0205).
+_Avoid_: public origin (an origin has no path), external URL, site URL, base address, instance address (a node's own
+internal address)
 
 **Composition entry**:
 The one generated `builder.AddElarion(elarion => …)` call through which a host composes Elarion: its modules, the
@@ -388,6 +400,12 @@ queries. It lets a resource rule list the principals a record is visible to, and
 principal the host builds at sign-in.
 _Avoid_: user directory, permission holders, role store
 
+**People directory**:
+`IPeopleDirectory`, the host's answers about the people and groups a module knows by id: their display names, and
+the groups each person is in, for many ids in one call, in the scope's tenant. A person is any principal the host
+names, a service account included; an id the host does not know is left out. A shared port (ADR-0204).
+_Avoid_: user directory, principal directory (the roles and claims as queries), member directory, address book
+
 **Client capability**:
 The read-only projection of modules, flags and grants a frontend receives to adapt its user interface. It
 hides and adapts; it never enforces.
@@ -498,6 +516,23 @@ The scoped `ISqlSession` of a request scope: it owns the scope's one connection 
 tiers, and it is the scope's unit of work (`IUnitOfWork`). Registering the database registers it. Statements on it
 join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
+
+**Protected column**:
+A column that only ever holds a payload encrypted at rest, never a plaintext: on both tiers a property of type
+`ProtectedValue`, stored as text. The application protects and unprotects through the column protector; neither tier
+encrypts or decrypts (ADR-0206, spec 0056).
+_Avoid_: encrypted column, secret column, [Protected] property
+
+**Protected value**:
+`ProtectedValue`, the stored payload of a protected column, scheme and ciphertext. No member answers the plaintext,
+and it prints and serializes as nothing.
+_Avoid_: ciphertext (it carries the scheme too), encrypted string
+
+**Column protector**:
+`IColumnProtector`, which protects a plaintext into a protected value for a purpose and unprotects one back, saying
+whether to write it again under the current key. `Elarion.DataProtection` implements it over the Data Protection key
+ring secret settings use, under a root purpose of its own.
+_Avoid_: column encryptor, cipher, setting value protector (the settings seam)
 
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,

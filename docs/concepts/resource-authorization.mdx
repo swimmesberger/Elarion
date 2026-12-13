@@ -570,6 +570,9 @@ services.AddElarionIdentityPrincipalDirectory<AppDbContext, ApplicationRole, Gui
   the record.
 </Callout>
 
+The principal directory answers roles and claims, not names: to show who a principal is, or which groups a person
+is in, use the [people directory](/docs/capabilities/people-directory).
+
 ### Who holds a permission
 
 Mention candidates, assignees and the readers of a notification often need no record at all, only the accounts that

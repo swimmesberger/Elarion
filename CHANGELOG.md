@@ -9,6 +9,41 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.EntityFrameworkCore.Identity`, `Elarion.Testing`,
+  ADR-0204, spec 0053). A packaged module knew people only by id: Elarion answered a principal's roles and claims, not
+  its name or its groups, so every module that shows people declared a required port of its own for them, and one that
+  asked for groups one person at a time asked once per row. `IPeopleDirectory` (`Elarion.Abstractions.Identity`)
+  answers, for many string ids in one call and in the scope's tenant, the display names of people
+  (`FindPeopleAsync`) and groups (`FindGroupsAsync`) and the groups of each person (`GroupsOfAsync`); an unknown id is
+  absent, and `FindPersonAsync`, `FindGroupAsync` and `GroupsOfAsync(string)` are single-id extensions. It is a
+  **shared port**: a `[RequiredPort]` declared in an assembly that belongs to no module is now required by every module
+  that injects it through a constructor, so a host that composes such a module and registers no directory refuses to
+  start, `Module Budgets requires IPeopleDirectory, and no implementation is registered.`, and the composition
+  document lists it under the module. Elarion registers none by default.
+  `AddElarionIdentityPeopleDirectory<TDbContext, TUser, TRole, TKey>(name?)` registers one over the Identity tables
+  (users are people, named by user name or a selector; roles are groups), and `InMemoryPeopleDirectory` is one a
+  module's tests fill by hand.
+- **The application's public base URL** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`, ADR-0205, spec 0054).
+  A module knew its own path but not the address clients reach the application at, so one that shows a client's base
+  URL, puts a link in a mail or registers an OAuth redirect URI or a webhook read it from the current request: wrong
+  behind a proxy without forwarded headers, missing in a scheduled job, and, for a link sent to someone else, whatever
+  `Host` the caller wrote. A host now states it once as the configuration value `PublicBaseUrl` (such as
+  `https://example.com/suite`), and a module asks the scoped seam `IPublicBaseUrl` (`Elarion.Abstractions.Hosting`):
+  `ToAbsoluteUrl("/ai-gateway/v1")` gives the absolute URL of an application-relative path, `GetRequired()` the base URL
+  and `Find()` the base URL or `null`. Unset, building a URL fails with a sentence naming `PublicBaseUrl`, except in a
+  request in the Development environment, which supplies the request's scheme, host and path base. A malformed value
+  refuses the start. An application with a domain per tenant registers its own `IPublicBaseUrl`.
+- **Protected columns** (`Elarion.Abstractions`, `Elarion.DataProtection`, `Elarion.EntityFrameworkCore`, `Elarion.Sql`,
+  ADR-0206, spec 0056). A module that kept a secret per row (an upstream's API key, a refresh token) stored it as
+  plaintext or wrote its own encryption. A property of type `ProtectedValue` is now a protected column on both tiers:
+  the generated `ConfigureElarion` of a `[GenerateDbSets]` context maps it to text with no configuration
+  (`ProtectedValueConverter` for an entity configured by hand), and the SQL generator maps and binds it like a
+  converted type (`ELSQL013` refuses it as a key). The application protects and unprotects through `IColumnProtector`
+  with a purpose that names the column and the row; the new `Elarion.DataProtection` package implements it over the
+  Data Protection key ring secret settings use, under a purpose of its own, and answers whether a value under a retired
+  or revoked key needs writing again. A host composed with `AddElarion` refuses to start when a composed module's type
+  injects `IColumnProtector` and none is registered (`ElarionCapability.ProtectedColumns`), and, outside Development,
+  when the key ring is not persisted.
 - **A packaged module's HTTP routes are tested in its reference host, and what a host must give it is listed before
   start** (`Elarion.Testing.AspNetCore`, `Elarion`, `Elarion.Templates`, spec 0055). The module template's reference
   host had no HTTP, so a module's `[HttpEndpoint]` and `MapEndpoints` routes went untested; and an `[Auditable]`
@@ -909,6 +944,11 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Upload `Location` headers and the cross-origin protection follow the public base URL** (`Elarion.Blobs.Tus`,
+  `Elarion.AspNetCore`, spec 0054). The tus endpoints start their `Location` header with `IPublicBaseUrl` when the host
+  knows one, and build it from the request as before when it does not. The cross-origin protection treats the public
+  base URL's origin as the request's own, so a host behind a proxy without forwarded headers that sets `PublicBaseUrl`
+  no longer needs to repeat its origin in `AllowedOrigins` for browsers without Fetch Metadata.
 - **BREAKING: what a declared query answers follows what its statement returns** (`Elarion.Sql`, ADR-0197,
   spec 0047). Three methods that built before answer differently or fail the build. `Task<int>` over a statement with
   `RETURNING` answers the value returned, not the rows changed: count the rows in the SQL, or answer `List<T>`.

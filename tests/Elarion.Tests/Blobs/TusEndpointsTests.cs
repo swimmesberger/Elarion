@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using AwesomeAssertions;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Identity;
 using Elarion.Blobs;
 using Elarion.Blobs.Tus;
@@ -48,6 +49,30 @@ public sealed class TusEndpointsTests {
         Header(response, "Tus-Version").Should().Be("1.0.0");
         Header(response, "Tus-Extension").Should().Contain("creation").And.Contain("expiration");
         Header(response, "Tus-Max-Size").Should().NotBeNull();
+    }
+
+    // Spec 0054, FR-010.
+    [Fact]
+    public async Task Create_WithAPublicBaseUrl_LocationStartsWithIt() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(ct, configureServices: static services =>
+            services.AddScoped<IPublicBaseUrl>(static _ => new FixedPublicBaseUrl(new Uri("https://files.example.com/app"))));
+
+        var response = await host.Client.SendAsync(Create(5), ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        response.Headers.Location!.AbsoluteUri.Should().StartWith("https://files.example.com/app/_elarion/blobs/tus/");
+    }
+
+    [Fact]
+    public async Task Create_WithoutAPublicBaseUrl_LocationIsTheRequests() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(ct);
+
+        var response = await host.Client.SendAsync(Create(5), ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        response.Headers.Location!.AbsoluteUri.Should().StartWith(host.Client.BaseAddress!.AbsoluteUri);
     }
 
     [Fact]
@@ -393,6 +418,12 @@ public sealed class TusEndpointsTests {
             .Features.Get<IServerAddressesFeature>()!.Addresses.First();
         var client = new HttpClient { BaseAddress = new Uri(baseAddress) };
         return new TestHost(app, client, store);
+    }
+
+    private sealed class FixedPublicBaseUrl(Uri baseUrl) : IPublicBaseUrl {
+        public Uri? Find() {
+            return baseUrl;
+        }
     }
 
     private sealed class TestHost(WebApplication app, HttpClient client, RecordingBlobStore store) : IAsyncDisposable {
