@@ -8,6 +8,8 @@ import {defineElarionClient, type ClientEventSource} from "../src/index.js"
 import {
   createShell,
   phoneTabs,
+  shellNavigation,
+  shellQuickActions,
   ShellErrorBoundary,
   ShellProvider,
   useCanCall,
@@ -112,6 +114,11 @@ describe("the shell contract", () => {
       {label: "c", to: "/c", phoneTab: 1},
     ]
     expect(phoneTabs(items).map((item) => item.label)).toEqual(["c", "a"])
+  })
+
+  it("declares the navigation's and the quick actions' targets as paths (spec 0050, FR-010)", () => {
+    expect(shellNavigation.paths).toEqual(["to"])
+    expect(shellQuickActions.paths).toEqual(["to"])
   })
 
   it("navigates through a TanStack router", () => {

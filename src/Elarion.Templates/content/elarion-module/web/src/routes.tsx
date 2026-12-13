@@ -3,12 +3,14 @@ import type { RouteFactory } from "@swimmesberger/elarion-contributions/tanstack
 
 // The module's route factory: the application chooses the parent its pages hang under and, if it must, the path.
 // Generic in both, so the application's route tree keeps the types of the module's routes. Inside the module, link
-// relative to its own routes ("./$itemId", ".."); a link to another module goes through the shell's navigation.
+// relative to its own routes ("./$itemId", ".."); a link to another module goes through the shell's navigation. The top
+// route carries the module's name, by which the application finds where it hangs, so the module's navigation ("~/")
+// follows it.
 export function routes<TParent extends AnyRoute, const TPath extends string = "template-module">(
   parent: TParent,
   path: TPath = "template-module" as TPath
 ) {
-  const module = createRoute({ getParentRoute: () => parent, path })
+  const module = createRoute({ getParentRoute: () => parent, path, staticData: { elarion: { module: "TemplateModule" } } })
   const items = createRoute({ getParentRoute: () => module, path: "/", component: ItemsPage })
   return [module.addChildren([items])] as const
 }

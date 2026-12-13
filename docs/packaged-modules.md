@@ -339,23 +339,24 @@ export const manifest = defineModule({
   when: { module: Modules.TimeTracking },
   contributes: [
     contribute(shellNavigation, [{
-      id: "time-tracking.my-week", label: "nav.myWeek", icon: Clock, to: "/time", order: 40,
+      id: "time-tracking.my-week", label: "nav.myWeek", icon: Clock, to: "~/", order: 40,
       when: { permission: Permissions.timeEntries.read },
     }]),
   ],
 })
 
 // The application chooses where the module's pages hang and under which path. Generic in both, so the routes keep
-// the application's types (ADR-0165).
+// the application's types (ADR-0165). The top route carries the module's name, so the application finds where it hangs.
 export function routes<TParent extends AnyRoute, const TPath extends string = "time">(parent: TParent, path: TPath = "time" as TPath) {
-  const module = createRoute({ getParentRoute: () => parent, path })
+  const module = createRoute({ getParentRoute: () => parent, path, staticData: { elarion: { module: Modules.TimeTracking } } })
   return [module.addChildren([myWeekRoute(module)])] as const
 }
 ```
 
 Built ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md)): the manifest joins the application's
 registry, typed with the default vocabulary every module's vocabulary is assignable to. The navigation item's target
-is the module's default path: a manifest is static data and cannot follow the path the application passes.
+is relative to the module's routes (`~/`), and the registry resolves it against where the application mounted them
+(section 8.3).
 
 ### 8.3 Discovery and routes in the application
 
@@ -373,6 +374,17 @@ is the module's default path: a manifest is static data and cannot follow the pa
   TanStack Router's inference (ADR-0032, addendum). Inside, the module links relative to its own path; links to
   other modules' pages go through the shell contract's navigation. Built: `routes(parent, path?)`, generic in the
   parent and the path, typed by `RouteFactory` of the `/tanstack-router` entry.
+- **Navigation follows the mount.** The application says where a module hangs only in its route line, so the module's
+  contributions learn it from the route tree. Built
+  ([ADR-0201](decisions/0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md),
+  [spec 0050](../specs/0050-module-mounts.md)): the route factory marks its top route with
+  `staticData: { elarion: { module: "TimeTracking" } }`; the module writes its navigation target relative to its
+  routes (`to: "~/"`, `"~/entries"`); the application builds its registry with `{ mounts: moduleMounts(router) }`,
+  and the registry resolves each module-relative path of an extension point's declared path fields
+  (`defineExtensionPoint(id, { paths: ["to"] })`, declared by `shellNavigation` and `shellQuickActions`) against
+  the module's mount. `timeTracking(rootRoute, "hours")` moves the pages and the item together. A module-relative
+  path of a module that is not mounted fails the registry with a sentence that names the module, instead of a dead
+  link; a module mounted twice fails `moduleMounts`.
 
 ### 8.4 Same UX, not the same UI: Elarion's UI components
 
@@ -537,6 +549,7 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | A schema and a client of one module's operations | shipped: the export takes `--module`, and the client generated from that schema is the module's; two modules with one operation name are `ELMOD019` ([ADR-0162](decisions/0162-an-operation-belongs-to-one-module.md), [spec 0034](../specs/0034-operation-wire.md)) |
 | Packaged UI modules discovered from dependencies, with their Tailwind sources | shipped: `elarionUiModules()` in `@swimmesberger/elarion-contributions/vite`, the marker `"elarion": { "module": … }`, `virtual:elarion-ui-modules` ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md), [spec 0036](../specs/0036-ui-module-discovery.md)) |
 | A route factory convention | shipped: `routes(parent, path?)` generic in both, `RouteFactory` in `/tanstack-router`; the template's UI package and the Billing sample's help module use it ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md)) |
+| Navigation that follows where the application mounts a module | shipped: module-relative paths (`~/`), `moduleMounts(router)` and the registry's `mounts` ([ADR-0201](decisions/0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md), [spec 0050](../specs/0050-module-mounts.md)) |
 | Headless state and hooks for framework contracts | shipped: `@swimmesberger/elarion-ui-headless` ([ADR-0112](decisions/0112-elarion-ships-ui-components.md), [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md), [spec 0021](../specs/0021-ui-packages.md)) |
 | Styled components, `theme.css`, the shell contract | shipped: `@swimmesberger/elarion-ui`, and the shell contract in the headless package's `/react`; the Billing sample runs on them |
 | Composition document | shipped: `dotnet run -- composition` writes `elarion-composition.json` ([ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md)) |
@@ -600,9 +613,9 @@ Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 n
   module's pages are wanted. Answered for the application by ADR-0165: a route factory generic in the parent and the
   path carries the module's ids, paths and params into the application's tree. Between modules, links stay untyped,
   through the shell contract, as recommended.
-- Whether a module's navigation items should follow a path the application passes to its route factory. Today they
-  name the module's default path (ADR-0165); following the path needs either navigation targets relative to the
-  module, resolved by the shell, or a manifest that is no longer plain data.
+- Whether a module's navigation items should follow a path the application passes to its route factory. Answered by
+  ADR-0201: targets relative to the module (`~/`), resolved by the registry against the mounts read from the route
+  tree (section 8.3).
 - Whether an application overrides labels in its shell at run time or by merging bundles at build time.
 - How the suite models people: a required port per module (`IWorkerDirectory`), or an upstream contacts module
   most modules depend on. Recommended: required ports until two modules need the same people, then the upstream

@@ -15,8 +15,8 @@ export const manifest = defineModule({
   name: "Help",
   contributes: [
     contribute(shellNavigation, [
-      // Its default path: the address the module has unless the application mounts it elsewhere.
-      {id: "help", label: "Help", icon: LifeBuoy, to: "/help", order: 90},
+      // Relative to the module's routes: the registry resolves it against where the application mounted them (ADR-0201).
+      {id: "help", label: "Help", icon: LifeBuoy, to: "~/", order: 90},
     ]),
   ],
 })

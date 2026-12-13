@@ -3,7 +3,7 @@
 // application routes that carry its types: the ids, the full paths and the params of the module's pages, under the
 // parent and at the path the application chose.
 /// <reference path="../vite-client.d.ts" />
-import {createRootRoute, createRoute, type AnyRoute, type RouteById, type RouteIds} from "@tanstack/react-router"
+import {createRootRoute, createRoute, createRouter, type AnyRoute, type RouteById, type RouteIds} from "@tanstack/react-router"
 import {uiModules} from "virtual:elarion-ui-modules"
 import {
   createContributionKit,
@@ -12,7 +12,7 @@ import {
   type ModuleManifest,
   type PackagedUiModule,
 } from "../src/index.js"
-import type {RouteFactory} from "../src/tanstack-router.js"
+import {moduleMounts, type RouteFactory} from "../src/tanstack-router.js"
 
 type Expect<T extends true> = T
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
@@ -32,7 +32,8 @@ export function routes<TParent extends AnyRoute, const TPath extends string = "h
   parent: TParent,
   path: TPath = "help" as TPath
 ) {
-  const help = createRoute({getParentRoute: () => parent, path})
+  // Marked with the module's name, so moduleMounts finds where the application mounted it (ADR-0201).
+  const help = createRoute({getParentRoute: () => parent, path, staticData: {elarion: {module: "Help"}}})
   const topics = createRoute({getParentRoute: () => help, path: "/", component: () => null})
   const topic = createRoute({getParentRoute: () => help, path: "$topic", component: () => null})
   return [help.addChildren([topics, topic])] as const
@@ -77,3 +78,10 @@ export const registry = createContributionRegistry(manifests, createStaticCapabi
 
 // The zero-edit alternative: every discovered module's routes, typed only as AnyRoute.
 export const untypedTree = rootRoute.addChildren([indexRoute, ...uiModules.flatMap((module) => module.routes(rootRoute))])
+
+// ─── Module mounts (ADR-0201): read from the application's own typed router, handed to the registry ─────────────────
+const router = createRouter({routeTree})
+export const mountedRegistry = createContributionRegistry(manifests, createStaticCapabilities({}), {mounts: moduleMounts(router)})
+// The marker is typed on every route; a wrong shape is an error.
+// @ts-expect-error the module's name is a string
+export const wrongMarker = createRoute({getParentRoute: () => rootRoute, path: "x", staticData: {elarion: {module: 1}}})

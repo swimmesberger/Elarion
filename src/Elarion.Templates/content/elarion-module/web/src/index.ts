@@ -13,8 +13,8 @@ export type PermissionName = "templateModule.addItem" | "templateModule.listItem
 const { defineModule } = createContributionKit<{ module: ModuleName; permission: PermissionName }>()
 
 // The module's manifest: switched off with the backend module, and contributing nothing yet. Add contributions to the
-// shell's extension points here (navigation to "/template-module", the default path of its routes), each behind the
-// permission its page needs.
+// shell's extension points here (navigation to "~/", the module's routes wherever the application mounts them), each
+// behind the permission its page needs.
 export const manifest = defineModule({
   name: "TemplateModule",
   when: { module: "TemplateModule" },
