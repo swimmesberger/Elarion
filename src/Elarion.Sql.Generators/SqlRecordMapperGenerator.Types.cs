@@ -155,6 +155,14 @@ public sealed partial class SqlRecordMapperGenerator {
 
                         break;
                 }
+
+            // A protected column's value (spec 0056) maps as if the assembly declared its converter: stored as the
+            // payload's text, registered for interpolated statements once a record maps it. An assembly's own converter
+            // for the type, read above, wins.
+            if (compilation.GetTypeByMetadataName(ProtectedValueConverterName) is { } protectedConverter)
+                foreach (var info in ConvertersOf(protectedConverter, ConverterInterface))
+                    if (!AssemblyConverters.Any(existing => SymbolEqualityComparer.Default.Equals(existing.Value, info.Value)))
+                        AssemblyConverters.Add(info);
         }
 
         // The compilation the rules were read from; never stored in a pipeline model.

@@ -170,21 +170,51 @@ snake case, `time_tracking`:
 | --- | --- |
 | `src/Contoso.TimeTracking.Contract` | `[assembly: ModuleContracts]`, the request and response types, a `[RequiredPort]` and an `[ExtensionPoint]`, on `Elarion.Abstractions` alone |
 | `src/Contoso.TimeTracking` | `[AppModule("TimeTracking", Schema = "time_tracking")]`, a SQL record, two handlers, and `Migrations/V1__create_items.sql`, the first step of the module's migration stream |
-| `tests/Contoso.TimeTracking.Tests` | the module's reference host and its install test |
+| `tests/Contoso.TimeTracking.Tests` | the module's reference host, its install test and its requirements test |
 | `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module and bound to its generated vocabulary, its route factory `routes(parent, path?)` with a first page at `/time-tracking`, and its client, generated from `web/rpc-schema.json` before every build. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)) |
 
 The test project is the module's **reference host**: it sets `<ElarionBootstrapper>true</ElarionBootstrapper>`,
-composes the module alone with `AddElarion`, and registers a stub of every required port. A module that declares
-[settings](/docs/concepts/settings#a-modules-settings) needs `AddElarionSettings` there too, as on every host. Its tests are the
-**install test**: the module migrates a fresh PostgreSQL database (Testcontainers, through `Elarion.Testing.PostgreSql`)
-in its own stream, the host starts, and the module's handlers pass their tests; and the **missing-port test**: without
-the stub, the host refuses to start with one sentence that names the module and the port. The tests that need the
-database skip when no container runtime runs. With `--ui` it also has the **schema test**: it exports the module's
+composes the module alone with `AddElarion` on a `WebApplicationBuilder`, and registers a stub of every required port.
+A module that declares [settings](/docs/concepts/settings#a-modules-settings) needs `AddElarionSettings` there too, as on
+every host.
+It is a [web test fixture](/docs/capabilities/testing#a-web-host-the-test-composes) (`Elarion.Testing.AspNetCore`):
+the host is served in memory with every route of the module mapped, its `[HttpEndpoint]` routes and those of its
+`MapEndpoints` hook. Its tests are the **install test**: the module migrates a fresh PostgreSQL database
+(Testcontainers, through `Elarion.Testing.PostgreSql`) in its own stream, the host starts, and the module passes its
+tests, through its handlers in a rolled-back test scope and over HTTP with `host.CreateClient(user)`; the
+**missing-port test**: without the stub, the host refuses to start with one sentence that names the module and the
+port; and the **requirements test**: it writes what a host gives the module into its `README.md`, between
+`<!-- elarion:host-requirements -->` and `<!-- /elarion:host-requirements -->`, from the reference host's composition,
+without a database. The list names every required port and the provider of every capability the module's handlers use,
+an audit trail for an `[Auditable]` handler, for example, which is what the [start check](/docs/capabilities/hosting#what-the-host-refuses-to-start-without)
+refuses a host without; when the module's code changes it, the test rewrites the block and fails once. The tests that
+need the database skip when no container runtime runs. With `--ui` it also has the **schema test**: it exports the module's
 schema from the built host, without a database
 ([from a host's services](/docs/capabilities/transports/schema-generation#from-a-hosts-services)), writes it to
 `web/rpc-schema.json` when the file is missing, and rewrites it and fails once when an operation changed it; the UI
 package's `build` and `typecheck` generate its client from it. `--elarion-version` picks the version of the Elarion
 packages; it defaults to the version of the template package.
+
+### A packaged module's EF Core context
+
+The template's module keeps its data on the SQL tier. A packaged module that keeps it in an EF Core context registers
+the context without choosing a provider, and references `Elarion.EntityFrameworkCore.UnitOfWork` but no EF Core
+provider package:
+
+```csharp
+public static void ConfigureServices(IServiceCollection services) {
+    services.AddElarionDbContext<TimeTrackingDbContext>(options => options.UseSnakeCaseNamingConvention());
+}
+```
+
+The host names the provider once, after its database, with
+`UseDbContextProvider((options, connection) => options.UseNpgsql(connection))` (or `options.UseSqlite(connection)`), and a
+host that forgets it refuses to start with a sentence that names the context. The context's naming convention stays
+the module's, because the names are those of its migrations; on SQLite a table in the module's schema is named
+`time_tracking_entries`, as its SQLite scripts name it ([The host's provider](/docs/capabilities/entity-framework#the-hosts-provider),
+[ADR-0203](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0203-a-module-s-ef-core-context-takes-its-provider-from-the-host.md)).
+The context composes on either database; the module's migration scripts are still written in one dialect, and a
+stream does not yet choose between scripts per database.
 
 ## Switching a module off
 

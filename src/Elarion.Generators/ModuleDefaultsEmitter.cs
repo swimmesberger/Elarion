@@ -38,6 +38,7 @@ internal static class ModuleDefaultsEmitter {
     public const string AddFeatureFlagsMethod = "AddFeatureFlags";
     public const string AddJsonTypeInfoResolverMethod = "AddJsonTypeInfoResolver";
     public const string AddClientConstantsMethod = "AddClientConstants";
+    public const string AddProtectedColumnsMethod = "AddProtectedColumns";
     public const string AddSettingDefinitionsMethod = "AddSettingDefinitions";
 
     public const string ServiceCollectionFqn =
@@ -63,6 +64,7 @@ internal static class ModuleDefaultsEmitter {
         AddFeatureFlagsMethod,
         AddJsonTypeInfoResolverMethod,
         AddClientConstantsMethod,
+        AddProtectedColumnsMethod,
         AddSettingDefinitionsMethod
     ];
 

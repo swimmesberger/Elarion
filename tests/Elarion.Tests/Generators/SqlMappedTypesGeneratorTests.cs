@@ -124,6 +124,24 @@ public sealed class SqlMappedTypesGeneratorTests {
         mapper.Should().Contain("parameter.Value = row.PlacedAt.ToUniversalTime();");
     }
 
+    // Spec 0056, FR-012: a protected value maps through the framework's converter, as if the assembly declared it, and
+    // registers for interpolated statements.
+    [Fact]
+    public void AProtectedValue_ReadsAndBindsItsStoredText() {
+        var result = Generate(Row("""
+                                  public Elarion.Abstractions.Protection.ProtectedValue Token { get; init; } = null!;
+                                  public Elarion.Abstractions.Protection.ProtectedValue? Secret { get; init; }
+                                  """));
+        var mapper = GetGenerated(result, "Sample_Domain_Row.SqlMapper.g.cs");
+
+        mapper.Should().Contain(
+            "Token = global::Elarion.Sql.ProtectedValueSqlConverter.FromProvider(reader.GetFieldValue<string>(ordinals.Token))");
+        mapper.Should().Contain("global::Elarion.Sql.ProtectedValueSqlConverter.ToProvider(row.Token)");
+        mapper.Should().Contain("global::Elarion.Sql.ProtectedValueSqlConverter.ToProvider(row.Secret)");
+        string.Concat(result.GeneratedTrees.Select(static tree => tree.GetText().ToString()))
+            .Should().Contain("Register<global::Elarion.Abstractions.Protection.ProtectedValue>");
+    }
+
     [Fact]
     public void Enums_AreStoredByTheirPropertysTypesOrAssemblysRule() {
         var mapper = GetGenerated(Generate(Records, NpgsqlAssemblyAttribute), "Sample_Domain_Order.SqlMapper.g.cs");
@@ -331,6 +349,7 @@ public sealed class SqlMappedTypesGeneratorTests {
     [InlineData("[SqlKey] public string[] Tags { get; init; } = [];", "array")]
     [InlineData("[SqlKey, SqlEmbedded] public Money Part { get; init; }", "[SqlEmbedded]")]
     [InlineData("[SqlKey, SqlJson] public Money Part { get; init; }", "JSON")]
+    [InlineData("[SqlKey] public Elarion.Abstractions.Protection.ProtectedValue Secret { get; init; } = null!;", "protected column")]
     public void KeyOfSeveralOrStructuredValues_ReportsElsql013(string member, string reason) {
         var diagnostic = SingleError(KeyedRow(member), NpgsqlAssemblyAttribute);
 

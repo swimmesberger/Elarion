@@ -18,8 +18,9 @@ internal sealed class CompositionCommand : IElarionCommand {
         Elarion composition command (dotnet run -- composition):
           composition [--output <file>|-]  write the composition document (elarion-composition.json in the content
                                            root): the modules, their assemblies and versions, dependencies, schemas,
-                                           ports and who implements them, permissions, flags and jobs; - writes it
-                                           to standard output
+                                           ports and who implements them, the capabilities the handlers use and
+                                           whether the host provides them, permissions, flags and jobs; - writes
+                                           it to standard output
         """;
 
     public static readonly CompositionCommand Instance = new();

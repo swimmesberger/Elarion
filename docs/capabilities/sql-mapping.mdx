@@ -241,6 +241,12 @@ one type. A converted key works with every key statement: `Order.ByKey(orderId)`
 and in hand-written statements: `timestamptz` accepts no other offset, and SQLite compares the text it stores, which
 orders correctly only when every value has the same offset. A value read back has offset zero.
 
+### Protected values
+
+A `ProtectedValue` (a [protected column](/docs/capabilities/protected-columns)) maps to a text column holding its
+payload, on both databases and in hand-written statements alike, through the framework's converter, as if the
+assembly declared it. A column holding a text that is not a payload fails the read. It cannot be a key (`ELSQL013`).
+
 ### Flattened value objects
 
 `[SqlEmbedded]` stores a value object of several values in one column per mapped property of its type:

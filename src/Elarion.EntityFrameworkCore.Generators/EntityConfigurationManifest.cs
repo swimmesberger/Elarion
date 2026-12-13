@@ -16,6 +16,40 @@ internal static class EntityConfigurationManifest {
     public const string ConfigKey = "Elarion.Manifest.EntityConfiguration.v1";
 
     /// <summary>
+    /// An entity's protected columns (spec 0056): its full name, then the names of its <c>ProtectedValue</c> properties.
+    /// A key of its own, so a manifest written before it still decodes and simply names none.
+    /// </summary>
+    public const string ProtectedPropertiesKey = "Elarion.Manifest.EntityProtectedProperties.v1";
+
+    /// <summary>Encodes an entity's protected properties for <see cref="ProtectedPropertiesKey"/>.</summary>
+    public static string EncodeProtectedProperties(string entityFullName, IReadOnlyList<string> properties) {
+        var fields = new string?[1 + properties.Count];
+        fields[0] = entityFullName;
+        for (var i = 0; i < properties.Count; i++) fields[i + 1] = properties[i];
+
+        return EncodeFields(fields);
+    }
+
+    /// <summary>Decodes an entry of <see cref="ProtectedPropertiesKey"/>; <c>false</c> for a malformed one.</summary>
+    public static bool TryDecodeProtectedProperties(
+        string value, out string entityFullName, out IReadOnlyList<string> properties) {
+        entityFullName = string.Empty;
+        properties = [];
+        if (!TryDecodeFields(value, out var fields) || fields.Count < 2 || fields[0] is not { } name) return false;
+
+        var decoded = new List<string>(fields.Count - 1);
+        for (var i = 1; i < fields.Count; i++) {
+            if (fields[i] is not { } property) return false;
+
+            decoded.Add(property);
+        }
+
+        entityFullName = name;
+        properties = decoded;
+        return true;
+    }
+
+    /// <summary>
     /// Encodes a configuration as length-prefixed fields: full name, namespace, scope count, each scope,
     /// entity count, then a (name, full name, namespace) triple per configured entity.
     /// </summary>

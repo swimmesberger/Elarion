@@ -285,6 +285,17 @@ bootstrapper reads a referenced contract assembly's attributes directly, since a
 generator. A port that belongs to no module is `ELMOD016`, a port that is not public `ELMOD017`; both are errors.
 The design and the rejected alternatives are in [ADR-0153](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0153-required-ports-and-extension-points.md).
 
+### Shared ports
+
+A required port declared in an assembly that belongs to no module is a **shared port**: every module that injects it
+requires it, and the host is checked for it once per such module, with the same sentence. Elarion's
+[people directory](/docs/capabilities/people-directory), `IPeopleDirectory`, is one: a module that shows people
+injects it and declares nothing, and the host implements it once for every module. A library a module suite shares
+may declare one the same way, as long as it references `Elarion.Abstractions` only and runs no Elarion generator.
+Only constructor parameters count, generic arguments included (`Lazy<IPeopleDirectory>`); the composition document
+lists the port under each module that requires it
+([ADR-0204](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md)).
+
 ## Data owned across modules
 
 Some data belongs to records of other modules: notes or files attached to a property, a contact, a request. Keep

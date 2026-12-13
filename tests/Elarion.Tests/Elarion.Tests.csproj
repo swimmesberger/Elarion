@@ -94,6 +94,7 @@
     <ProjectReference Include="../../src/Elarion.Settings.Configuration/Elarion.Settings.Configuration.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.PostgreSql/Elarion.Settings.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Settings.DataProtection/Elarion.Settings.DataProtection.csproj"/>
+    <ProjectReference Include="../../src/Elarion.DataProtection/Elarion.DataProtection.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql/Elarion.Sql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql.Generators/Elarion.Sql.Generators.csproj"/>
@@ -134,6 +135,7 @@
     <ProjectReference Include="../../src/Elarion.Caching.PostgreSql/Elarion.Caching.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Resilience/Elarion.Resilience.csproj"/>
     <ProjectReference Include="../../src/Elarion.Testing/Elarion.Testing.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Testing.AspNetCore/Elarion.Testing.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.Testing.Sql/Elarion.Testing.Sql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Testing.PostgreSql/Elarion.Testing.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Typst/Elarion.Typst.csproj"/>

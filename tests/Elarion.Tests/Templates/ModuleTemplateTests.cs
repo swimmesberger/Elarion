@@ -41,7 +41,8 @@ public sealed class ModuleTemplateTests : IDisposable {
             "tests/Contoso.TimeTracking.Tests/Contoso.TimeTracking.Tests.csproj",
             "tests/Contoso.TimeTracking.Tests/InstallTests.cs",
             "tests/Contoso.TimeTracking.Tests/MissingPortTests.cs",
-            "tests/Contoso.TimeTracking.Tests/ReferenceHost.cs");
+            "tests/Contoso.TimeTracking.Tests/ReferenceHost.cs",
+            "tests/Contoso.TimeTracking.Tests/RequirementsTests.cs");
 
         // The contract assembly: the module's export, on Elarion.Abstractions alone.
         var contract = Read(module, "src/Contoso.TimeTracking.Contract/Contoso.TimeTracking.Contract.csproj");
@@ -73,6 +74,25 @@ public sealed class ModuleTemplateTests : IDisposable {
             .And.Contain("<PackageReference Include=\"Elarion.Testing.PostgreSql\" Version=\"9.9.9\" />");
         Read(module, "tests/Contoso.TimeTracking.Tests/MissingPortTests.cs")
             .Should().Contain("Module TimeTracking requires IOwnerDirectory, and no implementation is registered.");
+
+        // The reference host is a web host served in memory; the install test calls the module's routes (spec 0055).
+        Read(module, "tests/Contoso.TimeTracking.Tests/Contoso.TimeTracking.Tests.csproj")
+            .Should().Contain("<PackageReference Include=\"Elarion.Testing.AspNetCore\" Version=\"9.9.9\" />")
+            .And.NotContain("Microsoft.Extensions.Hosting");
+        Read(module, "tests/Contoso.TimeTracking.Tests/ReferenceHost.cs")
+            .Should().Contain(": ElarionWebTestFixture(PostgreSqlTestServer.Default)")
+            .And.Contain("WebApplication.CreateEmptyBuilder(").And.Contain("builder.WebHost.UseTestServer();");
+        Read(module, "tests/Contoso.TimeTracking.Tests/InstallTests.cs")
+            .Should().Contain("host.CreateClient(ReferenceHost.Admin)")
+            .And.Contain("PostAsJsonAsync(\"/time-tracking/items\"")
+            .And.Contain("GetFromJsonAsync<ItemList>(\"/time-tracking/items/ada\"")
+            .And.Contain("HttpStatusCode.Unauthorized");
+
+        // The README lists what a host gives the module, in the block the requirements test writes (spec 0055).
+        Read(module, "tests/Contoso.TimeTracking.Tests/RequirementsTests.cs")
+            .Should().Contain("ElarionHostRequirements.Of(ReferenceHost.Compose(\"Host=unused\").Services, \"TimeTracking\")");
+        Read(module, "README.md").Should().Contain(
+            "<!-- elarion:host-requirements -->\n- **IOwnerDirectory** (required port): register exactly one implementation.\n<!-- /elarion:host-requirements -->");
 
         foreach (var file in Files(module))
             Read(module, file).Should().NotContainAny(Tokens, "the template replaces its tokens in {0}", file);

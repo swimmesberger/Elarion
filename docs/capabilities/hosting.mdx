@@ -79,6 +79,7 @@ A host written before the composition entry called `builder.Services.AddElarion(
 | `UseSqliteTenantStores(catalogConnectionString, directory, configure)` | `Elarion.Sql.Sqlite` | The same, on SQLite: a file per tenant in `directory`. |
 | `UseInMemory()` | `Elarion` | No database: a unit of work that commits nothing and an idempotency store in process memory. |
 | `UseDbContext<T>((options, connection) => …)` | `Elarion.EntityFrameworkCore.UnitOfWork` | An EF Core context created on the session's connection and enlisted in its transaction. Name the database first. |
+| `UseDbContextProvider((options, connection) => …)` | `Elarion.EntityFrameworkCore.UnitOfWork` | The EF Core provider of every context registered without one: `UseDbContext<T>()` and the packaged modules' `AddElarionDbContext<T>()` ([The host's provider](/docs/capabilities/entity-framework#the-hosts-provider)). Name the database first; a host that composes such a context without it does not start. |
 | `UseCurrentUser(user => …)` | `Elarion` | How the current user is read from the caller's claims. |
 | `UseAuthorization(grants => …)` | `Elarion` | Who holds which permission ([Authorization](/docs/concepts/authorization)). Without it the host grants nothing and, when an operation requires a permission, warns at start. |
 | `UseMcp(mcp => …)` | `Elarion.AspNetCore.Mcp` | The MCP server's options; its name defaults to the application's. |
@@ -155,7 +156,8 @@ When the service provider is built, before the container's own validation, the c
 
 - a host that names no database (`UsePostgreSql`, `UseSqlite`, their tenant-store forms, or `UseInMemory`);
 - a capability a composed module uses without its provider: a handler that validates its request, caches its
-  results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction;
+  results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction, and a
+  type that injects `IColumnProtector` ([protected columns](/docs/capabilities/protected-columns));
 - a [required port](/docs/concepts/cross-module-communication#required-ports-and-extension-points) of a composed
   module without exactly one implementation.
 
@@ -184,6 +186,27 @@ Three rules hold for every default, and the checks enforce them:
 
 A host that sets another container factory replaces the one that checks at build; the start check then says the
 same at start.
+
+### A module's host requirements
+
+What the composition refuses for a module can be read before a host starts:
+`ElarionHostRequirements.Of(builder.Services, "TimeTracking")` lists, from the registrations after `AddElarion`
+without building a provider, the module's **host requirements**: each required port, and the provider of each
+capability its handlers use, with the handlers, the remedy above and whether the registrations provide it. The start
+check refuses exactly the requirements it reports as not provided
+([spec 0055](https://github.com/swimmesberger/Elarion/blob/main/specs/0055-module-web-host.md)). A transaction needs
+the database, which every host names, and a feature gate's flag comes from the module that declares it, so neither is
+listed unless it is missing.
+
+```csharp
+foreach (var requirement in ElarionHostRequirements.Of(builder.Services, "TimeTracking"))
+    Console.WriteLine($"{requirement.Service.Name} ({requirement.Reason}): {requirement.Remedy}.");
+// IWorkerDirectory (required port): register exactly one implementation.
+// IAuditTrail ([Auditable] handlers: RecordTime): reference Elarion.Auditing.PostgreSql.
+```
+
+A packaged module's [requirements test](/docs/concepts/modules#a-packaged-module-from-the-template) writes this list
+into its README, and the [composition document](#the-composition-document) lists each module's capabilities.
 
 ## Migrations and other host calls
 
@@ -273,6 +296,9 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "extensionPoints": [
         { "type": "TimeTracking.Contract.ITimeEntryRule", "contributions": ["Payroll.NoBlockBeyondADay"] }
       ],
+      "capabilities": [
+        { "capability": "Transactions", "service": "Elarion.Abstractions.Pipeline.IUnitOfWork", "handlers": ["RecordTime"], "provided": true }
+      ],
       "operations": ["timeTracking.exportCsv", "timeTracking.record"],
       "permissions": ["timeTracking.exportCsv", "timeTracking.record"],
       "roles": [],
@@ -300,6 +326,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "readSurface": [],
       "requiredPorts": [],
       "extensionPoints": [],
+      "capabilities": [],
       "operations": ["statistics.earnings", "statistics.hoursByPerson", "statistics.hoursByProject"],
       "permissions": ["statistics.earnings", "statistics.hoursByPerson", "statistics.hoursByProject"],
       "roles": [],
@@ -324,6 +351,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 | `schema` | The schema it owns, whose migration stream it brings, or `null` |
 | `requiredPorts` | Each required port and the types registered for it: exactly one when the host starts; a factory registration is shown as `a factory`; a module's `[Service]` registered under a module contract, resolved through its generated [contract forwarder](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know), is shown by its type |
 | `extensionPoints` | Each extension point and its contributions, any number |
+| `capabilities` | Each capability the module's handlers use whose provider the host registers, the provider's service, the handlers, and whether the host's registrations provide it; the start check refuses the host when one is `false` ([host requirements](#a-modules-host-requirements)) |
 | `operations` | The names of its operations on the [operation wire](/docs/capabilities/transports/operations), each served at `{prefix}/{operation}`; an operation off the wire (MCP or a connection only) is not listed |
 | `permissions`, `roles`, `flags` | What the module declares in the permission catalog and its feature flags |
 | `jobs` | The scheduled jobs of the host |
@@ -355,6 +383,51 @@ handler live in one csproj. Both wire identically.
 `GetAllModuleNames()`. Everything else it emits is internal and
 reached through `AddElarion` and `MapElarion`.
 
+## The public base URL
+
+A module maps its routes under its own path; the host decides where the application is reachable. A module that shows
+or sends an absolute URL (the base URL an administrator pastes into a client, a link in a mail, an OAuth redirect URI, a
+webhook it registers elsewhere) asks the framework for the *public base URL*: the scheme, host, port and path base
+clients reach the application at. The host states it once:
+
+```json
+{
+  "PublicBaseUrl": "https://example.com/suite"
+}
+```
+
+A module reads it through `IPublicBaseUrl` (`Elarion.Abstractions.Hosting`), a scoped service every `AddElarion` host
+registers, and builds an absolute URL from a path that starts at the application's root:
+
+```csharp
+public sealed class ListEndpoints(IPublicBaseUrl publicBaseUrl) {
+    [Handler]
+    public Result<Endpoints> Handle(ListEndpointsRequest request) =>
+        new Endpoints { OpenAiBaseUrl = publicBaseUrl.ToAbsoluteUrl("/ai-gateway/v1") };   // https://example.com/suite/ai-gateway/v1
+}
+```
+
+- **The same answer everywhere.** The configured value is the answer in a request, a scheduled job and an event
+  consumer, and behind a proxy whose forwarded headers the host does not apply.
+- **`ToAbsoluteUrl(path)`** joins the base URL without its trailing slash and the path as given, query and fragment
+  included. A path that does not start with a single `/` is an `ArgumentException`, so a module cannot pass another
+  host's URL through it. `GetRequired()` returns the base URL itself, and `Find()` returns it or `null` for a module
+  that can leave the URL out.
+- **Unset fails closed.** Without `PublicBaseUrl`, `Find()` answers `null`, and `GetRequired()` and `ToAbsoluteUrl`
+  throw an `InvalidOperationException` that names `PublicBaseUrl`. The exception is a web host in the **Development**
+  environment: in a request it answers the request's scheme, host and path base, so a local run needs no setting.
+  Outside Development a request's `Host` header never becomes a link: built from it, a password-reset mail would point
+  at whatever host its caller wrote.
+- **A malformed value refuses the start.** The value must be an absolute `http` or `https` URL without user
+  information, query or fragment; a trailing slash is dropped and a path is kept as the path base.
+- **A domain per tenant.** An application whose tenants each have a domain registers its own `IPublicBaseUrl` (scoped,
+  so it may read `ITenantContext`); its registration takes precedence, and the framework's own URLs follow it.
+
+The framework uses it too: the [tus upload endpoints](/docs/capabilities/blob-uploads) start their `Location` header
+with it, and the [cross-origin protection](#cross-origin-protection-middleware) treats its origin as the application's
+own. `CalDavLinks.FeedUrl(publicBaseUrl.GetRequired(), feed)` builds a calendar feed's URL with it. The decision is
+[ADR-0205](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0205-the-application-s-public-base-url.md).
+
 ## What the host still owns
 
 Mapping the endpoint does not move platform concerns into the framework. The host remains responsible
@@ -364,6 +437,7 @@ for:
 - cross-origin request protection when browsers authenticate with a cookie (see below),
 - naming the database, and migrations,
 - the implementation of every required port of the modules it composes,
+- the [public base URL](#the-public-base-url), when a module builds absolute URLs,
 - concrete platform capability providers where it chooses another than the package default,
 - middleware order,
 - health checks, telemetry exporters, and deployment integration,
@@ -432,7 +506,8 @@ handshake, it reads the
 - `Sec-Fetch-Site: same-site` or `cross-site` passes only when `Origin` is one of `AllowedOrigins`. `same-site` is
   refused on purpose: a sibling subdomain receives the same `SameSite=Lax` cookies but is not the application.
 - Without `Sec-Fetch-Site`, an `Origin` passes when it is the request's own origin (scheme and `Host` as the host
-  sees them) or one of `AllowedOrigins`; `Origin: null` and more than one `Origin` header are refused.
+  sees them), the origin of the [public base URL](#the-public-base-url), or one of `AllowedOrigins`; `Origin: null`
+  and more than one `Origin` header are refused.
 - A request with neither header passes: it does not come from a browser page, so it carries no browser credential.
   Server-side rendering, scripts, and server-to-server calls are unaffected.
 
@@ -452,9 +527,10 @@ applies. `AllowedOrigins` entries are validated at startup (`scheme://host[:port
 
 Two things to get right:
 
-- **Behind a reverse proxy**, the request's own origin is what the host sees. Apply forwarded headers before the
-  middleware, or list the public origin in `AllowedOrigins`; otherwise an older browser's same-origin write is
-  compared against the internal address and refused. The failure is closed, never open.
+- **Behind a reverse proxy**, the request's own origin is what the host sees. Set the
+  [public base URL](#the-public-base-url), whose origin counts as the application's own, or apply forwarded headers
+  before the middleware, or list the public origin in `AllowedOrigins`; otherwise an older browser's same-origin write
+  is compared against the internal address and refused. The failure is closed, never open.
 - **Exempt only what must receive a cross-site post** (an OpenID Connect `form_post` callback, a payment
   provider's return) or what authenticates every request with its own non-ambient credential. Exempt prefixes match
   whole path segments.

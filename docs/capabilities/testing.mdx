@@ -10,7 +10,8 @@ packages give it what Rails, Laravel, Django and Ecto give theirs
 - **A migrated database of its own** for each test class, on a PostgreSQL container started once per test run or on
   a SQLite file. Databases are pooled: the next class of the same application gets one back, emptied, instead of
   migrating a new one.
-- **The real host**, started against that database: a `WebApplicationFactory`, or services built by hand.
+- **The real host**, started against that database: a `WebApplicationFactory`, a web host the test composes and serves
+  in memory, or services built by hand.
 - **A clean state per test**: a transaction that is rolled back around the handlers a test runs in a scope, or, for
   a test whose code commits (HTTP requests, background services, the outbox), emptied tables with the required data
   written again.
@@ -22,8 +23,9 @@ packages give it what Rails, Laravel, Django and Ecto give theirs
 | `Elarion.Testing` | The concurrent test call, `ConcurrentCalls`. Depends on `Elarion.Abstractions` only. |
 | `Elarion.Testing.Sql` | The fixture (`ElarionTestFixture`), the test scope, the database pool, the SQLite test server and the statement log. Provider-neutral; no container library. |
 | `Elarion.Testing.PostgreSql` | `PostgreSqlTestServer`: a PostgreSQL container through Testcontainers, or a server the run names. |
+| `Elarion.Testing.AspNetCore` | The web fixture (`ElarionWebTestFixture`): a host composed on a `WebApplicationBuilder`, served in memory, with HTTP clients that call as a given user. |
 
-All three are referenced by test projects only, and none depends on a test framework: the fixture's
+All four are referenced by test projects only, and none depends on a test framework: the fixture's
 `InitializeAsync` and `DisposeAsync` are the ones xUnit's `IAsyncLifetime` calls.
 
 ## The fixture
@@ -137,6 +139,58 @@ protected override TestDatabaseResetOptions ResetOptions { get; } = new() {
 ```
 
 A kept table that references an emptied one fails the reset with the database's error, instead of losing its rows.
+
+## A web host the test composes
+
+A host without an entry point, such as a [packaged module's reference host](/docs/concepts/modules#a-packaged-module-from-the-template),
+has no `Program` for `WebApplicationFactory`. `ElarionWebTestFixture` (`Elarion.Testing.AspNetCore`) is the fixture for
+it ([spec 0055](https://github.com/swimmesberger/Elarion/blob/main/specs/0055-module-web-host.md)): the subclass composes
+the host on a `WebApplicationBuilder`, and the fixture serves it in memory through ASP.NET's test server, opening no
+port, maps every Elarion route and starts it before it migrates the database:
+
+```csharp
+public sealed class ReferenceHost() : ElarionWebTestFixture(PostgreSqlTestServer.Default), IAsyncLifetime {
+    public static WebApplicationBuilder Compose(string connectionString) {
+        // An empty builder reads no appsettings.json and no environment variable of the machine.
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();   // the fixture adds it too; here for a test that builds without the fixture
+        builder.Services.AddRouting();
+        builder.Services.AddElarionMigrations();
+        builder.AddElarion(elarion => elarion
+            .UsePostgreSql(connectionString)
+            .UseCurrentUser(user => user.UserIdClaimType = "sub")
+            .UseAuthorization(grants => grants.GrantAll("admin")));
+        return builder;
+    }
+
+    protected override WebApplicationBuilder CreateBuilder(ElarionTestDatabase database) =>
+        Compose(database.ConnectionString);
+}
+
+public sealed class ItemTests(ReferenceHost host) : IClassFixture<ReferenceHost> {
+    [Fact]
+    public async Task AnItem_IsAddedOverHttp() {
+        Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
+        await host.ResetAsync();
+        using var client = host.CreateClient(Users.Admin);
+
+        var added = await client.PostAsJsonAsync("/items", new AddItemCommand("lamp", "ada"));
+
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+    }
+}
+```
+
+- **Every route is mapped**: the composed modules' `[HttpEndpoint]` routes, the routes their `MapEndpoints` hooks map,
+  and the operation wire. The default pipeline is `app.UseElarion(); app.MapElarion();`; the application adds
+  authentication and authorization itself when the host registers them. Override `ConfigurePipeline(WebApplication)`
+  to add middleware or map routes another way.
+- **`CreateClient(user)` calls as `user`**, anonymous without one. The caller is set on the request inside the test
+  server, not sent as a credential, so it holds whatever authentication the host registers; the host's own scheme
+  replaces it only for a request that carries that scheme's credentials.
+- **A request over HTTP commits.** The test resets first, and the fixture counts a test that created a client as one
+  that committed, so the next test scope starts from a reset. Test scopes, `RunInScopeAsync` and the statement log
+  work as on `ElarionTestFixture`.
 
 ## A store per tenant
 

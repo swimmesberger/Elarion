@@ -63,6 +63,20 @@ public sealed class EntityConfigurationManifestGenerator : IIncrementalGenerator
                     entities));
         }
 
+        // The protected columns of each configured entity, once per entity (spec 0056).
+        var protectedEntities = configs
+            .SelectMany(static c => c.Entities.AsImmutableArray)
+            .Where(static e => !e.ProtectedProperties.IsEmpty)
+            .GroupBy(static e => e.FullName, StringComparer.Ordinal)
+            .Select(static g => g.First())
+            .OrderBy(static e => e.FullName, StringComparer.Ordinal);
+        foreach (var entity in protectedEntities)
+            AppendAssemblyMetadata(
+                sb,
+                EntityConfigurationManifest.ProtectedPropertiesKey,
+                EntityConfigurationManifest.EncodeProtectedProperties(
+                    entity.FullName, entity.ProtectedProperties.AsImmutableArray));
+
         spc.AddSource("ElarionEntityConfigurationManifest.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
     }
 
