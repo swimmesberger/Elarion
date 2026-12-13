@@ -127,6 +127,12 @@ required port with none or with several, and names the module and the port (ADR-
 _Avoid_: dependency (which names a module dependency), host service, required service, driven port (outside a
 translation)
 
+**Shared port**:
+A required port that belongs to no module: a `[RequiredPort]` interface declared in an assembly that is no module's,
+such as `IPeopleDirectory` in `Elarion.Abstractions`. Every module that injects it requires it, and the host is
+checked for it as for a module's own port (ADR-0204).
+_Avoid_: framework service, global port, host service
+
 **Extension point**:
 A typed place that a module or the shell owns and other modules contribute to, any number, none included. On the
 backend a public interface marked `[ExtensionPoint]` that the owner consumes as `IEnumerable<T>` (ADR-0153); on the
@@ -380,6 +386,12 @@ The stored side of who a principal is: which roles and which effective claims ea
 queries. It lets a resource rule list the principals a record is visible to, and it must agree with the
 principal the host builds at sign-in.
 _Avoid_: user directory, permission holders, role store
+
+**People directory**:
+`IPeopleDirectory`, the host's answers about the people and groups a module knows by id: their display names, and
+the groups each person is in, for many ids in one call, in the scope's tenant. A person is any principal the host
+names, a service account included; an id the host does not know is left out. A shared port (ADR-0204).
+_Avoid_: user directory, principal directory (the roles and claims as queries), member directory, address book
 
 **Client capability**:
 The read-only projection of modules, flags and grants a frontend receives to adapt its user interface. It
