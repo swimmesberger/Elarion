@@ -133,8 +133,9 @@ such as `IPeopleDirectory` in `Elarion.Abstractions`. Every module that injects 
 checked for it as for a module's own port (ADR-0204).
 _Avoid_: framework service, global port, host service
 **Host requirement**:
-A service a composed module needs from every host that composes it: one of its required ports, or the provider of a
-capability its handlers use, such as the audit trail of an `[Auditable]` handler. `ElarionHostRequirements` lists a
+A service a composed module needs from every host that composes it: one of its required ports, the provider of a
+capability its handlers use, such as the audit trail of an `[Auditable]` handler, or the settings subsystem when it
+declares settings. `ElarionHostRequirements` lists a
 module's host requirements from the host's registrations before start, and the start check refuses the host while one
 is not provided (spec 0055).
 _Avoid_: prerequisite, host dependency, module dependency (which is another module)

@@ -29,11 +29,22 @@ internal sealed class SettingDefinitionCatalog : ISettingDefinitionCatalog {
     /// first resolution (and at host start through the settings startup check), keeps a secret from ever being
     /// stored or read unprotected.
     /// </exception>
-    public SettingDefinitionCatalog(SettingsOptions options, ISettingValueProtector? protector = null) {
-        ArgumentNullException.ThrowIfNull(options);
+    public SettingDefinitionCatalog(SettingsOptions options, ISettingValueProtector? protector = null)
+        : this(options, [], protector) { }
 
-        foreach (var definition in options.Definitions)
-            if (!_byKey.TryAdd(definition.Key, definition))
+    /// <summary>
+    /// Creates the catalog from the host's definitions and those the composed modules declare (spec 0057), and
+    /// validates it. A definition registered both ways is one entry.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Two different definitions share a key.</exception>
+    /// <exception cref="SettingProtectionException">A secret definition is registered but no protector is.</exception>
+    public SettingDefinitionCatalog(
+        SettingsOptions options, IEnumerable<ModuleSettingDefinitions> modules, ISettingValueProtector? protector = null) {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(modules);
+
+        foreach (var definition in options.Definitions.Concat(modules.SelectMany(static m => m.Definitions)))
+            if (!_byKey.TryAdd(definition.Key, definition) && !ReferenceEquals(_byKey[definition.Key], definition))
                 throw new InvalidOperationException(
                     $"Setting key '{definition.Key}' is declared by more than one definition " +
                     "(keys are compared case-insensitively).");

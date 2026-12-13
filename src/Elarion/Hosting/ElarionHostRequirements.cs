@@ -1,34 +1,38 @@
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Settings;
 using Elarion.Modules;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Hosting;
 
-/// <summary>What a host requirement is: a required port, or the provider of a capability a module's handlers use.</summary>
+/// <summary>What a host requirement is: a required port, the provider of a capability a module's handlers use, or the settings subsystem.</summary>
 public enum ElarionHostRequirementKind {
     /// <summary>A <c>[RequiredPort]</c> of the module: exactly one implementation (ADR-0153).</summary>
     RequiredPort,
 
     /// <summary>The provider of a capability the module's handlers use, such as the audit trail of an <c>[Auditable]</c> handler (ADR-0152).</summary>
-    Capability
+    Capability,
+
+    /// <summary>The settings subsystem, for a module that declares settings (spec 0057): <c>AddElarionSettings</c>.</summary>
+    Settings
 }
 
 /// <summary>
-/// A service a composed module needs from every host that composes it (spec 0055): one of its required ports, or the
-/// provider of a capability its handlers use. Listed by <see cref="ElarionHostRequirements"/>, from the registrations
+/// A service a composed module needs from every host that composes it (spec 0055): one of its required ports, the
+/// provider of a capability its handlers use, or the settings subsystem when it declares settings (spec 0057). Listed by <see cref="ElarionHostRequirements"/>, from the registrations
 /// the start check refuses on.
 /// </summary>
 public sealed record ElarionHostRequirement {
     /// <summary>The module that needs the service.</summary>
     public required string Module { get; init; }
 
-    /// <summary>Whether it is a required port or a capability's provider.</summary>
+    /// <summary>Whether it is a required port, a capability's provider or the settings subsystem.</summary>
     public required ElarionHostRequirementKind Kind { get; init; }
 
     /// <summary>The capability, for a <see cref="ElarionHostRequirementKind.Capability"/>; otherwise <see langword="null"/>.</summary>
     public ElarionCapability? Capability { get; init; }
 
-    /// <summary>The service the host registers: the port's interface, or the capability's provider.</summary>
+    /// <summary>The service the host registers: the port's interface, the capability's provider, or <see cref="SettingsSubsystem"/>.</summary>
     public required Type Service { get; init; }
 
     /// <summary>The module's handlers that use the capability, in registration order; empty for a required port.</summary>
@@ -45,14 +49,14 @@ public sealed record ElarionHostRequirement {
 
     /// <summary>
     /// Whether the registrations provide it: exactly one implementation of a required port, at least one provider of a
-    /// capability. A host refuses to start while a requirement of a module that is switched on is not provided.
+    /// capability, the settings subsystem registered. A host refuses to start while a requirement of a module that is switched on is not provided.
     /// </summary>
     public required bool IsProvided { get; init; }
 }
 
 /// <summary>
-/// The host requirements of the composed modules (spec 0055): every required port, and the provider of every capability
-/// their handlers use, read from the host's registrations without building a provider. The start check refuses the
+/// The host requirements of the composed modules (spec 0055): every required port, the provider of every capability
+/// their handlers use, and the settings subsystem for a module that declares settings (spec 0057), read from the host's registrations without building a provider. The start check refuses the
 /// requirements that are not provided, so a list written from it before start says what the host will refuse.
 /// </summary>
 /// <example>
@@ -67,9 +71,12 @@ public sealed record ElarionHostRequirement {
 public static class ElarionHostRequirements {
     private const string PortRemedy = "register exactly one implementation";
 
+    private const string SettingsRemedy =
+        "call AddElarionSettings (Elarion.Settings), and AddElarionSqlSettings (Elarion.Settings.Sql) to keep them in the database";
+
     /// <summary>
     /// The host requirements of <paramref name="module"/>: its required ports by interface name, then the providers of
-    /// its capabilities by capability. A module that is switched off, or not composed, has none.
+    /// its capabilities by capability, then the settings subsystem. A module that is switched off, or not composed, has none.
     /// </summary>
     /// <param name="services">The host's registrations, after <c>AddElarion</c>.</param>
     /// <param name="module">The module's name.</param>
@@ -108,7 +115,8 @@ public static class ElarionHostRequirements {
 
     /// <summary>
     /// Every requirement the start check checks, in registration order: the required ports, then the capabilities in
-    /// the order a module first used them, each with its handlers in registration order.
+    /// the order a module first used them, each with its handlers in registration order, then the settings subsystem of
+    /// each module that declares settings.
     /// </summary>
     internal static List<ElarionHostRequirement> All(IServiceCollection services) {
         var requirements = new List<ElarionHostRequirement>();
@@ -159,6 +167,32 @@ public static class ElarionHostRequirements {
                 Implementations = implementations,
                 IsProvided = implementations.Count > 0
             });
+        }
+
+        // A module's settings come with the module (spec 0057), and resolve only through the settings subsystem.
+        var settingModules = services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<ModuleSettingDefinitions>()
+            .Where(static settings => settings.Definitions.Count > 0)
+            .Select(static settings => settings.Module)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (settingModules.Count > 0) {
+            var subsystem = services
+                .Where(static descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(SettingsSubsystem))
+                .Select(DescribeImplementation)
+                .ToList();
+            foreach (var module in settingModules)
+                requirements.Add(new ElarionHostRequirement {
+                    Module = module,
+                    Kind = ElarionHostRequirementKind.Settings,
+                    Service = typeof(SettingsSubsystem),
+                    Reason = "declares settings",
+                    Remedy = SettingsRemedy,
+                    Implementations = subsystem,
+                    IsProvided = subsystem.Count > 0
+                });
         }
 
         return requirements;

@@ -51,6 +51,11 @@ internal sealed class ElarionStartCheck(
                 : $"Module {port.Module} requires exactly one {port.Service.Name}, and {port.Implementations.Count} "
                   + $"implementations are registered: {string.Join(", ", port.Implementations)}.");
 
+        // A module that declares settings needs the settings subsystem (spec 0057), said once per module.
+        foreach (var settings in requirements.Where(static r => r is { Kind: ElarionHostRequirementKind.Settings, IsProvided: false })
+                     .OrderBy(static r => r.Module, StringComparer.Ordinal))
+            gaps.Add($"Module {settings.Module} declares settings, and the settings subsystem is not registered: {settings.Remedy}.");
+
         return gaps;
     }
 

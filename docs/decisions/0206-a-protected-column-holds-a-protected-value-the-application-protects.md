@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0206: A protected column holds a protected value the application protects"
 description: "An entity or SQL record keeps a secret in a ProtectedValue property, a type that holds only the stored payload and maps to a text column on both tiers; the application turns plaintext into one and back through IColumnProtector with a purpose it names, Elarion.DataProtection implements it over the Data Protection key ring secret settings use, and a host refuses to start when a composed module injects the protector and none is registered, or when the key ring is not persisted outside Development; a transparent [Protected] string, reusing ISettingValueProtector, deterministic encryption and a switch for plaintext rejected."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-13T14:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0206: A protected column holds a protected value the application protects
 
-- Status: Proposed
+- Status: Accepted (implemented 2026-12-13)
 - Date: 2026-12-13
 - Related: [ADR-0078](0078-settings-definitions-and-effective-value-resolver.md) (secret settings, protected at rest
   behind a seam, fail closed), [ADR-0144](0144-mapped-types-are-generated-conversions.md) (the SQL tier's mapped

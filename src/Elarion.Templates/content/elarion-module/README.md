@@ -30,6 +30,9 @@ It also offers:
 - **Schema** `template_module`, with its own migration history; the host's migration plan runs it.
 - **Routes** `POST /template-module/items` and `GET /template-module/items/{owner}`, which a web host maps with
   `app.MapElarion()`.
+- **Settings**, once the module declares any (`[SettingDefinitions]`, kept `internal`): they come with the module,
+  and the host calls `AddElarionSettings()`, plus `AddElarionSqlSettings()` to keep them. A host without it does not
+  start, and says which module declares settings.
 
 ## The install test
 

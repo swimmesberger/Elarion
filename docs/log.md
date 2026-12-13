@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+* **Update**: [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md) and [ADR-0206](decisions/0206-a-protected-column-holds-a-protected-value-the-application-protects.md) are accepted, their specs 0053 and 0056 implemented on main; the [GLOSSARY](../GLOSSARY.md) entry for host requirement and the [hosting page](capabilities/hosting.mdx) name the settings subsystem a module that declares settings needs (spec 0057)
 * **Update**: [Packaged modules](packaged-modules.md) sections 5, 12 and 14 name the people directory of [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md), which answers the open question on how the suite models people for names and groups
 * **Decision**: [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md) proposes a people directory that tells a module the names of people and groups and each person's groups, for many ids in one call, so a packaged module stops declaring its own port for it; [spec 0053](../specs/0053-people-directory.md) says what it must do, and the glossary gains People directory and Shared port
 * **Update**: [ADR-0205](decisions/0205-the-application-s-public-base-url.md) is accepted with [spec 0054](../specs/0054-public-base-url.md) implemented: `IPublicBaseUrl` and `PublicBaseUrl`, the tus `Location` header and the cross-origin protection follow it

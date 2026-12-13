@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0204: Modules ask the people directory for names and groups"
 description: "IPeopleDirectory in Elarion.Abstractions answers, for many string ids in one call and in the scope's tenant, the display names of people and groups and the groups each person is in; it is a shared port, a [RequiredPort] that belongs to no module and is required by every module that injects it, so the host refuses to start without one; Elarion.EntityFrameworkCore.Identity ships one over the Identity tables, with roles as groups; widening the principal directory, a port per module and an upstream people module rejected."
-status: draft
+status: stable
 ---
 # ADR-0204: Modules ask the people directory for names and groups
 
-- Status: Proposed
+- Status: Accepted (implemented 2026-12-13)
 - Date: 2026-12-13
 - Related: [ADR-0153](0153-required-ports-and-extension-points.md) (required ports, the start check this one
   reuses), [ADR-0095](0095-one-resource-rule-for-list-point-check-and-complement.md) (the principal directory),

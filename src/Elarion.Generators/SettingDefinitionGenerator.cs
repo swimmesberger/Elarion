@@ -13,13 +13,18 @@ namespace Elarion.Generators;
 /// <c>All</c> list. It
 /// also emits <c>ElarionSettingDefinitions.All</c>, aggregating this assembly's containers and the public ones
 /// published through the Elarion manifest of referenced assemblies. Duplicate keys (case-insensitive, because keys
-/// double as <c>IConfiguration</c> keys) are an error in the declaring assembly.
+/// double as <c>IConfiguration</c> keys) are an error in the declaring assembly. A container under a module of this
+/// assembly is also registered with that module (spec 0057): the module's generated services class registers one
+/// <c>ModuleSettingDefinitions</c> with every such container, <c>internal</c> ones included, gated with the module.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
     private const string DefinitionFqn = "global::Elarion.Abstractions.Settings.SettingDefinition";
     private const string OptionsFqn = "global::Elarion.Abstractions.Settings.SettingDefinitionOptions";
     private const string ListFqn = "global::System.Collections.Generic.IReadOnlyList<" + DefinitionFqn + ">";
+    private const string ModuleDefinitionsFqn = "global::Elarion.Abstractions.Settings.ModuleSettingDefinitions";
+    private const string AddSingletonFqn =
+        "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton";
 
     private static class TrackingNames {
         public const string Containers = "SettingContainers";
@@ -44,6 +49,10 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
                 .OrderBy(static c => c.Fqn, StringComparer.Ordinal)
                 .ToEquatableArray())
             .WithTrackingName(TrackingNames.CollectedContainers);
+
+        context.RegisterSourceOutput(
+            collected.Combine(ModuleProviders.CollectModules(context)),
+            static (spc, source) => EmitModuleRegistrations(spc, source.Left, source.Right));
 
         var trigger = ModuleProviders.GenerationEnabled(context);
         var rootNamespace = context.CompilationProvider
@@ -124,6 +133,30 @@ public sealed class SettingDefinitionGenerator : IIncrementalGenerator {
 
         spc.AddSource($"SettingDefinitions.{HintNames.Sanitize(container.Fqn)}.g.cs",
             SourceText.From(sb.ToString(), Encoding.UTF8));
+    }
+
+    // Every container under a module of this assembly registers with that module, so the host need not name it and
+    // an internal container reaches the catalog too; a container under no module stays the application's.
+    private static void EmitModuleRegistrations(
+        SourceProductionContext spc,
+        EquatableArray<SettingDefinitionDiscovery.Container> containers,
+        EquatableArray<ModuleScanner.Module> modules) {
+        var byModule = new Dictionary<ModuleScanner.Module, List<string>>();
+        foreach (var container in containers) {
+            if (container.Settings.IsEmpty || ModuleScanner.FindBest(container.Namespace, modules) is not { } module)
+                continue;
+
+            if (!byModule.TryGetValue(module, out var list)) byModule[module] = list = [];
+            list.Add(container.Fqn);
+        }
+
+        foreach (var pair in byModule.OrderBy(static p => p.Key.Name, StringComparer.Ordinal)) {
+            var spread = string.Join(", ", pair.Value.Select(static fqn => $".. {fqn}.All"));
+            ModuleDefaultsEmitter.EmitFiller(
+                spc, pair.Key.Namespace, pair.Key.TypeName, ModuleDefaultsEmitter.AddSettingDefinitionsMethod,
+                "SettingDefinitions",
+                $"{AddSingletonFqn}(services, new {ModuleDefinitionsFqn}({Literal(pair.Key.Name)}, [{spread}]));");
+        }
     }
 
     private static void EmitCatalog(
