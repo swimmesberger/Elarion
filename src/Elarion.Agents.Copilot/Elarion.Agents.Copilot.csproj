@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <Description>The agent runtime of Elarion's agents (ADR-0207) over Microsoft.Copilot.SDK: a supervised runtime process per host, the turn's tools as the application's operations, approvals in Elarion, and session state in the application's agent session store. The application redistributes the runtime under the GitHub Copilot CLI License; see the agents page of the documentation.</Description>
-    <!-- Not AOT-compatible: neither is Elarion.Agents yet (tool schemas are reflected at run time, ADR-0207). -->
+    <IsAotCompatible>true</IsAotCompatible>
     <!-- The named provider, its headers and the permission decisions are experimental in the SDK (MCPSDK001); the
          package uses them on purpose and pins the SDK to one version (Directory.Packages.props). -->
     <NoWarn>$(NoWarn);MCPSDK001</NoWarn>

@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
@@ -62,18 +61,12 @@ public sealed class AgentToolCatalog {
     /// <param name="agent">The agent.</param>
     /// <returns>Its tools; empty when its selection chooses nothing.</returns>
     /// <exception cref="InvalidOperationException">Two chosen operations get the same tool name.</exception>
-    [UnconditionalSuppressMessage("Trimming", "IL2026",
-        Justification = "Elarion.Agents is not AOT-compatible: tool schemas are reflected at run time (ADR-0207).")]
-    [UnconditionalSuppressMessage("AOT", "IL3050",
-        Justification = "Elarion.Agents is not AOT-compatible: tool schemas are reflected at run time (ADR-0207).")]
     public IReadOnlyList<AgentTool> For(AgentDefinition agent) {
         ArgumentNullException.ThrowIfNull(agent);
         return _byAgent.GetOrAdd(agent.Name, static (_, state) => state.Catalog.Build(state.Agent.Tools),
             (Catalog: this, Agent: agent));
     }
 
-    [RequiresUnreferencedCode("Reflects the request types' JSON Schema.")]
-    [RequiresDynamicCode("Reflects the request types' JSON Schema.")]
     private IReadOnlyList<AgentTool> Build(AgentToolSelection selection) {
         if (selection.IsEmpty)
             return [];
@@ -95,7 +88,7 @@ public sealed class AgentToolCatalog {
                 Name = toolName,
                 Operation = route.Name,
                 Description = metadata?.Description ?? route.Name,
-                InputSchema = RpcMcpInputSchema.Build(route.RequestType, _json, metadata?.Parameters ?? []),
+                InputSchema = RpcMcpInputSchema.Build(_json.GetTypeInfo(route.RequestType), metadata?.Parameters ?? []),
                 IsQuery = typeof(IQuery).IsAssignableFrom(route.RequestType),
                 IsPreviewable = typeof(IPreviewableRequest).IsAssignableFrom(route.RequestType),
                 DecisionCodes = route.Errors?.Where(static e => e.Decision is not null).Select(static e => e.Code).ToArray() ?? []

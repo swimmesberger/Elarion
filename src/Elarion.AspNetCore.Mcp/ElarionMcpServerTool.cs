@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -53,9 +54,7 @@ internal sealed class ElarionMcpServerTool : McpServerTool {
         // Convert the MCP argument dictionary into a JSON object for the dispatcher. The document is kept alive
         // for the whole dispatch call (deserialization happens during DispatchAsync), then disposed.
         var arguments = request.Params?.Arguments;
-        using var argumentsDocument = arguments is { Count: > 0 }
-            ? JsonSerializer.SerializeToDocument(arguments, jsonOptions)
-            : null;
+        using var argumentsDocument = arguments is { Count: > 0 } ? ArgumentsDocument(arguments) : null;
 
         // Capture the per-message principal (RequestContext.User, stamped by the Streamable-HTTP transport on
         // each message) so the per-call scope's ICurrentUser resolves. This is the correct source for MCP in
@@ -68,6 +67,23 @@ internal sealed class ElarionMcpServerTool : McpServerTool {
             context, cancellationToken);
 
         return ToCallToolResult(result, jsonOptions);
+    }
+
+    // The MCP arguments as one JSON object, written member by member: the values are JSON already, so nothing is
+    // serialized through metadata, and the names are the caller's (Elarion sets no dictionary key policy).
+    private static JsonDocument ArgumentsDocument(IEnumerable<KeyValuePair<string, JsonElement>> arguments) {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer)) {
+            writer.WriteStartObject();
+            foreach (var (name, value) in arguments) {
+                writer.WritePropertyName(name);
+                value.WriteTo(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return JsonDocument.Parse(buffer.WrittenMemory);
     }
 
     internal CallToolResult ToCallToolResult(RpcToolResult result, JsonSerializerOptions jsonOptions) {
@@ -89,13 +105,13 @@ internal sealed class ElarionMcpServerTool : McpServerTool {
             if (result.ErrorData is { } errorData) {
                 details["code"] = errorData.Code;
                 if (errorData.Data is { } data)
-                    details["data"] = JsonSerializer.SerializeToNode(data, data.GetType(), jsonOptions);
+                    details["data"] = JsonSerializer.SerializeToNode(data, jsonOptions.GetTypeInfo(data.GetType()));
                 if (errorData.Reference is { } reference)
                     details["reference"] = reference;
             }
 
             // CallToolResult.StructuredContent is a JsonElement; clone so it owns its memory after the document is disposed.
-            using var detailsDocument = JsonSerializer.SerializeToDocument(details, jsonOptions);
+            using var detailsDocument = JsonDocument.Parse(details.ToJsonString(jsonOptions));
             callResult.StructuredContent = detailsDocument.RootElement.Clone();
         }
 

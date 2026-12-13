@@ -101,7 +101,7 @@ public static class ElarionMcpServiceExtensions {
         string toolName,
         JsonSerializerOptions serializerOptions,
         ElarionMcpOptions options) {
-        var inputSchema = RpcMcpInputSchema.Build(method.RequestType, serializerOptions, method.Parameters);
+        var inputSchema = RpcMcpInputSchema.Build(serializerOptions.GetTypeInfo(method.RequestType), method.Parameters);
 
         var protocolTool = new Tool {
             Name = toolName,

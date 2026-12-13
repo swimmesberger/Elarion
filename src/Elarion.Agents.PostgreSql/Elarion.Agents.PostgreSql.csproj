@@ -3,6 +3,7 @@
   <PropertyGroup>
     <Description>Durable agent session store for Elarion on the SQL session (ADR-0145, ADR-0207): each agent session, its owner, and the session state the agent runtime writes, in two tables of the PostgreSQL database the application already runs, with or without EF Core, shipped as a migration stream of its own. A session resumes on any node.</Description>
     <PackageTags>elarion;agents;ai-agents;postgresql;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>

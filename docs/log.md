@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+* **Decision**: [ADR-0208](decisions/0208-a-tool-s-input-schema-is-built-from-the-request-s-serializer-metadata.md) proposes building MCP and agent tool input schemas from the request's JSON metadata, so MCP and the agent packages are AOT-compatible (spec 0059); it amends ADR-0207 decision 2, and the [MCP](capabilities/transports/mcp.mdx) and [agents](capabilities/agents.mdx) pages say so
 * **Update**: [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md) and [ADR-0206](decisions/0206-a-protected-column-holds-a-protected-value-the-application-protects.md) are accepted, their specs 0053 and 0056 implemented on main; the [GLOSSARY](../GLOSSARY.md) entry for host requirement and the [hosting page](capabilities/hosting.mdx) name the settings subsystem a module that declares settings needs (spec 0057)
 * **Update**: agents with more than one node: a session's turns and approvals must reach one node, documented on the [agents page](capabilities/agents.mdx) and in ADR-0207, with the relay and the turn lease as follow-ups in spec 0057's plan
 * **Update**: agents after a live run against a real endpoint: a model that cannot call tools is not offered ([agents](capabilities/agents.mdx)), the call key a tool-call id gives is bounded, parallel tool calls each ask, and the runtime speaks both MCP revisions; ADR-0207 records the call key

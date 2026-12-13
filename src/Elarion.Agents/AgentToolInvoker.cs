@@ -114,7 +114,7 @@ public sealed class AgentToolInvoker(
 
         var code = result.ErrorData?.Code ?? "error";
         JsonNode? data = result.ErrorData?.Data is { } payload
-            ? JsonSerializer.SerializeToNode(payload, payload.GetType(), json.Options)
+            ? JsonSerializer.SerializeToNode(payload, json.Options.GetTypeInfo(payload.GetType()))
             : null;
         var reply = AgentToolReply.Error(code, result.Text, data);
         if (result.ErrorData?.Reference is { } reference)
@@ -126,7 +126,12 @@ public sealed class AgentToolInvoker(
                 }.ToJsonString()
             };
 
-        return reply with { Data = data is null ? null : JsonSerializer.SerializeToElement(data, json.Options) };
+        return reply with { Data = data is null ? null : Element(data) };
+    }
+
+    private static JsonElement Element(JsonNode node) {
+        using var document = JsonDocument.Parse(node.ToJsonString());
+        return document.RootElement.Clone();
     }
 }
 

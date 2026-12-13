@@ -734,24 +734,40 @@ public static class OperationSchemaExporter {
         JsonSerializerOptions options,
         SchemaDirection direction,
         Func<JsonSchemaExporterContext, JsonNode, JsonNode>? extraTransform = null) {
+        return BuildSchemaNode(options.GetTypeInfo(type), direction, extraTransform);
+    }
+
+    /// <summary>
+    /// Builds the JSON Schema node of <paramref name="typeInfo"/>, as <see cref="BuildSchemaNode(Type, JsonSerializerOptions, SchemaDirection, Func{JsonSchemaExporterContext, JsonNode, JsonNode}?)"/>
+    /// does, from metadata the caller already resolved. It reflects over nothing the metadata does not root: member
+    /// attributes come through the metadata's attribute providers, and a request member's initializer from Elarion's
+    /// generated metadata (ADR-0184), so it is trimming- and AOT-safe over generated metadata. Metadata of another
+    /// resolver says nothing about initializers; there an initializer is observed on a constructed instance where
+    /// dynamic code runs, and not at all under Native AOT.
+    /// </summary>
+    internal static JsonNode BuildSchemaNode(
+        JsonTypeInfo typeInfo,
+        SchemaDirection direction,
+        Func<JsonSchemaExporterContext, JsonNode, JsonNode>? extraTransform = null) {
         var referenced = new List<ReferencedMember>();
+        var probes = new Dictionary<JsonTypeInfo, object?>(ReferenceEqualityComparer.Instance);
         var exporterOptions = new JsonSchemaExporterOptions {
             TreatNullObliviousAsNonNullable = true,
             TransformSchemaNode = (ctx, schema) => {
                 var node = ApplyRequiredness(
                     ctx, NormalizeNumericType(ctx, MapUploadPayload(ctx, MapFilePayload(ctx, schema), direction)), direction,
-                    referenced);
+                    referenced, probes);
                 return extraTransform is null ? node : extraTransform(ctx, node);
             }
         };
 
-        if (direction == SchemaDirection.Response && options.DefaultIgnoreCondition == JsonIgnoreCondition.WhenWritingDefault)
+        if (direction == SchemaDirection.Response && typeInfo.Options.DefaultIgnoreCondition == JsonIgnoreCondition.WhenWritingDefault)
             throw new InvalidOperationException(
                 "Cannot export a response schema: the serializer options use DefaultIgnoreCondition = " +
                 "WhenWritingDefault, which omits non-nullable members holding their default value while the " +
                 "schema marks them required. Use WhenWritingNull (the Elarion default) or Never.");
 
-        var root = options.GetJsonSchemaAsNode(type, exporterOptions);
+        var root = typeInfo.GetJsonSchemaAsNode(exporterOptions);
         foreach (var member in referenced) member.Settle(root);
 
         return root;
@@ -825,10 +841,9 @@ public static class OperationSchemaExporter {
     /// <c>required</c> list (C# <c>required</c> / <c>[JsonRequired]</c>), so nullability is the one source of truth
     /// in both directions.
     /// </summary>
-    [RequiresUnreferencedCode(SchemaReflectionMessage)]
-    [RequiresDynamicCode(SchemaReflectionMessage)]
     private static JsonNode ApplyRequiredness(
-        JsonSchemaExporterContext ctx, JsonNode schema, SchemaDirection direction, List<ReferencedMember> referenced) {
+        JsonSchemaExporterContext ctx, JsonNode schema, SchemaDirection direction, List<ReferencedMember> referenced,
+        Dictionary<JsonTypeInfo, object?> probes) {
         if (ctx.TypeInfo.Kind != JsonTypeInfoKind.Object
             || schema is not JsonObject obj
             || obj["properties"] is not JsonObject properties)
@@ -836,8 +851,6 @@ public static class OperationSchemaExporter {
 
         obj.Remove("required");
 
-        object? probe = null;
-        var probed = false;
         var required = new JsonArray();
         var typeMarked = direction == SchemaDirection.Request
                          && ctx.TypeInfo.Type.IsDefined(typeof(PresenceRequiredAttribute), inherit: false);
@@ -852,7 +865,7 @@ public static class OperationSchemaExporter {
             // The same member reached again is a reference to its first schema, which the first occurrence already
             // checked; its nullability is that node's, settled once the document is whole.
             if (ReferencePointer(propertySchema) is { } pointer) {
-                var requiredWhenNonNullable = RequiredWhenNonNullable(property, ref probe, ref probed);
+                var requiredWhenNonNullable = RequiredWhenNonNullable(property);
                 if (requiredWhenNonNullable)
                     required.Add((JsonNode?)JsonValue.Create(property.Name));
                 if (requiredWhenNonNullable != requiredWhenNullable)
@@ -866,7 +879,7 @@ public static class OperationSchemaExporter {
 
             if (AllowsNull(propertySchema, property, direction)
                     ? requiredWhenNullable
-                    : RequiredWhenNonNullable(property, ref probe, ref probed))
+                    : RequiredWhenNonNullable(property))
                 required.Add((JsonNode?)JsonValue.Create(property.Name));
         }
 
@@ -875,8 +888,8 @@ public static class OperationSchemaExporter {
         return schema;
 
         // A non-nullable member is required, unless a request member has a default.
-        bool RequiredWhenNonNullable(JsonPropertyInfo property, ref object? probe, ref bool probed) {
-            return direction != SchemaDirection.Request || !HasDefaultValue(ctx.TypeInfo, property, ref probe, ref probed);
+        bool RequiredWhenNonNullable(JsonPropertyInfo property) {
+            return direction != SchemaDirection.Request || !HasDefaultValue(ctx.TypeInfo, property, probes);
         }
     }
 
@@ -930,10 +943,8 @@ public static class OperationSchemaExporter {
     /// default, or an initializer observed on a constructed instance. A member System.Text.Json itself requires (a C#
     /// <c>required</c> member, <c>[JsonRequired]</c>) has none on the wire, whatever its declaration initializes it to.
     /// </summary>
-    [RequiresUnreferencedCode(SchemaReflectionMessage)]
-    [RequiresDynamicCode(SchemaReflectionMessage)]
     private static bool HasDefaultValue(
-        JsonTypeInfo typeInfo, JsonPropertyInfo property, ref object? probe, ref bool probed) {
+        JsonTypeInfo typeInfo, JsonPropertyInfo property, Dictionary<JsonTypeInfo, object?> probes) {
         if (property.IsRequired) return false;
 
         // A constructor parameter binds the member; a member initializer (a required member set in the creator's object
@@ -948,22 +959,29 @@ public static class OperationSchemaExporter {
             && initializers.HasInitializer(typeInfo.Type, member.Name))
             return true;
 
+        // Observing an instance needs dynamic code; under Native AOT only generated metadata (above) tells.
+        return RuntimeFeature.IsDynamicCodeSupported && HoldsInitializedValue(typeInfo, property, probes);
+    }
+
+    // Whether a constructed instance of the type holds a value other than the CLR default in the member.
+    [RequiresDynamicCode(SchemaReflectionMessage)]
+    private static bool HoldsInitializedValue(JsonTypeInfo typeInfo, JsonPropertyInfo property,
+        Dictionary<JsonTypeInfo, object?> probes) {
+
         // Otherwise an initializer is only observable on an instance: construct one once per type and compare the
         // member with the CLR default. An initializer that equals the CLR default (= 0, = false) is indistinguishable
         // from none there — declare the member nullable or give it a non-default value.
         if (property.Get is null) return false;
 
-        if (!probed) {
-            probed = true;
-            probe = Construct(typeInfo);
-        }
+        if (!probes.TryGetValue(typeInfo, out var probe))
+            probes[typeInfo] = probe = Construct(typeInfo);
 
         if (probe is null) return false;
 
         try {
             var value = property.Get(probe);
             return value is not null
-                   && !(property.PropertyType.IsValueType && value.Equals(RuntimeHelpers.GetUninitializedObject(property.PropertyType)));
+                   && !(property.PropertyType.IsValueType && value.Equals(ValueTypeDefault(property.PropertyType)));
         }
         catch (Exception) {
             return false;
@@ -977,7 +995,6 @@ public static class OperationSchemaExporter {
     /// built through its constructor with each parameter's default value (the CLR default where it declares none);
     /// <c>required</c> only binds the compiler, so the initializers run as they do for a call.
     /// </summary>
-    [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
     private static object? Construct(JsonTypeInfo typeInfo) {
         try {
@@ -1010,9 +1027,17 @@ public static class OperationSchemaExporter {
 
         static object? ClrDefault(Type type) {
             return type.IsValueType && Nullable.GetUnderlyingType(type) is null
-                ? RuntimeHelpers.GetUninitializedObject(type)
+                ? ValueTypeDefault(type)
                 : null;
         }
+    }
+
+    // The CLR default of a value type: its zeroed instance, which needs no constructor, so trimming cannot remove what
+    // creating it takes.
+    [UnconditionalSuppressMessage("Trimming", "IL2067",
+        Justification = "A value type's zeroed instance is created without running or keeping a constructor.")]
+    private static object ValueTypeDefault(Type valueType) {
+        return RuntimeHelpers.GetUninitializedObject(valueType);
     }
 
     /// <summary>

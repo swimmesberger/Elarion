@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **MCP tools and agents under Native AOT** (`Elarion.JsonRpc`, `Elarion.Schema`, `Elarion.AspNetCore.Mcp`, the agent
+  packages, ADR-0208). A tool's input schema is built from the request's JSON metadata
+  (`RpcMcpInputSchema.Build(JsonTypeInfo, …)`), with the one schema builder `rpc-schema.json` uses, so
+  `Elarion.AspNetCore.Mcp`, `Elarion.Agents`, `Elarion.Agents.Copilot` and `Elarion.Agents.PostgreSql` are
+  AOT-compatible, and an application published with Native AOT lists the same tools as its JIT build. Under Native AOT
+  only, a request described by a hand-written `JsonSerializerContext` does not have its initializers observed: a
+  non-nullable member whose only default is an initializer is listed as required.
 - **Agents** (`Elarion.Abstractions`, `Elarion`, `Elarion.JsonRpc`, `Elarion.AspNetCore.Mcp`, new `Elarion.Agents`,
   ADR-0207, spec 0057). An application can offer the signed-in user an agent: a model behind a model endpoint that
   calls the application's own operations as that user, through the same pipeline as every other transport, so

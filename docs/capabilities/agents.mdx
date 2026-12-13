@@ -18,7 +18,8 @@ to the model endpoint, receives tool calls, and calls back into Elarion for each
 | `Elarion.Agents.Copilot` | The agent runtime over `Microsoft.Copilot.SDK`: a child process per host that Elarion supervises, with its session state in the application's session store. |
 | `Elarion.Agents.PostgreSql` | The durable session store: sessions and their state in the application's PostgreSQL database, so a session resumes on any node. |
 
-`Elarion.Agents` is not AOT-compatible yet: the tools' JSON schemas are reflected from the request types at run time.
+The agent packages are AOT-compatible: an agent's tools are described from the requests' generated JSON metadata, as
+MCP tools are.
 
 ## Wiring
 

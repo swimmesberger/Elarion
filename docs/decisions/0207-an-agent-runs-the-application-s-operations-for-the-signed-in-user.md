@@ -38,8 +38,9 @@ takes them as given. Ten choices followed from them.
    `RpcToolInvoker` and its input schema is `RpcMcpInputSchema.Build`, reflected at run time with the same DataAnnotations
    keywords as MCP's. `RpcToolInvoker` gains an options bag (`RpcToolCallOptions`) with an explicit idempotency key, so
    the runtime's tool-call id seeds `[Idempotent]` operations, and the telemetry system name, so agent calls are not
-   counted as MCP. `Elarion.Agents` is not marked AOT-compatible. A transport-neutral name for the two types and
-   compile-time schemas are follow-ups.
+   counted as MCP. A transport-neutral name for the two types is a follow-up. (Amended by
+   [ADR-0208](0208-a-tool-s-input-schema-is-built-from-the-request-s-serializer-metadata.md): the schema is built from
+   the request's JSON metadata, so the agent packages are AOT-compatible; the generator emits no schema text.)
 3. **The application redistributes the runtime.** `Elarion.Agents.Copilot` depends on the SDK, whose build downloads
    the runtime (a proprietary bundle under the GitHub Copilot CLI License, 427 to 437 MB per RID in the output) from
    GitHub at build time. The package puts the bundle's `LICENSE.md`, which the SDK's own targets leave out, back next

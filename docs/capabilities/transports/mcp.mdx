@@ -86,6 +86,14 @@ attributes, `[RegularExpression]`, `[EmailAddress]`, `[Url]`, `[Base64String]`) 
 they share the schema builder of `rpc-schema.json`, so an agent sees the same shape contract the server enforces. See
 [Validation](/docs/concepts/validation).
 
+The schemas are built at startup from the requests' JSON metadata, so the MCP server runs in an application published
+with Native AOT and lists the same tools there as in a JIT build
+([ADR-0208](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0208-a-tool-s-input-schema-is-built-from-the-request-s-serializer-metadata.md)).
+One difference: under Native AOT, a request described by a hand-written `JsonSerializerContext` (not Elarion's
+generated metadata) does not have its initializers observed, so a non-nullable member whose only default is an
+initializer is listed as required; give it a constructor default or make it nullable
+([Requiredness](/docs/capabilities/transports/schema-generation#requiredness)).
+
 ## Choosing which transports expose a handler
 
 A handler declares its operation once with `[Handler]` (the name is optional — see
