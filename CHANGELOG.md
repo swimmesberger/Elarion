@@ -9,6 +9,18 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A packaged module's settings come with the module** (`Elarion`, `Elarion.Abstractions`, `Elarion.Settings`,
+  `Elarion.Generators`, spec 0057). A module's `[SettingDefinitions]` container reached the host's catalog only when it
+  was `public`, which `ELMOD011` forbids in a module's implementation assembly, and only when the host named it. The
+  module's generated services now register its containers, `internal` ones included, as one `ModuleSettingDefinitions`
+  (hook `AddSettingDefinitions`), gated with the module, and the catalog takes them. A host that composes a module
+  declaring settings without `AddElarionSettings` refuses to start with a sentence naming the module, where it failed
+  in dependency-injection validation before.
+- **`ISettingsManager.ApplyAsync` saves a form of settings** (`Elarion.Settings`, spec 0057). It takes `SettingChanges`
+  (`Set`, `Reset`), skips a pinned setting the form leaves at its pinned value, refuses the whole form when it would
+  change or reset a pinned one (one `settings.pinned` failure naming the keys and their environment variables, data
+  `SettingChangesFailure`), and otherwise writes every change in order (`SettingChangesApplied`). Admin pages no longer
+  need their own "write unless pinned" helpers.
 - **The module template's UI package generates its client** (`Elarion.Templates`, `Elarion.Schema`, ADR-0202, spec
   0051). A module created with `dotnet new elarion-module --ui` wrote its module name and permissions by hand and had
   no client: a module's reference host is a test project, which the schema tool cannot run. Its test project now has a

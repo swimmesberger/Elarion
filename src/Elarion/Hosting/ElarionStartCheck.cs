@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Settings;
 using Elarion.Modules;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -64,6 +65,23 @@ internal sealed class ElarionStartCheck(
                 gaps.Add(
                     $"Module {port.Module} requires exactly one {port.Type.Name}, and {implementations.Count} "
                     + $"implementations are registered: {string.Join(", ", implementations)}.");
+        }
+
+        // A module that declares settings needs the settings subsystem (spec 0057), said once per module.
+        if (!IsRegistered(services, typeof(SettingsSubsystem))) {
+            var modules = services
+                .Where(static descriptor => !descriptor.IsKeyedService)
+                .Select(static descriptor => descriptor.ImplementationInstance)
+                .OfType<ModuleSettingDefinitions>()
+                .Where(static settings => settings.Definitions.Count > 0)
+                .Select(static settings => settings.Module)
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal);
+            foreach (var module in modules)
+                gaps.Add(
+                    $"Module {module} declares settings, and the settings subsystem is not registered: call "
+                    + "AddElarionSettings (Elarion.Settings), and AddElarionSqlSettings (Elarion.Settings.Sql) to keep them "
+                    + "in the database.");
         }
 
         return gaps;

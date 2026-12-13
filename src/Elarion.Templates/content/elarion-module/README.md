@@ -19,6 +19,9 @@ package.
 - **Extension point** `IItemRule`: any number of contributions, none included.
 - **Permissions** `templateModule.addItem` and `templateModule.listItems`, named like the operations.
 - **Schema** `template_module`, with its own migration history; the host's migration plan runs it.
+- **Settings**, once the module declares any (`[SettingDefinitions]`, kept `internal`): they come with the module,
+  and the host calls `AddElarionSettings()`, plus `AddElarionSqlSettings()` to keep them. A host without it does not
+  start, and says which module declares settings.
 
 ## The install test
 

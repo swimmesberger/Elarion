@@ -61,6 +61,22 @@ public interface ISettingsManager {
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Applies several changes at once, as an admin form saves them (spec 0057). Every change is checked first: a
+    /// <see cref="SettingChanges.Set{T}"/> of a definition pinned in the scope to the same value (under the equality
+    /// of its type) is skipped; a set to another value, or a <see cref="SettingChanges.Reset{T}"/>, of a pinned
+    /// definition refuses the whole change, writing nothing, with one <see cref="SettingErrorCodes.Pinned"/> failure
+    /// that names every such key and its environment variable (data: <see cref="SettingChangesFailure"/>). Otherwise
+    /// the changes are written in order through <see cref="SetAsync{T}"/> and <see cref="ResetAsync"/>, unconditionally.
+    /// </summary>
+    ValueTask<Result<SettingChangesApplied>> ApplyAsync(
+        SettingChanges changes,
+        SettingsScope? scope = null,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(changes);
+        return changes.ApplyAsync(this, scope, cancellationToken);
+    }
+
+    /// <summary>
     /// Describes every registered definition that allows the scope (optionally under a key prefix): its effective
     /// source, whether it is pinned, and — except for secrets — its value. Intended for an admin UI.
     /// </summary>

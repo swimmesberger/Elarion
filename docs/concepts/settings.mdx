@@ -71,6 +71,30 @@ builder.Services.AddElarionSettings(o => o.AddDefinitions(ElarionSettingDefiniti
 internal sealed partial class AppSettingsJsonContext : JsonSerializerContext;
 ```
 
+### A module's settings
+
+A module declares its settings the same way, and keeps the container `internal` (a packaged module's implementation
+assembly exports nothing but its module class, `ELMOD011`). The container comes with the module: the module's
+[generated services](/docs/concepts/modules#generated-default-services) register its definitions
+(`ModuleSettingDefinitions`, one per module), gated with the module, and the catalog takes them without the host
+naming them. The host still registers the settings subsystem, and a durable store to keep the values:
+
+```csharp
+builder.Services.AddElarionSettings();
+builder.Services.AddElarionSqlSettings();   // Elarion.Settings.Sql
+```
+
+A host that composes a module declaring settings and never calls `AddElarionSettings` refuses to start, with the
+[start check](/docs/capabilities/hosting)'s other gaps:
+
+```text
+- Module Billing declares settings, and the settings subsystem is not registered: call AddElarionSettings (Elarion.Settings), and AddElarionSqlSettings (Elarion.Settings.Sql) to keep them in the database.
+```
+
+A definition registered both through its module and through `ElarionSettingDefinitions.All` is one entry. The
+[configuration projection](#iconfiguration-projection) takes them like any other; only its snapshot, loaded before the
+container is built, sees just the definitions passed to it.
+
 Values serialize through the canonical [`IElarionJsonSerialization`](/docs/capabilities/serialization) options —
 source-generated `JsonTypeInfo<T>`, no reflection — so the value types must be in a JSON context.
 
@@ -119,6 +143,25 @@ stored value would be ignored) and `settings.concurrency_conflict` (`SettingErro
 `Conflict`). A handler that returns them declares them, so the schema and the generated client type them:
 `[ProducesError(SettingErrorCodes.Pinned, ErrorKind.BusinessRule, typeof(SettingWriteFailure))]`. Concurrency is opt-in: an unconditional write is
 last-write-wins; pass `expectedVersion` for optimistic concurrency.
+
+### Saving a form of settings
+
+An admin operation that saves several settings at once hands them to `ApplyAsync` as `SettingChanges`:
+
+```csharp
+var applied = await settings.ApplyAsync(new SettingChanges()
+    .Set(AppSettings.Title, command.Title)
+    .Set(AppSettings.PageSize, command.PageSize)
+    .Reset(AppSettings.Banner), cancellationToken: ct);
+if (!applied.IsSuccess) return applied.Error;
+```
+
+Every change is checked before any is written. A setting that deployment configuration pins to the value the form
+sends is skipped: the form may show it read-only and send it back. A form that would change or reset a pinned
+setting is refused as a whole, writing nothing, with one `settings.pinned` failure (a `BusinessRule`) whose message
+names each such key and the environment variable that pins it (`app:title`, `app__title`) and whose payload,
+`SettingChangesFailure`, lists the keys. Otherwise the changes are written in order, unconditionally, through
+`SetAsync` and `ResetAsync`, and `SettingChangesApplied` names the keys written and the keys left unchanged.
 
 ## The effective-value resolver
 

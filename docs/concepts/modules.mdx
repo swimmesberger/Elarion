@@ -73,6 +73,7 @@ extra manifest metadata.
 | `AddActors` | The module's [actors](/docs/concepts/actors). |
 | `AddClientEvents` | The module's [client-event](/docs/capabilities/events/client-events) topics. |
 | `AddJsonTypeInfoResolver` | The `JsonSerializerContext` classes that belong to the module, then its generated `{ModuleClass}ElarionJsonMetadata`, then each shared JSON context whose types it reaches ([shared-kernel types](/docs/capabilities/serialization#shared-kernel-types)), each by its `.Default` instance, contributed through `ConfigureElarionJson` — see [serialization](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types). |
+| `AddSettingDefinitions` | The module's [setting definitions](/docs/concepts/settings#a-modules-settings), `internal` containers included, as one `ModuleSettingDefinitions`. |
 
 The JSON hook is what makes module composition **self-contained**: registering a module brings its
 `System.Text.Json` metadata along, so a test host that cannot reference the host assembly's generated
@@ -173,7 +174,8 @@ snake case, `time_tracking`:
 | `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module and bound to its generated vocabulary, its route factory `routes(parent, path?)` with a first page at `/time-tracking`, and its client, generated from `web/rpc-schema.json` before every build. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)) |
 
 The test project is the module's **reference host**: it sets `<ElarionBootstrapper>true</ElarionBootstrapper>`,
-composes the module alone with `AddElarion`, and registers a stub of every required port. Its tests are the
+composes the module alone with `AddElarion`, and registers a stub of every required port. A module that declares
+[settings](/docs/concepts/settings#a-modules-settings) needs `AddElarionSettings` there too, as on every host. Its tests are the
 **install test**: the module migrates a fresh PostgreSQL database (Testcontainers, through `Elarion.Testing.PostgreSql`)
 in its own stream, the host starts, and the module's handlers pass their tests; and the **missing-port test**: without
 the stub, the host refuses to start with one sentence that names the module and the port. The tests that need the
