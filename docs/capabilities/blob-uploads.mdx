@@ -176,9 +176,10 @@ PostgreSQL tier).
 </Callout>
 
 Cross-origin frontends must expose the reference header via CORS:
-`Access-Control-Expose-Headers: Upload-Offset, Location, Upload-Expires, Elarion-Blob-Ref`. Behind a
-reverse proxy, enable `UseForwardedHeaders` so the `Location` header reflects the public scheme and host
-rather than the internal one.
+`Access-Control-Expose-Headers: Upload-Offset, Location, Upload-Expires, Elarion-Blob-Ref`. The `Location`
+header starts with the host's [public base URL](/docs/capabilities/hosting#the-public-base-url) when one is known;
+otherwise it is built from the request, so behind a reverse proxy either set `PublicBaseUrl` or enable
+`UseForwardedHeaders`, or it shows the internal scheme and host.
 
 ### Direct upload — minimal endpoint
 

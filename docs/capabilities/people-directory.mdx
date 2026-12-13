@@ -1,0 +1,126 @@
+---
+title: People directory
+description: IPeopleDirectory tells a module the names of the people and groups it stored by id and the groups each person is in, for many ids in one call; the host implements it once for every module.
+---
+
+A module knows people by id: the [`ICurrentUser.UserId`](/docs/capabilities/current-user) of whoever acted, and the ids
+it stored (an owner, an assignee, the target of a budget). When it shows them it needs their names, and when it gives
+something to a group it needs to know who is in it. It must not keep users or groups of its own, so it asks the host's
+**people directory**.
+
+## The abstraction
+
+```csharp
+namespace Elarion.Abstractions.Identity;
+
+[RequiredPort]
+public interface IPeopleDirectory {
+    ValueTask<IReadOnlyDictionary<string, DirectoryPerson>> FindPeopleAsync(
+        IReadOnlyCollection<string> ids, CancellationToken cancellationToken);
+
+    ValueTask<IReadOnlyDictionary<string, DirectoryGroup>> FindGroupsAsync(
+        IReadOnlyCollection<string> ids, CancellationToken cancellationToken);
+
+    ValueTask<IReadOnlyDictionary<string, IReadOnlyList<string>>> GroupsOfAsync(
+        IReadOnlyCollection<string> personIds, CancellationToken cancellationToken);
+}
+```
+
+- **Many ids in one call.** A page asks once, however many rows it shows. Collect the ids first:
+
+  ```csharp
+  internal sealed class ListBudgets(BudgetsDbContext db, IPeopleDirectory people) {
+      public async Task<IReadOnlyList<BudgetRow>> HandleAsync(CancellationToken ct) {
+          var budgets = await db.Budgets.AsNoTracking().ToListAsync(ct);
+          var groups = await people.FindGroupsAsync([.. budgets.Select(b => b.GroupId).Distinct()], ct);
+          return [.. budgets.Select(b => new BudgetRow(
+              b.Id, groups.TryGetValue(b.GroupId, out var group) ? group.Name : b.GroupId, b.MonthlyLimit))];
+      }
+  }
+  ```
+
+  `FindPersonAsync(id)`, `FindGroupAsync(id)` and `GroupsOfAsync(personId)` are extension methods for a page that
+  shows one; inside a loop, ask the batch member once instead.
+- **String ids.** A person's id is the string `ICurrentUser.UserId` gives for that person, so a module stores ids
+  without knowing the host's key type. People and groups are asked for separately: their ids may overlap.
+- **An unknown id is absent.** A deleted account, a person of another tenant, a string that is no key: the answer
+  leaves it out, nothing throws, and no name is invented. The module decides what to show.
+- **A person's groups are effective**: every group the person counts as a member of, nested groups included. A known
+  person in no group maps to an empty list.
+- **A person is any principal the host names**, a service account or an app that signs in included.
+- **In the scope's tenant.** The directory is scoped and answers in the tenant of the scope it is resolved in.
+
+The directory names people; it does not search them. A picker that finds people by name needs a rule about who may
+find whom, which only the host can make: a module that needs one declares a
+[required port](/docs/concepts/cross-module-communication#required-ports-and-extension-points) of its own.
+
+## The host supplies it
+
+`IPeopleDirectory` is a **shared port**: a required port that belongs to no module. Every module that injects it
+requires it, so a host that composes such a module and registers no directory
+[does not start](/docs/capabilities/hosting#what-the-host-refuses-to-start-without), with one line per module:
+
+```text
+The host cannot start:
+- Module Budgets requires IPeopleDirectory, and no implementation is registered.
+```
+
+A host whose modules do not inject it needs none, and Elarion registers none by default. The
+[composition document](/docs/capabilities/hosting) lists it among the module's required ports.
+
+### Over ASP.NET Core Identity
+
+A host on [ASP.NET Core Identity](/docs/capabilities/identity) registers the directory over its Identity tables:
+
+```csharp
+services.AddElarionIdentityPeopleDirectory<AppDbContext, ApplicationUser, ApplicationRole, Guid>();
+
+// Or name people by another column than the user name:
+services.AddElarionIdentityPeopleDirectory<AppDbContext, ApplicationUser, ApplicationRole, Guid>(
+    user => user.DisplayName ?? user.UserName);
+```
+
+A person is a user, named by its user name or by the selector; a group is a role, identified by the role's id and
+named by its name; a person's groups are its roles. It reads through the host's context, so it sees what that context
+sees in the scope: the tenant's store under a [store per tenant](/docs/capabilities/tenant-stores), the host's query
+filters on users and roles under [rows per tenant](/docs/capabilities/multi-tenancy). Each member runs one statement,
+two for `GroupsOfAsync`, however many ids it is given. A directory the host registered first is kept.
+
+### Your own
+
+A host whose groups are not its roles, whose people come from another store, or that runs on the SQL tier without
+Entity Framework implements the interface over its own tables, once for every module:
+
+```csharp
+[Service]
+internal sealed class StaffDirectory(AppDbContext db) : IPeopleDirectory {
+    public async ValueTask<IReadOnlyDictionary<string, DirectoryPerson>> FindPeopleAsync(
+        IReadOnlyCollection<string> ids, CancellationToken ct) =>
+        await db.Staff.Where(s => ids.Contains(s.AccountId))
+            .ToDictionaryAsync(s => s.AccountId, s => new DirectoryPerson { Id = s.AccountId, Name = s.FullName }, ct);
+
+    // FindGroupsAsync and GroupsOfAsync over the host's teams and team members, one query each.
+}
+```
+
+## In a module's tests
+
+`Elarion.Testing` has a directory a test fills by hand, for a module's reference host where the host's accounts are
+not there:
+
+```csharp
+var people = new InMemoryPeopleDirectory()
+    .AddGroup("finance", "Finance")
+    .AddPerson("jane", "Jane Doe", "finance");
+builder.Services.AddSingleton<IPeopleDirectory>(people);
+```
+
+## See also
+
+- [Current user](/docs/capabilities/current-user): the caller, as `ICurrentUser`.
+- [Resource authorization → The principal directory](/docs/concepts/resource-authorization#the-principal-directory):
+  the roles and claims of every principal, as queries a resource rule inverts. A different question from names and
+  groups.
+- [Cross-module communication → Required ports](/docs/concepts/cross-module-communication#required-ports-and-extension-points).
+- The design and the rejected alternatives:
+  [ADR-0204](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md).

@@ -15,6 +15,7 @@ using Elarion.Idempotency;
 using Elarion.Pipeline;
 using Elarion.Scheduling;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
 namespace Elarion.Hosting;
@@ -129,8 +130,16 @@ public static class ElarionComposition {
         services.AddElarionAuthorization();
         services.AddElarionIdempotency();
         services.TryAddTimeProvider();
+        services.TryAddPublicBaseUrl();
+        elarion.CheckAtStart(ConfiguredPublicBaseUrl.StartCheck);
         if (elarion.Uses(ElarionCapability.Scheduling))
             services.AddElarionScheduler(elarion.Configuration);
+    }
+
+    // Scoped, so an application's replacement may read the scope's tenant (ADR-0205); the configured value is read once.
+    private static void TryAddPublicBaseUrl(this IServiceCollection services) {
+        services.TryAddSingleton<ConfiguredPublicBaseUrl>();
+        services.TryAddScoped<IPublicBaseUrl>(static sp => sp.GetRequiredService<ConfiguredPublicBaseUrl>());
     }
 
     private static void TryAddTimeProvider(this IServiceCollection services) {

@@ -6,6 +6,7 @@
     "serialization",
     "transports",
     "current-user",
+    "people-directory",
     "identity",
     "proxy-identity",
     "app-passwords",

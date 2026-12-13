@@ -194,7 +194,9 @@ application cannot reference that application's entities, and the module's table
   as an integration event.
 - Tenancy and identity come from the framework: the module uses ambient tenant scoping and the current user like
   any other module, so one package works in a single-tenant and a multi-tenant host. It never models tenants or
-  users of its own.
+  users of its own. The names of the people and groups it stored by id, and each person's groups, come from the
+  framework's people directory (`IPeopleDirectory`, [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md)),
+  which the host implements once for every module.
 - **Presence changes visibility, never data.** Disabling a module hides it and keeps its data. Removing its
   packages leaves its schema untouched, reported as an orphaned stream; dropping the schema is a deliberate step of
   an operator (`db drop-stream`), and a module composed again resumes from its history. A database migrated by a newer
@@ -566,6 +568,7 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | Module boundaries held by the database | shipped on PostgreSQL, opt-in: `EnforceModuleBoundaries()`, a role per module ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)) |
 | Composition changes between deployments | shipped: orphaned streams reported, `db drop-stream`, a downgrade refused ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md)) |
 | A full-stack packaged module composed by an application | shipped as a sample: the Billing sample composes `suite/time-tracking`, a backend package with a required port and an integration event, and a UI package with its own client, route factory, labels and sheet ([spec 0046](../specs/0046-billing-template-sample.md)). An event the composing application does not consume is published to no one ([ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md)) |
+| Names and groups of the people a module stores by id | shipped: `IPeopleDirectory`, a shared port every module that injects it requires, with a directory over the Identity tables and an in-memory one for tests ([ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md), [spec 0053](../specs/0053-people-directory.md)) |
 | Shared kernel, reference host and shell | the suite's; not built |
 
 ## 13. The steps ahead, in order
@@ -625,8 +628,10 @@ Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 n
   tree (section 8.3).
 - Whether an application overrides labels in its shell at run time or by merging bundles at build time.
 - How the suite models people: a required port per module (`IWorkerDirectory`), or an upstream contacts module
-  most modules depend on. Recommended: required ports until two modules need the same people, then the upstream
-  module.
+  most modules depend on. Answered for names and groups by
+  [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md): the framework's people
+  directory, which the host implements once. What a module needs beyond names and groups (a worker's contract, a
+  picker that searches people) stays a required port of its own.
 - Whether integration events between packaged modules need the outbox's target groups
   ([ADR-0062](decisions/0062-role-affine-routing-and-outbox-delivery.md)) or the default fan-out suffices.
 - Whether a module's README is generated from its contract: its required ports, extension points, settings and

@@ -17,11 +17,12 @@ namespace Elarion.Generators;
 /// </remarks>
 internal static class ModuleDependencyDiscovery {
     /// <summary>What one type declaration injects: the namespaces of this assembly's types, and the modules of other
-    /// assemblies' types, each sorted and distinct.</summary>
+    /// assemblies' types, and the shared ports among those, each sorted and distinct.</summary>
     internal sealed record Injection(
         string ConsumerNamespace,
         EquatableArray<string> LocalNamespaces,
-        EquatableArray<string> ForeignModules);
+        EquatableArray<string> ForeignModules,
+        EquatableArray<string> SharedPorts);
 
     /// <summary>A module and the modules it depends on, sorted by name.</summary>
     internal sealed record ModuleDependencies(string Module, EquatableArray<string> DependsOn);
@@ -33,14 +34,34 @@ internal static class ModuleDependencyDiscovery {
     public static IncrementalValueProvider<EquatableArray<ModuleDependencies>> Collect(
         IncrementalGeneratorInitializationContext context,
         IncrementalValueProvider<EquatableArray<ModuleScanner.Module>> modules) {
-        return context.SyntaxProvider
-            .CreateSyntaxProvider(static (node, _) => IsCandidate(node), static (ctx, ct) => Read(ctx, ct))
-            .Where(static injection => injection is not null)
-            .Select(static (injection, _) => injection!)
+        return Injections(context)
             .Collect()
             .Combine(modules)
             .Select(static (source, _) => Resolve(source.Left, source.Right))
             .WithTrackingName("ModuleDependencies");
+    }
+
+    /// <summary>
+    /// The shared ports the modules of this compilation inject (ADR-0204): interfaces marked <c>[RequiredPort]</c> in
+    /// a referenced assembly that belongs to no module, such as <c>IPeopleDirectory</c>. Each is a required port of
+    /// every module that injects it, sorted by module and type.
+    /// </summary>
+    public static IncrementalValueProvider<EquatableArray<PortDiscovery.Port>> CollectSharedPorts(
+        IncrementalGeneratorInitializationContext context,
+        IncrementalValueProvider<EquatableArray<ModuleScanner.Module>> modules) {
+        return Injections(context)
+            .Where(static injection => !injection.SharedPorts.IsEmpty)
+            .Collect()
+            .Combine(modules)
+            .Select(static (source, _) => ResolveSharedPorts(source.Left, source.Right))
+            .WithTrackingName("ModuleSharedPorts");
+    }
+
+    private static IncrementalValuesProvider<Injection> Injections(IncrementalGeneratorInitializationContext context) {
+        return context.SyntaxProvider
+            .CreateSyntaxProvider(static (node, _) => IsCandidate(node), static (ctx, ct) => Read(ctx, ct))
+            .Where(static injection => injection is not null)
+            .Select(static (injection, _) => injection!);
     }
 
     /// <summary>The dependencies of <paramref name="module"/> in <paramref name="all"/>, or none.</summary>
@@ -72,41 +93,85 @@ internal static class ModuleDependencyDiscovery {
             return null;
 
         var assembly = ctx.SemanticModel.Compilation.Assembly;
-        var local = new SortedSet<string>(StringComparer.Ordinal);
-        var foreign = new SortedSet<string>(StringComparer.Ordinal);
+        var injected = new Injected();
         foreach (var constructor in type.InstanceConstructors) {
             if (constructor.IsImplicitlyDeclared)
                 continue;
 
             foreach (var parameter in constructor.Parameters)
-                Add(parameter.Type, assembly, local, foreign);
+                Add(parameter.Type, assembly, injected);
         }
 
-        if (local.Count == 0 && foreign.Count == 0)
+        if (injected.Local.Count == 0 && injected.Foreign.Count == 0 && injected.SharedPorts.Count == 0)
             return null;
 
-        return new Injection(NamespaceOf(type), local.ToEquatableArray(), foreign.ToEquatableArray());
+        return new Injection(
+            NamespaceOf(type),
+            injected.Local.ToEquatableArray(),
+            injected.Foreign.ToEquatableArray(),
+            injected.SharedPorts.ToEquatableArray());
     }
 
-    private static void Add(ITypeSymbol type, IAssemblySymbol assembly, SortedSet<string> local, SortedSet<string> foreign) {
+    private sealed class Injected {
+        public SortedSet<string> Local { get; } = new(StringComparer.Ordinal);
+        public SortedSet<string> Foreign { get; } = new(StringComparer.Ordinal);
+        public SortedSet<string> SharedPorts { get; } = new(StringComparer.Ordinal);
+    }
+
+    private static void Add(ITypeSymbol type, IAssemblySymbol assembly, Injected injected) {
         switch (type) {
             case IArrayTypeSymbol array:
-                Add(array.ElementType, assembly, local, foreign);
+                Add(array.ElementType, assembly, injected);
                 return;
             case INamedTypeSymbol named:
                 foreach (var argument in named.TypeArguments)
-                    Add(argument, assembly, local, foreign);
+                    Add(argument, assembly, injected);
 
                 if (named.SpecialType != SpecialType.None || named.ContainingAssembly is null)
                     return;
 
                 if (SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, assembly))
-                    local.Add(NamespaceOf(named));
+                    injected.Local.Add(NamespaceOf(named));
                 else if (ModuleMembership.OwnerOfReferencedType(named) is { } owner)
-                    foreign.Add(owner);
+                    injected.Foreign.Add(owner);
+                else if (IsRequiredPort(named))
+                    injected.SharedPorts.Add(named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
 
                 return;
         }
+    }
+
+    // A [RequiredPort] interface of a referenced assembly no module owns: a shared port (ADR-0204).
+    private static bool IsRequiredPort(INamedTypeSymbol type) {
+        if (type.TypeKind != TypeKind.Interface || type.IsGenericType)
+            return false;
+
+        foreach (var attribute in type.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == PortDiscovery.RequiredPortAttribute)
+                return true;
+
+        return false;
+    }
+
+    private static EquatableArray<PortDiscovery.Port> ResolveSharedPorts(
+        System.Collections.Immutable.ImmutableArray<Injection> injections,
+        EquatableArray<ModuleScanner.Module> modules) {
+        if (modules.IsEmpty)
+            return EquatableArray<PortDiscovery.Port>.Empty;
+
+        var ports = new HashSet<PortDiscovery.Port>();
+        foreach (var injection in injections) {
+            if (ModuleScanner.FindBest(injection.ConsumerNamespace, modules) is not { } consumer)
+                continue;
+
+            foreach (var port in injection.SharedPorts)
+                ports.Add(new PortDiscovery.Port(consumer.Name, true, port));
+        }
+
+        return ports
+            .OrderBy(static port => port.Module, StringComparer.Ordinal)
+            .ThenBy(static port => port.TypeFqn, StringComparer.Ordinal)
+            .ToEquatableArray();
     }
 
     private static EquatableArray<ModuleDependencies> Resolve(
