@@ -5,6 +5,7 @@ using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Validation;
 using Elarion.Authorization;
@@ -170,6 +171,8 @@ public static class ElarionComposition {
             ElarionCapability.FeatureFlags => (typeof(IFeatureFlagService), "declare the flag in a composed module"),
             ElarionCapability.Transactions => (typeof(IUnitOfWork),
                 "name the database with UsePostgreSql, UseSqlite or UseInMemory"),
+            ElarionCapability.ProtectedColumns => (typeof(IColumnProtector),
+                "reference Elarion.DataProtection, or register an IColumnProtector"),
             _ => null
         };
     }
@@ -183,6 +186,7 @@ public static class ElarionComposition {
             ElarionCapability.Auditing => "is [Auditable]",
             ElarionCapability.FeatureFlags => "is behind a feature gate",
             ElarionCapability.Transactions => "runs in a transaction",
+            ElarionCapability.ProtectedColumns => "protects columns",
             _ => "uses " + capability
         };
     }
