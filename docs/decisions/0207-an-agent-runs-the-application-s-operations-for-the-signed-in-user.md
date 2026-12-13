@@ -109,6 +109,16 @@ other. The turn is an `IStreamHandler`, which the host maps over SSE.
 - **Rename the invoker and the schema builder now** to a transport-neutral name: right, but a rename of a public type
   belongs in its own change. **Compile-time schemas now**: the generator does not describe DataAnnotations keywords
   yet; MCP has the same limit.
+- **Build on Microsoft Agent Framework.** Its Copilot provider (`Microsoft.Agents.AI.GitHub.Copilot`, prerelease,
+  `AsAIAgent()` on a `CopilotClient`) wraps the same runtime in a generic agent abstraction, while what this design
+  needs is configured on the Copilot session itself (provider and per-session headers, the replaced prompt, the tool
+  allow-list, the session file system, the MCP permission handler, resume); it adds a layer without removing the
+  dependency, and it pairs with another SDK package line than the one pinned here (not verified). Its own loop
+  (`ChatClientAgent` over an `IChatClient`) would drop the proprietary runtime, but Elarion would then own an agent
+  loop (compaction, retries, session persistence), and the point of this design is to own none and maintain none. The
+  shared abstraction both build on, `Microsoft.Extensions.AI`, is used already: the adapter hands each operation to
+  the runtime as an `AIFunction`. `IAgentRuntime` is SDK-free, so another runtime adapter can still be added later
+  without changing the catalogue, the invoker, approvals, ownership or the operations.
 - **Approvals through the runtime's permission handler**: it works (the spike verified it), but ties the policy to one
   runtime and its experimental `PermissionDecision`, and cannot run a preview before asking.
 - **In-process connection by default**: the SDK's own default, but a crash of the runtime takes the application down;

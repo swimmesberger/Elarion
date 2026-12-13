@@ -1,0 +1,206 @@
+---
+title: Agents
+description: Give the signed-in user an agent that calls the application's own operations as that user — the same pipeline, authorization and audit as every other transport, approvals before a command runs, sessions that belong to their user, and an agent runtime Elarion supervises.
+---
+
+An **agent** is a model behind a model endpoint that the signed-in user talks to, and whose tools are the
+application's own operations. The agent calls an operation the way any transport does: through the generated
+pipeline, as the user who sent the turn, so authorization, validation, tenancy, idempotency and audit apply unchanged.
+The agent can do exactly what the user may do, and nothing an operation refuses (ADR-0207).
+
+Elarion keeps what belongs to the application: which operations an agent may call, when the user must approve a call,
+who owns a session, and where its state is stored. An **agent runtime** runs the model loop: it sends the conversation
+to the model endpoint, receives tool calls, and calls back into Elarion for each one.
+
+| Package | Role |
+| --- | --- |
+| `Elarion.Agents` | `UseAgents`, the agent catalogue, approvals, the **Agents module** (sessions, approvals, models and the streamed turn), the `IAgentRuntime` seam and the file-system session store. |
+| `Elarion.Agents.Copilot` | The agent runtime over `Microsoft.Copilot.SDK`: a child process per host that Elarion supervises, with its session state in the application's session store. |
+| `Elarion.Agents.PostgreSql` | The durable session store: sessions and their state in the application's PostgreSQL database, so a session resumes on any node. |
+
+`Elarion.Agents` is not AOT-compatible yet: the tools' JSON schemas are reflected from the request types at run time.
+
+## Wiring
+
+```csharp
+builder.AddElarion(elarion => elarion
+    .UseAgents(agents => agents
+        .ModelEndpoint(endpoint => endpoint.Bind(builder.Configuration.GetSection("Agents:ModelEndpoint")))
+        .Agent("assistant", agent => agent
+            .Instructions("You help the user keep their invoices in order.")
+            .Module("Billing")                    // every operation of the module an agent may call
+            .Except("invoices.purge")))
+    .UseCopilotAgentRuntime(runtime => runtime.BaseDirectory = "agent-runtime"));
+
+var app = builder.Build();
+app.MapElarion();
+// The streamed turn, over SSE; closing the stream aborts the turn.
+app.MapPost("/agents/turn", (AgentTurnRequest request) =>
+        ElarionHttpResults.ToStreamResult<AgentTurnRequest, AgentTurnItem>(request))
+    .RequireAuthorization();
+```
+
+```json
+{
+  "Agents": {
+    "ModelEndpoint": {
+      "BaseUrl": "https://models.example.com/",
+      "ApiKey": "…",
+      "Headers": { "x-team": "billing" }
+    }
+  }
+}
+```
+
+A host that defines agents and has no agent runtime, no model endpoint `BaseUrl`, or a remote MCP server without a
+`Url` refuses to start.
+
+## What an agent may call
+
+An agent chooses its operations by module (`Module("Billing")`), by tag (`Tag("reports")`) or by name
+(`Operations("invoices.get", "invoices.list")`), and leaves some out with `Except(…)`. An agent that chooses none
+gets none. Each operation is a tool named after it (`invoices.get` becomes `invoices_get`), described by its summary
+and the JSON schema of its request.
+
+`HandlerTransports.Agent` is a transport like the others and part of `All`. A handler no agent may ever call opts
+out, as it opts out of MCP:
+
+```csharp
+[Handler("invoices.purge", Transports = HandlerTransports.All & ~HandlerTransports.Agent)]
+```
+
+An assembly built before agents existed offers agents nothing. The MCP server leaves out an operation only agents
+may call (`Transports = HandlerTransports.Agent`).
+
+The tool calls of one turn run as the user who sent it: two users sharing one runtime each get their own calls'
+rights. An operation's error reaches the model as JSON with an `error` member (its code, message and field errors),
+so the model can explain it or correct its call.
+
+## Approvals
+
+| The call | What happens |
+| --- | --- |
+| A query | It runs without asking. |
+| A command | The user is asked (`approvalRequested`); it runs only when they approve. |
+| A previewable command (`IPreviewableRequest`) | It runs as a preview first; the user is asked with the preview's outcome, and an approved call commits with the preview's fingerprint. |
+| An operation that answers `[RequiresDecision]` | The decision goes to the user (`decisionRequired`), not the model. |
+| A tool of a remote MCP server | The user is asked, unless the server sets `AskBeforeCalls = false`. |
+
+The user answers with `agents.approvals.answer`. A declined call answers the model with the code
+`approval.declined` and the user's reason. An approval nobody answers ends after `ApprovalTimeout` (10 minutes by
+default) and answers `approval.unavailable`; one the user leaves by closing the stream is dropped and runs nothing.
+The policy is replaceable: register an `IAgentApprovalPolicy`.
+
+## The model endpoint and its models
+
+The model endpoint is the agent runtime's only provider. `ModelEndpoint` holds its `BaseUrl`, `ApiKey` and static
+`Headers`; `SessionHeaders` adds headers per session from its user, id and agent. An agent uses `DefaultModel`
+(`auto`, which lets the endpoint choose) unless it names one with `Model(…)`.
+
+A model's limits (its context window and its largest answer) come from the first of:
+
+1. `AgentsOptions.Models["<name>"]`, the application's configuration;
+2. the endpoint's `GET /v1/models` (`context_length`, `max_input_tokens`, `max_output_tokens`, `max_tokens`), cached
+   for `ModelListCacheDuration` (one minute);
+3. the agent runtime's own defaults.
+
+`agents.models.list` lists the endpoint's models with these limits.
+
+The runtime's system prompt is replaced by Elarion's base text and the agent's instructions. The base text tells the
+model that it acts for the signed-in user, that its tools run with that user's rights, that a failed call answers
+with an `error` to explain or correct rather than repeat, and that it must not claim an action no tool confirmed.
+`BasePrompt` replaces it.
+
+## Remote MCP servers and skills
+
+```csharp
+agents
+    .McpServer("search", server => {
+        server.Url = new Uri("https://mcp.example.com/");
+        server.Headers["x-app"] = "billing";
+        server.SessionHeaders = context => new Dictionary<string, string> {
+            ["x-user"] = context.User.FindFirst("sub")!.Value
+        };
+    })
+    .Agent("researcher", agent => agent
+        .Instructions("Research before you answer.")
+        .Operations("invoices.get")
+        .McpTools("search", "web_search")        // or "*" for every tool the server offers
+        .Skill("skills/research"));               // a folder of skills, each a subfolder with a SKILL.md
+```
+
+An agent is offered only the remote MCP tools it names. Only an agent that names a skill folder is offered the
+runtime's skill tool; a relative folder is under the content root. No other tool of the runtime is offered.
+
+## Sessions
+
+A **session** is one conversation of one user with one agent. The packaged Agents module offers:
+
+| Operation | Does |
+| --- | --- |
+| `agents.sessions.create` | Opens a session with an agent. |
+| `agents.sessions.list` | The user's sessions, newest first, and the agents they may open. |
+| `agents.sessions.delete` | Deletes a session, its state, and the runtime's copy of it. |
+| `agents.approvals.answer` | Approves or declines a pending call. |
+| `agents.models.list` | The endpoint's models and their limits. |
+
+They run on the operation wire and over connections, for an authenticated user. A session belongs to the user and
+tenant that opened it: for anyone else it is not found (`agents.session_not_found`), whether they read, continue or
+delete it.
+
+The streamed turn, `RunAgentTurn`, takes the session and the user's message and streams items, each with a `type`:
+`text` (text as it arrives), `toolCallStarted`, `approvalRequested`, `decisionRequired`, `toolCallFinished`, `usage`,
+and exactly one end: `ended` with the reply, or `failed` with a code. A second turn on a session whose turn still runs
+is refused (`agents.turn_running`).
+
+An operation an agent runs records `agent.session_id` and `agent.tool_call_id` in its audit record's details, and the
+tool call id is its idempotency key, so a call the runtime repeats does not run twice.
+
+### Where sessions are stored
+
+Sessions, their owners and the runtime's session state go through `IAgentSessionStore`.
+
+- The default keeps them in files under `SessionDirectory` (`agent-sessions`, under the content root), on one node.
+- `Elarion.Agents.PostgreSql` keeps them in `elarion_agent_sessions` and `elarion_agent_session_files` of the
+  application's PostgreSQL database, from the migration stream `Elarion.Agents`. A host that references it and names
+  a PostgreSQL database gets it instead of the files; `AddElarionPostgreSqlAgentSessions()` registers it by hand. On a
+  store per tenant the sessions live in the catalog, with the tenant in their ownership record.
+
+The runtime's state is written to the store as the turn streams, so a new runtime, on this node or another, resumes
+the session from the store alone.
+
+## The agent runtime
+
+`Elarion.Agents.Copilot` runs one runtime per host, shared by every user's sessions, started on the first turn.
+
+| `CopilotAgentOptions` | Default | |
+| --- | --- | --- |
+| `Connection` | `Spawned` | A child process over standard input and output. `InProcess` loads the runtime's library into the host; `Tcp` connects to a runtime started elsewhere (`TcpHost`, `TcpPort`, `TcpConnectionToken`). |
+| `RuntimePath` | The runtime in the output, or `COPILOT_CLI_PATH` | The runtime to spawn. |
+| `BaseDirectory` | `agent-runtime` | The runtime's own directory, under the content root; its home is there, never the host user's. |
+| `Environment` | empty | Variables for the child. It gets `PATH`, the proxy variables and these, nothing else of the host's environment. |
+| `HealthCheckInterval` | 5 s | How often a runtime with open turns is asked whether it still answers. |
+
+Elarion supervises the runtime. When it stops answering, or its process ends, every open turn ends with `failed`
+(`agent.runtime_lost`), and the next turn starts a new runtime that resumes the session from the store.
+
+### Shipping the runtime
+
+The SDK downloads the runtime for the build's platform at build time, from the runtime's GitHub releases, and copies
+it to `runtimes/<rid>/native` in the build and publish output. It is large: about 437 MB for `osx-arm64`, 427 MB for
+`linux-x64` and 431 MB for `linux-musl-x64`.
+
+The application redistributes the runtime under the **GitHub Copilot CLI License**, which asks that a copy of the
+licence go with it. The SDK leaves `LICENSE.md` out of the output; `Elarion.Agents.Copilot` puts it next to the
+runtime, `runtimes/<rid>/native/LICENSE.md`, in the build output, the publish output and every project that
+references the application's.
+
+| MSBuild property or variable | Does |
+| --- | --- |
+| `ElarionAgentsSpawnedOnly=true` | Leaves out the runtime's in-process library (`libcopilot_runtime.so`, `.dylib`, `copilot_runtime.dll`), which only `Connection = InProcess` loads: about 190 MB less. Off by default. |
+| `CopilotCliReleaseBaseUrl`, or `COPILOT_CLI_DOWNLOAD_BASE_URL` | Downloads the runtime from a mirror of the releases instead. |
+| `CopilotSkipCliDownload=true` | Downloads nothing and ships no runtime; the application supplies one at run time (`RuntimePath`, `COPILOT_CLI_PATH`) or connects over TCP. |
+| `CopilotCliBinaryPath` | Ships this runtime instead of downloading one. |
+
+The package pins the SDK to one version and follows its releases: the parts of the SDK it uses are marked
+experimental.

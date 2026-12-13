@@ -46,21 +46,30 @@ Builds [spec 0057](0057-agents.md) as decided in
   - `AgentPrompt.DefaultBaseText` (FR-018).
   - `FileSystemAgentSessionStore`, the default store over a base directory.
   - The `Agents` module: `agents.sessions.create`, `agents.sessions.list`, `agents.sessions.delete`,
-    `agents.models.list`, `agents.approvals.answer` and the stream handler `agents.turn`.
+    `agents.models.list`, `agents.approvals.answer` on the operation wire and over connections, and the stream
+    handler `RunAgentTurn`, which the host maps over SSE (`ElarionHttpResults.ToStreamResult`). It is the first module
+    a framework package ships: a test host composes only the modules it declares (the tests filter packaged modules
+    out of their metadata references).
 - **`Elarion.Agents.Copilot`** (the only package that references `Microsoft.Copilot.SDK`): `CopilotAgentRuntime`
   (one client, sessions created or resumed with everything re-supplied, events mapped to items, abort on a consumer
-  that goes away, the supervisor that replaces a lost client) (FR-013, FR-014); `AgentSessionFsProvider` over
+  that goes away, the supervisor that replaces a lost client) (FR-013, FR-014). Operations are tools whose function
+  applies the approval policy itself, so the runtime's own permission step approves them; it asks only for a remote
+  MCP server's tool, and that question goes through the same broker. `AgentSessionFsProvider` over
   `IAgentSessionStore`; `CopilotAgentOptions` (connection, runtime path, base directory); `buildTransitive` targets
   for the licence and `ElarionAgentsSpawnedOnly` (FR-020); package defaults.
-- **`Elarion.Agents.PostgreSql`**: `PostgreSqlAgentSessionStore` over two tables in the `elarion` schema, its migration
-  stream, package defaults.
+- **`Elarion.Agents.PostgreSql`**: `PostgreSqlAgentSessionStore` over two tables in the application's schema, beside
+  the other SQL-tier stores, written on a session of its own per call on the catalog database (on a store per tenant
+  the sessions live in the catalog, the tenant in their ownership record); its migration stream `Elarion.Agents`;
+  package defaults that replace the file-system store when the host names PostgreSQL.
 
 ## Data
 
 A session is a row (id, owner, tenant, agent, title, created) plus the runtime's files for it, keyed by session and
 relative path. The runtime writes `events.jsonl` (appended per event), `workspace.yaml` and checkpoints; nothing in
-them is a credential (the spike checked). The file-system store keeps `sessions/<id>/session.json` and
-`sessions/<id>/files/<path>`; the PostgreSQL store keeps `elarion.agent_sessions` and `elarion.agent_session_files`.
+them is a credential (the spike checked). The file-system store keeps `<SessionDirectory>/<id>/session.json` and
+`<SessionDirectory>/<id>/files/<path>`; the PostgreSQL store keeps `elarion_agent_sessions` and
+`elarion_agent_session_files`, a directory a row of its own and each row with its parent's path, the files going with
+their session (`ON DELETE CASCADE`).
 
 ## Tests
 
