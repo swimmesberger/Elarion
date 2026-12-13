@@ -4,8 +4,10 @@ using System.Text.Json.Serialization;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Pipeline;
 using Elarion.JsonRpc;
 using Elarion.Paging;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using Elarion.Schema;
 
@@ -219,6 +221,26 @@ public sealed class ClientExportsSchemaTests {
         empty.Should().Be(without);
         without.Should().NotContain("\"constants\"").And.NotContain("\"presets\"").And.NotContain("\"sortKeys\"")
             .And.NotContain("\"maxSortLevels\"");
+    }
+
+    // Spec 0051, P3: a host's services name each method's handler through its keyed HandlerMetadata, as the generated
+    // registrations do, and the export over the services reads the presets and sort keys from it.
+    [Fact]
+    public void AHostsServices_ReadEachHandlerFromItsMetadata() {
+        var services = new ServiceCollection()
+            .AddSingleton(Dispatcher().Registry)
+            .AddKeyedSingleton(typeof(HandlerMetadata), typeof(ListInvoicesQuery),
+                new HandlerMetadata(typeof(ListInvoices), typeof(ListInvoicesQuery), typeof(Result<Row>)))
+            .AddKeyedSingleton(typeof(HandlerMetadata), typeof(AccountQuery),
+                new HandlerMetadata(typeof(ListByAccount), typeof(AccountQuery), typeof(Result<Row>)));
+        foreach (var constants in ExportOptions().ClientConstants!)
+            services.AddSingleton(constants);
+        using var host = services.BuildServiceProvider();
+
+        var fromServices = OperationSchemaExporter.Generate(host);
+
+        fromServices.Should().Be(OperationSchemaExporter.Generate(Dispatcher().Registry, null, ExportOptions()));
+        fromServices.Should().Contain("\"presets\"").And.Contain("\"sortKeys\"");
     }
 
     public sealed class BrokenPreset {

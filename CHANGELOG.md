@@ -9,6 +9,22 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The module template's UI package generates its client** (`Elarion.Templates`, `Elarion.Schema`, ADR-0202, spec
+  0051). A module created with `dotnet new elarion-module --ui` wrote its module name and permissions by hand and had
+  no client: a module's reference host is a test project, which the schema tool cannot run. Its test project now has a
+  schema test that builds the reference host without starting it, exports the module's schema and compares it with
+  `web/rpc-schema.json`, writing a missing file and rewriting one that differs (the test then fails once). The UI
+  package's `build` and `typecheck` run `gen:rpc` first, and its manifest binds `createContributionKit<ModuleVocabulary>()`.
+  `OperationSchemaExporter.Generate(IServiceProvider, OperationSchemaExportOptions?)` exports from a built host's
+  services, reading the vocabulary as the schema tool does; the tool now calls it.
+- **A module's client carries its capability vocabulary** (`@swimmesberger/elarion-client-generator`, ADR-0200, spec
+  0049). The client generated from a module schema (`--module`) had no vocabulary: the generator writes it only into
+  `session-client.ts`, for a schema with `elarion.session`, so a packaged UI module declared its module name and
+  permissions by hand, and a removed operation left a `when` clause that compiled and hid its item. The generator now
+  writes `vocabulary.ts` for a module schema: `Modules`, `Permissions`, `Flags` and `Roles` with `ModuleName`,
+  `PermissionName`, `FlagName` and `RoleName` (an axis the module names nothing on is `never`), and `ModuleVocabulary`
+  for `createContributionKit<ModuleVocabulary>()`. Rename it with `--vocabulary <file>`. A host schema's output is
+  unchanged.
 - **A packaged UI module's navigation follows where the application mounts it** (`@swimmesberger/elarion-contributions`,
   `@swimmesberger/elarion-ui-headless`, ADR-0201, spec 0050). A module's manifest named its default path, so an
   application that passed another path or parent to the route factory (`timeTracking(rootRoute, "hours")`) got a

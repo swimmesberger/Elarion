@@ -11,6 +11,7 @@ import {
 } from './rpc-client-source.js'
 import {generateSessionClientSource} from './session-client-source.js'
 import {generateStartAdapterSource} from './start-adapter-source.js'
+import {generateVocabularySource} from './vocabulary-source.js'
 import type {GeneratedRpcClientFiles, GenerateRpcClientOptions, JsonSchema, RpcSchema} from './schema.js'
 
 const DEFAULT_GENERATED_BY = 'elarion-client-generator'
@@ -22,6 +23,7 @@ const DEFAULT_SESSION_CLIENT_FILE = 'session-client.ts'
 const DEFAULT_SESSION_OPERATION = 'elarion.session'
 const DEFAULT_START_ADAPTER_FILE = 'start-adapter.ts'
 const DEFAULT_EVENTS_CLIENT_FILE = 'events-client.ts'
+const DEFAULT_VOCABULARY_FILE = 'vocabulary.ts'
 // Where a host maps the operations when the schema names no prefix: MapElarionOperations' default.
 const DEFAULT_PREFIX = '/rpc'
 
@@ -345,6 +347,13 @@ export function generateRpcClientFiles(
     })
     : undefined
 
+  // A module schema's capability vocabulary (ADR-0200): emitted only when the schema names a module, so a host schema's
+  // output stays byte-identical, and a packaged UI module binds its contribution kit to it.
+  const vocabularyFileName = options.vocabularyFileName ?? DEFAULT_VOCABULARY_FILE
+  const vocabularySource = schema.module !== undefined
+    ? generateVocabularySource({generatedBy, sourceLabel, module: schema.module, capabilities: schema.capabilities})
+    : undefined
+
   // The framework adapter (ADR-boundary: kept opt-in so the core client stays framework-neutral) is emitted only
   // when a framework is requested, so an unopted schema produces byte-identical output.
   const frameworkAdapterFileName = options.frameworkAdapterFileName ?? DEFAULT_START_ADAPTER_FILE
@@ -372,6 +381,8 @@ export function generateRpcClientFiles(
     frameworkAdapterSource: withOptionalImports(frameworkAdapterSource),
     eventsClientFileName: eventsClientSource === undefined ? undefined : eventsClientFileName,
     eventsClientSource: withOptionalImports(eventsClientSource),
+    vocabularyFileName: vocabularySource === undefined ? undefined : vocabularyFileName,
+    vocabularySource,
   }
 }
 

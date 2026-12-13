@@ -17,6 +17,10 @@
     <ProjectReference Include="..\..\src\Acme.Module\Acme.Module.csproj" />
     <PackageReference Include="Elarion.Sql.PostgreSql" Version="0.0.0-elarion" />
     <PackageReference Include="Elarion.Migrations" Version="0.0.0-elarion" />
+<!--#if (Ui) -->
+    <!-- The schema test exports the module's schema, the input of the UI package's client. -->
+    <PackageReference Include="Elarion.Schema" Version="0.0.0-elarion" />
+<!--#endif -->
     <PackageReference Include="Elarion.Testing.PostgreSql" Version="0.0.0-elarion" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
     <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.3" />

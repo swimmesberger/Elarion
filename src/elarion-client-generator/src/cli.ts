@@ -12,6 +12,7 @@ interface CliOptions {
   clientFileName?: string
   sessionClientFileName?: string
   eventsClientFileName?: string
+  vocabularyFileName?: string
   frameworkAdapterFileName?: string
   framework?: 'tanstack-start'
   importExtension?: 'js' | 'ts'
@@ -84,6 +85,11 @@ function parseArgs(argv: string[]): CliOptions {
       index += 1
       continue
     }
+    if (arg === '--vocabulary') {
+      options.vocabularyFileName = next
+      index += 1
+      continue
+    }
     if (arg === '--framework') {
       if (!(SUPPORTED_FRAMEWORKS as readonly string[]).includes(next)) {
         throw new Error(`Unsupported framework ${next}. Supported: ${SUPPORTED_FRAMEWORKS.join(', ')}`)
@@ -131,6 +137,8 @@ Options:
                           emitted only when the schema exposes the elarion.session operation)
   --events-client <file>  Typed client-event subscription client (default: events-client.ts;
                           emitted only when the schema declares an events block)
+  --vocabulary <file>   A module's capability vocabulary: module, permission, flag and role names and
+                          ModuleVocabulary (default: vocabulary.ts; emitted only for a module schema)
   --framework <name>    Emit an opt-in framework adapter alongside the neutral core client.
                           Supported: tanstack-start (needs the @tanstack/react-start peer dependency)
   --framework-adapter <file> Framework adapter filename (default: start-adapter.ts)
@@ -176,6 +184,7 @@ function generateOnce(options: CliOptions): boolean {
     clientFileName: options.clientFileName,
     sessionClientFileName: options.sessionClientFileName,
     eventsClientFileName: options.eventsClientFileName,
+    vocabularyFileName: options.vocabularyFileName,
     framework: options.framework,
     importExtension: options.importExtension,
     frameworkAdapterFileName: options.frameworkAdapterFileName,
@@ -194,6 +203,10 @@ function generateOnce(options: CliOptions): boolean {
   if (generated.eventsClientFileName !== undefined && generated.eventsClientSource !== undefined) {
     writeFileSync(resolve(outDir, generated.eventsClientFileName), generated.eventsClientSource, 'utf-8')
     extraNotes.push(generated.eventsClientFileName)
+  }
+  if (generated.vocabularyFileName !== undefined && generated.vocabularySource !== undefined) {
+    writeFileSync(resolve(outDir, generated.vocabularyFileName), generated.vocabularySource, 'utf-8')
+    extraNotes.push(generated.vocabularyFileName)
   }
   if (generated.frameworkAdapterFileName !== undefined && generated.frameworkAdapterSource !== undefined) {
     writeFileSync(resolve(outDir, generated.frameworkAdapterFileName), generated.frameworkAdapterSource, 'utf-8')

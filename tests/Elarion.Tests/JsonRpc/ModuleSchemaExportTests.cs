@@ -1,12 +1,15 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Serialization;
 using Elarion.JsonRpc;
 using Elarion.Tests.Features;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using Elarion.Schema;
 
@@ -14,7 +17,8 @@ namespace Elarion.Tests.JsonRpc;
 
 /// <summary>
 /// The operation schema of the operation wire (ADR-0161, ADR-0162, spec 0034): the prefix the host mapped the
-/// operations at, the module of each operation, and the export of one module's operations and vocabulary.
+/// operations at, the module of each operation, and the export of one module's operations and vocabulary, also from a
+/// built host's services (ADR-0202, spec 0051).
 /// </summary>
 public sealed class ModuleSchemaExportTests {
     private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -141,6 +145,62 @@ public sealed class ModuleSchemaExportTests {
         });
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*module 'Archive'*");
+    }
+
+    // Spec 0051, P3: a built host's services export the schema the tool writes, without the prefix.
+    private static ServiceProvider HostServices() {
+        var vocabulary = Vocabulary();
+        var services = new ServiceCollection()
+            .AddSingleton(Dispatcher())
+            .AddSingleton<IElarionJsonSerialization>(new CanonicalSerialization(Options))
+            .AddSingleton(vocabulary.ClientCapabilities!)
+            .AddSingleton(vocabulary.FeatureFlags!)
+            .AddSingleton(vocabulary.PermissionCatalog!);
+        foreach (var constants in vocabulary.ClientConstants!)
+            services.AddSingleton(constants);
+        return services.BuildServiceProvider();
+    }
+
+    [Fact]
+    public void AHostsServices_ExportItsOperationsAndVocabulary_AsTheToolDoes() {
+        using var host = HostServices();
+
+        var fromServices = OperationSchemaExporter.Generate(host, new OperationSchemaExportOptions { Module = "Billing" });
+
+        fromServices.Should().Be(OperationSchemaExporter.Generate(Dispatcher(), Options, Vocabulary(module: "Billing")));
+        JsonNode.Parse(fromServices)!["capabilities"]!["roles"]!.AsArray().Select(static r => r!.GetValue<string>())
+            .Should().Equal("clerk");
+    }
+
+    [Fact]
+    public void AHostsServices_GiveWay_ToTheVocabularyAndPrefixTheOptionsSet() {
+        using var host = HostServices();
+
+        var schema = JsonNode.Parse(OperationSchemaExporter.Generate(host, new OperationSchemaExportOptions {
+            Prefix = "/api/ops",
+            ClientCapabilities = new ClientCapabilityManifest { Modules = [] }
+        }))!;
+
+        schema["prefix"]!.GetValue<string>().Should().Be("/api/ops");
+        schema["capabilities"]!.AsObject().ContainsKey("modules").Should().BeFalse();
+        schema["capabilities"]!["roles"]!.AsArray().Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void AHostWithoutADispatcher_IsRefused_NamingAddElarion() {
+        using var host = new ServiceCollection().BuildServiceProvider();
+
+        var act = () => OperationSchemaExporter.Generate(host);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*builder.AddElarion()*");
+    }
+
+    private sealed class CanonicalSerialization(JsonSerializerOptions options) : IElarionJsonSerialization {
+        public JsonSerializerOptions Options { get; } = options;
+
+        public JsonTypeInfo<T> GetTypeInfo<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
+
+        public JsonTypeInfo GetTypeInfo(Type type) => Options.GetTypeInfo(type);
     }
 
     private sealed class TwoModuleCatalog : IPermissionCatalog {

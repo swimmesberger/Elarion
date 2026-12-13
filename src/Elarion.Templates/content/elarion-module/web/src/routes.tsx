@@ -1,5 +1,6 @@
 import { createRoute, type AnyRoute } from "@tanstack/react-router"
 import type { RouteFactory } from "@swimmesberger/elarion-contributions/tanstack-router"
+import { Modules } from "./generated/vocabulary.js"
 
 // The module's route factory: the application chooses the parent its pages hang under and, if it must, the path.
 // Generic in both, so the application's route tree keeps the types of the module's routes. Inside the module, link
@@ -10,7 +11,7 @@ export function routes<TParent extends AnyRoute, const TPath extends string = "t
   parent: TParent,
   path: TPath = "template-module" as TPath
 ) {
-  const module = createRoute({ getParentRoute: () => parent, path, staticData: { elarion: { module: "TemplateModule" } } })
+  const module = createRoute({ getParentRoute: () => parent, path, staticData: { elarion: { module: Modules.TemplateModule } } })
   const items = createRoute({ getParentRoute: () => module, path: "/", component: ItemsPage })
   return [module.addChildren([items])] as const
 }

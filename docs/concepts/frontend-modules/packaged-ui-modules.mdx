@@ -77,9 +77,12 @@ export const manifests: ReadonlyArray<ModuleManifest> = [
 ]
 ```
 
-A packaged module's manifest is typed against its own vocabulary, which the default `ModuleManifest` takes, so both
-kinds share one list and one `createContributionRegistry(manifests, caps)`. The `when` clauses compare names at run
-time, and the application's capability snapshot contains the module's names.
+A packaged module's manifest is typed against its own vocabulary: the `ModuleVocabulary` the client generator writes
+to `vocabulary.ts` from the module's schema (see
+[One module's client](/docs/capabilities/transports/typescript-client#one-modules-client)), bound with
+`createContributionKit<ModuleVocabulary>()`. The default `ModuleManifest` takes it, so both kinds share one list and
+one `createContributionRegistry(manifests, caps)`. The `when` clauses compare names at run time, and the application's
+capability snapshot contains the module's names.
 
 ## Its classes in the stylesheet
 

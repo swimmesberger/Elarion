@@ -4,12 +4,13 @@
 // module's own chunk.
 import {createRoute, lazyRouteComponent, type AnyRoute} from "@tanstack/react-router"
 import type {RouteFactory} from "@swimmesberger/elarion-contributions/tanstack-router"
+import {Modules} from "./generated/vocabulary.js"
 
 export function routes<TParent extends AnyRoute, const TPath extends string = "time">(
   parent: TParent,
   path: TPath = "time" as TPath
 ) {
-  const time = createRoute({getParentRoute: () => parent, path, staticData: {elarion: {module: "TimeTracking"}}})
+  const time = createRoute({getParentRoute: () => parent, path, staticData: {elarion: {module: Modules.TimeTracking}}})
   const entries = createRoute({
     getParentRoute: () => time,
     path: "/",

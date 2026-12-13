@@ -214,6 +214,8 @@ export interface GenerateRpcClientOptions {
   sessionOperationName?: string
   /** Output filename for the client-event subscription client (default `events-client.ts`; emitted only when the schema declares events). */
   eventsClientFileName?: string
+  /** Output filename for a module schema's capability vocabulary (default `vocabulary.ts`; emitted only for a module schema). */
+  vocabularyFileName?: string
   /**
    * Emit an opt-in framework adapter alongside the neutral core client. `tanstack-start` produces
    * `start-adapter.ts` (request-scoped cookie forwarding via `@tanstack/react-start`). Omitted → no adapter,
@@ -257,4 +259,11 @@ export interface GeneratedRpcClientFiles {
    */
   eventsClientFileName?: string
   eventsClientSource?: string
+  /**
+   * The capability vocabulary of a module schema (ADR-0200): the module's name, permissions, flags and roles, and
+   * `ModuleVocabulary` for a packaged UI module's contribution kit. Present only when the schema names a module
+   * (`module`); otherwise both fields are `undefined`.
+   */
+  vocabularyFileName?: string
+  vocabularySource?: string
 }

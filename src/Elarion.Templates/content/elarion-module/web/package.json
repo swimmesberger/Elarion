@@ -1,7 +1,7 @@
 {
   "name": "@suite-scope/template-module",
   "version": "0.1.0",
-  "description": "The UI module of TemplateModule: its manifest on the Elarion contribution kit and its route factory.",
+  "description": "The UI module of TemplateModule: its manifest on the Elarion contribution kit, its route factory and its client, generated from the module's schema.",
   "type": "module",
   "elarion": {
     "module": "TemplateModule"
@@ -16,19 +16,23 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated --source-label \"TemplateModule module (rpc-schema.json)\"",
+    "build": "npm run gen:rpc && tsc -p tsconfig.json",
+    "typecheck": "npm run gen:rpc && tsc --noEmit -p tsconfig.json"
   },
   "peerDependencies": {
     "@swimmesberger/elarion-contributions": "^0.0.0-elarion",
     "@tanstack/react-router": ">=1",
-    "react": ">=19"
+    "react": ">=19",
+    "zod": ">=4"
   },
   "devDependencies": {
+    "@swimmesberger/elarion-client-generator": "^0.0.0-elarion",
     "@swimmesberger/elarion-contributions": "^0.0.0-elarion",
     "@tanstack/react-router": "^1.170.39",
     "@types/react": "^19.3.0",
     "react": "^19.3.0",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "zod": "^4.6.5"
   }
 }

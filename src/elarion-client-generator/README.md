@@ -70,7 +70,10 @@ under, exported as `rpcPrefix`), else `/rpc`. Set `url` for a reverse proxy that
 There is no batch: send the calls you need, in parallel when they are independent.
 
 A schema exported for one module (a top-level `module` member) holds that module's operations and vocabulary only; its
-client is the generator run over it, and exports the module's name as `rpcModule`.
+client is the generator run over it, and exports the module's name as `rpcModule`. It also writes `vocabulary.ts`
+(rename it with `--vocabulary <file>`): the module's `Modules`, `Permissions`, `Flags` and `Roles` with their literal
+unions (an axis the module names nothing on is `never`), and `ModuleVocabulary`, which a packaged UI module passes to
+`createContributionKit<ModuleVocabulary>()` so its `when` clauses are checked against the module's capabilities.
 
 The API client uses `globalThis.fetch` in browsers and modern Node.js. Pass `fetch` explicitly for tests, older Node.js
 runtimes, server-function forwarding, or framework-specific transport wrappers:

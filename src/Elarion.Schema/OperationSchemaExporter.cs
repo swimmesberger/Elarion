@@ -6,7 +6,11 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Features;
+using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Validation;
 using System.Text.Json;
@@ -14,6 +18,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Schema;
 
@@ -39,6 +44,56 @@ public static class OperationSchemaExporter {
     // registration) rather than being silently suppressed.
     internal const string SchemaReflectionMessage =
         "JSON Schema export reflects over the request/response types; it is a build-time operation and is not supported under trimming or Native AOT.";
+
+    /// <summary>
+    /// Generates the schema of a built host from its services: its frozen <see cref="HandlerDispatcher"/>, its
+    /// serializer options, and every input of the capability vocabulary <paramref name="exportOptions"/> leaves unset
+    /// (the client capability manifest, the feature flags, the permission catalog, the client-event topics, the
+    /// modules' constants and each method's handler type), as the schema generation tool reads them. The host need
+    /// not be started: a module's reference host, a test project, exports its module's schema this way (ADR-0202).
+    /// </summary>
+    /// <param name="services">The services of a host composed with <c>AddElarion</c>.</param>
+    /// <param name="exportOptions">
+    /// The module filter and the prefix, and any vocabulary input to use instead of the host's. The prefix is not read
+    /// from the services: a host's mapped endpoints are ASP.NET's, which this package does not reference.
+    /// </param>
+    /// <returns>A formatted JSON string containing the schema document.</returns>
+    /// <example>
+    /// <code>
+    /// using var host = ReferenceHost.Compose("Host=unused").Build();
+    /// var schema = OperationSchemaExporter.Generate(host.Services, new OperationSchemaExportOptions { Module = "TimeTracking" });
+    /// </code>
+    /// </example>
+    [RequiresUnreferencedCode(SchemaReflectionMessage)]
+    [RequiresDynamicCode(SchemaReflectionMessage)]
+    public static string Generate(IServiceProvider services, OperationSchemaExportOptions? exportOptions = null) {
+        ArgumentNullException.ThrowIfNull(services);
+        var registry = services.GetService<HandlerDispatcher>()
+                       ?? throw new InvalidOperationException(
+                           "The host registered no HandlerDispatcher: compose it with builder.AddElarion().");
+        var options = exportOptions ?? new OperationSchemaExportOptions();
+        options = options with {
+            ClientCapabilities = options.ClientCapabilities ?? services.GetService<ClientCapabilityManifest>(),
+            FeatureFlags = options.FeatureFlags ?? services.GetService<IFeatureFlagCatalog>(),
+            PermissionCatalog = options.PermissionCatalog ?? services.GetService<IPermissionCatalog>(),
+            ClientEventTopics = options.ClientEventTopics ?? services.GetService<ClientEventTopicManifest>(),
+            ClientConstants = options.ClientConstants ?? services.GetService<IEnumerable<ModuleClientConstants>>()?.ToList(),
+            HandlerTypes = options.HandlerTypes ?? ResolveHandlerTypes(registry, services)
+        };
+        return Generate(registry, services.GetService<IElarionJsonSerialization>()?.Options, options);
+    }
+
+    // Each handler registers its HandlerMetadata keyed by its request type; a hand-wired route has none.
+    private static Dictionary<Type, Type>? ResolveHandlerTypes(HandlerDispatcher registry, IServiceProvider services) {
+        if (services is not IKeyedServiceProvider keyed) return null;
+
+        var handlerTypes = new Dictionary<Type, Type>();
+        foreach (var route in registry.AllRoutes)
+            if (keyed.GetKeyedService(typeof(HandlerMetadata), route.RequestType) is HandlerMetadata metadata)
+                handlerTypes[route.RequestType] = metadata.HandlerType;
+
+        return handlerTypes;
+    }
 
     /// <summary>
     /// Generates the schema from the operations of the host's <see cref="HandlerDispatcher"/> that are on the operation
