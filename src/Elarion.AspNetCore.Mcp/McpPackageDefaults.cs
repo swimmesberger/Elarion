@@ -23,7 +23,7 @@ public sealed class McpPackageDefaults : IElarionPackageDefaults {
         var metadata = elarion.Services
             .LastOrDefault(static descriptor => descriptor.ServiceType == typeof(IRpcMcpMetadataSource))
             ?.ImplementationInstance as IRpcMcpMetadataSource;
-        if (metadata is null)
+        if (metadata is null || !ElarionMcpServiceExtensions.McpMethods(metadata).Any())
             return;
 
         var options = elarion.Options<ElarionMcpOptions>();

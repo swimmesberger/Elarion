@@ -28,8 +28,11 @@ Notebook.Api    [AppModule("Pages")]              Page, SavePage, GetPage
 - **NativeAOT.** `Notebook.Api` sets `PublishAot`. The publish reports no trimming or AOT warning, and
   [`aot-smoke.sh`](aot-smoke.sh) runs the published binary and sends it the requests of the tests: a page and a comment
   are written and read back unchanged through both modules, over the generated endpoints and the operation wire.
+- **MCP tools.** The same operations are MCP tools at `/mcp`. The native binary builds their input schemas from the
+  generated metadata (ADR-0208): the smoke test checks that the title's `[StringLength]` and `[Description]` arrive as
+  keywords, that a member with a default is optional, and that a call with a title over 120 characters is refused.
 - **No database, no sign-in.** The host composes with `UseInMemory()`, the modules keep their rows in singleton
-  stores, and every handler is `[AllowAnonymous]`, so the sample shows the JSON and nothing else.
+  stores, and every handler is `[AllowAnonymous]`, so the sample shows the JSON and little else.
 
 ## Run it
 

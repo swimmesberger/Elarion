@@ -1307,6 +1307,38 @@ declaration, exported per module and given to the generated client as literal ty
 every public constant.
 _Avoid_: shared constants, config values, enums (for the export)
 
+### Agents
+
+**Agent**:
+A conversation partner an application defines: instructions, the operations it may call (its tool selection), the
+remote MCP tools and skills it may use, and a model. It acts for the signed-in user, never as itself.
+_Avoid_: bot, assistant (for the definition), copilot
+
+**Agent session**:
+One conversation of one user with one agent, owned by that user (and tenant) and kept in the agent session store; it
+outlives a runtime crash and moves between nodes with the database store.
+_Avoid_: chat, thread, conversation id
+
+**Agent tool**:
+An operation an agent may call, chosen by the agent's tool selection among the operations whose transports include
+`HandlerTransports.Agent`. It runs through the handler pipeline as the signed-in user.
+_Avoid_: function, skill (a skill is a folder of instructions, not an operation)
+
+**Agent runtime**:
+The process that runs an agent's loop (model requests, tool calls, compaction) behind the `IAgentRuntime` seam; the
+Copilot runtime is the one adapter.
+_Avoid_: engine, harness, CLI
+
+**Model endpoint**:
+The HTTP endpoint an application configures for its agents' model requests, with its key and headers; Elarion speaks
+the Anthropic Messages API to it.
+_Avoid_: provider (except for the runtime's own provider setting), LLM, backend
+
+**Approval**:
+The signed-in user's yes or no to one tool call an agent wants to make, asked by the approval policy before the call
+runs; unanswered, it ends with the turn or after its timeout.
+_Avoid_: permission (that is authorization), consent, confirmation
+
 ### Repository
 
 **Spec**:

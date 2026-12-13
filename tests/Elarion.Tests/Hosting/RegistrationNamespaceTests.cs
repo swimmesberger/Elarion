@@ -43,6 +43,7 @@ public sealed class RegistrationNamespaceTests {
     public void EveryRegistrationExtension_LivesInTheNamespaceOfTheTypeItExtends() {
         var misplaced = ExtensionClasses()
             .Where(type => !Exempt.ContainsKey(type.FullName!))
+            .Where(type => !IsGeneratedModuleWiring(type))
             .Select(type => (Type: type, Namespaces: HostNamespaces(type)))
             .Where(entry => entry.Namespaces.Count > 0)
             .Where(entry => entry.Namespaces.Count > 1 || entry.Namespaces.Single() != entry.Type.Namespace)
@@ -64,6 +65,15 @@ public sealed class RegistrationNamespaceTests {
             .ToList();
 
         string.Join(Environment.NewLine, duplicates).Should().BeEmpty();
+    }
+
+    // A framework package that ships a module (the Agents module, ADR-0207) carries the wiring the generator emits for
+    // any module, in the module's namespace: a host's generated composition calls it, a host does not.
+    private static bool IsGeneratedModuleWiring(Type type) {
+        return (type.Name.EndsWith("Registration", StringComparison.Ordinal) ||
+                type.Name.EndsWith("HandlerExtensions", StringComparison.Ordinal))
+               && type.Assembly.GetExportedTypes().Any(candidate => candidate.Namespace == type.Namespace &&
+                   candidate.IsDefined(typeof(Elarion.Abstractions.Modules.AppModuleAttribute), false));
     }
 
     private static IEnumerable<Type> ExtensionClasses() =>

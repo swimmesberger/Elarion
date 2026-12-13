@@ -104,4 +104,33 @@ public sealed class RpcMcpInputSchemaTests {
         schema.GetProperty("properties").GetProperty("code").GetProperty("x-elarion-error-messages")
             .GetProperty("pattern").GetString().Should().Be("Code must be three capital letters.");
     }
+
+    private sealed record DefaultsCommand(string Name, int Size = 10) {
+        public int Take { get; init; } = 50;
+
+        public IReadOnlyList<string> Tags { get; init; } = [];
+    }
+
+    private sealed record Nested(ConstrainedCommand Inner, IReadOnlyList<ConstrainedCommand> Others, ConstrainedCommand? Spare);
+
+    public static TheoryData<Type> SchemaTypes => [
+        typeof(SchemaCommand), typeof(ConstrainedCommand), typeof(UploadCommand), typeof(DefaultsCommand), typeof(Nested)
+    ];
+
+    [Theory]
+    [MemberData(nameof(SchemaTypes))]
+    public void Build_FromTheRequestsMetadata_IsTheSchemaTheTypeOverloadBuilds(Type type) {
+        RpcMcpParameterDescriptor[] descriptions = [new("DisplayName", "Human-readable client name.")];
+
+        var fromMetadata = RpcMcpInputSchema.Build(Options.GetTypeInfo(type), descriptions);
+
+        fromMetadata.GetRawText().Should().Be(RpcMcpInputSchema.Build(type, Options, descriptions).GetRawText());
+    }
+
+    [Fact]
+    public void Build_FromTheRequestsMetadata_LeavesAMemberWithADefaultOptional() {
+        var schema = RpcMcpInputSchema.Build(Options.GetTypeInfo(typeof(DefaultsCommand)), []);
+
+        schema.GetProperty("required").EnumerateArray().Select(static name => name.GetString()).Should().Equal("name");
+    }
 }

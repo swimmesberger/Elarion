@@ -17,6 +17,7 @@
     "events",
     "coordination",
     "connections",
+    "agents",
     "devices",
     "web-push",
     "pwa",

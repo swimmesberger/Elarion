@@ -3,6 +3,7 @@
   <PropertyGroup>
     <Description>Exposes Elarion JSON-RPC handlers as a Model Context Protocol (MCP) server over Streamable HTTP. The only Elarion package that depends on the ModelContextProtocol SDK.</Description>
     <PackageTags>elarion;mcp;model-context-protocol;json-rpc;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>

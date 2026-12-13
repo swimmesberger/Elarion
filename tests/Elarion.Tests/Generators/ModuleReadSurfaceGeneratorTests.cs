@@ -825,8 +825,8 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
         var trustedPlatformAssemblies = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
         trustedPlatformAssemblies.Should().NotBeNull();
 
-        return trustedPlatformAssemblies!
-            .Split(Path.PathSeparator)
+        // The hosts these tests compose see only the modules they declare (ADR-0207).
+        return SharedMetadataReferences.WithoutPackagedModules(trustedPlatformAssemblies!.Split(Path.PathSeparator))
             .Select(path => SharedMetadataReferences.FromFile(path))
             .ToArray();
     }

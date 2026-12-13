@@ -56,6 +56,9 @@
     <!-- Elarion.Spreadsheets reads .xlsx, .xlsb and .xls through it, behind an internal interface (ADR-0108). -->
     <PackageVersion Include="Sylvan.Data.Excel" Version="0.5.8"/>
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0"/>
+    <!-- Elarion.Agents.Copilot runs the agents on it (ADR-0207). Pinned exactly: its named providers, provider headers and
+         permission decisions are experimental (MCPSDK001), so the package follows the SDK's releases one by one. -->
+    <PackageVersion Include="Microsoft.Copilot.SDK" Version="[2.0.12]"/>
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100"/>
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0"/>
     <PackageVersion Include="Npgsql" Version="10.0.3"/>

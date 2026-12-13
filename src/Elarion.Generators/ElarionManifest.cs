@@ -348,7 +348,8 @@ internal static class ElarionManifest {
             ElarionManifestCodec.EncodeErrors(model.Errors),
             // Appended (not inserted) so earlier field indices stay stable; count-gated decode below.
             model.Client is null ? null : ElarionManifestCodec.EncodeClientMetadata(model.Client),
-            model.Resources is null ? null : ElarionManifestCodec.EncodeResources(model.Resources));
+            model.Resources is null ? null : ElarionManifestCodec.EncodeResources(model.Resources),
+            EncodeBool(model.OnAgent));
     }
 
     public static string EncodeResourceFilter(ResourceFilter filter) {
@@ -601,7 +602,8 @@ internal static class ElarionManifest {
         model = null;
         // 13 fields = an assembly built before client metadata existed; its operations export no requirements.
         // 14 = before resources existed (ADR-0124); its operations' resources are unknown.
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (13 or 14 or 15))
+        // 15 = before the agent surface existed (ADR-0207); its operations are not offered to agents.
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (13 or 14 or 15 or 16))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null || fields[3] is null ||
             fields[8] is null || fields[9] is null || fields[10] is null || fields[12] is null)
@@ -622,8 +624,12 @@ internal static class ElarionManifest {
             return false;
 
         RpcMethodEmission.ResourceDeclaration? resources = null;
-        if (fields.Count == 15 && fields[14] is { } encodedResources &&
+        if (fields.Count >= 15 && fields[14] is { } encodedResources &&
             !ElarionManifestCodec.TryDecodeResources(encodedResources, out resources))
+            return false;
+
+        var onAgent = false;
+        if (fields.Count == 16 && !TryDecodeBool(fields[15], out onAgent))
             return false;
 
         model = new RpcMethodEmission.Model(
@@ -641,7 +647,8 @@ internal static class ElarionManifest {
             isIdempotent,
             errors.ToEquatableArray(),
             Client: client,
-            Resources: resources);
+            Resources: resources,
+            OnAgent: onAgent);
         return true;
     }
 

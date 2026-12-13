@@ -56,6 +56,9 @@
     <ProjectReference Include="../../src/Elarion.Coordination.PostgreSql/Elarion.Coordination.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.Mcp/Elarion.AspNetCore.Mcp.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Agents/Elarion.Agents.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Agents.Copilot/Elarion.Agents.Copilot.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Agents.PostgreSql/Elarion.Agents.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.SchemaGeneration.Tool/Elarion.AspNetCore.SchemaGeneration.Tool.csproj" ReferenceOutputAssembly="false" PrivateAssets="all"/>
     <ProjectReference Include="../../src/Elarion.Blobs/Elarion.Blobs.csproj"/>
     <ProjectReference Include="../../src/Elarion.Blobs.AspNetCore/Elarion.Blobs.AspNetCore.csproj"/>
@@ -156,4 +159,12 @@
   <ItemGroup>
     <Compile Include="../../src/Shared/ContentLines/**/*.cs" LinkBase="ContentLinesShared"/>
   </ItemGroup>
+  <!-- The agent runtime (ADR-0207) is a large download (about 300 MB a platform): the tests that need it are skipped
+       unless the build fetches it (-p:ElarionAgentsRuntimeTests=true) or COPILOT_CLI_PATH names one. The licence and
+       spawned-only targets of Elarion.Agents.Copilot run here as they do for an application. -->
+  <PropertyGroup Condition="'$(ElarionAgentsRuntimeTests)' != 'true'">
+    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
+  </PropertyGroup>
+  <Import Project="..\..\src\Elarion.Agents.Copilot\buildTransitive\Elarion.Agents.Copilot.targets"/>
+
 </Project>

@@ -9,6 +9,52 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **MCP tools and agents under Native AOT** (`Elarion.JsonRpc`, `Elarion.Schema`, `Elarion.AspNetCore.Mcp`, the agent
+  packages, ADR-0208). A tool's input schema is built from the request's JSON metadata
+  (`RpcMcpInputSchema.Build(JsonTypeInfo, …)`), with the one schema builder `rpc-schema.json` uses, so
+  `Elarion.AspNetCore.Mcp`, `Elarion.Agents`, `Elarion.Agents.Copilot` and `Elarion.Agents.PostgreSql` are
+  AOT-compatible, and an application published with Native AOT lists the same tools as its JIT build. Under Native AOT
+  only, a request described by a hand-written `JsonSerializerContext` does not have its initializers observed: a
+  non-nullable member whose only default is an initializer is listed as required.
+- **Agents** (`Elarion.Abstractions`, `Elarion`, `Elarion.JsonRpc`, `Elarion.AspNetCore.Mcp`, new `Elarion.Agents`,
+  ADR-0207, spec 0058). An application can offer the signed-in user an agent: a model behind a model endpoint that
+  calls the application's own operations as that user, through the same pipeline as every other transport, so
+  authorization, validation, tenancy, idempotency and audit apply unchanged. `HandlerTransports.Agent` is a new
+  transport, included in `All`; a handler opts out with `Transports = HandlerTransports.All & ~HandlerTransports.Agent`,
+  as it opts out of MCP, and an assembly built before this release offers agents nothing. `UseAgents` defines each
+  agent: its instructions, the operations it may call (chosen by module, tag or name, minus exclusions; an agent that
+  chooses none gets none), the tools of remote MCP servers, skill folders and a model. A query runs without asking, a
+  command asks the user, a previewable command shows its preview first and commits with the preview's fingerprint, and
+  a `[RequiresDecision]` error goes to the user, not the model; an unanswered approval answers `UserNotAvailable` after
+  `ApprovalTimeout` (10 minutes), and the policy is replaceable (`IAgentApprovalPolicy`). The package composes the
+  **Agents module**, the first module a framework package ships: `agents.sessions.create`, `.list`, `.delete`,
+  `agents.models.list` and `agents.approvals.answer` on the operation wire and over connections, and the streamed turn
+  `RunAgentTurn`, a stream handler the host maps over SSE. Sessions belong to their user and tenant; another user's
+  session is not found. Session state goes through `IAgentSessionStore` (`Elarion.Abstractions.Agents`); the default
+  keeps it under `AgentsOptions.SessionDirectory` on one node. An operation an agent runs records `agent.session_id`
+  and `agent.tool_call_key` in its audit record's details (`AuditScope.SetCallDetail`). The call's key,
+  `AgentCall.KeyFor`, is a bounded hash of the session and tool-call ids, and is its idempotency key
+  (`RpcToolCallOptions.IdempotencyKey`): a tool-call id can be hundreds of characters long, and is kept exact
+  everywhere else. `agents.models.list` leaves out a model the endpoint marks `supports_tools: false`, and a session on
+  one is refused (`agents.model_without_tools`). Tool calls a model makes in one message each ask and run on their own. The MCP server leaves out an operation only agents may call.
+  An agent runtime is a separate package; a host with agents and no runtime refuses to start.
+- **Agent runtime** (new `Elarion.Agents.Copilot`, ADR-0207). The agent runtime over `Microsoft.Copilot.SDK` (pinned to
+  2.0.12; the package follows the SDK's releases): one runtime per host, shared by every user's sessions, started on
+  the first turn as a child process Elarion supervises (`UseCopilotAgentRuntime`; in-process and TCP are options). A
+  lost runtime fails the open turns with `agent.runtime_lost`, and the next turn starts a new one that resumes the
+  session from the agent session store, where the runtime's session state goes. The model endpoint is the runtime's
+  only provider; the system prompt is Elarion's base text and the agent's instructions; only an agent with skill
+  folders gets the skill tool. The runtime (about 430 MB per platform) is downloaded at build time and redistributed
+  under the GitHub Copilot CLI License: the package puts its `LICENSE.md` next to it in the build and publish output.
+  `ElarionAgentsSpawnedOnly=true` leaves out the in-process library (about 190 MB) when the runtime is spawned.
+  The SDK needs `Microsoft.Extensions.AI.Abstractions` 11.0.1: an application that references the package and pins
+  Microsoft.Extensions.AI itself pins at least that (see the package page's pinned versions).
+- **Agent sessions on PostgreSQL** (new `Elarion.Agents.PostgreSql`, ADR-0207). The durable `IAgentSessionStore` on the
+  SQL session: sessions and their ownership record in `elarion_agent_sessions`, the runtime's session state in
+  `elarion_agent_session_files`, from a migration stream of its own (`Elarion.Agents`), so a session resumes on any node.
+  A host that references the package and names a PostgreSQL database gets it in place of the file-system store. With
+  more than one node, a session's turns and the answers to its approvals must reach the same node: route by session, or
+  run agents on one node.
 - **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.EntityFrameworkCore.Identity`, `Elarion.Testing`,
   ADR-0204, spec 0053). A packaged module knew people only by id: Elarion answered a principal's roles and claims, not
   its name or its groups, so every module that shows people declared a required port of its own for them, and one that

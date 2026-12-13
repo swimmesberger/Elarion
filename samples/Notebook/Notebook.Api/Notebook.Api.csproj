@@ -15,6 +15,13 @@
     <ProjectReference Include="..\Notebook.Text\Notebook.Text.csproj"/>
   </ItemGroup>
 
+  <!-- The same operations as MCP tools at /mcp, whose input schemas the native binary builds from the generated metadata
+       (ADR-0208), and request validation, whose DataAnnotations those schemas carry as keywords. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.Mcp\Elarion.AspNetCore.Mcp.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
+  </ItemGroup>
+
   <!-- The generator as an analyzer (building from source; from NuGet it ships inside the Elarion package): the
        bootstrapper, the handler registrations, the generated endpoints and each module's JSON metadata. -->
   <ItemGroup>

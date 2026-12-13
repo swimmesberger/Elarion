@@ -29,6 +29,28 @@ public readonly record struct RpcToolResult {
 }
 
 /// <summary>
+/// What one tool call carries besides its arguments (ADR-0207): the values captured at the call boundary, an explicit
+/// idempotency key, and the name the call is recorded under in telemetry.
+/// </summary>
+public sealed record RpcToolCallOptions {
+    /// <summary>The values captured at the call boundary (e.g. the authenticated principal), or <see langword="null"/>.</summary>
+    public DispatchScopeContext? Context { get; init; }
+
+    /// <summary>
+    /// The idempotency key of the call, for example the tool-call id an agent runtime assigns. It seeds an
+    /// <c>[Idempotent]</c> operation and wins over a key in the arguments' <c>_meta</c>; <see langword="null"/> reads
+    /// <c>_meta</c> as before.
+    /// </summary>
+    public string? IdempotencyKey { get; init; }
+
+    /// <summary>
+    /// The RPC system the call is recorded under (<c>rpc.system.name</c>, the span name's prefix and the metric's
+    /// transport): <c>mcp</c> by default, <c>agent</c> for an agent's tool call.
+    /// </summary>
+    public string TelemetrySystem { get; init; } = "mcp";
+}
+
+/// <summary>
 /// Invokes a registered operation through the shared <see cref="HandlerDispatcher"/> as a tool call, owning the
 /// per-invocation service scope. Centralizing the scope here keeps the invariant out of protocol adapters.
 /// </summary>
@@ -53,7 +75,7 @@ public static class RpcToolInvoker {
     /// internal error carrying the configured <see cref="UnexpectedErrorOptions"/> message and reference — never
     /// propagated raw to the transport SDK.
     /// </remarks>
-    public static async Task<RpcToolResult> InvokeAsync(
+    public static Task<RpcToolResult> InvokeAsync(
         HandlerDispatcher dispatcher,
         HandlerTransports transport,
         string methodName,
@@ -62,17 +84,47 @@ public static class RpcToolInvoker {
         JsonSerializerOptions serializerOptions,
         DispatchScopeContext? context = null,
         CancellationToken ct = default) {
+        return InvokeAsync(dispatcher, transport, methodName, arguments, rootServices, serializerOptions,
+            context is null ? DefaultOptions : new RpcToolCallOptions { Context = context }, ct);
+    }
+
+    private static readonly RpcToolCallOptions DefaultOptions = new();
+
+    /// <summary>
+    /// Dispatches <paramref name="methodName"/> as <see cref="InvokeAsync(HandlerDispatcher, HandlerTransports, string, JsonElement?, IServiceProvider, JsonSerializerOptions, DispatchScopeContext?, CancellationToken)"/>
+    /// does, with what <paramref name="options"/> adds: an explicit idempotency key and the telemetry system name.
+    /// </summary>
+    /// <param name="dispatcher">The shared registry to route through.</param>
+    /// <param name="transport">The transport surface to restrict routing to (e.g. <see cref="HandlerTransports.Agent"/>).</param>
+    /// <param name="methodName">The operation name to invoke.</param>
+    /// <param name="arguments">The operation arguments as a JSON object, or <see langword="null"/> for none.</param>
+    /// <param name="rootServices">The application root service provider; a per-call scope is created from it.</param>
+    /// <param name="serializerOptions">The options used to (de)serialize arguments and the result.</param>
+    /// <param name="options">The call's context, idempotency key and telemetry system.</param>
+    /// <param name="ct">A cancellation token flowed into the handler.</param>
+    public static async Task<RpcToolResult> InvokeAsync(
+        HandlerDispatcher dispatcher,
+        HandlerTransports transport,
+        string methodName,
+        JsonElement? arguments,
+        IServiceProvider rootServices,
+        JsonSerializerOptions serializerOptions,
+        RpcToolCallOptions options,
+        CancellationToken ct = default) {
+        ArgumentNullException.ThrowIfNull(options);
         var startTimestamp = Stopwatch.GetTimestamp();
+        var context = options.Context;
+        var system = options.TelemetrySystem;
 
         if (!dispatcher.TryGetRoute(methodName, transport, out var route)) {
             // Unregistered names are unbounded caller input, so metrics use the same sentinel as JSON-RPC.
-            using var unregisteredActivity = StartToolActivity("_unregistered");
-            RecordError(unregisteredActivity, "_unregistered", "-32601", "Method not found", startTimestamp);
+            using var unregisteredActivity = StartToolActivity(system, "_unregistered");
+            RecordError(system, unregisteredActivity, "_unregistered", "-32601", "Method not found", startTimestamp);
             return new RpcToolResult { IsError = true, Text = $"Method not found: {methodName}", ErrorCode = -32601,
                 ErrorData = new RpcErrorData { Code = RpcErrorCodes.MethodNotFound } };
         }
 
-        using var activity = StartToolActivity(route.Name);
+        using var activity = StartToolActivity(system, route.Name);
 
         await using var scope = rootServices.CreateDispatchScope(context);
 
@@ -104,28 +156,33 @@ public static class RpcToolInvoker {
                 throw;
             }
             catch (Exception ex) {
-                return Unexpected(ex, true, methodName, route.Name, scope.ServiceProvider, rootServices, activity,
+                return Unexpected(system, ex, true, methodName, route.Name, scope.ServiceProvider, rootServices, activity,
                     startTimestamp);
             }
 
             if (denial is not null) {
                 var denialError = (scope.ServiceProvider.GetService<IAppErrorTranslator<RpcError>>()
                                    ?? JsonRpcAppErrorTranslator.Default).Translate(denial);
-                RecordError(activity, route.Name, denialError.Code.ToString(), denialError.Message, startTimestamp);
+                RecordError(system, activity, route.Name, denialError.Code.ToString(), denialError.Message, startTimestamp);
                 return new RpcToolResult {
                     IsError = true, Text = denialError.Message, ErrorCode = denialError.Code,
                     ErrorData = denialError.Data
                 };
             }
 
-            RecordError(activity, route.Name, "-32602", "Invalid params", startTimestamp);
+            RecordError(system, activity, route.Name, "-32602", "Invalid params", startTimestamp);
             return new RpcToolResult { IsError = true, Text = invalidParamsText, ErrorCode = -32602,
                 ErrorData = new RpcErrorData { Code = RpcErrorCodes.InvalidParams, Data = invalidParamsData } };
         }
 
-        // Per-call idempotency key from the tool arguments' _meta (the batch-correct, transport-neutral location).
-        if (route.Idempotent && JsonRpcDispatcher.TryReadMetaIdempotencyKey(arguments, out var idempotencyKey))
-            scope.ServiceProvider.GetService<Abstractions.Idempotency.IIdempotencyKeySeed>()?.Seed(idempotencyKey);
+        // Per-call idempotency key: the caller's explicit key (an agent runtime's tool-call id), else the tool arguments'
+        // _meta (the batch-correct, transport-neutral location).
+        if (route.Idempotent) {
+            var idempotencyKey = options.IdempotencyKey;
+            if (idempotencyKey is not null ||
+                JsonRpcDispatcher.TryReadMetaIdempotencyKey(arguments, out idempotencyKey))
+                scope.ServiceProvider.GetService<Abstractions.Idempotency.IIdempotencyKeySeed>()?.Seed(idempotencyKey);
+        }
 
         var logger = rootServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(RpcToolInvoker));
 
@@ -142,7 +199,7 @@ public static class RpcToolInvoker {
         catch (Exception ex) {
             // An unexpected handler exception must not propagate raw to the MCP SDK. Log it, record it on the
             // span, and answer the configured internal error (-32603), consistent with JsonRpcDispatcher.
-            return Unexpected(ex, false, methodName, route.Name, scope.ServiceProvider, rootServices, activity,
+            return Unexpected(system, ex, false, methodName, route.Name, scope.ServiceProvider, rootServices, activity,
                 startTimestamp);
         }
 
@@ -150,7 +207,7 @@ public static class RpcToolInvoker {
             var translator = scope.ServiceProvider.GetService<IAppErrorTranslator<RpcError>>()
                              ?? JsonRpcAppErrorTranslator.Default;
             var rpcError = translator.Translate(result.Error);
-            RecordError(activity, route.Name, rpcError.Code.ToString(), rpcError.Message, startTimestamp);
+            RecordError(system, activity, route.Name, rpcError.Code.ToString(), rpcError.Message, startTimestamp);
             return new RpcToolResult {
                 IsError = true,
                 Text = rpcError.Message,
@@ -168,14 +225,14 @@ public static class RpcToolInvoker {
         if (activity?.IsAllDataRequested == true) activity.SetTag("rpc.response.status_code", "OK");
 
         JsonRpcTelemetry.RecordRequest(
-            route.Name, "OK", Stopwatch.GetElapsedTime(startTimestamp), "mcp");
+            route.Name, "OK", Stopwatch.GetElapsedTime(startTimestamp), system);
         return new RpcToolResult { IsError = false, Text = text };
     }
 
     // Both MCP catch sites answer through the configured unexpected-error options, so a tool call fails with the
     // same message, code and reference as the JSON-RPC and HTTP transports; the reference is logged with the
     // exception so support can match it.
-    private static RpcToolResult Unexpected(Exception ex, bool inAdmissionGate, string methodName, string operation,
+    private static RpcToolResult Unexpected(string system, Exception ex, bool inAdmissionGate, string methodName, string operation,
         IServiceProvider scopeServices, IServiceProvider rootServices, Activity? activity, long startTimestamp) {
         var unexpected = UnexpectedErrorOptions.Describe(new UnexpectedErrorContext {
             Exception = ex, Transport = UnexpectedErrorTransports.Mcp, Operation = operation, Services = scopeServices
@@ -192,26 +249,26 @@ public static class RpcToolInvoker {
             { "exception.message", ex.Message }
         }));
         if (activity?.IsAllDataRequested == true) activity.SetTag("elarion.error.reference", unexpected.Reference);
-        RecordError(activity, operation, "-32603", ex.Message, startTimestamp);
+        RecordError(system, activity, operation, "-32603", ex.Message, startTimestamp);
         var error = RpcError.Unexpected(unexpected);
         return new RpcToolResult { IsError = true, Text = error.Message, ErrorCode = error.Code, ErrorData = error.Data };
     }
 
-    private static Activity? StartToolActivity(string method) {
+    private static Activity? StartToolActivity(string system, string method) {
         // Guard before interpolating: with no listener the name string would still be built every call.
         if (!JsonRpcTelemetry.Source.HasListeners()) return null;
 
-        var activity = JsonRpcTelemetry.Source.StartActivity($"mcp {method}", ActivityKind.Server);
+        var activity = JsonRpcTelemetry.Source.StartActivity($"{system} {method}", ActivityKind.Server);
         if (activity?.IsAllDataRequested == true) {
-            activity.SetTag("rpc.system.name", "mcp");
+            activity.SetTag("rpc.system.name", system);
             activity.SetTag("rpc.method", method);
         }
 
         return activity;
     }
 
-    private static void RecordError(Activity? activity, string method, string statusCode, string description,
-        long startTimestamp) {
+    private static void RecordError(string system, Activity? activity, string method, string statusCode,
+        string description, long startTimestamp) {
         if (activity?.IsAllDataRequested == true) {
             activity.SetTag("rpc.response.status_code", statusCode);
             activity.SetTag("error.type", statusCode);
@@ -219,6 +276,6 @@ public static class RpcToolInvoker {
         }
 
         JsonRpcTelemetry.RecordRequest(
-            method, statusCode, Stopwatch.GetElapsedTime(startTimestamp), "mcp");
+            method, statusCode, Stopwatch.GetElapsedTime(startTimestamp), system);
     }
 }

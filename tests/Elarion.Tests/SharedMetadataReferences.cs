@@ -15,4 +15,45 @@ internal static class SharedMetadataReferences {
     /// <summary>The shared reference for the assembly at <paramref name="path"/>.</summary>
     public static PortableExecutableReference FromFile(string path) =>
         Cache.GetOrAdd(path, static p => MetadataReference.CreateFromFile(p));
+
+    private static readonly Lazy<HashSet<string>> PackagedModules = new(static () => {
+        var trusted = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))?.Split(Path.PathSeparator) ?? [];
+        var modules = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in trusted.Where(static p => Path.GetFileName(p).StartsWith("Elarion.", StringComparison.Ordinal)))
+            if (ShipsAModule(path))
+                modules.Add(path);
+        return modules;
+    });
+
+    /// <summary>
+    /// The paths of <paramref name="trusted"/> without the framework packages that ship a module (the Agents module,
+    /// ADR-0207): referencing one composes its module, so a test that asserts which modules a host composes leaves
+    /// them out.
+    /// </summary>
+    public static IEnumerable<string> WithoutPackagedModules(IEnumerable<string> trusted) =>
+        trusted.Where(static path => !PackagedModules.Value.Contains(path));
+
+    private static bool ShipsAModule(string path) {
+        using var stream = File.OpenRead(path);
+        using var pe = new System.Reflection.PortableExecutable.PEReader(stream);
+        if (!pe.HasMetadata)
+            return false;
+        var reader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+        foreach (var handle in reader.GetAssemblyDefinition().GetCustomAttributes()) {
+            var attribute = reader.GetCustomAttribute(handle);
+            var blob = reader.GetBlobReader(attribute.Value);
+            if (blob.Length < 4)
+                continue;
+            blob.ReadUInt16();
+            // AssemblyMetadataAttribute(string key, string value): the first fixed argument is the key.
+            try {
+                if (blob.ReadSerializedString() == "Elarion.Manifest.Module.v3")
+                    return true;
+            }
+            catch (BadImageFormatException) {
+            }
+        }
+
+        return false;
+    }
 }
