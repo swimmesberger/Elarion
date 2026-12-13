@@ -91,12 +91,17 @@ A host that composes a module declaring settings and never calls `AddElarionSett
 - Module Billing declares settings, and the settings subsystem is not registered: call AddElarionSettings (Elarion.Settings), and AddElarionSqlSettings (Elarion.Settings.Sql) to keep them in the database.
 ```
 
+A module needs no JSON context for its settings: its [generated JSON metadata](/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types)
+takes the value type of each definition its containers declare (`bool?`, `int?`, `string`, an enum, a record), with
+the types they reach. A value type the generator does not describe still needs a context, the module's or the host's.
+
 A definition registered both through its module and through `ElarionSettingDefinitions.All` is one entry. The
 [configuration projection](#iconfiguration-projection) takes them like any other; only its snapshot, loaded before the
 container is built, sees just the definitions passed to it.
 
 Values serialize through the canonical [`IElarionJsonSerialization`](/docs/capabilities/serialization) options —
-source-generated `JsonTypeInfo<T>`, no reflection — so the value types must be in a JSON context.
+source-generated `JsonTypeInfo<T>`, no reflection — so the value types must have JSON metadata: a module's generated
+metadata for a module's settings, a JSON context for the application's own.
 
 An undeclared setting cannot be named: the manager takes definitions, not strings. A definition that is not
 registered, or used in a scope it does not allow, throws `InvalidOperationException` (a programming error).

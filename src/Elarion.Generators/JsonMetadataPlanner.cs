@@ -13,7 +13,9 @@ namespace Elarion.Generators;
 /// The roots of a module are the types the framework serializes for it: the request and response of each handler
 /// (<c>Result&lt;T&gt;</c> unwrapped), the request and item of each stream handler, every
 /// <c>IIntegrationEvent</c> and <c>IClientEvent</c> it declares, the state behind each <c>IActorState&lt;T&gt;</c> an
-/// actor of it takes, and each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types.
+/// actor of it takes, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
+/// <c>SettingDefinition&lt;T&gt;</c> its <c>[SettingDefinitions]</c> containers declare, which the settings manager
+/// stores as JSON.
 /// </para>
 /// <para>
 /// A root is described when every type it reaches is: the shapes System.Text.Json's own generator describes the same
@@ -48,6 +50,8 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _actorState1;
     private readonly INamedTypeSymbol? _sqlRecord;
     private readonly INamedTypeSymbol? _sqlJson;
+    private readonly INamedTypeSymbol? _settingDefinitions;
+    private readonly INamedTypeSymbol? _settingDefinition1;
     private readonly INamedTypeSymbol? _handlerAttribute;
     private readonly INamedTypeSymbol? _converter;
     private readonly bool _hasUnsafeAccessor;
@@ -68,6 +72,9 @@ internal sealed class JsonMetadataPlanner {
         _actorState1 = compilation.GetTypeByMetadataName("Elarion.Actors.IActorState`1");
         _sqlRecord = compilation.GetTypeByMetadataName("Elarion.Sql.SqlRecordAttribute");
         _sqlJson = compilation.GetTypeByMetadataName("Elarion.Sql.SqlJsonAttribute");
+        _settingDefinitions =
+            compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinitionsAttribute");
+        _settingDefinition1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinition`1");
         _handlerAttribute = compilation.GetTypeByMetadataName("Elarion.Abstractions.HandlerAttribute");
         _converter = compilation.GetTypeByMetadataName("System.Text.Json.Serialization.JsonConverter");
         _hasUnsafeAccessor =
@@ -84,7 +91,7 @@ internal sealed class JsonMetadataPlanner {
 
     /// <summary>A type the framework serializes, where it comes from, and whether the build checks it.</summary>
     /// <param name="Type">The root type.</param>
-    /// <param name="Role">What it is to the site: request, response, item, event, actor state, stored JSON.</param>
+    /// <param name="Role">What it is to the site: request, response, item, event, actor state, stored JSON, setting.</param>
     /// <param name="Site">The declaration a diagnostic about it is reported on.</param>
     /// <param name="Checked">Whether <c>ELRPC016</c> checks it: false for a handler dispatched in process only.</param>
     public sealed record Root(ITypeSymbol Type, string Role, ISymbol Site, bool Checked);
@@ -131,6 +138,20 @@ internal sealed class JsonMetadataPlanner {
             foreach (var member in type.GetMembers())
                 if (member is IPropertySymbol { IsStatic: false } property && HasAttribute(property, _sqlJson))
                     yield return new Root(property.Type, "stored JSON", property, true);
+
+        // A setting's value is stored as JSON by the settings manager, on whichever host composes the module. Not
+        // checked (ELRPC016): a value type the generator does not describe may come from the host's context, as before.
+        if (_settingDefinitions is not null && _settingDefinition1 is not null && HasAttribute(type, _settingDefinitions))
+            foreach (var member in type.GetMembers()) {
+                var declared = member switch {
+                    IPropertySymbol { IsStatic: true } property => property.Type,
+                    IFieldSymbol { IsStatic: true, IsImplicitlyDeclared: false } field => field.Type,
+                    _ => null,
+                };
+                if (declared is INamedTypeSymbol { TypeArguments.Length: 1 } definition
+                    && Is(definition.OriginalDefinition, _settingDefinition1))
+                    yield return new Root(definition.TypeArguments[0], "setting", member, false);
+            }
     }
 
     private ITypeSymbol? UnwrapResponse(ITypeSymbol response) {

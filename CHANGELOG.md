@@ -1532,6 +1532,13 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A module's settings need no JSON context of their own** (`Elarion.Generators`). The settings manager stores each
+  value as JSON, but a module's generated JSON metadata held only its contract types, so saving a module's `bool?`
+  setting failed at run time until the module declared a `JsonSerializerContext` listing it. The module's generated
+  metadata (`{ModuleClass}ElarionJsonMetadata`) now also describes the value type of each `SettingDefinition<T>` its
+  `[SettingDefinitions]` containers declare, and the types it reaches. A value type the generator does not describe
+  is not an `ELRPC016` error: it still comes from a context, the module's or the host's, as before. A context a module
+  declared only for its settings can be removed.
 - **A route a module maps itself runs as the module's code** (`Elarion.AspNetCore`, `Elarion.Generators`, ADR-0172). With
   `EnforceModuleBoundaries`, a route a module mapped in its `MapEndpoints` hook ran its statements under the
   application's role, so it could not read the module's own tables (`42501`) unless it entered `ModuleCode` by hand. The

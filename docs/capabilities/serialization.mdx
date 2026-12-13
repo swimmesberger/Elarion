@@ -22,6 +22,7 @@ the metadata of the types the framework serializes for the module:
 - every `IIntegrationEvent` and `IClientEvent` the module declares;
 - the state type behind each `IActorState<T>` an actor of the module takes;
 - each `[SqlJson]` property of the module's `[SqlRecord]` types;
+- the value type of each `SettingDefinition<T>` the module's `[SettingDefinitions]` containers declare;
 
 and every type they reach. It goes into `{ModuleClass}ElarionJsonMetadata` (`ClientsModuleElarionJsonMetadata` for
 `ClientsModule`), a public `JsonSerializerContext` in the module's namespace with a `Default` instance, written through
