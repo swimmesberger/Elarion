@@ -191,6 +191,13 @@ _Avoid_: foundation capability (which is a foundation module), infrastructure se
 The executable that composes modules and packages, authenticates the caller and binds transports to a wire.
 _Avoid_: app (ambiguous), server, startup project
 
+**Public base URL**:
+The absolute URL clients reach the application at: scheme, host, port and path base. A module combines it with an
+application-relative path to build an absolute URL, through `IPublicBaseUrl`; the host states it as `PublicBaseUrl`
+(ADR-0205).
+_Avoid_: public origin (an origin has no path), external URL, site URL, base address, instance address (a node's own
+internal address)
+
 **Composition entry**:
 The one generated `builder.AddElarion(elarion => …)` call through which a host composes Elarion: its modules, the
 defaults of the packages it references, and the checks that refuse a host that lacks what a composed module uses. On

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Text.Json;
+using Elarion.Abstractions.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Mvc;
@@ -164,6 +165,15 @@ internal sealed class CrossOriginProtectionMiddleware(
 
         return allowedOrigins.Contains(normalized) ||
                string.Equals(normalized, Normalize($"{request.Scheme}://{request.Host.Value}"),
+                   StringComparison.OrdinalIgnoreCase) ||
+               IsPublicOrigin(request, normalized);
+    }
+
+    // The origin of the public base URL is the application's own (ADR-0205): behind a proxy whose forwarded headers the
+    // host does not apply, the request shows the internal address, and the browser's Origin shows the public one.
+    private static bool IsPublicOrigin(HttpRequest request, string normalized) {
+        return request.HttpContext.RequestServices?.GetService<IPublicBaseUrl>()?.Find() is { } baseUrl &&
+               string.Equals(normalized, Normalize(baseUrl.GetLeftPart(UriPartial.Authority)),
                    StringComparison.OrdinalIgnoreCase);
     }
 

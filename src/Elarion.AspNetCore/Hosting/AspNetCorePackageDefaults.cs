@@ -2,6 +2,7 @@ using System.Reflection;
 using Elarion.Abstractions.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.AspNetCore.AspNetCorePackageDefaults")]
 
@@ -9,8 +10,9 @@ namespace Elarion.AspNetCore;
 
 /// <summary>
 /// The default registration of <c>Elarion.AspNetCore</c> (ADR-0152): ASP.NET's JSON options aligned with Elarion's,
-/// the operation wire when a composed module has an operation on it, and the start check that refuses a web host
-/// that never mapped its routes with <c>app.MapElarion()</c>.
+/// the public base URL with its Development request fallback, the operation wire when a composed module has an
+/// operation on it, and the start check that refuses a web host that never mapped its routes with
+/// <c>app.MapElarion()</c>.
 /// </summary>
 /// <remarks>Called by the generated composition of every host that references this package; an application does not
 /// call it.</remarks>
@@ -20,6 +22,11 @@ public sealed class AspNetCorePackageDefaults : IElarionPackageDefaults {
         ArgumentNullException.ThrowIfNull(elarion);
         var services = elarion.Services;
         services.AddElarionHttpJson();
+        // Before the framework defaults, so core's configured-only IPublicBaseUrl defers to the one that adds the
+        // Development request fallback (ADR-0205). Scoped like core's, so an application's replacement may be scoped.
+        services.AddHttpContextAccessor();
+        services.TryAddSingleton<HttpPublicBaseUrl>();
+        services.TryAddScoped<IPublicBaseUrl>(static sp => sp.GetRequiredService<HttpPublicBaseUrl>());
         if (elarion.Uses(ElarionCapability.Rpc))
             services.AddElarionOperations();
 

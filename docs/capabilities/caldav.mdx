@@ -192,7 +192,7 @@ published calendar is also served as one `.ics` document at `{prefix}/feeds/{tok
 var address = new CalDavAddress("shifts", $"u-{user.UserId}");
 var feed = await appPasswords.CreateAsync(user.UserId, "Outlook", AppPasswordScope.CalendarFeed(address), ct);
 if (!feed.IsSuccess) return feed.Error;
-Uri url = links.FeedUrl(new Uri("https://app.example.com"), feed.Value);   // CalDavLinks; show it once
+Uri url = links.FeedUrl(publicBaseUrl.GetRequired(), feed.Value);   // CalDavLinks, IPublicBaseUrl; show it once
 ```
 
 - The URL is the credential: revoking the app password ends the feed, and each feed is revoked on its own.
