@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Agents for Elarion (ADR-0207): an agent talks to a model endpoint the application configures and calls the application's own operations as the signed-in user, with approvals, sessions owned by their user, and the Agents module's operations. Runtime-neutral; Elarion.Agents.Copilot adds the agent runtime.</Description>
+    <PackageTags>elarion;agents;ai;assistant;mcp;dotnet</PackageTags>
+    <!-- Not AOT-compatible yet: an agent's tool schemas are reflected at run time from the request types, as MCP's are
+         (RpcMcpInputSchema, ADR-0207 decision 2). Compile-time schemas are a recorded follow-up. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- The tool invoker and the tool input schema are reused from the JSON-RPC package, under their current names. -->
+    <ProjectReference Include="..\Elarion.JsonRpc\Elarion.JsonRpc.csproj"/>
+    <!-- The Agents module's requests carry DataAnnotations; the validation provider enforces them (ELVAL002). -->
+    <ProjectReference Include="..\Elarion.Validation\Elarion.Validation.csproj"/>
+  </ItemGroup>
+
+  <!-- The package declares the Agents module (its operations), so the Elarion generator runs on it, as on any module
+       assembly. A package consumer gets the generator from the Elarion package; inside the repository it is a project
+       reference, and the build file that makes the generation properties visible is imported below. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+    <InternalsVisibleTo Include="Elarion.Agents.Copilot"/>
+    <InternalsVisibleTo Include="Elarion.Agents.PostgreSql"/>
+  </ItemGroup>
+
+</Project>

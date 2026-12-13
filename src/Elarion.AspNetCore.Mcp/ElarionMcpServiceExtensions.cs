@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Serialization;
 using Elarion.AspNetCore.Mcp;
@@ -70,7 +71,7 @@ public static class ElarionMcpServiceExtensions {
         // contributor (modules, the JSON-RPC envelope context) — which are only fully composed once the container
         // is built. Duplicate tool names are still detected eagerly here.
         var toolNamesSeen = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var method in metadata.All) {
+        foreach (var method in McpMethods(metadata)) {
             var toolName = method.ToolName is { Length: > 0 } overridden
                 ? overridden
                 : options.ToolNameTransform(method.MethodName);
@@ -87,6 +88,11 @@ public static class ElarionMcpServiceExtensions {
         }
 
         return builder;
+    }
+
+    // The generated table describes agent tools too (ADR-0207); the server lists only the entries on MCP.
+    internal static IEnumerable<RpcMcpMethodMetadata> McpMethods(IRpcMcpMetadataSource metadata) {
+        return metadata.All.Where(static method => method.Transports.HasFlag(HandlerTransports.Mcp));
     }
 
     /// <summary>Builds a single MCP tool (name + input schema) for one operation.</summary>
@@ -117,7 +123,7 @@ public static class ElarionMcpServiceExtensions {
         var tools = new List<McpServerTool>();
         var toolNamesSeen = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        foreach (var method in metadata.All) {
+        foreach (var method in McpMethods(metadata)) {
             var toolName = method.ToolName is { Length: > 0 } overridden
                 ? overridden
                 : options.ToolNameTransform(method.MethodName);

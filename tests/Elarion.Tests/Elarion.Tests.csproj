@@ -56,6 +56,7 @@
     <ProjectReference Include="../../src/Elarion.Coordination.PostgreSql/Elarion.Coordination.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.Mcp/Elarion.AspNetCore.Mcp.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Agents/Elarion.Agents.csproj"/>
     <ProjectReference Include="../../src/Elarion.AspNetCore.SchemaGeneration.Tool/Elarion.AspNetCore.SchemaGeneration.Tool.csproj" ReferenceOutputAssembly="false" PrivateAssets="all"/>
     <ProjectReference Include="../../src/Elarion.Blobs/Elarion.Blobs.csproj"/>
     <ProjectReference Include="../../src/Elarion.Blobs.AspNetCore/Elarion.Blobs.AspNetCore.csproj"/>

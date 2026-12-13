@@ -1,0 +1,140 @@
+using System.Text.Json;
+using AwesomeAssertions;
+using Elarion.Agents;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Elarion.Tests.Agents;
+
+/// <summary>Spec 0057, "Call the application's operations as the signed-in user": the catalogue and the invoker.</summary>
+public sealed class AgentToolTests {
+    private static readonly AgentDefinition Assistant = new() {
+        Name = "assistant", Tools = new AgentToolSelection { Modules = ["Notes"] }
+    };
+
+    private static JsonElement Json(string json) {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
+    }
+
+    [Fact]
+    public async Task Selection_by_module_chooses_its_agent_operations_but_not_one_that_opts_out() {
+        await using var host = AgentTestHost.Create();
+        var tools = host.Services.GetRequiredService<AgentToolCatalog>().For(Assistant);
+
+        tools.Select(static t => t.Name).Should().Equal("notes_archive", "notes_create", "notes_import", "notes_list");
+        tools.Single(static t => t.Name == "notes_list").IsQuery.Should().BeTrue();
+        tools.Single(static t => t.Name == "notes_import").IsPreviewable.Should().BeTrue();
+        tools.Single(static t => t.Name == "notes_archive").DecisionCodes.Should().Equal("notes.archive_shared");
+        tools.Single(static t => t.Name == "notes_create").InputSchema.GetProperty("properties")
+            .TryGetProperty("title", out _).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task An_agent_with_no_selection_gets_no_operation() {
+        await using var host = AgentTestHost.Create();
+        host.Services.GetRequiredService<AgentToolCatalog>().For(new AgentDefinition { Name = "empty" })
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Selection_by_name_and_exclusion_choose_exactly_what_they_name() {
+        await using var host = AgentTestHost.Create();
+        var catalog = host.Services.GetRequiredService<AgentToolCatalog>();
+
+        catalog.For(new AgentDefinition {
+            Name = "named", Tools = new AgentToolSelection { Operations = ["notes.list", "notes.purge"] }
+        }).Select(static t => t.Operation).Should().Equal("notes.list");
+        catalog.For(new AgentDefinition {
+            Name = "except", Tools = new AgentToolSelection { Modules = ["Notes"], Excluded = ["notes.create", "notes.import"] }
+        }).Select(static t => t.Operation).Should().Equal("notes.archive", "notes.list");
+    }
+
+    [Fact]
+    public async Task A_permitted_call_runs_as_the_user_and_answers_its_result() {
+        await using var host = AgentTestHost.Create();
+        var invoker = host.Services.GetRequiredService<AgentToolInvoker>();
+        var tool = host.Services.GetRequiredService<AgentToolCatalog>().For(Assistant).Single(static t => t.Name == "notes_create");
+
+        var reply = await invoker.InvokeAsync(tool, Json("""{"title":"Groceries"}"""), AgentTestHost.User("ed", "editor"),
+            new AgentCall { SessionId = "s1", ToolCallId = "toolu_1", Agent = "assistant" }, TestContext.Current.CancellationToken);
+
+        reply.Succeeded.Should().BeTrue();
+        reply.Data!.Value.GetProperty("author").GetString().Should().Be("ed");
+        host.Notes.Calls.Should().ContainSingle().Which.User.Should().Be("ed");
+    }
+
+    [Fact]
+    public async Task A_forbidden_call_answers_an_error_member_and_writes_nothing() {
+        await using var host = AgentTestHost.Create();
+        var invoker = host.Services.GetRequiredService<AgentToolInvoker>();
+        var tool = host.Services.GetRequiredService<AgentToolCatalog>().For(Assistant).Single(static t => t.Name == "notes_create");
+
+        var reply = await invoker.InvokeAsync(tool, Json("""{"title":"Groceries"}"""), AgentTestHost.User("rita", "reader"),
+            new AgentCall { SessionId = "s1", ToolCallId = "toolu_1", Agent = "assistant" }, TestContext.Current.CancellationToken);
+
+        reply.Succeeded.Should().BeFalse();
+        reply.ErrorCode.Should().Be("forbidden");
+        using var text = JsonDocument.Parse(reply.Text);
+        text.RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be("forbidden");
+        host.Notes.Notes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_refused_payload_answers_the_field_errors() {
+        await using var host = AgentTestHost.Create();
+        var invoker = host.Services.GetRequiredService<AgentToolInvoker>();
+        var tool = host.Services.GetRequiredService<AgentToolCatalog>().For(Assistant).Single(static t => t.Name == "notes_create");
+
+        var reply = await invoker.InvokeAsync(tool, Json("""{"title":"no"}"""), AgentTestHost.User("ed", "editor"),
+            new AgentCall { SessionId = "s1", ToolCallId = "toolu_1", Agent = "assistant" }, TestContext.Current.CancellationToken);
+
+        reply.Succeeded.Should().BeFalse();
+        using var text = JsonDocument.Parse(reply.Text);
+        text.RootElement.GetProperty("error").GetProperty("data").GetProperty("fieldErrors").GetProperty("title")[0]
+            .GetString().Should().Contain("3 to 40");
+    }
+
+    [Fact]
+    public async Task Each_call_runs_as_the_user_of_its_own_turn() {
+        await using var host = AgentTestHost.Create();
+        var invoker = host.Services.GetRequiredService<AgentToolInvoker>();
+        var tool = host.Services.GetRequiredService<AgentToolCatalog>().For(Assistant).Single(static t => t.Name == "notes_list");
+        var ct = TestContext.Current.CancellationToken;
+
+        await Task.WhenAll(
+            invoker.InvokeAsync(tool, Json("{}"), AgentTestHost.User("ed", "editor"),
+                new AgentCall { SessionId = "s-ed", ToolCallId = "a", Agent = "assistant" }, ct),
+            invoker.InvokeAsync(tool, Json("{}"), AgentTestHost.User("rita", "reader"),
+                new AgentCall { SessionId = "s-rita", ToolCallId = "b", Agent = "assistant" }, ct));
+
+        host.Notes.Calls.Select(static c => c.User).Should().BeEquivalentTo(["ed", "rita"]);
+    }
+
+    [Fact]
+    public async Task The_tool_call_id_is_the_idempotency_key_and_both_ids_are_on_the_audit_record() {
+        await using var host = AgentTestHost.Create();
+        var invoker = host.Services.GetRequiredService<AgentToolInvoker>();
+        var tool = host.Services.GetRequiredService<AgentToolCatalog>().For(Assistant).Single(static t => t.Name == "notes_create");
+
+        await invoker.InvokeAsync(tool, Json("""{"title":"Groceries"}"""), AgentTestHost.User("ed", "editor"),
+            new AgentCall { SessionId = "s1", ToolCallId = "toolu_42", Agent = "assistant" }, TestContext.Current.CancellationToken);
+
+        var call = host.Notes.Calls.Should().ContainSingle().Subject;
+        call.IdempotencyKey.Should().Be("toolu_42");
+        call.Audit!.Details.Should().Contain(AgentToolInvoker.SessionIdDetail, "s1")
+            .And.Contain(AgentToolInvoker.ToolCallIdDetail, "toolu_42");
+    }
+
+    [Fact]
+    public void An_audit_detail_the_handler_sets_wins_over_a_call_detail() {
+        var scope = new Elarion.Auditing.AuditScope();
+        scope.SetCallDetail("agent.session_id", "s1");
+        scope.Begin("notes.create", "Notes", "ed", "note");
+        scope.AddDetail("agent.session_id", "from-handler");
+        scope.AddDetail("reason", "x");
+
+        scope.BuildRecord(Elarion.Abstractions.Auditing.AuditOutcome.Succeeded, null).Details
+            .Should().Contain("agent.session_id", "from-handler").And.Contain("reason", "x");
+    }
+}

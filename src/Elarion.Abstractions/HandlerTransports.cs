@@ -24,6 +24,13 @@ public enum HandlerTransports {
     /// </summary>
     Connection = 4,
 
+    /// <summary>
+    /// Offer the handler to agents (ADR-0207): an agent's tool selection may pick it, and it then runs as the signed-in
+    /// user the agent acts for. Which operations an agent gets is its tool selection; this flag only says whether the
+    /// operation may be one. Exclude it, as for MCP, to keep an operation away from every agent.
+    /// </summary>
+    Agent = 8,
+
     /// <summary>Expose the handler over every name-routed transport. This is the default.</summary>
-    All = Rpc | Mcp | Connection
+    All = Rpc | Mcp | Connection | Agent
 }

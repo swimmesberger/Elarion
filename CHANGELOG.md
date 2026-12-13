@@ -9,6 +9,25 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Agents** (`Elarion.Abstractions`, `Elarion`, `Elarion.JsonRpc`, `Elarion.AspNetCore.Mcp`, new `Elarion.Agents`,
+  ADR-0207, spec 0057). An application can offer the signed-in user an agent: a model behind a model endpoint that
+  calls the application's own operations as that user, through the same pipeline as every other transport, so
+  authorization, validation, tenancy, idempotency and audit apply unchanged. `HandlerTransports.Agent` is a new
+  transport, included in `All`; a handler opts out with `Transports = HandlerTransports.All & ~HandlerTransports.Agent`,
+  as it opts out of MCP, and an assembly built before this release offers agents nothing. `UseAgents` defines each
+  agent: its instructions, the operations it may call (chosen by module, tag or name, minus exclusions; an agent that
+  chooses none gets none), the tools of remote MCP servers, skill folders and a model. A query runs without asking, a
+  command asks the user, a previewable command shows its preview first and commits with the preview's fingerprint, and
+  a `[RequiresDecision]` error goes to the user, not the model; an unanswered approval answers `UserNotAvailable` after
+  `ApprovalTimeout` (10 minutes), and the policy is replaceable (`IAgentApprovalPolicy`). The package composes the
+  **Agents module**, the first module a framework package ships: `agents.sessions.create`, `.list`, `.delete`,
+  `agents.models.list` and `agents.approvals.answer` on the operation wire and over connections, and the streamed turn
+  `RunAgentTurn`, a stream handler the host maps over SSE. Sessions belong to their user and tenant; another user's
+  session is not found. Session state goes through `IAgentSessionStore` (`Elarion.Abstractions.Agents`); the default
+  keeps it under `AgentsOptions.SessionDirectory` on one node. An operation an agent runs records `agent.session_id`
+  and `agent.tool_call_id` in its audit record's details (`AuditScope.SetCallDetail`), and the tool call id is its
+  idempotency key (`RpcToolCallOptions.IdempotencyKey`). The MCP server leaves out an operation only agents may call.
+  An agent runtime is a separate package; a host with agents and no runtime refuses to start.
 - **The people directory** (`Elarion.Abstractions`, `Elarion`, `Elarion.EntityFrameworkCore.Identity`, `Elarion.Testing`,
   ADR-0204, spec 0053). A packaged module knew people only by id: Elarion answered a principal's roles and claims, not
   its name or its groups, so every module that shows people declared a required port of its own for them, and one that

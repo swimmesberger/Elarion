@@ -173,7 +173,10 @@ internal static class RpcMethodEmission {
         // Null only for a model decoded from a manifest written before client metadata existed.
         ClientMetadata? Client = null,
         // Null only for a model decoded from a manifest written before resources existed (ADR-0124).
-        ResourceDeclaration? Resources = null
+        ResourceDeclaration? Resources = null,
+        // Whether an agent may call the operation (HandlerTransports.Agent, ADR-0207). A model decoded from a manifest
+        // written before the flag existed carries false: that compilation never opted into the agent surface.
+        bool OnAgent = false
     );
 
     /// <summary>
@@ -349,16 +352,18 @@ internal static class RpcMethodEmission {
     /// <summary>The fully-qualified <c>HandlerTransports</c> flag expression for an entry's surfaces.</summary>
     public static string TransportsExpression(Model entry) {
         const string ns = "global::Elarion.Abstractions.HandlerTransports";
-        if (entry.OnRpc && entry.OnMcp && entry.OnConnection)
+        if (entry.OnRpc && entry.OnMcp && entry.OnConnection && entry.OnAgent)
             return $"{ns}.All";
 
-        var parts = new List<string>(3);
+        var parts = new List<string>(4);
         if (entry.OnRpc)
             parts.Add($"{ns}.Rpc");
         if (entry.OnMcp)
             parts.Add($"{ns}.Mcp");
         if (entry.OnConnection)
             parts.Add($"{ns}.Connection");
+        if (entry.OnAgent)
+            parts.Add($"{ns}.Agent");
         // No flag set cannot come from the attribute (its default is All); keep the historical RPC
         // fallback so a malformed constant still maps somewhere deterministic.
         return parts.Count > 0 ? string.Join(" | ", parts) : $"{ns}.Rpc";
@@ -409,7 +414,7 @@ internal static class RpcMethodEmission {
         var isNameInferred = string.IsNullOrEmpty(explicitName);
         var operationName = isNameInferred ? InferOperationName(type.Name) : explicitName!;
 
-        var (onRpc, onMcp, onConnection) = ReadTransports(attr);
+        var (onRpc, onMcp, onConnection, onAgent) = ReadTransports(attr);
 
         ct.ThrowIfCancellationRequested();
         if (!HandlerShape.TryResolve(type, out var requestType, out var responseInner, out _)) {
@@ -460,7 +465,8 @@ internal static class RpcMethodEmission {
             errors,
             ModuleScanner.BuildMetadataName(type),
             ReadClientMetadata(type, requestType, compilation),
-            ReadResources(type, requestType, report));
+            ReadResources(type, requestType, report),
+            onAgent);
         return true;
     }
 
@@ -546,18 +552,18 @@ internal static class RpcMethodEmission {
             : moduleName;
     }
 
-    // HandlerTransports flags: Rpc = 1, Mcp = 2, Connection = 4, All = 7 (default when the named
-    // argument is absent). A constant baked by an older Elarion (All = 3) decodes as RPC + MCP only —
-    // correct: that compilation never opted into the connection surface.
-    internal static (bool OnRpc, bool OnMcp, bool OnConnection) ReadTransports(AttributeData attr) {
-        var transports = 7;
+    // HandlerTransports flags: Rpc = 1, Mcp = 2, Connection = 4, Agent = 8, All = 15 (default when the named
+    // argument is absent). A constant baked by an older Elarion (All = 3 or 7) decodes without the later surfaces —
+    // correct: that compilation never opted into them.
+    internal static (bool OnRpc, bool OnMcp, bool OnConnection, bool OnAgent) ReadTransports(AttributeData attr) {
+        var transports = 15;
         foreach (var named in attr.NamedArguments)
             if (named.Key == "Transports" && named.Value.Value is int value) {
                 transports = value;
                 break;
             }
 
-        return ((transports & 1) != 0, (transports & 2) != 0, (transports & 4) != 0);
+        return ((transports & 1) != 0, (transports & 2) != 0, (transports & 4) != 0, (transports & 8) != 0);
     }
 
     private static (string? ToolName, bool HasMcpMethod) ReadMcpMethod(INamedTypeSymbol type,

@@ -19,6 +19,7 @@ namespace Elarion.Auditing;
 public sealed class AuditScope(TimeProvider? timeProvider = null) : IAuditScope {
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Stack<Frame> _frames = new();
+    private Dictionary<string, string>? _callDetails;
 
     /// <inheritdoc />
     public bool IsActive => _frames.Count > 0;
@@ -90,6 +91,19 @@ public sealed class AuditScope(TimeProvider? timeProvider = null) : IAuditScope 
         frame.Recorded = true;
     }
 
+    /// <summary>
+    /// Sets a detail of the call this scope serves, kept on every record the scope builds, whatever frame and attempt
+    /// (ADR-0207). A transport that knows who or what made the call sets it once, before the handler runs: an agent's
+    /// tool call records its session and tool-call ids this way. A detail the handler adds under the same name wins.
+    /// </summary>
+    /// <param name="name">The detail's name, for example <c>agent.session_id</c>.</param>
+    /// <param name="value">Its value.</param>
+    public void SetCallDetail(string name, string value) {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(value);
+        (_callDetails ??= new Dictionary<string, string>(StringComparer.Ordinal))[name] = value;
+    }
+
     /// <summary>Drains the current frame into a record. The frame stays open (End closes it).</summary>
     public AuditRecord BuildRecord(AuditOutcome outcome, string? errorKind) {
         if (!_frames.TryPeek(out var frame))
@@ -109,7 +123,7 @@ public sealed class AuditScope(TimeProvider? timeProvider = null) : IAuditScope 
             ErrorKind = errorKind,
             CorrelationId = Activity.Current?.TraceId.ToString(),
             Changes = frame.Changes.Count > 0 ? frame.Changes.ToArray() : [],
-            Details = frame.Details.Count > 0 ? new Dictionary<string, string>(frame.Details) : EmptyDetails
+            Details = BuildDetails(frame)
         };
     }
 
@@ -143,6 +157,16 @@ public sealed class AuditScope(TimeProvider? timeProvider = null) : IAuditScope 
     public void AddDetail(string name, string value) {
         if (_frames.TryPeek(out var frame))
             frame.Details[name] = value;
+    }
+
+    private IReadOnlyDictionary<string, string> BuildDetails(Frame frame) {
+        if (_callDetails is null)
+            return frame.Details.Count > 0 ? new Dictionary<string, string>(frame.Details) : EmptyDetails;
+
+        var details = new Dictionary<string, string>(_callDetails, StringComparer.Ordinal);
+        foreach (var (name, value) in frame.Details)
+            details[name] = value;
+        return details;
     }
 
     private static readonly IReadOnlyDictionary<string, string> EmptyDetails =

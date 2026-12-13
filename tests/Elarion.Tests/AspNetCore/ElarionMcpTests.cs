@@ -73,6 +73,24 @@ public sealed class ElarionMcpTests {
     }
 
     [Fact]
+    public void BuildTools_LeavesOutAnOperationOnlyAgentsMayCall() {
+        // The table also describes agent tools (ADR-0207); the MCP server offers only what an MCP client may call.
+        var metadata = new RpcMcpMetadataSource([
+            new RpcMcpMethodMetadata {
+                MethodName = "clients.create", RequestType = typeof(CreateClientCommand),
+                Transports = HandlerTransports.Mcp | HandlerTransports.Agent
+            },
+            new RpcMcpMethodMetadata {
+                MethodName = "clients.explain", RequestType = typeof(PurgeCommand), Transports = HandlerTransports.Agent
+            }
+        ]);
+
+        var tools = ElarionMcpServiceExtensions.BuildTools(metadata, Options, new ElarionMcpOptions { ServerName = "Test" });
+
+        tools.Select(t => t.ProtocolTool.Name).Should().Equal("clients_create");
+    }
+
+    [Fact]
     public void BuildTools_Throws_OnDuplicateToolName() {
         // "a.b" and "a_b" both resolve to the tool name "a_b" under the default transform.
         var metadata = new RpcMcpMetadataSource([

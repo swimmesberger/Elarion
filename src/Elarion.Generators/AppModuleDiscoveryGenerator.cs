@@ -169,7 +169,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         public bool HasRpc => HasRpcSurface(static m => m.OnRpc);
 
-        public bool HasMcp => HasRpcSurface(static m => m.OnMcp);
+        // The tool metadata table describes MCP tools and agent tools alike (ADR-0207).
+        public bool HasMcp => HasRpcSurface(static m => m.OnMcp || m.OnAgent);
 
         /// <summary>Any <c>[Handler]</c> at all (every handler is on at least one transport) — drives the shared registry.</summary>
         public bool HasHandlers => RpcByModule.Count > 0 || UnmatchedRpc.Count > 0;

@@ -1,3 +1,5 @@
+using Elarion.Abstractions;
+
 namespace Elarion.JsonRpc.Mcp;
 
 /// <summary>
@@ -29,6 +31,12 @@ public sealed record RpcMcpMethodMetadata {
 
     /// <summary>Per-parameter descriptions sourced from <c>[Description]</c> on request members; empty when none.</summary>
     public IReadOnlyList<RpcMcpParameterDescriptor> Parameters { get; init; } = [];
+    /// <summary>
+    /// The surfaces the entry describes a tool for: <see cref="HandlerTransports.Mcp"/>, <see cref="HandlerTransports.Agent"/>
+    /// or both (ADR-0207). The table covers both, so the MCP server lists only the entries that include MCP, and an
+    /// agent's catalogue only those that include agents.
+    /// </summary>
+    public HandlerTransports Transports { get; init; } = HandlerTransports.Mcp;
 }
 
 /// <summary>A description for a single request property, keyed by its .NET property name.</summary>

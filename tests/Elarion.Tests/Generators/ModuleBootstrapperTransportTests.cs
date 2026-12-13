@@ -66,6 +66,22 @@ public sealed class ModuleBootstrapperTransportTests {
                     ValueTask.FromResult<Result<Response>>(new Response("open"));
             }
 
+            [Handler("invoices.explain", Transports = HandlerTransports.Agent)]
+            public sealed class ExplainInvoiceRpc : IHandler<ExplainInvoiceRpc.Query, Result<ExplainInvoiceRpc.Response>> {
+                public sealed record Query { public required System.Guid Id { get; init; } }
+                public sealed record Response(string Text);
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<Response>>(new Response("T"));
+            }
+
+            [Handler("invoices.void", Transports = HandlerTransports.All & ~HandlerTransports.Agent)]
+            public sealed class VoidInvoiceRpc : IHandler<VoidInvoiceRpc.Command, Result<VoidInvoiceRpc.Response>> {
+                public sealed record Command { public required System.Guid Id { get; init; } }
+                public sealed record Response(bool Ok);
+                public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<Response>>(new Response(true));
+            }
+
             [Handler("invoices.annotate", Transports = HandlerTransports.Rpc | HandlerTransports.Connection)]
             public sealed class AnnotateInvoiceRpc : IHandler<AnnotateInvoiceRpc.Command, Result<AnnotateInvoiceRpc.Response>> {
                 public sealed record Command { public required System.Guid Id { get; init; } }
@@ -548,6 +564,34 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     [Fact]
+    public void Bootstrapper_CarriesTheAgentTransportToTheRegistryAndTheToolTable() {
+        var generated = RunGenerator(out _);
+
+        var handlers = Slice(generated, "HandlerDispatcher AddBillingHandlers(");
+        var mcpMetadata = Slice(generated, "RpcMcpMethodMetadata[] GetBillingMcpMetadata()");
+        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+
+        // ADR-0207: an agent-only operation, and one that opts out of agents as one opts out of MCP.
+        handlers.Should().Contain($"\"invoices.explain\", {ns}.Agent,");
+        handlers.Should().Contain($"\"invoices.void\", {ns}.Rpc | {ns}.Mcp | {ns}.Connection,");
+
+        // The tool table describes every operation an MCP client or an agent may call, and says which may.
+        Entry(mcpMetadata, "invoices.explain").Should().Contain($"Transports = {ns}.Agent,");
+        Entry(mcpMetadata, "invoices.get").Should().Contain($"Transports = {ns}.Mcp | {ns}.Agent,");
+        Entry(mcpMetadata, "invoices.void").Should().NotContain("Transports =", "an MCP-only entry keeps the default");
+        Entry(mcpMetadata, "invoices.summarize").Should().NotContain("Transports =");
+    }
+
+    private static string Entry(string table, string method) {
+        const string entry = "new global::Elarion.JsonRpc.Mcp.RpcMcpMethodMetadata";
+        var at = table.IndexOf($"MethodName = \"{method}\"", StringComparison.Ordinal);
+        at.Should().BeGreaterThanOrEqualTo(0, $"the table describes {method}");
+        var start = table.LastIndexOf(entry, at, StringComparison.Ordinal);
+        var next = table.IndexOf(entry, at, StringComparison.Ordinal);
+        return table[start..(next < 0 ? table.Length : next)];
+    }
+
+    [Fact]
     public void Bootstrapper_SanitizesTransportMethodNamesForNonIdentifierModuleNames() {
         const string modulesSource =
             """
@@ -982,6 +1026,66 @@ public sealed class ModuleBootstrapperTransportTests {
         var diagnostics = RunGeneratorDiagnostics(modulesSource);
 
         diagnostics.Should().Contain(d => d.Id == "ELMOD001" && d.Severity == DiagnosticSeverity.Warning);
+    }
+
+    [Fact]
+    public void Bootstrapper_CarriesTheAgentTransportThroughAReferencedAssemblysManifest() {
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Referenced.Notes {
+                [AppModule("Notes")]
+                public static class NotesModule { }
+
+                [Handler("notes.explain", Transports = HandlerTransports.Agent)]
+                public sealed class ExplainNote : IHandler<ExplainNote.Query, Result<ExplainNote.Response>> {
+                    public sealed record Query { public required System.Guid Id { get; init; } }
+                    public sealed record Response(string Text);
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
+                        ValueTask.FromResult<Result<Response>>(new Response("T"));
+                }
+
+                [Handler("notes.purge", Transports = HandlerTransports.All & ~HandlerTransports.Agent)]
+                public sealed class PurgeNotes : IHandler<PurgeNotes.Command, Result<PurgeNotes.Response>> {
+                    public sealed record Command { public required System.Guid Id { get; init; } }
+                    public sealed record Response(bool Ok);
+                    public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) =>
+                        ValueTask.FromResult<Result<Response>>(new Response(true));
+                }
+            }
+            """;
+        var reference = CompileToImage(source, "Referenced.Notes");
+
+        var generated = RunGenerator([reference], out _);
+        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+
+        generated.Should().Contain($"(\"notes.explain\", {ns}.Agent,");
+        generated.Should().Contain($"(\"notes.purge\", {ns}.Rpc | {ns}.Mcp | {ns}.Connection,");
+        Entry(Slice(generated, "RpcMcpMethodMetadata[] GetNotesMcpMetadata()"), "notes.explain")
+            .Should().Contain($"Transports = {ns}.Agent,");
+    }
+
+    [Fact]
+    public void Bootstrapper_ComposesThePackagedAgentsModule_OnTheWireOnly() {
+        // ADR-0207: referencing Elarion.Agents composes its module; its operations are never an MCP or agent tool.
+        var agents = SharedMetadataReferences.FromFile(typeof(Elarion.Agents.AgentSessions).Assembly.Location);
+
+        var generated = RunGenerator([agents], out var compilationWithGenerated);
+        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+
+        foreach (var operation in new[] {
+                     "agents.sessions.create", "agents.sessions.list", "agents.sessions.delete", "agents.models.list",
+                     "agents.approvals.answer"
+                 })
+            generated.Should().Contain($"(\"{operation}\", {ns}.Rpc | {ns}.Connection,");
+        generated.Should().NotContain("GetAgentsMcpMetadata()");
+        compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().BeEmpty();
     }
 
     [Fact]
@@ -1761,7 +1865,7 @@ public sealed class ModuleBootstrapperTransportTests {
 
         var describe = generated[generated.IndexOf("ElarionComposition.Describe(", StringComparison.Ordinal)..];
         describe.Should().Contain(
-            "Operations = new string[] { \"invoices.annotate\", \"invoices.archive\", \"invoices.get\" },");
+            "Operations = new string[] { \"invoices.annotate\", \"invoices.archive\", \"invoices.get\", \"invoices.void\" },");
         describe.Should().Contain("Operations = new string[] { \"shipments.create\" },");
     }
 
@@ -2028,10 +2132,13 @@ public sealed class ModuleBootstrapperTransportTests {
             string.Empty,
             "0",
             "0",
-            // OnConnection — "1" so the entry decodes as All.
+            // OnConnection and, after client metadata and resources (none), OnAgent: "1" so the entry decodes as All.
             "1",
             // Declared errors (ADR-0080): none.
-            string.Empty);
+            string.Empty,
+            null,
+            null,
+            "1");
         // A JSON-RPC + MCP entry (no connection surface) carrying a declared error contract.
         var errorsRpc = EncodeFields(
             "manifest.legacy",
@@ -2201,8 +2308,8 @@ public sealed class ModuleBootstrapperTransportTests {
 
         trustedPlatformAssemblies.Should().NotBeNull();
 
-        return trustedPlatformAssemblies!
-            .Split(Path.PathSeparator)
+        // The hosts these tests compose see only the modules they declare (ADR-0207).
+        return SharedMetadataReferences.WithoutPackagedModules(trustedPlatformAssemblies!.Split(Path.PathSeparator))
             .Select(path => SharedMetadataReferences.FromFile(path))
             .ToArray();
     }
