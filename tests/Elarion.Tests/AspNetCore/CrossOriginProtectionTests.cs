@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using AwesomeAssertions;
+using Elarion.Abstractions.Hosting;
 using Elarion.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -334,6 +335,30 @@ public sealed class CrossOriginProtectionTests {
         }
     }
 
+    // Spec 0054, FR-011: behind a proxy whose forwarded headers the host does not apply, the request shows the internal
+    // address, and the browser's Origin the public one.
+    [Theory]
+    [InlineData("https://app.example.com", true)]
+    [InlineData("https://APP.example.com:443", true)]
+    [InlineData(Attacker, false)]
+    [InlineData("http://app.example.com", false)]
+    public async Task WithoutFetchMetadata_TheOriginOfThePublicBaseUrl_IsTheRequestsOwn(string origin, bool passes) {
+        var pipeline = BuildPipeline(null);
+        var context = CreateContext("POST", "/rpc", origin, null, publicBaseUrl: "https://app.example.com/suite");
+        context.Request.Scheme = "http";
+        context.Request.Host = new HostString("internal", 8080);
+
+        await pipeline(context);
+
+        context.Response.StatusCode.Should().Be(passes ? StatusCodes.Status204NoContent : StatusCodes.Status403Forbidden);
+    }
+
+    private sealed class FixedPublicBaseUrl(Uri baseUrl) : IPublicBaseUrl {
+        public Uri? Find() {
+            return baseUrl;
+        }
+    }
+
     private static RequestDelegate BuildPipeline(Action<CrossOriginProtectionOptions>? configure) {
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.ClearProviders());
@@ -349,10 +374,11 @@ public sealed class CrossOriginProtectionTests {
     }
 
     private static DefaultHttpContext CreateContext(string method, string path, StringValues origin,
-        string? secFetchSite, bool problemDetailsService = false) {
+        string? secFetchSite, bool problemDetailsService = false, string? publicBaseUrl = null) {
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.ClearProviders());
         if (problemDetailsService) services.AddProblemDetails();
+        if (publicBaseUrl is not null) services.AddScoped<IPublicBaseUrl>(_ => new FixedPublicBaseUrl(new Uri(publicBaseUrl)));
         var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
         context.Request.Method = method;
         context.Request.Scheme = "https";

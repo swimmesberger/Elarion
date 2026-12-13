@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Elarion;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Identity;
 using Elarion.Blobs;
 using Elarion.Blobs.Tus;
@@ -261,7 +262,7 @@ public static class ResumableBlobUploadEndpointsExtensions {
         // yields the blob reference the same way a final PATCH would.
         if (length == 0) upload = await CompleteAsync(store, upload.Id, options, timeProvider, cancellationToken);
 
-        response.Headers.Location = BuildLocation(context.Request, options.RoutePrefix, upload.Id);
+        response.Headers.Location = BuildLocation(context, options.RoutePrefix, upload.Id);
         response.Headers[TusProtocol.UploadOffset] = upload.Offset.ToString(CultureInfo.InvariantCulture);
         SetExpires(response, upload);
         SetBlobRef(response, upload);
@@ -496,7 +497,14 @@ public static class ResumableBlobUploadEndpointsExtensions {
         return string.IsNullOrWhiteSpace(leaf) ? "upload" : leaf;
     }
 
-    private static string BuildLocation(HttpRequest request, string routePrefix, string id) {
-        return $"{request.Scheme}://{request.Host}{request.PathBase}{routePrefix}/{id}";
+    // The public base URL when the host knows one (ADR-0205), so the URL is right behind a proxy whose forwarded headers
+    // the host does not apply; else the request's own, as the caller that chose its Host reads the answer.
+    private static string BuildLocation(HttpContext context, string routePrefix, string id) {
+        var path = $"{routePrefix}/{id}";
+        if (context.RequestServices.GetService<IPublicBaseUrl>()?.Find() is { } baseUrl)
+            return PublicBaseUrl.Combine(baseUrl, path).AbsoluteUri;
+
+        var request = context.Request;
+        return $"{request.Scheme}://{request.Host}{request.PathBase}{path}";
     }
 }
