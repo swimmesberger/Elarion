@@ -34,8 +34,10 @@
   </Target>
 
   <!-- An ElarionUiPackage item names a UI package by its package.json or its folder; the tool writes that module's
-       schema to <folder>/rpc-schema.json in the same run as the host's (ADR-0214). -->
-  <Target Name="_ElarionResolveUiPackages">
+       schema to <folder>/rpc-schema.json in the same run as the host's (ADR-0214). An ElarionCopiedUiPackage item, which
+       Elarion.AspNetCore's build file adds for each UI package it copied from a module's package, is checked instead:
+       the tool fails when its rpc-schema.json is not the schema of the module the host composes (ADR-0215). -->
+  <Target Name="_ElarionResolveUiPackages" DependsOnTargets="$(_ElarionResolveUiPackagesDependsOn)">
     <ItemGroup>
       <_ElarionUiPackageFolder Include="$([System.IO.Path]::GetDirectoryName('%(ElarionUiPackage.FullPath)'))"
                                Condition="'%(ElarionUiPackage.Filename)%(ElarionUiPackage.Extension)' == 'package.json'"/>
@@ -44,12 +46,17 @@
       <!-- No Include: inside a target this sets the metadata of every item already in the list. -->
       <_ElarionUiPackageFolder Manifest="%(Identity)$([System.IO.Path]::DirectorySeparatorChar)package.json"
                                Schema="%(Identity)$([System.IO.Path]::DirectorySeparatorChar)rpc-schema.json"/>
+      <_ElarionCheckedUiPackageFolder Include="@(ElarionCopiedUiPackage->'%(FullPath)')"/>
+      <_ElarionCheckedUiPackageFolder Schema="%(Identity)$([System.IO.Path]::DirectorySeparatorChar)rpc-schema.json"/>
     </ItemGroup>
+    <PropertyGroup>
+      <_ElarionUiPackagesCopiedStamp Condition="Exists('$(IntermediateOutputPath)elarion-ui-packages.copied')">$(IntermediateOutputPath)elarion-ui-packages.copied</_ElarionUiPackagesCopiedStamp>
+    </PropertyGroup>
   </Target>
 
   <Target Name="GenerateElarionSchema"
           DependsOnTargets="_ElarionResolveUiPackages"
-          Inputs="$(TargetPath);@(_ElarionUiPackageFolder->'%(Manifest)')"
+          Inputs="$(TargetPath);@(_ElarionUiPackageFolder->'%(Manifest)');@(_ElarionCheckedUiPackageFolder->'%(Schema)');$(_ElarionUiPackagesCopiedStamp)"
           Outputs="$(_ElarionSchemaOutputPath);@(_ElarionUiPackageFolder->'%(Schema)')">
     <Error Condition="'$(ElarionGenerateSchema)' != 'true'"
            Text="Elarion schema generation is disabled. Add '&lt;ElarionGenerateSchema&gt;true&lt;/ElarionGenerateSchema&gt;' to the project."/>
@@ -62,6 +69,7 @@
 
     <PropertyGroup>
       <_ElarionSchemaUiPackageArguments Condition="'@(_ElarionUiPackageFolder)' != ''">@(_ElarionUiPackageFolder->'--ui-package &quot;%(Identity)&quot;', ' ')</_ElarionSchemaUiPackageArguments>
+      <_ElarionSchemaUiPackageArguments Condition="'@(_ElarionCheckedUiPackageFolder)' != ''">$(_ElarionSchemaUiPackageArguments) @(_ElarionCheckedUiPackageFolder->'--check-ui-package &quot;%(Identity)&quot;', ' ')</_ElarionSchemaUiPackageArguments>
       <_ElarionSchemaCommand>dotnet "$(_ElarionSchemaToolPath)" --assembly "$(TargetPath)" --output "$(_ElarionSchemaOutputPath)" --file-list "$(_ElarionSchemaCache)" --project "$(MSBuildProjectName)" --framework "$(TargetFrameworkMoniker)" --environment "$(ElarionSchemaEnvironment)" $(_ElarionSchemaUiPackageArguments) $(ElarionSchemaGenerationOptions)$(_ElarionSchemaApplicationArguments)</_ElarionSchemaCommand>
     </PropertyGroup>
 

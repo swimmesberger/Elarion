@@ -34,8 +34,11 @@ internal static class Program {
         var assemblyPath = Path.GetFullPath(options.AssemblyPath);
         var outputPath = Path.GetFullPath(options.OutputPath);
         var fileListPath = options.FileListPath is null ? null : Path.GetFullPath(options.FileListPath);
-        // Read before the host is loaded: a folder without its marker fails without starting the application.
-        var uiPackages = UiPackage.ReadAll(options.UiPackages);
+        // Read before the host is loaded: a folder without its marker fails without starting the application. A module
+        // has one UI package, whether the application writes its schema or checks a copy's.
+        var allUiPackages = UiPackage.ReadAll([.. options.UiPackages, .. options.CheckedUiPackages]);
+        var uiPackages = allUiPackages.Take(options.UiPackages.Count).ToList();
+        var checkedUiPackages = allUiPackages.Skip(options.UiPackages.Count).ToList();
 
         if (!File.Exists(assemblyPath))
             throw new FileNotFoundException($"Application assembly '{assemblyPath}' does not exist.", assemblyPath);
@@ -48,8 +51,8 @@ internal static class Program {
 
         using var environment = SchemaGenerationEnvironment.Apply(options.EnvironmentName, outputPath);
         using var loader = new ApplicationHostLoader(assemblyPath);
-        var written = new List<(string Path, int Count)>(1 + uiPackages.Count);
-        await loader.RunAsync(options.ApplicationArguments, async host => {
+        var written = new List<(string Path, string Json, int Count)>(1 + uiPackages.Count);
+        await loader.RunAsync(options.ApplicationArguments, host => {
             var services = host.Services;
             // The vocabulary and the handler types are the host's (OperationSchemaExporter reads them from its
             // services); the prefix is read here, where the ASP.NET endpoints are known (ADR-0161), and the module
@@ -59,26 +62,23 @@ internal static class Program {
                 Prefix = prefix,
                 Module = options.Module
             });
-            await File.WriteAllTextAsync(outputPath, schemaJson, new UTF8Encoding(false));
-            written.Add((outputPath, CountOperations(services, options.Module)));
+            written.Add((outputPath, schemaJson, CountOperations(services, options.Module)));
 
             // Each UI package's module schema comes from the same host, so the application starts once (ADR-0214).
-            foreach (var package in uiPackages) {
-                string packageJson;
-                try {
-                    packageJson = OperationSchemaExporter.Generate(services, new OperationSchemaExportOptions {
-                        Prefix = prefix,
-                        Module = package.Module
-                    });
-                }
-                catch (InvalidOperationException ex) {
-                    throw new InvalidOperationException($"UI package '{package.Folder}': {ex.Message}", ex);
-                }
+            foreach (var package in uiPackages)
+                written.Add((package.SchemaPath, ModuleSchema(services, prefix, package), CountOperations(services, package.Module)));
 
-                await File.WriteAllTextAsync(package.SchemaPath, packageJson, new UTF8Encoding(false));
-                written.Add((package.SchemaPath, CountOperations(services, package.Module)));
-            }
+            // A copied UI package was built against its module's schema; the host composes the module as the package
+            // carries it, so the two must agree (ADR-0215). Checked before anything is written: a failed check leaves the
+            // outputs as they were, and the next build checks again.
+            foreach (var package in checkedUiPackages)
+                UiPackageSchemaCheck.Check(package, ModuleSchema(services, prefix, package));
+
+            return Task.CompletedTask;
         });
+
+        foreach (var (path, json, _) in written)
+            await File.WriteAllTextAsync(path, json, new UTF8Encoding(false));
 
         if (fileListPath is not null) {
             var fileListDirectory = Path.GetDirectoryName(fileListPath);
@@ -87,8 +87,22 @@ internal static class Program {
             await File.WriteAllLinesAsync(fileListPath, written.Select(static file => file.Path), Encoding.UTF8);
         }
 
-        foreach (var (path, count) in written)
+        foreach (var (path, _, count) in written)
             Console.WriteLine($"Elarion operation schema written to {path} ({count} operations)");
+        foreach (var package in checkedUiPackages)
+            Console.WriteLine($"Elarion UI package {package.Folder} matches module {package.Module}");
+    }
+
+    private static string ModuleSchema(IServiceProvider services, string? prefix, UiPackage package) {
+        try {
+            return OperationSchemaExporter.Generate(services, new OperationSchemaExportOptions {
+                Prefix = prefix,
+                Module = package.Module
+            });
+        }
+        catch (InvalidOperationException ex) {
+            throw new InvalidOperationException($"UI package '{package.Folder}': {ex.Message}", ex);
+        }
     }
 
     // Generate resolved the dispatcher already; it is a singleton, so this is the same instance.
