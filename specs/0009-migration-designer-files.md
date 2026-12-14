@@ -73,6 +73,10 @@ This is what a project gets without a setting.
   add the later migration again; it never answers with the snapshot's model.
 - Given a later migration of another context in the same assembly, then the newest migration of this context still
   answers.
+- Given two branches that each added a migration on the same base and were merged, when the project builds, then
+  `ELEFC005` is reported as a warning on the older migration's Designer file, names the newer migration and says to
+  add it again; the newest snapshot-backed Designer file and every Designer file with a model of its own are not
+  reported.
 - Given the `Down` of the newest compiled migration was edited by hand and can no longer be turned into SQL against
   the Designer file before it, which has no entities, when the next migration is added, then the command warns and
   names both.
@@ -135,6 +139,9 @@ This is what a project gets without a setting.
   migration (after the one it was compared with was removed by hand) MUST get its entities back.
 - **FR-019**: Adding a migration MUST warn when the newest compiled migration's `Down` cannot be turned into SQL
   against the Designer file before it and that file has no entities.
+- **FR-020**: A Designer file that takes its model from the model snapshot while a later migration of the same
+  context exists in the compilation MUST be reported as `ELEFC005`, with severity Warning, when the project builds;
+  "later" MUST mean what FR-016 means at run time.
 
 ## Success criteria
 

@@ -161,6 +161,7 @@ Authorization-decorator attachment for `[RequirePermission]`/`[RequireRole]`/`[R
 | ELAUTH008 | Error | The member a `[RequirePermissionFor]` names is not an enum or a nullable enum. | Type the member as an enum whose members name their resource with `[PermissionResource]`. |
 | ELAUTH009 | Error | A member of the enum a `[RequirePermissionFor]` reads has no `[PermissionResource]`, so no permission is known for that value. | Add `[PermissionResource("…")]` to every enum member (an alias of an earlier value needs none). |
 | ELAUTH010 | Error | A `[RequirePermissionFor]` or `[PermissionResource]` has an argument the generator cannot read (for example a constant another source generator emits into the same compilation other than `ElarionPermissions.Resource.Verb` in `AnyOf`), so it cannot bind the check. | Write the member, verb, resources and `AnyOf` permissions as literals, `nameof`, constants declared in source, or `ElarionPermissions.Resource.Verb`. |
+| ELAUTH011 | Warning | A rule passed to `WhereAuthorizedFor` or `WhereAuthorizedForAll` contains `QueryAuthorizers.From`, `QueryAuthorizers.When` or an authorizer type that does not implement `IPrincipalQueryAuthorizer<T>`, so the call throws `NotSupportedException` when it runs. Reported when the rule can be followed through the application's source (building blocks, `readonly` fields, get-only properties, locals assigned once, helper methods); a part under `ForOperations` is not reported. | State the part with `ForUser`, `WhenPermission`, `WhenRole`, `UnlessClaim`, `Rows` or a `[ResourceFilter]`, or implement `IPrincipalQueryAuthorizer<T>` on the authorizer. See [Who may see a record?](/docs/concepts/resource-authorization#who-may-see-a-record). |
 
 ## ELPOL — Authorization policies
 
@@ -201,6 +202,7 @@ EF Core entity configuration discovery for `[EntityConfiguration]`. See
 | --- | --- | --- | --- |
 | ELEFC001 | Warning | An `[EntityConfiguration]` class implements no `IEntityTypeConfiguration<T>`, so no `DbSet` or configuration is generated for it. | Make the class implement at least one `IEntityTypeConfiguration<T>`, or remove the `[EntityConfiguration]` attribute. |
 | ELEFC002 | Warning | Two `[EntityConfiguration]` entities share a short type name across namespaces and map to the same `DbSet` property name; the colliding `DbSet` is skipped (the first entity by name wins) to avoid a `CS0102` duplicate member. | Rename one of the entities, or place it in a differently-scoped context so the two never map onto the same context. |
+| ELEFC005 | Warning | A migration's Designer file takes its model from the model snapshot (written by `Elarion.EntityFrameworkCore.Design`) although a later migration of the same context exists, usually after a merge of two branches that each added a migration. Its model is wrong, and reading it throws. | Delete the newer migration's two files, restore the snapshot it was generated from and add it again with `dotnet ef migrations add`. See [Entity Framework Core](/docs/capabilities/entity-framework). |
 
 ## ELKEY — Keyset pagination
 

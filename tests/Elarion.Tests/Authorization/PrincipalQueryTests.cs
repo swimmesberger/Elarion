@@ -141,7 +141,10 @@ public sealed class PrincipalQueryTests {
     public void InverseForAll_IsRefused_WhenAnyPartOfTheRuleIsOpaque() {
         var rule = QueryAuthorizers.AnyOf(Owner, QueryAuthorizers.From<Doc>((_, _) => null));
 
+        // ELAUTH011 reports this at build time; the test holds the run-time refusal it warns of.
+#pragma warning disable ELAUTH011
         var ask = () => Everyone.WhereAuthorizedForAll(Docs.AsQueryable(), rule, Directory).ToArray();
+#pragma warning restore ELAUTH011
 
         ask.Should().Throw<NotSupportedException>().WithMessage("*'QueryAuthorizers.From'*");
     }
