@@ -1,0 +1,21 @@
+{
+  "name": "agui-spike-web-alt",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ag-ui/client": "1.0.5",
+    "@assistant-ui/react": "0.15.40",
+    "@assistant-ui/react-ag-ui": "0.1.15",
+    "@copilotkit/react-core": "1.92.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.2"
+  }
+}

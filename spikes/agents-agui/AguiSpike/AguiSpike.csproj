@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <Description>Spike: Elarion's agent turn spoken as AG-UI 1.0, against the real agent runtime and a scripted fake model endpoint.</Description>
+    <OutputType>Exe</OutputType>
+    <!-- The question scenario drives the Copilot SDK's session directly; its experimental members are MCPSDK001. -->
+    <NoWarn>$(NoWarn);MCPSDK001</NoWarn>
+    <!-- The runtime is taken from COPILOT_CLI_PATH; the build does not download it. -->
+    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
+    <!-- -p:SpikeAot=true publishes the spike with Native AOT and reports the IL warnings. -->
+    <PublishAot Condition="'$(SpikeAot)' == 'true'">true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Agents\Elarion.Agents.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Agents.Copilot\Elarion.Agents.Copilot.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Not in Directory.Packages.props: the spike pins them here so the repository's pins stay as they are. -->
+    <PackageReference Include="AGUI.Abstractions" VersionOverride="1.0.1"/>
+    <PackageReference Include="AGUI.Formatting" VersionOverride="1.0.1"/>
+    <PackageReference Include="Microsoft.Copilot.SDK"/>
+  </ItemGroup>
+
+  <!-- -p:SpikeWithServer=true adds AGUI.Server, the Microsoft.Extensions.AI adapter, to check that it restores beside
+       the repository's pins; the spike does not use it. -->
+  <ItemGroup Condition="'$(SpikeWithServer)' == 'true'">
+    <PackageReference Include="AGUI.Server" VersionOverride="1.0.1"/>
+  </ItemGroup>
+
+</Project>

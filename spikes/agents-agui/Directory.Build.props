@@ -1,0 +1,12 @@
+<Project>
+  <!-- The spike inherits the repository-wide settings (nullable, TreatWarningsAsErrors, runtime async), like the
+       samples, but is never packed and sits outside Elarion.slnx. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))"/>
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <WarnOnPackingNonPackableProject>false</WarnOnPackingNonPackableProject>
+    <TargetFrameworks></TargetFrameworks>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+</Project>
