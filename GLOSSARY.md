@@ -1227,6 +1227,26 @@ the application implements it once with `ShellProvider`, and it fixes what a mod
 looks (ADR-0112).
 _Avoid_: shell library, app context, host API
 
+**Application module**:
+A module that lives in one application's source tree and is written for that application, over its shared data layer
+or on a schema of its own. Its folder holds its backend and its UI package, in the shape a packaged module has
+(ADR-0214, proposed).
+_Avoid_: feature module (which says nothing about where it lives), app module (which reads as `[AppModule]`), local
+module, internal module
+
+**UI package**:
+The npm package that holds a module's user interface, the folder `web/` in the module's folder: its manifest, route
+factory, labels, the client of its own module's operations and its UI entry. An application module's is a private
+workspace package; a packaged module's is a packaged UI module (ADR-0214, proposed).
+_Avoid_: frontend module (the model's general word, whatever the folder), web project, client package
+
+**UI entry**:
+The components a module's UI package exports from its public entry for other modules to render: a picker, a panel or
+a sheet, each calling the module's own operations, and a link component for each page others may link to. It is how
+one module shows another module's data and reaches its pages; it never exports the module's client, a hook that
+returns an operation's result, or a path of its pages as a string literal (ADR-0214, proposed).
+_Avoid_: public API (of a UI package), shared components (which belong to no module), widget
+
 **Packaged UI module**:
 The UI package of a packaged module: an npm package whose entry exports the module's manifest and its route factory,
 with React, the router and Elarion's packages as peers. An application composes it by adding it as a dependency; the
