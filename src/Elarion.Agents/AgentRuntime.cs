@@ -152,11 +152,13 @@ public sealed class AgentTurn {
     /// <param name="toolName">The tool's name on the server.</param>
     /// <param name="arguments">The model's arguments.</param>
     /// <param name="toolCallId">The runtime's id of the tool call.</param>
+    /// <param name="readOnlyHint">The tool's MCP <c>readOnlyHint</c>, when the runtime reports it; a read-only session
+    /// runs the tool only when it is set or the agent lists the tool (ADR-0212).</param>
     /// <param name="ct">Cancelled when the turn is aborted.</param>
     /// <returns>The answer; only <see cref="AgentApprovalOutcome.Approved"/> lets the tool run.</returns>
     public Task<AgentApprovalAnswer> ApproveMcpCallAsync(string server, string toolName, JsonElement arguments,
-        string toolCallId, CancellationToken ct) {
-        return _host.ApproveMcpCallAsync(this, server, toolName, arguments, toolCallId, ct);
+        string toolCallId, bool? readOnlyHint, CancellationToken ct) {
+        return _host.ApproveMcpCallAsync(this, server, toolName, arguments, toolCallId, readOnlyHint, ct);
     }
 
     /// <summary>
@@ -184,6 +186,8 @@ public sealed class AgentTurnHost(
     AgentInterruptBroker interrupts,
     IAgentApprovalPolicy policy,
     AgentToolInvoker invoker,
+    AgentToolCatalog catalog,
+    IAgentSessionStore store,
     AgentsOptions options,
     TimeProvider time) {
     // A decision answered, then another declared decision of the same call: the bound keeps a handler that asks forever
@@ -198,7 +202,11 @@ public sealed class AgentTurnHost(
 
     internal async Task<AgentToolReply> CallToolAsync(AgentTurn turn, string toolName, JsonElement arguments,
         string toolCallId, CancellationToken ct) {
-        var tool = turn.Tools.FirstOrDefault(t => string.Equals(t.Name, toolName, StringComparison.Ordinal));
+        // A command a read-only turn was not offered (ADR-0212) is still the agent's: the mode check below answers it, so
+        // the model learns why it cannot run rather than that it does not exist, and it runs if the owner has since
+        // switched the session to read/write.
+        var tool = turn.Tools.FirstOrDefault(t => string.Equals(t.Name, toolName, StringComparison.Ordinal)) ??
+                   catalog.For(turn.Agent).FirstOrDefault(t => !t.IsQuery && string.Equals(t.Name, toolName, StringComparison.Ordinal));
         if (tool is null)
             return AgentToolReply.Error("tool.unknown", $"There is no tool named '{toolName}'.");
 
@@ -210,6 +218,11 @@ public sealed class AgentTurnHost(
         var mode = policy.Decide(new AgentApprovalRequest {
             Agent = turn.Agent, User = turn.User, ToolName = tool.Name, Arguments = arguments, Tool = tool
         });
+
+        // A read-only session runs no command (ADR-0212): refused before the preview and the approval, so nothing runs
+        // and nobody is asked, and again after each wait, because the owner may switch while the call waits.
+        if (!tool.IsQuery && !await WritableAsync(turn, ct).ConfigureAwait(false))
+            return Finish(turn, toolCallId, NoWriteAccessReply());
 
         var decisions = new JsonArray();
         var effectiveArguments = arguments;
@@ -232,6 +245,8 @@ public sealed class AgentTurnHost(
                 .ConfigureAwait(false);
             if (answer.Outcome is not AgentApprovalOutcome.Approved)
                 return Finish(turn, toolCallId, Refusal(answer));
+            if (!tool.IsQuery && !await WritableAsync(turn, ct).ConfigureAwait(false))
+                return Finish(turn, toolCallId, NoWriteAccessReply());
         }
 
         if (decisions.Count > 0)
@@ -241,14 +256,40 @@ public sealed class AgentTurnHost(
     }
 
     internal async Task<AgentApprovalAnswer> ApproveMcpCallAsync(AgentTurn turn, string server, string toolName,
-        JsonElement arguments, string toolCallId, CancellationToken ct) {
+        JsonElement arguments, string toolCallId, bool? readOnlyHint, CancellationToken ct) {
+        // A remote tool is not one of the application's operations: in a read-only session it runs only when it
+        // declares itself read-only or the agent lists it as safe to read with (ADR-0212).
+        var reads = turn.Agent.AllowsInReadOnly(server, toolName, readOnlyHint);
+        if (!reads && !await WritableAsync(turn, ct).ConfigureAwait(false))
+            return new AgentApprovalAnswer(AgentApprovalOutcome.NoWriteAccess, NoWriteAccessMessage);
+
         var mode = policy.Decide(new AgentApprovalRequest {
             Agent = turn.Agent, User = turn.User, ToolName = toolName, Arguments = arguments, McpServer = server
         });
         if (mode is AgentApprovalMode.RunWithoutAsking)
             return new AgentApprovalAnswer(AgentApprovalOutcome.Approved);
 
-        return await AskApprovalAsync(turn, toolName, null, arguments, null, toolCallId, ct).ConfigureAwait(false);
+        var answer = await AskApprovalAsync(turn, toolName, null, arguments, null, toolCallId, ct).ConfigureAwait(false);
+        return answer.Outcome is AgentApprovalOutcome.Approved && !reads && !await WritableAsync(turn, ct).ConfigureAwait(false)
+            ? new AgentApprovalAnswer(AgentApprovalOutcome.NoWriteAccess, NoWriteAccessMessage)
+            : answer;
+    }
+
+    internal const string NoWriteAccessMessage =
+        "The user has not given this agent write access: the session is read-only, so only calls that read run. " +
+        "Nothing ran. Tell the user what you would do; they can switch the session to read/write.";
+
+    private static AgentToolReply NoWriteAccessReply() {
+        return AgentToolReply.Error(AgentSessions.NoWriteAccess, NoWriteAccessMessage);
+    }
+
+    // The mode is read from the store when the call runs, not from the turn: the owner may change it while the turn
+    // runs or waits on an approval, and that change applies to the next call (ADR-0212). The agent's definition bounds
+    // it: a session stored as read/write writes only while its agent still allows it. A session gone is not writable.
+    private async ValueTask<bool> WritableAsync(AgentTurn turn, CancellationToken ct) {
+        var session = await store.FindAsync(turn.Session.Id, ct).ConfigureAwait(false);
+        return session is not null &&
+               AgentSessions.Bounded(session.AccessMode, turn.Agent.MaxAccessMode) >= AgentAccessMode.ReadWrite;
     }
 
     internal async Task<AgentResumeAnswer> AskQuestionAsync(AgentTurn turn, string questionId, string message,
@@ -302,6 +343,9 @@ public sealed class AgentTurnHost(
             if (!answer.Resolved)
                 return AgentToolReply.Error("decision.declined",
                     "The operation needed a decision only the user may make, and they chose not to make it; nothing ran.");
+
+            if (!tool.IsQuery && !await WritableAsync(turn, ct).ConfigureAwait(false))
+                return NoWriteAccessReply();
 
             foreach (var decided in DecisionAnswers(code, answer.Payload!.Value))
                 decisions.Add(decided);

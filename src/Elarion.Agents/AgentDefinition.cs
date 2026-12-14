@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Agents;
+
 namespace Elarion.Agents;
 
 /// <summary>
@@ -32,6 +34,31 @@ public sealed record AgentDefinition {
     /// elicitation), each an <c>input_required</c> interrupt (ADR-0211). On by default.
     /// </summary>
     public bool AsksQuestions { get; init; } = true;
+
+    /// <summary>
+    /// The most a session with the agent may be allowed (ADR-0212): its owner chooses a mode up to it.
+    /// <see cref="AgentAccessMode.ReadOnly"/> unless the application allows more.
+    /// </summary>
+    public AgentAccessMode MaxAccessMode { get; init; } = AgentAccessMode.ReadOnly;
+
+    /// <summary>The mode a new session with the agent starts in; at most <see cref="MaxAccessMode"/>.</summary>
+    public AgentAccessMode InitialAccessMode { get; init; } = AgentAccessMode.ReadOnly;
+
+    /// <summary>
+    /// The remote MCP tools a read-only session may call although they do not declare MCP's <c>readOnlyHint</c>: server
+    /// name to tool names, an empty list for every tool of the server (ADR-0212).
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> ReadOnlyMcpTools { get; init; } =
+        new Dictionary<string, IReadOnlyList<string>>();
+
+    /// <summary>Whether a read-only session may call a remote MCP tool.</summary>
+    /// <param name="server">The server's name.</param>
+    /// <param name="tool">The tool's name on the server.</param>
+    /// <param name="readOnlyHint">The tool's <c>readOnlyHint</c>, when the runtime reports it.</param>
+    public bool AllowsInReadOnly(string server, string tool, bool? readOnlyHint) {
+        return readOnlyHint is true ||
+               (ReadOnlyMcpTools.TryGetValue(server, out var tools) && (tools.Count == 0 || tools.Contains("*") || tools.Contains(tool)));
+    }
 }
 
 /// <summary>
@@ -71,6 +98,9 @@ public sealed class AgentDefinitionBuilder {
     private string _instructions = "";
     private string? _model;
     private bool _asksQuestions = true;
+    private AgentAccessMode _maxAccessMode = AgentAccessMode.ReadOnly;
+    private AgentAccessMode _initialAccessMode = AgentAccessMode.ReadOnly;
+    private readonly Dictionary<string, List<string>> _readOnlyMcpTools = new(StringComparer.Ordinal);
 
     internal AgentDefinitionBuilder(string name) {
         _name = name;
@@ -162,6 +192,40 @@ public sealed class AgentDefinitionBuilder {
         return this;
     }
 
+    /// <summary>
+    /// Sets how much a session with the agent may be allowed, and the mode a new one starts in (ADR-0212). Without it an
+    /// agent is read-only: it may call only the application's queries.
+    /// </summary>
+    /// <param name="highest">The most a session's owner may choose.</param>
+    /// <param name="initial">The mode a new session starts in; read-only unless given.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentException"><paramref name="initial"/> is above <paramref name="highest"/>.</exception>
+    public AgentDefinitionBuilder AccessMode(AgentAccessMode highest, AgentAccessMode initial = AgentAccessMode.ReadOnly) {
+        if (!Enum.IsDefined(highest) || !Enum.IsDefined(initial))
+            throw new ArgumentException("The access mode is not one Elarion knows.");
+        if (initial > highest)
+            throw new ArgumentException(
+                $"Agent '{_name}' would start sessions in {initial}, above the most it allows, {highest}.", nameof(initial));
+        _maxAccessMode = highest;
+        _initialAccessMode = initial;
+        return this;
+    }
+
+    /// <summary>
+    /// Lets a read-only session call a remote MCP server's tools that do not declare MCP's <c>readOnlyHint</c>, because
+    /// the application knows they only read (ADR-0212). A tool that declares the hint needs no listing.
+    /// </summary>
+    /// <param name="server">The server's name in <see cref="AgentsOptions.McpServers"/>.</param>
+    /// <param name="tools">The tools' names on the server; none, or <c>*</c>, for every tool of the server.</param>
+    /// <returns>The builder.</returns>
+    public AgentDefinitionBuilder ReadOnlyMcpTools(string server, params string[] tools) {
+        ArgumentException.ThrowIfNullOrEmpty(server);
+        if (!_readOnlyMcpTools.TryGetValue(server, out var list))
+            _readOnlyMcpTools[server] = list = [];
+        list.AddRange(tools);
+        return this;
+    }
+
     internal AgentDefinition Build() {
         return new AgentDefinition {
             Name = _name,
@@ -174,7 +238,11 @@ public sealed class AgentDefinitionBuilder {
                 static IReadOnlyList<string> (pair) => pair.Value.ToArray(), StringComparer.Ordinal),
             Skills = _skills.ToArray(),
             Model = _model,
-            AsksQuestions = _asksQuestions
+            AsksQuestions = _asksQuestions,
+            MaxAccessMode = _maxAccessMode,
+            InitialAccessMode = _initialAccessMode,
+            ReadOnlyMcpTools = _readOnlyMcpTools.ToDictionary(static pair => pair.Key,
+                static IReadOnlyList<string> (pair) => pair.Value.ToArray(), StringComparer.Ordinal)
         };
     }
 }

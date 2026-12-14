@@ -9,6 +9,17 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **An agent session's access mode** (`Elarion.Abstractions`, `Elarion.Agents`, `Elarion.Agents.Copilot`,
+  `Elarion.Agents.PostgreSql`, ADR-0212, spec 0058). A session is read-only or read/write, and its owner chooses with
+  `agents.sessions.setAccessMode` under the most its agent allows: `AccessMode(highest, initial)` on the agent's
+  definition, read-only for both unless configured. Read-only runs the application's queries and the remote MCP tools
+  that declare `readOnlyHint` or that the agent lists with `ReadOnlyMcpTools`; a command is refused when it would run,
+  also after an approval or decision it waited for if the owner switched meanwhile, and the model reads
+  `agents.no_write_access`. A read-only turn is offered only queries. Read/write changes nothing about approvals. The
+  mode is kept with the session (`AgentSession.AccessMode`, `IAgentSessionStore.SetAccessModeAsync`; the PostgreSQL
+  store adds `access_mode` in version 2 of its migration stream) and returned in a session's view with
+  `maxAccessMode`. An agent defined without `AccessMode` now only reads: add `.AccessMode(AgentAccessMode.ReadWrite,
+  …)` to let its users allow commands.
 - **BREAKING: the agent turn speaks AG-UI** (`Elarion.Agents`, `Elarion.Agents.Copilot`, `Elarion.AspNetCore`,
   ADR-0211, spec 0058). `RunAgent` takes an AG-UI 1.0 `RunAgentInput` (the `threadId` is the session id) and streams
   AG-UI events, so any AG-UI client drives an agent; it replaces the streamed turn `RunAgentTurn` and its items.

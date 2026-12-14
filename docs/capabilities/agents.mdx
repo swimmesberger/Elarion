@@ -30,7 +30,8 @@ builder.AddElarion(elarion => elarion
         .Agent("assistant", agent => agent
             .Instructions("You help the user keep their invoices in order.")
             .Module("Billing")                    // every operation of the module an agent may call
-            .Except("invoices.purge")))
+            .Except("invoices.purge")
+            .AccessMode(AgentAccessMode.ReadWrite))) // the user may let it write; sessions start read-only
     .UseCopilotAgentRuntime(runtime => runtime.BaseDirectory = "agent-runtime"));
 
 var app = builder.Build();
@@ -92,6 +93,27 @@ The user answers by resuming the run (see [The run endpoint](#the-run-endpoint))
 with the code `approval.declined` and the user's reason; a cancelled approval is a decline. The policy is replaceable:
 register an `IAgentApprovalPolicy`.
 
+## Access mode
+
+A session's **access mode** says how much the agent may do in it, and its owner chooses it (ADR-0212):
+
+| Mode | The agent may call |
+| --- | --- |
+| `ReadOnly` | The application's queries, and remote MCP tools that declare MCP's `readOnlyHint` or that the agent lists with `ReadOnlyMcpTools(server, tools…)` (no tools, or `*`, for the whole server). |
+| `ReadWrite` | Every tool the agent has, commands included. Approvals are unchanged: a command still asks. |
+
+The application sets the ceiling and the starting mode per agent with `AccessMode(highest, initial)`; both are
+`ReadOnly` when the definition says nothing, so an agent only reads until an application allows more. The owner
+switches a session with `agents.sessions.setAccessMode`, up to the ceiling (`agents.access_mode_not_allowed` above it);
+the user's own permissions bound every mode. The ceiling bounds sessions already stored too: lower it in a new deployment
+and a session its owner set to read/write is read-only, in its calls and its view.
+
+The mode is read when each call runs, not when the turn starts. In a read-only session a command does not run, nobody is
+asked, and the model reads `agents.no_write_access` with a message that tells it the user has not given write access,
+so it can say so. That holds for a call that waited on an approval or a decision while the owner switched to read-only.
+A read-only turn is also offered only queries; a turn already running keeps the tools it started with. Remote MCP tools
+stay offered in read-only, because the runtime learns a tool's hint only when it is called, and are refused then.
+
 ## The model endpoint and its models
 
 The model endpoint is the agent runtime's only provider. `ModelEndpoint` holds its `BaseUrl`, `ApiKey` and static
@@ -145,9 +167,10 @@ A **session** is one conversation of one user with one agent. The packaged Agent
 
 | Operation | Does |
 | --- | --- |
-| `agents.sessions.create` | Opens a session with an agent. |
+| `agents.sessions.create` | Opens a session with an agent, in the agent's starting access mode. A session's view carries its `accessMode` and `maxAccessMode`. |
 | `agents.sessions.list` | The user's sessions, newest first, and the agents they may open. |
 | `agents.sessions.get` | A session with its messages and its open interrupts, as AG-UI JSON: what a client shows after a reload. |
+| `agents.sessions.setAccessMode` | Sets the session's access mode, up to the most its agent allows. |
 | `agents.sessions.delete` | Deletes a session, its state, and the runtime's copy of it; a turn still open is cancelled first. |
 | `agents.models.list` | The endpoint's models an agent can use, and their limits. |
 

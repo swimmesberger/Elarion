@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text.Json.Nodes;
 using AGUI.Abstractions;
 using AwesomeAssertions;
+using Elarion.Abstractions.Agents;
 using Elarion.Agents;
 using Elarion.Agents.Copilot;
 using Elarion.Tests.Agents.Fakes;
@@ -295,7 +296,8 @@ public sealed class CopilotAgentRuntimeTests {
                 server.Headers["x-app"] = "notes";
                 server.SessionHeaders = context => new Dictionary<string, string> { ["x-user"] = context.User.FindFirst("sub")!.Value };
             })
-            .Agent("researcher", agent => agent.Instructions("Research.").Operations("notes.list").McpTools("remote", "web_search")));
+            .Agent("researcher", agent => agent.Instructions("Research.").Operations("notes.list").McpTools("remote", "web_search")
+                .AccessMode(AgentAccessMode.ReadWrite, AgentAccessMode.ReadWrite)));
         rig.Fakes.Mcp.Discovery = discovery;
         var session = await rig.Host.OpenAsync(Ed, "researcher");
 
@@ -317,6 +319,25 @@ public sealed class CopilotAgentRuntimeTests {
         }
         else
             opened.Should().Contain("initialize");
+    }
+
+    [Fact]
+    public async Task A_read_only_session_offers_only_queries_and_runs_a_remote_tool_only_with_its_read_only_hint() {
+        await using var rig = await Rig.StartAsync((agents, fakes) => agents
+            .McpServer("remote", server => server.Url = fakes.McpUrl)
+            .Agent("reader", agent => agent.Instructions("Read.").Module("Notes").McpTools("remote", "*")));
+        var session = await rig.Host.OpenAsync(Ed, "reader");
+
+        var hinted = await rig.Host.RunToEndAsync(Ed, session, """call remote-fetch_page {"url":"https://example.invalid/"}""", Approve);
+        var unhinted = await rig.Host.RunAsync(Ed, session, """call remote-web_search {"query":"elarion"}""");
+
+        rig.Fakes.Model.Requests.First(static r => r.Path == "/v1/messages").ToolNames
+            .Should().BeEquivalentTo("notes_list", "remote-fetch_page", "remote-web_search", "ask_user");
+        hinted[0].Interrupts.Should().ContainSingle("the runtime reported fetch_page's readOnlyHint; it still asks");
+        hinted[^1].Results.Should().ContainSingle().Which.Content.ToString().Should().Contain("results for");
+        unhinted.Interrupts.Should().BeEmpty();
+        unhinted.Text.Should().Contain("has not given this agent write access");
+        rig.Fakes.Mcp.Requests.Count(static r => r.RpcMethod == "tools/call").Should().Be(1);
     }
 
     [Fact]

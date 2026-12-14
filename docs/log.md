@@ -2,6 +2,7 @@
 
 ## 2026-12-14
 
+* **Decision**: [ADR-0212](decisions/0212-the-user-chooses-how-much-an-agent-may-do.md) (proposed): an agent session's access mode, read-only or read/write, chosen by its owner under the agent's ceiling, read-only by default; spec 0058 gains FR-031 to FR-036, the glossary the term access mode, and ADR-0211's concept map its row
 * **Update**: [ADR-0211](decisions/0211-the-agent-turn-speaks-ag-ui.md) maps Microsoft Agent Framework's concepts (agent, session, session store, history and context providers, middleware, AG-UI hosting) to Elarion's, and leaves open whether Elarion exposes Agent Framework's agent and session types
 * **Update**: the agent turn speaks AG-UI, [ADR-0211](decisions/0211-the-agent-turn-speaks-ag-ui.md), amending ADR-0207: one run endpoint, interrupts answered by a resume, parked turns, a transcript for reload; spec 0058 and its plan amended, glossary terms for agent turn, agent run, interrupt, parked turn and transcript
 * **Update**: [ADR-0210](decisions/0210-the-pipeline-carries-the-handler-s-own-result.md) after an independent review of the design, before it merged: an `AppError` is the case again only when it is exactly what the case describes (decision 7), the catch-all rule of `ELRPC032` holds for every catch-all in both forms (decision 10), a declared error that is a class is sealed (`ELRPC033`), naming a handler under a result it does not answer is `ELRPC034` (decision 11), and the consequences no longer say a decorator that names `Result<T>` fails to compile

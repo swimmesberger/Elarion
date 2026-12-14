@@ -39,6 +39,12 @@ public interface IAgentSessionStore {
     /// <param name="ct">A cancellation token.</param>
     ValueTask SetTitleAsync(string sessionId, string? title, CancellationToken ct);
 
+    /// <summary>Replaces the session's access mode (ADR-0212).</summary>
+    /// <param name="sessionId">The session's id.</param>
+    /// <param name="accessMode">The new mode.</param>
+    /// <param name="ct">A cancellation token.</param>
+    ValueTask SetAccessModeAsync(string sessionId, AgentAccessMode accessMode, CancellationToken ct);
+
     /// <summary>Deletes the session and every file of it; <see langword="false"/> when there was none.</summary>
     /// <param name="sessionId">The session's id.</param>
     /// <param name="ct">A cancellation token.</param>
@@ -103,6 +109,27 @@ public sealed record AgentSession {
 
     /// <summary>When the session was opened.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>
+    /// How much the agent may do in this session, chosen by its owner (ADR-0212); <see cref="AgentAccessMode.ReadOnly"/>
+    /// for a session stored before modes existed.
+    /// </summary>
+    public AgentAccessMode AccessMode { get; init; } = AgentAccessMode.ReadOnly;
+}
+
+/// <summary>
+/// How much an agent may do in a session (ADR-0212): a level, each allowing what the one before it allows and more. The
+/// user's own permissions bound every level, and a command still asks for approval at every level.
+/// </summary>
+public enum AgentAccessMode {
+    /// <summary>
+    /// Only the application's queries, and remote MCP tools that declare themselves read-only or that the agent lists as
+    /// safe to read with. The default: the least power.
+    /// </summary>
+    ReadOnly = 0,
+
+    /// <summary>Queries and commands, each command after the user's approval as the approval policy says.</summary>
+    ReadWrite = 1
 }
 
 /// <summary>A file or directory of an agent session (ADR-0207).</summary>

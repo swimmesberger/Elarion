@@ -1079,7 +1079,7 @@ public sealed class ModuleBootstrapperTransportTests {
 
         foreach (var operation in new[] {
                      "agents.sessions.create", "agents.sessions.list", "agents.sessions.get", "agents.sessions.delete",
-                     "agents.models.list"
+                     "agents.sessions.setAccessMode", "agents.models.list"
                  })
             generated.Should().Contain($"(\"{operation}\", {ns}.Rpc | {ns}.Connection,");
         generated.Should().NotContain("\"agents.approvals.answer\"", "approvals are answered by resuming the run (ADR-0211)");

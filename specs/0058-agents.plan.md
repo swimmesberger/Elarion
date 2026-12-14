@@ -50,6 +50,12 @@ Builds [spec 0058](0058-agents.md) as decided in
     (FR-024, FR-025, FR-026).
   - `AgentTranscript`: AG-UI messages appended to `elarion/transcript.jsonl` among the session's files as a run streams, read
     back with the open interrupts by `agents.sessions.get` (FR-029).
+  - Access mode (ADR-0212): `AgentAccessMode` and `AgentSession.AccessMode` in `Elarion.Abstractions.Agents`,
+    `IAgentSessionStore.SetAccessModeAsync`; `AgentDefinition.MaxAccessMode`, `InitialAccessMode` and
+    `ReadOnlyMcpTools` (builder `AccessMode`, `ReadOnlyMcpTools`); `AgentSessions.SetAccessModeAsync` behind
+    `agents.sessions.setAccessMode`; `AgentTurnHost` reads the mode from the store before a command's preview and
+    approval, after the approval and before a decided call runs again, and in `ApproveMcpCallAsync` with the
+    runtime's `readOnlyHint` (FR-031 to FR-036); `PrepareAsync` offers a read-only turn only queries (FR-034).
   - `AgentSessions`: create, list, get, delete, run; every call checks owner and tenant (FR-010).
   - `AgentModelCatalog`: the endpoint's `GET /v1/models`, cached, and limit resolution (FR-019).
   - `AgentPrompt.DefaultBaseText` (FR-018).
@@ -79,15 +85,22 @@ Builds [spec 0058](0058-agents.md) as decided in
 
 ## Data
 
-A session is a row (id, owner, tenant, agent, title, created) plus the runtime's files for it, keyed by session and
+A session is a row (id, owner, tenant, agent, title, created, access mode) plus the runtime's files for it, keyed by session and
 relative path. Elarion writes `elarion/transcript.jsonl` (one AG-UI message per line, appended) beside them, outside the roots the runtime addresses. The runtime
 writes `events.jsonl` (appended per event), `workspace.yaml` and checkpoints; nothing in
 them is a credential (the spike checked). The file-system store keeps `<SessionDirectory>/<id>/session.json` and
 `<SessionDirectory>/<id>/files/<path>`; the PostgreSQL store keeps `elarion_agent_sessions` and
 `elarion_agent_session_files`, a directory a row of its own and each row with its parent's path, the files going with
-their session (`ON DELETE CASCADE`).
+their session (`ON DELETE CASCADE`). The access mode is the column `access_mode` (`readOnly`, `readWrite`), added by
+version 2 of the `Elarion.Agents` stream with `readOnly` for the sessions that exist.
 
 ## Follow-ups
+
+- **A third access level, writing without asking** (ADR-0212). The levels are ordered for it; the approval policy would
+  read the mode.
+- **Filter remote MCP tools by their hint before the model sees them.** The runtime reports `readOnlyHint` only on a
+  call's permission request; offering a read-only session only hinted tools needs the tool list with annotations
+  before the session opens.
 
 More than one node (found in review; the limit is documented on the agents page and in ADR-0207):
 
@@ -124,8 +137,15 @@ In `Elarion.Tests`, folder `Agents/`:
   effect, another user's thread refused before the stream, approvals approved and declined, an incomplete resume, a new
   message while interrupts are open, `editedArgs` refused, decisions, questions, expiry cancelling the turn and the
   next run working, the bound per user, shutdown, reload with open interrupts, and the comment keep-alive.
-- Interop (`AgentRunInteropTests`): the official `AGUI.Client` (a test-only package) drives a host over TestHost: a
-  text turn, an approval approved, one declined, a decision and a question.
+- Interop (`AgentRunInteropTests`): the official `AGUI.Client` (a test-only package) drives a loopback Kestrel host
+  that maps the run endpoint as the agents page does: a text turn, an approval approved, one declined, a decision and a
+  question; raw requests check another user's thread and a malformed body before the stream, and the comment
+  keep-alive.
+- Access mode (`AgentAccessModeTests`): the starting mode and the read-only default, the ceiling, another user's
+  change refused, a command refused in read-only and run after approval in read/write, a switch to read-only while an
+  approval or a decision waits, a withheld command running after a switch to read/write, and remote tools by hint and
+  by listing. With the runtime: a read-only session's model request carries only queries, and the runtime's
+  `readOnlyHint` lets one remote tool run while the other is refused.
 - The PostgreSQL store: Testcontainers, skipped without Docker.
 - Two nodes over one store, over shared files and over PostgreSQL: the answer on the wrong node is refused with a
   message that says so, and the second node does not see the running turn (the documented limit, pinned so the

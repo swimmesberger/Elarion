@@ -62,3 +62,27 @@ internal sealed class AgentSessionTablesMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 2 of the agents stream (ADR-0212): a session's access mode, <c>readOnly</c> for the sessions that exist,
+/// the least power.
+/// </summary>
+internal sealed class AgentSessionAccessModeMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Add the agent session access mode";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion agent session store");
+        return context.ExecuteSqlAsync(
+            """
+            ALTER TABLE elarion_agent_sessions
+                ADD COLUMN IF NOT EXISTS access_mode character varying(32) NOT NULL DEFAULT 'readOnly';
+            """,
+            cancellationToken);
+    }
+}

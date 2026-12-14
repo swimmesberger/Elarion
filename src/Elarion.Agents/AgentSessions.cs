@@ -40,6 +40,17 @@ public sealed class AgentSessions(
     /// <summary>The code of a session refused because its agent's model cannot call tools.</summary>
     public const string ModelWithoutTools = "agents.model_without_tools";
 
+    /// <summary>
+    /// A session's owner asked for an access mode above the most its agent allows (ADR-0212).
+    /// </summary>
+    public const string AccessModeNotAllowed = "agents.access_mode_not_allowed";
+
+    /// <summary>
+    /// A tool call that writes, refused because the session is read-only (ADR-0212); the model reads it as the call's
+    /// error, so it can tell the user rather than retry.
+    /// </summary>
+    public const string NoWriteAccess = "agents.no_write_access";
+
     /// <summary>The agents the application defines.</summary>
     public IReadOnlyCollection<AgentDefinition> Agents => options.Agents.Values;
 
@@ -62,7 +73,8 @@ public sealed class AgentSessions(
             TenantId = tenant?.TenantId,
             Agent = agent,
             Title = title,
-            CreatedAt = time.GetUtcNow()
+            CreatedAt = time.GetUtcNow(),
+            AccessMode = definition.InitialAccessMode
         };
         await store.CreateAsync(session, ct).ConfigureAwait(false);
         return session;
@@ -87,6 +99,56 @@ public sealed class AgentSessions(
         return session is not null && Owns(session)
             ? session
             : AppError.NotFound("There is no such session.", SessionNotFound);
+    }
+
+    /// <summary>
+    /// Sets how much the agent may do in one of the signed-in user's sessions (ADR-0212), up to the most its agent
+    /// allows. It applies to the next tool call, also one of a turn that is running or waits on an approval.
+    /// </summary>
+    /// <param name="sessionId">The session.</param>
+    /// <param name="accessMode">The mode.</param>
+    /// <param name="ct">A cancellation token.</param>
+    public async ValueTask<Result<AgentSession>> SetAccessModeAsync(string sessionId, AgentAccessMode accessMode,
+        CancellationToken ct) {
+        var found = await GetAsync(sessionId, ct).ConfigureAwait(false);
+        if (!found.IsSuccess)
+            return found.Error;
+        var session = found.Value!;
+        var highest = MaxAccessMode(session.Agent);
+        if (!Enum.IsDefined(accessMode) || accessMode > highest)
+            return AppError.Forbidden(
+                $"Agent '{session.Agent}' allows at most {Name(highest)}; a session cannot be set to {Name(accessMode)}.",
+                AccessModeNotAllowed);
+
+        await store.SetAccessModeAsync(sessionId, accessMode, ct).ConfigureAwait(false);
+        return session with { AccessMode = accessMode };
+    }
+
+    /// <summary>The most a session with the agent may be allowed; read-only for an agent no longer defined.</summary>
+    /// <param name="agent">The agent's name.</param>
+    public AgentAccessMode MaxAccessMode(string agent) {
+        return options.Agents.TryGetValue(agent, out var definition) ? definition.MaxAccessMode : AgentAccessMode.ReadOnly;
+    }
+
+    /// <summary>
+    /// The mode a session's calls go by: the lower of the mode its owner chose and the most its agent allows now. An
+    /// application that lowers an agent's ceiling lowers every stored session with it (ADR-0212).
+    /// </summary>
+    /// <param name="session">The session.</param>
+    public AgentAccessMode EffectiveAccessMode(AgentSession session) {
+        return Bounded(session.AccessMode, MaxAccessMode(session.Agent));
+    }
+
+    internal static AgentAccessMode Bounded(AgentAccessMode chosen, AgentAccessMode ceiling) {
+        return chosen <= ceiling ? chosen : ceiling;
+    }
+
+    private static string Name(AgentAccessMode mode) {
+        return mode switch {
+            AgentAccessMode.ReadOnly => "read-only",
+            AgentAccessMode.ReadWrite => "read/write",
+            _ => mode.ToString()
+        };
     }
 
     /// <summary>Deletes one of the signed-in user's sessions and everything the runtime kept for it.</summary>
@@ -183,7 +245,11 @@ public sealed class AgentSessions(
             Agent = agent,
             Message = message,
             User = principal,
-            Tools = catalog.For(agent),
+            // The second layer of a read-only session (ADR-0212): the model is offered only queries. The first is the
+            // refusal when a call runs, which also covers a turn whose tools were set before the mode changed.
+            Tools = Bounded(session.AccessMode, agent.MaxAccessMode) >= AgentAccessMode.ReadWrite
+                ? catalog.For(agent)
+                : catalog.For(agent).Where(static tool => tool.IsQuery).ToArray(),
             SystemPrompt = AgentPrompt.Compose(options.BasePrompt, agent.Instructions),
             Model = await models.ResolveAsync(agent.Model ?? options.DefaultModel, ct).ConfigureAwait(false),
             Endpoint = new AgentEndpoint {

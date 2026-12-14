@@ -78,7 +78,12 @@ public enum AgentApprovalOutcome {
     Approved,
 
     /// <summary>The user declined the call, or dismissed the approval.</summary>
-    Declined
+    Declined,
+
+    /// <summary>
+    /// The call writes and the session is read-only (ADR-0212), before or after the user was asked: nothing runs.
+    /// </summary>
+    NoWriteAccess
 }
 
 /// <summary>The answer to an approval, with the user's reason when they gave one.</summary>

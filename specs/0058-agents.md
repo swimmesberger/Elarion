@@ -91,6 +91,19 @@ opened it, and it survives a crash of the agent runtime and, with the database s
 - Given a user whose turns already run or wait on the user in as many sessions as the limit, when they start another
   turn, then the run ends with `RUN_ERROR` `agents.too_many_turns`.
 
+### Choose how much an agent may do (P1)
+
+- Given an agent whose definition names no access mode, when Ed opens a session with it, then the session is read-only
+  and Ed cannot set it to read/write (`agents.access_mode_not_allowed`).
+- Given an agent that allows read/write and starts read-only, when the model calls a command in a new session, then
+  the command does not run, nobody is asked, and the model reads `agents.no_write_access` with a message it can relay;
+  a query runs. When Ed switches the session to read/write, the next command asks for approval and runs once approved.
+- Given a read/write session with an approval open, when Ed switches it to read-only and then approves, then the call
+  is refused with `agents.no_write_access`.
+- Given a read-only session, when the model calls a remote MCP tool that declares `readOnlyHint` or that the agent
+  lists as read-only, then the tool runs as the approval policy says; any other remote tool is refused.
+- Given Ed's session, when Rita sets its mode, then she gets not-found.
+
 ### Configure the model endpoint and remote tools (P2)
 
 - Given a model endpoint with static headers and a header callback, when a turn runs, then every request to the
@@ -169,6 +182,19 @@ opened it, and it survives a crash of the agent runtime and, with the database s
 - **FR-029**: Reading a session MUST answer its conversation as AG-UI messages, from a transcript Elarion keeps in the
   session store, and its open interrupts.
 - **FR-030**: The run's stream MUST keep the connection alive with SSE comments, never with an event.
+- **FR-031**: A session MUST have an access mode, a level (read-only, read/write), held by the server with the
+  session, returned when a session is created, listed or read, and changed only by its owner.
+- **FR-032**: An agent definition MUST state the most a session may be allowed and the mode a new session starts in,
+  both read-only unless configured; a mode above the most MUST be refused. The most MUST also bound a session when a
+  call runs, when a turn's tools are chosen and when the session is read: a session's mode is the lower of the mode its
+  owner chose and the most its agent allows now, and read-only for an agent no longer defined.
+- **FR-033**: In a read-only session a command, a previewable command and an operation that requires a decision MUST
+  NOT run; the refusal MUST reach the model as `agents.no_write_access`. The mode MUST be read when each call runs,
+  also after an approval or a decision the call waited for.
+- **FR-034**: A read-only turn SHOULD be offered only the application's queries.
+- **FR-035**: In a read-only session a remote MCP tool MUST run only when it declares `readOnlyHint` or the agent
+  definition lists it or its server as read-only.
+- **FR-036**: Read/write MUST NOT change approvals: commands still ask, previews and decisions still apply.
 
 ## Success criteria
 
@@ -196,3 +222,4 @@ opened it, and it survives a crash of the agent runtime and, with the database s
 
 - [ADR-0207](../docs/decisions/0207-an-agent-runs-the-application-s-operations-for-the-signed-in-user.md)
 - [ADR-0211](../docs/decisions/0211-the-agent-turn-speaks-ag-ui.md)
+- [ADR-0212](../docs/decisions/0212-the-user-chooses-how-much-an-agent-may-do.md)

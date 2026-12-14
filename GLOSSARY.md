@@ -1373,6 +1373,12 @@ An agent session's conversation as the user saw it, the AG-UI messages Elarion a
 stream; reading the session answers it. It is not what the model reads after compaction.
 _Avoid_: history (ambiguous with the runtime's event log), chat log
 
+**Access mode**:
+How much an agent may do in one agent session, chosen by the session's owner under the most its agent allows:
+read-only (the application's queries, and remote MCP tools that declare themselves read-only or that the agent lists)
+or read/write (commands too, each still approved). Read-only is the default.
+_Avoid_: permission level (permissions are the user's), write mode, agent role
+
 ### Repository
 
 **Spec**:

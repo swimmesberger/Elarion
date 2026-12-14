@@ -104,10 +104,13 @@ internal sealed class CopilotSessionBinding {
         switch (request) {
             case PermissionRequestMcp mcp when Current is { } turn:
                 try {
+                    // The runtime reports the tool's readOnlyHint, which a read-only session goes by (ADR-0212).
                     var answer = await turn.ApproveMcpCallAsync(mcp.ServerName ?? "", mcp.ToolName ?? "",
-                        mcp.Args ?? default, mcp.ToolCallId ?? invocation.RequestId ?? "", _turnCancellation).ConfigureAwait(false);
+                        mcp.Args ?? default, mcp.ToolCallId ?? invocation.RequestId ?? "", mcp.ReadOnly,
+                        _turnCancellation).ConfigureAwait(false);
                     return answer.Outcome switch {
                         AgentApprovalOutcome.Approved => PermissionDecision.ApproveOnce(),
+                        AgentApprovalOutcome.NoWriteAccess => PermissionDecision.Reject(answer.Reason),
                         AgentApprovalOutcome.Declined => PermissionDecision.Reject(answer.Reason is { Length: > 0 } reason
                             ? $"The user declined this call; nothing ran. Their reason: {reason}"
                             : "The user declined this call; nothing ran."),

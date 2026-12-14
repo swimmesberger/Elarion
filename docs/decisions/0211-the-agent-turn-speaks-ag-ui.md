@@ -154,6 +154,7 @@ agree.
 | Agent run middleware (`AIAgentBuilder.Use`), function-invocation middleware | The handler pipeline every tool call runs through (authorization, validation, tenancy, idempotency, audit) and the approval policy | Same idea at the tool call, different mechanism: a tool call is an operation, so the operation's pipeline is its middleware. Elarion has no run-level middleware; none is built for parity. |
 | `MapAGUIServer` (`Microsoft.Agents.AI.Hosting.AGUI.AspNetCore`, over `AGUI.Server`) | `RunAgent`, mapped with `ToStreamResult(…, SseKeepAlive.Comment)` | Differs, because of the context above: the owner is checked before the stream, only the newest user message is taken, and the stream keeps alive. |
 | `AgentSkill`, `AgentSkillsProvider` (a folder of `SKILL.md`) | `Skill(folder)`, served by the runtime's skill tool | Same idea, same name. |
+| None | The session's **access mode** (read-only or read/write) | Elarion only; see ADR-0212. Agent Framework's nearest is per-function approval, and AG-UI's shared `state` is the client's, not an authority. |
 | Background responses, `ContinuationToken` | None | Elarion has no stream resumption; a parked turn is resumed by the next run, and a run whose client leaves cancels the turn. |
 | `OpenTelemetryAgent`, `LoggingAgent` | Each tool call's operation telemetry and audit record | Differs: Elarion records per operation, not per run. |
 

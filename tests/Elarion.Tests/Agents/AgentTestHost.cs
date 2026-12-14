@@ -9,6 +9,7 @@ using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Previews;
 using Elarion.Abstractions.Results;
+using Elarion.Abstractions.Agents;
 using Elarion.Agents;
 using Elarion.Auditing;
 using Microsoft.Extensions.DependencyInjection;
@@ -128,6 +129,7 @@ internal sealed class PurgeNotesHandler : IHandler<PurgeNotes, Result<Unit>> {
 /// <summary>
 /// A scripted runtime: each line of the message is a step. <c>call &lt;tool&gt; &lt;json&gt;</c> calls a tool,
 /// <c>both &lt;call&gt; &amp;&amp; &lt;call&gt;</c> calls two at once, <c>ask &lt;question&gt;</c> asks the user,
+/// <c>mcp &lt;server&gt; &lt;tool&gt; [readonly]</c> calls a remote MCP tool (with its <c>readOnlyHint</c>),
 /// <c>wait</c> waits until the turn is cancelled, <c>throw</c> fails. The turn ends with the last step's answer. Like
 /// a real runtime, it announces a message's tool calls before they run.
 /// </summary>
@@ -163,6 +165,24 @@ public sealed class ScriptedRuntime : IAgentRuntime {
                     return turn.CallToolAsync(callParts[0], callArguments, $"call-{step}{(char)('a' + index)}", ct);
                 }));
                 last = string.Join(" | ", replies.Select(static r => r.Text));
+                continue;
+            }
+
+            if (line.StartsWith("mcp ", StringComparison.Ordinal)) {
+                // A remote tool, as the runtime asks for it: the host decides whether it runs, and the runtime runs it.
+                var mcp = line.Split(' ');
+                var id = $"call-{step}";
+                turn.Emit(new AgentToolCallsRequested { ToolCallIds = [id] });
+                using var none = JsonDocument.Parse("{}");
+                turn.Emit(new AgentToolCallStarted { ToolCallId = id, Tool = $"{mcp[1]}-{mcp[2]}", Arguments = none.RootElement.Clone() });
+                var approved = await turn.ApproveMcpCallAsync(mcp[1], mcp[2], none.RootElement, id,
+                    mcp.Length > 3 && mcp[3] == "readonly" ? true : null, ct);
+                last = approved.Outcome is AgentApprovalOutcome.Approved
+                    ? $"ran {mcp[2]}"
+                    : $"refused {mcp[2]}: {approved.Outcome}";
+                turn.Emit(new AgentToolCallFinished {
+                    ToolCallId = id, Succeeded = approved.Outcome is AgentApprovalOutcome.Approved, Content = last
+                });
                 continue;
             }
 
@@ -246,7 +266,8 @@ public sealed class AgentTestHost : IAsyncDisposable {
         options.ModelEndpoint.BaseUrl = endpoint ?? new Uri("http://127.0.0.1:9/");
         options.Models["auto"] = new AgentModelLimits { ContextTokens = 150_000, MaxOutputTokens = 4096 };
         var builder = new AgentsBuilder(options);
-        builder.Agent("assistant", agent => agent.Instructions("Help with notes.").Module("Notes"));
+        builder.Agent("assistant", agent => agent.Instructions("Help with notes.").Module("Notes")
+            .AccessMode(AgentAccessMode.ReadWrite, AgentAccessMode.ReadWrite));
         configure?.Invoke(builder);
 
         var notes = new HandlerClientMetadata { Module = "Notes" };

@@ -25,9 +25,9 @@ internal sealed class PostgreSqlAgentSessionStore(IServiceScopeFactory scopeFact
         await using var sql = await Database(scope).OpenSessionAsync(ct).ConfigureAwait(false);
         var inserted = await sql.ExecuteAsync(
                 $"""
-                 INSERT INTO {AgentSessionRow.Table} (id, owner_id, tenant_id, agent, title, created_at)
+                 INSERT INTO {AgentSessionRow.Table} (id, owner_id, tenant_id, agent, title, created_at, access_mode)
                  VALUES ({session.Id}, {session.OwnerId}, {session.TenantId}, {session.Agent}, {session.Title},
-                         {session.CreatedAt})
+                         {session.CreatedAt}, {ModeName(session.AccessMode)})
                  ON CONFLICT (id) DO NOTHING
                  """,
                 ct)
@@ -68,6 +68,16 @@ internal sealed class PostgreSqlAgentSessionStore(IServiceScopeFactory scopeFact
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var sql = await Database(scope).OpenSessionAsync(ct).ConfigureAwait(false);
         await sql.ExecuteAsync($"UPDATE {AgentSessionRow.Table} SET title = {title} WHERE id = {sessionId}", ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask SetAccessModeAsync(string sessionId, AgentAccessMode accessMode, CancellationToken ct) {
+        ArgumentNullException.ThrowIfNull(sessionId);
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await using var sql = await Database(scope).OpenSessionAsync(ct).ConfigureAwait(false);
+        await sql.ExecuteAsync(
+                $"UPDATE {AgentSessionRow.Table} SET access_mode = {ModeName(accessMode)} WHERE id = {sessionId}", ct)
             .ConfigureAwait(false);
     }
 
@@ -256,7 +266,16 @@ internal sealed class PostgreSqlAgentSessionStore(IServiceScopeFactory scopeFact
     private static AgentSession ToSession(AgentSessionRow row) {
         return new AgentSession {
             Id = row.Id, OwnerId = row.OwnerId, TenantId = row.TenantId, Agent = row.Agent, Title = row.Title,
-            CreatedAt = row.CreatedAt
+            CreatedAt = row.CreatedAt,
+            // A name this version does not know is the least power, never more.
+            AccessMode = row.AccessMode == "readWrite" ? AgentAccessMode.ReadWrite : AgentAccessMode.ReadOnly
+        };
+    }
+
+    private static string ModeName(AgentAccessMode mode) {
+        return mode switch {
+            AgentAccessMode.ReadWrite => "readWrite",
+            _ => "readOnly"
         };
     }
 
