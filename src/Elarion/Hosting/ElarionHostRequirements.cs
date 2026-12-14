@@ -5,7 +5,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Hosting;
 
-/// <summary>What a host requirement is: a required port, the provider of a capability a module's handlers use, or the settings subsystem.</summary>
+/// <summary>
+/// What a host requirement is: a required port, the provider of a capability a module's handlers use, the settings
+/// subsystem, or the database a module or its part is written for.
+/// </summary>
 public enum ElarionHostRequirementKind {
     /// <summary>A <c>[RequiredPort]</c> of the module: exactly one implementation (ADR-0153).</summary>
     RequiredPort,
@@ -14,50 +17,81 @@ public enum ElarionHostRequirementKind {
     Capability,
 
     /// <summary>The settings subsystem, for a module that declares settings (spec 0057): <c>AddElarionSettings</c>.</summary>
-    Settings
+    Settings,
+
+    /// <summary>
+    /// The database a module is written for (<c>[AppModule(…, Database = …)]</c>), or its part per database
+    /// (<c>[ModuleDatabasePart]</c>, ADR-0209): a host on a SQL database the module is not written for, or without the
+    /// module's part for it at the module's version, refuses to start before it migrates.
+    /// </summary>
+    Database
 }
 
 /// <summary>
-/// A service a composed module needs from every host that composes it (spec 0055): one of its required ports, the
-/// provider of a capability its handlers use, or the settings subsystem when it declares settings (spec 0057). Listed by <see cref="ElarionHostRequirements"/>, from the registrations
+/// What a composed module needs from every host that composes it (spec 0055): one of its required ports, the provider of
+/// a capability its handlers use, the settings subsystem when it declares settings (spec 0057), or the database it or
+/// one of its parts is written for (ADR-0209). Listed by <see cref="ElarionHostRequirements"/>, from the registrations
 /// the start check refuses on.
 /// </summary>
 public sealed record ElarionHostRequirement {
     /// <summary>The module that needs the service.</summary>
     public required string Module { get; init; }
 
-    /// <summary>Whether it is a required port, a capability's provider or the settings subsystem.</summary>
+    /// <summary>Whether it is a required port, a capability's provider, the settings subsystem or a database.</summary>
     public required ElarionHostRequirementKind Kind { get; init; }
 
     /// <summary>The capability, for a <see cref="ElarionHostRequirementKind.Capability"/>; otherwise <see langword="null"/>.</summary>
     public ElarionCapability? Capability { get; init; }
 
-    /// <summary>The service the host registers: the port's interface, the capability's provider, or <see cref="SettingsSubsystem"/>.</summary>
+    /// <summary>
+    /// The service the host registers: the port's interface, the capability's provider, <see cref="SettingsSubsystem"/>,
+    /// or <see cref="ElarionDatabase"/> for a database.
+    /// </summary>
     public required Type Service { get; init; }
+
+    /// <summary>The database the module is written for, for the <see cref="ElarionHostRequirementKind.Database"/> of a module that names one; otherwise <see langword="null"/>.</summary>
+    public ElarionDatabaseKind? Database { get; init; }
+
+    /// <summary>
+    /// The part the module declares for each database it supports (<c>[ModuleDatabasePart]</c>), for the
+    /// <see cref="ElarionHostRequirementKind.Database"/> of a module with a part per database; otherwise empty, and
+    /// <see cref="Database"/> names the one database the module is written for.
+    /// </summary>
+    public IReadOnlyList<ElarionModuleDatabasePart> DatabaseParts { get; init; } = [];
 
     /// <summary>The module's handlers that use the capability, in registration order; empty for a required port.</summary>
     public IReadOnlyList<string> Handlers { get; init; } = [];
 
-    /// <summary>Why the module needs it: <c>required port</c>, or the capability's handlers (<c>[Auditable] handlers: AddItem, RemoveItem</c>).</summary>
+    /// <summary>
+    /// Why the module needs it: <c>required port</c>, the capability's handlers (<c>[Auditable] handlers: AddItem,
+    /// RemoveItem</c>), <c>declares settings</c>, or <c>written for PostgreSQL</c>.
+    /// </summary>
     public required string Reason { get; init; }
 
     /// <summary>What the host does to provide it, as the start check says it (<c>reference Elarion.Auditing.PostgreSql</c>).</summary>
     public required string Remedy { get; init; }
 
-    /// <summary>What the host's registrations give the service: the names of its implementations.</summary>
+    /// <summary>What the host's registrations give the service: the names of its implementations, or the database the host names.</summary>
     public required IReadOnlyList<string> Implementations { get; init; }
 
     /// <summary>
     /// Whether the registrations provide it: exactly one implementation of a required port, at least one provider of a
-    /// capability, the settings subsystem registered. A host refuses to start while a requirement of a module that is switched on is not provided.
+    /// capability, the settings subsystem registered, the database the host names (or no SQL database: a host without one
+    /// runs no migrations). A host refuses to start while a requirement of a module that is switched on is not provided;
+    /// a database requirement holds for a module that is switched off too, since its migration stream runs either way.
     /// </summary>
     public required bool IsProvided { get; init; }
+
+    /// <summary>The start check's sentence for a database requirement that is not provided, which names what is wrong.</summary>
+    internal string? Gap { get; init; }
 }
 
 /// <summary>
 /// The host requirements of the composed modules (spec 0055): every required port, the provider of every capability
-/// their handlers use, and the settings subsystem for a module that declares settings (spec 0057), read from the host's registrations without building a provider. The start check refuses the
-/// requirements that are not provided, so a list written from it before start says what the host will refuse.
+/// their handlers use, the settings subsystem for a module that declares settings (spec 0057), and the database a module
+/// or a composed part is written for (ADR-0209), read from the host's registrations without building a provider. The
+/// start check refuses the requirements that are not provided, so a list written from it before start says what the
+/// host will refuse.
 /// </summary>
 /// <example>
 /// <code>
@@ -66,6 +100,7 @@ public sealed record ElarionHostRequirement {
 ///     Console.WriteLine($"{requirement.Service.Name} ({requirement.Reason}): {requirement.Remedy}.");
 /// // IOwnerDirectory (required port): register exactly one implementation.
 /// // IAuditTrail ([Auditable] handlers: AddItem): reference Elarion.Auditing.PostgreSql.
+/// // ElarionDatabase (written for PostgreSQL): compose it into a host on PostgreSQL.
 /// </code>
 /// </example>
 public static class ElarionHostRequirements {
@@ -76,7 +111,8 @@ public static class ElarionHostRequirements {
 
     /// <summary>
     /// The host requirements of <paramref name="module"/>: its required ports by interface name, then the providers of
-    /// its capabilities by capability, then the settings subsystem. A module that is switched off, or not composed, has none.
+    /// its capabilities by capability, then the settings subsystem, then its database and its parts' by part. A module
+    /// that is not composed has none; one that is switched off has only its database, since its migrations run anyway.
     /// </summary>
     /// <param name="services">The host's registrations, after <c>AddElarion</c>.</param>
     /// <param name="module">The module's name.</param>
@@ -108,15 +144,17 @@ public static class ElarionHostRequirements {
                 _ => true
             })
             .OrderBy(static requirement => requirement.Kind)
-            .ThenBy(static requirement => requirement.Kind == ElarionHostRequirementKind.RequiredPort
-                ? requirement.Service.Name
-                : requirement.Capability.ToString(), StringComparer.Ordinal);
+            .ThenBy(static requirement => requirement.Kind switch {
+                ElarionHostRequirementKind.RequiredPort => requirement.Service.Name,
+                ElarionHostRequirementKind.Database => string.Empty,
+                _ => requirement.Capability.ToString()
+            }, StringComparer.Ordinal);
     }
 
     /// <summary>
     /// Every requirement the start check checks, in registration order: the required ports, then the capabilities in
     /// the order a module first used them, each with its handlers in registration order, then the settings subsystem of
-    /// each module that declares settings.
+    /// each module that declares settings, then the database of each module and part that names one, in composition order.
     /// </summary>
     internal static List<ElarionHostRequirement> All(IServiceCollection services) {
         var requirements = new List<ElarionHostRequirement>();
@@ -195,7 +233,128 @@ public static class ElarionHostRequirements {
                 });
         }
 
+        AddDatabases(services, requirements);
         return requirements;
+    }
+
+    // The database a module or a composed part is written for (ADR-0209), from what the build knows of the composition:
+    // switched off or not, since a module's migration stream runs either way. The host's database kind is what the
+    // composition entry recorded on the description.
+    private static void AddDatabases(IServiceCollection services, List<ElarionHostRequirement> requirements) {
+        var description = services
+            .Where(static descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(ElarionCompositionDescription))
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<ElarionCompositionDescription>()
+            .LastOrDefault();
+        if (description is null)
+            return;
+
+        foreach (var module in description.Modules) {
+            if (module.DatabaseParts.Count > 0)
+                requirements.Add(DatabasePartsRequirement(module, description.Database));
+            else if (module.Database is { } database)
+                requirements.Add(DatabaseRequirement(module.Name, database, description.Database));
+        }
+    }
+
+    // Whether the host runs a module's migration stream: on a SQL database. A host without one runs no migrations, and
+    // one that names no database is refused for that alone.
+    private static bool Migrates(ElarionDatabaseKind? host) {
+        return host is ElarionDatabaseKind.PostgreSql or ElarionDatabaseKind.Sqlite;
+    }
+
+    private static ElarionHostRequirement DatabaseRequirement(string module, ElarionDatabaseKind database, ElarionDatabaseKind? host) {
+        var name = ElarionDatabases.Display(database);
+        var remedy = $"compose it into a host on {name}";
+        var gap = Migrates(host) && host != database
+            ? $"Module {module} is written for {name}, and the host's database is {ElarionDatabases.Display(host!.Value)}: {remedy}."
+            : null;
+        return new ElarionHostRequirement {
+            Module = module,
+            Kind = ElarionHostRequirementKind.Database,
+            Service = typeof(ElarionDatabase),
+            Database = database,
+            Reason = $"written for {name}",
+            Remedy = remedy,
+            Implementations = host is { } kind ? [ElarionDatabases.Display(kind)] : [],
+            Gap = gap,
+            IsProvided = gap is null
+        };
+    }
+
+    // A module with a part per database (ADR-0209): the host composes the part for its own database, only that one, at
+    // the module's version. One sentence says the first thing wrong, since each later one follows from it.
+    private static ElarionHostRequirement DatabasePartsRequirement(ElarionComposedModule module, ElarionDatabaseKind? host) {
+        var declared = module.DatabaseParts.OrderBy(static p => p.Database).ToList();
+        var names = declared.Select(static p => ElarionDatabases.Display(p.Database)).ToList();
+        var composed = module.Parts
+            .Select(part => (Part: part, Declared: declared.FirstOrDefault(d =>
+                string.Equals(d.Assembly, part.Name, StringComparison.OrdinalIgnoreCase))))
+            .Where(static p => p.Declared is not null)
+            .Select(static p => (p.Part, Database: p.Declared!.Database))
+            .OrderBy(static p => p.Database)
+            .ToList();
+        var gap = Migrates(host) ? DatabasePartsGap(module, declared, composed, host!.Value) : null;
+        return new ElarionHostRequirement {
+            Module = module.Name,
+            Kind = ElarionHostRequirementKind.Database,
+            Service = typeof(ElarionDatabase),
+            DatabaseParts = declared,
+            Reason = declared.Count == 1
+                ? $"written for {names[0]}, in its part {declared[0].Assembly}"
+                : $"written for {Join(names)}, a part for each",
+            Remedy = string.Join(", ", declared.Select(static p => $"reference {p.Assembly} on {ElarionDatabases.Display(p.Database)}")),
+            Implementations = composed.Select(static p => p.Part.Name).ToList(),
+            Gap = gap,
+            IsProvided = gap is null
+        };
+    }
+
+    private static string? DatabasePartsGap(ElarionComposedModule module, List<ElarionModuleDatabasePart> declared,
+        List<(ElarionComposedAssembly Part, ElarionDatabaseKind Database)> composed, ElarionDatabaseKind host) {
+        var hostName = ElarionDatabases.Display(host);
+        var databases = composed.Select(static p => p.Database).Distinct().ToList();
+        if (databases.Count > 1) {
+            var named = databases.Select(kind => $"{ElarionDatabases.Display(kind)} ("
+                                                + string.Join(", ", composed.Where(p => p.Database == kind).Select(static p => p.Part.Name))
+                                                + ")").ToList();
+            return $"Module {module.Name} has parts for {Join(named)}: reference only the part for the host's database.";
+        }
+
+        if (declared.FirstOrDefault(p => p.Database == host) is not { } own) {
+            var supported = Join(declared.Select(static p => ElarionDatabases.Display(p.Database)).ToList());
+            return $"Module {module.Name} has no part for {hostName}, only for {supported}: compose it into a host on {supported}.";
+        }
+
+        if (composed.FirstOrDefault(p => p.Database != host) is { Part: not null } other)
+            return $"Module {module.Name}'s part {other.Part.Name} is written for {ElarionDatabases.Display(other.Database)}, and the "
+                   + $"host's database is {hostName}: reference {own.Assembly} instead.";
+
+        if (composed.Count == 0)
+            return $"Module {module.Name}'s part for {hostName} is not referenced: reference {own.Assembly}.";
+
+        // The part implements the module's internal store, which changes with the module: built against another version,
+        // it fails at run time instead.
+        var part = composed[0].Part;
+        if (!SameVersion(part.Version, module.Assembly.Version))
+            return $"Module {module.Name}'s part {part.Name} is version {part.Version}, and the module is version "
+                   + $"{module.Assembly.Version}: reference {part.Name} of the module's version.";
+
+        return null;
+    }
+
+    // Versions compare without their build metadata (the commit SemVer appends after '+').
+    private static bool SameVersion(string left, string right) {
+        static string Core(string version) {
+            var plus = version.IndexOf('+');
+            return plus < 0 ? version : version[..plus];
+        }
+
+        return string.Equals(Core(left), Core(right), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string Join(IReadOnlyList<string> items) {
+        return items.Count == 1 ? items[0] : string.Join(", ", items.Take(items.Count - 1)) + " and " + items[^1];
     }
 
     internal static string DescribeImplementation(ServiceDescriptor descriptor) {

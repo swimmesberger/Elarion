@@ -90,6 +90,13 @@ An assembly marked `[assembly: ModulePart("Name")]`: more of a module, in an ass
 whatever its namespace. Its registrations go with the module and behind the module's switch.
 _Avoid_: module extension, plugin, satellite assembly
 
+**Database part**:
+The module part that holds a module's store and migration scripts for one database, which the module declares with
+`[ModuleDatabasePart(ElarionDatabaseKind.Sqlite, "Suite.TimeTracking.Sqlite")]` on its module class. It implements the
+module's internal store, whose internals the module's generated manifest grants it; a host on a SQL database composes
+the module's database part for its database, at the module's version (ADR-0209).
+_Avoid_: database variant, provider part, dialect package
+
 **Module contract assembly**:
 An assembly marked `[assembly: ModuleContracts("Name")]` that references only `Elarion.Abstractions`: every type in
 it belongs to the module and is its export across assemblies, which other modules may inject.
@@ -134,8 +141,8 @@ checked for it as for a module's own port (ADR-0204).
 _Avoid_: framework service, global port, host service
 **Host requirement**:
 A service a composed module needs from every host that composes it: one of its required ports, the provider of a
-capability its handlers use, such as the audit trail of an `[Auditable]` handler, or the settings subsystem when it
-declares settings. `ElarionHostRequirements` lists a
+capability its handlers use, such as the audit trail of an `[Auditable]` handler, the settings subsystem when it
+declares settings, or the database it is written for, or its part per database (ADR-0209). `ElarionHostRequirements` lists a
 module's host requirements from the host's registrations before start, and the start check refuses the host while one
 is not provided (spec 0055).
 _Avoid_: prerequisite, host dependency, module dependency (which is another module)

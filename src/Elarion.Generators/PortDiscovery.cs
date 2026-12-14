@@ -28,6 +28,10 @@ public sealed class PortManifestGenerator : IIncrementalGenerator {
             foreach (var diagnostic in result.Diagnostics)
                 spc.ReportDiagnostic(diagnostic.ToDiagnostic());
 
+            // A module-internal port (ADR-0209) is required by the module's own registrations: the host cannot name it.
+            foreach (var group in result.InternalPorts.GroupBy(static p => p.Module, StringComparer.Ordinal))
+                EmitInternalPorts(spc, group.Key, group.ToList(), result.Modules);
+
             if (result.Ports.IsEmpty) return;
 
             var sb = new StringBuilder();
@@ -40,6 +44,27 @@ public sealed class PortManifestGenerator : IIncrementalGenerator {
             spc.AddSource("ElarionPorts.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
         });
     }
+
+    // The module's ConfigureDefaultServices declares its internal ports, inside the module's switch, as the host's
+    // composition declares the public ones.
+    private static void EmitInternalPorts(SourceProductionContext spc, string module, List<PortDiscovery.Port> ports,
+        EquatableArray<ModuleScanner.Module> modules) {
+        if (modules.FirstOrDefault(m => string.Equals(m.Name, module, StringComparison.Ordinal)) is not { } owner)
+            return;
+
+        var body = new StringBuilder();
+        foreach (var port in ports) {
+            if (body.Length > 0)
+                body.AppendLine().Append("        ");
+            body.Append("global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, ")
+                .Append("new global::Elarion.Hosting.ElarionPort { Module = ").Append(SourceLiterals.String(port.Module))
+                .Append(", Type = typeof(").Append(port.TypeFqn).Append("), IsRequired = ")
+                .Append(port.IsRequired ? "true" : "false").Append(" });");
+        }
+
+        ModuleDefaultsEmitter.EmitFiller(spc, owner.Namespace, owner.TypeName, ModuleDefaultsEmitter.AddPortsMethod,
+            "Ports", body.ToString());
+    }
 }
 
 /// <summary>The port discovery shared by the manifest generator and the bootstrapper (ADR-0153).</summary>
@@ -48,7 +73,7 @@ internal static class PortDiscovery {
     public const string ManifestKey = "Elarion.Manifest.Port.v1";
 
     internal const string RequiredPortAttribute = "Elarion.Abstractions.Modules.RequiredPortAttribute";
-    private const string ExtensionPointAttribute = "Elarion.Abstractions.Modules.ExtensionPointAttribute";
+    internal const string ExtensionPointAttribute = "Elarion.Abstractions.Modules.ExtensionPointAttribute";
 
     private static readonly DiagnosticDescriptor PortInNoModule = new(
         "ELMOD016",
@@ -61,7 +86,7 @@ internal static class PortDiscovery {
     private static readonly DiagnosticDescriptor PortNotPublic = new(
         "ELMOD017",
         "A port is not public",
-        "'{0}' is a port, so the host and other modules implement it, and it must be public",
+        "'{0}' is a port, so the host and other modules implement it, and it must be public; only a port declared in the assembly of its [AppModule], which only the module's parts implement, may be internal",
         "Elarion.Modules",
         DiagnosticSeverity.Error,
         true);
@@ -69,14 +94,24 @@ internal static class PortDiscovery {
     /// <summary>One declared port.</summary>
     internal sealed record Port(string Module, bool IsRequired, string TypeFqn);
 
-    /// <summary>The ports of a compilation and the diagnostics of their declarations.</summary>
-    internal sealed record Result(EquatableArray<Port> Ports, EquatableArray<DiagnosticInfo> Diagnostics);
+    /// <summary>
+    /// The ports of a compilation and the diagnostics of their declarations. <paramref name="InternalPorts"/> are the
+    /// module-internal ports (ADR-0209): internal ports declared in the assembly of their <c>[AppModule]</c>, which the
+    /// module's parts implement through <c>InternalsVisibleTo</c>. They are not in the manifest, since the host cannot
+    /// name them; the module's own registrations declare them, from <paramref name="Modules"/>.
+    /// </summary>
+    internal sealed record Result(
+        EquatableArray<Port> Ports,
+        EquatableArray<DiagnosticInfo> Diagnostics,
+        EquatableArray<Port> InternalPorts,
+        EquatableArray<ModuleScanner.Module> Modules);
 
     private sealed record Candidate(
         string TypeFqn,
         string Namespace,
         bool IsRequired,
         bool IsPublic,
+        bool IsInternal,
         LocationInfo Location);
 
     /// <summary>
@@ -95,13 +130,21 @@ internal static class PortDiscovery {
             .Select(static (source, _) => {
                 var ((((requiredPorts, extensionPoints), modules), assemblyModule), sharedPorts) = source;
                 var ports = new List<Port>();
+                var internalPorts = new List<Port>();
                 var diagnostics = new List<DiagnosticInfo>();
                 foreach (var candidate in requiredPorts.Concat(extensionPoints)) {
+                    var module = assemblyModule?.Name
+                                 ?? ModuleScanner.FindBest(candidate.Namespace, modules.AsImmutableArray)?.Name;
+
+                    // An internal port in the assembly of its [AppModule] is the module's seam for its parts (ADR-0209).
+                    if (candidate is { IsPublic: false, IsInternal: true } && assemblyModule is null && module is not null) {
+                        internalPorts.Add(new Port(module, candidate.IsRequired, candidate.TypeFqn));
+                        continue;
+                    }
+
                     if (!candidate.IsPublic)
                         diagnostics.Add(DiagnosticInfo.Create(PortNotPublic, candidate.Location, candidate.TypeFqn));
 
-                    var module = assemblyModule?.Name
-                                 ?? ModuleScanner.FindBest(candidate.Namespace, modules.AsImmutableArray)?.Name;
                     if (module is null) {
                         diagnostics.Add(DiagnosticInfo.Create(PortInNoModule, candidate.Location, candidate.TypeFqn));
                         continue;
@@ -118,7 +161,13 @@ internal static class PortDiscovery {
                         .OrderBy(static p => p.Module, StringComparer.Ordinal)
                         .ThenBy(static p => p.TypeFqn, StringComparer.Ordinal)
                         .ToEquatableArray(),
-                    diagnostics.ToEquatableArray());
+                    diagnostics.ToEquatableArray(),
+                    internalPorts
+                        .Distinct()
+                        .OrderBy(static p => p.Module, StringComparer.Ordinal)
+                        .ThenBy(static p => p.TypeFqn, StringComparer.Ordinal)
+                        .ToEquatableArray(),
+                    internalPorts.Count > 0 ? modules : EquatableArray<ModuleScanner.Module>.Empty);
             });
     }
 
@@ -203,11 +252,21 @@ internal static class PortDiscovery {
                             : string.Empty,
                         isRequired,
                         IsPublic(type),
+                        IsInternal(type),
                         LocationInfo.From(type))
                     : null)
             .Where(static candidate => candidate is not null)
             .Select(static (candidate, _) => candidate!)
             .Collect();
+    }
+
+    // Visible to the assembly and its friends at every level: public or internal, never private or protected.
+    private static bool IsInternal(INamedTypeSymbol type) {
+        for (ISymbol? current = type; current is INamedTypeSymbol named; current = named.ContainingType)
+            if (named.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal))
+                return false;
+
+        return true;
     }
 
     private static bool IsPublic(INamedTypeSymbol type) {

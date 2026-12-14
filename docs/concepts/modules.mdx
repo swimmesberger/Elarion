@@ -153,6 +153,94 @@ reported (`ELMOD018`): every host that composes the first module would have to c
 assembly that gets the bootstrapper, references implementations. A contract assembly that references
 `Elarion.Abstractions` and other contracts only, as it should, runs no analyzer, so nothing checks its references.
 
+### A module for more than one database
+
+A module's stores and its migration stream are written in one database's SQL, and the migration runner runs a script
+as it is written. A module says which database that is, and a host on another SQL database refuses to start before
+anything migrates, with a sentence that names the module
+([ADR-0209](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0209-a-module-targets-one-database-or-one-per-part.md)):
+
+```csharp
+[AppModule("AiGateway", Schema = "ai_gateway", Database = ElarionDatabaseKind.PostgreSql)]
+public static partial class AiGatewayModule;
+```
+
+```text
+The host cannot start:
+- Module AiGateway is written for PostgreSQL, and the host's database is SQLite: compose it into a host on PostgreSQL.
+```
+
+A module that leaves `Database` out makes no claim and composes as before; that suits a module without a schema, and
+one whose migrations are EF Core operations the host's provider translates. A host on `UseInMemory()` runs no
+migrations and is not refused.
+
+A module whose data access is an EF Core context needs none of what follows: its context takes the host's provider,
+so one module runs on either database
+([ADR-0203](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0203-a-module-s-ef-core-context-takes-its-provider-from-the-host.md)).
+
+A module whose SQL is its own and that is written for several databases declares a
+[part](#a-module-in-several-assemblies) per database. The module's assembly keeps its handlers and reaches its data
+through an `internal` `[RequiredPort]` it declares beside the module class, out of the contract assembly that other
+modules see, so the store's rows and records stay `internal` too. Each part implements the port and carries that
+database's migration scripts, which are the module's stream on that database. The module says which part serves which
+database, by assembly name, and nothing else does:
+
+```csharp
+// Suite.TimeTracking
+[AppModule("TimeTracking", Schema = "time_tracking")]
+[ModuleDatabasePart(ElarionDatabaseKind.PostgreSql, "Suite.TimeTracking.PostgreSql")]
+[ModuleDatabasePart(ElarionDatabaseKind.Sqlite, "Suite.TimeTracking.Sqlite")]
+public static partial class TimeTrackingModule;
+
+[RequiredPort]
+internal interface ITimeEntryStore {
+    ValueTask<TimeEntryRow?> FindAsync(long id, CancellationToken ct);
+}
+```
+
+```text
+Suite.TimeTracking              the module: handlers, internal ITimeEntryStore
+Suite.TimeTracking.PostgreSql   [assembly: ModulePart("TimeTracking")]: PostgresTimeEntryStore, Migrations/V1__….sql
+Suite.TimeTracking.Sqlite       [assembly: ModulePart("TimeTracking")]: SqliteTimeEntryStore, Migrations/V1__….sql
+```
+
+The generators grant every declared part the module's internals, so the module's project lists no
+`InternalsVisibleTo`; a strong-named module gives each part's public key, `PublicKey = "0024…"`. A module that declares
+database parts names no database itself, and declares one part per SQL database (`ELMOD031`). An internal port is
+allowed only in the assembly that declares its `[AppModule]`; anywhere else a port is public (`ELMOD017`). The host
+cannot name it, so the module's own registrations require it, inside the module's switch, and the composition document
+lists it while the module is switched on.
+
+A host references the module and the part for its database. Each database keeps its own history, so the two parts'
+scripts need not share versions. A host on a SQL database refuses to start, before it migrates, with one sentence for
+the module:
+
+```text
+- Module TimeTracking's part for SQLite is not referenced: reference Suite.TimeTracking.Sqlite.
+- Module TimeTracking's part Suite.TimeTracking.PostgreSql is written for PostgreSQL, and the host's database is SQLite: reference Suite.TimeTracking.Sqlite instead.
+- Module TimeTracking has parts for PostgreSQL (Suite.TimeTracking.PostgreSql) and SQLite (Suite.TimeTracking.Sqlite): reference only the part for the host's database.
+- Module TimeTracking has no part for SQLite, only for PostgreSQL: compose it into a host on PostgreSQL.
+- Module TimeTracking's part Suite.TimeTracking.Sqlite is version 1.2.0, and the module is version 1.3.0: reference Suite.TimeTracking.Sqlite of the module's version.
+```
+
+The last is there because a part implements a seam internal to the module, which changes with the module: built
+against another version, the part would fail to load at run time. Versions compare without their build metadata
+(`+commit`). Ship the parts with the module, at its version; a part's package can depend on exactly that version
+(`[1.3.0]`). The database a module is written for, or its parts, is one of its
+[host requirements](/docs/capabilities/hosting#a-modules-host-requirements), and the
+[composition document](/docs/capabilities/hosting#the-composition-document) names them.
+
+A host on `UseInMemory()` runs no migrations and is never refused, but the module's store still needs an
+implementation there, and a SQL part's store needs a SQL session. A test host on `UseInMemory()` registers a fake store
+instead, from a test project the module grants `InternalsVisibleTo` itself.
+
+To test a module with a part per database:
+
+- its handlers, against a fake store in its test project, which the module's project grants
+  `<InternalsVisibleTo Include="Suite.TimeTracking.Tests" />`;
+- each part, with one contract test suite for the store that every part's tests run, on that part's database;
+- the composition, with one reference host per database, since a host that references both parts is refused.
+
 ### A packaged module from the template
 
 `Elarion.Templates` creates a module in this shape, ready to ship as packages
@@ -169,7 +257,7 @@ snake case, `time_tracking`:
 | Folder | Holds |
 | --- | --- |
 | `src/Contoso.TimeTracking.Contract` | `[assembly: ModuleContracts]`, the request and response types, a `[RequiredPort]` and an `[ExtensionPoint]`, on `Elarion.Abstractions` alone |
-| `src/Contoso.TimeTracking` | `[AppModule("TimeTracking", Schema = "time_tracking")]`, a SQL record, two handlers, and `Migrations/V1__create_items.sql`, the first step of the module's migration stream |
+| `src/Contoso.TimeTracking` | `[AppModule("TimeTracking", Schema = "time_tracking", Database = ElarionDatabaseKind.PostgreSql)]`, a SQL record, two handlers, and `Migrations/V1__create_items.sql`, the first step of the module's migration stream, written for PostgreSQL ([more than one database](#a-module-for-more-than-one-database)) |
 | `tests/Contoso.TimeTracking.Tests` | the module's reference host, its install test and its requirements test |
 | `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module and bound to its generated vocabulary, its route factory `routes(parent, path?)` with a first page at `/time-tracking`, and its client, generated from `web/rpc-schema.json` before every build. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)) |
 
@@ -185,8 +273,8 @@ tests, through its handlers in a rolled-back test scope and over HTTP with `host
 **missing-port test**: without the stub, the host refuses to start with one sentence that names the module and the
 port; and the **requirements test**: it writes what a host gives the module into its `README.md`, between
 `<!-- elarion:host-requirements -->` and `<!-- /elarion:host-requirements -->`, from the reference host's composition,
-without a database. The list names every required port and the provider of every capability the module's handlers use,
-an audit trail for an `[Auditable]` handler, for example, which is what the [start check](/docs/capabilities/hosting#what-the-host-refuses-to-start-without)
+without a database. The list names every required port, the provider of every capability the module's handlers use,
+an audit trail for an `[Auditable]` handler, for example, and the database the module is written for, which is what the [start check](/docs/capabilities/hosting#what-the-host-refuses-to-start-without)
 refuses a host without; when the module's code changes it, the test rewrites the block and fails once. The tests that
 need the database skip when no container runtime runs. With `--ui` it also has the **schema test**: it exports the module's
 schema from the built host, without a database

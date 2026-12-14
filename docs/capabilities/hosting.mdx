@@ -155,6 +155,10 @@ The host cannot start:
 When the service provider is built, before the container's own validation, the composition refuses:
 
 - a host that names no database (`UsePostgreSql`, `UseSqlite`, their tenant-store forms, or `UseInMemory`);
+- a composed module written for another SQL database than the host's, and a module with a
+  [part per database](/docs/concepts/modules#a-module-for-more-than-one-database) without its part for the host's
+  database, with the part for another or parts for two, or with a part of another version than the module's. A host
+  on `UseInMemory()` runs no migrations and is not refused;
 - a capability a composed module uses without its provider: a handler that validates its request, caches its
   results, is `[Resilient]`, is idempotent, is `[Auditable]`, is behind a feature gate, or runs in a transaction, and a
   type that injects `IColumnProtector` ([protected columns](/docs/capabilities/protected-columns));
@@ -194,8 +198,10 @@ same at start.
 What the composition refuses for a module can be read before a host starts:
 `ElarionHostRequirements.Of(builder.Services, "TimeTracking")` lists, from the registrations after `AddElarion`
 without building a provider, the module's **host requirements**: each required port, the provider of each
-capability its handlers use, with the handlers, and the settings subsystem when the module declares settings, each with
-the remedy above and whether the registrations provide it. The start
+capability its handlers use, with the handlers, the settings subsystem when the module declares settings, and the
+database the module is written for, or its parts per database, each with the remedy above and whether the registrations
+provide it. A module that configuration switches off keeps only its database requirement, since its migration stream
+runs either way. The start
 check refuses exactly the requirements it reports as not provided
 ([spec 0055](https://github.com/swimmesberger/Elarion/blob/main/specs/0055-module-web-host.md)). A transaction needs
 the database, which every host names, and a feature gate's flag comes from the module that declares it, so neither is
@@ -206,6 +212,7 @@ foreach (var requirement in ElarionHostRequirements.Of(builder.Services, "TimeTr
     Console.WriteLine($"{requirement.Service.Name} ({requirement.Reason}): {requirement.Remedy}.");
 // IWorkerDirectory (required port): register exactly one implementation.
 // IAuditTrail ([Auditable] handlers: RecordTime): reference Elarion.Auditing.PostgreSql.
+// ElarionDatabase (written for PostgreSQL): compose it into a host on PostgreSQL.
 ```
 
 A packaged module's [requirements test](/docs/concepts/modules#a-packaged-module-from-the-template) writes this list
@@ -284,12 +291,14 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "name": "TimeTracking",
       "assembly": { "name": "TimeTracking", "version": "0.5.3+0f6e7a0a" },
       "contracts": { "name": "TimeTracking.Contract", "version": "0.5.3+0f6e7a0a" },
-      "parts": [{ "name": "TimeTracking.Csv", "version": "0.5.3+0f6e7a0a" }],
+      "parts": [{ "name": "TimeTracking.Csv", "version": "0.5.3+0f6e7a0a", "database": null }],
       "dependsOn": [],
       "switchable": true,
       "switch": "Modules:TimeTracking:Enabled",
       "enabled": true,
       "schema": "time_tracking",
+      "database": null,
+      "databaseParts": [],
       "reads": [],
       "optionalReads": [],
       "readSurface": ["time_tracking.booked_hours"],
@@ -311,6 +320,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "name": "Payroll",
       "dependsOn": ["TimeTracking"],
       "schema": "payroll",
+      "database": null,
       "readSurface": ["payroll.hourly_rates"],
       …
     },
@@ -324,6 +334,8 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "switch": null,
       "enabled": true,
       "schema": "statistics",
+      "database": null,
+      "databaseParts": [],
       "reads": ["TimeTracking"],
       "optionalReads": ["Payroll"],
       "readSurface": [],
@@ -346,13 +358,15 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 | `application` | The host's assembly name and its informational version (the package version, with the commit when SourceLink adds it) |
 | `database` | The database kind `AddElarion` names (`PostgreSql`, `Sqlite`, `InMemory`), or `null` |
 | `modules` | Every composed module in initialization order, dependencies first |
-| `assembly`, `contracts`, `parts` | The module's implementation assembly, its contract assembly (or `null`) and its parts, each with name and version |
+| `assembly`, `contracts`, `parts` | The module's implementation assembly, its contract assembly (or `null`) and its parts, each with name and version; a part also with the `database` its module declares it for, or `null` |
 | `dependsOn` | The modules it depends on, derived from what it injects |
 | `reads`, `optionalReads` | The modules whose [read surfaces](/docs/concepts/modules#reading-across-modules) it reads, derived from its SQL: as required sources, which order it after them, and as optional sources (`[OptionalSource]`), composed or not |
 | `readSurface` | The relations of its schema it publishes for other modules to read (`[ReadSurface]`) |
 | `switchable`, `switch`, `enabled` | Whether configuration may switch it off, the key that does, and whether the configuration the command ran with leaves it on |
 | `schema` | The schema it owns, whose migration stream it brings, or `null` |
-| `requiredPorts` | Each required port and the types registered for it: exactly one when the host starts; a factory registration is shown as `a factory`; a module's `[Service]` registered under a module contract, resolved through its generated [contract forwarder](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know), is shown by its type |
+| `database` | The database its stores and migration stream are written for (`[AppModule(…, Database = …)]`), or `null` |
+| `databaseParts` | The part it declares for each database it supports (`[ModuleDatabasePart]`), each with `database` and `assembly`, composed or not |
+| `requiredPorts` | Each required port and the types registered for it, a module-internal port included while the module is switched on: exactly one when the host starts; a factory registration is shown as `a factory`; a module's `[Service]` registered under a module contract, resolved through its generated [contract forwarder](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know), is shown by its type |
 | `extensionPoints` | Each extension point and its contributions, any number |
 | `capabilities` | Each capability the module's handlers use whose provider the host registers, the provider's service, the handlers, and whether the host's registrations provide it; the start check refuses the host when one is `false` ([host requirements](#a-modules-host-requirements)) |
 | `operations` | The names of its operations on the [operation wire](/docs/capabilities/transports/operations), each served at `{prefix}/{operation}`; an operation off the wire (MCP or a connection only) is not listed |

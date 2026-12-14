@@ -14,6 +14,11 @@ namespace Elarion.Abstractions.Modules;
 /// module it names does not build (<c>ELMOD013</c>).
 /// </para>
 /// <para>
+/// A module written for several databases (ADR-0209) has a part per database, which the module declares with
+/// <see cref="ModuleDatabasePartAttribute"/>: the part implements the module's internal store and carries that
+/// database's migration scripts.
+/// </para>
+/// <para>
 /// Its public types are not exports: another module reaches the module through its contract assembly
 /// (<see cref="ModuleContractsAttribute"/>), so a public type here is reported (<c>ELMOD011</c>).
 /// </para>

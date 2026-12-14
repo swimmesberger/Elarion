@@ -21,6 +21,9 @@ internal static class ElarionGeneratorConventions {
     /// </summary>
     public const string ModulePartAttribute = "Elarion.Abstractions.Modules.ModulePartAttribute";
 
+    /// <summary>The attribute an <c>[AppModule]</c> class declares its part for one database with (ADR-0209).</summary>
+    public const string ModuleDatabasePartAttribute = "Elarion.Abstractions.Modules.ModuleDatabasePartAttribute";
+
     /// <summary>
     /// <c>[assembly: ModuleContracts("Name")]</c> — the assembly is the named module's contract (ADR-0140). A contract
     /// assembly bundles no generator, so the referencing assemblies read it from metadata.
