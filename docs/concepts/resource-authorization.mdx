@@ -282,6 +282,16 @@ QueryAuthorizers.AnyOf(
 its operation (`WhereAuthorized(access, user, ResourceOperation.Update)`) or declare it on `[RequireResource]`, which
 passes it for you.
 
+**Several rights on one entity** (read a mailbox, send from it, delete out of it) are written either way, and the
+combinators carry the operation into every part, the inverse included:
+
+- **One rule per right**, each asked with the default operation: `db.Mailboxes.WhereAuthorized(SendRule, user)`. Fits
+  when the code that asks names the right anyway, and when a right is also asked of something that is not an operation
+  (a mailbox that is merely listed).
+- **One rule with an alternative per operation**: `AnyOf(ForOperations(readRule, ResourceOperation.Read),
+  ForOperations(sendRule, new ResourceOperation("send")), …)`, asked with the operation. Fits when the rule is the
+  registered `IQueryAuthorizer<T>` that `[RequireResource]` and the point check resolve, since those ask by operation.
+
 #### Withdrawing an alternative for a session
 
 `UnlessClaim` is a negated gate: its alternative applies to callers who do **not** hold a claim. It lets one rule drop
