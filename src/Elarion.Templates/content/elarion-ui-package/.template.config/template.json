@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Simon Wimmesberger",
+  "classifications": [ "Elarion", "Module", "UI", "Web" ],
+  "identity": "Elarion.Templates.UiPackage",
+  "groupIdentity": "Elarion.Templates.UiPackage",
+  "name": "Elarion application module UI package",
+  "shortName": "elarion-ui-package",
+  "description": "An application module's UI package, created inside the module's folder (dotnet new elarion-ui-package --name Invoicing -o Modules/Invoicing/web): the marker that names its module, an entry that exports its sources, a composite configuration with bundler resolution, its own client over the shell's transport, a route factory behind the factory guard, and its labels.",
+  "tags": {
+    "language": "TypeScript",
+    "type": "item"
+  },
+  "symbols": {
+    "ModuleName": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "identity",
+      "replaces": "TemplateModule",
+      "fileRename": "TemplateModule",
+      "description": "The module's name, as its backend module declares it: --name Invoicing is the module Invoicing."
+    },
+    "ModuleCamelName": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "firstLowerCase",
+      "replaces": "templateModule"
+    },
+    "ModuleKebabName": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "kebabCase",
+      "replaces": "template-module"
+    },
+    "NpmScope": {
+      "type": "parameter",
+      "datatype": "string",
+      "defaultValue": "app",
+      "replaces": "suite-scope",
+      "description": "The npm scope of the package name, without the @: the package is @<scope>/<module-in-kebab-case>."
+    },
+    "ElarionVersion": {
+      "type": "parameter",
+      "datatype": "string",
+      "defaultValue": "0.0.0-elarion",
+      "replaces": "0.0.0-elarion",
+      "description": "The version of the Elarion npm packages the UI package references; defaults to the version this template was packed with."
+    }
+  },
+  "forms": {
+    "identity": {
+      "identifier": "identity"
+    },
+    "firstLowerCase": {
+      "identifier": "firstLowerCase"
+    },
+    "kebabWords": {
+      "identifier": "replace",
+      "pattern": "([a-z0-9])([A-Z])",
+      "replacement": "$1-$2"
+    },
+    "lowerCase": {
+      "identifier": "lowerCase"
+    },
+    "kebabCase": {
+      "identifier": "chain",
+      "steps": [ "kebabWords", "lowerCase" ]
+    }
+  },
+  "primaryOutputs": [
+    { "path": "package.json" }
+  ],
+  "postActions": []
+}

@@ -71,7 +71,7 @@ jobs:
     # in memory, called through its handlers and over HTTP; spec 0055), its missing-port test, its requirements test,
     # which lists what a host gives the module in its README, and its schema test, which writes the module's schema; its UI package generates its client from
     # that schema with the repository's client generator and type-checks against the repository's contribution kit
-    # (spec 0051).
+    # (spec 0051). The elarion-ui-package template's UI package does the same from that schema (spec 0062).
     name: Module template
     needs: dotnet
     runs-on: ubuntu-latest
@@ -159,6 +159,22 @@ jobs:
             @types/react@^19.3.0 zod@^4.6.5 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz \
             "${{ runner.temp }}"/swimmesberger-elarion-client-generator-*.tgz
           npm run typecheck
+          test -f src/generated/vocabulary.ts
+
+      - name: Create an application module's UI package and type-check it
+        run: |
+          # The elarion-ui-package template (spec 0062): an application module's UI package, here for the module above,
+          # generates its client from the module's schema and type-checks as a composite project with bundler
+          # resolution against the packed contribution kit and UI packages.
+          npm ci --workspace src/elarion-ui-headless --workspace src/elarion-ui
+          npm pack --workspace src/elarion-ui-headless --workspace src/elarion-ui --pack-destination "${{ runner.temp }}"
+          cd "${{ runner.temp }}"
+          dotnet new elarion-ui-package --name TimeTracking --output ui-package
+          cp module/web/rpc-schema.json ui-package/
+          cd ui-package
+          npm install --no-save --no-package-lock typescript@^6.0.3 @tanstack/react-router@^1.170.39 \
+            @tanstack/react-query@^5.108.6 react@^19.3.0 @types/react@^19.3.0 zod@^4.6.5 "${{ runner.temp }}"/swimmesberger-elarion-*.tgz
+          npm run build
           test -f src/generated/vocabulary.ts
 
   aot:

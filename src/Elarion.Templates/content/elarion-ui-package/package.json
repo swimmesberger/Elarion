@@ -1,0 +1,39 @@
+{
+  "name": "@suite-scope/template-module",
+  "private": true,
+  "description": "The UI package of the TemplateModule module: its manifest, route factory, labels and pages, calling only its own module's operations through a client generated from its schema.",
+  "type": "module",
+  "elarion": {
+    "module": "TemplateModule"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated --source-label \"TemplateModule module (rpc-schema.json)\"",
+    "typecheck": "tsc -b",
+    "build": "npm run gen:rpc && tsc -b",
+    "test": "npm run typecheck"
+  },
+  "peerDependencies": {
+    "@swimmesberger/elarion-contributions": "^0.0.0-elarion",
+    "@swimmesberger/elarion-ui": "^0.0.0-elarion",
+    "@swimmesberger/elarion-ui-headless": "^0.0.0-elarion",
+    "@tanstack/react-query": ">=5",
+    "@tanstack/react-router": ">=1",
+    "react": ">=19",
+    "zod": ">=4"
+  },
+  "devDependencies": {
+    "@swimmesberger/elarion-client-generator": "^0.0.0-elarion",
+    "@swimmesberger/elarion-contributions": "^0.0.0-elarion",
+    "@swimmesberger/elarion-ui": "^0.0.0-elarion",
+    "@swimmesberger/elarion-ui-headless": "^0.0.0-elarion",
+    "@tanstack/react-query": "^5.108.6",
+    "@tanstack/react-router": "^1.170.39",
+    "@types/react": "^19.3.0",
+    "react": "^19.3.0",
+    "typescript": "^6.0.3",
+    "zod": "^4.6.5"
+  }
+}

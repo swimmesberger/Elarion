@@ -123,6 +123,8 @@ public sealed class ModuleTemplateTests : IDisposable {
             .And.NotContain("\"timeTracking.addItem\"").And.NotContain("name: \"TimeTracking\"")
             .And.Contain("export const manifest")
             .And.Contain("export { routes } from \"./routes.js\"")
+            // The whole vocabulary, so a UI package that depends on this one merges it (spec 0062, FR-014).
+            .And.Contain("export * from \"./generated/vocabulary.js\"")
             .And.Contain("navigation to \"~/\"");
         Read(module, "tests/Contoso.TimeTracking.Tests/Contoso.TimeTracking.Tests.csproj")
             .Should().Contain("<PackageReference Include=\"Elarion.Schema\" Version=\"9.9.9\" />");
