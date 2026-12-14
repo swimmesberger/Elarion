@@ -85,7 +85,9 @@ services start in registration order); set `ApplyOnStartup = false` to invoke th
 PostgreSQL provider call also has an `NpgsqlDataSource` overload for hosts that already manage one.
 
 Scripts are plain SQL in your database's own dialect — the runner never rewrites them, so write
-PostgreSQL for the PostgreSQL provider and SQLite for the SQLite provider.
+PostgreSQL for the PostgreSQL provider and SQLite for the SQLite provider. A packaged module, which does not know its
+host, names the database its scripts are written for, and a module written for two declares a part per database, which
+carries that database's scripts ([A module for more than one database](/docs/concepts/modules#a-module-for-more-than-one-database)).
 
 One more line gives the application its [database commands](#database-commands) (`dotnet run -- db status`,
 `db snapshot`, `migration add`, …); add it after the registrations and before `Build()`:

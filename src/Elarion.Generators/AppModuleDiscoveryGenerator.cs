@@ -147,7 +147,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         bool HasMapEndpoints,
         bool HasConfigureEndpointGroup,
         bool EmitDefaultServices,
-        string? Schema
+        string? Schema,
+        string? Database,
+        EquatableArray<ElarionManifest.DatabasePart> DatabaseParts
     ) {
         /// <summary>Whether the host names the module in <c>[assembly: SwitchableModules]</c>, so configuration can
         /// switch it off; set once the composition is known.</summary>
@@ -981,7 +983,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             module.HasMapEndpoints,
             module.HasConfigureEndpointGroup,
             emitDefaultServices,
-            module.Schema);
+            module.Schema,
+            module.Database,
+            module.DatabaseParts);
     }
 
     /// <summary>
@@ -1469,6 +1473,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             sb.AppendLine($"        {defaults}.Register(elarion);");
     }
 
+    private const string DatabasePartFqn = "global::Elarion.Hosting.ElarionModuleDatabasePart";
     private const string ComposedAssemblyFqn = "global::Elarion.Hosting.ElarionComposedAssembly";
     private const string ComposedModuleFqn = "global::Elarion.Hosting.ElarionComposedModule";
 
@@ -1499,7 +1504,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             var parts = assemblies.Of(module.ModuleName, ComposedAssemblies.Role.Part).ToList();
             if (parts.Count > 0)
                 sb.AppendLine(
-                    $"                    Parts = new {ComposedAssemblyFqn}[] {{ {string.Join(", ", parts.Select(ComposedAssembly))} }},");
+                    $"                    Parts = new {ComposedAssemblyFqn}[] {{ {string.Join(", ", parts.Select(p => ComposedPart(p, module)))} }},");
             if (composition.Dependencies.TryGetValue(module.ModuleName, out var dependencies) && dependencies.Count > 0)
                 sb.AppendLine(
                     $"                    DependsOn = new string[] {{ {string.Join(", ", dependencies.Select(SourceString))} }},");
@@ -1507,6 +1512,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 sb.AppendLine("                    IsSwitchable = true,");
             if (module.Schema is not null)
                 sb.AppendLine($"                    Schema = {SourceString(module.Schema)},");
+            if (module.Database is not null)
+                sb.AppendLine($"                    Database = {AppModuleDiscovery.DatabaseKindExpression(module.Database)},");
+            if (!module.DatabaseParts.IsEmpty)
+                sb.AppendLine(
+                    $"                    DatabaseParts = new {DatabasePartFqn}[] {{ {string.Join(", ", module.DatabaseParts.Select(DatabasePart))} }},");
             AppendNames(sb, "                    ", "Reads", composition.Reads.Reads, module.ModuleName);
             AppendNames(sb, "                    ", "OptionalReads", composition.Reads.OptionalReads, module.ModuleName);
             AppendNames(sb, "                    ", "ReadSurface", composition.Reads.Surfaces, module.ModuleName);
@@ -1556,6 +1566,23 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     private static string ComposedAssembly(ComposedAssemblies.Assembly assembly) {
         return $"new {ComposedAssemblyFqn} {{ Name = {SourceString(assembly.Name)}, Version = {SourceString(assembly.Version)} }}";
+    }
+
+    // A part, with the database its module declares it for (ADR-0209), matched by assembly name.
+    private static string ComposedPart(ComposedAssemblies.Assembly part, ModuleEntry module) {
+        var declared = module.DatabaseParts.FirstOrDefault(p =>
+            string.Equals(p.Assembly, part.Name, StringComparison.OrdinalIgnoreCase));
+        if (declared is null)
+            return ComposedAssembly(part);
+
+        return $"new {ComposedAssemblyFqn} {{ Name = {SourceString(part.Name)}, Version = {SourceString(part.Version)}, "
+               + $"Database = {AppModuleDiscovery.DatabaseKindExpression(declared.Database)} }}";
+    }
+
+    // A part the module declares for one database (ADR-0209).
+    private static string DatabasePart(ElarionManifest.DatabasePart part) {
+        return $"new {DatabasePartFqn} {{ Database = {AppModuleDiscovery.DatabaseKindExpression(part.Database)}, "
+               + $"Assembly = {SourceString(part.Assembly)} }}";
     }
 
     private static string CapabilityUse(string capability, string module, string handler) {

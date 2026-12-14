@@ -6,7 +6,7 @@ package.
 | Project | Holds | References |
 |---|---|---|
 | `src/Acme.Module.Contract` | every type that crosses the module's boundary: requests and responses, the required port `IOwnerDirectory`, the extension point `IItemRule` | `Elarion.Abstractions` |
-| `src/Acme.Module` | the module: `[AppModule("TemplateModule")]`, its handlers, its table in the `template_module` schema and the migration stream of that schema (`Migrations/`) | its contract, `Elarion`, `Elarion.Sql` |
+| `src/Acme.Module` | the module: `[AppModule("TemplateModule")]`, its handlers, its table in the `template_module` schema and the migration stream of that schema (`Migrations/`), written for PostgreSQL | its contract, `Elarion`, `Elarion.Sql` |
 | `tests/Acme.Module.Tests` | the module's reference host and its tests | the module, `Elarion.Testing.PostgreSql`, `Elarion.Testing.AspNetCore` |
 <!--#if (Ui) -->
 | `web` | the UI module: the marker `"elarion": { "module": "TemplateModule" }` in its `package.json`, by which an application's Vite plugin finds it, its manifest on the contribution kit bound to its generated vocabulary, its route factory `routes(parent, path?)`, and its client, generated from `rpc-schema.json` | `@swimmesberger/elarion-contributions`, `@tanstack/react-router`, `react`, `zod` |
@@ -16,18 +16,25 @@ package.
 
 A host that composes the module provides what this list names, or it does not start, and says which module needs what.
 The requirements test writes the list from the reference host's composition (`tests/Acme.Module.Tests/RequirementsTests.cs`):
-a required port, or a capability one of the module's handlers uses, such as `[Auditable]`, which needs an audit trail.
+a required port, a capability one of the module's handlers uses, such as `[Auditable]`, which needs an audit trail, or
+the database the module is written for.
 When the module's code changes what it needs, the test rewrites the list and fails once; commit the README.
 
 <!-- elarion:host-requirements -->
 - **IOwnerDirectory** (required port): register exactly one implementation.
+- **ElarionDatabase** (written for PostgreSQL): compose it into a host on PostgreSQL.
 <!-- /elarion:host-requirements -->
 
 It also offers:
 
 - **Extension point** `IItemRule`: any number of contributions, none included.
 - **Permissions** `templateModule.addItem` and `templateModule.listItems`, named like the operations.
-- **Schema** `template_module`, with its own migration history; the host's migration plan runs it.
+- **Schema** `template_module`, with its own migration history; the host's migration plan runs it. Its scripts are
+  PostgreSQL's. To run on SQLite as well, move the module's SQL behind an `internal` `[RequiredPort]` in
+  `src/Acme.Module`, add a module part per database (`[assembly: ModulePart("TemplateModule")]`) that implements it and
+  carries that database's scripts, and declare each on the module class,
+  `[ModuleDatabasePart(ElarionDatabaseKind.Sqlite, "Acme.Module.Sqlite")]`, in place of `Database`; the generators
+  grant the declared parts the module's internals.
 - **Routes** `POST /template-module/items` and `GET /template-module/items/{owner}`, which a web host maps with
   `app.MapElarion()`.
 - **Settings**, once the module declares any (`[SettingDefinitions]`, kept `internal`): they come with the module,

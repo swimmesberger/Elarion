@@ -127,7 +127,8 @@ the capabilities each module uses and whether the host provides them.
 - Real sockets, TLS, HTTP/2 and WebSockets through the in-memory server.
 - The settings requirement of [spec 0052](0052-module-settings.md): when it lands, a module that declares settings is a
   host requirement too, listed by the same `ElarionHostRequirements`; whichever change merges second adds it.
-- Listing requirements the module cannot know: the database (every host names one) and the web host itself.
+- Listing requirements the module cannot know: the database (every host names one; a module that names the database it
+  is written for lists it since [spec 0060](0060-module-database.md)) and the web host itself.
 - Packing the README into the module's NuGet package.
 
 ## Decisions

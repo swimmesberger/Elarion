@@ -8,8 +8,9 @@ namespace Elarion.Hosting;
 /// <summary>
 /// The composition's checks (ADR-0152, ADR-0153), one sentence per gap. Two run when the service provider is built,
 /// reading the service collection only, so they come before the container's own validation and before anything touches
-/// infrastructure: the host names a database, every capability a composed module uses has its provider, and every
-/// required port of a composed module has exactly one implementation. The rest run when the host starts, as its first
+/// infrastructure: the host names a database, every composed module and part is written for it (ADR-0209), every
+/// capability a composed module uses has its provider, and every required port of a composed module has exactly one
+/// implementation. The rest run when the host starts, as its first
 /// hosted service: the database's connection string, which a host that only builds (the schema export) may lack, and
 /// the checks packages added that read the built provider.
 /// </summary>
@@ -29,6 +30,16 @@ internal sealed class ElarionStartCheck(
         // a missing unit of work is the database check's to say when the host named no database. A required port is
         // said per module.
         var requirements = ElarionHostRequirements.All(services);
+        if (database is { IsSql: true })
+            DatabaseGaps(requirements, gaps);
+
+        // A module whose part for the host's database is missing or wrong has its internal store unprovided: that is the
+        // part's sentence to say, since the host can neither see nor implement the port.
+        var withoutPart = requirements
+            .Where(static r => r is { Kind: ElarionHostRequirementKind.Database, IsProvided: false, DatabaseParts.Count: > 0 })
+            .Select(static r => r.Module)
+            .ToHashSet(StringComparer.Ordinal);
+
         var capabilities = requirements
             .Where(static r => r is { Kind: ElarionHostRequirementKind.Capability, IsProvided: false })
             .GroupBy(static r => r.Capability!.Value);
@@ -45,7 +56,8 @@ internal sealed class ElarionStartCheck(
                 + $"{ElarionComposition.Describe(group.Key)}, and no {first.Service.Name} is registered: {first.Remedy}.");
         }
 
-        foreach (var port in requirements.Where(static r => r is { Kind: ElarionHostRequirementKind.RequiredPort, IsProvided: false }))
+        foreach (var port in requirements.Where(r => r is { Kind: ElarionHostRequirementKind.RequiredPort, IsProvided: false }
+                                                     && !(withoutPart.Contains(r.Module) && !r.Service.IsVisible)))
             gaps.Add(port.Implementations.Count == 0
                 ? $"Module {port.Module} requires {port.Service.Name}, and no implementation is registered."
                 : $"Module {port.Module} requires exactly one {port.Service.Name}, and {port.Implementations.Count} "
@@ -57,6 +69,13 @@ internal sealed class ElarionStartCheck(
             gaps.Add($"Module {settings.Module} declares settings, and the settings subsystem is not registered: {settings.Remedy}.");
 
         return gaps;
+    }
+
+    // A module, or a part, written for another database (ADR-0209), said before anything migrates: one sentence per
+    // module, which the requirement words.
+    private static void DatabaseGaps(List<ElarionHostRequirement> requirements, List<string> gaps) {
+        foreach (var requirement in requirements.Where(static r => r is { Kind: ElarionHostRequirementKind.Database, IsProvided: false }))
+            gaps.Add(requirement.Gap!);
     }
 
     /// <summary>Throws with every gap, or returns.</summary>

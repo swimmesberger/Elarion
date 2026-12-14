@@ -27,6 +27,10 @@ public sealed class CompositionDocumentTests : IDisposable {
 
     public interface ITimeEntryRule;
 
+    public interface ITimeEntryStore;
+
+    private sealed class SqliteTimeEntryStore : ITimeEntryStore;
+
     private sealed class StaffDirectory : IWorkerDirectory;
 
     private sealed class NoBlockBeyondADay : ITimeEntryRule;
@@ -42,9 +46,18 @@ public sealed class CompositionDocumentTests : IDisposable {
                 Name = "TimeTracking",
                 Assembly = new ElarionComposedAssembly { Name = "Acme.TimeTracking", Version = "2.1.0" },
                 Contracts = new ElarionComposedAssembly { Name = "Acme.TimeTracking.Contract", Version = "2.1.0" },
-                Parts = [new ElarionComposedAssembly { Name = "Acme.TimeTracking.Csv", Version = "2.1.0" }],
+                Parts = [
+                    new ElarionComposedAssembly { Name = "Acme.TimeTracking.Csv", Version = "2.1.0" },
+                    new ElarionComposedAssembly {
+                        Name = "Acme.TimeTracking.PostgreSql", Version = "2.1.0", Database = ElarionDatabaseKind.PostgreSql
+                    }
+                ],
                 IsSwitchable = true,
                 Schema = "time_tracking",
+                DatabaseParts = [
+                    new ElarionModuleDatabasePart { Database = ElarionDatabaseKind.Sqlite, Assembly = "Acme.TimeTracking.Sqlite" },
+                    new ElarionModuleDatabasePart { Database = ElarionDatabaseKind.PostgreSql, Assembly = "Acme.TimeTracking.PostgreSql" }
+                ],
                 ReadSurface = ["time_tracking.weekly_hours"],
                 RequiredPorts = [typeof(IWorkerDirectory)],
                 ExtensionPoints = [typeof(ITimeEntryRule)],
@@ -103,6 +116,12 @@ public sealed class CompositionDocumentTests : IDisposable {
         timeTracking.GetProperty("assembly").GetProperty("name").GetString().Should().Be("Acme.TimeTracking");
         timeTracking.GetProperty("contracts").GetProperty("name").GetString().Should().Be("Acme.TimeTracking.Contract");
         timeTracking.GetProperty("parts")[0].GetProperty("name").GetString().Should().Be("Acme.TimeTracking.Csv");
+        timeTracking.GetProperty("parts")[0].GetProperty("database").ValueKind.Should().Be(JsonValueKind.Null);
+        timeTracking.GetProperty("parts")[1].GetProperty("database").GetString().Should().Be("PostgreSql");
+        timeTracking.GetProperty("database").ValueKind.Should().Be(JsonValueKind.Null);
+        timeTracking.GetProperty("databaseParts").EnumerateArray()
+            .Select(static p => (p.GetProperty("database").GetString(), p.GetProperty("assembly").GetString()))
+            .Should().Equal(("PostgreSql", "Acme.TimeTracking.PostgreSql"), ("Sqlite", "Acme.TimeTracking.Sqlite"));
         timeTracking.GetProperty("switch").GetString().Should().Be("Modules:TimeTracking:Enabled");
         timeTracking.GetProperty("enabled").GetBoolean().Should().BeTrue();
         timeTracking.GetProperty("schema").GetString().Should().Be("time_tracking");
@@ -240,6 +259,23 @@ public sealed class CompositionDocumentTests : IDisposable {
         builder.Services.Count(static d => d.ServiceType == typeof(IElarionCommand))
             .Should().Be(2, "the database commands and the composition command");
         (await builder.RunElarionCommandAsync(["db", "help"], Ct)).Should().Be(0);
+    }
+
+    // ADR-0209: a module-internal port is declared by the module's own registrations, not described by the build, so the
+    // document lists it from the registrations, with the part that implements it.
+    [Fact]
+    public void AModuleInternalPort_IsListedFromTheRegistrations() {
+        var builder = Builder();
+        builder.Services.AddSingleton(new ElarionPort { Module = "TimeTracking", Type = typeof(ITimeEntryStore), IsRequired = true });
+        builder.Services.AddSingleton<ITimeEntryStore, SqliteTimeEntryStore>();
+        Compose(builder);
+
+        using var document = Document(builder);
+
+        var ports = document.RootElement.GetProperty("modules")[0].GetProperty("requiredPorts").EnumerateArray().ToList();
+        ports.Select(static p => p.GetProperty("type").GetString()).Should().Equal(
+            typeof(ITimeEntryStore).FullName!.Replace('+', '.'), typeof(IWorkerDirectory).FullName!.Replace('+', '.'));
+        ports[0].GetProperty("implementations")[0].GetString().Should().Be(typeof(SqliteTimeEntryStore).FullName!.Replace('+', '.'));
     }
 
     [Fact]

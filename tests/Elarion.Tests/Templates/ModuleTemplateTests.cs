@@ -54,9 +54,9 @@ public sealed class ModuleTemplateTests : IDisposable {
             .Should().Contain("namespace Contoso.TimeTracking.Contract;")
             .And.Contain("[RequiredPort]").And.Contain("[ExtensionPoint]");
 
-        // The implementation: its schema, its migration stream, its operations.
+        // The implementation: its schema, its migration stream written for PostgreSQL (ADR-0209), its operations.
         var implementation = Read(module, "src/Contoso.TimeTracking/TimeTrackingModule.cs");
-        implementation.Should().Contain("[AppModule(\"TimeTracking\", Schema = \"time_tracking\")]")
+        implementation.Should().Contain("[AppModule(\"TimeTracking\", Schema = \"time_tracking\", Database = ElarionDatabaseKind.PostgreSql)]")
             .And.Contain("public static partial class TimeTrackingModule;")
             .And.Contain("[SqlRecord(\"time_tracking.items\")]")
             .And.Contain("[Handler(\"timeTracking.addItem\")]")
@@ -92,7 +92,8 @@ public sealed class ModuleTemplateTests : IDisposable {
         Read(module, "tests/Contoso.TimeTracking.Tests/RequirementsTests.cs")
             .Should().Contain("ElarionHostRequirements.Of(ReferenceHost.Compose(\"Host=unused\").Services, \"TimeTracking\")");
         Read(module, "README.md").Should().Contain(
-            "<!-- elarion:host-requirements -->\n- **IOwnerDirectory** (required port): register exactly one implementation.\n<!-- /elarion:host-requirements -->");
+            "<!-- elarion:host-requirements -->\n- **IOwnerDirectory** (required port): register exactly one implementation.\n"
+            + "- **ElarionDatabase** (written for PostgreSQL): compose it into a host on PostgreSQL.\n<!-- /elarion:host-requirements -->");
 
         foreach (var file in Files(module))
             Read(module, file).Should().NotContainAny(Tokens, "the template replaces its tokens in {0}", file);
@@ -149,7 +150,7 @@ public sealed class ModuleTemplateTests : IDisposable {
         Read(module, "README.md").Should().NotContain("| `web` |").And.NotContain("rpc-schema.json");
         Read(module, "tests/Inventory.Tests/Inventory.Tests.csproj").Should().NotContain("Elarion.Schema");
         Read(module, "src/Inventory/InventoryModule.cs")
-            .Should().Contain("[AppModule(\"Inventory\", Schema = \"inventory\")]");
+            .Should().Contain("[AppModule(\"Inventory\", Schema = \"inventory\", Database = ElarionDatabaseKind.PostgreSql)]");
     }
 
     private async Task<string> CreateAsync(string name, params string[] options) {

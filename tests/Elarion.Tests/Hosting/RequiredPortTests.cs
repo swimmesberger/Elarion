@@ -146,21 +146,57 @@ public sealed class RequiredPortTests {
             .Which.Severity.Should().Be(DiagnosticSeverity.Error);
     }
 
-    [Fact]
-    public void APortThatIsNotPublic_IsAnError() {
+    [Theory]
+    // In a module part: the part's assembly is not the module's, so only the host could require the port.
+    [InlineData("[assembly: Elarion.Abstractions.Modules.ModulePart(\"Orders\")]", "internal")]
+    // Nested in a private type: not even the module's parts could see it.
+    [InlineData("", "private")]
+    public void APortThatIsNotPublic_OutsideItsModulesAssembly_IsAnError(string assemblyAttribute, string accessibility) {
+        var nested = accessibility == "private";
         var (result, _) = Run(
+            $$"""
+              {{assemblyAttribute}}
+
+              namespace Sample.Orders {
+                  {{(assemblyAttribute.Length == 0 ? "[Elarion.Abstractions.Modules.AppModule(\"Orders\")] public static partial class OrdersModule;" : string.Empty)}}
+
+                  {{(nested ? "internal static class Outer {" : string.Empty)}}
+                  [Elarion.Abstractions.Modules.ExtensionPoint]
+                  {{accessibility}} interface IOrderRule;
+                  {{(nested ? "}" : string.Empty)}}
+              }
+              """, new PortManifestGenerator());
+
+        result.Diagnostics.Should().ContainSingle(static d => d.Id == "ELMOD017")
+            .Which.Severity.Should().Be(DiagnosticSeverity.Error);
+    }
+
+    // ADR-0209: an internal port in the assembly of its [AppModule] is the seam its parts implement through
+    // InternalsVisibleTo. The host cannot name it, so the module's own registrations declare it, inside its switch.
+    [Fact]
+    public void AnInternalPortInItsModulesAssembly_IsDeclaredByTheModule_NotByTheManifest() {
+        var (result, output) = Run(
             """
             namespace Sample.Orders {
                 [Elarion.Abstractions.Modules.AppModule("Orders")]
                 public static partial class OrdersModule;
 
+                [Elarion.Abstractions.Modules.RequiredPort]
+                internal interface IOrderStore;
+
                 [Elarion.Abstractions.Modules.ExtensionPoint]
                 internal interface IOrderRule;
             }
-            """, new PortManifestGenerator());
+            """, new ModuleDefaultServicesGenerator(), new PortManifestGenerator());
 
-        result.Diagnostics.Should().ContainSingle(static d => d.Id == "ELMOD017")
-            .Which.Severity.Should().Be(DiagnosticSeverity.Error);
+        result.Diagnostics.Should().NotContain(static d => d.Id == "ELMOD017");
+        result.GeneratedTrees.Should().NotContain(tree => Path.GetFileName(tree.FilePath) == "ElarionPorts.g.cs",
+            "the host cannot name an internal port");
+        var ports = Generated(result, "Sample_Orders_OrdersModuleElarionModuleServices.Ports.g.cs");
+        ports.Should().Contain("static partial void AddPorts(global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)")
+            .And.Contain("new global::Elarion.Hosting.ElarionPort { Module = \"Orders\", Type = typeof(global::Sample.Orders.IOrderRule), IsRequired = false }")
+            .And.Contain("new global::Elarion.Hosting.ElarionPort { Module = \"Orders\", Type = typeof(global::Sample.Orders.IOrderStore), IsRequired = true }");
+        output.GetDiagnostics(Ct).Where(static d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
     }
 
     private static HostApplicationBuilder Builder() {

@@ -13,7 +13,8 @@ namespace Elarion.Hosting;
 /// The composition document (ADR-0163): what a host composes, for the tool that deploys it. Written by the
 /// application's <c>composition</c> command (<c>dotnet run -- composition</c>, or <c>./MyApp composition</c> on the
 /// published application) as <c>elarion-composition.json</c>: the application, the database kind it names, every
-/// composed module with its assemblies and versions, dependencies, switch, schema, required ports and who implements
+/// composed module with its assemblies and versions, dependencies, switch, schema, the database it and its parts are
+/// written for, required ports and who implements
 /// them, extension points and their contributions, the capabilities its handlers use and whether the host provides
 /// them, operations on the wire, permissions and flags, and the scheduled jobs.
 /// </summary>
@@ -92,8 +93,14 @@ public static class ElarionCompositionDocument {
             WriteAssembly(json, module.Contracts);
 
         json.WriteStartArray("parts");
-        foreach (var part in module.Parts.OrderBy(static p => p.Name, StringComparer.Ordinal))
-            WriteAssembly(json, part);
+        foreach (var part in module.Parts.OrderBy(static p => p.Name, StringComparer.Ordinal)) {
+            json.WriteStartObject();
+            json.WriteString("name", part.Name);
+            json.WriteString("version", part.Version);
+            json.WriteString("database", part.Database?.ToString());
+            json.WriteEndObject();
+        }
+
         json.WriteEndArray();
 
         WriteStrings(json, "dependsOn", module.DependsOn);
@@ -101,17 +108,27 @@ public static class ElarionCompositionDocument {
         json.WriteString("switch", module.IsSwitchable ? $"Modules:{module.Name}:Enabled" : null);
         json.WriteBoolean("enabled", !module.IsSwitchable || ModuleSwitches.IsEnabled(configuration, module.Name));
         json.WriteString("schema", module.Schema);
+        json.WriteString("database", module.Database?.ToString());
+        json.WriteStartArray("databaseParts");
+        foreach (var part in module.DatabaseParts.OrderBy(static p => p.Database)) {
+            json.WriteStartObject();
+            json.WriteString("database", part.Database.ToString());
+            json.WriteString("assembly", part.Assembly);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
         WriteStrings(json, "reads", module.Reads);
         WriteStrings(json, "optionalReads", module.OptionalReads);
         WriteStrings(json, "readSurface", module.ReadSurface);
 
         json.WriteStartArray("requiredPorts");
-        foreach (var port in module.RequiredPorts.OrderBy(Display, StringComparer.Ordinal))
+        foreach (var port in Ports(module.Name, module.RequiredPorts, services, required: true))
             WritePort(json, port, "implementations", services);
         json.WriteEndArray();
 
         json.WriteStartArray("extensionPoints");
-        foreach (var point in module.ExtensionPoints.OrderBy(Display, StringComparer.Ordinal))
+        foreach (var point in Ports(module.Name, module.ExtensionPoints, services, required: false))
             WritePort(json, point, "contributions", services);
         json.WriteEndArray();
 
@@ -143,6 +160,18 @@ public static class ElarionCompositionDocument {
             .Where(flag => string.Equals(flag.Descriptor.Module, module.Name, StringComparison.Ordinal))
             .Select(static flag => flag.Descriptor.Name));
         json.WriteEndObject();
+    }
+
+    // The module's ports: those the build describes, and its module-internal ports (ADR-0209), which the host cannot
+    // name and the module's own registrations declare, so they are listed while the module is switched on.
+    private static IEnumerable<Type> Ports(string module, IReadOnlyList<Type> described, IServiceCollection services,
+        bool required) {
+        return described
+            .Concat(Instances<ElarionPort>(services)
+                .Where(port => port.IsRequired == required && string.Equals(port.Module, module, StringComparison.Ordinal))
+                .Select(static port => port.Type))
+            .Distinct()
+            .OrderBy(Display, StringComparer.Ordinal);
     }
 
     // A port and what the registrations give it: the implementations of a required port, the contributions to an
