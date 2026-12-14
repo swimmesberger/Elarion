@@ -9,6 +9,7 @@ import {
   defineExtensionPoint,
   defineModule,
   evaluateWhen,
+  resolveModuleLink,
   resolveModulePath,
   type CapabilityReader,
 } from "../src/index.js"
@@ -502,5 +503,37 @@ describe("module-relative paths (spec 0050)", () => {
     expect(store.current.get(navigation)[0]?.to).toBe("/hours")
     caps.set(createStaticCapabilities({modules: ["TimeTracking"]}))
     expect(store.current.get(navigation)[0]?.to).toBe("/hours")
+  })
+})
+
+describe("module links (spec 0062)", () => {
+  const mounts = {Clients: "/clients", TimeTracking: "/admin/hours/"}
+
+  it("resolves a module's path against its mount and substitutes the params (FR-004)", () => {
+    expect(resolveModuleLink("~/$clientId", {module: "Clients", params: {clientId: 42}}, mounts)).toBe("/clients/42")
+    expect(resolveModuleLink("~/", {module: "Clients"}, mounts)).toBe("/clients")
+    expect(resolveModuleLink("~/week/$day", {module: "TimeTracking", params: {day: "2026-12-14"}}, mounts)).toBe(
+      "/admin/hours/week/2026-12-14"
+    )
+  })
+
+  it("encodes a param and substitutes the params of a path without a module", () => {
+    expect(resolveModuleLink("~/$clientId", {module: "Clients", params: {clientId: "a/b c"}}, mounts)).toBe("/clients/a%2Fb%20c")
+    expect(resolveModuleLink("/invoices/$id", {params: {id: 7}}, mounts)).toBe("/invoices/7")
+    expect(resolveModuleLink("/invoices", {}, {})).toBe("/invoices")
+  })
+
+  it("throws for a module that is not mounted, naming it (FR-006)", () => {
+    expect(() => resolveModuleLink("~/", {module: "Invoicing"}, mounts)).toThrow(/"Invoicing".*not mounted/)
+  })
+
+  it("throws for a param without a value, naming it (FR-006)", () => {
+    expect(() => resolveModuleLink("~/$clientId", {module: "Clients"}, mounts)).toThrow(/param "clientId"/)
+    expect(() => resolveModuleLink("~/$clientId", {module: "Clients", params: {other: 1}}, mounts)).toThrow(/clientId/)
+  })
+
+  it("throws for a module's absolute path and for a module-relative path without a module", () => {
+    expect(() => resolveModuleLink("/clients", {module: "Clients"}, mounts)).toThrow(/~\//)
+    expect(() => resolveModuleLink("~/", {}, mounts)).toThrow(/names no module/)
   })
 })

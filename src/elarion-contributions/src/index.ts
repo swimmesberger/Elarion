@@ -24,6 +24,29 @@ export interface Vocabulary {
   role?: string
 }
 
+// One axis of a vocabulary, or never when the vocabulary omits it: distributes over a union of vocabularies.
+type AxisOfEach<V, K extends keyof Vocabulary> = V extends { readonly [P in K]?: infer T } ? Extract<T, string> : never
+
+/**
+ * The vocabulary of several modules: each axis the union of that axis in the vocabularies given (ADR-0214). A UI
+ * package that gates a contribution on a module it depends on binds its kit to its own vocabulary merged with that
+ * module's, so a `when` clause may name either module's names, and nothing else.
+ *
+ * @example
+ * ```ts
+ * import type { ModuleVocabulary } from "./generated/vocabulary.js"
+ * import type { ModuleVocabulary as TimeTrackingVocabulary } from "@acme/time-tracking"
+ *
+ * export const kit = createContributionKit<MergeVocabularies<[ModuleVocabulary, TimeTrackingVocabulary]>>()
+ * ```
+ */
+export type MergeVocabularies<Vs extends ReadonlyArray<Vocabulary>> = {
+  module: AxisOfEach<Vs[number], "module">
+  permission: AxisOfEach<Vs[number], "permission">
+  flag: AxisOfEach<Vs[number], "flag">
+  role: AxisOfEach<Vs[number], "role">
+}
+
 /**
  * Keeps literal-union autocomplete while accepting out-of-vocabulary names. Used only where a name is an
  * *identity* (a UI-only module's `name`), never where it is a capability lookup — a lookup outside the
@@ -511,6 +534,70 @@ export function resolveModulePath(path: string, mount: string): string {
   const rest = path.slice(1).replace(/^\/+/, "")
   if (rest === "") return base === "" ? "/" : base
   return `${base}/${rest}`
+}
+
+/** The values of a link's path params: each `$name` segment of the path, by name. */
+export type LinkParams = Readonly<Record<string, string | number>>
+
+/** What {@link resolveModuleLink} needs besides the path. */
+export interface ModuleLinkOptions {
+  /** The module whose routes the path is relative to (`"~/$clientId"`); the path must then be module-relative. */
+  readonly module?: string
+  /** The values of the path's `$name` segments, encoded into the path. */
+  readonly params?: LinkParams
+}
+
+/**
+ * The path a link leads to (ADR-0214): with a module, its module-relative path resolved against where the
+ * application mounted that module; then each `$name` segment replaced by its param, URI-encoded. This is how one
+ * module's UI package links to another's page without knowing its URL: the owner exports a link component that names
+ * its own module and path, and the shell's navigation resolves it.
+ *
+ * Throws when the module is not mounted, when a module's path is not module-relative, when a module-relative path
+ * names no module, or when a `$name` segment has no param.
+ *
+ * @example
+ * ```ts
+ * resolveModuleLink("~/$clientId", {module: "Clients", params: {clientId: 42}}, {Clients: "/clients"}) // "/clients/42"
+ * ```
+ */
+export function resolveModuleLink(to: string, options: ModuleLinkOptions, mounts: ModuleMounts): string {
+  let path = to
+  if (options.module !== undefined) {
+    const mount = ownValue(mounts, options.module)
+    if (mount === undefined) {
+      throw new Error(
+        `The link to "${to}" of the module "${options.module}" cannot be resolved: the module is not mounted. Call its ` +
+        `route factory in the application's route tree, and give the shell a navigation that knows the router ` +
+        `(createRouterNavigation(router)).`
+      )
+    }
+    if (!isModuleRelativePath(to)) {
+      throw new Error(
+        `The link to "${to}" names the module "${options.module}", so its path must be relative to the module's ` +
+        `routes: write "~/…".`
+      )
+    }
+    path = resolveModulePath(to, mount)
+  } else if (isModuleRelativePath(to)) {
+    throw new Error(`The link to "${to}" is relative to a module's routes but names no module: pass its module.`)
+  }
+  return substituteParams(path, options.params)
+}
+
+function substituteParams(path: string, params: LinkParams | undefined): string {
+  return path
+    .split("/")
+    .map((segment) => {
+      if (!segment.startsWith("$") || segment.length === 1) return segment
+      const name = segment.slice(1)
+      const value = params === undefined ? undefined : ownValue(params, name)
+      if (value === undefined) {
+        throw new Error(`The link to "${path}" has no value for its param "${name}": pass params: { ${name}: … }.`)
+      }
+      return encodeURIComponent(String(value))
+    })
+    .join("/")
 }
 
 /** The resolved, filtered, deterministically ordered view of every manifest against one snapshot. */

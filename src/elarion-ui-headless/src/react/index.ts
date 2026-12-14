@@ -41,7 +41,9 @@ export {
   type ShellIcon,
   type ShellInit,
   type ShellLinkProps,
+  type ShellNavigateOptions,
   type ShellNavigation,
+  type ShellNavigationTarget,
   type ShellNotification,
   type ShellTransport,
 } from "./shell.js"

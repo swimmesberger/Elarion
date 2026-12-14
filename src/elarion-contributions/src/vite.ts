@@ -2,10 +2,11 @@
 // whose own package.json carries the marker `"elarion": { "module": "<name>" }`. The plugin serves the virtual module
 // `virtual:elarion-ui-modules` (static imports of each module's `manifest` and `routes`) and adds each package to
 // Tailwind's sources in the stylesheet that imports Tailwind, so the build holds every class a module writes.
-// Composition stays at build time: nothing is loaded at run time (ADR-0032). Typed structurally: this package does not
-// import Vite.
+// Composition stays at build time: nothing is loaded at run time (ADR-0032). It also keeps the modules apart (ADR-0214):
+// a module's file may not import a file of another module by a relative path, nor another module's package without
+// declaring it. Typed structurally: this package does not import Vite.
 /// <reference types="node" />
-import {existsSync, readFileSync} from "node:fs"
+import {existsSync, readFileSync, realpathSync} from "node:fs"
 import path from "node:path"
 
 /** The id an application imports the discovered modules from. Its types: `@swimmesberger/elarion-contributions/vite-client`. */
@@ -99,11 +100,98 @@ export function addTailwindSources(
   return `${css}${css.endsWith("\n") ? "" : "\n"}/* The packaged UI modules (@swimmesberger/elarion-contributions/vite). */\n${sources.join("")}`
 }
 
+/** Options of {@link elarionUiModules}. */
+export interface UiModulesPluginOptions {
+  /**
+   * Whether the build fails on an import that crosses modules: a file of one UI module importing a file of another by
+   * a relative path, or importing another UI module's package that its package.json does not declare. On by default.
+   */
+  readonly checkImports?: boolean
+}
+
+/** Checks one import: the error message, or `undefined` when the import may stay. */
+export type ImportCheck = (importer: string, source: string) => string | undefined
+
+interface CheckedModule {
+  readonly module: string
+  readonly package: string
+  readonly directory: string
+  readonly declared: ReadonlySet<string>
+}
+
+/**
+ * The import check of {@link elarionUiModules} over the modules given (ADR-0214). An importer outside every module is
+ * never refused: the application composes the modules and may import any of them. Inside a module, a relative or
+ * absolute import that leads into another module's folder is refused, as is an import of another module's package
+ * that the importer's package.json lists in none of `dependencies`, `peerDependencies` or `devDependencies`.
+ */
+export function createImportCheck(modules: ReadonlyArray<UiModulePackage>): ImportCheck {
+  const checked: CheckedModule[] = modules.map((module) => {
+    const manifest = readJson(path.join(module.directory, "package.json"))
+    return {
+      module: module.module,
+      package: module.package,
+      directory: withSeparator(realDirectory(module.directory)),
+      declared: new Set([
+        ...dependencyNames(manifest.dependencies),
+        ...dependencyNames(manifest.peerDependencies),
+        ...dependencyNames(manifest.devDependencies),
+      ]),
+    }
+  })
+  const byPackage = new Map(checked.map((module) => [module.package, module]))
+  const owner = (file: string) => checked.find((module) => file.startsWith(module.directory))
+
+  return (importer, source) => {
+    if (checked.length < 2 || importer.startsWith("\0")) return undefined
+    const importerFile = path.normalize(stripQuery(importer))
+    const from = owner(importerFile)
+    if (from === undefined) return undefined
+
+    const target = stripQuery(source)
+    if (target.startsWith(".") || path.isAbsolute(target)) {
+      const into = owner(path.normalize(path.resolve(path.dirname(importerFile), target)))
+      if (into === undefined || into === from) return undefined
+      return (
+        `The UI module "${from.module}" imports "${source}" from ${importerFile}, a file of the UI module ` +
+        `"${into.module}". A module's UI package uses another module only through its public entry: import it from ` +
+        `"${into.package}" and declare that package as a dependency of "${from.package}".`
+      )
+    }
+
+    const name = packageName(target)
+    const into = byPackage.get(name)
+    if (into === undefined || into === from || from.declared.has(name)) return undefined
+    return (
+      `The UI module "${from.module}" imports "${source}" in ${importerFile}, but its package.json does not declare ` +
+      `"${name}" (the UI module "${into.module}"). Add it to the peerDependencies (and devDependencies) of ` +
+      `"${from.package}", so the module's dependencies are written down where its users see them.`
+    )
+  }
+}
+
+function packageName(specifier: string): string {
+  const parts = specifier.split("/")
+  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!
+}
+
+function realDirectory(directory: string): string {
+  try {
+    return path.normalize(realpathSync(directory))
+  } catch {
+    return path.normalize(path.resolve(directory))
+  }
+}
+
+function withSeparator(directory: string): string {
+  return directory.endsWith(path.sep) ? directory : directory + path.sep
+}
+
 /** The plugin {@link elarionUiModules} returns: assignable to Vite's `Plugin`. */
 export interface UiModulesPlugin {
   readonly name: string
   configResolved(config: { readonly root: string }): void
-  resolveId(id: string): string | undefined
+  resolveId(source: string, importer?: string): string | undefined
   load(id: string): string | undefined
   readonly transform: {
     readonly order: "pre"
@@ -125,15 +213,22 @@ export interface UiModulesPlugin {
  * export default defineConfig({ plugins: [elarionUiModules(), react(), tailwindcss()] })
  * ```
  */
-export function elarionUiModules(): UiModulesPlugin {
+export function elarionUiModules(options: UiModulesPluginOptions = {}): UiModulesPlugin {
   let modules: UiModulePackage[] = []
+  let checkImport: ImportCheck | undefined
   return {
     name: "elarion:ui-modules",
     configResolved(config) {
       modules = findUiModules(config.root)
+      checkImport = options.checkImports === false ? undefined : createImportCheck(modules)
     },
-    resolveId(id) {
-      return id === uiModulesId ? resolvedUiModulesId : undefined
+    resolveId(source, importer) {
+      if (source === uiModulesId) return resolvedUiModulesId
+      if (checkImport !== undefined && importer !== undefined) {
+        const error = checkImport(importer, source)
+        if (error !== undefined) throw new Error(error)
+      }
+      return undefined
     },
     load(id) {
       return id === resolvedUiModulesId ? uiModulesCode(modules) : undefined
@@ -152,6 +247,7 @@ export function elarionUiModules(): UiModulesPlugin {
 
 interface PackageJson {
   readonly dependencies?: unknown
+  readonly peerDependencies?: unknown
   readonly devDependencies?: unknown
   readonly elarion?: unknown
 }
