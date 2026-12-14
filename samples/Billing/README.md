@@ -97,6 +97,17 @@ the module's `[RequiredPort]` `IBookingTargets`. Billing adopts it like any suit
   [ADR-0201](../../docs/decisions/0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md)).
   The Clients module offers the package's `BookTimeSheet` on a client's row, shown only while TimeTracking is on and
   the caller may book.
+- **Its place in the sidebar, by the application** — the module ranks its "Time" item last (`order: 30`); `main.tsx`
+  places it between Clients and Invoices with `place(shellNavigation, { "time-tracking.time": { order: 15 } })` in the
+  registry's options, without editing the module
+  ([ADR-0216](../../docs/decisions/0216-the-application-places-modules-contributions.md)). A placement can also move an
+  item to a section, relabel it or hide it.
+- **One package, both halves** — `Acme.TimeTracking` names its UI package (`ElarionUiPackage`) and declares the static
+  web assets SDK, so a packed `Acme.TimeTracking` carries the built `web/` as well
+  ([ADR-0215](../../docs/decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md)). An
+  application outside this repository references that one package from its host, sets `ElarionUiPackagesDirectory`, and
+  depends on the copy its host's build makes (`"@acme/time-tracking": "file:.elarion/ui-packages/Acme.TimeTracking"`).
+  Billing itself references the project, so here the UI package stays a member of the npm workspace.
 
 ## Frontend modules
 

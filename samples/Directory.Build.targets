@@ -14,6 +14,12 @@
        to that file. -->
   <Import Project="$(MSBuildThisFileDirectory)../src/Elarion.Sql/buildTransitive/Elarion.Sql.targets"/>
 
+  <!-- And Elarion.AspNetCore's, which a web host gets from the package: a packaged module's UI package, which its
+       project names to pack as static web assets (ADR-0215), is no static asset of the host. A host that references the
+       module as a project keeps the UI package a workspace member; one that references its package copies it into its
+       web application when it names ElarionUiPackagesDirectory. -->
+  <Import Project="$(MSBuildThisFileDirectory)../src/Elarion.AspNetCore/buildTransitive/Elarion.AspNetCore.targets"/>
+
   <!-- The contracts generator, which writes what a [DeclaredError] type says about itself (ADR-0210). A package consumer
        gets it with Elarion.Abstractions, in every assembly that has that package in its graph, a contract assembly
        included; the samples reference the project, so it is referenced here for all of them. It writes nothing for an
