@@ -1024,21 +1024,30 @@ minor releases may include breaking changes.
     (`ELRPC031`). `Elarion.Abstractions` now bundles a generator that writes the code and the kind into the type as
     static members (`IDeclaredError<TSelf>`), in a contract assembly as in any other; each `TError` of a result is
     constrained to that interface. `ELRPC020` (an invalid code, the kind `DecisionRequired`) is reported where the
-    error is declared.
+    error is declared. A declared error that is a class must be `sealed` (`ELRPC033`): a derived error passed as its
+    base would be read as the base's case.
   - A `switch` expression that misses a case no longer builds: the `Elarion` package adds the compiler's `CS8509` to
     `WarningsAsErrors`, for every switch expression of an assembly that has the package in its graph, over an
     enumeration as much as over a result. Add the missing arm, or add `CS8509` to `WarningsNotAsErrors` to get the
-    warning back. A `switch` statement over a result that leaves a case without a section is the new error
-    `ELRPC032`; a `default` section handles the remaining cases unless it only throws.
+    warning back. A `switch` statement over a result that leaves a case unhandled is the new error `ELRPC032`. A
+    catch-all (`default`, `_`, `var`) handles the remaining cases unless it can only throw; one that throws is
+    reported with the cases it hides, in a statement and in an expression (`_ => throw …`). After a statement whose
+    sections all return, throw behind the `switch`.
+  - A handler is registered under the result it returns, and under `Result<T>`. Code that names
+    `IHandler<TRequest, X>` with other declared errors than the handler's compiled before and failed when it was
+    resolved; it is now the error `ELRPC034`, which is how a caller that injects a handler directly learns that the
+    handler gained or lost a declared error.
   - An application decorator (`[HandlerDecorator]`) around a handler with declared errors is closed over the handler's
-    result, not over `Result<T>`. One written over `TResponse : IResultError` needs no change; one that named
-    `Result<T>` is written over `IValueResult<TResponse, TValue>`, the new interface with `Value`, `Success(value)` and
-    `Failure(error)` that `Result<T>` and every `Result<T, TError…>` implement.
+    result, not over `Result<T>`. One written over `TResponse : IResultError` needs no change. One that tests
+    `response is Result<Order>` in its body still compiles, and the test is false for such a handler: write it over
+    `IValueResult<TResponse, Order>`, the new interface with `Value`, `Success(value)` and `Failure(error)` that
+    `Result<T>` and every `Result<T, TError…>` implement.
   - `VisibilityDecorator` and `PreviewDecorator` take the response as a third type argument
     (`VisibilityDecorator<TRequest, TResponse, TValue>`); `ErrorUnionCaller` is removed and `ErrorUnionHandler` takes
     no conversion delegate. Generated code names them, so only code that constructs them by hand changes.
-  - An `AppError` whose `Data` is a declared error under that error's code is that case when it enters a result with
-    declared errors, also when the handler returns it itself.
+  - An `AppError` that is exactly what a declared error is described as (the error as `Data`, with its code, kind and
+    message) is that case when it enters a result with declared errors, also when the handler returns it itself. An
+    error whose kind or message was changed stays an `AppError`.
 - **Upload `Location` headers and the cross-origin protection follow the public base URL** (`Elarion.Blobs.Tus`,
   `Elarion.AspNetCore`, spec 0054). The tus endpoints start their `Location` header with `IPublicBaseUrl` when the host
   knows one, and build it from the request as before when it does not. The cross-origin protection treats the public
@@ -1607,7 +1616,8 @@ minor releases may include breaking changes.
   command that stores its failures (`StoreFailures`) and failed with a declared error could not store it: the envelope
   is written with the framework's JSON metadata, which knows no module's types, so the write threw
   `NotSupportedException`. The error's data is now written with the metadata of its own type, and a replay reads it
-  back as its case, for a caller in process as for a transport.
+  back as its case, for a caller in process as for a transport. A failure stored before the error's kind, message or
+  shape changed is replayed as the error that was stored.
 - **A module's settings need no JSON context of their own** (`Elarion.Generators`). The settings manager stores each
   value as JSON, but a module's generated JSON metadata held only its contract types, so saving a module's `bool?`
   setting failed at run time until the module declared a `JsonSerializerContext` listing it. The module's generated

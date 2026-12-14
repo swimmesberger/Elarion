@@ -2,12 +2,123 @@ using System.Runtime.CompilerServices;
 
 namespace Elarion.Abstractions;
 
-/// <summary>The sentinel a <c>default</c>-initialized result with declared errors holds.</summary>
+/// <summary>What the results with declared errors share: the sentinel of a <c>default</c> result, and how a declared
+/// error is described as an <see cref="AppError"/> and recognised in one.</summary>
 internal static class ErrorUnionDefaults {
     public static readonly AppError Uninitialized = new() {
         Kind = ErrorKind.Internal,
         Message = "Uninitialized result: the result was default-initialized instead of being created from a value or an error."
     };
+
+    /// <summary>The <see cref="AppError"/> a declared error is read as: its code, kind and message, and itself as data.</summary>
+    public static AppError Describe<TError>(object error) where TError : IDeclaredError<TError> {
+        return AppError.Create(TError.Kind, ((TError)error).Message, TError.Code, error);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="error"/> is exactly what <see cref="Describe{TError}"/> answers for the declared error it
+    /// carries. Only then is turning it back into the case lossless.
+    /// </summary>
+    public static bool Describes<TError>(AppError error) where TError : IDeclaredError<TError> {
+        return error.Data is TError declared
+               && error.Code == TError.Code
+               && error.Kind == TError.Kind
+               && error.Message == declared.Message;
+    }
+
+    // The Error of each arity. They take the fields instead of the result, and the results' getters only call them:
+    // a getter that small is inlined into generic code that reads Error through IResultError, so the result is not
+    // boxed for the call, with or without profile-guided optimization.
+
+    public static AppError Error<TError1>(byte @case, object? error)
+        where TError1 : IDeclaredError<TError1> {
+        return @case switch {
+            1 => default!,
+            2 => Describe<TError1>(error!),
+            255 => (AppError)error!,
+            _ => Uninitialized
+        };
+    }
+
+    public static AppError Error<TError1, TError2>(byte @case, object? error)
+        where TError1 : IDeclaredError<TError1>
+        where TError2 : IDeclaredError<TError2> {
+        return @case switch {
+            1 => default!,
+            2 => Describe<TError1>(error!),
+            3 => Describe<TError2>(error!),
+            255 => (AppError)error!,
+            _ => Uninitialized
+        };
+    }
+
+    public static AppError Error<TError1, TError2, TError3>(byte @case, object? error)
+        where TError1 : IDeclaredError<TError1>
+        where TError2 : IDeclaredError<TError2>
+        where TError3 : IDeclaredError<TError3> {
+        return @case switch {
+            1 => default!,
+            2 => Describe<TError1>(error!),
+            3 => Describe<TError2>(error!),
+            4 => Describe<TError3>(error!),
+            255 => (AppError)error!,
+            _ => Uninitialized
+        };
+    }
+
+    public static AppError Error<TError1, TError2, TError3, TError4>(byte @case, object? error)
+        where TError1 : IDeclaredError<TError1>
+        where TError2 : IDeclaredError<TError2>
+        where TError3 : IDeclaredError<TError3>
+        where TError4 : IDeclaredError<TError4> {
+        return @case switch {
+            1 => default!,
+            2 => Describe<TError1>(error!),
+            3 => Describe<TError2>(error!),
+            4 => Describe<TError3>(error!),
+            5 => Describe<TError4>(error!),
+            255 => (AppError)error!,
+            _ => Uninitialized
+        };
+    }
+
+    public static AppError Error<TError1, TError2, TError3, TError4, TError5>(byte @case, object? error)
+        where TError1 : IDeclaredError<TError1>
+        where TError2 : IDeclaredError<TError2>
+        where TError3 : IDeclaredError<TError3>
+        where TError4 : IDeclaredError<TError4>
+        where TError5 : IDeclaredError<TError5> {
+        return @case switch {
+            1 => default!,
+            2 => Describe<TError1>(error!),
+            3 => Describe<TError2>(error!),
+            4 => Describe<TError3>(error!),
+            5 => Describe<TError4>(error!),
+            6 => Describe<TError5>(error!),
+            255 => (AppError)error!,
+            _ => Uninitialized
+        };
+    }
+
+    public static AppError Error<TError1, TError2, TError3, TError4, TError5, TError6>(byte @case, object? error)
+        where TError1 : IDeclaredError<TError1>
+        where TError2 : IDeclaredError<TError2>
+        where TError3 : IDeclaredError<TError3>
+        where TError4 : IDeclaredError<TError4>
+        where TError5 : IDeclaredError<TError5>
+        where TError6 : IDeclaredError<TError6> {
+        return @case switch {
+            1 => default!,
+            2 => Describe<TError1>(error!),
+            3 => Describe<TError2>(error!),
+            4 => Describe<TError3>(error!),
+            5 => Describe<TError4>(error!),
+            6 => Describe<TError5>(error!),
+            7 => Describe<TError6>(error!),
+            255 => (AppError)error!,
+            _ => Uninitialized
+        };
+    }
 }
 
 /// <summary>
@@ -143,30 +254,26 @@ public readonly struct Result<T, TError1> : Result<T, TError1>.IUnionMembers,
     /// <summary>
     /// The failure as an <see cref="AppError"/>, which a pipeline stage and a transport read. A declared error is
     /// described at that moment, with its code, kind and message and itself as <see cref="AppError.Data"/>, so each
-    /// read of a declared error builds a new <see cref="AppError"/>: read it once. Only valid when
-    /// <see cref="IsSuccess"/> is <see langword="false"/>.
+    /// read of a declared error builds a new <see cref="AppError"/>: a stage that needs it more than once keeps it.
+    /// Only valid when <see cref="IsSuccess"/> is <see langword="false"/>.
     /// </summary>
-    public AppError Error => _case switch {
-        1 => default!,
-        2 => AppError.Create(TError1.Kind, ((TError1)_error!).Message, TError1.Code, _error),
-        255 => (AppError)_error!,
-        _ => ErrorUnionDefaults.Uninitialized
-    };
+    public AppError Error => ErrorUnionDefaults.Error<TError1>(_case, _error);
 
     /// <summary>Creates a successful result wrapping <paramref name="value"/>.</summary>
     public static Result<T, TError1> Success(T value) => new(value);
 
     /// <summary>
-    /// Creates a failed result from <paramref name="error"/>. An error whose <see cref="AppError.Data"/> is a declared
-    /// error of this result, under that error's code, becomes that case again; any other error is the
-    /// <see cref="AppError"/> case. So a stage that copies an error hands a caller the case, not a description of it.
+    /// Creates a failed result from <paramref name="error"/>. An error that is exactly what a declared error of this
+    /// result describes (that error as <see cref="AppError.Data"/>, with its code, kind and message) becomes that case
+    /// again, so a failure forwarded from another handler or replayed from a store reaches a caller as its case. Any
+    /// other error is the <see cref="AppError"/> case and is kept as it is: an error whose kind or message a stage
+    /// changed is not turned back into the case, which would undo the change.
     /// </summary>
     public static Result<T, TError1> Failure(AppError error) => FromError(error);
 
     private static Result<T, TError1> FromError(AppError error) {
         System.ArgumentNullException.ThrowIfNull(error);
-        var code = error.Code;
-        if (error.Data is TError1 && code == TError1.Code) return new(error.Data, 2);
+        if (ErrorUnionDefaults.Describes<TError1>(error)) return new(error.Data!, 2);
 
         return new(error, 255);
     }
@@ -324,32 +431,27 @@ public readonly struct Result<T, TError1, TError2> : Result<T, TError1, TError2>
     /// <summary>
     /// The failure as an <see cref="AppError"/>, which a pipeline stage and a transport read. A declared error is
     /// described at that moment, with its code, kind and message and itself as <see cref="AppError.Data"/>, so each
-    /// read of a declared error builds a new <see cref="AppError"/>: read it once. Only valid when
-    /// <see cref="IsSuccess"/> is <see langword="false"/>.
+    /// read of a declared error builds a new <see cref="AppError"/>: a stage that needs it more than once keeps it.
+    /// Only valid when <see cref="IsSuccess"/> is <see langword="false"/>.
     /// </summary>
-    public AppError Error => _case switch {
-        1 => default!,
-        2 => AppError.Create(TError1.Kind, ((TError1)_error!).Message, TError1.Code, _error),
-        3 => AppError.Create(TError2.Kind, ((TError2)_error!).Message, TError2.Code, _error),
-        255 => (AppError)_error!,
-        _ => ErrorUnionDefaults.Uninitialized
-    };
+    public AppError Error => ErrorUnionDefaults.Error<TError1, TError2>(_case, _error);
 
     /// <summary>Creates a successful result wrapping <paramref name="value"/>.</summary>
     public static Result<T, TError1, TError2> Success(T value) => new(value);
 
     /// <summary>
-    /// Creates a failed result from <paramref name="error"/>. An error whose <see cref="AppError.Data"/> is a declared
-    /// error of this result, under that error's code, becomes that case again; any other error is the
-    /// <see cref="AppError"/> case. So a stage that copies an error hands a caller the case, not a description of it.
+    /// Creates a failed result from <paramref name="error"/>. An error that is exactly what a declared error of this
+    /// result describes (that error as <see cref="AppError.Data"/>, with its code, kind and message) becomes that case
+    /// again, so a failure forwarded from another handler or replayed from a store reaches a caller as its case. Any
+    /// other error is the <see cref="AppError"/> case and is kept as it is: an error whose kind or message a stage
+    /// changed is not turned back into the case, which would undo the change.
     /// </summary>
     public static Result<T, TError1, TError2> Failure(AppError error) => FromError(error);
 
     private static Result<T, TError1, TError2> FromError(AppError error) {
         System.ArgumentNullException.ThrowIfNull(error);
-        var code = error.Code;
-        if (error.Data is TError1 && code == TError1.Code) return new(error.Data, 2);
-        if (error.Data is TError2 && code == TError2.Code) return new(error.Data, 3);
+        if (ErrorUnionDefaults.Describes<TError1>(error)) return new(error.Data!, 2);
+        if (ErrorUnionDefaults.Describes<TError2>(error)) return new(error.Data!, 3);
 
         return new(error, 255);
     }
@@ -525,34 +627,28 @@ public readonly struct Result<T, TError1, TError2, TError3> : Result<T, TError1,
     /// <summary>
     /// The failure as an <see cref="AppError"/>, which a pipeline stage and a transport read. A declared error is
     /// described at that moment, with its code, kind and message and itself as <see cref="AppError.Data"/>, so each
-    /// read of a declared error builds a new <see cref="AppError"/>: read it once. Only valid when
-    /// <see cref="IsSuccess"/> is <see langword="false"/>.
+    /// read of a declared error builds a new <see cref="AppError"/>: a stage that needs it more than once keeps it.
+    /// Only valid when <see cref="IsSuccess"/> is <see langword="false"/>.
     /// </summary>
-    public AppError Error => _case switch {
-        1 => default!,
-        2 => AppError.Create(TError1.Kind, ((TError1)_error!).Message, TError1.Code, _error),
-        3 => AppError.Create(TError2.Kind, ((TError2)_error!).Message, TError2.Code, _error),
-        4 => AppError.Create(TError3.Kind, ((TError3)_error!).Message, TError3.Code, _error),
-        255 => (AppError)_error!,
-        _ => ErrorUnionDefaults.Uninitialized
-    };
+    public AppError Error => ErrorUnionDefaults.Error<TError1, TError2, TError3>(_case, _error);
 
     /// <summary>Creates a successful result wrapping <paramref name="value"/>.</summary>
     public static Result<T, TError1, TError2, TError3> Success(T value) => new(value);
 
     /// <summary>
-    /// Creates a failed result from <paramref name="error"/>. An error whose <see cref="AppError.Data"/> is a declared
-    /// error of this result, under that error's code, becomes that case again; any other error is the
-    /// <see cref="AppError"/> case. So a stage that copies an error hands a caller the case, not a description of it.
+    /// Creates a failed result from <paramref name="error"/>. An error that is exactly what a declared error of this
+    /// result describes (that error as <see cref="AppError.Data"/>, with its code, kind and message) becomes that case
+    /// again, so a failure forwarded from another handler or replayed from a store reaches a caller as its case. Any
+    /// other error is the <see cref="AppError"/> case and is kept as it is: an error whose kind or message a stage
+    /// changed is not turned back into the case, which would undo the change.
     /// </summary>
     public static Result<T, TError1, TError2, TError3> Failure(AppError error) => FromError(error);
 
     private static Result<T, TError1, TError2, TError3> FromError(AppError error) {
         System.ArgumentNullException.ThrowIfNull(error);
-        var code = error.Code;
-        if (error.Data is TError1 && code == TError1.Code) return new(error.Data, 2);
-        if (error.Data is TError2 && code == TError2.Code) return new(error.Data, 3);
-        if (error.Data is TError3 && code == TError3.Code) return new(error.Data, 4);
+        if (ErrorUnionDefaults.Describes<TError1>(error)) return new(error.Data!, 2);
+        if (ErrorUnionDefaults.Describes<TError2>(error)) return new(error.Data!, 3);
+        if (ErrorUnionDefaults.Describes<TError3>(error)) return new(error.Data!, 4);
 
         return new(error, 255);
     }
@@ -746,36 +842,29 @@ public readonly struct Result<T, TError1, TError2, TError3, TError4> : Result<T,
     /// <summary>
     /// The failure as an <see cref="AppError"/>, which a pipeline stage and a transport read. A declared error is
     /// described at that moment, with its code, kind and message and itself as <see cref="AppError.Data"/>, so each
-    /// read of a declared error builds a new <see cref="AppError"/>: read it once. Only valid when
-    /// <see cref="IsSuccess"/> is <see langword="false"/>.
+    /// read of a declared error builds a new <see cref="AppError"/>: a stage that needs it more than once keeps it.
+    /// Only valid when <see cref="IsSuccess"/> is <see langword="false"/>.
     /// </summary>
-    public AppError Error => _case switch {
-        1 => default!,
-        2 => AppError.Create(TError1.Kind, ((TError1)_error!).Message, TError1.Code, _error),
-        3 => AppError.Create(TError2.Kind, ((TError2)_error!).Message, TError2.Code, _error),
-        4 => AppError.Create(TError3.Kind, ((TError3)_error!).Message, TError3.Code, _error),
-        5 => AppError.Create(TError4.Kind, ((TError4)_error!).Message, TError4.Code, _error),
-        255 => (AppError)_error!,
-        _ => ErrorUnionDefaults.Uninitialized
-    };
+    public AppError Error => ErrorUnionDefaults.Error<TError1, TError2, TError3, TError4>(_case, _error);
 
     /// <summary>Creates a successful result wrapping <paramref name="value"/>.</summary>
     public static Result<T, TError1, TError2, TError3, TError4> Success(T value) => new(value);
 
     /// <summary>
-    /// Creates a failed result from <paramref name="error"/>. An error whose <see cref="AppError.Data"/> is a declared
-    /// error of this result, under that error's code, becomes that case again; any other error is the
-    /// <see cref="AppError"/> case. So a stage that copies an error hands a caller the case, not a description of it.
+    /// Creates a failed result from <paramref name="error"/>. An error that is exactly what a declared error of this
+    /// result describes (that error as <see cref="AppError.Data"/>, with its code, kind and message) becomes that case
+    /// again, so a failure forwarded from another handler or replayed from a store reaches a caller as its case. Any
+    /// other error is the <see cref="AppError"/> case and is kept as it is: an error whose kind or message a stage
+    /// changed is not turned back into the case, which would undo the change.
     /// </summary>
     public static Result<T, TError1, TError2, TError3, TError4> Failure(AppError error) => FromError(error);
 
     private static Result<T, TError1, TError2, TError3, TError4> FromError(AppError error) {
         System.ArgumentNullException.ThrowIfNull(error);
-        var code = error.Code;
-        if (error.Data is TError1 && code == TError1.Code) return new(error.Data, 2);
-        if (error.Data is TError2 && code == TError2.Code) return new(error.Data, 3);
-        if (error.Data is TError3 && code == TError3.Code) return new(error.Data, 4);
-        if (error.Data is TError4 && code == TError4.Code) return new(error.Data, 5);
+        if (ErrorUnionDefaults.Describes<TError1>(error)) return new(error.Data!, 2);
+        if (ErrorUnionDefaults.Describes<TError2>(error)) return new(error.Data!, 3);
+        if (ErrorUnionDefaults.Describes<TError3>(error)) return new(error.Data!, 4);
+        if (ErrorUnionDefaults.Describes<TError4>(error)) return new(error.Data!, 5);
 
         return new(error, 255);
     }
@@ -987,38 +1076,30 @@ public readonly struct Result<T, TError1, TError2, TError3, TError4, TError5> : 
     /// <summary>
     /// The failure as an <see cref="AppError"/>, which a pipeline stage and a transport read. A declared error is
     /// described at that moment, with its code, kind and message and itself as <see cref="AppError.Data"/>, so each
-    /// read of a declared error builds a new <see cref="AppError"/>: read it once. Only valid when
-    /// <see cref="IsSuccess"/> is <see langword="false"/>.
+    /// read of a declared error builds a new <see cref="AppError"/>: a stage that needs it more than once keeps it.
+    /// Only valid when <see cref="IsSuccess"/> is <see langword="false"/>.
     /// </summary>
-    public AppError Error => _case switch {
-        1 => default!,
-        2 => AppError.Create(TError1.Kind, ((TError1)_error!).Message, TError1.Code, _error),
-        3 => AppError.Create(TError2.Kind, ((TError2)_error!).Message, TError2.Code, _error),
-        4 => AppError.Create(TError3.Kind, ((TError3)_error!).Message, TError3.Code, _error),
-        5 => AppError.Create(TError4.Kind, ((TError4)_error!).Message, TError4.Code, _error),
-        6 => AppError.Create(TError5.Kind, ((TError5)_error!).Message, TError5.Code, _error),
-        255 => (AppError)_error!,
-        _ => ErrorUnionDefaults.Uninitialized
-    };
+    public AppError Error => ErrorUnionDefaults.Error<TError1, TError2, TError3, TError4, TError5>(_case, _error);
 
     /// <summary>Creates a successful result wrapping <paramref name="value"/>.</summary>
     public static Result<T, TError1, TError2, TError3, TError4, TError5> Success(T value) => new(value);
 
     /// <summary>
-    /// Creates a failed result from <paramref name="error"/>. An error whose <see cref="AppError.Data"/> is a declared
-    /// error of this result, under that error's code, becomes that case again; any other error is the
-    /// <see cref="AppError"/> case. So a stage that copies an error hands a caller the case, not a description of it.
+    /// Creates a failed result from <paramref name="error"/>. An error that is exactly what a declared error of this
+    /// result describes (that error as <see cref="AppError.Data"/>, with its code, kind and message) becomes that case
+    /// again, so a failure forwarded from another handler or replayed from a store reaches a caller as its case. Any
+    /// other error is the <see cref="AppError"/> case and is kept as it is: an error whose kind or message a stage
+    /// changed is not turned back into the case, which would undo the change.
     /// </summary>
     public static Result<T, TError1, TError2, TError3, TError4, TError5> Failure(AppError error) => FromError(error);
 
     private static Result<T, TError1, TError2, TError3, TError4, TError5> FromError(AppError error) {
         System.ArgumentNullException.ThrowIfNull(error);
-        var code = error.Code;
-        if (error.Data is TError1 && code == TError1.Code) return new(error.Data, 2);
-        if (error.Data is TError2 && code == TError2.Code) return new(error.Data, 3);
-        if (error.Data is TError3 && code == TError3.Code) return new(error.Data, 4);
-        if (error.Data is TError4 && code == TError4.Code) return new(error.Data, 5);
-        if (error.Data is TError5 && code == TError5.Code) return new(error.Data, 6);
+        if (ErrorUnionDefaults.Describes<TError1>(error)) return new(error.Data!, 2);
+        if (ErrorUnionDefaults.Describes<TError2>(error)) return new(error.Data!, 3);
+        if (ErrorUnionDefaults.Describes<TError3>(error)) return new(error.Data!, 4);
+        if (ErrorUnionDefaults.Describes<TError4>(error)) return new(error.Data!, 5);
+        if (ErrorUnionDefaults.Describes<TError5>(error)) return new(error.Data!, 6);
 
         return new(error, 255);
     }
@@ -1248,40 +1329,31 @@ public readonly struct Result<T, TError1, TError2, TError3, TError4, TError5, TE
     /// <summary>
     /// The failure as an <see cref="AppError"/>, which a pipeline stage and a transport read. A declared error is
     /// described at that moment, with its code, kind and message and itself as <see cref="AppError.Data"/>, so each
-    /// read of a declared error builds a new <see cref="AppError"/>: read it once. Only valid when
-    /// <see cref="IsSuccess"/> is <see langword="false"/>.
+    /// read of a declared error builds a new <see cref="AppError"/>: a stage that needs it more than once keeps it.
+    /// Only valid when <see cref="IsSuccess"/> is <see langword="false"/>.
     /// </summary>
-    public AppError Error => _case switch {
-        1 => default!,
-        2 => AppError.Create(TError1.Kind, ((TError1)_error!).Message, TError1.Code, _error),
-        3 => AppError.Create(TError2.Kind, ((TError2)_error!).Message, TError2.Code, _error),
-        4 => AppError.Create(TError3.Kind, ((TError3)_error!).Message, TError3.Code, _error),
-        5 => AppError.Create(TError4.Kind, ((TError4)_error!).Message, TError4.Code, _error),
-        6 => AppError.Create(TError5.Kind, ((TError5)_error!).Message, TError5.Code, _error),
-        7 => AppError.Create(TError6.Kind, ((TError6)_error!).Message, TError6.Code, _error),
-        255 => (AppError)_error!,
-        _ => ErrorUnionDefaults.Uninitialized
-    };
+    public AppError Error => ErrorUnionDefaults.Error<TError1, TError2, TError3, TError4, TError5, TError6>(_case, _error);
 
     /// <summary>Creates a successful result wrapping <paramref name="value"/>.</summary>
     public static Result<T, TError1, TError2, TError3, TError4, TError5, TError6> Success(T value) => new(value);
 
     /// <summary>
-    /// Creates a failed result from <paramref name="error"/>. An error whose <see cref="AppError.Data"/> is a declared
-    /// error of this result, under that error's code, becomes that case again; any other error is the
-    /// <see cref="AppError"/> case. So a stage that copies an error hands a caller the case, not a description of it.
+    /// Creates a failed result from <paramref name="error"/>. An error that is exactly what a declared error of this
+    /// result describes (that error as <see cref="AppError.Data"/>, with its code, kind and message) becomes that case
+    /// again, so a failure forwarded from another handler or replayed from a store reaches a caller as its case. Any
+    /// other error is the <see cref="AppError"/> case and is kept as it is: an error whose kind or message a stage
+    /// changed is not turned back into the case, which would undo the change.
     /// </summary>
     public static Result<T, TError1, TError2, TError3, TError4, TError5, TError6> Failure(AppError error) => FromError(error);
 
     private static Result<T, TError1, TError2, TError3, TError4, TError5, TError6> FromError(AppError error) {
         System.ArgumentNullException.ThrowIfNull(error);
-        var code = error.Code;
-        if (error.Data is TError1 && code == TError1.Code) return new(error.Data, 2);
-        if (error.Data is TError2 && code == TError2.Code) return new(error.Data, 3);
-        if (error.Data is TError3 && code == TError3.Code) return new(error.Data, 4);
-        if (error.Data is TError4 && code == TError4.Code) return new(error.Data, 5);
-        if (error.Data is TError5 && code == TError5.Code) return new(error.Data, 6);
-        if (error.Data is TError6 && code == TError6.Code) return new(error.Data, 7);
+        if (ErrorUnionDefaults.Describes<TError1>(error)) return new(error.Data!, 2);
+        if (ErrorUnionDefaults.Describes<TError2>(error)) return new(error.Data!, 3);
+        if (ErrorUnionDefaults.Describes<TError3>(error)) return new(error.Data!, 4);
+        if (ErrorUnionDefaults.Describes<TError4>(error)) return new(error.Data!, 5);
+        if (ErrorUnionDefaults.Describes<TError5>(error)) return new(error.Data!, 6);
+        if (ErrorUnionDefaults.Describes<TError6>(error)) return new(error.Data!, 7);
 
         return new(error, 255);
     }

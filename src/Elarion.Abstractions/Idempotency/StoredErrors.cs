@@ -26,7 +26,9 @@ public static class StoredErrors {
     /// <summary>
     /// A stored error whose code is the code of the declared error <typeparamref name="TError"/>, with its payload read
     /// back as that type, so a result with declared errors takes it as the case again. Any other error is returned as
-    /// it is.
+    /// it is, and so is one whose payload no longer reads as <typeparamref name="TError"/> because the type changed
+    /// since the failure was stored: the replay then answers the stored error as an <see cref="AppError"/>, which is
+    /// what a transport sent the first time.
     /// </summary>
     /// <typeparam name="TError">A declared error of the handler's result.</typeparam>
     public static AppError ReadDeclared<TError>(AppError error, JsonSerializerOptions options)
@@ -36,7 +38,14 @@ public static class StoredErrors {
         if (error.Data is not JsonElement stored || error.Code != TError.Code)
             return error;
 
-        var declared = stored.Deserialize((JsonTypeInfo<TError>)options.GetTypeInfo(typeof(TError)));
-        return declared is null ? error : error with { Data = declared };
+        try {
+            var declared = stored.Deserialize((JsonTypeInfo<TError>)options.GetTypeInfo(typeof(TError)));
+            return declared is null ? error : error with { Data = declared };
+        }
+        catch (JsonException) {
+            // A member was added as required, or changed its type. Failing here would fail every retry of the
+            // request until the stored result expires.
+            return error;
+        }
     }
 }

@@ -127,9 +127,11 @@ public sealed partial class ResultWithErrorsTests {
     }
 
     [Fact]
-    public void AnAppErrorThatCarriesACase_UnderThatCasesCode_IsTheCase() {
+    public void AnAppErrorThatIsWhatACaseDescribes_IsTheCase() {
+        // What a forwarded failure and a replayed one are: the description of a case, handed back as an error.
         var missing = new OrderNotFound(4);
-        var described = AppError.NotFound("No such order.", "orders.not_found", missing);
+        Result<string, OrderNotFound, OrderClosed> first = missing;
+        var described = first.Error;
 
         var failed = Result<string, OrderNotFound, OrderClosed>.Failure(described);
         Result<string, OrderNotFound, OrderClosed> returned = described;
@@ -140,7 +142,7 @@ public sealed partial class ResultWithErrorsTests {
 
     [Fact]
     public void AnAppErrorWithACaseAsData_UnderAnotherCode_StaysAnAppError() {
-        var forwarded = AppError.NotFound("No such order.", "warehouse.order_unknown", new OrderNotFound(4));
+        var forwarded = AppError.NotFound("The resource was not found.", "warehouse.order_unknown", new OrderNotFound(4));
 
         var result = Result<string, OrderNotFound, OrderClosed>.Failure(forwarded);
 
@@ -149,10 +151,36 @@ public sealed partial class ResultWithErrorsTests {
     }
 
     [Fact]
+    public void AnErrorAStageChanged_KeepsTheChange_AndIsNotTheCaseAgain() {
+        // Turning it back into the case would describe it anew and undo what the stage did, on the wire as well.
+        Result<string, OrderNotFound> result = new OrderNotFound(4);
+
+        var reworded = Result<string, OrderNotFound>.Failure(result.Error with { Message = "Order 4 was archived on Monday." });
+        var hidden = Result<string, OrderNotFound>.Failure(result.Error with { Kind = ErrorKind.Forbidden });
+
+        (reworded is OrderNotFound).Should().BeFalse();
+        reworded.Error.Message.Should().Be("Order 4 was archived on Monday.");
+        reworded.Error.Data.Should().Be(new OrderNotFound(4), "the error still carries what the handler answered");
+        (hidden is OrderNotFound).Should().BeFalse();
+        hidden.Error.Kind.Should().Be(ErrorKind.Forbidden);
+    }
+
+    [Fact]
+    public void AnErrorWithItsOwnMessage_IsTheCase_OnlyUnderThatMessage() {
+        Result<string, OrderRefused> refused = new OrderRefused("The order exceeds the credit limit.");
+
+        var same = Result<string, OrderRefused>.Failure(refused.Error);
+        var other = Result<string, OrderRefused>.Failure(refused.Error with { Message = "Refused." });
+
+        (same is OrderRefused { Message: "The order exceeds the credit limit." }).Should().BeTrue();
+        (other is OrderRefused).Should().BeFalse();
+    }
+
+    [Fact]
     public void AStructError_IsDescribedAndTakenBack() {
         Result<string, OrderTooLarge> result = new OrderTooLarge(900);
 
-        var back = Result<string, OrderTooLarge>.Failure(result.Error with { Message = "copied" });
+        var back = Result<string, OrderTooLarge>.Failure(result.Error);
 
         (back is OrderTooLarge { Lines: 900 }).Should().BeTrue();
     }

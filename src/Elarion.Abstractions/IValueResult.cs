@@ -6,12 +6,18 @@ namespace Elarion.Abstractions;
 /// a response (one that hides members of the value, stamps it, or reads it back from a store) is written against this
 /// contract, so it carries whichever result the handler returns.
 /// </summary>
+/// <remarks>
+/// A framework stage names the value as a third type parameter, which the generator closes. An application decorator
+/// (<c>[HandlerDecorator]</c>) has two type parameters, so it names the value's type in its constraint and attaches
+/// to the handlers that answer with that value.
+/// </remarks>
 /// <typeparam name="TSelf">The concrete result type.</typeparam>
 /// <typeparam name="TValue">The success value.</typeparam>
 /// <example>
 /// <code>
-/// public sealed class Stamp&lt;TRequest, TResponse, TValue&gt;(IHandler&lt;TRequest, TResponse&gt; inner)
-///     : IHandler&lt;TRequest, TResponse&gt; where TResponse : IValueResult&lt;TResponse, TValue&gt; {
+/// [HandlerDecorator(PipelineStage.Core)]
+/// public sealed class StampOrders&lt;TRequest, TResponse&gt;(IHandler&lt;TRequest, TResponse&gt; inner)
+///     : IHandler&lt;TRequest, TResponse&gt; where TResponse : IValueResult&lt;TResponse, Order&gt; {
 ///     public async ValueTask&lt;TResponse&gt; HandleAsync(TRequest request, CancellationToken ct) {
 ///         var response = await inner.HandleAsync(request, ct);
 ///         return response.IsSuccess ? TResponse.Success(Stamped(response.Value)) : response;

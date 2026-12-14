@@ -132,7 +132,8 @@ internal sealed class ErrorContractScopes {
             return;
 
         var requestType = handlerInterface.TypeArguments[0];
-        // The decorators wrap the pipeline, which answers Result<T> also for a handler with declared errors (ADR-0170).
+        // The decorators wrap the pipeline, which is built over the handler's own result (ADR-0210). Their scopes and
+        // AppliesTo predicates are read against Result<T>, the response the transports and the metadata see.
         var responseType = ErrorUnionShape.TransportResponse(handlerInterface.TypeArguments[1], _compilation);
         foreach (var declaration in HandlerDecoratorDiscovery.Candidates(
                      _decorators, HandlerDecoratorDiscovery.DecoratorKind.Handler, handlerNamespace,

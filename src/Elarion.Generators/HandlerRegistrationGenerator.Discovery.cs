@@ -1006,8 +1006,8 @@ public sealed partial class HandlerRegistrationGenerator {
         if (failureFactory is null)
             return false;
 
-        // A result with declared errors runs its pipeline as Result<T> (ADR-0170), which can fail; callers that read
-        // the handler interface directly (the permission catalog, the manifest) see the union.
+        // A result with declared errors is read here as Result<T>, the response the transports see (ADR-0210), which
+        // can fail; callers that read the handler interface directly (the permission catalog, the manifest) see the union.
         responseType = ErrorUnionShape.TransportResponse(responseType, compilation);
         var constructed = failureFactory.Construct(responseType);
         return SatisfiesType(responseType, constructed);

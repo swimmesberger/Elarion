@@ -40,6 +40,15 @@ public sealed class DeclaredErrorGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    internal static readonly DiagnosticDescriptor DeclaredErrorNotSealedDescriptor = new(
+        "ELRPC033",
+        "Declared error is not sealed",
+        "Declared error '{0}' is a class that is not sealed, so a type derived from it would be read as this case; add "
+        + "the sealed modifier",
+        "Elarion.Operations",
+        DiagnosticSeverity.Error,
+        true);
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
         var errors = context.SyntaxProvider.ForAttributeWithMetadataName(
@@ -136,6 +145,12 @@ public sealed class DeclaredErrorGenerator : IIncrementalGenerator {
             if (current != declaration)
                 containers.Insert(0, PartialDeclaration(current));
         }
+
+        // A result finds the case of an error by the type it is given as. A derived error handed over as its base
+        // would be the base's case, with the base's code, and no switch would reach the arm of the derived one.
+        if (type is { TypeKind: TypeKind.Class, IsSealed: false })
+            diagnostics.Add(DiagnosticInfo.Create(
+                DeclaredErrorNotSealedDescriptor, declaration.Identifier.GetLocation(), display));
 
         string? message = null;
         foreach (var argument in attribute.NamedArguments)

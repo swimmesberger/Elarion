@@ -54,8 +54,8 @@ and any factory takes a specific one: `AppError.Conflict("Seat taken.", code: "s
 
 A handler's own errors are part of its return type. `Result<T, TError1, …>` (up to six declared errors) is a C# union:
 the success value, each **declared error**, or an `AppError`. Each declared error is a `partial` type marked
-`[DeclaredError(code, kind)]`; a generator that comes with `Elarion.Abstractions` writes the code and the kind into the
-type, so a contract assembly declares errors like any other:
+`[DeclaredError(code, kind)]`, a struct or a `sealed` class; a generator that comes with `Elarion.Abstractions` writes
+the code and the kind into the type, so a contract assembly declares errors like any other:
 
 ```csharp
 [DeclaredError("seats.taken", ErrorKind.Conflict, Message = "The seat is taken.")]
@@ -81,12 +81,22 @@ var text = await bookSeat.HandleAsync(command, ct) switch {
 };
 ```
 
-**A switch that misses a case does not build.** When `BookSeat` later declares a second error, every caller that
-switches over its result fails to compile until it handles the new case. For a `switch` expression that is the
-compiler's `CS8509`, which the `Elarion` package turns from a warning into an error for the whole assembly, over an
-enumeration as much as over a result; add `CS8509` to `WarningsNotAsErrors` to get the warning back. A `switch`
-statement the compiler does not check, so `ELRPC032` reports one over a result that leaves a case without a section. A
-`default` section handles the remaining cases, unless all it does is throw.
+**A switch that misses a case does not build.** When `BookSeat` later declares a second error, a caller fails to
+compile until it handles the new case:
+
+- **The handler's result has another type now**, `Result<Booking, SeatTaken, SeatBlocked>`, and that is what the handler
+  is registered under. A caller that still names `IHandler<BookSeat.Command, Result<Booking, SeatTaken>>` gets
+  `ELRPC034` where it names it. A caller behind a contract interface gets the new return type with the interface.
+- **A `switch` expression** over the new result is the compiler's `CS8509`, which the `Elarion` package turns from a
+  warning into an error for the whole assembly, over an enumeration as much as over a result; add `CS8509` to
+  `WarningsNotAsErrors` to get the warning back.
+- **A `switch` statement** the compiler does not check, so `ELRPC032` reports one over a result that leaves a case
+  unhandled. Taking a case apart handles it (`case SeatTaken(var row, var number):`); testing a member
+  (`case SeatTaken { Row: 1 }:`) handles only some of its values.
+- **A catch-all that throws hides nothing.** `default`, `_` and `var` handle the remaining cases only when they do
+  more than throw: `default: throw …;` in a statement and `_ => throw …` in an expression are reported with the cases
+  they would hide (`ELRPC032`). After a statement whose sections all return, throw behind the `switch`, not in a
+  `default` section.
 
 The `AppError` case stays open: it holds what the handler does not own, which the pipeline or a called service answers
 with. The generator derives the operation's error contract from the cases, so the exported schema and the generated
@@ -95,8 +105,9 @@ TypeScript client name each code with the case as its typed `data`.
 The pipeline carries the handler's own result, so a declared error costs no allocation on its way through the stages.
 A stage or a transport that asks for the failure (`result.Error`) reads an `AppError` with the case's code and kind,
 the case as `Data`, and as `Message` the case's own `Message` property, else the attribute's `Message`, else a sentence
-for the kind. An `AppError` that carries a case under that case's code is the case again when it enters the result, so a
-failure a stage rebuilds, or one replayed from the idempotency store, still reaches a caller in process as its case.
+for the kind. An `AppError` that is exactly that description is the case again when it enters the result, so a failure
+a handler forwards from another handler, or one replayed from the idempotency store, reaches a caller in process as its
+case. An error a decorator changed (another message, another kind) stays the `AppError` it was made into.
 Nothing is looked up at run time: the code and the kind are static members of the error type
 ([ADR-0170](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0170-declared-errors-are-the-cases-of-the-result.md),
 [ADR-0210](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0210-the-pipeline-carries-the-handler-s-own-result.md)).

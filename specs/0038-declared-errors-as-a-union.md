@@ -61,6 +61,15 @@ A caller in the same process resolves the handler's own result type and branches
 5. **Given** a `switch` statement over that result without a section for `ThingArchived`, **when** it is built,
    **then** `ELRPC032` names `ThingArchived`; **given** the statement has a `default` section that does more than
    throw, **then** nothing is reported; **given** its `default` section only throws, **then** `ELRPC032` is reported.
+6. **Given** a section that takes a case apart with patterns that always match (`case ThingNotFound(var id):`,
+   `case ThingNotFound { Id: var id }:`), **when** it is built, **then** the case counts as handled; **given** a
+   pattern that tests a member (`case ThingNotFound { Id: 1 }:`), **then** it does not.
+7. **Given** a `switch` whose catch-all can only throw (`default: throw …;`, `case var _: throw …;`, or the arm
+   `_ => throw …` of an expression) and that leaves `ThingArchived` to it, **when** it is built, **then** `ELRPC032`
+   names `ThingArchived`.
+8. **Given** `GetThing` gains the declared error `ThingLocked` and a caller that still injects
+   `IHandler<GetThing, Result<string, ThingNotFound, ThingArchived>>`, **when** the caller is built, **then**
+   `ELRPC034` is reported where the type is named, with the two types the handler is registered under.
 
 ### Carry the handler's result through the pipeline (P1)
 
@@ -118,6 +127,8 @@ The developer learns at build time why a result or a declaration cannot work.
    module's operations do not list the code.
 7. **Given** a type marked `[DeclaredError]` that is not `partial`, or is nested in a type that is not, **when** it is
    built, **then** `ELRPC031` names the type that needs the modifier.
+8. **Given** a class marked `[DeclaredError]` that is not `sealed`, **when** it is built, **then** `ELRPC033` is
+   reported at its declaration; a struct is not reported.
 
 ## Requirements
 
@@ -129,8 +140,9 @@ The developer learns at build time why a result or a declaration cannot work.
 - FR-004: An operation whose handler returns a declared error MUST fail, on every transport, with an `AppError` whose
   code and kind are the case's, whose data is the case, and whose message is the case's `Message` property, else the
   attribute's `Message`, else a sentence for the kind.
-- FR-005: An `AppError` a handler with declared errors returns MUST reach the caller unchanged, except one whose data
-  is a case under that case's code, which MUST be that case.
+- FR-005: An `AppError` a handler with declared errors returns MUST reach the caller unchanged, except one that is
+  exactly what a case is described as (the case as its data, with the case's code, kind and message), which MUST be
+  that case. An error whose kind or message a decorator changed MUST keep the change.
 - FR-006: `IHandler<TRequest, Result<T, TError…>>` MUST be resolvable for each such handler that is not an event
   consumer, be the handler's pipeline, and return the case the handler returned.
 - FR-007: The pipeline and the decorators of such a handler, an application's included, MUST be built over the
@@ -149,14 +161,22 @@ The developer learns at build time why a result or a declaration cannot work.
 - FR-014: Reading a case's code, kind and message MUST NOT use reflection or a lookup at run time.
 - FR-015: The `Elarion.Abstractions` package MUST bring the generator that writes a declared error's code, kind and
   message as members of its type, into every assembly that has the package in its graph, once; a declared error that
-  cannot be extended MUST be reported as `ELRPC031`.
-- FR-016: A stage that passes a result with a declared error through MUST NOT allocate.
+  cannot be extended MUST be reported as `ELRPC031`, and one that is a class and not `sealed` as `ELRPC033`.
+- FR-016: A stage that passes a result with a declared error through MUST NOT allocate, and a stage that reads the
+  failure MUST allocate the `AppError` and nothing else.
 - FR-017: The `Elarion` package MUST make a `switch` expression that misses a case (`CS8509`) an error in every
   assembly that has the package in its graph, and an assembly MUST be able to take the warning back.
-- FR-018: The framework MUST report a `switch` statement over a result with declared errors that leaves a case without
-  a section as `ELRPC032`, an error; a `default` section MUST count for the remaining cases unless it only throws.
+- FR-018: The framework MUST report a `switch` statement over a result with declared errors that leaves a case
+  unhandled as `ELRPC032`, an error. A case that is taken apart by patterns that always match MUST count as handled.
+  A catch-all (`default`, or a pattern that names no case) MUST count for the remaining cases unless it can only
+  throw, in a statement and in an expression.
 - FR-019: A stored failure of an idempotent command MUST be written with its data, whatever module declares the data's
-  type, and MUST be read back as its case.
+  type, and MUST be read back as its case. A stored failure that the error's type no longer describes MUST be
+  replayed as the error that was stored.
+- FR-020: The framework MUST report code that names `IHandler<TRequest, X>` for a request whose handler answers
+  another result as `ELRPC034`, an error, when either result declares errors and the handler is the class the request
+  is nested in or the one handler of the request in the same assembly. The handler's own result and `Result<T>` MUST
+  NOT be reported.
 
 ## Success criteria
 

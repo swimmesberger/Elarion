@@ -10,7 +10,9 @@ namespace Elarion.Tests.Packaging;
 /// <c>Elarion.Abstractions</c> and <c>Elarion</c> packages and a fixture outside the repository: the contracts package
 /// brings the generator that writes a declared error's members, into a contract assembly that references nothing else
 /// and, once, into an assembly that gets it through the core; the core's build file makes a <c>switch</c> expression
-/// that misses a case an error, and <c>ELRPC032</c> does the same for a <c>switch</c> statement over a result.
+/// that misses a case an error, and <c>ELRPC032</c> does the same for a <c>switch</c> statement over a result and for
+/// a catch-all that throws. The fixture is built by the SDK's compiler, which binds the patterns of a union; the
+/// analyzer's own tests compile with the generators' older Roslyn, which does not.
 /// </summary>
 public sealed class ResultCasesPackageTests : IDisposable {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -57,6 +59,15 @@ public sealed class ResultCasesPackageTests : IDisposable {
         missingSection.ExitCode.Should().NotBe(0, missingSection.ToString());
         missingSection.StandardOutput.Should().Contain("error ELRPC032").And.Contain("'OrderClosed'")
             .And.NotContain("error CS8509");
+
+        // A catch-all that throws hides the cases the arms before it left, in an expression and in a statement; the
+        // compiler accepts both.
+        var hidden = await BuildAsync(application, "-p:Missing=CATCHALL");
+        hidden.ExitCode.Should().NotBe(0, hidden.ToString());
+        hidden.StandardOutput.Should().Contain("does not handle 'OrderClosed', 'AppError'").And.NotContain("error CS8509");
+        hidden.StandardOutput.Split('\n').Where(static line => line.Contains("error ELRPC032"))
+            .Select(static line => line[..line.IndexOf(": error", StringComparison.Ordinal)]).Distinct()
+            .Should().HaveCount(2, "the expression and the statement are each reported: " + hidden);
     }
 
     private string WriteFixture(string feed, string version) {
@@ -169,6 +180,34 @@ public sealed class ResultCasesPackageTests : IDisposable {
 
                     return text;
                 }
+
+                // A case taken apart is handled as much as one that is named: every pattern on a member always matches.
+                public static string TakenApart(Result<Order, OrderNotFound, OrderClosed> result) {
+                    switch (result) {
+                        case Order(var id): return "order " + id;
+                        case OrderNotFound { Id: var id }: return "missing " + id;
+                        case OrderClosed { }: return "closed";
+                        case AppError { Code: string code }: return code;
+                    }
+
+                    throw new InvalidOperationException();
+                }
+            #if MISSING_CATCHALL
+
+                public static string HiddenInAnExpression(Result<Order, OrderNotFound, OrderClosed> result) => result switch {
+                    Order order => "order " + order.Id,
+                    OrderNotFound(var id) => "missing " + id,
+                    _ => throw new InvalidOperationException()
+                };
+
+                public static string HiddenInAStatement(Result<Order, OrderNotFound, OrderClosed> result) {
+                    switch (result) {
+                        case Order order: return "order " + order.Id;
+                        case OrderNotFound(var id): return "missing " + id;
+                        case var _: throw new InvalidOperationException();
+                    }
+                }
+            #endif
             }
             """);
         return Path.Combine(_directory, "Application");

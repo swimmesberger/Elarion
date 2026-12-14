@@ -184,7 +184,8 @@
  ELRPC022   | Elarion.Operations                 | Error    | [ProducesError] on a module is not read
  ELRPC023   | Elarion.Operations                 | Warning  | Request member is required without the serializer requiring it
  ELRPC030   | Elarion.Operations                 | Error    | Shared JSON context cannot be contributed by a module
- ELRPC032   | Elarion.Operations                 | Error    | Switch statement over a result misses a case
+ ELRPC032   | Elarion.Operations                 | Error    | Switch over a result misses a case
+ ELRPC034   | Elarion.Operations                 | Error    | Handler is resolved under a result it does not answer
  ELTX001    | Elarion.Generators                 | Error    | [Transaction] on a handler without a unit of work of its own
  ELTX002    | Elarion.Generators                 | Error    | [Transaction] lock timeout cannot be read
  ELTX003    | Elarion.Generators                 | Warning  | [Transaction] lock timeout has no effect under idempotency

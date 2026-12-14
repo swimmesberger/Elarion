@@ -11,7 +11,9 @@ namespace Elarion.Abstractions;
 /// The type must be <see langword="partial"/> (<c>ELRPC031</c>): the generator that comes with
 /// <c>Elarion.Abstractions</c> writes a second part that implements <see cref="IDeclaredError{TSelf}"/>, with this
 /// code and kind as static members. A result's error types are constrained to that interface, so the code and the kind
-/// are read without reflection and without a lookup.
+/// are read without reflection and without a lookup. A class must be <see langword="sealed"/> (<c>ELRPC033</c>): a
+/// result finds the case of an error by the type it is given as, so a derived error passed as its base would be read
+/// as the base's case.
 /// </para>
 /// <para>
 /// The pipeline carries the handler's result with the error in it. A stage or a transport that asks the result for

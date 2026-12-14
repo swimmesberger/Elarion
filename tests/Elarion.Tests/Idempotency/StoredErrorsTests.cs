@@ -75,6 +75,38 @@ public sealed partial class StoredErrorsTests {
     }
 
     [Fact]
+    public void APayloadThatNoLongerReadsAsTheType_IsAnsweredAsItWasStored() {
+        // The error's type changed after the failure was stored: Row was text then. A replay that threw here would
+        // fail every retry of the request until the stored result expires.
+        using var document = JsonDocument.Parse("""{"seat":"12A","row":"twelve"}""");
+        var stored = AppError.Conflict("The seat is taken.", "seats.taken", document.RootElement.Clone());
+
+        var read = StoredErrors.ReadDeclared<SeatTaken>(stored, Options);
+        var replayed = Result<string, SeatTaken>.Failure(read);
+
+        read.Should().BeSameAs(stored);
+        (replayed is AppError { Code: "seats.taken", Kind: ErrorKind.Conflict, Data: JsonElement }).Should().BeTrue();
+    }
+
+    [Fact]
+    public void AFailureStoredUnderAnotherKindOrMessage_IsReplayedAsItWasStored() {
+        // The attribute said BusinessRule when the failure was stored. The payload still reads as the type, but the
+        // case would now describe itself as a Conflict, so the replay keeps the error the first call answered with.
+        var first = AppError.Create(ErrorKind.BusinessRule, "The seat is taken.", "seats.taken", new SeatTaken("12A", 12));
+        var payload = JsonSerializer.Serialize(
+            new StoredResult { Ok = false, Error = StoredErrors.ForStorage(first, Options) },
+            ElarionFrameworkJsonContext.Default.StoredResult);
+
+        var read = StoredErrors.ReadDeclared<SeatTaken>(
+            JsonSerializer.Deserialize(payload, ElarionFrameworkJsonContext.Default.StoredResult)!.Error!, Options);
+        var replayed = Result<string, SeatTaken>.Failure(read);
+
+        (replayed is SeatTaken).Should().BeFalse();
+        replayed.Error.Kind.Should().Be(ErrorKind.BusinessRule);
+        replayed.Error.Data.Should().Be(new SeatTaken("12A", 12));
+    }
+
+    [Fact]
     public void AnErrorWhoseDataHasNoMetadata_IsRefused() {
         var store = () => StoredErrors.ForStorage(AppError.Conflict("No.", data: new Unregistered(1)), Options);
 

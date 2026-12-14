@@ -231,11 +231,16 @@ Prefer this over a reflection-based helper.
 
 A decorator is closed over the handler's own result. For a handler with
 [declared errors](/docs/concepts/results-and-errors#declared-errors-the-cases-of-the-result) that is
-`Result<T, TError1, …>`, not `Result<T>`, so a decorator that names `Result<T>` in a constraint or in its body does not
-attach to it. Write the decorator over what it needs: `IResultLike` to ask whether the call succeeded, `IResultError`
+`Result<T, TError1, …>`, not `Result<T>`. A decorator that tests the response in its body (`response is Result<Order>`)
+still attaches and compiles, and the test is simply false for such a handler, so do not write one. Write the decorator
+over what it needs: `IResultLike` to ask whether the call succeeded, `IResultError`
 to read the failure, `IResultFailureFactory<TResponse>` to answer one, and `IValueResult<TResponse, TValue>` to read
-the value and build a new success (`TResponse.Success(value)`). A declared error then passes through the decorator as
-the case the handler returned.
+the value and build a new success (`TResponse.Success(value)`). A decorator has two type parameters, so the value is a
+type it names: `where TResponse : IValueResult<TResponse, Order>` attaches to the handlers that answer with an `Order`,
+with or without declared errors. A declared error then passes through the decorator as the case the handler returned.
+A decorator that answers `TResponse.Failure(error with { Message = … })` changes what the caller and the transport get:
+the changed error stays an `AppError`. `HandlerMetadata.ResponseType`, which an `AppliesTo` predicate reads, is
+`Result<T>` for such a handler too, the response the transports see.
 
 ### Declaring the errors a decorator adds
 

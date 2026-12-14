@@ -31,7 +31,8 @@ conflict outcomes are results, not exceptions.
 _Avoid_: response wrapper, envelope, exception (for an expected outcome)
 
 **Declared error**:
-An error a handler owns, named in its result: a partial type marked `[DeclaredError(code, kind)]` and one of the cases
+An error a handler owns, named in its result: a partial type (a struct or a sealed class) marked
+`[DeclaredError(code, kind)]` and one of the cases
 of `Result<T, TError1, …>`, beside the value and `AppError`. The operation's error contract publishes it with the type
 as its payload (ADR-0170). The pipeline carries the handler's result with the case in it; a stage or a transport that
 asks for the failure reads it as an `AppError` carrying the case (ADR-0210). An error the handler forwards by code, or

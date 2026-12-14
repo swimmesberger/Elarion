@@ -9,7 +9,8 @@ namespace Elarion.Tests.Generators;
 /// <summary>
 /// The contracts generator (ADR-0210): for a type marked <c>[DeclaredError(code, kind)]</c> it writes a partial
 /// declaration that implements <c>IDeclaredError&lt;TSelf&gt;</c>, and it reports a declaration that cannot be used
-/// (<c>ELRPC020</c>) and a type it cannot extend (<c>ELRPC031</c>) where the error is declared.
+/// (<c>ELRPC020</c>), a type it cannot extend (<c>ELRPC031</c>) and a class that is not sealed (<c>ELRPC033</c>)
+/// where the error is declared.
 /// </summary>
 public sealed class DeclaredErrorGeneratorTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -193,6 +194,35 @@ public sealed class DeclaredErrorGeneratorTests {
             "Declared error 'Sample.Refused' needs its code and kind written as members of the type, but 'Refused' is "
             + "not partial; add the partial modifier to 'Refused'");
         compilation.SyntaxTrees.Should().ContainSingle("a second declaration of a type that is not partial does not compile");
+    }
+
+    [Theory]
+    [InlineData("public partial record Refused;")]
+    [InlineData("public partial class Refused;")]
+    [InlineData("public abstract partial record Refused;")]
+    public void AClassThatIsNotSealed_IsReported_BecauseADerivedErrorWouldBeReadAsItsCase(string declaration) {
+        Run(Usings + $"namespace Sample;\n[DeclaredError(\"orders.refused\", ErrorKind.BusinessRule)]\n{declaration}",
+            out var diagnostics);
+
+        var diagnostic = diagnostics.Should().ContainSingle().Subject;
+        diagnostic.Id.Should().Be("ELRPC033");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage().Should().Be(
+            "Declared error 'Sample.Refused' is a class that is not sealed, so a type derived from it would be read as "
+            + "this case; add the sealed modifier");
+        diagnostic.Location.GetLineSpan().StartLinePosition.Line.Should().Be(3, "the declaration is what is wrong");
+    }
+
+    [Theory]
+    [InlineData("public sealed partial record Refused;")]
+    [InlineData("public sealed partial class Refused;")]
+    [InlineData("public partial struct Refused;")]
+    [InlineData("public readonly partial record struct Refused;")]
+    public void ASealedClassOrAStruct_IsNotReported(string declaration) {
+        Run(Usings + $"namespace Sample;\n[DeclaredError(\"orders.refused\", ErrorKind.BusinessRule)]\n{declaration}",
+            out var diagnostics);
+
+        diagnostics.Should().BeEmpty();
     }
 
     [Fact]
