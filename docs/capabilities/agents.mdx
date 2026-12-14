@@ -76,7 +76,8 @@ An assembly built before agents existed offers agents nothing. The MCP server le
 may call (`Transports = HandlerTransports.Agent`).
 
 The tool calls of one turn run as the user who sent it: two users sharing one runtime each get their own calls'
-rights. An operation's error reaches the model as JSON with an `error` member (its code, message and field errors),
+rights. A call that waited for the user, an approved command or a decided operation, runs with the principal of the
+request that answered it, so a role the user lost in the meantime no longer counts. An operation's error reaches the model as JSON with an `error` member (its code, message and field errors),
 so the model can explain it or correct its call.
 
 ## Approvals

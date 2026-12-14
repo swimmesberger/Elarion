@@ -96,8 +96,21 @@ public sealed class AgentTurn {
     /// <summary>The user's message.</summary>
     public required string Message { get; init; }
 
-    /// <summary>The signed-in user the turn runs for.</summary>
-    public required ClaimsPrincipal User { get; init; }
+    /// <summary>
+    /// The signed-in user the turn runs for: the principal of the request that started it, replaced by the principal of
+    /// each request that resumes it, so a call that waited for the user runs with the claims of the request that answered.
+    /// </summary>
+    public required ClaimsPrincipal User {
+        get => Volatile.Read(ref _user);
+        init => _user = value;
+    }
+
+    private ClaimsPrincipal _user = null!;
+
+    // A resume's principal: the same user, whose claims may have changed since the turn started.
+    internal void ActFor(ClaimsPrincipal principal) {
+        Volatile.Write(ref _user, principal);
+    }
 
     /// <summary>The application's operations the agent may call.</summary>
     public required IReadOnlyList<AgentTool> Tools { get; init; }

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using AGUI.Abstractions;
 using AwesomeAssertions;
+using Elarion.Abstractions.Agents;
 using Elarion.Agents;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -21,6 +22,42 @@ public sealed class AgentRunTests {
     private static JsonElement Json(string json) {
         using var document = JsonDocument.Parse(json);
         return document.RootElement.Clone();
+    }
+
+    [Fact]
+    public async Task A_turn_whose_user_message_fails_to_reach_the_transcript_is_cancelled_and_the_session_runs_again() {
+        var directory = Directory.CreateTempSubdirectory("elarion-agents-").FullName;
+        try {
+            var store = new FailingTranscriptStore(new FileSystemAgentSessionStore(directory));
+            await using var host = AgentTestHost.Create(services: services => services.AddSingleton<IAgentSessionStore>(store));
+            var session = await host.OpenAsync(Ed);
+
+            store.FailUserMessage = true;
+            var failing = () => host.RunAsync(Ed, session, "wait");
+            await failing.Should().ThrowAsync<IOException>();
+            store.FailUserMessage = false;
+            var next = await host.RunAsync(Ed, session, "call notes_list {}");
+
+            next.Finished.Should().NotBeNull("the failed run's turn was cancelled, not left running without a reader");
+            host.Runtime.Turns.Should().HaveCount(2);
+        }
+        finally {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_approved_call_runs_with_the_claims_of_the_request_that_approved_it() {
+        await using var host = AgentTestHost.Create();
+        var session = await host.OpenAsync(Ed);
+        var asked = await host.RunAsync(Ed, session, """call notes_create {"title":"Groceries"}""");
+
+        // Ed lost the editor role between starting the turn and approving the call.
+        var resumed = await host.ResumeAsync(AgentTestHost.User("ed", "reader"), session,
+            AgentTestHost.Approve(asked.Interrupts.Single()));
+
+        resumed.Results.Single().Content.ToString().Should().Contain("forbidden");
+        host.Notes.Notes.Should().BeEmpty();
     }
 
     [Fact]
@@ -253,4 +290,45 @@ public sealed class AgentRunTests {
         after.Interrupts.Should().BeEmpty();
         after.Messages.Select(static m => m.GetProperty("role").GetString()).TakeLast(2).Should().Equal("tool", "assistant");
     }
+}
+
+/// <summary>A store whose append of a user message to the transcript fails while <see cref="FailUserMessage"/> is set.</summary>
+internal sealed class FailingTranscriptStore(IAgentSessionStore inner)
+    : IAgentSessionStore {
+    public volatile bool FailUserMessage;
+
+    public ValueTask WriteFileAsync(string sessionId, string path, string content, bool append, CancellationToken ct) {
+        return FailUserMessage && content.Contains("\"role\":\"user\"", StringComparison.Ordinal)
+            ? ValueTask.FromException(new IOException("The store failed."))
+            : inner.WriteFileAsync(sessionId, path, content, append, ct);
+    }
+
+    public ValueTask CreateAsync(AgentSession session, CancellationToken ct) => inner.CreateAsync(session, ct);
+
+    public ValueTask<AgentSession?> FindAsync(string sessionId, CancellationToken ct) =>
+        inner.FindAsync(sessionId, ct);
+
+    public ValueTask<IReadOnlyList<AgentSession>> ListAsync(string ownerId, string? tenantId,
+        CancellationToken ct) => inner.ListAsync(ownerId, tenantId, ct);
+
+    public ValueTask SetTitleAsync(string sessionId, string? title, CancellationToken ct) => inner.SetTitleAsync(sessionId, title, ct);
+
+    public ValueTask SetAccessModeAsync(string sessionId, AgentAccessMode accessMode,
+        CancellationToken ct) => inner.SetAccessModeAsync(sessionId, accessMode, ct);
+
+    public ValueTask<bool> DeleteAsync(string sessionId, CancellationToken ct) => inner.DeleteAsync(sessionId, ct);
+
+    public ValueTask<AgentSessionFile?> GetFileAsync(string sessionId, string path,
+        CancellationToken ct) => inner.GetFileAsync(sessionId, path, ct);
+
+    public ValueTask CreateDirectoryAsync(string sessionId, string path, CancellationToken ct) =>
+        inner.CreateDirectoryAsync(sessionId, path, ct);
+
+    public ValueTask<IReadOnlyList<AgentSessionFile>> ListFilesAsync(string sessionId, string path,
+        CancellationToken ct) => inner.ListFilesAsync(sessionId, path, ct);
+
+    public ValueTask RemoveFileAsync(string sessionId, string path, CancellationToken ct) => inner.RemoveFileAsync(sessionId, path, ct);
+
+    public ValueTask RenameFileAsync(string sessionId, string from, string to, CancellationToken ct) =>
+        inner.RenameFileAsync(sessionId, from, to, ct);
 }

@@ -53,6 +53,10 @@ opened it, and it survives a crash of the agent runtime and, with the database s
   preview's outcome; on approval the command commits with the preview's fingerprint.
 - Given a resume whose approval payload carries `editedArgs`, then the run ends with `RUN_ERROR`
   `agui.edited_arguments_unsupported` and nothing acts.
+- Given a command waiting for approval, when Ed loses the right to call it and then approves it, then the command is
+  refused as forbidden and nothing runs: it runs with the rights of the request that approved it.
+- Given a new message, when the message cannot be written to the session's transcript, then the run fails, its turn is
+  cancelled, and the session's next run works.
 
 ### Own and continue sessions (P1)
 
@@ -122,6 +126,9 @@ opened it, and it survives a crash of the agent runtime and, with the database s
 - **FR-002**: An agent MUST get exactly the operations its tool selection names (by module, tag or operation name),
   minus any it excludes, and MUST get none when it has no selection.
 - **FR-003**: An operation an agent calls MUST run through the handler pipeline in a fresh scope as the turn's user.
+  A call that runs after a resume (an approved command, a decided operation) MUST run with the principal of the request
+  that resumed the turn, which is the same user with the claims they hold then, not those of the request that started
+  the turn.
 - **FR-004**: A failed operation MUST reach the model as JSON with an `error` member carrying the code, the message and
   the error's data (validation field errors included); an unexpected exception MUST NOT reveal its message.
 - **FR-005**: A bounded key derived from the session id and the tool-call id MUST be the idempotency key of an
@@ -141,7 +148,8 @@ opened it, and it survives a crash of the agent runtime and, with the database s
   call a `TOOL_CALL_RESULT` whose content is what the model received, and exactly one `RUN_FINISHED` or `RUN_ERROR`,
   each with the run's usage. Protocol misuse MUST end the run with `RUN_ERROR` and an `agui.*` code.
 - **FR-012**: A run whose consumer goes away before it ends MUST abort its turn and drop the turn's open approvals; a run
-  that ended on interrupts MUST NOT be aborted by its consumer leaving.
+  that ended on interrupts MUST NOT be aborted by its consumer leaving. A run that fails before it ends, writing the
+  user's message to the transcript included, MUST abort its turn the same way, so no turn runs without a reader.
 - **FR-013**: When the runtime's connection is lost, open turns MUST end with `TurnFailed`, and a session's next turn
   MUST continue its conversation on a new runtime.
 - **FR-014**: A session MUST resume on a fresh runtime from its store alone.

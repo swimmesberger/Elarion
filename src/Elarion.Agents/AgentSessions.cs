@@ -270,6 +270,7 @@ public sealed class AgentSessions(
         yield return events.Started();
 
         AgentLiveTurn live;
+        AGUIUserMessage? userMessage = null;
         var live0 = runs.Find(session.Id);
         if (input.Resume is { Count: > 0 } resume) {
             var resumed = Resume(live0, resume);
@@ -310,14 +311,18 @@ public sealed class AgentSessions(
             }
 
             live = started.Value!;
-            await AgentTranscript.AppendAsync(store, session.Id,
-                [new AGUIUserMessage { Id = messageId, Content = new AGUIContent(text) }], ct).ConfigureAwait(false);
+            userMessage = new AGUIUserMessage { Id = messageId, Content = new AGUIContent(text) };
         }
 
         // From here the run reads the turn. It ends when the turn ends, or once every tool call of the model's message
-        // is finished or waits for the user (FR-022); a consumer that leaves before either cancels the turn (FR-012).
+        // is finished or waits for the user (FR-022); a consumer that leaves before either cancels the turn (FR-012), and
+        // so does a failure, the user's message failing to reach the transcript included: no turn is left without a
+        // reader.
         var settled = false;
         try {
+            if (userMessage is not null)
+                await AgentTranscript.AppendAsync(store, session.Id, [userMessage], ct).ConfigureAwait(false);
+
             var reader = live.Items;
             var ended = false;
             while (!ended && await reader.WaitToReadAsync(ct).ConfigureAwait(false)) {
@@ -384,6 +389,9 @@ public sealed class AgentSessions(
 
         if (!runs.TryAttach(live))
             return AppError.Conflict("Another run reads this thread's turn.", AgentRunErrors.RunAttached);
+        // What runs after the answers runs for the request that gave them: the same user (the session is theirs), with
+        // the claims they hold now, not those of the request that started the turn, which may be long gone (FR-009).
+        live.Turn.ActFor(caller.Principal);
         runs.Answer(live, checkedAnswers.Value!);
         return live;
     }

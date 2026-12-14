@@ -28,7 +28,8 @@ minor releases may include breaking changes.
   `ask_user` and an MCP server's elicitation, on by default (`WithoutQuestions()` turns them off). The server owns the
   conversation: only the newest user message is taken, and a client's assistant and tool messages, client tools,
   context and state have no effect. A resume must answer every open interrupt and is checked whole; `editedArgs` is
-  refused. A turn waiting for its interrupts is held by `AgentRuns`, bounded by `MaxTurnsPerUser` (5) and cancelled
+  refused. A call that waited for an interrupt runs with the principal of the request that resumed it, so a right
+  the user lost meanwhile no longer counts. A turn waiting for its interrupts is held by `AgentRuns`, bounded by `MaxTurnsPerUser` (5) and cancelled
   when an interrupt is open for `InterruptTimeout` (10 minutes) or the host stops. `TOOL_CALL_RESULT` carries what the
   model received, `RUN_FINISHED` and `RUN_ERROR` carry the token usage, and `agents.sessions.get` returns a session's
   messages and open interrupts for a reload. Protocol misuse ends a run with an `agui.*` code. `ElarionHttpResults
