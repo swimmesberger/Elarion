@@ -138,7 +138,11 @@ public sealed class ModuleTemplateTests : IDisposable {
             // FR-012); named through the generated vocabulary (spec 0051, FR-006).
             .And.Contain("staticData: { elarion: { module: Modules.TimeTracking } }")
             .And.Contain("from \"./generated/vocabulary.js\"");
-        Read(module, "README.md").Should().Contain("| `web` |").And.Contain("## The UI package's client");
+        Read(module, "README.md").Should().Contain("| `web` |").And.Contain("## The UI package's client").And.Contain("## Packing");
+        // The module's package carries its UI package (spec 0063, FR-001).
+        Read(module, "src/Contoso.TimeTracking/Contoso.TimeTracking.csproj")
+            .Should().Contain("<Sdk Name=\"Microsoft.NET.Sdk.StaticWebAssets\" />")
+            .And.Contain("<ElarionUiPackage Include=\"../../web/package.json\" />");
         foreach (var file in Files(module))
             Read(module, file).Should().NotContainAny(Tokens, "the template replaces its tokens in {0}", file);
     }
@@ -151,6 +155,7 @@ public sealed class ModuleTemplateTests : IDisposable {
             .And.NotContain("tests/Inventory.Tests/SchemaTests.cs");
         Read(module, "README.md").Should().NotContain("| `web` |").And.NotContain("rpc-schema.json");
         Read(module, "tests/Inventory.Tests/Inventory.Tests.csproj").Should().NotContain("Elarion.Schema");
+        Read(module, "src/Inventory/Inventory.csproj").Should().NotContain("StaticWebAssets").And.NotContain("ElarionUiPackage");
         Read(module, "src/Inventory/InventoryModule.cs")
             .Should().Contain("[AppModule(\"Inventory\", Schema = \"inventory\", Database = ElarionDatabaseKind.PostgreSql)]");
     }
