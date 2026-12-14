@@ -260,7 +260,7 @@ snake case, `time_tracking`:
 | `src/Contoso.TimeTracking.Contract` | `[assembly: ModuleContracts]`, the request and response types, a `[RequiredPort]` and an `[ExtensionPoint]`, on `Elarion.Abstractions` alone |
 | `src/Contoso.TimeTracking` | `[AppModule("TimeTracking", Schema = "time_tracking", Database = ElarionDatabaseKind.PostgreSql)]`, a SQL record, two handlers, and `Migrations/V1__create_items.sql`, the first step of the module's migration stream, written for PostgreSQL ([more than one database](#a-module-for-more-than-one-database)) |
 | `tests/Contoso.TimeTracking.Tests` | the module's reference host, its install test and its requirements test |
-| `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module and bound to its generated vocabulary, its route factory `routes(parent, path?)` with a first page at `/time-tracking`, and its client, generated from `web/rpc-schema.json` before every build. Its entry exports the module's vocabulary (`Modules`, `Permissions`, `Flags`, `ModuleVocabulary`), so a UI package that depends on it can gate on it. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)) |
+| `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module and bound to its generated vocabulary, its route factory `routes(parent, path?)` with a first page at `/time-tracking`, and its client, generated from `web/rpc-schema.json` before every build. Its entry exports the module's vocabulary (`Modules`, `Permissions`, `Flags`, `ModuleVocabulary`), so a UI package that depends on it can gate on it. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)). The module's project names it with `ElarionUiPackage` and declares the static web assets SDK, so `dotnet pack` carries the built package in the module's NuGet package ([in the module's NuGet package](/docs/concepts/frontend-modules/packaged-ui-modules#in-the-modules-nuget-package)) |
 
 The test project is the module's **reference host**: it sets `<ElarionBootstrapper>true</ElarionBootstrapper>`,
 composes the module alone with `AddElarion` on a `WebApplicationBuilder`, and registers a stub of every required port.
@@ -808,7 +808,7 @@ microservices and module federation do. They differ in **when** the parts are pu
 separately** afterwards:
 
 - **Elarion composes at build time, into one deployment.** Every module, whether a folder in the application, an
-  assembly of its own or a [packaged module](#a-packaged-module-from-the-template) from NuGet and npm, is a reference
+  assembly of its own or a [packaged module](#a-packaged-module-from-the-template) from its NuGet packages, is a reference
   of the application. The generators read the referenced assemblies and emit one bootstrapper for the one host; the
   `elarionUiModules()` Vite plugin imports each UI module statically into the one web build. The result is one host
   process, one web bundle and the one PostgreSQL the application already runs: a modular monolith.

@@ -2,6 +2,8 @@
 
 ## 2026-12-14
 
+* **Update**: [packaged modules](packaged-modules.md) section 8.1 says a packaged module's UI package travels in its NuGet package and the host copies and checks it (ADR-0215), sections 1 and 12 follow, and section 12 lists the application's placements (ADR-0216); the published pages on packaged UI modules, frontend modules, React, schema generation and the package reference describe both (spec 0063).
+* **Update**: implemented [ADR-0215](decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md) with spec 0063 and brought it in line with what the implementation showed: the module's project declares the static web assets SDK, the packed package.json drops scripts and development dependencies, and the copy is named after the NuGet package. Proposed [ADR-0216](decisions/0216-the-application-places-modules-contributions.md): the application places modules' contributions by id.
 * **Update**: [spec 0009](../specs/0009-migration-designer-files.md) gains FR-020: `ELEFC005` reports the older of two snapshot-backed Designer files after a merge of two migration branches at build time
 * **Creation**: [spec 0061](../specs/0061-inverse-rule-check.md) (draft) reports a rule that cannot be inverted as `ELAUTH011` at build time
 * **Decision**: [ADR-0213](decisions/0213-a-rule-for-rights-held-by-everyone-or-by-a-member-row.md) (proposed) records the shape of a right given to everyone by a row's flag or to a caller by a member row, gated by a permission and withdrawn under a session claim, and the building block it would become, to be built when a second use appears

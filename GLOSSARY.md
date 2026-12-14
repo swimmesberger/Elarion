@@ -1181,6 +1181,12 @@ An entry a frontend module adds to a typed extension point (a sidebar item, an a
 interface; it is neither a route system nor a security model.
 _Avoid_: plugin, widget, slot content
 
+**Placement**:
+The application's decision about one module's contribution to a point, by contribution id: its rank (`order`), any
+field of the point's payload, and whether it shows (`hidden`). It is passed to the contribution registry with
+`place(point, { [id]: placement })`; the contribution's id and `when` stay the module's (ADR-0216, proposed).
+_Avoid_: override (which says nothing of who decides), slot mapping, reorder, layout
+
 **Capability vocabulary**:
 The module, flag, permission and role names a schema declares, which the client generator writes as constants and
 literal unions so that a `when` clause and a capability check name only what the server knows: an application's in
@@ -1249,8 +1255,9 @@ _Avoid_: public API (of a UI package), shared components (which belong to no mod
 
 **Packaged UI module**:
 The UI package of a packaged module: an npm package whose entry exports the module's manifest and its route factory,
-with React, the router and Elarion's packages as peers. An application composes it by adding it as a dependency; the
-`elarionUiModules()` Vite plugin finds it by its UI module marker (ADR-0165).
+with React, the router and Elarion's packages as peers. It travels built in the module's NuGet package, and the
+application's host copies it into the web application, which adds the copy as a dependency by path; the
+`elarionUiModules()` Vite plugin finds it by its UI module marker (ADR-0165, ADR-0215, proposed).
 _Avoid_: remote module, micro-frontend, plugin bundle, frontend package (which says nothing about the marker)
 
 **UI module marker**:

@@ -38,7 +38,9 @@ pre-bundling — so the sample ships this config and so should you.
 ## The composition root: discover manifests, register routes
 
 Each module's user interface is a [UI package](/docs/concepts/frontend-modules/packaged-ui-modules): an application
-module's lives in `web/` inside its module folder, a packaged module's arrives from npm. Two different jobs meet at
+module's lives in `web/` inside its module folder, a packaged module's arrives in the module's NuGet package and the
+host's build copies it into the web application
+([in the module's NuGet package](/docs/concepts/frontend-modules/packaged-ui-modules#in-the-modules-nuget-package)). Two different jobs meet at
 the composition root, and the recommended split treats them differently:
 
 - **Manifests are discovered** by the `elarionUiModules()` Vite plugin, which finds every UI package among the web
@@ -89,18 +91,24 @@ declare module "@tanstack/react-router" {
 ```
 
 The entry point then wires **both** consumers of the capability snapshot in one place: the registry (for slots,
-resolving each module's `~/` paths against where it was mounted) and the router context (for the route factories'
-guards):
+resolving each module's `~/` paths against where it was mounted, and applying the application's
+[placements](/docs/concepts/frontend-modules#place-modules-contributions)) and the router context (for the route
+factories' guards):
 
 ```tsx title="main.tsx — one snapshot gates contributions and routes alike"
-import { createContributionRegistry } from "@swimmesberger/elarion-contributions"
+import { createContributionRegistry, place } from "@swimmesberger/elarion-contributions"
 import { moduleMounts } from "@swimmesberger/elarion-contributions/tanstack-router"
 import { ContributionProvider } from "@swimmesberger/elarion-contributions/react"
+import { shellNavigation } from "@swimmesberger/elarion-ui-headless/react"
 import { loadCapabilities } from "@/platform/session"
 import { manifests, router } from "./app"
 
 const caps = await loadCapabilities()          // the /session snapshot (see Client capabilities)
-const registry = createContributionRegistry(manifests, caps, { mounts: moduleMounts(router) })
+const registry = createContributionRegistry(manifests, caps, {
+  mounts: moduleMounts(router),
+  // The application's say over a module's item: TimeTracking ranks its item 30, this shell wants it at 15.
+  placements: [place(shellNavigation, { "time-tracking.time": { order: 15 } })],
+})
 
 createRoot(document.getElementById("root")!).render(
   <ContributionProvider registry={registry}>
@@ -210,7 +218,9 @@ between shell and modules.
 
 A module's sidebar entry is then one manifest item (the Invoicing example on the
 [concept page](/docs/concepts/frontend-modules)) — label, icon, target, `order`, `when` — and nothing
-else: no shell edit, no registration call. The same pattern serves any shell surface (top nav, settings
+else: no shell edit, no registration call. Where a packaged module's item goes in this shell, its rank, its section or
+whether it shows, is the application's [placement](/docs/concepts/frontend-modules#place-modules-contributions), one
+entry in the registry's options. The same pattern serves any shell surface (top nav, settings
 sections, dashboards, command palettes): define a point, render `useContributions`/`<ExtensionSlot>`
 where it lives. The shell's *look* is deliberately yours — copy the sample's `AppShell` or shadcn's
 blocks as a starting point; Elarion ships no shell layout.

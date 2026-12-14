@@ -89,6 +89,39 @@ minor releases may include breaking changes.
   to its sources, a `composite` configuration with `bundler` resolution, its client over the shell's transport, its
   kit and factory guard, its labels and its route factory. The module template's UI package entry exports its
   vocabulary constants and `ModuleVocabulary`. The new props and options are optional; existing calls are unchanged.
+- **A packaged module's UI package travels in its NuGet package** (`Elarion`, `Elarion.AspNetCore`,
+  `Elarion.AspNetCore.SchemaGeneration`, `Elarion.Templates`, ADR-0215, spec 0063). An application references a
+  packaged module, backend and user interface, with one package reference in its host and one dependency line in its
+  web application, and the two halves cannot differ in version. A module project that declares
+  `<Sdk Name="Microsoft.NET.Sdk.StaticWebAssets" />` and names its UI package with
+  `<ElarionUiPackage Include="../../web/package.json" />` packs it as static web assets, in a Razor class library's
+  layout: `staticwebassets/elarion-ui/` with `package.json` (with the NuGet package's version, without `scripts` and
+  `devDependencies`), `rpc-schema.json` and `dist/`. A pack whose build found nothing in `dist/` fails and says to build
+  the UI package first; a library that names a UI package without the SDK fails its build and names the line to add. A
+  web host that references the package and sets
+  `<ElarionUiPackagesDirectory>../MyApp.Web/.elarion/ui-packages/</ElarionUiPackagesDirectory>` copies the UI package
+  to `<folder>/<PackageId>/` in its build (target `ElarionUiPackages`, alone with
+  `dotnet msbuild -restore -t:ElarionUiPackages`), and the web application depends on the copy with
+  `"@acme/time-tracking": "file:.elarion/ui-packages/Acme.TimeTracking"` and git-ignores `.elarion/`; build the host
+  before the web application's `npm ci`. The folder belongs to the build: files the packages no longer carry are
+  deleted, and a folder with files the build did not copy is refused. A module referenced as a project is not copied
+  and stays an npm workspace member. The host serves and publishes none of a module's UI package files, whether the
+  module is referenced as a package or as a project. When the host generates its schema, the export checks each
+  copy's `rpc-schema.json` against its module's export, apart from the prefix, and fails the build naming the first
+  difference, writing no schema; the tool's option is `--check-ui-package <folder>`. `dotnet new elarion-module --ui`
+  declares the SDK and the item, and its README says how to pack. Publishing the UI package to npm as well stays
+  possible and is not needed. See
+  [Packaged UI modules](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/packaged-ui-modules#in-the-modules-nuget-package).
+- **The application places modules' contributions** (`@swimmesberger/elarion-contributions`, ADR-0216, spec 0063).
+  `createContributionRegistry` and `createContributionRegistryStore` take `placements`, built with
+  `place(point, { "<contribution id>": placement })`: a placement replaces a contribution's `order`, sets any field of
+  the point's payload (a navigation item's `section`, `label`, `icon`) and, with `hidden: true`, leaves it out for every
+  caller, so an application moves, regroups or hides a packaged module's navigation item without editing the module.
+  The contribution's id and `when` stay the module's. A placement is typed against the point, so a field the payload
+  does not have does not compile. Resolution throws when a placement names an id no module contributes to its point,
+  listing the point's ids and counting contributions the caller does not see, and when two placements name one id on
+  one point. Without `placements` the registry resolves as before. See
+  [Frontend modules](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules#place-modules-contributions).
 - **MCP tools and agents under Native AOT** (`Elarion.JsonRpc`, `Elarion.Schema`, `Elarion.AspNetCore.Mcp`, the agent
   packages, ADR-0208). A tool's input schema is built from the request's JSON metadata
   (`RpcMcpInputSchema.Build(JsonTypeInfo, …)`), with the one schema builder `rpc-schema.json` uses, so
@@ -1856,6 +1889,11 @@ minor releases may include breaking changes.
   `buildTransitive` files, reach an assembly through another package and through a project reference alike. The pages
   now say so. The advice to reference a package directly where its attributes are used stays, for the reason that
   holds: the dependency is stated where it is used.
+- **The Billing sample places the packaged TimeTracking module's navigation item** (`samples/Billing`, ADR-0215,
+  ADR-0216, spec 0063). `Billing.Web/src/main.tsx` places `time-tracking.time`, which the module ranks 30, at 15, between
+  Clients and Invoices. `Acme.TimeTracking.csproj` declares its UI package to pack (the static web assets SDK and an
+  `ElarionUiPackage` item); Billing references the module as a project, so nothing is copied and
+  `suite/time-tracking/web` stays a member of the npm workspace.
 - **The Billing sample's modules keep their user interface in UI packages** (`samples/Billing`, ADR-0214, spec 0062).
   The Clients and Invoicing UI moved from `Billing.Web/src/modules` into
   `Billing.Application/Modules/{Clients,Invoicing}/web` (`@billing/clients`, `@billing/invoicing`), each with its own generated client, kit, labels and guarded route

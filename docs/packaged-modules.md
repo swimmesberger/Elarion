@@ -1,7 +1,7 @@
 ---
 type: Concept
 title: "Packaged modules: one module, several applications"
-description: "Proposed direction: a module that owns its data and ships as versioned NuGet and npm packages from a module suite, so several applications on the same stack compose it in their own look; the layers, how modules meet, the user interface on Elarion's UI components, what Elarion has today, what it must add and in which order."
+description: "Proposed direction: a module that owns its data and ships as versioned NuGet packages, its UI package among their contents, from a module suite, so several applications on the same stack compose it in their own look; the layers, how modules meet, the user interface on Elarion's UI components, what Elarion has today, what it must add and in which order."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T12:00:00Z }
 status: draft
 stale_after: 2027-05-31
@@ -34,7 +34,8 @@ suite, and the look to each application.
 ## 1. The goal, and what it is not
 
 **The goal.** A module written for one application is used by a second one without a fork. The second
-application adds one NuGet and one npm package, implements the module's required ports, and gets the module's
+application adds one NuGet package, which carries the module's UI package too (section 8.1), implements the module's
+required ports, and gets the module's
 pages in its own look, the module's tables in its own database, and the module's fixes by raising a version.
 
 **Same UX, not the same UI.** The module behaves the same in every application: a list filters and pages the
@@ -310,6 +311,14 @@ The application's host adds the package:
 
 - One npm package per module, ESM with types, built in the suite. It exports the module: a manifest (plain data
   with lazy components, [ADR-0032](decisions/0032-frontend-contribution-model.md)) and a route factory.
+- It travels in the module's NuGet package, not through an npm registry
+  ([ADR-0215](decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md)). The module's project
+  declares the static web assets SDK and names its UI package (`ElarionUiPackage`); `dotnet pack` packs its
+  `package.json` (with the NuGet version, without scripts and development dependencies), its `rpc-schema.json` and its
+  built `dist/` as static web assets, the layout of a Razor class library. The application's host copies it into the web
+  application (`ElarionUiPackagesDirectory`), which depends on the copy by path; the host serves none of it, and its
+  schema export checks the copy against the module it composes. One reference brings both halves at one version.
+  Publishing the same package to npm stays possible, for a frontend without an Elarion host, but nothing needs it.
 - React, the router, TanStack Query and Elarion's npm packages (the UI components and the shell contract among
   them) are **peer** dependencies, so an application holds one copy of each.
 - Its public entry exports, besides the module, only its extension points and its UI entry (components another
@@ -577,6 +586,8 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | Packaged UI modules discovered from dependencies, with their Tailwind sources | shipped: `elarionUiModules()` in `@swimmesberger/elarion-contributions/vite`, the marker `"elarion": { "module": … }`, `virtual:elarion-ui-modules` ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md), [spec 0036](../specs/0036-ui-module-discovery.md)) |
 | A route factory convention | shipped: `routes(parent, path?)` generic in both, `RouteFactory` in `/tanstack-router`; the template's UI package and the Billing sample's help module use it ([ADR-0165](decisions/0165-ui-module-discovery-and-route-factories.md)) |
 | Navigation that follows where the application mounts a module | shipped: module-relative paths (`~/`), `moduleMounts(router)` and the registry's `mounts` ([ADR-0201](decisions/0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md), [spec 0050](../specs/0050-module-mounts.md)) |
+| The application placing modules' contributions (rank, payload fields, hidden) | shipped: `place(point, { [id]: placement })` and the registry's `placements` ([ADR-0216](decisions/0216-the-application-places-modules-contributions.md), [spec 0063](../specs/0063-packaged-module-ui-in-nuget.md)) |
+| The UI package in the module's NuGet package, copied into the web application and checked against the host's schema | shipped: `ElarionUiPackage` in the module's project, `ElarionUiPackagesDirectory` in the host, `--check-ui-package` ([ADR-0215](decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md), [spec 0063](../specs/0063-packaged-module-ui-in-nuget.md)); publishing to npm as well is not built |
 | Headless state and hooks for framework contracts | shipped: `@swimmesberger/elarion-ui-headless` ([ADR-0112](decisions/0112-elarion-ships-ui-components.md), [ADR-0148](decisions/0148-ui-state-lives-in-the-headless-package.md), [spec 0021](../specs/0021-ui-packages.md)) |
 | Styled components, `theme.css`, the shell contract | shipped: `@swimmesberger/elarion-ui`, and the shell contract in the headless package's `/react`; the Billing sample runs on them |
 | Composition document | shipped: `dotnet run -- composition` writes `elarion-composition.json` ([ADR-0163](decisions/0163-module-tooling.md), [spec 0035](../specs/0035-module-tooling.md)) |

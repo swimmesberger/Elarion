@@ -261,8 +261,30 @@ The tool reads every marker before it loads the host and fails, naming the folde
 `package.json`, when its `package.json` is not valid JSON or has no marker, when two folders name the same module, or
 when the module has no operation on the wire (a module the host does not compose has none).
 
-Once the module has a reference host of its own, its schema test writes the same file instead (next section); the
-file, its place and the UI package do not change.
+Once the module has a reference host of its own, its schema test writes the same file instead
+([from a host's services](#from-a-hosts-services)); the file, its place and the UI package do not change.
+
+### A copied UI package's schema
+
+A packaged module's UI package arrives in its NuGet package, and the host's build copies it into the web application
+([packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules#in-the-modules-nuget-package)). The
+application does not own that package, so the export does not write its schema: it checks it. Its `rpc-schema.json` is
+the schema its client was generated from, and it must be the schema of the module the host composes
+([ADR-0215](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md)).
+
+With `Elarion.AspNetCore`, a host that sets `ElarionUiPackagesDirectory` passes every UI package its build copied to
+the tool as `--check-ui-package <folder>`, which is repeatable; the target runs the copy first, also when it is invoked
+on its own, and the copies' schemas join its inputs. For each folder the tool exports the module its marker names, in
+the same run, and compares it with the folder's `rpc-schema.json`: the operations by name, with their requests,
+results and requirements, then the other top-level members (the vocabulary), but not `prefix`, which the client takes
+from the shell's transport. It fails the build when they differ, naming the folder, the module and the first
+difference (an operation only in one of them, an operation that differs, a member that differs), and when the folder
+has no `rpc-schema.json`. A module has one UI package, so two folders whose markers name one module, one written and
+one checked or two of either, fail before the host is loaded.
+
+Every schema is computed and every copy checked before a file is written: a failed check writes neither the host's
+schema nor any UI package's, so the next build checks again. The fix is in the module suite: pack the module with its
+UI package generated from the module's current schema.
 
 ### From a host's services
 
@@ -296,6 +318,8 @@ The `elarion-module` template's schema test does this and writes the result to `
 | Item | Purpose |
 | --- | --- |
 | `ElarionUiPackage` | A UI package, by its `package.json` or its folder, whose module's schema is written to `<folder>/rpc-schema.json` in the same run ([each UI package's schema](#each-ui-packages-schema)). |
+
+A UI package copied from a module's NuGet package is checked, not written ([a copied UI package's schema](#a-copied-ui-packages-schema)); the host's build adds it, so it needs no item.
 
 ## Manual generation
 

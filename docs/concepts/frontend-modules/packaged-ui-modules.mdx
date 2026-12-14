@@ -1,6 +1,6 @@
 ---
 title: Packaged UI modules
-description: A module's UI package, an application module's or a packaged module's, found among the application's dependencies by its package.json marker with the elarionUiModules Vite plugin, its classes added to Tailwind's sources, its pages mounted and guarded through its route factory, its own client generated from its module's schema, its links into other modules resolved against their mounts, and its imports kept inside its own module.
+description: A module's UI package, an application module's or a packaged module's (carried in the module's NuGet package and copied into the web application by the host's build), found among the application's dependencies by its package.json marker with the elarionUiModules Vite plugin, its classes added to Tailwind's sources, its pages mounted and guarded through its route factory, its own client generated from its module's schema, its links into other modules resolved against their mounts, and its imports kept inside its own module.
 ---
 
 A module's **UI package** is the npm package in the module's folder (`web/`) that holds its manifest, its route
@@ -9,7 +9,8 @@ its host finds the module's backend, from what it references, at build time
 ([ADR-0165](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0165-ui-module-discovery-and-route-factories.md)).
 An application module's UI package is a private package of the application's npm workspace that exports its sources;
 a **packaged UI module** is the UI package of a [packaged module](/docs/concepts/modules#a-packaged-module-from-the-template),
-built and published from its module suite. Everything on this page holds for both
+built in its module suite and carried in the module's NuGet package
+([in the module's NuGet package](#in-the-modules-nuget-package)). Everything on this page holds for both
 ([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)).
 
 | Piece | Where |
@@ -20,6 +21,9 @@ built and published from its module suite. Everything on this page holds for bot
 | `RouteFactory`, `moduleMounts(router)` and `createRouteFactoryGuards` | `@swimmesberger/elarion-contributions/tanstack-router` |
 | `MergeVocabularies`, `resolveModuleLink` and `resolveModulePath` | `@swimmesberger/elarion-contributions` |
 | `ShellLink` and `navigate` with `module` and `params` | the [shell contract](/docs/concepts/frontend-modules/ui-packages#the-shell-contract) of `@swimmesberger/elarion-ui-headless` |
+| Packing a module's UI package (`ElarionUiPackage` in a library) | the build file of `Elarion` |
+| Copying it into the web application (`ElarionUiPackagesDirectory`) and keeping it out of the host's static assets | the build file of `Elarion.AspNetCore` |
+| Checking the copy's schema | `Elarion.AspNetCore.SchemaGeneration` |
 
 ## The UI package
 
@@ -50,9 +54,9 @@ module is built before the application starts:
 }
 ```
 
-A published package differs in three lines: `exports` points at the built `dist`
+A packaged module's package differs in three lines: `exports` points at the built `dist`
 (`{ ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } }`), `private` goes, and the version is the
-suite's. React, the router, Elarion's packages and the UI packages of the modules it depends on are peers, so the
+suite's, which packing writes into it. React, the router, Elarion's packages and the UI packages of the modules it depends on are peers, so the
 application holds one copy of each. `exports` names only the public entry, so a deep import
 (`@app/clients/src/generated/rpc-client`) does not resolve.
 
@@ -109,8 +113,8 @@ the application:
 - The emitted route types name `@tanstack/router-core`, a dependency of the router the package does not declare; npm's
   hoisting resolves it. On an installer that does not hoist, declare it in each UI package.
 
-A published package keeps this configuration for the workspace and adds a `tsconfig.build.json` that compiles the same
-sources to `dist` with `NodeNext`.
+A packaged module's package keeps this configuration for the workspace and adds a `tsconfig.build.json` that compiles
+the same sources to `dist` with `NodeNext`.
 
 ## Its own client
 
@@ -124,7 +128,9 @@ alone. The schema is committed, so a change to the module's wire contract shows 
   ([each UI package's schema](/docs/capabilities/transports/schema-generation#each-ui-packages-schema)). The marker in
   the package's `package.json` names the module.
 - **A packaged module's schema** is written by its reference host's schema test
-  ([from a host's services](/docs/capabilities/transports/schema-generation#from-a-hosts-services)).
+  ([from a host's services](/docs/capabilities/transports/schema-generation#from-a-hosts-services)), and packed with
+  the UI package; the application's host checks it against the module it composes
+  ([the host checks the copy](#the-host-checks-the-copy)).
 - **The client takes its transport from the shell contract**, so no UI package knows a URL:
 
 ```ts title="Modules/Invoicing/web/src/client.ts"
@@ -161,6 +167,112 @@ they are listed, so on a fresh clone a package's own `build` may come too late.
 The web application keeps a client of the whole host for the shell alone: the capability snapshot
 (`elarion.session`), the application's vocabulary and the operations under no module. No UI package imports it,
 because the web application is a dependency of no module.
+
+## In the module's NuGet package
+
+A packaged module's UI package travels in the module's NuGet package, as **static web assets** in the layout a Razor
+class library uses for its `wwwroot`. An application gets the module's backend and its user interface with one package
+reference, from one feed, at one version
+([ADR-0215](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md)).
+
+### Pack it in the module suite
+
+The module's implementation project, the one a host references, declares the static web assets SDK and names its UI
+package with an `ElarionUiPackage` item, by its `package.json` or its folder:
+
+```xml title="src/Acme.TimeTracking/Acme.TimeTracking.csproj"
+<Project Sdk="Microsoft.NET.Sdk">
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets" />
+
+  <ItemGroup>
+    <ElarionUiPackage Include="../../web/package.json" />
+  </ItemGroup>
+</Project>
+```
+
+`dotnet new elarion-module --ui` writes both. Build the UI package, then pack the module:
+
+```bash
+cd web && npm run build && cd ..
+dotnet pack src/Acme.TimeTracking --configuration Release
+```
+
+- **What the package holds:** `staticwebassets/elarion-ui/` with `package.json`, `rpc-schema.json` and `dist/` with
+  its folders, and the SDK's static web assets manifest. None of it is a NuGet content file. The UI package's sources
+  stay in `web/`; nothing is copied into the project.
+- **The packed `package.json`** carries the NuGet package's version and has no `scripts` and no `devDependencies`,
+  which belong to the suite's source tree; every other member is as written. The UI package has no version of its own
+  to keep in step with the backend's.
+- **A pack fails** when the build took nothing from `dist/`, since the package would carry no code: build the UI
+  package first. A library that names a UI package without the static web assets SDK fails its build and names the SDK
+  line to add; a package cannot add an SDK to the project that references it, so the line is the module's. A library
+  that names two UI packages fails too.
+
+A suite may also publish the same built package to an npm registry, for a frontend that has no Elarion host to copy
+it. Elarion's tools do not need it.
+
+### Reference it from the application
+
+The application references the module's package from its web host, as it references any module, and names once the
+folder the host's build copies UI packages to, inside the web application:
+
+```xml title="MyApp.Api/MyApp.Api.csproj"
+<PropertyGroup>
+  <ElarionUiPackagesDirectory>../MyApp.Web/.elarion/ui-packages/</ElarionUiPackagesDirectory>
+</PropertyGroup>
+<ItemGroup>
+  <PackageReference Include="Acme.TimeTracking" Version="1.4.0" />
+</ItemGroup>
+```
+
+The host's build copies each referenced package's UI package to `<folder>/<PackageId>/`, here
+`MyApp.Web/.elarion/ui-packages/Acme.TimeTracking/`. The web application depends on the copy by path and git-ignores
+the folder:
+
+```json title="MyApp.Web/package.json"
+"dependencies": {
+  "@acme/time-tracking": "file:.elarion/ui-packages/Acme.TimeTracking"
+}
+```
+
+```text title="MyApp.Web/.gitignore"
+.elarion/
+```
+
+From there the copy is a dependency like any other: `elarionUiModules()` finds it by its marker, the application
+registers its route factory with one line, and Tailwind scans it. Since the copy lies inside the web application's
+folder tree, it resolves React, the router and Elarion's npm packages from the web application's own `node_modules`,
+one copy of each. It holds the built JavaScript and its declarations, so the web application neither lists it among
+its TypeScript `references` nor generates its client.
+
+- **Build the host before the web application installs.** The copy is made by the host's build, so `dotnet build`
+  comes before `npm ci`. A pipeline that builds the web application first copies without building:
+  `dotnet msbuild MyApp.Api -restore -t:ElarionUiPackages`.
+- **The folder belongs to the build.** The build deletes files the referenced packages no longer carry, so a
+  dependency on a module the host no longer references fails npm's install. It marks the folder as its own with a
+  file, `.elarion-ui-packages`, and refuses, deleting nothing, a folder that holds files it did not copy: name a folder
+  of its own.
+- **A module referenced as a project is not copied.** Its UI package stays a member of the npm workspace, with its
+  sources and hot reload
+  ([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)).
+- **The host serves none of it.** It removes every asset under `elarion-ui/` that is not its own from its static web
+  assets, with their endpoints, whether the module is referenced as a package or as a project: `MapStaticAssets`
+  serves nothing under `/_content/<PackageId>/elarion-ui/`, and `dotnet publish` copies none of it. The UI package is
+  build input of the web application, not content of the host.
+- **The versions cannot differ.** Both halves come from one `.nupkg`. npm records the copy with the version its
+  `package.json` carries, but without an integrity hash; the integrity is NuGet's, in `packages.lock.json` when the
+  application locks its NuGet dependencies. The UI package's peers still come from the web application's lockfile.
+
+### The host checks the copy
+
+A copy's `rpc-schema.json` is the schema its client was generated from. When the host generates its schema
+(`ElarionGenerateSchema`), the export also exports each copied package's module and compares the two: the operations,
+with their requests, results and requirements, and the vocabulary, but not the prefix, which the client takes from
+the shell's transport. A difference fails the host's build, naming the folder, the module and the first difference,
+and the export writes no schema, so the next build checks again. A copy without `rpc-schema.json` fails, as does a
+module with both an application UI package and a copy
+([a copied UI package's schema](/docs/capabilities/transports/schema-generation#a-copied-ui-packages-schema)). A host
+that does not generate its schema does not check.
 
 ## Discover the modules
 
@@ -447,4 +559,7 @@ merged with TimeTracking's, and its detail route hands `clientId` to the page as
 clients in `build:modules`, references both packages as TypeScript projects, and registers each with one line. It also
 composes `@billing-sample/help` from `module-packages/help`, a `file:` dependency built like a published package, and
 the time-tracking module of `suite/time-tracking`; `main.tsx` builds the registry with `moduleMounts(router)`, so every
-module's navigation follows its route line.
+module's navigation follows its route line, and places TimeTracking's navigation item at 15, between Clients and
+Invoices ([placements](/docs/concepts/frontend-modules#place-modules-contributions)). `Acme.TimeTracking.csproj`
+declares its UI package to pack; Billing references the module as a project, so nothing is copied and
+`suite/time-tracking/web` stays a member of the npm workspace.

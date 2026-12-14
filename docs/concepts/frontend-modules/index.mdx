@@ -53,7 +53,8 @@ framework bindings and routing recipes are their own pages:
   "invocies.read" }` fails to compile instead of silently hiding the item. Declare only the axes your app
   has — an omitted axis rejects every use, so a [no-auth app](#no-auth-no-session-snapshot-yet) binding
   `{ module: ModuleName }` gets a compile error on any stray permission/flag/role clause.
-- The **registry** resolves once per snapshot: filter by `when` (a manifest-level `when` is ANDed into
+- The **registry** resolves once per snapshot: apply the application's
+  [placements](#place-modules-contributions), filter by `when` (a manifest-level `when` is ANDed into
   every contribution), then sort deterministically by `order`, then id. Contribution ids double as render
   keys, so resolution **throws if two co-visible contributions to one point share an id** — prefix ids
   with the module name (`"invoicing.create-invoice"`) to stay collision-free. A slot renders the resolved
@@ -151,6 +152,7 @@ application may use or not:
 | `defineExtensionPoint`, `defineModule`, `contribute`, `ItemOf`/`ContextOf` | Your extension points (`clientRowActions`, …) and payload types; the shell's own points come from the [shell contract](/docs/concepts/frontend-modules/ui-packages#the-shell-contract) when you use it |
 | The `when` evaluator and its strict AND semantics | The kit instantiation binding your (generated or hand-authored) vocabulary |
 | `createContributionRegistry` (filter + deterministic order + id validation) | The app shell that renders each slot |
+| `place(point, { [id]: placement })` and the registry's `placements` | Where modules' contributions go in your shell: rank, fields, hidden |
 | `createStaticCapabilities` (the no-snapshot `CapabilityReader`) | The real snapshot wiring once `elarion.session` exists |
 | `ContributionProvider`, `useContributions`, `<ExtensionSlot context=…>` (`/react`) | Route composition: one line per module's route factory |
 | `provideContributions`, `injectContributions`→`Signal` (`/angular`) | Slot rendering — an `@for` block, or a self-owned `*extensionSlot` directive |
@@ -234,6 +236,51 @@ export const manifest = defineModule({
 How manifests are discovered and handed to the registry is the composition root's job — see
 [React & app shells](/docs/concepts/frontend-modules/react) (and the same wiring in
 [Angular](/docs/concepts/frontend-modules/angular)).
+
+## Place modules' contributions
+
+A module chooses its contributions' `order` and fields, but where its items go in a shell is the application's
+decision: two applications that compose the TimeTracking module may want its navigation item first, last, in a "Work"
+section, or not at all. The application says so in the registry's options, by point and contribution id, without
+editing the module
+([ADR-0216](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0216-the-application-places-modules-contributions.md)):
+
+```ts title="src/main.tsx"
+import { createContributionRegistry, place } from "@swimmesberger/elarion-contributions"
+import { moduleMounts } from "@swimmesberger/elarion-contributions/tanstack-router"
+import { shellNavigation } from "@swimmesberger/elarion-ui-headless/react"
+
+const registry = createContributionRegistry(manifests, caps, {
+  mounts: moduleMounts(router),
+  placements: [
+    place(shellNavigation, {
+      "time-tracking.time": { order: 15, section: "work" },
+      "help": { hidden: true },
+    }),
+  ],
+})
+```
+
+`createContributionRegistryStore(manifests, capabilityStore, { placements })` takes the same option. A **placement**
+says what the application decides about one contribution:
+
+- **`order`** replaces the module's. Where the application places nothing, the module's `order` is the rank, so
+  modules that leave gaps (10, 20, 30) leave the application room between them.
+- **Any field of the point's payload** (a navigation item's `section`, `label`, `icon`) replaces the module's value; a
+  field the placement leaves out keeps it.
+- **`hidden: true`** leaves the contribution out for every caller.
+- **The id and `when` stay the module's.** A placement cannot show a contribution to a caller the module hides it
+  from.
+- **Typed against the point.** `place(shellNavigation, …)` types each placement as a partial of the point's payload
+  plus `order` and `hidden`, so a field the payload does not have, or a value of the wrong type, does not compile.
+- **A placement that names nothing fails.** Resolution throws when a placement names an id no module contributes to
+  its point, and lists the point's ids; every contribution counts, whether or not the caller sees it, so the check does
+  not depend on who is signed in. Two placements of one id on one point throw too. Ids are strings, so the check runs
+  when the registry resolves, not at compile time; a module's contribution ids are part of its public surface.
+- **Applied before paths resolve.** A placed module-relative `to` (`"~/entries"`) resolves against the contributing
+  module's mount.
+
+The shell still renders what resolved as it likes; how a section or an order looks is its own code.
 
 ## No auth, no session snapshot yet
 
@@ -380,7 +427,8 @@ the Clients and Invoicing modules keep their UI packages (`@billing/clients`, `@
 `Billing.Application/Modules/*/web`, each calling only its own module's operations. Invoicing's form picks a client
 with Clients' `ClientField`, and its invoice table links each client with `ClientLink`. Both contribute to the shell
 contract's `shellNavigation` and to the cross-module row-action point, and both guard their routes with the factory
-guard. The web app `Billing.Web` keeps the shell and the composition root, with pages on the
+guard. `main.tsx` places the packaged TimeTracking module's navigation item, which the module ranks 30, at 15, between
+Clients and Invoices. The web app `Billing.Web` keeps the shell and the composition root, with pages on the
 [UI packages](/docs/concepts/frontend-modules/ui-packages); start a new app by copying its app-owned half.
 
 ## See also
