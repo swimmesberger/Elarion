@@ -533,7 +533,10 @@ var readers = await users.ActiveStaff(now)                       // the candidat
 - **Complete or refused.** A rule that contains `QueryAuthorizers.From`, `QueryAuthorizers.When`, a hand-written
   authorizer or a generated filter with a `TenantProperty` throws `NotSupportedException` naming that part — it
   never answers for the rest and leaves an alternative out. Restate the part with the building blocks, or implement
-  `IPrincipalQueryAuthorizer<T>` on your authorizer.
+  `IPrincipalQueryAuthorizer<T>` on your authorizer. The build reports such a call as
+  [`ELAUTH011`](/docs/reference/diagnostics) when it can follow the rule from the call to its parts through your
+  source (fields, properties, locals and helper methods); a part under `ForOperations` is not reported, since it is
+  consulted only for its operations.
 
 ### The principal directory
 

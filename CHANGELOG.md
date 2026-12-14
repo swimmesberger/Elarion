@@ -9,6 +9,11 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.Abstractions`, spec 0061). A rule
+  passed to `WhereAuthorizedFor` or `WhereAuthorizedForAll` that contains `QueryAuthorizers.From`,
+  `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,
+  naming the part, wherever in the application's source the rule is composed; before, the call only threw
+  `NotSupportedException` the first time it ran. A test that asserts that refusal suppresses the warning.
 - **An agent session's access mode** (`Elarion.Abstractions`, `Elarion.Agents`, `Elarion.Agents.Copilot`,
   `Elarion.Agents.PostgreSql`, ADR-0212, spec 0058). A session is read-only or read/write, and its owner chooses with
   `agents.sessions.setAccessMode` under the most its agent allows: `AccessMode(highest, initial)` on the agent's
